@@ -78,7 +78,7 @@ impl Memories {
             has_more: false,
             is_loading: false,
             new,
-            new_of: Audience::Private,
+            new_of: Audience::OF_NEW,
             gone: HashSet::new(),
             chosen: one.map(|(_, id)| id),
             is_sought: one.is_some(),

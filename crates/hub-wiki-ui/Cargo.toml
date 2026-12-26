@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 futures.workspace = true
 gpui-kit.workspace = true
+hub-activity-ui.workspace = true
 hub-app.workspace = true
 hub-client.workspace = true
 hub-elements-ui.workspace = true

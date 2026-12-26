@@ -810,10 +810,11 @@ fn known(is_typing: bool, from: Option<AnyWindowHandle>, cx: &mut App) -> Vec<Gr
         let go = move |cx: &mut App| hub_app::go_to(id, cx);
         parts.push(Hit::apart(section.icon, section.name, "Settings", go).place());
     }
+    let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
     for section in &mine {
         // What stands in for a page has parts of its own.
         let is_ours = Screens::all(cx).read(cx).instead_of(section.id).is_none();
-        for part in section.parts.iter().filter(|_| is_ours) {
+        for part in section.parts_for(is_in_charge).filter(|_| is_ours) {
             let id = section.id;
             let go = move |cx: &mut App| hub_app::go_to_part(id, part.name, cx);
             let place = match section.setting {

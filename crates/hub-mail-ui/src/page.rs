@@ -22,6 +22,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         accounts::Service,
+        activity::Area,
         contacts::{CONTACTS, KNOWN},
         mail::{
             Change, Draft, DraftState, FindThreads, Folder, FolderRole, Kind, Label, Last, Mailbox, MailboxState,
@@ -51,7 +52,7 @@ use crate::{
     post::{Post, is_looked_at},
     reading::{Reading, Wants, make_room},
     rules::RuleForm,
-    settings::{Settings, Topic, Went},
+    settings::Topic,
     who::Act,
 };
 
@@ -85,7 +86,6 @@ pub enum Here {
     Drafts,
     /// What goes out later.
     Scheduled,
-    Settings(Topic),
 }
 
 /// What is beside the list.
@@ -155,7 +155,6 @@ pub struct MailPage {
     places: ListKeys,
     trouble: Option<SharedString>,
     welcome: Option<Entity<Welcome>>,
-    settings: Option<Entity<Settings>>,
     /// What stands where a conversation would be, as long as none is open.
     overview: Entity<Overview>,
     assistant: Entity<Assistant>,
@@ -232,7 +231,6 @@ impl MailPage {
             places: ListKeys::new(cx),
             trouble: None,
             welcome: None,
-            settings: None,
             overview,
             assistant,
         };
@@ -421,7 +419,7 @@ impl MailPage {
         let (thread, idea) = match go {
             Go::Change(thread, change) => return self.change(vec![*thread], *change, window, cx),
             Go::Newsletters => return self.go_to(inbox(Kind::News), None, window, cx),
-            Go::Activity => return self.show_activity(None, window, cx),
+            Go::Activity => return hub_activity_ui::open(Area::Mail, window, cx),
             Go::Open(thread) => (*thread, None),
             Go::Take(thread, idea) => (*thread, Some(idea.clone())),
         };
@@ -434,19 +432,9 @@ impl MailPage {
         }
     }
 
-    /// What happened to a conversation, or to all mail, in a window of its own.
-    fn show_activity(&mut self, thread: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
-        let (this, page) = (cx.weak_entity(), window.window_handle());
-        let go = move |go: activity::Go, cx: &mut App| {
-            let _ = page.update(cx, |_, window, cx| {
-                window.activate_window();
-                this.update(cx, |this, cx| match go {
-                    activity::Go::Open(thread) => this.follow(&Go::Open(thread), window, cx),
-                    activity::Go::Rules => this.go_to(Here::Settings(Topic::Rules), this.mailbox, window, cx),
-                })
-            });
-        };
-        activity::open(thread, go, window, cx);
+    /// What happened to a conversation, in a window of its own.
+    fn show_activity(&mut self, thread: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        activity::open(thread, |cx| Topic::Rules.open(cx), window, cx);
     }
 
     // One conversation
@@ -498,7 +486,7 @@ impl MailPage {
             Wants::SendNow(draft) => this.send_scheduled(*draft, None, cx),
             Wants::Dropped(draft) => drop(this.dropped.insert(*draft, false)),
             Wants::About(act) => this.about(vec![open.read(cx).id], act, window, cx),
-            Wants::Activity => this.show_activity(Some(open.read(cx).id), window, cx),
+            Wants::Activity => this.show_activity(open.read(cx).id, window, cx),
         }));
         open.update(cx, |open, cx| open.come(window, cx));
         self.open = Some(open);
@@ -551,7 +539,7 @@ impl MailPage {
     }
 
     /// Everything that a search finds, wherever it is.
-    fn look_for(&mut self, words: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn look_for(&mut self, words: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.go_to(Here::In(Place::Everywhere), self.mailbox, window, cx);
         self.search.update(cx, |search, cx| search.set_value(words, window, cx));
         self.load(cx);
@@ -924,23 +912,6 @@ impl MailPage {
         }
     }
 
-    fn settings(&mut self, topic: Topic, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let settings = match &self.settings {
-            Some(settings) => settings.clone(),
-            None => {
-                let settings = cx.new(|cx| Settings::new(window, cx));
-                cx.subscribe_in(&settings, window, |this, _, went: &Went, window, cx| match went {
-                    Went::To(topic) => this.go_to(Here::Settings(*topic), this.mailbox, window, cx),
-                    Went::Find(words) => this.look_for(words.clone(), window, cx),
-                })
-                .detach();
-                self.settings.insert(settings).clone()
-            }
-        };
-        settings.update(cx, |settings, _| settings.topic = topic);
-        settings.into_any_element()
-    }
-
     /// There is no mailbox yet.
     fn welcome(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let welcome = self.welcome.get_or_insert_with(|| cx.new(Welcome::new));
@@ -986,7 +957,6 @@ impl Render for MailPage {
         let is_wide = page_width(window, cx) >= wide(THREE);
         let is_searching = !self.words(cx).is_empty();
         let whole = match self.here {
-            Here::Settings(topic) if !is_searching => Some(self.settings(topic, window, cx)),
             Here::Assistant if !is_searching => Some(self.assistant.clone().into_any_element()),
             _ => None,
         };
