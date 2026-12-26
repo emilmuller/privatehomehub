@@ -2,3 +2,4 @@
 17:34:39 the desktop
 18:13:49 built homehub: 0
 18:14:55 did 1-start.ps1: 0
+18:15:39 did 2-app.ps1: 0
