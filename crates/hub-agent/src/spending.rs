@@ -6,7 +6,6 @@
 
 use std::{
     path::PathBuf,
-    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -14,9 +13,10 @@ use hub_ai::{Client, Error, Message, Model, Piece, Reply, Request, ToolDefinitio
 use hub_protocol::ai::{AiSpending, AiUse};
 use hub_safe::write_file;
 use jiff::ZonedDateTime;
+use parking_lot::Mutex;
 use uuid::Uuid;
 
-use crate::{account::lock, context, settings::Limits};
+use crate::{context, settings::Limits};
 
 pub struct Spending {
     client: Client,
@@ -38,7 +38,7 @@ impl Spending {
     }
 
     pub fn this_month(&self) -> AiSpending {
-        let mut now = lock(&self.now);
+        let mut now = self.now.lock();
         begin_month(&mut now);
         now.clone()
     }
@@ -102,7 +102,7 @@ impl Spending {
         if dollars <= 0. {
             return;
         }
-        let mut now = lock(&self.now);
+        let mut now = self.now.lock();
         begin_month(&mut now);
         now.dollars += dollars;
         *now.models.entry(model.name.clone()).or_default() += dollars;

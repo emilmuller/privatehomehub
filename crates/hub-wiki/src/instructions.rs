@@ -14,10 +14,7 @@
 //! Some of it has to happen by itself, such as at a time. The AI finds out which lines those are ([`Wiki::orders_of`]) and
 //! makes a task for each. The line and its task are the same thing, so what changes one of them changes the other.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::PoisonError,
-};
+use std::collections::{HashMap, HashSet};
 
 use futures::future::{BoxFuture, join_all};
 use hub_index::Audience;
@@ -95,12 +92,12 @@ pub struct Order {
 impl Wikis {
     /// From now on, people can give instructions for these as well.
     pub fn add_topics(&self, topics: std::sync::Arc<dyn Topics>) {
-        self.0.topics.write().unwrap_or_else(PoisonError::into_inner).push(topics);
+        self.0.topics.write().push(topics);
     }
 
     /// Everything that this person can give instructions for.
     pub async fn topics(&self, user: Uuid, person: Uuid) -> Vec<WikiTopic> {
-        let parts = self.0.topics.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let parts = self.0.topics.read().clone();
         let topics = join_all(parts.iter().map(|part| part.topics(user, person))).await;
         let there = topics.into_iter().filter_map(|topics| {
             topics.inspect_err(|error| tracing::error!("Some topics for instructions are missing: {error:#}")).ok()
@@ -265,9 +262,10 @@ impl Wiki {
         }
     }
 
+    /// The page that new instructions go to. What somebody else has written stays as it came.
     async fn row_about(&self, applies_to: &AppliesTo) -> Result<Option<PageRow>> {
         let query = format!(
-            "select {PAGE} from pages where gone_at is null and applies_to = $1
+            "select {PAGE} from pages where gone_at is null and applies_to = $1 and origin is null
              order by known_as = $2 desc, made_at limit 1"
         );
         let row = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(applies_to.to_string()).bind(GENERAL.to_lowercase());

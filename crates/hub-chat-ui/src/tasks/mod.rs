@@ -8,8 +8,8 @@ use gpui_kit::{
     AnyElement, App, Context, Div, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div, px,
 };
 use hub_app::{
-    Account, Loaded, Standing, StandingKind, StandingState, ThereFor, can_restore, failure, go_to_part, half_written,
-    keep_half_written, online, words::ago,
+    Account, AskHub, Loaded, Standing, StandingKind, StandingState, ThereFor, can_restore, failure, go_to_part,
+    half_written, keep_half_written, online, words::ago,
 };
 use hub_client::{
     Error,
@@ -170,17 +170,13 @@ impl Tasks {
     /// Does something on the hub. What changes comes back as news from there.
     fn ask(&mut self, call: impl Future<Output = Result<(), Error>> + Send + 'static, cx: &mut Context<Self>) {
         self.trouble = None;
-        let answer = online(cx, call);
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                if this.trouble.is_some() {
-                    // What was shown ahead of the hub may not be true.
-                    this.load(cx);
-                }
-                cx.notify();
-            })
+        cx.ask(call, |this, answer, cx| {
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            if this.trouble.is_some() {
+                // What was shown ahead of the hub may not be true.
+                this.load(cx);
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -232,25 +228,21 @@ impl Tasks {
             time_zone: TimeZone::system().iana_name().map(str::to_owned),
         };
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.add_task(&new).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
-                this.is_adding = false;
-                match answer {
-                    Ok(task) => {
-                        text.update(cx, |text, cx| text.set_value("", window, cx));
-                        keep_half_written(this.place(), "", cx);
-                        // Right below the field where somebody has just written it.
-                        if let Some(all) = this.all.ready_mut() {
-                            all.retain(|one| one.id != task.id);
-                            all.insert(0, task);
-                        }
+        cx.ask_in(window, async move { ai.add_task(&new).await }, move |this, answer, window, cx| {
+            this.is_adding = false;
+            match answer {
+                Ok(task) => {
+                    text.update(cx, |text, cx| text.set_value("", window, cx));
+                    keep_half_written(this.place(), "", cx);
+                    // Right below the field where somebody has just written it.
+                    if let Some(all) = this.all.ready_mut() {
+                        all.retain(|one| one.id != task.id);
+                        all.insert(0, task);
                     }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -346,20 +338,16 @@ impl Tasks {
             (run.undone, run.can_undo) = (true, false);
         }
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.undo_run(id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(Undone { stayed: 0, out_of_reach: 0 }) => {}
-                    Ok(undone) => drop(this.stayed.insert(id, undone.in_words().into())),
-                    Err(error) => {
-                        this.trouble = Some(failure(&error, cx));
-                        this.load(cx);
-                    }
+        cx.ask(async move { ai.undo_run(id).await }, move |this, answer, cx| {
+            match answer {
+                Ok(Undone { stayed: 0, out_of_reach: 0 }) => {}
+                Ok(undone) => drop(this.stayed.insert(id, undone.in_words().into())),
+                Err(error) => {
+                    this.trouble = Some(failure(&error, cx));
+                    this.load(cx);
                 }
-                cx.notify();
-            })
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();

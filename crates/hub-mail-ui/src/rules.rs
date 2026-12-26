@@ -6,8 +6,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, Focusable, SharedString, Task, Window, div, px};
 use hub_app::{
-    Account, HomeAssistant, Loaded, Standing, StandingKind, StandingState, ThereFor, did_not_work, failure, gone,
-    on_change, online,
+    Account, AskHub, HomeAssistant, Loaded, Standing, StandingKind, StandingState, ThereFor, did_not_work, failure,
+    gone, on_change, online,
     words::{ago, capital, many},
 };
 use hub_client::{
@@ -403,23 +403,23 @@ impl RuleForm {
         }
         (self.busy, self.trouble) = (true, None);
         let (session, id, also_old) = (Account::session(cx), self.id, self.also_old);
-        let answer = online(cx, async move {
-            match id {
-                Some(id) => session.change_mail_rule(id, &details).await,
-                None => session.add_mail_rule(&NewRule { details, also_old, task: None }).await,
-            }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
+        cx.ask_in(
+            window,
+            async move {
+                match id {
+                    Some(id) => session.change_mail_rule(id, &details).await,
+                    None => session.add_mail_rule(&NewRule { details, also_old, task: None }).await,
+                }
+            },
+            |this, answer, window, cx| {
                 this.busy = false;
                 match answer {
                     Ok(_) => close_dialog(window, cx),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            })
-        })
+            },
+        )
         .detach();
         cx.notify();
     }

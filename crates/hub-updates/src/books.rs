@@ -1,11 +1,11 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::Mutex,
 };
 
 use hub_release::{Release, Sealed, Version, version};
 use jiff::Timestamp;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 /// What the hub remembers about new versions. In files, because it has nothing to do with the family.
@@ -50,11 +50,11 @@ impl Books {
     }
 
     pub fn read(&self) -> Known {
-        self.known.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.known.lock().clone()
     }
 
     pub fn change(&self, change: impl FnOnce(&mut Known)) -> anyhow::Result<()> {
-        let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        let mut known = self.known.lock();
         change(&mut known);
         Ok(write(&self.folder.join(BOOK), &*known)?)
     }

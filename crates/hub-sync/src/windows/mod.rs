@@ -22,7 +22,6 @@ use std::{
         io::{AsRawHandle, FromRawHandle},
     },
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
     time::SystemTime,
 };
 
@@ -33,6 +32,7 @@ use cloud_filter::{
     placeholder_create_info::{BatchCreate, PlaceholderCreateInfo},
     utility::FileTime,
 };
+use parking_lot::Mutex;
 use windows::Win32::{
     Foundation::HANDLE,
     Storage::FileSystem::{
@@ -74,10 +74,6 @@ pub struct WindowsDisk {
     /// What is known about files that have not changed since, by key. Opening each one takes a while.
     known: Mutex<HashMap<u64, (i64, Entry)>>,
     wishes: Mutex<Wishes>,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// So that the kind of an error can be asked for. Windows wraps its error codes into others.
@@ -249,12 +245,12 @@ impl WindowsDisk {
             held?.into()
         };
         as_file(&held, |file| is_this(file, key))?;
-        lock(&self.known).remove(&key);
+        self.known.lock().remove(&key);
         Ok(held)
     }
 
     fn look(&self, at: &Rel, folder: &Path, seen: &scan::Seen) -> io::Result<Entry> {
-        if let Some((changed, entry)) = lock(&self.known).get(&seen.key)
+        if let Some((changed, entry)) = self.known.lock().get(&seen.key)
             && *changed == seen.changed
         {
             return Ok(Entry { name: seen.name.clone(), whole: seen.is_whole(), ..entry.clone() });
@@ -289,7 +285,7 @@ impl WindowsDisk {
             size: seen.size,
             modified: seen.modified,
         };
-        lock(&self.known).insert(seen.key, (seen.changed, entry.clone()));
+        self.known.lock().insert(seen.key, (seen.changed, entry.clone()));
         Ok(entry)
     }
 
@@ -373,7 +369,7 @@ impl Disk for WindowsDisk {
             }
             entries.push(entry);
         }
-        lock(&self.wishes).insert(folder.into(), wishes);
+        self.wishes.lock().insert(folder.into(), wishes);
         Ok(entries)
     }
 
@@ -548,7 +544,7 @@ impl Disk for WindowsDisk {
     /// Fetches what somebody wants to keep on this computer, and frees what they don't need here.
     fn tend(&self) -> bool {
         let Some((path, key, wish)) = ({
-            let mut wishes = lock(&self.wishes);
+            let mut wishes = self.wishes.lock();
             let folder = wishes.iter().find(|(_, wishes)| !wishes.is_empty()).map(|(folder, _)| folder.clone());
             folder.and_then(|folder| {
                 let (name, key, wish) = wishes.get_mut(&folder)?.pop()?;

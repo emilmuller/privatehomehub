@@ -30,7 +30,7 @@ use crate::{
     Agents, FAMILY,
     account::{Account, WorksFor},
     books::{Books, NewLetter, Origin},
-    deeds, lock, timer,
+    deeds, timer,
     tools::{self, Work},
 };
 
@@ -530,7 +530,7 @@ impl Elsewhere for Agents {
     fn turn_back(&self, viewer: Viewer, id: Uuid, again: bool) -> BoxFuture<'_, anyhow::Result<Option<Turned>>> {
         Box::pin(async move {
             if !again {
-                lock(&self.0.shared.undone).insert(id);
+                self.0.shared.undone.lock().insert(id);
             }
             let mut all: Option<Turned> = None;
             for account in self.seen_by(viewer).await?.into_iter().filter(|account| may_undo(viewer, account)) {

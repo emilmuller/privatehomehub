@@ -9,7 +9,7 @@ use gpui_kit::{
     transparent_black, white,
 };
 use hub_app::{
-    Account, failure, online,
+    Account, AskHub, failure,
     words::{length, many},
 };
 use hub_client::{Error, Session, protocol::WallPhoto};
@@ -76,16 +76,12 @@ impl CalendarPage {
         cx: &mut Context<Self>,
         then: impl FnOnce(Vec<WallPhoto>, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        let call = online(cx, self.all_photos(day)(Account::session(cx)));
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = call.await;
-            this.update_in(cx, |this, window, cx| match answer {
-                Ok(photos) => then(photos, window, cx),
-                Err(error) => {
-                    this.not_moved = Some(failure(&error, cx));
-                    cx.notify();
-                }
-            })
+        cx.ask_in(window, self.all_photos(day)(Account::session(cx)), |this, answer, window, cx| match answer {
+            Ok(photos) => then(photos, window, cx),
+            Err(error) => {
+                this.not_moved = Some(failure(&error, cx));
+                cx.notify();
+            }
         })
         .detach();
     }

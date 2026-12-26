@@ -18,8 +18,6 @@ mod proxy;
 mod runner;
 mod shell;
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
-
 #[cfg(windows)]
 pub use self::process::NO_WINDOW;
 pub use self::{
@@ -29,7 +27,3 @@ pub use self::{
     runner::{Order, Runner, Tell, has_sandbox},
     shell::{find, is_installed, shell_name},
 };
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}

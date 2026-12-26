@@ -40,7 +40,7 @@ pub use taking::{bring, rename, take};
 use std::{
     collections::{HashMap, HashSet},
     ops::{Deref, DerefMut},
-    sync::{Arc, RwLock},
+    sync::Arc,
     time::Duration,
 };
 
@@ -48,6 +48,7 @@ use hub_live::{Live, To};
 use hub_protocol::Person;
 use jiff::civil::Date;
 use jiff_sqlx::Date as SqlDate;
+use parking_lot::RwLock;
 use sqlx::{Connection, PgConnection, PgPool, Postgres, migrate::Migrator, pool::PoolConnection};
 use tokio::sync::OwnedRwLockReadGuard;
 use uuid::Uuid;
@@ -231,7 +232,7 @@ impl Home {
 
     /// Says that a feature relies on these columns, so that [`missing_parts`](Self::missing_parts) watches them too.
     pub fn needs(&self, parts: &'static [Part]) {
-        let mut needed = self.needed.write().unwrap_or_else(|e| e.into_inner());
+        let mut needed = self.needed.write();
         if !needed.contains(&parts) {
             needed.push(parts);
         }
@@ -240,16 +241,16 @@ impl Home {
     /// Says that every database has these tables from `feature`, although the AI can do with them what it wants. See
     /// [`made_by`].
     pub fn brings(&self, feature: &'static str, tables: impl FnOnce() -> HashSet<String>) {
-        if !self.brought.read().unwrap_or_else(|e| e.into_inner()).contains_key(feature) {
-            self.brought.write().unwrap_or_else(|e| e.into_inner()).insert(feature, tables());
+        if !self.brought.read().contains_key(feature) {
+            self.brought.write().insert(feature, tables());
         }
     }
 
     /// Whether every database has this table from the hub. All others were made by the AI, for what somebody wanted.
     pub fn is_from_hub(&self, table: &str) -> bool {
-        let needed = self.needed.read().unwrap_or_else(|e| e.into_inner());
+        let needed = self.needed.read();
         let is_needed = needed.iter().copied().flatten().any(|(one, ..)| *one == table);
-        let brought = self.brought.read().unwrap_or_else(|e| e.into_inner());
+        let brought = self.brought.read();
         // Each feature keeps a list of what it has done, and calls it something like `_calendar_migrations`.
         is_needed || brought.values().any(|tables| tables.contains(table)) || table.starts_with('_')
     }
@@ -269,7 +270,7 @@ impl Home {
         )
         .fetch_all(connection)
         .await?;
-        let needed = self.needed.read().unwrap_or_else(|e| e.into_inner());
+        let needed = self.needed.read();
         Ok(needed
             .iter()
             .copied()

@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Window, div, px};
-use hub_app::{ASSISTANT_MAY, Account, Loaded, Part, Section, failure, go_to_part, keep_in, online, words::ago};
+use hub_app::{ASSISTANT_MAY, Account, AskHub, Loaded, Part, Section, failure, go_to_part, keep_in, words::ago};
 use hub_client::{
     Error,
     protocol::ai::{AiEvent, Permission},
@@ -54,17 +54,13 @@ impl Mind {
     /// Does something on the hub. What changes comes back as news from there.
     fn ask(&mut self, call: impl Future<Output = Result<(), Error>> + Send + 'static, cx: &mut Context<Self>) {
         self.trouble = None;
-        let answer = online(cx, call);
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                if this.trouble.is_some() {
-                    // What was shown ahead of the hub may not be true.
-                    this.load(cx);
-                }
-                cx.notify();
-            })
+        cx.ask(call, |this, answer, cx| {
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            if this.trouble.is_some() {
+                // What was shown ahead of the hub may not be true.
+                this.load(cx);
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
