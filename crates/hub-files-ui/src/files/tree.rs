@@ -91,7 +91,9 @@ impl Explorer {
         let trash = self
             .tree_keys
             .item("trash-place", Icon::Delete, "Trash", is_at(Where::Trash), cx)
-            .drag_over::<DraggedFiles>(move |this, _, _, _| this.bg(c.critical_background).text_color(c.critical))
+            .drag_over::<DraggedFiles>(move |this, _, _, _| {
+                this.bg(c.critical_control).text_color(c.on_critical_control)
+            })
             .on_drop(cx.listener(|this, dragged: &DraggedFiles, window, cx| {
                 this.with_dropped(dragged, window, cx, |this, files, window, cx| {
                     this.act(Deed::Trash, &files, window, cx)

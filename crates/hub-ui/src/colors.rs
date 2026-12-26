@@ -61,6 +61,9 @@ pub struct Colors {
     pub alert: Hsla,
     pub critical: Hsla,
     pub critical_background: Hsla,
+    /// The ground of a button that deletes something, and the words on it.
+    pub critical_control: Hsla,
+    pub on_critical_control: Hsla,
     /// Behind a warning that somebody may get hurt, solid and the same everywhere. White words read well on it.
     pub danger: Hsla,
     /// What is new in a text that was changed. What is gone has the critical color.
@@ -98,7 +101,8 @@ pub struct Colors {
     pub in_front: Hsla,
     /// What belongs together on a page.
     pub card: Hsla,
-    pub card_border: Hsla,
+    /// The line around what could not be told from what it lies on, such as paper on a white page.
+    pub edge: Hsla,
     /// Solid, for what floats: menus and dialogs.
     pub flyout: Hsla,
     pub flyout_border: Hsla,
@@ -192,7 +196,7 @@ impl Colors {
     pub(crate) fn new(platform: Platform, dark: bool, accent: Accent, through: Option<Transparency>) -> Self {
         let greys = Greys::of(platform, dark);
         // Darker than what is around it, as in the apps of macOS, and by day lighter.
-        let page = if dark { blend(greys.window, rgb(BLACK), 0.2) } else { rgb(WHITE) };
+        let page = if dark { blend(greys.window, rgb(BLACK), 0.25) } else { rgb(WHITE) };
         let page = page.opacity(through.unwrap_or(Transparency::Off).of_page());
         let pane = over(page, greys.window);
         let ground = words_stand_on(pane, hardest(greys.window, dark, through), dark);
@@ -205,6 +209,7 @@ impl Colors {
         let color = |hue: Hue| rgb(hue.fill(dark));
         // White where it reads well, because that is what people know from buttons.
         let on_accent = rgb(if contrast(rgb(WHITE), fill) >= 4.4 { WHITE } else { BLACK });
+        let critical_control = color(Hue::Red).opacity(0.25);
         let said = if dark { legible(fill, rgb(WHITE), 5.5) } else { fill };
         Self {
             text: ink(readable(dark, ground, 0.85, 7.1)),
@@ -233,18 +238,20 @@ impl Colors {
             critical: sign(Hue::Red),
             danger: rgb(Hue::Red.ink(false)),
             critical_background: color(Hue::Red).opacity(either_f(dark, 0.09, 0.16)),
+            critical_control,
+            on_critical_control: legible(sign(Hue::Red), over(critical_control, ground), 4.55),
             added: sign(Hue::Green),
             added_line: color(Hue::Green),
             removed_line: color(Hue::Red),
             // Filled and without a line around them, as on a Mac. Only what people write in has a line.
-            control: ink(either_f(dark, 0.06, 0.1)),
-            control_hover: ink(either_f(dark, 0.09, 0.14)),
-            control_pressed: ink(either_f(dark, 0.14, 0.19)),
-            control_disabled: ink(either_f(dark, 0.035, 0.05)),
+            control: ink(either_f(dark, 0.075, 0.079)),
+            control_hover: ink(either_f(dark, 0.1, 0.115)),
+            control_pressed: ink(either_f(dark, 0.15, 0.17)),
+            control_disabled: ink(either_f(dark, 0.04, 0.035)),
             control_border: ink(either_f(dark, 0.06, 0.07)),
-            field: either(clear(WHITE, 0.85), ink(0.062)),
-            field_focused: either(rgb(WHITE), greys.window.opacity(0.7)),
-            field_edge: ink(either_f(dark, 0.15, 0.12)),
+            field: either(rgb(WHITE), clear(BLACK, 0.15)),
+            field_focused: either(rgb(WHITE), clear(BLACK, 0.15)),
+            field_edge: ink(either_f(dark, 0.08, 0.05)),
             code: over(ink(either_f(dark, 0.045, 0.065)), greys.flyout),
             subtle_hover: ink(either_f(dark, 0.045, 0.065)),
             subtle_pressed: ink(either_f(dark, 0.08, 0.1)),
@@ -255,8 +262,8 @@ impl Colors {
             pane,
             hardest: ground,
             in_front: clear(WHITE, either_f(dark, 0.85, 0.11)),
-            card: ink(either_f(dark, 0.032, 0.05)),
-            card_border: ink(either_f(dark, 0.028, 0.035)),
+            card: ink(0.031),
+            edge: ink(either_f(dark, 0.08, 0.1)),
             flyout: greys.flyout,
             flyout_border: ink(either_f(dark, 0.1, 0.11)),
             shadow: clear(BLACK, either_f(dark, 0.16, 0.42)),
@@ -284,6 +291,8 @@ impl Colors {
             on_accent: self.accent_ground,
             critical: ink(1.),
             critical_background: shade,
+            critical_control: shade,
+            on_critical_control: ink(1.),
             waiting_text: ink(1.),
             waiting_background: shade,
             control: ink(0.2),
@@ -322,6 +331,7 @@ impl Colors {
             accent_text: legible(self.accent_text, rgb(0x505050), 4.5),
             accent_sign: legible(self.accent_text, rgb(0x505050), 4.5),
             critical: rgb(Hue::Red.ink(true)),
+            on_critical_control: white(1.),
             control: white(0.14),
             control_hover: white(0.22),
             control_pressed: white(0.3),
@@ -335,7 +345,7 @@ impl Colors {
             divider: white(0.12),
             // What lies there is a part of the picture that got lighter. It has no edge.
             card: white(0.12),
-            card_border: white(0.),
+            edge: white(0.),
             focus_outer: white(0.95),
             focus_inner: clear(BLACK, 0.6),
             ..self.clone()
@@ -427,6 +437,7 @@ mod tests {
             (c.on_said, c.said, 4.4),
             (c.on_waiting, c.waiting, 7.),
             (c.critical, ground, 4.5),
+            (c.on_critical_control, over(c.critical_control, ground), 4.5),
             (c.waiting_text, ground, 4.5),
             (c.of_name("Kari"), ground, 4.95),
             (c.of_name("The Bergs"), ground, 4.95),
