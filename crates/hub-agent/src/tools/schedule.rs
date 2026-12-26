@@ -385,6 +385,7 @@ impl Job for ChangeSchedule {
             enabled: input.enabled,
             asks_first: input.ask_first,
             words: None,
+            model: None,
         };
         let schedule = timer::change(account, input.id, change, Some(rework)).await?;
         recorder::about([&*schedule.title]);

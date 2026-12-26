@@ -176,7 +176,8 @@ impl Page {
     }
 
     /// What the chat is called, and where else it can go on.
-    fn panel_head(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn panel_head(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let model = self.model(false, cx);
         let style = cx.style();
         let id = self.open_id();
         let title: SharedString = match id.and_then(|id| self.assistant.read(cx).title_of(id)) {
@@ -202,6 +203,7 @@ impl Page {
             .border_b_1()
             .border_color(style.colors.divider)
             .child(div().flex_1().min_w_0().truncate().text_body(&style).font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(model)
             .child(again)
             .children(elsewhere)
     }

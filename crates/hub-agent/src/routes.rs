@@ -12,6 +12,7 @@ use axum::{
 };
 use futures::{StreamExt, stream::BoxStream};
 use hub_browser::{Held, Press, Size, View};
+use hub_live::To;
 use hub_notice::Here;
 use hub_protocol::{
     Audience, Destination, File, ProblemCode, RestorePoint,
@@ -19,11 +20,11 @@ use hub_protocol::{
     activity::ModelRequest,
     ai::{
         AiEvent, AiMaySee, AiOffer, AiPrice, AiProtocol, AiProvider, AiSees, AiSettings, AiSpending, AiStatus,
-        AiTrouble, AiUse, AiUseNow, AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite,
-        ChooseEffort, ChooseForUse, ChooseLevel, ChooseModel, Computer, Content, Conversation, ConversationChange,
+        AiTrouble, AiUse, AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChooseEffort,
+        ChooseForUse, ChooseLevel, ChooseModel, Computer, Content, Conversation, ConversationChange,
         ConversationDetails, ConversationKind, Effects, FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee,
-        LookedAround, MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued,
-        Schedule, ScheduleChange, Undone, Viewers, WaitsFor, Website,
+        LookedAround, MODELS, MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview,
+        Queued, Schedule, ScheduleChange, Undone, Viewers, WaitsFor, Website,
         browser::Hand,
         computer::{ComputerNews, RunningCommand},
         computers::{
@@ -116,6 +117,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/model", put(choose_model))
         .route("/effort", put(choose_effort))
         .route("/uses", get(uses).put(choose_for_use))
+        .route("/uses/home", put(choose_for_home))
         .route("/sees", get(may_see).put(let_see))
         .route("/queued/{id}", delete(take_back))
         .route("/calls/{id}/answer", post(answer))
@@ -271,34 +273,44 @@ async fn choose_model(mine: Mine, choice: Sent<ChooseModel>) -> Reply<()> {
 
 async fn choose_effort(mine: Mine, choice: Sent<ChooseEffort>) -> Reply<()> {
     mine.account.books.set_effort(choice?.0.effort).await?;
-    mine.account.emit(AiEvent::EffortChosen);
+    mine.account.show_models(AiEvent::EffortChosen);
     Ok(Json(()))
 }
 
 /// Which model does what for this person.
 async fn uses(mine: Mine) -> Reply<AiUses> {
     let settings = &mine.account.hub.settings;
-    let now = |wishes: &Wishes| {
-        let now = AiUse::ALL.map(|what| {
-            let (line, chosen_by) = settings.line_and_why(what, wishes);
-            AiUseNow { what, model: line.into_iter().next().map(|one| one.choice), chosen_by }
-        });
-        now.into()
-    };
+    let now = |wishes: &Wishes| AiUse::ALL.map(|what| settings.now(what, wishes)).into();
     let (own, home) = (now(&mine.account.wishes().await?), now(&Wishes::default()));
-    Ok(Json(AiUses { own, home, hundred: settings::cost_of_a_hundred(&mine.account.models()) }))
+    let models = mine.account.models();
+    let first = mine.account.line_for(AiUse::Assistant).await?.into_iter().next();
+    Ok(Json(AiUses {
+        own,
+        home,
+        hundred: settings::cost_of_a_hundred(&models),
+        effort: first.map(|one| settings::effort_of(&one.model)).unwrap_or_default(),
+        models: models.into_iter().map(|one| one.choice).collect(),
+    }))
 }
 
 async fn choose_for_use(mine: Mine, choice: Sent<ChooseForUse>) -> Reply<AiUses> {
     let ChooseForUse { what, model } = choice?.0;
     is_known(&mine.account, model.as_deref())?;
     mine.choosing(mine.account.books.set_model_for(what, model.as_deref())).await?;
-    mine.account.emit(match what {
+    mine.account.models_changed(match what {
         AiUse::Assistant => AiEvent::ModelChosen { model },
         // Who gets to read something can be somebody else now.
         _ => AiEvent::Reload,
     });
-    mine.account.hub.files.judge_changed();
+    uses(mine).await
+}
+
+/// Which model does this for everybody who has not chosen another one, and where people share something.
+async fn choose_for_home(Administrator(_): Administrator, mine: Mine, choice: Sent<ChooseForUse>) -> Reply<AiUses> {
+    let ChooseForUse { what, model } = choice?.0;
+    let agents = &mine.agents;
+    let change = async { agents.0.shared.settings.choose(what, model).map_err(ApiError::bad_request) };
+    settings_change(agents, mine.who.person_id, change).await?;
     uses(mine).await
 }
 
@@ -435,7 +447,17 @@ async fn change_settings(
     // Nobody's subscription pays for the others.
     new.providers.iter_mut().for_each(|provider| provider.account = None);
     let change = async { agents.0.shared.settings.change(new).map_err(ApiError::bad_request) };
-    agents.choosing((None, None), who.person_id, change).await?;
+    settings_change(&agents, who.person_id, change).await?;
+    Ok(Json(agents.0.shared.settings.shown()))
+}
+
+/// Changes something about the models of the home, and lets everything go on with that.
+async fn settings_change(
+    agents: &Agents,
+    person: Uuid,
+    change: impl Future<Output = Result<(), ApiError>>,
+) -> Result<(), ApiError> {
+    agents.choosing((None, None), person, change).await?;
     agents.start_keepers().await;
     agents.go_on_everywhere().await?;
     for account in agents.opened() {
@@ -443,7 +465,8 @@ async fn change_settings(
         account.emit(AiEvent::Reload);
     }
     agents.0.shared.files.judge_changed();
-    Ok(Json(agents.0.shared.settings.shown()))
+    agents.0.shared.live.tell(To::Everyone, MODELS);
+    Ok(())
 }
 
 /// Asks a provider what it offers. This also shows whether the address and the key are right.
@@ -1169,8 +1192,16 @@ async fn undo_run(mine: Mine, Path(id): Path<Uuid>) -> Reply<Undone> {
 }
 
 async fn change_schedule(mine: Mine, Path(id): Path<Uuid>, change: Sent<ScheduleChange>) -> Reply<Schedule> {
-    let changed = timer::change(&mine.account, id, change?.0, None).await;
-    changed.map(Json).map_err(|error| ApiError::bad_request(error.to_string()))
+    let refused = |error: anyhow::Error| ApiError::bad_request(error.to_string());
+    let mut change = change?.0;
+    if let Some(model) = change.model.take() {
+        let model = Some(model.as_str()).filter(|name| !name.is_empty());
+        let schedule = timer::set_model(&mine.account, id, model).await.map_err(refused)?;
+        if change == ScheduleChange::default() {
+            return Ok(Json(schedule));
+        }
+    }
+    timer::change(&mine.account, id, change, None).await.map(Json).map_err(refused)
 }
 
 async fn remove_schedule(mine: Mine, Path(id): Path<Uuid>) -> Reply<DeletedBy> {

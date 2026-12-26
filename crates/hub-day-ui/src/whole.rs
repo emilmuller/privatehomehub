@@ -2,15 +2,19 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, EventEmitter, Pixels, SharedString, Task, Window, div, px};
-use hub_app::{AccessChip, Account, AskHub, Fact, Loaded, Section, Seen, can_undo, failure, keep_in, online};
+use hub_app::{
+    AccessChip, Account, AskHub, Fact, Loaded, ModelPicker, Section, Seen, can_undo, failure, keep_in, online,
+};
 use hub_chat_ui::levels::Levels;
 use hub_client::protocol::{
     Audience,
+    ai::AiUse,
     notices::{NOTICES, NoticeKind, WantNotices},
 };
 use hub_ui::{
     ActiveStyle, Button, Icon, Kind, Picked, Scrolls, StyledText, Toolbar, head, menu, page_width, screen, smooth,
 };
+use hub_views::models::picker::Place;
 
 use crate::{
     Today,
@@ -39,6 +43,8 @@ pub struct Whole {
     is_checking: bool,
     /// What came of it, when there is nothing new above.
     checked: Option<SharedString>,
+    /// Which model looks for them.
+    model: Entity<ModelPicker>,
 }
 
 /// Somebody has seen enough.
@@ -65,6 +71,7 @@ impl Whole {
             levels,
             is_checking: false,
             checked: None,
+            model: cx.new(|cx| ModelPicker::new(Place::Mine(AiUse::Suggestions), cx).first_in_line()),
         }
     }
 
@@ -133,7 +140,15 @@ impl Whole {
         let style = cx.style();
         let said = self.checked.clone().map(|said| div().text_caption(&style).child(said));
         let button = button.on_click(cx.listener(|this, _, _, cx| this.check(cx)));
-        div().flex().flex_wrap().items_center().gap(px(8.)).child(button).children(said).into_any_element()
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(button)
+            .child(self.model.clone())
+            .children(said)
+            .into_any_element()
     }
 
     /// Lets somebody hear again of what they once did not want to hear of.

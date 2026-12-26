@@ -33,6 +33,8 @@
 //!   is about.
 //! - [`open`] shows a file in the program somebody likes to use for it.
 //! - [`PlaceSearch`] is a field for a place on the map, and [`SavedPlaces`] offers those that people saved there.
+//! - [`ModelPicker`] says which model the assistant uses at a place, and lets people choose another one. It belongs wherever
+//!   the assistant works.
 //! - [`changed_things`] shows what is different about something, such as what the assistant has changed.
 //! - [`words`] says things the way the whole app says them.
 
@@ -65,6 +67,7 @@ mod in_use;
 mod kept;
 mod live;
 mod loaded;
+mod model_picker;
 pub mod moments;
 mod news;
 mod nudge;
@@ -128,6 +131,7 @@ pub use live::{
     when_live,
 };
 pub use loaded::{Loaded, TryAgain, could_not_load};
+pub use model_picker::{ModelPicker, icon_of_model, model_of_home};
 pub use news::{
     HubIs, Turns, every_minute, fetch_again, last_heard, on_any_change, on_change, on_change_of, on_fetch_again,
 };

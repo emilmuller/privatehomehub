@@ -10,21 +10,20 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, BRING, Fact, Go, Hit, HubIs, InTab, Reference, Sign, Taker, Thing, go_to, go_to_and, keep_in, kept,
-    own_window, show, show_and,
+    model_of_home, own_window, show, show_and,
     words::{capital, listed, short_time},
 };
-use hub_chat_ui::where_it_goes;
 use hub_client::{
     Source,
-    messenger::{Address, Body, ChatKind, ChatView, Emblem, HomeAi, MemberView, Message},
-    protocol::Audience,
+    messenger::{Address, Body, ChatKind, ChatView, Emblem, MemberView, Message},
+    protocol::{Audience, ai::AiUse},
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Portrait, RightClickMenu, Scrolls,
     StyledText, Toolbar, Tools, Turn, badge, beside_list, fold_arrow, high, in_order, list_room, main_row, menu,
     motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, smooth, wide,
 };
-use hub_views::chat::{self, Friend, all_called, asked, find_words, first_name, label, last_words, others};
+use hub_views::chat::{self, Friend, all_called, asked, find_words, first_name, label, last_words, others, who_reads};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
@@ -1034,14 +1033,8 @@ fn who_sees_it(chat: &ChatView, cx: &mut App) -> AccessChip {
             Fact::new(Icon::Assistant, format!("{} can read it as a member.", capital(&all_called(chat)))),
         ];
     }
-    if chat.my_home().is_some_and(|home| matches!(home.ai, HomeAi::Here(_))) {
-        facts.push(Fact::new(Icon::Cloud, where_it_goes("What your home's assistant reads", cx)));
-    }
-    let mut elsewhere: Vec<&str> = chat.ais().filter_map(|ai| ai.home.as_deref()).collect();
-    elsewhere.dedup();
-    facts.extend(elsewhere.into_iter().map(|home| {
-        Fact::new(Icon::Named("homes"), format!("The assistant from {home} uses models chosen by that home."))
-    }));
+    let usual = model_of_home(AiUse::Messages, cx).and_then(|now| now.model);
+    facts.extend(who_reads(chat, usual.as_ref()).into_iter().map(|words| Fact::new(Icon::Chip, words)));
     AccessChip::of("chat-access", Audience::Private, listed(&names), facts).words(words)
 }
 

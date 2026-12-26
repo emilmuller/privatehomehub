@@ -25,6 +25,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - In a code project, the assistant follows the instructions that are in the folder for other AI apps too, such as CLAUDE.md, AGENTS.md, Copilot instructions and skills.
 - One page for everything your hub is connected to: accounts, photo libraries, your smart home, services for the assistant, and the apps that use your hub. “Add connection” in Settings > Connections finds all of them by name, address or code.
 - Choose how hard the assistant thinks, from Low to Max, in the menu with the models.
+- See which AI model the assistant uses and switch it right there: for a group chat, a task, your suggestions, mail, photos and the wiki. In a group chat, everyone sees who switched and where messages are sent.
 - Groups with their own chat, files, photos, calendars and wiki, the same in every part of the app.
 - Share with any groups and people together, such as “Football, Parents and Emma”. The app shows by name who can see it in the end, and people who join one of the groups later can see it too.
 - Everything shows who can see it. The assistant asks before you share something with more people than it seems meant for, and Settings > Privacy shows what the owner of the hub can and can't see.
