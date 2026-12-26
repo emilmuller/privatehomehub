@@ -32,6 +32,22 @@ pub struct Glass {
 }
 
 impl Glass {
+    /// The same this many times as large, for a pane that grows or shrinks as a whole. What is behind it stays as soft.
+    pub fn times(self, scale: f32) -> Self {
+        if scale == 1. {
+            return self;
+        }
+        let times = |length: f32| length * scale;
+        let Self { shadow, light, .. } = self;
+        Self {
+            corners: self.corners.map(times),
+            edge: self.edge.times(scale),
+            shadow: Shadow { down: times(shadow.down), blur: times(shadow.blur), ..shadow },
+            light: Light { at: light.at.map(times), reach: times(light.reach), ..light },
+            ..self
+        }
+    }
+
     /// The same for two panes that are made of the same.
     pub fn fingerprint(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
@@ -51,16 +67,26 @@ pub enum Behind {
 }
 
 /// The round edge of a pane. It bends the light that comes through as thick glass does whose edge is a quarter of a circle.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Edge {
-    /// How far the round part reaches. It is narrower on a pane that is not at least five times as large.
+    /// How far the round part reaches. It is narrower on a small pane, see `most`.
     pub width: f32,
-    /// How far it moves light where the glass has a slope of 45 degrees. The thicker the glass, the farther.
+    /// The most of the way from the edge to the middle that is round.
+    pub most: f32,
+    /// How far it moves light where the glass has a slope of 45 degrees. The thicker the glass, the farther. Thick glass
+    /// shows what is further in at its edge. Glass that is hollow has less than 0 here and shows what is around it there,
+    /// so what is behind it looks smaller.
     pub bends: f32,
     /// How much farther it moves blue light than red. That takes the colours of light apart.
     pub apart: f32,
     /// How much light it catches from above and from below, from 0 to 1.
     pub shine: f32,
+}
+
+impl Default for Edge {
+    fn default() -> Self {
+        Self { width: 0., most: 0.4, bends: 0., apart: 0., shine: 0. }
+    }
 }
 
 impl Edge {
@@ -184,7 +210,7 @@ impl Pane {
             ground: glass.ground,
             tone: [most, least, through.light, halved(glass.blur)],
             through: [through.color[0], through.color[1], through.color[2], through.toward],
-            edge: [edge.width.max(0.001), edge.bends, 0., edge.shine],
+            edge: [edge.width.max(0.001), edge.bends, edge.most, edge.shine],
             shadow: [down, blur.max(0.001), dark, glass.outline],
             light: [at[0], at[1], reach, bright],
             glow: [color[0], color[1], color[2], opacity],
@@ -217,8 +243,12 @@ impl Pane {
     /// The part of the window that can be seen through it, as left, top, right and bottom.
     pub(crate) fn sees(&self) -> [f32; 4] {
         let ([left, top, right, bottom], clip) = (self.place, self.clip);
-        // The edge of glass shows what is behind its middle, and nothing beyond its other end.
-        [left.max(clip[0]) - 1., top.max(clip[1]) - 1., right.min(clip[2]) + 1., bottom.min(clip[3]) + 1.]
+        // The edge of glass shows what is behind its middle, and nothing beyond its other end. That of hollow glass shows
+        // what is around it, as far as the shader has it bend at most.
+        let around = 1. + (-self.edge[1]).max(0.) * 2.8;
+        let start = |side: f32, clip: f32| side.max(clip) - around;
+        let end = |side: f32, clip: f32| side.min(clip) + around;
+        [start(left, clip[0]), start(top, clip[1]), end(right, clip[2]), end(bottom, clip[3])]
     }
 }
 

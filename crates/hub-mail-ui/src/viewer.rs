@@ -1,17 +1,16 @@
 //! The photos and letters of a mail, as large as the window, without another program.
 
-use std::time::Duration;
-
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Size, Window, WindowControlArea,
-    anchored, black, deferred, div, img, point, px, size, white,
+    MouseUpEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Size, Window, WindowControlArea, black,
+    div, img, point, px, size, white,
 };
 use hub_app::words::size as size_of;
 use hub_client::protocol::mail::MailFile;
 use hub_ui::{
-    ActiveStyle, Button, FileIcon, Icon, Notice, Scrolls, StyledText, Tone, motion::Rise, on_photo, progress_ring_on,
+    ActiveStyle, Button, FileIcon, Icon, Notice, Scrolls, StyledText, Tone, motion::Opener, on_photo, over_window,
+    progress_ring_on,
 };
 use uuid::Uuid;
 
@@ -57,6 +56,7 @@ pub struct Viewer {
     focus: FocusHandle,
     /// Where somebody was before.
     before: Option<FocusHandle>,
+    opener: Opener,
 }
 
 impl Viewer {
@@ -75,6 +75,7 @@ impl Viewer {
             at: Point::default(),
             held: None,
             scroll: ScrollHandle::new(),
+            opener: Opener::clicked(window),
             is_busy: false,
             said: None,
             focus,
@@ -423,11 +424,9 @@ impl Render for Viewer {
             .flex_col()
             .w(all.width)
             .h(all.height)
-            .bg(black().opacity(0.94))
             .on_key_down(cx.listener(Self::on_key))
             .child(self.bar(about, cx))
-            .child(div().relative().flex_1().min_h_0().child(content).children(before).children(next).children(said))
-            .rise_for(Duration::from_millis(160), 0., "viewer-opens", 0);
-        deferred(anchored().position(Point::default()).child(on_photo(content))).with_priority(3)
+            .child(div().relative().flex_1().min_h_0().child(content).children(before).children(next).children(said));
+        over_window("viewer-opens", self.opener, black().opacity(0.94), on_photo(content), window)
     }
 }

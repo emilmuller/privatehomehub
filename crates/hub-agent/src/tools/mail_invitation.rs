@@ -12,7 +12,7 @@ use super::{
     Failure, Job, Output, Request, Sent, Work, first_words, is_helper,
     mail::{get, may_send, post},
 };
-use crate::{books::Talk, secrecy::Secrecy, unasked::Back};
+use crate::{backs::Back, books::Talk, secrecy::Secrecy};
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -197,7 +197,8 @@ impl Job for SayWhetherTheyCome {
         let said = AnswerInvitation { answer: input.answer.into(), words: input.note.trim().to_owned() };
         let is_mail = before.state == InvitationState::Asks;
         if !is_mail {
-            work.can_go_back(Back::Invitation { mail: input.mail }).await?;
+            // The event itself is in the history of the calendar.
+            work.can_go_back(Back::Invitation { mail: input.mail }, vec![]).await?;
         }
         let _: Invitation = post(work, &path, &said).await?;
         let text = match (is_mail, input.answer) {

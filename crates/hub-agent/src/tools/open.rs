@@ -143,8 +143,9 @@ const PLACES: &[Places] = &[
         is_there: |account, talk| is_at_hand(talk) && matches!(account.works_for, WorksFor::Person { .. }),
     },
     Places {
-        addresses: "files, files/trash, folders, albums, photos/organized",
-        about: "their files, and what the hub organized automatically",
+        addresses: "files, files/all, files/trash, folders, albums, photos/organized",
+        about: "their files: what is at the top, or all of them with their folders, and what the hub organized \
+            automatically",
         is_there: |account, talk| {
             let has_guests = account.chat().is_some_and(|chat| chat.has_guests());
             !has_guests && !talk.is_in_a_folder && talk.shown.kind != ConversationKind::Tidying
@@ -205,6 +206,7 @@ impl<'a> Place<'a> {
             ("mail", Some(rest)) => Self::MailLabel(rest.strip_prefix("label/")?),
             ("chats", name) => Self::Chats(name),
             ("files", None) => Self::Files(Part::Top),
+            ("files", Some("all")) => Self::Files(Part::All),
             ("files", Some("trash")) => Self::Files(Part::Trash),
             ("folders", None) => Self::Files(Part::Folders),
             ("albums", None) => Self::Files(Part::Albums),
@@ -235,7 +237,7 @@ impl<'a> Place<'a> {
             Self::Chats(Some(name)) => format!("Reading the chat “{name}”"),
             Self::Chats(None) => "Checking the chats".into(),
             Self::Files(Part::Albums) => "Checking the albums".into(),
-            Self::Files(Part::Folders | Part::Top) => "Checking the files".into(),
+            Self::Files(Part::Folders | Part::Top | Part::All) => "Checking the files".into(),
             Self::Files(Part::Trash) => "Checking the trash".into(),
             Self::Files(Part::Order) => "Checking what was organized".into(),
             Self::Tasks => "Checking the tasks".into(),

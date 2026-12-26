@@ -12,7 +12,7 @@ use crate::{
     button::OnClick,
     focus::KeyboardFocus,
     glass::paper,
-    motion::{GLIDE, Late, Lights, moves_in_lists},
+    motion::{Late, Lights, USUAL_SPRING, moves_in_lists},
     pt,
 };
 
@@ -515,9 +515,11 @@ pub fn fold_arrow(is_open: bool, size: Pixels, cx: &App) -> AnyElement {
         .flex_none()
         .size(size)
         .text_color(cx.style().colors.text_tertiary)
-        .with_spring("fold-arrow", SpringAnimation::new(GLIDE).to(if is_open { DOWN } else { 0. }), |this, turn| {
-            this.with_transformation(Transformation::rotate(percentage(turn.clamp(0., 1.))))
-        })
+        .with_spring(
+            "fold-arrow",
+            SpringAnimation::new(USUAL_SPRING).to(if is_open { DOWN } else { 0. }),
+            |this, turn| this.with_transformation(Transformation::rotate(percentage(turn.clamp(0., 1.)))),
+        )
         .into_any_element()
 }
 
