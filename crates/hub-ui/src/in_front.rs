@@ -4,9 +4,7 @@
 //! when they have no room, such as a long menu in a small window.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Deferred, ElementId, Hsla, Pixels, Point, Pose, Size, Window, anchored, deferred, div, posed, px};
-
-use crate::motion::{Appears, Opener, PHOTO_CLOSES, PHOTO_OPENS};
+use gpui_kit::{Deferred, Pixels, Size, Window, deferred, px};
 
 /// How much room there has to be between something and the edge of its window.
 pub(crate) const MARGIN: Pixels = px(8.);
@@ -21,22 +19,4 @@ pub fn in_front(content: impl IntoElement, needs: Size<Pixels>, window: &Window)
 pub(crate) fn leaves(content: impl IntoElement, has_to: bool) -> Deferred {
     let front = deferred(content).with_priority(2);
     if has_to { front.beyond_window() } else { front }
-}
-
-/// Something as large as the window, above everything else in it, such as a photo that somebody looks at. It comes out of
-/// what was clicked and goes back there, while the window behind it gets the color of the `ground`.
-pub fn over_window(
-    id: impl Into<ElementId>,
-    opener: Opener,
-    ground: Hsla,
-    content: impl IntoElement,
-    window: &Window,
-) -> Deferred {
-    let id = id.into();
-    let Size { width, height } = window.viewport_size();
-    let ground = posed((id.clone(), "ground"), div().absolute().inset_0().bg(ground));
-    let ground = ground.comes(Pose::AWAY, PHOTO_OPENS).goes(Pose::AWAY, PHOTO_CLOSES);
-    let content = div().relative().size_full().child(content).zooms_out_of(opener, id, window);
-    let whole = div().relative().occlude().w(width).h(height).child(ground).child(content);
-    deferred(anchored().position(Point::default()).child(whole)).with_priority(3)
 }

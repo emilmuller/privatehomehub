@@ -8102,6 +8102,7 @@ dependencies = [
  "hub-soundtrack",
  "hub-talk-ui",
  "hub-ui",
+ "hub-viewer-ui",
  "hub-views",
  "image",
  "jiff 1.1.1",
@@ -8639,6 +8640,7 @@ dependencies = [
  "hub-papers-ui",
  "hub-sites",
  "hub-ui",
+ "hub-viewer-ui",
  "hub-views",
  "hub-wiki-ui",
  "image",
@@ -8778,10 +8780,12 @@ dependencies = [
  "hub-map-ui",
  "hub-position",
  "hub-ui",
+ "hub-viewer-ui",
  "hub-views",
  "hub-words",
  "image",
  "jiff 1.1.1",
+ "tempfile",
  "thumbhash",
  "tokio",
  "tracing",
@@ -9977,6 +9981,19 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "hub-viewer-ui"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-ui",
+ "image",
+ "uuid",
 ]
 
 [[package]]

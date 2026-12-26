@@ -81,6 +81,11 @@ impl Pictures {
         self.failed.contains(&file.preview.as_ref().map_or(file.id, |preview| preview.id))
     }
 
+    /// The same for the picture itself, and not only for what a chat shows of it.
+    pub fn is_damaged(&self, file: &Attachment) -> bool {
+        self.failed.contains(&file.id)
+    }
+
     /// The blur that stands in for a picture.
     pub fn glimpse(&mut self, file: &Attachment) -> Option<Arc<RenderImage>> {
         if let Some(glimpse) = self.glimpses.get(&file.id) {

@@ -18,6 +18,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Groups with their own chat, files, photos, calendars and wiki, the same in every part of the app.
 - Everything shows who can see it. The assistant asks before you share something with more people than it seems meant for, and Settings > Privacy shows what the owner of the hub can and can't see.
 - One place for everything you have to do: what the assistant finds in your email, letters and messages goes on your list in To-do, you can add tasks from photos, files, events and messages, and a checkmark counts everywhere.
+- Photos, videos, email attachments and pictures from chats open in a window of their own, with all the others from the same place next to them. Close it, and you're back where you were.
 - Photos organized into albums automatically. AI only looks at your photos if you allow it, or if it runs at home.
 - Add-ons: send a copy of a page you built to another home, without your data. Whoever gets it sees what it can access and can try it before adding it.
 - Feature requests: what the assistant can't do yet is added to a list in Settings > Customize. You get a notification when it's available, and you can create a GitHub issue from it or send it to a friend's home.

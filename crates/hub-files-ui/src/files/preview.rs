@@ -12,14 +12,12 @@ use hub_ui::{
     motion::{Moving, PHOTO_CLOSES, PHOTO_OPENS, USUAL, follow, mix},
     on_photo, page_bounds,
 };
+use hub_viewer_ui::between;
 use hub_views::files::{deeds::Deed, order, places::Where, things};
 use uuid::Uuid;
 
 use super::{Explorer, as_photo, habits::View, pages::Pages};
-use crate::{
-    cover::{between, whole},
-    text::Reader,
-};
+use crate::{cover::whole, text::Reader};
 
 /// The row with the name.
 const HEAD: f32 = 46.;

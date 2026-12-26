@@ -145,7 +145,7 @@ fn reactions_of(row: &Row) -> impl Iterator<Item = (Uuid, &str)> {
 impl Conversation {
     pub fn new(id: Uuid, chats: Entity<Chats>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let composer = cx.new(|cx| Composer::new(id, chats.clone(), window, cx));
-        let files = cx.new(|cx| Files::new(id, cx));
+        let files = cx.new(|cx| Files::new(id, None, cx));
         let places = Places::of(cx);
         let tasks = TasksOf::new(Thing::new(ThingKind::Conversation, id), cx);
         let changes = [
@@ -1314,7 +1314,7 @@ impl Render for Conversation {
         }
         self.held.keep(&self.scroller, window, cx);
         let popup = self.popup(window, cx);
-        let (viewer, trouble) = self.files.update(cx, |files, cx| (files.viewer(window, cx), files.trouble(cx)));
+        let trouble = self.files.update(cx, Files::trouble);
         let photo_trouble = self.photo_trouble(cx);
         let ended = match self.chat.as_deref() {
             Some(chat) if chat.kind == ChatKind::Direct && (chat.gone || cut_off(chat).is_some()) => {
@@ -1399,6 +1399,5 @@ impl Render for Conversation {
             }))
             .child(floats_below(messages("all", &self.scroller, shown, hub_chat_ui::look::jump(&style)), below))
             .children(popup)
-            .children(viewer)
     }
 }

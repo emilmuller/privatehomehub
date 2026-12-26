@@ -10,12 +10,10 @@ use gpui_kit::{Context, Entity, Pixels, RenderImage, ScrollHandle, Size, Window,
 use hub_app::{Account, online};
 use hub_client::protocol::{File, WallPhoto};
 use hub_ui::{ActiveStyle, Scrolls, for_screen};
+use hub_viewer_ui::filling;
 
 use super::picture_of;
-use crate::{
-    cover::{filling, photo},
-    pictures::Pictures,
-};
+use crate::{cover::photo, pictures::Pictures};
 
 const BETWEEN: f32 = 10.;
 /// So many around the ones in view are kept. A page takes about ten megabytes.

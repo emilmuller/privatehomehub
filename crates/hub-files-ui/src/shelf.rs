@@ -12,7 +12,7 @@ use crate::{
     mosaic::{Room, mosaic, shot_in},
     pictures::{Pictures, take},
     shot::Shot,
-    viewer::Viewer,
+    viewer::apart,
 };
 
 /// Photos between the things of another screen, such as the days of the calendar.
@@ -92,7 +92,7 @@ pub(crate) fn unavailable(
 /// Opens photos in a window of their own, beginning with one of them.
 pub fn show_photos(photos: Vec<WallPhoto>, first: Uuid, cx: &mut App) {
     let index = photos.iter().position(|photo| photo.id == first).unwrap_or(0);
-    if let Some(thing) = Viewer::apart(Arc::new(photos), index) {
+    if let Some(thing) = apart(Arc::new(photos), index) {
         show(thing, cx);
     }
 }

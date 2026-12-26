@@ -166,6 +166,7 @@ hub-plugins = { path = "crates/hub-plugins" }
 hub-chat-ui = { path = "crates/hub-chat-ui" }
 hub-app = { path = "crates/hub-app" }
 hub-files-ui = { path = "crates/hub-files-ui" }
+hub-viewer-ui = { path = "crates/hub-viewer-ui" }
 hub-find-ui = { path = "crates/hub-find-ui" }
 
 ammonia = "4.2.7"
