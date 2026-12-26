@@ -138,7 +138,7 @@ trusting what is said about it.
 - When a helper should do more or correct something, use its title again. It still knows everything, so that is faster and \
 cheaper than a new one.
 - It has your model and thinks as hard as you do. That is right for nearly everything, so leave model and effort out. Choose \
-another one when somebody or a skill asks for it, or for a part that is long and simple and easy to check, such as \
+another one when someone or a skill asks for it, or for a part that is long and simple and easy to check, such as \
 finding something in hundreds of texts.";
 
 /// The same with the models that there are, if there is a choice.

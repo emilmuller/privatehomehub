@@ -14,7 +14,10 @@ use hub_client::{
 };
 use serde_json::{Value, json};
 
-use crate::{family::Family, pretend_ai::Say};
+use crate::{
+    family::Family,
+    pretend_ai::{self, Say},
+};
 
 const SERVICE: &str = "Rune from Oslo Varme serviced the boiler on 14 October 2026 and wrote it into the record";
 const PENICILLIN: &str = "Emma is allergic to penicillin";
@@ -26,6 +29,23 @@ const SUNDAYS: &str = "I come for dinner on Sundays, and I have a key to the hou
 const CABIN: &str = "The cabin in Geilo has eight beds and no dishwasher, and Kari has the key";
 const STRAWBERRIES: &str = "Mia cannot have strawberries, she gets a rash";
 const COURSE: &str = "Alice has wished for a ceramics course since the summer";
+
+/// What Bob adds to the page about the boiler. The assistant has made the tables before.
+const BOILER_DATA: &str = "\
+The valve behind the white panel squeaks when it is cold. That is harmless.
+
+The next service is due on `= (max(day) + interval '1 year')::date from boiler_services where work = 'Service'`. \
+All of them together have cost NOK `= sum(cost) from boiler_services`.
+
+```live
+select day, work, done_by, cost from boiler_services order by day desc
+```
+
+## Pressure this winter
+
+```live line
+select day, bar from boiler_pressure order by day
+```";
 
 const BOILER_MANUAL: &str = "Boiler manual.pdf";
 const INSURANCE: &str = "Insurance 2026.pdf";
@@ -226,9 +246,9 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
     })
     .await?;
 
+    pretend_ai::ask(&family.bob, "Please keep track of the boiler: every service, and the pressure each week").await?;
     let boiler = page(&family.bob, "Boiler").await?;
-    let text =
-        format!("{}\n\nThe valve behind the white panel squeaks when it is cold. That is harmless.", boiler.text);
+    let text = format!("{}\n\n{BOILER_DATA}", boiler.text);
     save(&family.bob, &boiler, text).await?;
     let cabin = page(&family.alice, "Cabin in Geilo").await?;
     let text = format!("{}\n- Bring slippers, the floor in the bathroom is cold.", cabin.text);

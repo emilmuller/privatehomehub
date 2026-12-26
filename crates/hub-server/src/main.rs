@@ -1,11 +1,11 @@
 //! The hub, and what there is to do with it from a terminal.
 
-use std::{io::Write, path::PathBuf, process::ExitCode};
+use std::{fs::OpenOptions, io::Write, path::PathBuf, process::ExitCode, sync::Mutex};
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use hub_protocol::{Folder, PlaceConfig, setup::Said};
-use hub_server::{Config, End, Installed, Maintenance, StartByItself};
+use hub_server::{Config, End, Installed, Maintenance, StartByItself, Wishes};
 use jiff::tz::TimeZone;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::EnvFilter;
@@ -25,15 +25,21 @@ struct Arguments {
 enum Command {
     /// Run the hub. This is the default.
     Run,
-    /// Install the hub on this computer. It starts automatically and updates itself.
+    /// Install the hub on this computer. It starts automatically and updates itself. Needs administrator rights.
     Install {
         /// Don't start the hub when the computer starts.
         #[arg(long)]
         no_automatic_start: bool,
-        /// Write the progress as JSON, for the app.
-        #[arg(long, hide = true)]
-        for_app: bool,
+        /// Install the hub for your own account, without administrator rights. Every program you run can then read its
+        /// data.
+        #[arg(long)]
+        user: bool,
+        /// Write the progress as JSON, for the app. It goes into this file or pipe, or to the output.
+        #[arg(long, hide = true, num_args = 0..=1, default_missing_value = "", value_name = "FILE")]
+        for_app: Option<PathBuf>,
     },
+    /// Remove the hub from this computer. Its data stays.
+    Uninstall,
     /// Stop the running hub.
     Stop,
     /// Turn on or off that the hub starts automatically.
@@ -78,6 +84,7 @@ fn main() -> anyhow::Result<ExitCode> {
 
 async fn start() -> anyhow::Result<ExitCode> {
     let Arguments { config, command } = Arguments::parse();
+    prepare(command.as_ref()).await?;
     let log = tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_env("HOMEHUB_LOG").unwrap_or_else(|_| EnvFilter::new(hub_server::LOG)))
         .with_target(false);
@@ -101,10 +108,14 @@ async fn start() -> anyhow::Result<ExitCode> {
                 End::Update => ExitCode::from(hub_keeper::UPDATE as u8),
             });
         }
-        Some(Command::Install { no_automatic_start, for_app: false }) => install(&config, !no_automatic_start).await,
-        Some(Command::Install { no_automatic_start, for_app: true }) => {
-            install_for_app(&config, !no_automatic_start).await
+        Some(Command::Install { no_automatic_start, user, for_app }) => {
+            let wishes = Wishes { automatic: !no_automatic_start, for_this_user: user };
+            match for_app {
+                None => install(&config, wishes).await,
+                Some(to) => install_for_app(&config, wishes, to).await,
+            }
         }
+        Some(Command::Uninstall) => uninstall().await,
         Some(Command::Stop) => stop(&config).await,
         Some(Command::StartByItself { on }) => start_by_itself(&config, on),
         Some(Command::Licenses) => Ok(hub_licenses::print()?),
@@ -118,6 +129,21 @@ async fn start() -> anyhow::Result<ExitCode> {
         }
     }?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// The installed hub has an account of its own. Whoever does something with its data needs the right to.
+async fn prepare(command: Option<&Command>) -> anyhow::Result<()> {
+    let is_about_data =
+        matches!(command, Some(Command::Recover { .. } | Command::Restore { .. } | Command::RestorePoints { .. }));
+    if !hub_service::is_this() || !is_about_data {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    hub_service::become_the_hub()?;
+    // Nobody else can start its database there.
+    #[cfg(windows)]
+    hub_server::wake().await?;
+    Ok(())
 }
 
 /// One file for each day, in `logs` in the data folder.
@@ -142,8 +168,8 @@ async fn run(config: &Config) -> anyhow::Result<End> {
     .await
 }
 
-async fn install(config: &Config, by_itself: bool) -> anyhow::Result<()> {
-    let installed = hub_server::install(config, by_itself, |words| println!("{words}…")).await?;
+async fn install(config: &Config, wishes: Wishes) -> anyhow::Result<()> {
+    let installed = hub_server::install(config, wishes, |words| println!("{words}…")).await?;
     let name = gethostname::gethostname().to_string_lossy().into_owned();
     match installed {
         Installed::New { setup_link } => println!(
@@ -156,17 +182,41 @@ async fn install(config: &Config, by_itself: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn install_for_app(config: &Config, by_itself: bool) -> anyhow::Result<()> {
-    let say = |said: Said| {
-        // The app may have gone away. The hub is put in place anyway.
-        let _ = writeln!(std::io::stdout(), "{}", serde_json::to_string(&said).expect("words always fit into JSON"));
+async fn install_for_app(config: &Config, wishes: Wishes, to: PathBuf) -> anyhow::Result<()> {
+    let to: Box<dyn Write + Send> = if to.as_os_str().is_empty() {
+        Box::new(std::io::stdout())
+    } else {
+        Box::new(OpenOptions::new().write(true).open(to)?)
     };
-    let installed = hub_server::install(config, by_itself, |words| say(Said::Doing(words.into()))).await;
+    let to = Mutex::new(to);
+    let say = |said: Said| {
+        let words = serde_json::to_string(&said).expect("words always fit into JSON");
+        // The app may have gone away. The hub is put in place anyway.
+        let _ = to.lock().map(|mut to| writeln!(to, "{words}").and_then(|()| to.flush()));
+    };
+    let installed = hub_server::install(config, wishes, |words| say(Said::Doing(words.into()))).await;
     say(match installed {
         Ok(Installed::New { setup_link }) => Said::New { setup_link },
         Ok(Installed::Known) => Said::Known,
         Err(error) => Said::Failed(format!("{error:#}")),
     });
+    Ok(())
+}
+
+async fn uninstall() -> anyhow::Result<()> {
+    // The settings of Windows start this without the right to do it.
+    #[cfg(windows)]
+    if !hub_service::is_administrator() && hub_service::is_this() {
+        println!("Removing the hub…");
+        let again = hub_service::start_as_administrator(&std::env::current_exe()?, &["uninstall"])
+            .and_then(|again| again.wait())
+            .context("The hub wasn't removed")?;
+        anyhow::ensure!(again, "Some files of the hub couldn't be removed");
+        return Ok(());
+    }
+    let data = hub_service::data_folder()?;
+    hub_server::uninstall().await?;
+    println!("The hub was removed. Its data is still in {}.", data.display());
     Ok(())
 }
 
@@ -180,6 +230,9 @@ async fn stop(config: &Config) -> anyhow::Result<()> {
 fn start_by_itself(config: &Config, on: bool) -> anyhow::Result<()> {
     let hub = StartByItself::of(config)?
         .context("Autostart isn't available: homehub-background is missing, or the hub uses an external database")?;
+    if let StartByItself::Service = hub {
+        hub_server::ensure_administrator()?;
+    }
     hub.set(on)?;
     println!("{}", if on { "Autostart is on." } else { "Autostart is off." });
     Ok(())
@@ -215,6 +268,7 @@ async fn maintain(maintenance: &Maintenance, command: Command) -> anyhow::Result
     match command {
         Command::Run
         | Command::Install { .. }
+        | Command::Uninstall
         | Command::Stop
         | Command::StartByItself { .. }
         | Command::Licenses

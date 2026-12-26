@@ -986,10 +986,15 @@ impl Render for DiskForm {
                 // There, the files are already.
                 let others = disks.iter().enumerate().filter(|(_, disk)| !is_home || !disk.holds_the_hub);
                 let rows = others.map(|(index, disk)| {
+                    let bytes = words::size(disk.bytes as i64);
+                    let room = match disk.free {
+                        Some(free) => format!("{} free of {bytes}", words::size(free as i64)),
+                        None => {
+                            format!("{bytes}. In use on the hub's computer. Choosing it makes it unavailable there")
+                        }
+                    };
                     let text = format!(
-                        "{} free of {}{}",
-                        words::size(disk.free as i64),
-                        words::size(disk.bytes as i64),
+                        "{room}{}",
                         if disk.holds_the_hub {
                             ". The hub is on this disk, so this won't help if it fails"
                         } else {

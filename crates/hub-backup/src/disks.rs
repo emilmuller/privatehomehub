@@ -1,7 +1,11 @@
 //! The disks of the computer, for an owner who does not know what a path is.
 
-use std::path::{Path, PathBuf};
+use std::{
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
+use anyhow::anyhow;
 use hub_blobs::{Catalogue, Key};
 use hub_protocol::{Disk, Folder, FoundBackup, PlaceConfig};
 use sysinfo::Disks;
@@ -67,7 +71,40 @@ pub fn free(folder: &Path) -> anyhow::Result<Option<u64>> {
 
 /// Where a backup can go, the best place first. `data` is where the hub is.
 pub fn disks(data: &Path) -> anyhow::Result<Vec<Disk>> {
-    connected(data, |disk| !disk.is_read_only() && disk.total_space() >= SMALLEST)
+    let taken = hub_service::connect_disks();
+    let mut found = connected(data, |disk| !disk.is_read_only() && disk.total_space() >= SMALLEST)?;
+    let taken = taken.into_iter().filter(|disk| disk.bytes >= SMALLEST).map(|disk| Disk {
+        name: disk.name,
+        folder: disk.place.join(FOLDER),
+        files: disk.place.join(FILES),
+        bytes: disk.bytes,
+        free: None,
+        removable: true,
+        holds_the_hub: false,
+    });
+    found.extend(taken);
+    found.sort_by_key(|disk| (disk.holds_the_hub, std::cmp::Reverse(disk.free)));
+    Ok(found)
+}
+
+/// Before the hub uses a folder that it was given. The disk may have been unplugged and be back, or belong to whoever
+/// sits at the computer.
+pub async fn take(folder: &Path) -> anyhow::Result<()> {
+    let folder = folder.to_owned();
+    let taken = tokio::task::spawn_blocking(move || hub_service::take_disk(&folder)).await?;
+    // Whoever needs the folder says better what is wrong if there is no such disk.
+    taken.or_else(|error| if error.kind() == ErrorKind::NotFound { Ok(()) } else { Err(anyhow!("{error}")) })
+}
+
+/// The same for places that somebody misses, which may not be back for a long time.
+pub async fn take_back(places: Vec<PlaceConfig>) {
+    for place in places {
+        if let PlaceConfig::Folder(folder) = place
+            && let Err(error) = take(&folder.path).await
+        {
+            tracing::debug!("{} isn't available: {error}", folder.path.display());
+        }
+    }
 }
 
 fn connected(data: &Path, is_wanted: impl Fn(&sysinfo::Disk) -> bool) -> anyhow::Result<Vec<Disk>> {
@@ -95,12 +132,12 @@ fn connected(data: &Path, is_wanted: impl Fn(&sysinfo::Disk) -> bool) -> anyhow:
             folder: base.join(FOLDER),
             files: base.join(FILES),
             bytes: disk.total_space(),
-            free: disk.available_space(),
+            free: Some(disk.available_space()),
             removable: disk.is_removable(),
             holds_the_hub,
         });
     }
-    found.sort_by_key(|disk| (disk.holds_the_hub, std::cmp::Reverse(disk.free)));
+    found.sort_by(|a, b| a.folder.cmp(&b.folder));
     found.dedup_by(|a, b| a.folder == b.folder);
     Ok(found)
 }
@@ -109,7 +146,11 @@ fn connected(data: &Path, is_wanted: impl Fn(&sysinfo::Disk) -> bool) -> anyhow:
 pub async fn backups(data: &Path) -> anyhow::Result<Vec<FoundBackup>> {
     let data = data.to_owned();
     // A disk that sleeps can take seconds to answer.
-    let disks = tokio::task::spawn_blocking(move || connected(&data, |_| true)).await??;
+    let connect = move || {
+        hub_service::connect_disks();
+        connected(&data, |_| true)
+    };
+    let disks = tokio::task::spawn_blocking(connect).await??;
     let mut found = Vec::new();
     for disk in disks {
         for folder in [disk.folder.parent().map(Path::to_owned), Some(disk.folder.clone())].into_iter().flatten() {
