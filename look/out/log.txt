@@ -11,3 +11,4 @@
 20:21:08 did 8-app.ps1: 0 after 24 s
 20:21:20 did 9-settings.ps1: 0 after 10 s
 20:21:32 did 10-review.ps1: 0 after 9 s
+20:22:03 did 11-try.ps1: 0 after 9 s
