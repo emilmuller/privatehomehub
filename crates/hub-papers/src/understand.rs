@@ -1,7 +1,7 @@
 //! Has a model read a letter, and turns what it wrote down into proposals.
 
 use futures::future::BoxFuture;
-use hub_ai::{Content, Message, Reply, Stop, ToolDefinition};
+use hub_ai::{Content, Message, Reply, ToolDefinition, fill_in};
 use hub_protocol::{
     Audience,
     calendar::{Calendar, CalendarContent, EventDetails, EventStatus, Participant, Repeat, Reply as Answer, When},
@@ -15,7 +15,7 @@ use jiff::{
 use uuid::Uuid;
 
 use crate::{
-    form::{Form, INSTRUCTIONS, Kind, TOOL, Thing, tool},
+    form::{Form, INSTRUCTIONS, Kind, Thing, tool},
     letter::{Letter, MOST_PAGES},
     pay,
     settle::{self, Settled, settle},
@@ -78,9 +78,6 @@ impl Found {
     }
 }
 
-/// How often a model may try to fill in the form. Small ones sometimes get it wrong the first time.
-const TRIES: usize = 3;
-
 const NO_DAY_TO_COUNT_FROM: &str = "\
 Something is due a number of days after the letter, but `written` does not say when the letter is from, or it is a day \
 that has not come yet. Look for the date of the letter or invoice once more. Then call sort_letter again with all of \
@@ -102,46 +99,16 @@ pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Res
     let mut content = vec![Content::Text { text: format!("{}\n\nThe letter:", about_home(known)) }];
     content.extend(letter.content);
     content.push(Content::Text { text: "That was the letter. Call sort_letter now.".into() });
-    let mut messages = vec![Message::User { content }];
-
-    let mut form = None;
-    let mut last = String::new();
-    for _ in 0..TRIES {
-        let reply = ask(INSTRUCTIONS, &[tool()], &messages).await?;
-        anyhow::ensure!(reply.stop != Stop::Refused, "The AI declined to read this");
-        anyhow::ensure!(reply.stop != Stop::Length, "This is too long for the AI");
-        let call = reply.calls().find(|call| call.name == TOOL).cloned();
-        let wrong = match &call {
-            Some(call) => match serde_json::from_value::<Form>(call.input.clone()) {
-                Ok(read) => {
-                    let has_day_to_count_from = written(&read, known).is_some() || !counts_from_letter(&read);
-                    // Whoever is asked for the second time has looked, and there is none.
-                    let is_done = has_day_to_count_from || form.is_some();
-                    form = Some(read);
-                    if is_done {
-                        break;
-                    }
-                    NO_DAY_TO_COUNT_FROM.into()
-                }
-                Err(error) => format!("The form is not right: {error}. Call sort_letter again with all of it."),
-            },
-            None => "Nothing was written down. Call sort_letter.".into(),
-        };
-        last.clone_from(&wrong);
-        messages.push(Message::Assistant(reply));
-        messages.push(match call {
-            Some(call) => Message::Tool {
-                call_id: call.id,
-                name: call.name,
-                output: wrong,
-                is_error: true,
-                pictures: vec![],
-                opens: vec![],
-            },
-            None => Message::user(wrong),
-        });
-    }
-    let form = form.ok_or_else(|| anyhow::anyhow!(last).context("The AI couldn't process this"))?;
+    let tool = tool();
+    let ask = async |messages: &[Message]| ask(INSTRUCTIONS, std::slice::from_ref(&tool), messages).await;
+    let mut has_looked = false;
+    let check = |form: &Form| {
+        let has_day_to_count_from = written(form, known).is_some() || !counts_from_letter(form);
+        // Whoever is asked for the second time has looked, and there is none.
+        let is_done = has_day_to_count_from || std::mem::replace(&mut has_looked, true);
+        (!is_done).then(|| NO_DAY_TO_COUNT_FROM.to_owned())
+    };
+    let form = fill_in(&tool, vec![Message::User { content }], ask, check).await?.form?;
 
     let written = written(&form, known);
     let mut summary = form.summary.trim().to_owned();
@@ -350,12 +317,13 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
-    use hub_ai::{Part, ToolCall};
+    use hub_ai::{Part, Stop, ToolCall};
     use hub_protocol::calendar::CalendarDetails;
     use jiff::civil::date;
     use serde_json::json;
 
     use super::*;
+    use crate::form::TOOL;
 
     fn known() -> Known {
         let calendar = |name: &str, audience| Calendar {

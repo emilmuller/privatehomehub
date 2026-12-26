@@ -17,7 +17,7 @@
 use std::{collections::HashMap, fmt::Write as _, sync::Arc, time::Duration};
 
 use anyhow::Context;
-use hub_ai::{Effort, Message, Model, ToolDefinition};
+use hub_ai::{Message, Request, ToolDefinition, fill_in, left_out};
 use hub_protocol::{
     Audience,
     ai::{
@@ -37,12 +37,11 @@ use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
 
 use crate::{
-    Agents, AskError, HubRequest,
+    Agents, Answered, AskError, HubRequest,
     account::{Account, WorksFor},
     books::{from_word, word},
-    clock, ideas, journal, knowledge,
+    clock, ideas, knowledge,
     secrecy::Secrecy,
-    standins::Candidate,
     tasks::{self, Brief},
     tools::{self, consent::plain},
 };
@@ -705,29 +704,21 @@ async fn ask(account: &Account, new: &[Row]) -> anyhow::Result<Answer> {
         let _ = write!(question, "\n<arrived number=\"{}\">\n{words}\n</arrived>\n", index + 1);
     }
     let system = DECIDE.replace("{person}", &person).replace("{noun}", noun(topic));
-    let messages = [Message::user(question)];
-    let tools = [form()];
-    let request = hub_ai::Request {
-        system: &system,
-        tools: &tools,
-        messages: &messages,
-        job: "what to do about it",
-        ..Default::default()
-    };
-    // It takes little thought, and searching the web would tell others what came in.
-    let at_ease =
-        |one: Candidate| Candidate { model: Model { effort: Effort::Low, web_search: false, ..one.model }, ..one };
-    let line: Vec<_> = account.line_for(AiUse::Reading).await?.into_iter().map(at_ease).collect();
+    let line = account.line_for(AiUse::Reading).await?;
     let occasion = account.occasion("arrivals", format!("Decided what to do about new {}s", noun(topic)));
-    let (who, reply, id) = account.hub.reply_in_turn(&line, &occasion, &request).await?;
-    let dollars = journal::made(&who, &request, reply.usage, 0).dollars;
-    let form = reply.calls().find(|call| call.name == "decide");
-    let form = form.and_then(|call| serde_json::from_value::<Form>(call.input.clone()).ok());
-    let entries = form.map(|form| form.all).unwrap_or_default();
-    Ok(Answer {
-        entries: entries.into_iter().map(|entry| (entry.number, entry)).collect(),
-        asked: Asked { model: who.choice, request: id, dollars: dollars / new.len() as f64 },
-    })
+    let form = form();
+    let ask = async |messages: &[Message]| {
+        let tools = std::slice::from_ref(&form);
+        let request = Request { system: &system, tools, messages, job: "what to do about it", ..Request::default() };
+        account.hub.ask_once(line.clone(), &occasion, request).await
+    };
+    let is_whole = |form: &Form| left_out(form.all.iter().map(|entry| entry.number), new.len());
+    let filled = fill_in(&form, vec![Message::user(question)], ask, is_whole).await?;
+    let dollars: f64 = filled.answers.iter().map(|answered| answered.dollars).sum();
+    let Answered { by, request, .. } = filled.last();
+    let asked = Asked { model: by.clone(), request: *request, dollars: dollars / new.len() as f64 };
+    let entries = filled.form.map(|form| form.all).unwrap_or_default();
+    Ok(Answer { entries: entries.into_iter().map(|entry| (entry.number, entry)).collect(), asked })
 }
 
 /// What the person marked as unread again lately, wherever such things come in.

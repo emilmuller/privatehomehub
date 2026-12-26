@@ -205,7 +205,6 @@ pub type Devices = Box<dyn Fn(Uuid) -> BoxFuture<'static, anyhow::Result<Vec<Dev
 
 pub type People = Box<dyn Fn() -> BoxFuture<'static, anyhow::Result<Vec<PersonSummary>>> + Send + Sync>;
 
-/// What the work for all accounts has in common.
 /// What a model said to a part of the hub.
 pub struct Answered {
     pub reply: Reply,
@@ -217,6 +216,13 @@ pub struct Answered {
     pub dollars: f64,
 }
 
+impl AsRef<Reply> for Answered {
+    fn as_ref(&self) -> &Reply {
+        &self.reply
+    }
+}
+
+/// What the work for all accounts has in common.
 pub struct Shared {
     era: Era,
     settings: Settings,
@@ -325,6 +331,21 @@ impl Shared {
             Payer::Home(person) => (&self.spending, self.settings.limits(*person), *person),
             Payer::Person(own) => (&own.spending, own.limits(), None),
         }
+    }
+
+    /// Asks a model something that takes little thought. Searching the web would tell others what is in the request.
+    async fn ask_once(
+        &self,
+        line: Vec<Candidate>,
+        occasion: &Occasion,
+        request: Request<'_>,
+    ) -> Result<Answered, AskError> {
+        let at_ease =
+            |one: Candidate| Candidate { model: Model { effort: Effort::Low, web_search: false, ..one.model }, ..one };
+        let line: Vec<_> = line.into_iter().map(at_ease).collect();
+        let (who, reply, request) = self.reply_in_turn(&line, occasion, &request).await?;
+        let dollars = cost(&who.model, reply.usage);
+        Ok(Answered { reply, by: who.choice, request, dollars })
     }
 
     /// Asks one after the other until somebody answers, for jobs that nobody watches. When none of them is there, the
@@ -607,7 +628,7 @@ impl Agents {
     ) -> Result<Answered, AskError> {
         let what = if is_small { AiUse::Reading } else { AiUse::Assistant };
         let line = self.line_for(Some(who), what).await?;
-        self.ask_once(line, occasion, Request { system, tools, messages, job: "part of the hub", ..Request::default() })
+        self.0.shared.ask_once(line, occasion, Request { system, tools, messages, job: "part of the hub", ..Request::default() })
             .await
     }
 
@@ -622,7 +643,7 @@ impl Agents {
         messages: &[Message],
     ) -> Result<Answered, AskError> {
         let line = self.line_that_sees(AiSees::Photos, whose, who).await?;
-        self.ask_once(line, occasion, Request { system, tools, messages, job: "photos", ..Request::default() }).await
+        self.0.shared.ask_once(line, occasion, Request { system, tools, messages, job: "photos", ..Request::default() }).await
     }
 
     /// Who looks at these photos, and what that costs. None if nobody may, and no price if it costs nothing.
@@ -706,21 +727,6 @@ impl Agents {
             tracing::error!("Cannot say which model somebody has chosen: {error:#}");
             AskError::NoModel
         })
-    }
-
-    async fn ask_once(
-        &self,
-        line: Vec<Candidate>,
-        occasion: &Occasion,
-        request: Request<'_>,
-    ) -> Result<Answered, AskError> {
-        // None of this takes much thought. Searching the web would tell others what is in the request.
-        let at_ease =
-            |one: Candidate| Candidate { model: Model { effort: Effort::Low, web_search: false, ..one.model }, ..one };
-        let line: Vec<_> = line.into_iter().map(at_ease).collect();
-        let (who, reply, request) = self.0.shared.reply_in_turn(&line, occasion, &request).await?;
-        let dollars = hub_ai::cost(&who.model, reply.usage);
-        Ok(Answered { reply, by: who.choice, request, dollars })
     }
 
     /// One short answer from the model for small jobs, such as a better name for something that is only for this person. None

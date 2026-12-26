@@ -5,7 +5,7 @@ use anyhow::Context;
 use base64::{Engine, prelude::BASE64_STANDARD};
 use futures::future::BoxFuture;
 use hub_agent::{Agents, AskError, Occasion};
-use hub_ai::{Content, Message, Stop, ToolDefinition};
+use hub_ai::{Content, Message, ToolDefinition, fill_in};
 use hub_calendar::{Own, Providers, Ties, Viewer};
 use hub_files::{Diary, DiaryDay, Form, Judge, Judging, Look, Shown, Verdict};
 use hub_home::{Home, PrivateHomes};
@@ -124,9 +124,6 @@ pub struct PhotoJudge {
     pub private_homes: PrivateHomes,
 }
 
-/// Small models sometimes answer in words the first time.
-const TRIES: usize = 2;
-
 impl PhotoJudge {
     /// Whose AI it is: that of a person for what only they see, and that of the home for everybody and for groups. An error
     /// if nobody can say, because then no other one may see the photos.
@@ -144,31 +141,19 @@ impl PhotoJudge {
                 Content::Image { media_type: "image/jpeg".into(), data: BASE64_STANDARD.encode(jpeg) }
             }
         });
-        let mut messages = vec![Message::User { content: content.collect() }];
+        let messages = vec![Message::User { content: content.collect() }];
         let Form { name, about, fields } = look.form;
-        let tool = ToolDefinition { name: name.into(), description: about.into(), input: fields, on_request: false };
-        let mut dollars = 0.;
-        for _ in 0..TRIES {
-            let ask = self.agents.ask_about_photos(
-                (owner, whose),
-                &occasion,
-                look.instructions,
-                std::slice::from_ref(&tool),
-                &messages,
-            );
-            let answered = ask.await?;
-            dollars += answered.dollars;
-            let call = answered.reply.calls().find(|call| call.name == name && call.input.is_object());
-            if let Some(call) = call {
-                return Ok(Verdict::Is(call.input.clone(), dollars));
-            }
-            if answered.reply.stop != Stop::Done {
-                break;
-            }
-            messages.push(Message::Assistant(answered.reply));
-            messages.push(Message::user(format!("Nothing was written down. Call {name}.")));
-        }
-        Ok(Verdict::Never(dollars))
+        let form = ToolDefinition { name: name.into(), description: about.into(), input: fields, on_request: false };
+        let tools = std::slice::from_ref(&form);
+        let ask = async |messages: &[Message]| {
+            self.agents.ask_about_photos((owner, whose), &occasion, look.instructions, tools, messages).await
+        };
+        let filled = fill_in::<serde_json::Map<_, _>, _, _>(&form, messages, ask, |_| None).await?;
+        let dollars = filled.answers.iter().map(|answered| answered.dollars).sum();
+        Ok(match filled.form {
+            Ok(said) => Verdict::Is(said.into(), dollars),
+            Err(_) => Verdict::Never(dollars),
+        })
     }
 }
 
