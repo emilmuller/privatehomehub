@@ -9,7 +9,7 @@ use hub_client::protocol::{
     mail::Change,
     wiki::{AppliesTo, Topic},
 };
-use hub_ui::{ActiveStyle, Button, Card, StyledText};
+use hub_ui::{Button, empty_page, heading};
 use hub_wiki_ui::Instructions;
 use uuid::Uuid;
 
@@ -87,23 +87,22 @@ impl Automatic {
 impl Render for Automatic {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.show_instructions(window, cx);
-        let style = cx.style();
         let has_many = self.mailboxes.len() > 1;
         let each = self.mailboxes.iter().map(|(_, address, view)| {
             // With only one there is nothing to tell apart.
-            let name = has_many.then(|| div().text_strong(&style).truncate().child(address.clone()));
-            div().flex().flex_col().gap(px(8.)).children(name).child(view.clone())
+            let name = has_many.then(|| heading(address.clone(), "", cx));
+            div().flex().flex_col().gap(px(10.)).children(name).child(view.clone())
         });
         let each: Vec<_> = each.collect();
         let nothing = (each.is_empty() && self.post.read(cx).mailboxes.ready().is_some()).then(|| {
             let add = Button::new("add-mailbox", "Add email account").on_click(|_, window, cx| add_mailbox(window, cx));
-            let words = div().flex_1().min_w_0().text_body(&style).child("No email accounts");
-            Card::new().child(div().flex().items_center().gap(px(16.)).child(words).child(add))
+            let words = "Add your email account, and the assistant can handle new emails for you.";
+            empty_page(crate::ENVELOPE, "No email accounts", words, cx).child(div().mt(px(16.)).child(add))
         });
         let is_on = self.mailboxes.iter().any(|(.., view)| view.read(cx).is_on());
         let for_all = self.for_all.clone().filter(|_| is_on).map(|instructions| {
-            let name = div().text_strong(&style).child("Instructions for all mailboxes");
-            div().flex().flex_col().gap(px(8.)).child(name).child(instructions)
+            let name = heading("Instructions for all mailboxes", "", cx);
+            div().flex().flex_col().gap(px(10.)).child(name).child(instructions)
         });
         div().flex().flex_col().gap(px(28.)).children(for_all).children(each).children(nothing)
     }
