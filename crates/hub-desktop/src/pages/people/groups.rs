@@ -7,7 +7,7 @@ use hub_app::{
     Account, Circles, HomePeople, add_group, did_not_work, group_deeds, group_face, online, seen_by_members, words::ago,
 };
 use hub_client::protocol::{Audience, Circle, DeletedCircle, KEEP_DELETED_CIRCLES};
-use hub_ui::{ActiveStyle, Button, Card, Icon, RightClickMenu, StyledText, Tile, smooth};
+use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, Icon, RightClickMenu, StyledText, Tile, heading, smooth};
 use jiff::Timestamp;
 
 use super::first_name;
@@ -24,22 +24,24 @@ pub fn draw(
     let words =
         "Each group has its own chat, files, photos and calendars. The others at home can't see that it exists.";
     let add = Button::new("add-group", "New group").icon(Icon::Add).on_click(|_, window, cx| add_group(window, cx));
-    let heading = div()
-        .flex()
-        .items_center()
-        .gap(px(16.))
-        .child(div().flex_1().min_w_0().child(div().text_strong(&style).child("Groups")).child(quiet(words.into())))
-        .child(add);
+    let head = div().flex().items_end().gap(px(16.)).child(heading("Groups", words, cx).flex_1().min_w_0()).child(add);
     let cards: Vec<_> = Circles::groups(cx).map(|group| card(group, open.clone(), cx)).collect();
     let cards = (!cards.is_empty()).then(|| div().grid().grid_cols(columns).gap(px(12.)).children(cards));
     let deleted: Vec<_> = deleted.iter().map(|group| gone(group, cx)).collect();
     let deleted = (!deleted.is_empty()).then(|| {
-        div().flex().flex_col().gap(px(4.)).pt(px(14.)).child(quiet("Deleted groups".into())).children(deleted)
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .pt(px(14.))
+            .px(CARD_EDGE)
+            .child(quiet("Deleted groups".into()))
+            .children(deleted)
     });
     div()
         .flex()
         .flex_col()
-        .child(heading)
+        .child(head)
         .child(smooth("groups").in_gap(px(0.)).children(cards.map(|cards| div().pt(px(10.)).child(cards))))
         .child(smooth("deleted-groups").in_gap(px(0.)).children(deleted))
         .into_any_element()
@@ -57,12 +59,12 @@ fn card(group: &Circle, open: impl Fn(&Circle, &mut Window, &mut App) + 'static,
         .min_w_0()
         .child(div().text_subtitle(&style).truncate().child(name))
         .child(div().text_caption(&style).text_color(style.colors.text_secondary).truncate().children(members));
-    let line = div().flex().items_center().gap(px(14.)).child(face).child(words);
+    // As far from the side as from above.
+    let line = div().px(px(3.)).flex().items_center().gap(px(14.)).child(face).child(words);
     let content = div()
         .id(ElementId::Uuid(group.id))
-        .p(px(6.))
         .right_click_menu(move |_, _| group_deeds(&asked, false))
-        .child(tile.child(line));
+        .child(tile.whole().child(line));
     Card::new().flush().child(content).into_any_element()
 }
 

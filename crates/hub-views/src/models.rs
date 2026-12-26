@@ -1,6 +1,14 @@
 //! Which of the many models of a provider are worth showing, and which one to suggest.
 
-use hub_protocol::ai::{AiModel, AiOffer, AiProtocol, AiProvider, AiSettings};
+pub mod costs;
+pub mod sources;
+pub mod troubles;
+pub mod uses;
+
+use hub_protocol::ai::{AiChoice, AiEffort, AiModel, AiOffer, AiProtocol, AiProvider, AiSettings};
+use hub_words::and;
+
+use sources::OWN_COMPUTER;
 
 /// The AI reads everything again at every step. More than this costs more than it helps, so the oldest part of a
 /// conversation is summed up from there on.
@@ -194,4 +202,49 @@ pub fn remove(settings: &mut AiSettings, name: &str) {
     }
     let models = &settings.models;
     settings.providers.retain(|provider| models.iter().any(|model| model.provider == provider.name));
+}
+
+pub const PURPOSES: [(Purpose, &str, &str); 3] = [
+    (Purpose::Standin, "Fallback", "Used when the default model isn't available"),
+    (Purpose::First, "Default", "The current default becomes a fallback"),
+    (Purpose::Choice, "Optional", "Anyone can choose it above the chat"),
+];
+
+/// The same for a model that somebody brings for themselves.
+pub const OWN_PURPOSES: [(Purpose, &str, &str); 2] = [
+    (Purpose::First, "Default", "Answers you unless you choose another model"),
+    (Purpose::Choice, "Optional", "You can choose it above the chat"),
+];
+
+/// How hard a model can think, and what that means for whoever chooses it.
+pub const EFFORTS: [(AiEffort, &str, &str); 4] = [
+    (AiEffort::Low, "Low", "Fastest and cheapest"),
+    (AiEffort::Medium, "Medium", "Good for most things"),
+    (AiEffort::High, "High", "Better at hard tasks, but slower"),
+    (AiEffort::Highest, "Max", "Slowest and most expensive"),
+];
+
+pub fn effort_name(effort: AiEffort) -> &'static str {
+    EFFORTS.iter().find(|(one, ..)| *one == effort).map_or("", |(_, name, _)| name)
+}
+
+/// Where it runs and on whose account, such as `Runs on your hub`.
+pub fn where_it_runs(choice: &AiChoice) -> String {
+    match (choice.at_home, choice.own) {
+        (true, false) => "Runs on your hub".into(),
+        (_, true) if choice.plan => format!("Uses your {} plan", choice.provider),
+        _ if choice.provider == OWN_COMPUTER => "Runs on your own computer".into(),
+        (true, true) => format!("Runs on {}", choice.provider),
+        (false, _) => format!("Runs at {}", choice.provider),
+    }
+}
+
+/// Who gets to read `what` when the assistant does, in a sentence. `sends_to` are all that its models are from, as soon as
+/// the hub has said it.
+pub fn where_it_goes(what: &str, sends_to: Option<&[String]>) -> String {
+    let Some(sends_to) = sends_to else { return format!("{what} is sent to the assistant's models.") };
+    match and(sends_to.iter().filter(|one| *one != OWN_COMPUTER)) {
+        Some(outside) => format!("{what} is sent to {outside}, where the assistant's models run."),
+        None => format!("{what} stays at home, because the assistant's models run there."),
+    }
 }

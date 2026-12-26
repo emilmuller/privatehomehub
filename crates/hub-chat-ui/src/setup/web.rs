@@ -4,9 +4,12 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Subscription, Window, div, px};
 use hub_client::protocol::ai::{AiSettings, SearchEngine, WebSearch};
-use hub_ui::{ActiveStyle, Button, Card, Choice, Field, Icon, Link, Picked, motion::Appears, row, smooth};
+use hub_ui::{
+    ActiveStyle, Button, Card, Choice, Field, FormGroup, Icon, Link, Picked, form_block, motion::Appears, row, section,
+    smooth,
+};
 
-use super::{Setup, heading};
+use super::Setup;
 
 const ENGINES: [(SearchEngine, &str, &str); 3] = [
     (SearchEngine::Parallel, "Parallel", "Free, no account needed"),
@@ -57,11 +60,7 @@ impl Setup {
         let line = row(icon, "Search service", about, vec![choice.into_any_element()], true, cx);
         let form = self.choosing.as_ref().map(|choosing| self.search_form(choosing, cx));
         let words = "Claude and OpenAI search the web themselves. This service is used when they can't.";
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(heading("Web search", words, cx))
+        section("Web search", words, cx)
             .child(Card::new().flush().child(line).child(smooth("web-search-form").children(form)))
     }
 
@@ -104,26 +103,16 @@ impl Setup {
             cx.notify();
         });
         let save = Button::new("use-search", "Save").primary().busy(self.is_saving);
-        div()
+        let save =
+            save.disabled(choosing.chosen(cx).is_none()).on_click(cx.listener(|this, _, _, cx| this.use_search(cx)));
+        let buttons = div()
             .flex()
-            .flex_col()
-            .gap(px(14.))
-            .child(field)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .children(keys)
-                    .child(div().flex_1())
-                    .child(Button::cancel("cancel-search").disabled(self.is_saving).on_click(cancel))
-                    .child(
-                        save.disabled(choosing.chosen(cx).is_none())
-                            .on_click(cx.listener(|this, _, _, cx| this.use_search(cx))),
-                    ),
-            )
-            .px(px(16.))
-            .pb(px(16.))
-            .appears("search-form")
+            .items_center()
+            .gap(px(8.))
+            .children(keys)
+            .child(div().flex_1())
+            .child(Button::cancel("cancel-search").disabled(self.is_saving).on_click(cancel))
+            .child(save);
+        div().child(FormGroup::new().in_card().child(field).child(form_block().child(buttons))).appears("search-form")
     }
 }

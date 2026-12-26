@@ -113,6 +113,7 @@ pub struct Browsers {
     folder: PathBuf,
     reach: Reach,
     scale: f32,
+    language: Option<&'static str>,
     sounds: bool,
     inner: Arc<Mutex<Inner>>,
 }
@@ -127,13 +128,20 @@ impl Browsers {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
         }
-        Self { folder, reach, scale: 1., sounds: false, inner: Arc::default() }
+        Self { folder, reach, scale: 1., sounds: false, language: None, inner: Arc::default() }
     }
 
     /// How many pixels of the screen show one of a page, for people who look on. The next browser starts with it.
     #[must_use]
     pub fn sharp(mut self, scale: f32) -> Self {
         self.scale = scale;
+        self
+    }
+
+    /// The language in which pages write days and times, such as `en-GB`. Without it, that of the system decides.
+    #[must_use]
+    pub fn speaking(mut self, language: &'static str) -> Self {
+        self.language = Some(language);
         self
     }
 
@@ -158,6 +166,7 @@ impl Browsers {
             let how = Start {
                 folder: &self.folder,
                 scale: self.scale,
+                language: self.language,
                 profile: None,
                 seals: Some(Seals { sounds: self.sounds }),
             };
@@ -234,6 +243,7 @@ impl Browsers {
             let how = Start {
                 folder: &self.folder,
                 scale: self.scale,
+                language: self.language,
                 profile: profile.map(|profile| (profile, &self.reach)),
                 seals: None,
             };

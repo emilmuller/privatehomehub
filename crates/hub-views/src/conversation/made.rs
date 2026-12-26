@@ -1,25 +1,15 @@
 //! Which model did something: in a few words for the line that is always there, and with everything for those who look.
 
-use gpui_kit::SharedString;
-use hub_client::protocol::{
+use hub_protocol::{
     activity::Sent,
-    ai::{Absence, AiChoice, AiEffort, Cost, CostOf, Instead, Made},
+    ai::{AiChoice, Cost, CostOf, Made},
 };
+use hub_words::{count, dollars};
 
-/// How hard a model can think, and what that means for whoever chooses it.
-pub const EFFORTS: [(AiEffort, &str, &str); 4] = [
-    (AiEffort::Low, "Low", "Fastest and cheapest"),
-    (AiEffort::Medium, "Medium", "Good for most things"),
-    (AiEffort::High, "High", "Better at hard tasks, but slower"),
-    (AiEffort::Highest, "Max", "Slowest and most expensive"),
-];
-
-pub fn effort_name(effort: AiEffort) -> &'static str {
-    EFFORTS.iter().find(|(one, ..)| *one == effort).map_or("", |(_, name, _)| name)
-}
+use crate::models::troubles::why_absent;
 
 /// Which model it was, how many milliseconds all of it took and what it cost, in a few words.
-pub fn in_short(made: &[Made], took: u64) -> Option<SharedString> {
+pub fn in_short(made: &[Made], took: u64) -> Option<String> {
     let mut names: Vec<&str> = Vec::new();
     for one in made {
         if !names.contains(&one.by.name.as_str()) {
@@ -37,11 +27,11 @@ pub fn in_short(made: &[Made], took: u64) -> Option<SharedString> {
     let seconds = took.div_ceil(1000);
     let time = if seconds < 90 { format!("{seconds} s") } else { format!("{} min", (seconds + 30) / 60) };
     let mut words = format!("{who} · {time}");
-    let dollars = made.iter().map(|one| one.dollars).sum::<f64>();
-    if dollars > 0. {
-        words.push_str(&format!(" · {}", price(dollars)));
+    let spent = made.iter().map(|one| one.dollars).sum::<f64>();
+    if spent > 0. {
+        words.push_str(&format!(" · {}", dollars(spent)));
     }
-    Some(words.into())
+    Some(words)
 }
 
 /// Which model it was, and whether anything left the home for it.
@@ -53,10 +43,10 @@ pub fn name_of(by: &AiChoice) -> String {
 }
 
 /// What left the home, one line for each thing and where it went: `duckduckgo.com: Web search: “…”`.
-pub fn sent_in_full(all: &[Sent]) -> Vec<SharedString> {
-    let mut lines: Vec<SharedString> = Vec::new();
+pub fn sent_in_full(all: &[Sent]) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
     for Sent { to, what } in all {
-        let line = format!("{to}: {what}").into();
+        let line = format!("{to}: {what}");
         if !lines.contains(&line) {
             lines.push(line);
         }
@@ -77,7 +67,7 @@ pub fn read_elsewhere(made: &[Made]) -> Vec<Sent> {
 }
 
 /// What the money went to, most of it first.
-pub fn costs(made: &[Made]) -> Vec<SharedString> {
+pub fn costs(made: &[Made]) -> Vec<String> {
     let mut all: Vec<Cost> = Vec::new();
     for cost in made.iter().flat_map(|one| &one.costs) {
         match all.iter_mut().find(|known| known.of == cost.of) {
@@ -96,21 +86,11 @@ pub fn costs(made: &[Made]) -> Vec<SharedString> {
             CostOf::Background => "Background",
             CostOf::Conversation => "Conversation",
             CostOf::Output => "Output",
-            CostOf::WebSearch => return format!("Web search: {}", in_parts_of_a_cent(dollars)).into(),
+            CostOf::WebSearch => return format!("Web search: {}", in_parts_of_a_cent(dollars)),
         };
-        format!("{name}: {} ({} tokens)", in_parts_of_a_cent(dollars), thousands(tokens)).into()
+        format!("{name}: {} ({} tokens)", in_parts_of_a_cent(dollars), count(tokens))
     };
     all.into_iter().map(line).collect()
-}
-
-fn thousands(count: u64) -> String {
-    let digits = count.to_string();
-    let parts: Vec<&str> = digits.as_bytes().rchunks(3).rev().filter_map(|part| str::from_utf8(part).ok()).collect();
-    parts.join("\u{a0}")
-}
-
-pub fn price(dollars: f64) -> String {
-    if dollars < 0.01 { "less than $0.01".into() } else { format!("${dollars:.2}") }
 }
 
 /// To a hundredth of a cent, for whoever wants to know what the parts of an answer cost.
@@ -119,7 +99,7 @@ fn in_parts_of_a_cent(dollars: f64) -> String {
 }
 
 /// The same for each model, with everything there is to know.
-pub fn in_full(made: &[Made]) -> Vec<SharedString> {
+pub fn in_full(made: &[Made]) -> Vec<String> {
     let mut all: Vec<Made> = Vec::new();
     for one in made {
         match all.iter_mut().find(|sum| sum.by == one.by) {
@@ -156,33 +136,19 @@ pub fn in_full(made: &[Made]) -> Vec<SharedString> {
             sum.by.name,
             sum.by.model,
             sum.by.provider,
-            thousands(sum.read),
-            thousands(sum.remembered),
-            thousands(sum.written),
+            count(sum.read),
+            count(sum.remembered),
+            count(sum.written),
         )
-        .into()
     };
     let why = made.iter().filter_map(|one| one.instead.as_ref()).map(why_absent);
-    let mut whys: Vec<SharedString> = Vec::new();
+    let mut whys: Vec<String> = Vec::new();
     for why in why {
         if !whys.contains(&why) {
             whys.push(why);
         }
     }
     whys.into_iter().chain(all.into_iter().map(words)).collect()
-}
-
-fn why_absent(Instead { of, why }: &Instead) -> SharedString {
-    match why {
-        Absence::Unreachable => format!("{of} didn't respond."),
-        Absence::NoCredit => format!("The account for {of} is out of credit."),
-        Absence::PlanUsedUp => format!("Your plan for {of} has reached its usage limit."),
-        Absence::SignedOut => format!("{of} needs you to sign in to its provider again."),
-        Absence::KeyRefused => format!("The provider of {of} rejected the API key."),
-        Absence::LimitReached => format!("{of} is paused because you've reached this month's limit."),
-        Absence::Failed => format!("{of} couldn't continue this chat."),
-    }
-    .into()
 }
 
 #[cfg(test)]

@@ -1,10 +1,10 @@
 //! Tests of [`Entity::draw`], [`Entity::aside`] and [`Window::with_surroundings`]: views that show a part of what another
-//! entity holds, inside of something else.
+//! entity holds, inside of something else. Also of views in something that is laid out apart from the page.
 
 use crate::{
     AnyElement, App, AppContext as _, Bounds, Context, Element, ElementId, Entity, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, Render, Styled as _,
-    TestAppContext, WeakEntity, Window, div, px, uniform_list,
+    InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, Render,
+    StyleRefinement, Styled as _, TestAppContext, WeakEntity, Window, div, px, uniform_list,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -272,4 +272,103 @@ fn a_view_that_is_built_on_its_own_knows_what_is_around_it() {
         cx.notify();
     });
     assert_eq!(deeper, [Some(4); 3]);
+}
+
+/// Something as high as it says, that notes where it was drawn each time it is built.
+struct Block {
+    height: f32,
+    seen: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+}
+
+impl Render for Block {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let seen = self.seen.clone();
+        let note = crate::canvas(move |bounds, _, _| seen.borrow_mut().push(bounds), |_, _, _, _| {});
+        div().w_full().h(px(self.height)).child(note.size_full())
+    }
+}
+
+/// A block above, and under it two that are only laid out once it is known how much room there is: one takes what it
+/// gets, and one is as high as it likes.
+struct Stage {
+    above: Entity<Block>,
+    fixed: Entity<Block>,
+    free: Entity<Block>,
+    builds: Rc<Cell<usize>>,
+}
+
+impl Render for Stage {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.builds.set(self.builds.get() + 1);
+        let fixed = self.fixed.clone().cached(StyleRefinement::default().size_full());
+        let free = self.free.clone();
+        let apart = crate::canvas(
+            move |bounds, window, cx| {
+                let inside = div().size_full().flex().flex_col().child(div().h(px(50.)).child(fixed)).child(free);
+                let mut inside = inside.into_any_element();
+                inside.layout_as_root(bounds.size.into(), window, cx);
+                inside.prepaint_at(bounds.origin, window, cx);
+                inside
+            },
+            |_, mut inside, window, cx| inside.paint(window, cx),
+        );
+        div().size(px(300.)).flex().flex_col().child(self.above.clone()).child(apart.w_full().h(px(200.)))
+    }
+}
+
+#[test]
+fn a_view_with_a_fixed_place_is_built_on_its_own_also_where_it_is_laid_out_apart() {
+    let mut cx = TestAppContext::single();
+    let [above, fixed, free] = [(); 3].map(|()| Rc::new(RefCell::new(Vec::new())));
+    let builds = Rc::new(Cell::new(0));
+    let window = cx.add_window({
+        let (seen, builds) = ([above.clone(), fixed.clone(), free.clone()], builds.clone());
+        move |_, cx| {
+            let [above, fixed, free] = seen.map(|seen| cx.new(|_| Block { height: 20., seen }));
+            Stage { above, fixed, free, builds }
+        }
+    });
+    // How often the whole was built, and where the three were drawn that were built.
+    let mut change = |change: &dyn Fn(&mut Stage, &mut Context<Stage>)| {
+        window.update(&mut cx, |stage, _, cx| change(stage, cx)).unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            if window.invalidator.is_dirty() {
+                window.draw(cx).clear(cx);
+            }
+        })
+        .unwrap();
+        let tops = [&above, &fixed, &free].map(|seen| {
+            let tops = seen.take().into_iter().map(|at| at.top().as_f32());
+            tops.collect::<Vec<_>>()
+        });
+        (builds.replace(0), tops)
+    };
+    let set = |block: &Entity<Block>, height: f32, cx: &mut Context<Stage>| {
+        block.update(cx, |block, cx| {
+            block.height = height;
+            cx.notify();
+        })
+    };
+    change(&|_, _| {});
+    for _ in 0..3 {
+        let built = change(&|stage, cx| set(&stage.fixed, 20., cx));
+        assert_eq!(built, (0, [vec![], vec![20.], vec![]]), "only itself");
+    }
+    // Together with one that is built again as well, and stays as it was.
+    let built = change(&|stage, cx| {
+        set(&stage.above, 20., cx);
+        set(&stage.fixed, 20., cx);
+    });
+    assert_eq!(built, (0, [vec![0.], vec![20.], vec![]]));
+    // With one that is higher now, everything under it moves.
+    let built = change(&|stage, cx| {
+        set(&stage.above, 40., cx);
+        set(&stage.fixed, 20., cx);
+    });
+    assert_eq!(built, (1, [vec![0.], vec![40.], vec![90.]]));
+    // How high this one is can change what is around it, which nobody would find out.
+    let (built, _) = change(&|stage, cx| set(&stage.free, 30., cx));
+    assert_eq!(built, 1);
+    let built = change(&|stage, cx| set(&stage.fixed, 20., cx));
+    assert_eq!(built, (0, [vec![], vec![40.], vec![]]));
 }

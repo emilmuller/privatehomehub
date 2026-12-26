@@ -360,11 +360,10 @@ impl OldTalk {
 
     fn delete(&self, title: &str, window: &mut Window, cx: &mut Context<Self>) {
         let (id, this) = (self.id, cx.weak_entity());
-        Sure::ask(
+        Sure::lose(
             "Delete this imported chat?",
             format!("This deletes “{title}” from all your devices. The original in the other app isn't affected."),
             "Delete",
-            "Cancel",
             move |cx| {
                 let session = Account::session(cx);
                 let answer = online(cx, async move { session.delete_old_chat(id).await });

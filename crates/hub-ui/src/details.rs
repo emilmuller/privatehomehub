@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Role, SharedString, Window, div, px};
 
-use crate::{ActiveStyle, StyledText, fold_arrow, high, smooth};
+use crate::{ActiveStyle, LineAbove, StyledText, fold_arrow, high, smooth};
 
 /// Wide enough for the longest of [`DetailRows`]' own names.
 const NAMES: f32 = 84.;
@@ -115,7 +115,7 @@ impl RenderOnce for Details {
         let is_open = *opened.read(cx);
         let style = cx.style();
         let c = &style.colors;
-        let (side, height, inside) = if self.is_in_list { (10., 32., 32.) } else { (20., 40., 42.) };
+        let (side, height, inside) = if self.is_in_list { (10., 32., 32.) } else { (14., 40., 36.) };
         let line = div()
             .id("line")
             .role(Role::Button)
@@ -142,7 +142,7 @@ impl RenderOnce for Details {
         let rows = div().pl(px(inside)).pr(px(side)).pt(px(2.)).pb(px(16.)).child(self.rows);
         div()
             .id(self.id)
-            .when(!self.is_alone, |this| this.border_t_1().border_color(c.divider))
+            .when(!self.is_alone, |this| this.line_above(&style))
             .child(line)
             .child(smooth("rows").children(is_open.then_some(rows)))
     }

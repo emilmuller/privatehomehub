@@ -8,7 +8,7 @@ use hub_client::protocol::{
     add_ons::{ADD_ONS, HomeRequest, HomeRequests},
     features::{FEATURES, FeatureRequest, FeatureState, Features, OnGitHub},
 };
-use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, StyledText, menu, motion::Appears, place, smooth};
+use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, StyledText, heading, menu, motion::Appears, smooth};
 use uuid::Uuid;
 
 use crate::{ask_assistant, between, delete, form, issue, name, open, settle, share, state_icon, state_words, times};
@@ -256,7 +256,6 @@ impl Requests {
 
 impl Render for Requests {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let body = match &self.all {
             Loaded::Ready(features) => {
                 let features = features.clone();
@@ -266,14 +265,7 @@ impl Render for Requests {
         };
         let add =
             Button::new("add-feature", "New request").icon(Icon::Add).on_click(|_, window, cx| form::add(window, cx));
-        let head = div()
-            .relative()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(place("Feature requests".into()))
-            .child(div().text_subtitle(&style).child("Feature requests"))
-            .child(add);
+        let head = div().flex().items_center().justify_between().child(heading("Feature requests", "", cx)).child(add);
         div().flex().flex_col().gap(px(12.)).child(head).child(body)
     }
 }

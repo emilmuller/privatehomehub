@@ -436,6 +436,7 @@ impl Hub {
         let posts = Posts::open(hub_posts::Setup {
             pool: databases.posts.clone(),
             home: databases.home.clone(),
+            private_homes: databases.private_homes.clone(),
             homes: homes.clone(),
             files: files.clone(),
             index: index.clone(),

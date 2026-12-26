@@ -5,7 +5,7 @@ use gpui_kit::{Anchor, AnyElement, App, Context, SharedString, Window, div, px};
 use hub_app::{Loaded, go_to_screen, seen_by, show, words::ago};
 use hub_client::protocol::add_ons::{ADD_ONS, AddOns, Added, Arrived};
 use hub_elements_ui::{Half, Screens, ask_to_remove, icon};
-use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, StyledText, Tone, menu, motion::Appears, place, smooth};
+use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, StyledText, Tone, menu, motion::Appears, section, smooth};
 
 use crate::{PLACE, decline, end_trial, name, open, trying};
 
@@ -153,7 +153,6 @@ impl AddOnsList {
 
 impl Render for AddOnsList {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let body = match &self.all {
             Loaded::Ready(all) => {
                 let all = all.clone();
@@ -161,8 +160,7 @@ impl Render for AddOnsList {
             }
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
-        let head = div().relative().child(place(PLACE.into())).child(div().text_subtitle(&style).child(PLACE));
         let trouble = self.trouble.clone().map(|words| hub_ui::Notice::new(Tone::Critical, words));
-        div().flex().flex_col().gap(px(12.)).child(head).children(trouble).child(body)
+        section(PLACE, "", cx).children(trouble).child(body)
     }
 }

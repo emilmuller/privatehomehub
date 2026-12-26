@@ -14,9 +14,7 @@ impl Subject for Posts {
     }
 
     async fn thing(&self, me: &Me, id: Uuid) -> Result<Thing, TalkError> {
-        let author: Option<Uuid> =
-            sqlx::query_scalar("select author from posts where id = $1").bind(id).fetch_optional(&self.0.pool).await?;
-        if let Some(author) = author {
+        if let Some(author) = self.author_for(me, id).await? {
             return Ok(Thing::Here { is_mine: author == me.person });
         }
         let away: Option<(Uuid, Uuid)> = sqlx::query_as("select home, theirs from posts_elsewhere where id = $1")
