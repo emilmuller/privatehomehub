@@ -114,7 +114,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: EVENTS,
-        about: "add, change, move and delete events in the calendar",
+        about: "add, change, move and delete calendar events",
         tools: &[<event::SaveEvent as Job>::NAME, <event::DeleteEvent as Job>::NAME],
         guides: &[],
         kinds: &["event"],
@@ -128,7 +128,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "calendars",
-        about: "whole calendars: add, follow, combine, holidays. Also adds contacts to events that are there already",
+        about: "whole calendars: add, follow, combine, holidays. Also adds contacts to events that are there",
         tools: &[of(deeds::CALENDARS)],
         guides: &[Guide::Audience],
         kinds: &[],

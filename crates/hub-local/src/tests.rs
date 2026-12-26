@@ -759,6 +759,8 @@ async fn heavy_commands_wait_for_their_turn() {
         input: json!({ "command": command, "seconds": 2 }),
     };
     let run = |conversation, id, command, heavy| here.tools.perform(call(conversation, id, command, heavy));
+    // They come one after another.
+    let later = |tenths| tokio::time::sleep(Duration::from_millis(100 * tenths));
     let [one, other] = [Uuid::from_u128(1), Uuid::from_u128(2)];
     let began = std::time::Instant::now();
     let light = async {
@@ -769,11 +771,18 @@ async fn heavy_commands_wait_for_their_turn() {
     let (first, light, second, third) = tokio::join!(
         run(one, "first", "sleep 3; echo first >> order.txt", Some("cargo test")),
         light,
-        run(other, "second", "echo second >> order.txt; cat order.txt", Some("npm test")),
-        others.perform(call(Uuid::from_u128(3), "third", "echo third >> order.txt; cat order.txt", Some("make"))),
+        async {
+            later(5).await;
+            run(other, "second", "echo second >> order.txt; cat order.txt", Some("npm test")).await
+        },
+        async {
+            later(10).await;
+            let command = "echo third >> order.txt; cat order.txt";
+            others.perform(call(Uuid::from_u128(3), "third", command, Some("make"))).await
+        },
     );
     assert!(first.unwrap().output.contains("Still running"));
-    assert!(light < std::time::Duration::from_secs(2), "{light:?}");
+    assert!(light < Duration::from_secs(2), "{light:?}");
     let second = second.unwrap().output;
     assert!(second.starts_with("first\nsecond\n"), "{second}");
     let third = third.unwrap().output;

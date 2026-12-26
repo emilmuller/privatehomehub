@@ -722,9 +722,13 @@ on_the_computer!(
 
 #[cfg(test)]
 mod tests {
-    use hub_protocol::ai::Freedom;
+    use hub_protocol::ai::{Computer, Freedom};
+    use serde_json::json;
+    use uuid::Uuid;
 
-    use super::{Plan, Sandbox, is_this_computer, judge, named_kinds, plan, runs_by_itself};
+    use super::{
+        Plan, Sandbox, Wish, is_this_computer, judge, may_run, named_kinds, other_folder, plan, runs_by_itself,
+    };
 
     #[test]
     fn what_a_sandbox_can_hold_needs_no_question() {
@@ -781,6 +785,23 @@ mod tests {
         }
         let is_free = |command: &str| plan(Freedom::Everything, Sandbox::Only, &judge(command), false).is_free;
         assert!(is_free("cargo test") && !is_free("rm -rf .git") && !is_free("git push"));
+
+        let place = Computer {
+            device_id: Uuid::nil(),
+            name: "Their PC".into(),
+            folder: "/people/anna/shop".into(),
+            platform: "macos".into(),
+            freedom: Freedom::Files,
+            is_own: false,
+        };
+        let asks_for = |folder: &str| {
+            let folders = other_folder(&place, "list_files", &json!({ "path": folder })).into_iter().collect();
+            let judged = judge("cargo test");
+            Wish { judged, purpose: "", text: "cargo test", outside: false, hosts: vec![], folders }
+        };
+        assert!(may_run(&place, asks_for("/people/emil"), Sandbox::Only).is_err());
+        assert!(may_run(&place, asks_for("src"), Sandbox::Only).is_ok_and(|asked| asked.is_none()));
+        assert!(may_run(&place, asks_for("/people/emil"), Sandbox::There).is_ok_and(|asked| asked.is_some()));
     }
 
     #[test]
