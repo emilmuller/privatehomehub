@@ -33,7 +33,7 @@ use tokio::{sync::Mutex, sync::mpsc, task::JoinSet};
 use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt;
 
-use crate::app::App;
+use crate::{app::App, relay::Relay};
 
 /// The hub learns within a few seconds how it looks from outside, bit by bit. Devices only have to hear the end of it.
 const SETTLING: Duration = Duration::from_secs(2);
@@ -51,9 +51,10 @@ pub fn router() -> Router<App> {
 async fn who(
     State(away): State<Away>,
     State(vault): State<Vault>,
+    State(relay): State<Relay>,
     _: SignedIn,
 ) -> Result<Json<RemoteAccess>, ApiError> {
-    Ok(Json(RemoteAccess { who: vault.from_anywhere().await?, page: away.page() }))
+    Ok(Json(RemoteAccess { who: vault.from_anywhere().await?, page: away.page(), relay: relay.in_use() }))
 }
 
 async fn switch(
@@ -120,7 +121,8 @@ impl Away {
 
     /// Where browsers sign in. The page only has to be told of relays that are not the usual ones.
     fn page(&self) -> String {
-        let Reach::Internet { relays: Relays::Own(relays), .. } = &self.0.reach else { return PAGE.into() };
+        let Reach::Internet { relays, .. } = &self.0.reach else { return PAGE.into() };
+        let Relays::Own(relays) = relays.now() else { return PAGE.into() };
         let relays: Vec<String> = relays.iter().map(|relay| format!("relay={relay}")).collect();
         format!("{PAGE}#{}", relays.join("&"))
     }

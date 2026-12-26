@@ -154,7 +154,7 @@ Open **People**, then **Other homes**, and invite another home. You get an invit
 
 Connected homes can message and call each other, share albums, and see the posts you share with them.
 
-Hubs and remote devices connect through a relay, which only sees encrypted data. The default is the public relays of [iroh](https://www.iroh.computer), which are meant for testing. To use your own, run `iroh-relay` on a server and start the hub with `--relay https://relay.example.com`. If remote access is off and no home is connected, the hub only uses a relay for meeting links.
+Hubs and remote devices connect through a relay, which only sees encrypted data. The default is the public relays of [iroh](https://www.iroh.computer), which are free but meant for testing. To run your own, open **Settings**, then **Your home**, and choose **Change** next to **Relay**. The app shows a script that turns a small rented Linux server into your relay. The relay gets its certificate and its updates automatically, needs no domain name, and only works for people who know its address. If remote access is off and no home is connected, the hub only uses a relay for meeting links.
 
 ## Manage the hub
 

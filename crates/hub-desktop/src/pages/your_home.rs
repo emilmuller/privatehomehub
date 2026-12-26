@@ -8,12 +8,15 @@ use hub_client::{
 };
 use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, on_off, page, row, smooth, wide};
 
+use super::relay::relay;
+
 pub const YOUR_HOME: Section =
     Section::new("your-home", "Your home", Icon::Home, |window, cx| cx.new(|cx| YourHome::new(window, cx)).into())
         .setting()
         .parts(&[
             Part::of("Remote access", Icon::Home),
             Part::of("Browser access", Icon::Home),
+            Part::of("Relay", Icon::Home),
             Part::of("Weather", Icon::Home),
             Part::of("Start with the computer", Icon::Home),
         ]);
@@ -126,6 +129,8 @@ impl YourHome {
             .when(is_in_charge && known, |this| this.child(self.weather(cx)))
             .children(self.from_anywhere.ready().map(|access| self.away_from_home(access.who, cx)))
             .children(self.from_anywhere.ready().filter(|it| it.who.on).map(|access| self.in_browsers(access, cx)))
+            // Connected homes and guests of meetings need it as well, whether or not devices do.
+            .children(self.from_anywhere.ready().map(|access| relay(&access.relay, cx)))
             .children(self.starts_automatically().map(|starts| self.starts_by_itself(starts, cx)))
     }
 

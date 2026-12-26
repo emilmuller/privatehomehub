@@ -62,6 +62,7 @@ use crate::{
     emergency,
     jobs::{CrashNotices, Crashes},
     manage, passkeys, place, programs,
+    relay::Relay,
     restore::Restore,
     secrets::Secrets,
     set_up, space,
@@ -97,7 +98,8 @@ impl App {
         let Ground { config, data, secrets, identity, databases, live, journal, .. } = *ground;
         let door = Door::new(&config.apps_addresses, ground.apps_address)?;
         let era = hub_backup::era(data)?;
-        let homes = ground.homes(about.listen.port()).await?;
+        let relay = Relay::open(config, databases.vault.clone(), live.clone(), secrets.relay()?).await?;
+        let homes = ground.homes(about.listen.port(), &relay).await?;
         // What earlier versions kept outside of PostgreSQL to search in.
         let _ = tokio::fs::remove_dir_all(data.join("index")).await;
         let index = Index::new();
@@ -236,7 +238,7 @@ impl App {
             era.clone(),
             live.clone(),
             hub_messages::Files { store: files.store().clone(), key: secrets.chat_files_key()? },
-            config.for_guests(secrets.guests()?),
+            config.for_guests(secrets.guests()?, relay.chosen()),
         )
         .await?;
         let chat_ai = ChatAi::open(
@@ -326,7 +328,7 @@ impl App {
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         let away = Away::new(
             secrets.away()?,
-            config.how_far(about.listen.port().checked_add(AWAY_PORT).unwrap_or_default()),
+            config.how_far(about.listen.port().checked_add(AWAY_PORT).unwrap_or_default(), relay.chosen()),
             ground.tls.clone(),
             databases.vault.clone(),
             live.clone(),
@@ -392,6 +394,7 @@ impl App {
             plugins,
             homes,
             away,
+            relay,
             atlas,
             index,
             search_models,
@@ -438,6 +441,7 @@ impl App {
         notices.add(wikis.clone());
         notices.add(self.plugins.clone());
         notices.add(self.weather.clone());
+        notices.add(self.relay.clone());
         notices.add(space::DiskSpace::new(vault.clone(), self.backups.clone()));
         notices.add(set_up::SetUp { home: self.home.clone(), vault: vault.clone() });
         notices.add(emergency::EmergencyRequests { vault: vault.clone(), home: self.home.clone() });
@@ -468,7 +472,7 @@ impl App {
 }
 
 impl Ground<'_> {
-    async fn homes(&self, port: u16) -> anyhow::Result<Homes> {
+    async fn homes(&self, port: u16, relay: &Relay) -> anyhow::Result<Homes> {
         let databases = self.databases;
         let homes = Homes::open(
             databases.homes.clone(),
@@ -477,7 +481,7 @@ impl Ground<'_> {
             self.live.clone(),
             self.secrets.identity()?,
             self.secrets.bridge()?,
-            self.config.how_far(port),
+            self.config.how_far(port, relay.chosen()),
         );
         Ok(homes.await?)
     }

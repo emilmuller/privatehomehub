@@ -9,6 +9,7 @@ mod licenses;
 mod notifications;
 mod people;
 mod privacy;
+mod relay;
 mod security;
 mod updates;
 mod your_home;

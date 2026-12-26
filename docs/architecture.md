@@ -295,6 +295,7 @@ flowchart LR
 | `hub-sound` | Clean sound: takes out echo and noise, and makes everybody equally loud |
 | `hub-line` | The way of a call from one device to the next, and what the hub passes on to whom in a group. No I/O. |
 | `hub-sockets` | The sockets of calls, and threads that wake up on time |
+| `hub-own-relay` | `homehub-relay`: the relay that a home runs itself on a small server, through which its hub is found from anywhere |
 | `hub-relay` | The calls of groups on the hub: gives `hub-line` a thread and sockets for as long as somebody talks |
 | `hub-meet` | Meeting links: the keys that come from one, and what a guest, the hub and the devices of a chat tell each other. No I/O. |
 | `hub-guests` | Guests of meetings on the hub: who is at the door, and the way to their browsers. `page` is what they open. |
@@ -1816,7 +1817,18 @@ People connect their home with those of friends. Everything between homes builds
 - Tailscale would need an account and an app in every home, and both families in one network. A Cloudflare tunnel needs a domain and an account, opens the encryption at Cloudflare, and carries no UDP for calls. Both stay possible for whoever likes them.
 - Nobody publishes where a home is. An invitation contains it, and connected homes tell each other when it changes. A relay that both know is the place to meet again after both have moved.
 - The bridge is only open while there is a connected home or an open invitation. So a hub begins to be reachable when a person decides that, and stops when the last connection ends.
-- Without `--relay` the hub uses the public relays of iroh. They are free, limited in speed and without a promise, so they are for development. A release needs relays of its own: `iroh-relay` is one small program.
+- At first, a hub uses the public relays of iroh. They are free, limited in speed and without a promise. A family that depends on its hub can have a relay of its own instead (`hub-own-relay`, the program `homehub-relay`), on the smallest server that anybody rents out. An administrator chooses it in **Settings > Your home** (`relay.rs` in `hub-server`). `--relay` does the same for whoever starts the hub by hand, and then nobody can change it in the app.
+
+**A relay of one's own.** `homehub-relay` is `iroh-relay` with what a home needs around it:
+
+- *No domain name.* Hubs, devices and browsers only talk to a relay with a certificate that everybody trusts. Let's Encrypt makes those for an IP address as well. They are good for six days, so the relay gets a new one every three, without interrupting anybody.
+- *Only for this home, and whoever it is connected to.* The address of the relay ends in a secret, `https://203.0.113.5/x7Qw…/`, and without it, the server answers that nothing is there. That is all of the access control, because an address is what everybody already hands on: in invitations, in links to meetings, and from hub to hub. Older homes and the page for guests need nothing new.
+- *Nobody has to copy that address.* The hub makes up the secret and puts it into the command that sets up the server, so people only type the IP address of the server. The hub tries that with its secret, and only takes a relay that responds.
+- *Changing it interrupts nobody.* All endpoints of the hub share one choice (`hub_reach::Chosen`). They go to the new relay at once and stay at the old one for another minute, in which connected devices and homes hear where the hub is now. A device that is offline then has to come home once.
+- *It says so when the relay is gone.* The hub looks every five minutes. If the relay has been silent for ten, administrators get a notification. The hub never goes back to the public relays by itself: its owner may not want them, and nobody would look for the hub there.
+- *It can do nothing else on its server.* It talks to the whole internet, so systemd gives it a user that exists only while it runs, one folder, and the ports below 1024. It can't change its own program either: when there is a newer version, it ends, and systemd gets that as an administrator before it starts the relay again. The packages are signed like all others.
+
+`cargo test -p hub-own-relay` lets two endpoints meet that have no other way. The workflow `relay.yml` installs it on a real server, with Pebble in the place of Let's Encrypt.
 
 **Who is there.** iroh knows a hub by an Ed25519 key, which a quantum computer could forge one day. So right after the connection is made, both hubs sign with the ML-DSA key of their identity, over a secret that only the two ends of this connection have. The key exchange has to be X25519 with ML-KEM-768, or the hubs hang up. The key in the invitation is that of the hub, so nobody in between can take its place. People who want to be certain compare two numbers.
 

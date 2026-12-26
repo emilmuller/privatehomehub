@@ -30,5 +30,6 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Widgets on the desktop, and every page as an app in the Start menu. The same widgets are on Home, where you can choose what is shown and how large.
 - Notifications for messages, reminders and questions from the assistant while every window is closed. The app starts with Windows for that, unless you turn it off in Settings.
 - Reply to messages right in the notification on Windows.
+- Your own relay: remote access no longer has to depend on free public relays, which are meant for testing. Settings > Your home shows how to turn a small rented server into a relay that only your home can use.
 - Automatic updates for the hub and the app.
 - Backgrounds and call effects are downloaded the first time you use them.

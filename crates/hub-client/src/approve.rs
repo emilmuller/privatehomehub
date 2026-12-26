@@ -12,7 +12,7 @@ impl Session {
         let mut relays = public_relays();
         let own = self.hub().road.place().map(|place| place.relays).unwrap_or_default();
         relays.extend(own.into_iter().filter(|own| !public_relays().contains(own)));
-        Ok(Request::find(code, &Reach::Internet { relays: Relays::Own(relays), port: 0 }).await?)
+        Ok(Request::find(code, &Reach::Internet { relays: Relays::Own(relays).into(), port: 0 }).await?)
     }
 
     /// Signs this person in there. The hub ends that by itself soon after the page is closed.
