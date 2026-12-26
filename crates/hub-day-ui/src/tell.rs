@@ -62,6 +62,7 @@ fn tell(notice: &Notice, show: fn(&mut App)) -> Nudge {
         says: if is_danger { says } else { Says { name: nothing.clone(), nothing, ..says } },
         open: Rc::new(show),
         or: None,
+        thing: notice.opens.clone().or_else(|| notice.about.clone()),
     }
 }
 
