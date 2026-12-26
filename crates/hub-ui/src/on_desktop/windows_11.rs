@@ -59,6 +59,10 @@ struct Press {
     is_drag: bool,
 }
 
+fn is_ours(window: HWND) -> bool {
+    ALL.with_borrow(|all| all.contains_key(&(window.0 as isize)))
+}
+
 fn is_in_front(window: HWND) -> bool {
     ALL.with_borrow(|all| all.get(&(window.0 as isize)).is_some_and(|known| known.in_front))
 }
@@ -105,7 +109,9 @@ fn arrange(window: HWND) {
     let is_covered = is_desktop_before(window);
     let was_in_front = is_in_front(window);
     // SAFETY: only asks.
-    let is_desktop_used = is_desktop(unsafe { GetForegroundWindow() });
+    let used = unsafe { GetForegroundWindow() };
+    // What is on the desktop belongs to it, also while a menu of it is open.
+    let is_desktop_used = is_desktop(used) || is_ours(used);
     let in_front = is_covered || (was_in_front && is_desktop_used);
     ALL.with_borrow_mut(|all| {
         if let Some(known) = all.get_mut(&(window.0 as isize)) {
@@ -156,12 +162,11 @@ fn is_desktop_before(window: HWND) -> bool {
 
 /// Whether nothing but others of ours is between a window and the desktop.
 fn is_last_before_desktop(window: HWND) -> bool {
-    let is_ours = |other: &HWND| ALL.with_borrow(|all| all.contains_key(&(other.0 as isize)));
     // SAFETY: only asks.
     let next = |window: &HWND| unsafe { GetWindow(*window, GW_HWNDNEXT) }.ok();
     let is_seen = |other: &HWND| unsafe { IsWindowVisible(*other) }.as_bool();
     let mut after =
-        std::iter::successors(next(&window), next).take(4096).filter(|other| is_seen(other) && !is_ours(other));
+        std::iter::successors(next(&window), next).take(4096).filter(|other| is_seen(other) && !is_ours(*other));
     after.next().is_none_or(is_desktop)
 }
 

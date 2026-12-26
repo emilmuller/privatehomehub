@@ -83,7 +83,7 @@ pub fn show(found: &Found, choices: &Choices, albums: usize, importer: &Entity<I
                     Button::new("bring", "Import")
                         .primary()
                         .large()
-                        .disabled(nothing)
+                        .needs(nothing.then_some("Select what to import"))
                         .on_click(move |_, _, cx| start.update(cx, |importer, cx| importer.start(cx))),
                 )
                 .child(Button::new("more", "Add more files").large().on_click(|_, window, cx| ask(false, window, cx)))

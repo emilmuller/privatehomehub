@@ -1,7 +1,10 @@
 use std::{fmt, str::FromStr};
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use crate::{HubKey, chats::NewChat};
 
 /// Who may see something. Every kind of thing uses this, so that sharing is the same everywhere.
 ///
@@ -19,6 +22,8 @@ pub enum Audience {
 }
 
 /// Some of the people at home, who share things that the others do not know of. People call it a group if it has a name.
+///
+/// A group is the same everywhere: it has its own files, photos, calendars, notes and contacts, and one chat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Circle {
     pub id: Uuid,
@@ -26,6 +31,15 @@ pub struct Circle {
     pub name: Option<String>,
     /// In the order of their ids.
     pub people: Vec<Uuid>,
+    /// When somebody last gave it another name or other people. Its chat follows whatever is newest.
+    #[serde(default)]
+    pub changed: Timestamp,
+    /// Who did that. Their apps are the first to tell the chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_by: Option<Uuid>,
+    /// Whose apps start its chat by themselves, because the group was made without one of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_by: Option<Uuid>,
 }
 
 impl Audience {
@@ -52,6 +66,21 @@ const EVERYONE: &str = "Everyone at home";
 const PRIVATE: &str = "Private";
 
 impl Circle {
+    /// These people, without anything that they share.
+    pub fn of(people: Vec<Uuid>) -> Self {
+        Self { id: Uuid::nil(), name: None, people, changed: Timestamp::default(), changed_by: None, chat_by: None }
+    }
+
+    /// What the id of its chat is made of, see [`NewChat::seed`]. So there is never a second one, whoever starts it.
+    pub fn chat_seed(id: Uuid) -> Vec<u8> {
+        [b"group ".as_slice(), id.as_bytes()].concat()
+    }
+
+    /// The id of its chat, which may not have begun yet. The hub of this home keeps it.
+    pub fn chat(id: Uuid, home: HubKey) -> Uuid {
+        NewChat::id_of(home, &Self::chat_seed(id))
+    }
+
     /// Its name, or who is in it: "You and Kari", or "Everyone except Leo".
     pub fn label(&self, me: Uuid, home: &[(Uuid, String)]) -> String {
         if let Some(name) = &self.name {
@@ -95,6 +124,10 @@ pub struct NewCircle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub people: Vec<Uuid>,
+    /// Whether whoever asks starts the chat of the group, too. Then people of other homes can be in it as well, whom only
+    /// the chat knows, so nobody else from home has to be.
+    #[serde(default)]
+    pub starts_chat: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +135,17 @@ pub struct EditCircle {
     pub name: String,
     pub people: Vec<Uuid>,
 }
+
+/// A group that somebody has deleted. Nobody sees anything of it, but everybody who was in it can still bring it back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeletedCircle {
+    pub circle: Circle,
+    pub deleted: Timestamp,
+    pub by: Uuid,
+}
+
+/// How long a deleted group can be brought back. After that, everything in it is gone for good.
+pub const KEEP_DELETED_CIRCLES: jiff::SignedDuration = jiff::SignedDuration::from_hours(30 * 24);
 
 impl fmt::Display for Audience {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -162,7 +206,7 @@ mod tests {
         let home: Vec<(Uuid, String)> = ids.iter().copied().zip(names.map(String::from)).collect();
         let label = |people: &[usize], home: &[(Uuid, String)]| {
             let people = people.iter().map(|index| ids[*index]).collect();
-            Circle { id: Uuid::nil(), name: None, people }.label(ids[0], home)
+            Circle::of(people).label(ids[0], home)
         };
         assert_eq!(label(&[0, 1], &home), "You and Kari");
         assert_eq!(label(&[0, 1, 2], &home), "You, Kari and Leo");
@@ -170,7 +214,7 @@ mod tests {
         assert_eq!(label(&[0, 1, 2, 3, 4], &home[..5]), "You, Ida, Kari and 2 others");
         assert_eq!(label(&[0, 1], &home[..3]), "You and Kari", "it says who is in it as long as that is short");
         assert_eq!(label(&[0], &home), "Only you", "the others are gone");
-        let named = Circle { id: Uuid::nil(), name: Some("Parents".into()), people: vec![ids[0], ids[1]] };
+        let named = Circle { name: Some("Parents".into()), ..Circle::of(vec![ids[0], ids[1]]) };
         assert_eq!(Audience::Circle(named.id).label(ids[0], &home, &[named]), "Parents");
     }
 }

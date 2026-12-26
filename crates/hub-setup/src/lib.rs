@@ -86,8 +86,21 @@ pub fn set_send_to(
     Ok(())
 }
 
+/// Whether the installed app should be set to start with the computer now, which nobody has to do themselves. That is so
+/// once. From then on it is only about what somebody wants, also if they have turned it off in the settings of Windows.
+pub fn is_to_start_by_itself() -> bool {
+    #[cfg(windows)]
+    return is_installed()
+        && windows::is_to_start_by_itself().unwrap_or_else(|error| {
+            tracing::warn!(%error, "Windows does not say whether it is to start the app");
+            false
+        });
+    #[cfg(not(windows))]
+    false
+}
+
 /// What people see in the Start menu and in the settings of the system.
-fn name() -> &'static str {
+pub fn name() -> &'static str {
     if hub_keeper::is_tryout() { "Private Home Hub (test)" } else { "Private Home Hub" }
 }
 

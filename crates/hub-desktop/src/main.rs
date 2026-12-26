@@ -103,7 +103,7 @@ fn main() {
     }
     hub_extras::keep_in(extras());
     // Whoever has to say first who they are sees it meanwhile.
-    if ask.is_some() && !matches!(&remember::people()[..], [person] if person.way_in == remember::WayIn::Open) {
+    if ask.is_some() && !remember::comes_in_quietly() {
         look::first_scene().into_iter().for_each(hub_ui::expect_scene);
     }
     let app = gpui_kit::application().with_assets(hub_ui::Assets);

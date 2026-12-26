@@ -706,8 +706,10 @@ pub fn side_item(
     side_item_with(id, side_icon(icon, cx), name, count, is_here, cx)
 }
 
-/// How wide such an icon is. The names begin below each other, also with something smaller in front of them.
+/// How wide such an icon is.
 const SIDE_ICON: f32 = 18.;
+/// The room for it. A face takes all of it, so the names begin below each other whatever is in front of them.
+const SIDE_FRONT: f32 = 20.;
 
 /// An icon in front of the name of such a row.
 pub fn side_icon(icon: Icon, cx: &App) -> SizedIcon {
@@ -717,7 +719,7 @@ pub fn side_icon(icon: Icon, cx: &App) -> SizedIcon {
     icon.size(wide(SIDE_ICON)).flex_none().text_color(color)
 }
 
-/// The same with anything of up to 18 pixels in front of the name, such as the color of a label.
+/// The same with anything of up to 20 pixels in front of the name, such as the color of a label.
 pub fn side_item_with(
     id: impl Into<ElementId>,
     front: impl IntoElement,
@@ -754,7 +756,7 @@ pub(crate) fn item(
         .px(px(10.))
         .text_body(&style)
         .when(is_here, |this| this.font_weight(FontWeight::SEMIBOLD))
-        .child(div().flex().flex_none().justify_center().min_w(wide(SIDE_ICON)).child(front))
+        .child(div().flex().flex_none().justify_center().min_w(wide(SIDE_FRONT)).child(front))
         .child(div().flex_1().min_w_0().truncate().child(name))
         .children(count.map(|count| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(count)))
 }
@@ -969,7 +971,7 @@ pub(crate) fn tools_veil(tools: Bounds<Pixels>, gone: Pixels, window: &mut Windo
     let style = cx.style();
     let (page, line) = (style.colors.pane, style.colors.divider);
     // Words that shine through between tabs look like a part of their names.
-    let least = if around(window, cx).tabs > px(0.) { 0.97 } else { 0.84 };
+    let least = if around(window, cx).tabs > px(0.) { 0.97 } else { 0.91 };
     let veil = linear_gradient(
         180.,
         linear_color_stop(page.opacity(0.97 * shown), 0.),
