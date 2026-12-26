@@ -6,3 +6,4 @@
 16:52:40 did 2-install.ps1: 0 after 14 s
 16:53:32 did 3-field.ps1: 0 after 48 s
 16:53:53 did 4-cold.ps1: 0 after 19 s
+16:54:30 did 5-pin-window.ps1: 0 after 31 s
