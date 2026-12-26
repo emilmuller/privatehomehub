@@ -109,9 +109,7 @@ impl Explorer {
             }
             Loaded::Loading => {
                 let ring = progress_ring("loading", px(28.), cx);
-                // Most of the time it is there before this can be seen.
-                let shown = self.waiting.at(window, cx).powi(6);
-                return div().flex().justify_center().pt(px(110.)).opacity(shown).child(ring).into_any_element();
+                return div().flex().justify_center().pt(px(110.)).child(ring).into_any_element();
             }
         };
         if files.is_empty() {
@@ -349,7 +347,7 @@ impl Explorer {
                 false => 2.,
             });
             // The words on a page need all the pixels there are.
-            let picture = photo(&it, size > if is_page { 150. } else { 300. }, radius, 1., &self.pictures, window, cx);
+            let picture = photo(&it, size > if is_page { 150. } else { 300. }, radius, &self.pictures, window, cx);
             // In its own shape, so that it can be told whether a photo is upright.
             let (width, height) = (file.width.unwrap_or(1).max(1) as f32, file.height.unwrap_or(1).max(1) as f32);
             let fits = size / width.max(height);
@@ -357,7 +355,7 @@ impl Explorer {
             let (width, height) = ((width * fits).max(least), (height * fits).max(least));
             let picture = div().relative().w(px(width)).h(px(height)).child(picture);
             // Paper is white, and so is what it lies on.
-            let line = cx.style().colors.card_border;
+            let line = cx.style().colors.edge;
             let edge = div().absolute().inset_0().rounded(radius).border_1().border_color(line);
             let on_paper = |this: Div| this.rounded(radius).shadow_sm().child(edge);
             return picture.when(is_page, on_paper).into_any_element();

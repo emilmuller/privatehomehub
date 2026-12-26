@@ -12,9 +12,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, Scrolls,
-    StyledText, TitleBar, Tone, by_night, logo,
-    motion::{ARRIVE, Rise},
-    on_photo, progress_ring, pt, sheet, smooth, switch,
+    StyledText, TitleBar, Tone, by_night, logo, motion::Appears, on_photo, progress_ring, pt, sheet, smooth, switch,
 };
 
 use hub_app::words::{and, explain};
@@ -55,7 +53,7 @@ impl Welcome {
             .px(px(36.))
             .pt(if can_go_back { px(12.) } else { px(36.) })
             .pb(px(28.))
-            .rise((self.page_name(), self.before.len()), 1);
+            .appears((self.page_name(), self.before.len()));
         // The next page may need more room or less.
         let page = div().id("form").min_h_0().scrolls().child(smooth("page").child(page));
         // Beside the earth, or below it where there is no room beside it.
@@ -87,7 +85,7 @@ impl Welcome {
                         .child(page)
                         .children(back)
                         .children(self.hub().map(|hub| self.hub_chip(hub, cx)))
-                        .rise_for(ARRIVE, 16., "panel", 0),
+                        .appears("panel"),
                 ),
         )
     }
@@ -227,7 +225,7 @@ impl Welcome {
             .child(heading(title, text, cx))
             .child(self.notice(cx))
             .child(div().flex().flex_wrap().gap_x(px(14.)).gap_y(px(8.)).children(
-                portraits.into_iter().map(|(turn, portrait)| div().child(portrait).rise(("portrait", turn), turn + 2)),
+                portraits.into_iter().map(|(turn, portrait)| div().child(portrait).appears(("portrait", turn))),
             ))
             .child(Link::new(
                 "tidy",
@@ -301,7 +299,7 @@ impl Welcome {
             } else {
                 Door::new(("door", index), "New hub", "Paste the link it shows to set it up")
             };
-            div().child(door).rise(("door", index), index)
+            div().child(door).appears(("door", index))
         });
         let searching = div()
             .flex()
@@ -378,8 +376,8 @@ impl Welcome {
     fn account(&self, details: &LinkDetails, title: String, text: String, cx: &mut Context<Self>) -> Div {
         let asks = self.asks();
         let action = if details.purpose == LinkPurpose::Recover { "Save and sign in" } else { "Create account" };
-        let first_names: Vec<_> = details.managed_by.iter().filter_map(|name| name.split_whitespace().next()).collect();
-        let managers = and(&first_names);
+        let first_names = details.managed_by.iter().filter_map(|name| name.split_whitespace().next());
+        let managers = and(first_names);
         let (managed, lost) = match &managers {
             None => (None, "Nobody can recover your password for you, so keep it safe.".to_owned()),
             Some(managers) => (

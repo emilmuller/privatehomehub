@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt, AnyElement, App, Bounds, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point, Role,
     SharedString, Size, SpringAnimation, TextLayout, TimedTransformation, Transformation, Window, black, canvas, div,
-    fill, percentage, point, px, svg,
+    fill, percentage, point, px, svg, transparent_black,
 };
 
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
     button::OnClick,
     focus::KeyboardFocus,
     glass::paper,
-    motion::{GLIDE, Late, Lights, moves_in_lists},
+    motion::{Late, Lights, USUAL_SPRING, moves_in_lists},
     pt,
 };
 
@@ -309,7 +309,7 @@ impl RenderOnce for Door {
         let radius = style.metrics.control_radius + px(5.);
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let opens = self.on_click.is_some();
-        let rest = (c.control, c.card_border);
+        let rest = (c.control, transparent_black());
         let lit = if opens { (c.selected, c.selected_border) } else { rest };
         let lamp = div()
             .flex()
@@ -318,7 +318,7 @@ impl RenderOnce for Door {
             .justify_center()
             .size(px(44.))
             .rounded_full()
-            .when(opens, |this| this.bg(c.accent).text_color(c.on_accent))
+            .when(opens, |this| this.bg(c.accent_ground).text_color(c.on_accent))
             .when(!opens, |this| this.bg(c.subtle_hover).text_color(c.text_secondary))
             .child(self.icon.size(px(20.)));
         let words = div()
@@ -475,7 +475,7 @@ impl RenderOnce for Launcher {
 
 /// How many new things there are, in a list.
 pub fn badge(count: usize, style: &Style) -> impl IntoElement + use<> {
-    number(count, style.colors.accent, style.colors.on_accent, style)
+    number(count, style.colors.accent_ground, style.colors.on_accent, style)
 }
 
 /// The same on the icon of an app, where it is red as everywhere else.
@@ -515,19 +515,21 @@ pub fn fold_arrow(is_open: bool, size: Pixels, cx: &App) -> AnyElement {
         .flex_none()
         .size(size)
         .text_color(cx.style().colors.text_tertiary)
-        .with_spring("fold-arrow", SpringAnimation::new(GLIDE).to(if is_open { DOWN } else { 0. }), |this, turn| {
-            this.with_transformation(Transformation::rotate(percentage(turn.clamp(0., 1.))))
-        })
+        .with_spring(
+            "fold-arrow",
+            SpringAnimation::new(USUAL_SPRING).to(if is_open { DOWN } else { 0. }),
+            |this, turn| this.with_transformation(Transformation::rotate(percentage(turn.clamp(0., 1.)))),
+        )
         .into_any_element()
 }
 
 /// A name and a value, for people who like to know exactly.
-pub fn details_row(label: impl Into<SharedString>, value: impl Into<SharedString>, style: &Style) -> impl IntoElement {
+pub fn details_row(label: impl Into<SharedString>, value: impl IntoElement, style: &Style) -> impl IntoElement {
     div()
         .flex()
         .gap(px(16.))
         .child(div().flex_none().w(px(112.)).text_caption(style).child(label.into()))
-        .child(div().flex_1().min_w_0().text_caption(style).text_color(style.colors.text).child(value.into()))
+        .child(div().flex_1().min_w_0().text_caption(style).text_color(style.colors.text).child(value))
 }
 
 /// A ground of its own for words, as wide as the longest of their lines. The box around words that wrap would be as wide

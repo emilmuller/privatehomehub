@@ -7,7 +7,7 @@ use hub_client::{
     protocol::accounts::{NewAccount, OpenedAccount, Part, Places, Registration, Service, SignIn},
 };
 use hub_ui::{
-    ActiveStyle, Button, Field, Icon, Kind, Notice, StyledText, Tone, dialog_buttons, dialog_content, motion::Rise,
+    ActiveStyle, Button, Field, Icon, Kind, Notice, StyledText, Tone, dialog_buttons, dialog_content, motion::Appears,
     on_off, smooth,
 };
 use uuid::Uuid;
@@ -355,14 +355,7 @@ impl SignInForm {
         });
         let rows: Vec<_> = rows.collect();
         let label = if self.asks.choices.len() > 1 { "Use this account for" } else { "Also use this account for" };
-        let card = div()
-            .flex()
-            .flex_col()
-            .rounded(style.metrics.card_radius)
-            .bg(style.colors.card)
-            .border_1()
-            .border_color(style.colors.card_border)
-            .children(rows);
+        let card = div().flex().flex_col().rounded(style.metrics.card_radius).bg(style.colors.card).children(rows);
         Some(
             div()
                 .flex()
@@ -500,7 +493,7 @@ impl PlaceFields {
 impl Render for SignInForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = if self.sets_up { self.setup_form(cx) } else { self.asks(cx) };
-        let content = div().child(content).rise(("sign-in", self.turn), 0);
+        let content = div().child(content).appears(("sign-in", self.turn));
         div()
             .flex()
             .flex_col()

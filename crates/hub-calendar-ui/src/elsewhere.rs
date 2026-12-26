@@ -16,7 +16,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Field, Icon, Notice, StyledText, Tone, close_dialog, dialog_buttons, dialog_content, high,
-    motion::Rise,
+    motion::Appears,
 };
 
 use crate::{
@@ -276,10 +276,10 @@ impl Elsewhere {
                 .items_center()
                 .gap(px(12.))
                 .h(high(34.))
-                .child(div().w(px(3.)).h(px(20.)).rounded_full().bg(tint.solid))
+                .child(div().w(px(3.)).h(px(20.)).rounded_full().bg(tint.plain))
                 .child(div().flex_1().min_w_0().truncate().text_body(&style).child(occurrence.title.clone()))
                 .child(div().flex_none().text_caption(&style).child(words::when(&occurrence.when, self.known.today)))
-                .rise(("next", index), index + 1)
+                .appears(("next", index))
         });
         let rows: Vec<_> = rows.collect();
         div()
@@ -383,7 +383,7 @@ impl Render for Elsewhere {
             Step::GetLink { service } => self.get_link(service, cx),
             Step::Account(steps) => return div().child(steps.clone()),
         };
-        let content = div().child(content).rise(("step", self.turn), 0);
+        let content = div().child(content).appears(("step", self.turn));
         div()
             .flex()
             .flex_col()

@@ -7,8 +7,8 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Entity, ExternalPaths, Role, SharedString, Subscription, Window, deferred,
     div, px,
 };
-use hub_app::{DraggedFiles, go_to, seen_by_icon, seen_by_whom, words};
-use hub_client::protocol::{File, FileKind};
+use hub_app::{AccessChip, DraggedFiles, go_to, seen_by_whom, words};
+use hub_client::protocol::{File, FileKind, search::Named};
 use hub_ui::{
     ActiveStyle, Button, Colors, Field, FileIcon, Icon, OnGlass, Picked, StyledText, Toolbar, Tools, glass, high,
     is_searching, list_folds, open_menu, status_bar, wide,
@@ -333,9 +333,11 @@ impl Explorer {
         let tells = has_room && !matches!(self.here, Where::Top(_));
         let space = self.folders.read(cx).target(&self.here).filter(|_| tells).map(|target| target.space);
         let seen = space.map(|space| {
-            let icon = seen_by_icon(space).size(px(13.)).flex_none();
-            let whom = div().min_w_0().truncate().child(seen_by_whom(space, cx));
-            div().flex().min_w_0().items_center().gap(px(5.)).child(icon).child(whom)
+            let access = match self.here {
+                Where::Folder(id) => AccessChip::new("folder-access", Named::file(id), space),
+                _ => AccessChip::of("folder-access", space, seen_by_whom(space, cx), []),
+            };
+            access.plain()
         });
         let said = self.said.clone().map(|words| div().min_w_0().truncate().child(words));
         let more = match self.here {

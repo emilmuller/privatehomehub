@@ -102,7 +102,7 @@ pub fn draw<Open: Fn(Uuid, &mut App) + Clone + 'static>(
         .left_0()
         .right_0()
         .h(px(9.))
-        .child(div().absolute().top(px(4.)).left_0().right_0().h(px(1.)).bg(c.card_border))
+        .child(div().absolute().top(px(4.)).left_0().right_0().h(px(1.)).bg(c.edge))
         .child(
             div().absolute().top(px(3.)).left_0().w(relative(gone)).h(px(3.)).rounded_full().bg(c.accent.opacity(0.35)),
         )

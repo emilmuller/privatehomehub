@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use hub_app::{
     Account, Circles, GroupPicture, GroupPictures, GroupWays, HomePeople, OnMade, add_group_with, failure, online,
-    words::ago,
+    words::{ago, listed},
 };
 use hub_client::{
     messenger::{Address, ChatView, Emblem, MemberRole, View, Wish},
@@ -485,10 +485,8 @@ impl GroupDialog {
 /// Such as “Emil, Anna and Leo”, or “Emil, Anna and 4 others”.
 fn short(names: &[String]) -> String {
     match names {
-        [] => String::new(),
-        [only] => only.clone(),
-        [others @ .., last] if names.len() <= 4 => format!("{} and {last}", others.join(", ")),
-        [first, second, others @ ..] => format!("{first}, {second} and {} others", others.len()),
+        [first, second, others @ ..] if names.len() > 4 => format!("{first}, {second} and {} others", others.len()),
+        _ => listed(names),
     }
 }
 

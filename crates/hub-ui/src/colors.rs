@@ -1,7 +1,8 @@
-//! The colour system. Every colour in the app has one meaning, and it is the same in every window:
+//! The colour system. Every colour in the app has one meaning, and it is the same in every window. They are made from the
+//! colours of macOS 27 (`hub-colors`):
 //!
 //! - **Neutral** is the rule: text, surfaces, lines and controls. Its greys are those of the system.
-//! - **Accent** is the colour that somebody chose for their computer. It says "this is you": what you can press, what you
+//! - **Accent** is the colour that somebody chose for themselves, and blue to begin with. It says "this is you": what you can press, what you
 //!   have selected, what you said, and today.
 //! - **Waiting** is the only orange. Something is new, or needs you.
 //! - **Critical** is the only red. It is about to be gone, or it went wrong.
@@ -9,15 +10,16 @@
 //! The last two are the same for everybody, and no accent has a say in how well anything can be read.
 //!
 //! No page has colours of its own. Only what belongs to something carries another one: the colour somebody gave a
-//! calendar, a face, a photo, an icon.
+//! calendar, a face, a photo, an icon. That is a [`Hue`], see [`hue`] and [`hue_text`](Colors::hue_text).
 
 use gpui_kit::{Hsla, Rgba, rgba};
+use hub_colors::Hue;
 use hub_glass::Through;
 
 use crate::{
     motion::blend,
     people::colors_of,
-    style::Platform,
+    style::{Platform, Style},
     system::{Accent, Shades},
     window_glass::Transparency,
 };
@@ -29,13 +31,17 @@ pub struct Colors {
     pub text_tertiary: Hsla,
     pub text_disabled: Hsla,
 
-    /// Behind the one thing to do, and what is switched on.
+    /// For whatever is filled with it or has a line in it, such as what is switched on, a progress bar or a dot.
     pub accent: Hsla,
+    /// The same behind words, such as on the one thing to do. A little deeper, so that they read well on it.
+    pub accent_ground: Hsla,
     pub accent_hover: Hsla,
     pub accent_pressed: Hsla,
     pub on_accent: Hsla,
     /// The accent where it has to be read, such as in links.
     pub accent_text: Hsla,
+    /// For the lines of an icon, which can be seen well before words can be read.
+    pub accent_sign: Hsla,
     /// A breath of it, behind what is selected.
     pub selected: Hsla,
     pub selected_border: Hsla,
@@ -55,6 +61,9 @@ pub struct Colors {
     pub alert: Hsla,
     pub critical: Hsla,
     pub critical_background: Hsla,
+    /// The ground of a button that deletes something, and the words on it.
+    pub critical_control: Hsla,
+    pub on_critical_control: Hsla,
     /// Behind a warning that somebody may get hurt, solid and the same everywhere. White words read well on it.
     pub danger: Hsla,
     /// What is new in a text that was changed. What is gone has the critical color.
@@ -92,7 +101,8 @@ pub struct Colors {
     pub in_front: Hsla,
     /// What belongs together on a page.
     pub card: Hsla,
-    pub card_border: Hsla,
+    /// The line around what could not be told from what it lies on, such as paper on a white page.
+    pub edge: Hsla,
     /// Solid, for what floats: menus and dialogs.
     pub flyout: Hsla,
     pub flyout_border: Hsla,
@@ -107,7 +117,6 @@ pub struct Colors {
 
 const WHITE: u32 = 0xffffff;
 const BLACK: u32 = 0x000000;
-const CRITICAL_BY_NIGHT: u32 = 0xff99a4;
 
 /// The ground on which words are the hardest to read, which they are all checked against: what a window looks like with
 /// the worst color behind it.
@@ -152,9 +161,10 @@ struct Greys {
 impl Greys {
     fn of(platform: Platform, dark: bool) -> Self {
         let [window, flyout] = match (platform, dark) {
-            // Measured on macOS 27.
-            (Platform::Windows | Platform::MacOs, true) => [0x252526, 0x323234],
-            (Platform::Windows | Platform::MacOs, false) => [0xededee, 0xfcfcfc],
+            (Platform::Windows | Platform::MacOs, dark) => {
+                let greys = hub_colors::Greys::of(dark);
+                [greys.window, greys.flyout]
+            }
             (Platform::Gnome, true) => [0x2e2e32, 0x36363a],
             (Platform::Gnome, false) => [0xebebed, WHITE],
         }
@@ -172,6 +182,11 @@ impl Colors {
         legible(if dark { light } else { deep }, self.hardest, 5.)
     }
 
+    /// One of the colors of the system for words and small signs, as strong as it takes to be read on a page.
+    pub fn hue_text(&self, hue: Hue) -> Hsla {
+        legible(rgb(hue.ink(luminance(self.pane) <= 0.18)), self.hardest, 4.55)
+    }
+
     /// How a see-through color looks on a page. For parts of a text, whose colors would otherwise lie on each other.
     pub fn on_pane(&self, color: Hsla) -> Hsla {
         over(color, self.pane)
@@ -181,7 +196,7 @@ impl Colors {
     pub(crate) fn new(platform: Platform, dark: bool, accent: Accent, through: Option<Transparency>) -> Self {
         let greys = Greys::of(platform, dark);
         // Darker than what is around it, as in the apps of macOS, and by day lighter.
-        let page = if dark { blend(greys.window, rgb(BLACK), 0.2) } else { rgb(WHITE) };
+        let page = if dark { blend(greys.window, rgb(BLACK), 0.25) } else { rgb(WHITE) };
         let page = page.opacity(through.unwrap_or(Transparency::Off).of_page());
         let pane = over(page, greys.window);
         let ground = words_stand_on(pane, hardest(greys.window, dark, through), dark);
@@ -189,62 +204,70 @@ impl Colors {
         let ink = |opacity| clear(if dark { WHITE } else { BLACK }, opacity);
         let either = |light: Hsla, night: Hsla| if dark { night } else { light };
 
-        let Shades { fill, text } = if dark { accent.dark } else { accent.light };
+        let Shades { plain, fill, text } = if dark { accent.dark } else { accent.light };
+        let sign = |hue: Hue| legible(rgb(hue.ink(dark)), ground, 4.55);
+        let color = |hue: Hue| rgb(hue.fill(dark));
         // White where it reads well, because that is what people know from buttons.
         let on_accent = rgb(if contrast(rgb(WHITE), fill) >= 4.4 { WHITE } else { BLACK });
+        let critical_control = color(Hue::Red).opacity(0.25);
         let said = if dark { legible(fill, rgb(WHITE), 5.5) } else { fill };
         Self {
-            // Pure white glows on a dark page, and a little less of it is read just as fast.
-            text: ink(either_f(dark, 0.9, 0.93)),
-            text_secondary: ink(readable(dark, ground, either_f(dark, 0.62, 0.78), 7.)),
-            text_tertiary: ink(readable(dark, ground, either_f(dark, 0.55, 0.56), 5.)),
-            text_disabled: ink(0.36),
-            accent: fill,
+            text: ink(readable(dark, ground, 0.85, 7.1)),
+            // Apple has 0.5 for this, and 0.26 for what matters less. Both are hard to read when they are small.
+            text_secondary: ink(readable(dark, ground, either_f(dark, 0.5, 0.55), 5.5)),
+            text_tertiary: ink(readable(dark, ground, 0.5, 4.6)),
+            text_disabled: ink(either_f(dark, 0.26, 0.25)),
+            accent: plain,
+            accent_ground: fill,
             accent_hover: blend(fill, ground, 0.1),
             accent_pressed: blend(fill, ground, 0.2),
             on_accent,
             accent_text: legible(text, ground, 4.5),
-            selected: fill.opacity(either_f(dark, 0.1, 0.18)),
-            selected_border: fill.opacity(either_f(dark, 0.32, 0.42)),
-            selected_text: fill.opacity(either_f(dark, 0.3, 0.45)),
+            // By night the accent itself is too dark for thin lines.
+            accent_sign: if dark { legible(text, ground, 4.5) } else { legible(plain, greys.window, 3.) },
+            selected: plain.opacity(either_f(dark, 0.1, 0.18)),
+            selected_border: plain.opacity(either_f(dark, 0.32, 0.42)),
+            selected_text: plain.opacity(either_f(dark, 0.3, 0.45)),
             said,
             on_said: if dark { rgb(WHITE) } else { on_accent },
-            waiting: rgb(0xffb02e),
-            on_waiting: rgb(0x2b1700),
-            waiting_text: legible(either(rgb(0x8f4e00), rgb(0xffc766)), ground, 4.55),
-            waiting_background: either(clear(0xffb02e, 0.2), clear(0xffb02e, 0.13)),
-            alert: rgb(0xe5342b),
-            critical: legible(either(rgb(0xb3261e), rgb(CRITICAL_BY_NIGHT)), ground, 4.55),
-            danger: rgb(0xb3261e),
-            critical_background: either(clear(0xc42b1c, 0.08), clear(0xff5f6d, 0.15)),
-            added: either(rgb(0x12733a), rgb(0x6fdc95)),
-            added_line: either(rgb(0x14a44d), rgb(0x4fd183)),
-            removed_line: either(rgb(0xe23b30), rgb(0xff7a88)),
+            waiting: color(Hue::Orange),
+            on_waiting: rgb(BLACK),
+            waiting_text: sign(Hue::Orange),
+            waiting_background: color(Hue::Orange).opacity(either_f(dark, 0.14, 0.16)),
+            alert: color(Hue::Red),
+            critical: sign(Hue::Red),
+            danger: rgb(Hue::Red.ink(false)),
+            critical_background: color(Hue::Red).opacity(either_f(dark, 0.09, 0.16)),
+            critical_control,
+            on_critical_control: legible(sign(Hue::Red), over(critical_control, ground), 4.55),
+            added: sign(Hue::Green),
+            added_line: color(Hue::Green),
+            removed_line: color(Hue::Red),
             // Filled and without a line around them, as on a Mac. Only what people write in has a line.
-            control: ink(either_f(dark, 0.06, 0.1)),
-            control_hover: ink(either_f(dark, 0.09, 0.14)),
-            control_pressed: ink(either_f(dark, 0.14, 0.19)),
-            control_disabled: ink(either_f(dark, 0.035, 0.05)),
+            control: ink(either_f(dark, 0.075, 0.079)),
+            control_hover: ink(either_f(dark, 0.1, 0.115)),
+            control_pressed: ink(either_f(dark, 0.15, 0.17)),
+            control_disabled: ink(either_f(dark, 0.04, 0.035)),
             control_border: ink(either_f(dark, 0.06, 0.07)),
-            field: either(clear(WHITE, 0.85), ink(0.062)),
-            field_focused: either(rgb(WHITE), greys.window.opacity(0.7)),
-            field_edge: ink(either_f(dark, 0.15, 0.12)),
+            field: either(rgb(WHITE), clear(BLACK, 0.15)),
+            field_focused: either(rgb(WHITE), clear(BLACK, 0.15)),
+            field_edge: ink(either_f(dark, 0.08, 0.05)),
             code: over(ink(either_f(dark, 0.045, 0.065)), greys.flyout),
             subtle_hover: ink(either_f(dark, 0.045, 0.065)),
             subtle_pressed: ink(either_f(dark, 0.08, 0.1)),
             here: ink(0.1),
-            divider: ink(either_f(dark, 0.08, 0.085)),
+            divider: ink(either_f(dark, 0.1, 0.1)),
             window: greys.window,
             page,
             pane,
             hardest: ground,
             in_front: clear(WHITE, either_f(dark, 0.85, 0.11)),
-            card: ink(either_f(dark, 0.032, 0.05)),
-            card_border: ink(either_f(dark, 0.028, 0.035)),
+            card: ink(0.031),
+            edge: ink(either_f(dark, 0.08, 0.1)),
             flyout: greys.flyout,
             flyout_border: ink(either_f(dark, 0.1, 0.11)),
             shadow: clear(BLACK, either_f(dark, 0.16, 0.42)),
-            focus_outer: fill,
+            focus_outer: plain,
             focus_inner: either(clear(WHITE, 0.9), clear(BLACK, 0.7)),
         }
     }
@@ -260,12 +283,16 @@ impl Colors {
             text_tertiary: ink(0.78),
             text_disabled: ink(0.5),
             accent_text: ink(1.),
+            accent_sign: ink(1.),
             accent: ink(1.),
+            accent_ground: ink(1.),
             accent_hover: ink(0.9),
             accent_pressed: ink(0.8),
-            on_accent: self.accent,
+            on_accent: self.accent_ground,
             critical: ink(1.),
             critical_background: shade,
+            critical_control: shade,
+            on_critical_control: ink(1.),
             waiting_text: ink(1.),
             waiting_background: shade,
             control: ink(0.2),
@@ -273,10 +300,15 @@ impl Colors {
             control_pressed: ink(0.34),
             subtle_hover: ink(0.14),
             subtle_pressed: ink(0.22),
-            here: self.accent,
+            here: self.accent_ground,
             divider: ink(0.2),
             ..self.clone()
         }
+    }
+
+    /// Whether these are for what lies on the accent color, where nothing in that color can be seen.
+    pub fn are_on_selected(&self) -> bool {
+        self.accent == self.text
     }
 
     /// For what lies right on a photo, which is dark enough there whatever the app looks like. The photo brings the
@@ -289,6 +321,7 @@ impl Colors {
             text_tertiary: white(0.68),
             text_disabled: white(0.4),
             accent: white(0.96),
+            accent_ground: white(0.96),
             accent_hover: white(0.88),
             accent_pressed: white(0.78),
             on_accent: rgb(0x14171d),
@@ -296,7 +329,9 @@ impl Colors {
             selected_border: white(0.4),
             // As light as they have to be on glass over a photo that is not very dark.
             accent_text: legible(self.accent_text, rgb(0x505050), 4.5),
-            critical: rgb(CRITICAL_BY_NIGHT),
+            accent_sign: legible(self.accent_text, rgb(0x505050), 4.5),
+            critical: rgb(Hue::Red.ink(true)),
+            on_critical_control: white(1.),
             control: white(0.14),
             control_hover: white(0.22),
             control_pressed: white(0.3),
@@ -310,7 +345,7 @@ impl Colors {
             divider: white(0.12),
             // What lies there is a part of the picture that got lighter. It has no edge.
             card: white(0.12),
-            card_border: white(0.),
+            edge: white(0.),
             focus_outer: white(0.95),
             focus_inner: clear(BLACK, 0.6),
             ..self.clone()
@@ -331,6 +366,11 @@ fn readable(dark: bool, ground: Hsla, opacity: f32, least: f32) -> f32 {
 
 fn either_f(dark: bool, light: f32, night: f32) -> f32 {
     if dark { night } else { light }
+}
+
+/// One of the colors of the system, for something that is filled with it, such as a bar of a chart.
+pub fn hue(hue: Hue, style: &Style) -> Hsla {
+    rgb(hue.fill(style.dark))
 }
 
 pub(crate) fn rgb(value: u32) -> Hsla {
@@ -387,25 +427,26 @@ mod tests {
     fn reads_well_on(ground: Hsla, c: &Colors, what: &str) {
         let pairs = [
             (over(c.text, ground), ground, 7.),
-            (over(c.text_secondary, ground), ground, 6.95),
-            (over(c.text_tertiary, ground), ground, 4.95),
-            (over(c.text_secondary, c.window), c.window, 5.5),
+            (over(c.text_secondary, ground), ground, 5.45),
+            (over(c.text_tertiary, ground), ground, 4.55),
+            (over(c.text_secondary, c.window), c.window, 4.5),
             (over(c.text_tertiary, c.window), c.window, 4.),
             (over(c.text, c.flyout), c.flyout, 7.),
             (c.accent_text, ground, 4.45),
-            (c.on_accent, c.accent, 4.4),
+            (c.on_accent, c.accent_ground, 4.4),
             (c.on_said, c.said, 4.4),
             (c.on_waiting, c.waiting, 7.),
             (c.critical, ground, 4.5),
+            (c.on_critical_control, over(c.critical_control, ground), 4.5),
             (c.waiting_text, ground, 4.5),
             (c.of_name("Kari"), ground, 4.95),
             (c.of_name("The Bergs"), ground, 4.95),
         ];
         let selected = c.on_selected();
         let tags = [
-            (selected.text, c.accent, 4.4),
-            (selected.waiting_text, over(selected.waiting_background, c.accent), 4.4),
-            (selected.critical, over(selected.critical_background, c.accent), 4.4),
+            (selected.text, c.accent_ground, 4.4),
+            (selected.waiting_text, over(selected.waiting_background, c.accent_ground), 4.4),
+            (selected.critical, over(selected.critical_background, c.accent_ground), 4.4),
         ];
         for (i, (front, back, least)) in pairs.into_iter().chain(tags).enumerate() {
             let is = contrast(front, back);

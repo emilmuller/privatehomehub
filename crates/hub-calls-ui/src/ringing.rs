@@ -6,10 +6,11 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Div, FontWeight, Hsla, Pixels, Role, SharedString, WeakEntity,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, hsla, point, px, size,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, hsla, point, px, rgb, size,
 };
 use hub_app::{Reveals, reveals};
 use hub_calls::{CallView, Stage};
+use hub_colors::Hue;
 use hub_ui::{
     ActiveStyle, Avatar, FLOATING_SHADOW, Follows, Icon, Style, StyledText, floating_sheet, keep_on_top,
     remove_system_shadow, see_through, window_options,
@@ -22,8 +23,13 @@ const HEIGHT: Pixels = px(104.);
 /// From the edges of the screen.
 const AWAY: Pixels = px(8.);
 
-pub const GREEN: Hsla = Hsla { h: 0.41, s: 0.62, l: 0.40, a: 1. };
-pub const RED: Hsla = Hsla { h: 0.99, s: 0.68, l: 0.50, a: 1. };
+pub fn green() -> Hsla {
+    rgb(Hue::Green.fill(false)).into()
+}
+
+pub fn red() -> Hsla {
+    rgb(Hue::Red.fill(false)).into()
+}
 
 /// Opens a small window in the corner of the screen, above as many others as there are. `keep` hears of it once it is
 /// there, and says whether it is still wanted.
@@ -121,7 +127,7 @@ pub fn in_corner(face: impl IntoElement, name: String, words: impl IntoElement, 
 /// Instead of a face, while the screen may not say who it is.
 pub fn nobody(icon: Icon, width: Pixels) -> Div {
     let icon = icon.size(width * 0.46).plain().text_color(gpui_kit::white());
-    div().flex().flex_none().items_center().justify_center().size(width).rounded_full().bg(GREEN).child(icon)
+    div().flex().flex_none().items_center().justify_center().size(width).rounded_full().bg(green()).child(icon)
 }
 
 struct Ringing {
@@ -162,7 +168,7 @@ impl Render for Ringing {
             .relative()
             .flex_none()
             .size(px(56.))
-            .child(waves(px(56.), GREEN, Duration::from_millis(2600)))
+            .child(waves(px(56.), green(), Duration::from_millis(2600)))
             .child(div().relative().child(picture));
         let words = div()
             .flex()
@@ -172,15 +178,15 @@ impl Render for Ringing {
             .child(sign.text_color(c.text_secondary))
             .child(div().min_w_0().line_clamp(2).child(words));
         let with_video = self.call.video.then(|| {
-            round("video", Icon::Named("video-call"), "Answer with video", GREEN, px(42.)).on_click(answer(true))
+            round("video", Icon::Named("video-call"), "Answer with video", green(), px(42.)).on_click(answer(true))
         });
         let buttons = div()
             .flex()
             .flex_none()
             .gap(px(14.))
-            .child(round("no", Icon::Named("hang-up"), "Decline", RED, px(42.)).on_click(decline))
+            .child(round("no", Icon::Named("hang-up"), "Decline", red(), px(42.)).on_click(decline))
             .children(with_video)
-            .child(round("yes", Icon::Named("call"), "Answer", GREEN, px(42.)).on_click(answer(false)));
+            .child(round("yes", Icon::Named("call"), "Answer", green(), px(42.)).on_click(answer(false)));
         in_corner(face, name, words, buttons.into_any_element(), cx)
     }
 }

@@ -5,8 +5,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, Pixels, Point, Role, SharedString,
     Stateful, Toggled, Window, div, px,
 };
-use hub_app::drag_label;
-use hub_chat_ui::days::short_time;
+use hub_app::{drag_label, words::short_time};
 use hub_client::protocol::mail::{Draft, DraftState, Label, Party, ThreadLine};
 use hub_ui::{ActiveStyle, Icon, StyledText, high};
 use jiff::ZonedDateTime;

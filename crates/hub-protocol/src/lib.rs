@@ -3,6 +3,7 @@
 //! This crate does no I/O and knows nothing about encryption, so every other crate can depend on it cheaply.
 
 pub mod about;
+pub mod access;
 pub mod accounts;
 pub mod activity;
 pub mod ai;
@@ -23,6 +24,7 @@ mod edit;
 pub mod emergency;
 mod era;
 mod facts;
+pub mod features;
 mod files;
 pub mod front;
 mod home_photos;

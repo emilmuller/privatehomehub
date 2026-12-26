@@ -53,7 +53,7 @@ pub fn circle(task: &Occurrence, size: f32, tint: Tint, cx: &mut Context<Calenda
     let done = done(task)?;
     let name = if done { "Mark as not done" } else { "Mark as done" };
     let shown = if done { tint.faded(&cx.style()) } else { tint };
-    let circle = Tick::new("tick", name, done).size(px(size)).color(shown.solid, shown.on_solid).sparks(tint.solid);
+    let circle = Tick::new("tick", name, done).size(px(size)).color(shown.plain, shown.on_plain).sparks(tint.plain);
     if task.check.is_none() {
         return Some(circle.into_any_element());
     }

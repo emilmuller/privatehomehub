@@ -140,7 +140,7 @@ impl Render for Pages {
         let pages = self.shapes.iter().enumerate().map(|(page, (across, down))| {
             let ready = self.drawn.get(&page).cloned();
             let under = self.first.as_ref().filter(|_| page == 0 && ready.is_none());
-            let under = under.map(|first| photo(first, true, px(0.), 1., &self.pictures, window, cx));
+            let under = under.map(|first| photo(first, true, px(0.), &self.pictures, window, cx));
             let ready = ready.map(|image| filling(image, px(0.), 1.));
             div()
                 .relative()

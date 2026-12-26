@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels};
-use hub_app::several_faces;
+use hub_app::{several_faces, words::listed};
 use hub_client::messenger::{ChatKind, ChatView, Emblem, MemberRole, MemberView, Reach};
 use hub_ui::{Avatar, Faces, GROUP, emoji_face};
 use uuid::Uuid;
@@ -30,12 +30,12 @@ pub fn silence(chat: &ChatView) -> Option<String> {
     }
     let away = others(chat).filter(|member| member.reach == Reach::Away).filter_map(|member| member.home.as_deref());
     let away: Vec<&str> = away.collect::<BTreeSet<_>>().into_iter().collect();
-    let homes = match away.as_slice() {
-        [] => return None,
-        [home] => (*home).to_owned(),
-        [homes @ .., last] => format!("{} and {last}", homes.join(", ")),
+    let are = match away.len() {
+        0 => return None,
+        1 => "is",
+        _ => "are",
     };
-    Some(format!("{homes} {} offline. Messages will be delivered later.", if away.len() == 1 { "is" } else { "are" }))
+    Some(format!("{} {are} offline. Messages will be delivered later.", listed(&away)))
 }
 
 /// The other person, or the photo or the emoji of a group, or a few of those in it.
@@ -61,7 +61,7 @@ pub fn names_in(chat: &ChatView) -> Vec<(String, Option<Uuid>)> {
 /// The face of a member.
 pub fn member_face(id: u64, member: &MemberView, size: Pixels, cx: &App) -> AnyElement {
     match member.role {
-        MemberRole::Ai => ai_face(id, member.home.as_deref(), size, false, cx),
+        MemberRole::Ai => ai_face(id, member.home.as_deref(), size, Default::default(), cx),
         _ => Avatar::new(member.name.clone()).of(member.person).size(size).into_any_element(),
     }
 }

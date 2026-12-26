@@ -27,7 +27,7 @@ pub struct CalendarDetails {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    /// Such as `#3F7AE0`. Apps adjust it to their light and dark looks.
+    /// Such as `#0088FF`, best one of [`COLORS`](crate::colors::COLORS). Apps adjust it to their light and dark looks.
     pub color: String,
     /// One emoji, such as `⚽`, that stands for its events.
     #[serde(default, skip_serializing_if = "Option::is_none")]

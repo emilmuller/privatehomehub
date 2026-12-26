@@ -16,11 +16,7 @@ use hub_app::{Account, online, own_folder};
 use hub_browser::{BrowserError, Held, MouseButton as Pressed, Press, Sealed, Size, in_browsers};
 use hub_client::protocol::screens::{Act, OnDevice, ShowProgram};
 use hub_sealed::{Begin, Said, Tell, Theme, Under, addresses};
-use hub_ui::{
-    ActiveStyle, Button, Icon, OnGlass, Style, StyledText, glass,
-    motion::{Fades, Rise},
-    progress_ring,
-};
+use hub_ui::{ActiveStyle, Button, Icon, OnGlass, Style, StyledText, glass, motion::Appears, progress_ring};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -718,7 +714,7 @@ impl Runner {
                 true => picture.w(drawn.width).h(drawn.height),
                 false => picture.size_full().object_fit(ObjectFit::Fill),
             };
-            div().size_full().overflow_hidden().child(picture).shown("program shows", true)
+            div().size_full().overflow_hidden().child(picture).appears("program shows")
         });
         let is_begun =
             matches!(self.stage, Stage::New | Stage::Begins | Stage::Runs | Stage::Still { has_none: false, .. });
@@ -797,7 +793,7 @@ impl Runner {
             .on_click(cx.listener(|this, _, _, cx| this.end(cx)));
         let open = Button::icon_only("large", Icon::Apart, "Open in new window").small().on_click(open_large(cx));
         let tools = div().flex().p(px(2.)).rounded_full().on_glass(glass(px(16.)).thick(0.7));
-        let tools = tools.child(restart).child(open).rise("tools of a program", 0);
+        let tools = tools.child(restart).child(open).appears("tools of a program");
         div().absolute().top(-TOOLS).right(px(12.)).child(tools)
     }
 }
@@ -826,7 +822,7 @@ impl Render for Runner {
         }
         let is_used = self.focus.is_focused(window) && self.sealed.is_some();
         // Whoever presses keys has to know who hears them.
-        let edge = if is_used { c.accent } else { c.card_border };
+        let edge = if is_used { c.accent } else { c.edge };
         let edge = div().absolute().inset_0().rounded(radius).border_1().border_color(edge);
         let has_tools = self.is_near && self.sealed.is_some() && self.held.is_none();
         let tools = has_tools.then(|| self.tools(cx));

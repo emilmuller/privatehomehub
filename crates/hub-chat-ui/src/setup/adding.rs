@@ -7,7 +7,7 @@ use hub_app::{Account, Loaded, online};
 use hub_client::protocol::ai::{AiOffer, AiPrice, AiProtocol, AiProvider};
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Choice, Field, Icon, Link, Notice, Picked, Scrolls, StyledText, Tone,
-    close_dialog, dialog_buttons, dialog_content, motion::Rise, open_dialog, progress_ring,
+    close_dialog, dialog_buttons, dialog_content, motion::Appears, open_dialog, progress_ring,
 };
 
 use super::{
@@ -581,7 +581,7 @@ impl Setup {
             .child(models)
             .children(room)
             .children(purpose)
-            .rise("connected", 0)
+            .appears("connected")
     }
 
     /// For services with hundreds of models.

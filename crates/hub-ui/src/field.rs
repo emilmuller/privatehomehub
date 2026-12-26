@@ -2,12 +2,7 @@ use gpui_kit::component::input::{Input, InputContentType, InputState, Textarea, 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, ElementId, Entity, Focusable, Pixels, SharedString, Window, div, px, transparent_black};
 
-use crate::{
-    ActiveStyle, Icon, OnGlass, Style, StyledText,
-    glass::capsule,
-    motion::{Late, Warm, blend},
-    smooth,
-};
+use crate::{ActiveStyle, Icon, OnGlass, Style, StyledText, focus::field_ring, glass::capsule, motion::Late, smooth};
 
 /// A text field with its label, and a hint or an error under it.
 #[derive(IntoElement)]
@@ -127,7 +122,8 @@ impl RenderOnce for Field {
         let state = self.state.clone();
         let id = ElementId::from(("field", self.state.entity_id()));
         let line = if failed { c.critical } else { c.accent };
-        let (rest, lit) = match self.in_toolbar {
+        let on_glass = is_search || self.in_toolbar;
+        let (rest, lit) = match on_glass {
             // The glass is its ground.
             true => ((transparent_black(), transparent_black()), (transparent_black(), line)),
             false => ((c.field, c.field_edge), (c.field_focused, line)),
@@ -147,7 +143,9 @@ impl RenderOnce for Field {
             .text_color(c.text)
             .letters(style.metrics.body);
 
-        let glass = self.in_toolbar.then(|| capsule(radius));
+        let glass = on_glass.then(|| capsule(radius));
+        let is_lit = focused || failed;
+        let (ground, edge) = if is_lit { lit } else { rest };
         let control = div()
             .id(id.clone())
             .relative()
@@ -160,6 +158,8 @@ impl RenderOnce for Field {
             .rounded(radius)
             .when_some(glass, |this, glass| this.on_glass(glass))
             .border_1()
+            .bg(ground)
+            .border_color(edge)
             .text_body(&style)
             .on_click(move |_, window, cx| state.update(cx, |state, cx| state.focus(window, cx)))
             .children(self.icon.map(|icon| icon.size(px(16.)).relative().plain().text_color(c.text_secondary)))
@@ -169,20 +169,7 @@ impl RenderOnce for Field {
                     div().absolute().inset_0().flex().items_center().child(words)
                 }),
             ))
-            .warm(&id, focused || failed, move |this, t| {
-                // Light spills over the edge of the field you are typing in.
-                let spill = px(3.5 * t);
-                this.bg(blend(rest.0, lit.0, t)).border_color(blend(rest.1, lit.1, t)).when(t > 0.01, |this| {
-                    this.child(
-                        div()
-                            .absolute()
-                            .inset(-spill - px(1.))
-                            .rounded(radius + spill)
-                            .border(spill)
-                            .border_color(line.opacity(0.24 * t)),
-                    )
-                })
-            });
+            .children(is_lit.then(|| field_ring("field-ring", radius, line)));
 
         let words = match (self.error, self.hint) {
             (Some(error), _) => Some(
@@ -257,7 +244,8 @@ impl RenderOnce for LongField {
         let c = &style.colors;
         let focused = self.state.focus_handle(cx).is_focused(window);
         let id = ElementId::from(("long-field", self.state.entity_id()));
-        let (rest, lit) = ((c.field, c.field_edge), (c.field_focused, c.accent));
+        let (ground, edge) = if focused { (c.field_focused, c.accent) } else { (c.field, c.field_edge) };
+        let radius = style.metrics.control_radius;
         let text = Textarea::new(&self.state)
             .appearance(false)
             .h(self.height)
@@ -272,10 +260,15 @@ impl RenderOnce for LongField {
             .gap(px(5.))
             .when(!self.label.is_empty(), |this| this.child(div().text_label(&style).child(self.label)))
             // The text has room of its own around it.
-            .child(div().rounded(style.metrics.control_radius).border_1().child(text).warm(
-                &id,
-                focused,
-                move |this, t| this.bg(blend(rest.0, lit.0, t)).border_color(blend(rest.1, lit.1, t)),
-            ))
+            .child(
+                div()
+                    .relative()
+                    .rounded(radius)
+                    .border_1()
+                    .bg(ground)
+                    .border_color(edge)
+                    .child(text)
+                    .children(focused.then(|| field_ring(id, radius, c.accent))),
+            )
     }
 }

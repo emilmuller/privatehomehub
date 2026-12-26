@@ -424,7 +424,7 @@ impl MailPage {
         if let Place::Inbox(_) = place {
             let others = words::KINDS.into_iter().filter(|kind| !known.iter().all(|line| line.kind == *kind));
             for (index, kind) in others.enumerate() {
-                let picked = Picked::from(words::kind(kind));
+                let picked = Picked::from(kind.name());
                 let picked =
                     if index == 0 { picked.heading("Show mail from this sender in").divided() } else { picked };
                 add(picked, Deed::Change(Change::Sort(kind)));
@@ -556,7 +556,7 @@ impl MailPage {
         let ons: Vec<(Uuid, bool)> = all.iter().map(|label| (label.id, has(label))).collect();
         let style = cx.style();
         let options = all.iter().zip(&ons).map(|(label, (_, on))| {
-            Picked::from(label.name.clone()).color(Tint::of(&label.color, &style).solid).chosen(*on)
+            Picked::from(label.name.clone()).color(Tint::of(&label.color, &style).plain).chosen(*on)
         });
         let new = Picked::from("New label").icon(Icon::Add);
         let options = options.chain([if all.is_empty() { new } else { new.divided() }]).collect();

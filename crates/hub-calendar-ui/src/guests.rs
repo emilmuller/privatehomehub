@@ -5,11 +5,15 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Div, Hsla, Role, SharedString, Stateful, component::tooltip::Tooltip, div, px,
 };
-use hub_app::{Account, Go, Reference, did_not_work, online, seen_by, seen_by_icon, seen_by_whom, who_can_see};
+use hub_app::{
+    AccessChip, Account, Go, Reference, did_not_work, online, seen_by, seen_by_icon, seen_by_whom, who_can_see,
+    words::listed,
+};
 use hub_client::protocol::{
     Audience,
     calendar::{Calendar, Guest, Reply},
     mail::{EventGuest, News},
+    search::Named,
 };
 use hub_ui::{ActiveStyle, Avatar, Button, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog, menu};
 use uuid::Uuid;
@@ -57,20 +61,15 @@ pub fn row(guest: &Guest, known: Option<&EventGuest>, event: Option<Uuid>, cx: &
         Some(News::Cancel) => Some("Sending a cancellation…".to_owned()),
         None => (!known.words.trim().is_empty()).then(|| format!("“{}”", known.words.trim())),
     });
-    let seen_by = format!("Visible to: {}", seen_by_whom(guest.audience, cx));
-    let seen_by_icon = seen_by_icon(guest.audience).size(px(13.)).text_color(c.text_secondary);
-    let seen_by_icon = div()
-        .id("seen-by")
-        .flex_none()
-        .child(seen_by_icon)
-        .tooltip(move |window, cx| Tooltip::new(seen_by.clone()).build(window, cx));
+    let access = SharedString::from(format!("guest-access-{}", guest.contact));
+    let access = AccessChip::new(access, Named::thing(guest.contact), guest.audience).icon_only();
     let name = div().flex().items_center().gap(px(6.)).child(div().truncate().child(guest.name.clone()));
     let words = div()
         .flex()
         .flex_col()
         .flex_1()
         .min_w_0()
-        .child(name.child(seen_by_icon))
+        .child(name.child(access))
         .children(more.map(|more| div().text_caption(&style).child(more)));
     let id = SharedString::from(format!("guest-{}", guest.contact));
     let who = div()
@@ -208,16 +207,6 @@ fn given_away<'a>(title: &str, name: &'a str) -> Option<&'a str> {
     }
 }
 
-/// `Kari`, `Kari and Ola`, `Kari, Ola and Per`.
-pub fn listed(names: &[impl AsRef<str>]) -> String {
-    let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
-    match &names[..] {
-        [] => String::new(),
-        [one] => (*one).into(),
-        [before @ .., last] => format!("{} and {last}", before.join(", ")),
-    }
-}
-
 /// Who is in an event, as short as it fits into a line.
 pub fn in_short<'a>(names: impl Iterator<Item = &'a str>) -> String {
     let names: Vec<&str> = names.collect();
@@ -254,7 +243,5 @@ mod tests {
     fn names_as_people_write_them() {
         assert_eq!(in_short(["Kari", "Ola"].into_iter()), "Kari and Ola");
         assert_eq!(in_short(["Kari", "Ola", "Per"].into_iter()), "3 people");
-        assert_eq!(listed(&["Kari", "Ola", "Per"]), "Kari, Ola and Per");
-        assert_eq!(listed(&[] as &[&str]), "");
     }
 }

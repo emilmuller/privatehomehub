@@ -4,12 +4,12 @@ use std::{cell::RefCell, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Context, Div, Entity, FontWeight, Image, ImageFormat, ImageSource, ObjectFit,
-    Pixels, Role, SharedString, SpringAnimation, WeakEntity, Window, div, hsla, img, px,
+    AnyElement, App, Context, Div, Entity, FontWeight, Image, ImageFormat, ImageSource, ObjectFit, Pixels, Role,
+    SharedString, WeakEntity, Window, div, hsla, img, px,
 };
 use hub_app::{For, PICTURES, ask_file, awaited, on_awaited};
 use hub_calls::{Behind, Look, Scene};
-use hub_ui::{ActiveStyle, Button, Icon, Notice, StyledText, Tone, motion::GLIDE, on_off, open_beside, smooth};
+use hub_ui::{ActiveStyle, Button, Icon, Notice, StyledText, Tone, on_off, open_beside, smooth};
 
 use crate::{
     Calls,
@@ -261,11 +261,9 @@ fn tile_frame(
                         .rounded(radius)
                         .group_hover("tile", |this| this.bg(hsla(0., 0., 1., 0.08))),
                 )
-                .child(div().absolute().inset_0().rounded(radius).border_2().border_color(accent).with_spring(
-                    "chosen",
-                    SpringAnimation::new(GLIDE).to(if is_chosen { 1.0_f32 } else { 0. }),
-                    |this, t| this.opacity(t.clamp(0., 1.)),
-                )),
+                .when(is_chosen, |this| {
+                    this.child(div().absolute().inset_0().rounded(radius).border_2().border_color(accent))
+                }),
         )
         .child(
             div()

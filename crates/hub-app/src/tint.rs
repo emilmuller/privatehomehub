@@ -1,51 +1,36 @@
 //! Turns the color of a calendar or a label into the shades that go with the app's look.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Hsla, Rgba, SharedString, Window, div, px, rgb, transparent_black};
-use hub_client::protocol::colors::COLORS;
-use hub_ui::{ActiveStyle, Icon, Style, StyledText, legible};
+use gpui_kit::{AnyElement, App, Div, Hsla, Rgba, SharedString, Window, div, px, rgb, white};
+use hub_colors::{Greys, Hue};
+use hub_ui::{ActiveStyle, Style, StyledText, Swatch, Swatches, contrast, legible};
 
 /// Lets people pick a colour. One that came from another service stays among them.
 pub fn color_dots(current: &str, on_pick: impl Fn(String, &mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
+    let label = div().text_label(&cx.style()).child("Color");
+    div().flex().flex_col().gap(px(6.)).child(label).child(swatches(current, on_pick, cx)).into_any_element()
+}
+
+/// The same without a label, for a place where everybody sees what gets the color.
+pub fn swatches(current: &str, on_pick: impl Fn(String, &mut Window, &mut App) + 'static, cx: &App) -> Swatches {
     let style = cx.style();
-    let is_ours = COLORS.iter().any(|color| color.eq_ignore_ascii_case(current));
-    let on_pick = std::rc::Rc::new(on_pick);
-    let dots = (!is_ours).then_some(current).into_iter().chain(COLORS).map(|color| {
-        let (tint, picked) = (Tint::of(color, &style), color.eq_ignore_ascii_case(current));
-        let (on_pick, color) = (on_pick.clone(), color.to_owned());
-        div()
-            .id(SharedString::from(color.clone()))
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(30.))
-            .rounded_full()
-            .border_2()
-            .border_color(if picked { tint.solid } else { transparent_black() })
-            .on_click(move |_, window, cx| on_pick(color.clone(), window, cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(22.))
-                    .rounded_full()
-                    .bg(tint.solid)
-                    .when(picked, |this| this.child(Icon::Check.size(px(12.)).text_color(tint.on_solid))),
-            )
-    });
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .child(div().text_label(&style).child("Color"))
-        .child(div().flex().gap(px(6.)).children(dots.collect::<Vec<_>>()))
-        .into_any_element()
+    let foreign = Hue::written(current).is_none().then(|| (current.to_owned(), "Custom"));
+    let ours = Hue::ALL.map(|hue| (hue.hex().to_owned(), hue.name()));
+    let (colors, names): (Vec<_>, Vec<_>) = foreign.into_iter().chain(ours).unzip();
+    let dots = colors.iter().zip(names);
+    let dots = dots.map(|(color, name)| Swatch { color: Tint::of(color, &style).plain, name: name.into(), icon: None });
+    let dots = dots.collect();
+    let picked = colors.iter().position(|color| color.eq_ignore_ascii_case(current));
+    Swatches::new("color", "Color", dots, picked, move |index, window, cx| on_pick(colors[index].clone(), window, cx))
 }
 
 #[derive(Clone, Copy)]
 pub struct Tint {
-    /// Filled: whole days in the month, dots.
+    /// The color itself, for what has no words on it: dots, bars and boxes to tick.
+    pub plain: Hsla,
+    /// A sign on that, such as a tick.
+    pub on_plain: Hsla,
+    /// A little deeper, so that words on it can be read: whole days in the month.
     pub solid: Hsla,
     pub solid_hover: Hsla,
     pub on_solid: Hsla,
@@ -67,22 +52,30 @@ impl Tint {
     }
 
     fn on(under: Hsla, color: &str, dark: bool) -> Self {
-        let number = u32::from_str_radix(color.trim_start_matches('#'), 16).unwrap_or(0x3f7ae0);
-        let base: Hsla = rgb(number).into();
-        let (solid, text) = if dark {
-            (Hsla { l: base.l.clamp(0.46, 0.60), ..base }, Hsla { l: 0.86, s: base.s.min(0.75), ..base })
-        } else {
-            (Hsla { l: base.l.clamp(0.40, 0.56), ..base }, Hsla { l: 0.24, s: base.s.min(0.70), ..base })
+        let hue = Hue::written(color);
+        let base: Hsla = match hue {
+            Some(hue) => rgb(hue.fill(dark)).into(),
+            // One from elsewhere may be as light or as dark as the page.
+            None => {
+                let number = u32::from_str_radix(color.trim_start_matches('#'), 16);
+                let base: Hsla = rgb(number.unwrap_or(Hue::Blue.fill(dark))).into();
+                Hsla { l: if dark { base.l.clamp(0.46, 0.60) } else { base.l.clamp(0.40, 0.56) }, ..base }
+            }
         };
-        let (solid, on_solid) = filled(solid);
-        let soft_hover = mix(under, solid, if dark { 0.40 } else { 0.26 });
+        let ink = hue.map_or(base, |hue| rgb(hue.ink(dark)).into());
+        // What the system itself uses where a color has to be deeper.
+        let deep = hue.map_or(base, |hue| rgb(hue.ink(false)).into());
+        let (solid, on_solid) = filled(base, deep);
+        let soft_hover = mix(under, base, if dark { 0.40 } else { 0.26 });
         Self {
+            plain: base,
+            on_plain: if contrast(white(), base) < 2. { on_solid } else { white() },
             solid,
             solid_hover: legible(mix(under, solid, 0.88), on_solid, READABLE),
             on_solid,
-            soft: legible(mix(under, solid, if dark { 0.30 } else { 0.17 }), text, READABLE),
-            soft_hover: legible(soft_hover, text, READABLE),
-            text,
+            soft: mix(under, base, if dark { 0.30 } else { 0.17 }),
+            soft_hover,
+            text: legible(ink, soft_hover, READABLE),
         }
     }
 
@@ -97,6 +90,8 @@ impl Tint {
         let text = mix(self.text, under, 0.42);
         let on_solid = legible(text, solid, READABLE);
         Self {
+            plain: paler(self.plain),
+            on_plain: self.on_plain,
             solid,
             solid_hover: legible(paler(self.solid_hover), on_solid, READABLE),
             on_solid,
@@ -110,12 +105,15 @@ impl Tint {
 /// How much text has to stand out, by the guidelines for accessibility.
 const READABLE: f32 = 4.5;
 
-/// The ground and the text on it. White looks best, as long as the color is still the same one when it is dark enough for
-/// it. Yellow would become brown, so it gets dark text instead.
-fn filled(color: Hsla) -> (Hsla, Hsla) {
-    let darker = legible(color, gpui_kit::white(), READABLE);
-    if color.l - darker.l <= 0.12 {
-        return (darker, gpui_kit::white());
+/// How much white has to stand out from a color for the same color to be left once it is dark enough for white text.
+/// Below it are yellow, which would become brown, and orange, green and what is close to them.
+const STAYS_ITSELF: f32 = 3.;
+
+/// The ground and the text on it. White looks best, as on a Mac, wherever the color stays itself with it. `deep` is a deeper
+/// one of the same color.
+fn filled(color: Hsla, deep: Hsla) -> (Hsla, Hsla) {
+    if contrast(white(), color) >= STAYS_ITSELF {
+        return (legible(deep, white(), READABLE), white());
     }
     let ink = Hsla { l: 0.10, s: color.s.min(0.6), ..color };
     (legible(color, ink, READABLE), ink)
@@ -123,8 +121,7 @@ fn filled(color: Hsla) -> (Hsla, Hsla) {
 
 /// The page as if it were opaque.
 pub fn page(dark: bool) -> Hsla {
-    let color = if dark { 0x2a2a2c } else { 0xf7f5f5 };
-    rgb(color).into()
+    rgb(Greys::of(dark).page).into()
 }
 
 fn mix(under: Hsla, over: Hsla, amount: f32) -> Hsla {
@@ -141,15 +138,15 @@ pub fn moon(style: &Style) -> (Hsla, Hsla) {
 
 #[cfg(test)]
 mod tests {
-    use hub_ui::contrast;
-
     use super::*;
 
     #[test]
     fn everything_can_be_read_on_every_color() {
         for dark in [false, true] {
             // The ones to pick from, and whatever other programs send.
-            for color in COLORS.into_iter().chain(["#FFFFFF", "#000000", "#FFFF00", "#0000FF", "#808080"]) {
+            for color in
+                Hue::ALL.map(Hue::hex).into_iter().chain(["#FFFFFF", "#000000", "#FFFF00", "#0000FF", "#808080"])
+            {
                 let tint = Tint::on(page(dark), color, dark);
                 for (when, tint) in [("now", tint), ("over", tint.faded_on(page(dark)))] {
                     for (text, ground) in [

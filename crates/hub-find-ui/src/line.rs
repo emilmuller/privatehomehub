@@ -4,10 +4,10 @@ use std::ops::Range;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, ElementId, FontWeight, HighlightStyle, Role, Stateful, div, px};
-use hub_app::{Hit, Reference, kind_in_words, words::ago};
+use hub_app::{Hit, Reference, kind_in_words, places_in_words, seen_by, seen_by_icon, words::ago};
 use hub_client::protocol::search::Found;
 use hub_files_ui::Shelf;
-use hub_ui::{ActiveStyle, AppIcon, StyledText, high};
+use hub_ui::{ActiveStyle, AppIcon, StyledText, high, region};
 use jiff::{Timestamp, ZonedDateTime, civil::Time, tz::TimeZone};
 use uuid::Uuid;
 
@@ -51,12 +51,17 @@ pub fn line(id: impl Into<ElementId>, hit: &Hit, is_chosen: bool, shelf: &Shelf,
         )
         .child(
             div()
+                .flex()
                 .flex_none()
-                .max_w(px(240.))
-                .truncate()
+                .items_center()
+                .gap(px(6.))
                 .text_caption(&style)
                 .text_color(c.text_tertiary)
-                .child(hit.note.clone()),
+                .children(hit.seen_by.map(|audience| {
+                    let sign = seen_by_icon(audience).size(px(13.)).flex_none();
+                    div().id("seen-by").aria_label(format!("Visible to: {}", seen_by(audience, cx))).child(sign)
+                }))
+                .child(div().max_w(px(240.)).truncate().child(hit.note.clone())),
         )
 }
 
@@ -113,10 +118,11 @@ pub fn hit(found: &Found, cx: &App) -> Hit {
     let title = if found.title.is_empty() { &found.text } else { &found.title };
     let mut note: Vec<String> = found.page.map(|page| format!("Page {page}")).into_iter().collect();
     // Where it is tells what it is. Without that, an album could pass for the event with the same name.
+    let places: Vec<_> = places_in_words(&found.kind, &found.within).collect();
     note.push(match found.kind.as_str() {
-        kind if found.within.is_empty() => kind_in_words(kind),
-        "mail" => sender(&found.within).to_owned(),
-        _ => found.within.clone(),
+        "mail" if !found.within.is_empty() => sender(&found.within).to_owned(),
+        kind if places.is_empty() => kind_in_words(kind),
+        _ => places.join(", "),
     });
     note.extend(found.at.map(|at| if found.kind == "event" { on(at) } else { ago(at) }));
     let way = thing.way(cx);
@@ -125,6 +131,7 @@ pub fn hit(found: &Found, cx: &App) -> Hit {
             way(window, cx);
         }
     });
+    hit.seen_by = Some(found.audience);
     hit.picture = photo_of(found);
     // The words are often only the title once more.
     let is_worth_it = !found.text.is_empty() && (found.source != "home" || says_more(found));
@@ -177,8 +184,7 @@ fn plain(text: &str, marks: &[(u32, u32)]) -> (String, Vec<Range<usize>>) {
 fn on(at: Timestamp) -> String {
     let (at, now) = (at.to_zoned_datetime(TimeZone::system()), ZonedDateTime::now());
     let day = at.strftime(if at.year() == now.year() { "%a %-d %b" } else { "%a %-d %b %Y" });
-    let time = if at.time() == Time::midnight() { String::new() } else { at.strftime(", %H:%M").to_string() };
-    format!("{day}{time}")
+    if at.time() == Time::midnight() { day.to_string() } else { format!("{day}, {}", region().time(at.time())) }
 }
 
 #[cfg(test)]

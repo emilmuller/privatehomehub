@@ -1,4 +1,5 @@
-//! Where somebody writes a post: words, photos, and who sees it.
+//! Where somebody writes a post or a note: words, photos, and who sees it, or how long it stays. One can become the other
+//! while it is written, so nobody has to begin again because it belongs on the wall.
 
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
@@ -6,36 +7,77 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths, FocusHandle,
     Focusable, Pixels, Role, SharedString, Subscription, Window, black, div, px, white,
 };
-use hub_app::{Account, DraggedFiles, ask_files, failure, half_written, keep_half_written, online};
+use hub_app::{
+    Account, DraggedFiles, ask_files, failure, half_written, keep_half_written, moments, online,
+    tint::{Tint, swatches},
+};
 use hub_client::{
     Source,
-    protocol::{ChangePost, LONGEST_POST, MOST_IN_A_POST, Post, WallPhoto},
+    protocol::{
+        ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto,
+        free_paper,
+    },
 };
 use hub_files_ui::{Shelf, Shot, choose_photos};
 use hub_ui::{
-    ActiveStyle, Asked, Avatar, Button, EmojiPicker, Icon, Picked, PickedEmoji, StyledText, close_dialog,
-    dialog_buttons, flyout, go_on_with, menu, open_dialog, page_width, smooth, well, wide,
+    ActiveStyle, Asked, Avatar, Button, Card, EmojiPicker, Icon, Picked, PickedEmoji, Segmented, StyledText,
+    close_dialog, dialog_buttons, flyout, go_on_with, menu, motion::Appears, open_dialog, page_width, smooth, well, wide,
 };
 use uuid::Uuid;
 
 use crate::{
     audience::{Friends, in_words},
-    outbox::{Draft, Load, bring_all, ids},
+    ends::{self, Ends},
+    notes::Notes,
+    outbox::{Draft, Load, NewLook, bring_all, ids},
 };
 
 const FACE: Pixels = px(42.);
 const TILE: Pixels = px(84.);
-/// Where a new post waits that somebody has begun to write.
-const NEW: &str = "post";
 /// Below this, who sees a post gets a line of its own.
 const NARROW: f32 = 560.;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum What {
+    Post,
+    Note,
+}
+
+/// Where it is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// At the top of the page.
+    Page,
+    /// In a window of its own, only for a note.
+    Alone,
+    /// In a dialog, where somebody edits what is there already.
+    Dialog,
+}
+
+impl Place {
+    /// Where the words wait that somebody has begun to write.
+    fn begun(self) -> Option<&'static str> {
+        match self {
+            Self::Page => Some("post"),
+            Self::Alone => Some("note"),
+            Self::Dialog => None,
+        }
+    }
+}
+
 pub struct Composer {
+    what: What,
+    place: Place,
     text: Entity<TextareaState>,
     shots: Vec<Shot>,
     /// Other homes that will see it. Everybody at home always does.
     homes: Vec<Uuid>,
+    /// The color of a note, if somebody chose one.
+    color: Option<String>,
+    /// How long a note stays, if somebody said so.
+    stays: Option<NoteStays>,
     friends: Entity<Friends>,
+    notes: Entity<Notes>,
     shelf: Shelf,
     /// Made when somebody wants one.
     emoji: Option<(Entity<EmojiPicker>, Subscription)>,
@@ -55,13 +97,22 @@ pub struct Wrote(pub Draft);
 impl EventEmitter<Wrote> for Composer {}
 
 impl Composer {
+    /// For the top of the page.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = &cx.global::<Account>().me.person.name;
-        let first = name.split_whitespace().next().unwrap_or(name);
-        let asks = format!("What's new, {first}?");
+        Self::at(Place::Page, What::Post, window, cx)
+    }
+
+    /// For a window of its own.
+    pub fn for_note(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::at(Place::Alone, What::Note, window, cx)
+    }
+
+    fn at(place: Place, what: What, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let asks = Self::asks(what, cx);
         let text = cx.new(|cx| {
             let mut text = TextareaState::new(window, cx).auto_grow(2, 16).placeholder(asks);
-            go_on_with(half_written(NEW, cx).unwrap_or_default(), &mut text, window, cx);
+            let begun = place.begun().and_then(|begun| half_written(begun, cx));
+            go_on_with(begun.unwrap_or_default(), &mut text, window, cx);
             text
         });
         let typing = cx.subscribe_in(&text, window, |this, _, event, window, cx| match event {
@@ -69,6 +120,10 @@ impl Composer {
             InputEvent::PressEnter { secondary: true, .. } => this.done(window, cx),
             InputEvent::Change => {
                 this.trouble = None;
+                // From here on it keeps its color, also if somebody else adds one like it.
+                if this.what == What::Note && !this.is_empty(cx) {
+                    this.color = Some(this.paper(cx));
+                }
                 this.keep(cx);
                 cx.notify();
             }
@@ -76,11 +131,18 @@ impl Composer {
         });
         let friends = Friends::of(cx);
         cx.observe(&friends, |_, _, cx| cx.notify()).detach();
+        let notes = Notes::of(cx);
+        cx.observe(&notes, |_, _, cx| cx.notify()).detach();
         Self {
+            what,
+            place,
             text,
             shots: Vec::new(),
             homes: Vec::new(),
+            color: None,
+            stays: None,
             friends,
+            notes,
             shelf: Shelf::new(cx),
             emoji: None,
             looking: 0,
@@ -91,21 +153,35 @@ impl Composer {
         }
     }
 
-    /// Asks what a post should be from now on, in a dialog.
+    fn asks(what: What, cx: &App) -> String {
+        let name = &cx.global::<Account>().me.person.name;
+        let first = name.split_whitespace().next().unwrap_or(name);
+        match what {
+            What::Post => format!("What's new, {first}?"),
+            What::Note => "Write a note for everyone at home".into(),
+        }
+    }
+
+    /// Asks what a post or a note should be from now on, in a dialog.
     pub fn change(post: Post, window: &mut Window, cx: &mut App) {
+        let (what, title) = match post.note {
+            Some(_) => (What::Note, "Edit note"),
+            None => (What::Post, "Edit post"),
+        };
         let make = move |window: &mut Window, cx: &mut App| {
             let composer = cx.new(|cx| {
-                let mut this = Self::new(window, cx);
-                let shots = post.photos.iter().cloned().map(Shot::Hub).collect();
-                let draft = Draft { id: post.id, text: post.text.clone(), shots, homes: post.homes.clone() };
+                let mut this = Self::at(Place::Dialog, what, window, cx);
+                this.shots = post.photos.iter().cloned().map(Shot::Hub).collect();
+                this.homes.clone_from(&post.homes);
+                this.color = post.note.as_ref().map(|note| note.color.clone());
+                this.set_words(post.text.clone(), window, cx);
                 this.changes = Some(post);
-                this.fill(draft, window, cx);
                 this
             });
             let focus = composer.focus_handle(cx);
             Asked::focused(composer, focus)
         };
-        open_dialog("Edit post", px(600.), make, window, cx);
+        open_dialog(title, px(600.), make, window, cx);
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -116,24 +192,60 @@ impl Composer {
         self.shots.is_empty() && self.text.read(cx).value().trim().is_empty()
     }
 
-    /// Lets somebody go on with what they wrote.
-    pub fn fill(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
-        self.text.update(cx, |text, cx| {
-            text.set_value("", window, cx);
-            // Unlike a value that is set, this leaves the cursor at the end.
-            text.insert(draft.text, window, cx);
-        });
-        (self.shots, self.homes) = (draft.shots, draft.homes);
-        self.keep(cx);
+    /// Makes a note of a post, or the other way round. The words and the photos stay.
+    pub fn turn_into(&mut self, what: What, window: &mut Window, cx: &mut Context<Self>) {
+        if self.what != what {
+            self.what = what;
+            self.trouble = None;
+            let asks = Self::asks(what, cx);
+            self.text.update(cx, |text, cx| text.set_placeholder(asks, window, cx));
+        }
         self.focus(window, cx);
         cx.notify();
     }
 
+    fn set_words(&self, words: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.text.update(cx, |text, cx| {
+            text.set_value("", window, cx);
+            // Unlike a value that is set, this leaves the cursor at the end.
+            text.insert(words, window, cx);
+        });
+    }
+
+    /// Lets somebody go on with what they wrote.
+    pub fn fill(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_words(draft.text, window, cx);
+        (self.shots, self.homes) = (draft.shots, draft.homes);
+        let what = if draft.note.is_some() { What::Note } else { What::Post };
+        (self.color, self.stays) = draft.note.map(|note| (note.color, note.stays)).unzip();
+        self.keep(cx);
+        self.turn_into(what, window, cx);
+    }
+
     /// Whoever comes back later finds what they have begun to write.
     fn keep(&self, cx: &mut Context<Self>) {
-        if self.changes.is_none() {
+        if let Some(place) = self.place.begun() {
             let text = self.text.read(cx).value();
-            keep_half_written(NEW, text, cx);
+            keep_half_written(place, text, cx);
+        }
+    }
+
+    /// The color of the note, as it will be on the wall.
+    fn paper(&self, cx: &App) -> String {
+        let free = || {
+            let notes = self.notes.read(cx).all();
+            free_paper(notes.iter().filter_map(|note| Some(note.note.as_ref()?.color.as_str())))
+        };
+        self.color.clone().unwrap_or_else(|| free().into())
+    }
+
+    /// How long the note stays, as things are now.
+    fn ends(&self, cx: &App) -> Ends {
+        let has_assistant = self.notes.read(cx).has_assistant();
+        match (&self.stays, self.changes.as_ref().and_then(|post| post.note.as_ref())) {
+            (Some(stays), _) => Ends::of(*stays, has_assistant),
+            (None, Some(note)) => Ends::of_note(note),
+            (None, None) => Ends::of(NoteStays::Automatically, has_assistant),
         }
     }
 
@@ -142,25 +254,33 @@ impl Composer {
             return;
         }
         let text = self.text.read(cx).value().trim().to_owned();
-        let length = text.chars().count();
-        if length > LONGEST_POST {
-            self.trouble = Some(format!("This is {} characters over the limit.", length - LONGEST_POST).into());
+        let (length, longest) = (text.chars().count(), self.longest());
+        if length > longest {
+            self.trouble = Some(format!("This is {} characters over the limit.", length - longest).into());
             return cx.notify();
         }
         if let Some(post) = &self.changes {
             return self.save(post.id, text, window, cx);
         }
+        let note = (self.what == What::Note)
+            .then(|| NewLook { color: self.paper(cx), stays: self.stays.take().unwrap_or_default() });
         self.text.update(cx, |field, cx| field.set_value("", window, cx));
         self.keep(cx);
-        let draft = Draft {
-            id: Uuid::now_v7(),
-            text,
-            shots: std::mem::take(&mut self.shots),
-            homes: std::mem::take(&mut self.homes),
-        };
+        self.color = None;
+        // Those that somebody chose for a post are not for a note.
+        let homes = std::mem::take(&mut self.homes);
+        let homes = if note.is_some() { Vec::new() } else { homes };
+        let draft = Draft { id: Uuid::now_v7(), text, shots: std::mem::take(&mut self.shots), homes, note };
         self.trouble = None;
         cx.emit(Wrote(draft));
         cx.notify();
+    }
+
+    fn longest(&self) -> usize {
+        match self.what {
+            What::Post => LONGEST_POST,
+            What::Note => LONGEST_NOTE,
+        }
     }
 
     fn save(&mut self, post: Uuid, text: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -171,13 +291,17 @@ impl Composer {
             let answer = match all.await {
                 Ok(()) => {
                     let asked = this.update(cx, |this, cx| {
-                        let change = ChangePost {
-                            text: Some(text),
-                            photos: Some(ids(&this.shots)),
-                            homes: Some(this.homes.clone()),
-                        };
-                        let session = Account::session(cx);
-                        online(cx, async move { session.change_post(post, &change).await })
+                        let (text, photos, session) = (Some(text), Some(ids(&this.shots)), Account::session(cx));
+                        match this.what {
+                            What::Post => {
+                                let change = ChangePost { text, photos, homes: Some(this.homes.clone()) };
+                                online(cx, async move { session.change_post(post, &change).await })
+                            }
+                            What::Note => {
+                                let change = ChangeNote { text, photos, color: this.color.clone(), stays: this.stays };
+                                online(cx, async move { session.change_note(post, &change).await })
+                            }
+                        }
                     })?;
                     asked.await
                 }
@@ -207,7 +331,7 @@ impl Composer {
         let over = self.shots.len().saturating_sub(MOST_IN_A_POST);
         self.trouble = (over > 0).then(|| {
             self.shots.truncate(MOST_IN_A_POST);
-            format!("You can add up to {MOST_IN_A_POST} photos to a post. To share more, create an album.").into()
+            format!("You can add up to {MOST_IN_A_POST} photos. To share more, create an album.").into()
         });
         cx.notify();
     }
@@ -224,7 +348,7 @@ impl Composer {
             this.update_in(cx, |this, window, cx| {
                 this.looking -= 1;
                 if shots.is_empty() {
-                    this.trouble = Some("You can only add photos and videos to a post.".into());
+                    this.trouble = Some("You can only add photos and videos.".into());
                     return cx.notify();
                 }
                 this.take(shots, cx);
@@ -252,7 +376,7 @@ impl Composer {
                 this.looking -= 1;
                 match answer {
                     Ok(photos) if photos.is_empty() => {
-                        this.trouble = Some("You can only add photos and videos to a post.".into());
+                        this.trouble = Some("You can only add photos and videos.".into());
                     }
                     Ok(photos) => this.take(photos.into_iter().map(Shot::Hub).collect(), cx),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
@@ -392,6 +516,42 @@ impl Composer {
         div().flex().flex_none().items_center().gap(px(4.)).child(photos).child(emoji).into_any_element()
     }
 
+    /// Whether it is a post or a note, and next to that who will see the post, or the color of the note.
+    fn head(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let kinds = (self.place == Place::Page).then(|| {
+            let this = cx.weak_entity();
+            let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+                let what = if index == 0 { What::Post } else { What::Note };
+                let _ = this.update(cx, |this, cx| this.turn_into(what, window, cx));
+            };
+            let kinds = Segmented::new("what", &["Post", "Note"], usize::from(self.what == What::Note), pick);
+            kinds.notes(["For your home, and connected homes if you choose", "On the wall, only for your home"])
+        });
+        let aside = match self.what {
+            What::Post => self.audience(cx),
+            What::Note => {
+                let this = cx.weak_entity();
+                let pick = move |color: String, _: &mut Window, cx: &mut App| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.color = Some(color);
+                        cx.notify();
+                    });
+                };
+                swatches(&self.paper(cx), pick, cx).small().into_any_element()
+            }
+        };
+        let is_narrow = page_width(window, cx) < wide(NARROW) && self.place == Place::Page;
+        div()
+            .flex()
+            .gap(px(10.))
+            .when(is_narrow, |this| this.flex_col().items_start())
+            .when(!is_narrow, |this| this.items_center())
+            .children(kinds)
+            .when(!is_narrow && self.place == Place::Page, |this| this.child(div().flex_1()))
+            .child(div().min_w_0().child(aside))
+            .into_any_element()
+    }
+
     /// Who will see it. Home always does, and other homes if somebody ticks them.
     fn audience(&self, cx: &mut Context<Self>) -> AnyElement {
         let friends = self.friends.read(cx);
@@ -399,7 +559,7 @@ impl Composer {
         let names = friends.names(&self.homes);
         let words = if names.is_empty() { "My home".into() } else { in_words(&names) };
         if homes.is_empty() {
-            return div().text_caption(&cx.style()).child("Only people in your home can see posts.").into_any_element();
+            return div().text_caption(&cx.style()).child("Visible to everyone at home").into_any_element();
         }
         let icon = if self.homes.is_empty() { Icon::Home } else { Icon::Named("homes") };
         let button = Button::new("who-sees-it", words).icon(icon).opens_menu();
@@ -424,15 +584,35 @@ impl Composer {
         div().flex().items_center().gap(px(8.)).child(words).child(button).into_any_element()
     }
 
+    /// When the note is removed from the wall.
+    fn end(&self, cx: &mut Context<Self>) -> AnyElement {
+        let has_assistant = self.notes.read(cx).has_assistant();
+        let (ends, now) = (self.ends(cx), moments::now());
+        let this = cx.weak_entity();
+        let pick = move |stays: NoteStays, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.stays = Some(stays);
+                cx.notify();
+            });
+        };
+        let button = Button::new("ends", ends.in_words(now)).icon(ends.icon()).opens_menu();
+        ends::menu(button, ends, has_assistant, pick).into_any_element()
+    }
+
     /// What somebody should know before others see it.
     fn note(&self) -> Option<String> {
         let private = self.shots.iter().filter(|shot| shot.is_private()).count();
-        let whole = if self.homes.is_empty() { "everyone at home" } else { "everyone who can see the post" };
+        let whole = if self.homes.is_empty() || self.what == What::Note {
+            "everyone at home"
+        } else {
+            "everyone who can see the post"
+        };
+        let does = if self.what == What::Note { "Adding" } else { "Posting" };
         match private {
             0 => None,
-            1 if self.shots.len() == 1 => Some(format!("This photo is private. Posting it shares it with {whole}.")),
-            1 => Some(format!("One of these photos is private. Posting it shares it with {whole}.")),
-            count => Some(format!("{count} of these photos are private. Posting them shares them with {whole}.")),
+            1 if self.shots.len() == 1 => Some(format!("This photo is private. {does} it shares it with {whole}.")),
+            1 => Some(format!("One of these photos is private. {does} it shares it with {whole}.")),
+            count => Some(format!("{count} of these photos are private. {does} them shares them with {whole}.")),
         }
     }
 }
@@ -447,40 +627,42 @@ impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let is_change = self.changes.is_some();
+        let (is_note, is_dialog) = (self.what == What::Note, self.place == Place::Dialog);
         let me = cx.global::<Account>().me.person.clone();
         let shots = self.shots.clone();
         let tiles: Vec<AnyElement> = shots.iter().map(|shot| self.tile(shot, window, cx)).collect();
-        let is_ready = !self.is_empty(cx) && self.looking == 0;
         let this = cx.weak_entity();
         let text = Textarea::new(&self.text)
             .appearance(false)
             .bordered(false)
-            .aria_label("New post")
+            .aria_label(if is_note { "New note" } else { "New post" })
             .on_paste(move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false))
             .text_reading(&style);
         let is_focused = self.text.focus_handle(cx).is_focused(window);
-        let done = match (&self.saving, is_change) {
-            (_, false) => Button::new("post", "Post").primary(),
-            (saving, true) => Button::new("save", "Save").primary().busy(saving.is_some()),
+        let done = match (is_dialog, is_note) {
+            (true, _) => Button::new("save", "Save").primary().busy(self.saving.is_some()),
+            (false, true) => Button::new("post", "Add note").primary(),
+            (false, false) => Button::new("post", "Post").primary(),
         };
-        let done = done.disabled(!is_ready).on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
-        let (done, buttons) = match is_change {
+        let is_empty = self.is_empty(cx).then_some("Write something or add a photo");
+        let done = done.disabled(self.looking > 0).needs(is_empty).on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
+        let (done, buttons) = match is_dialog {
             true => {
                 let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
                 (None, Some(div().pt(px(8.)).child(dialog_buttons(done, cancel, None, cx))))
             }
-            false => (Some(div().flex_none().self_end().child(done)), None),
+            false => (Some(done), None),
         };
-        let audience = div().flex().items_center().child(self.audience(cx));
-        let foot = div().flex().gap(px(12.)).pt(px(12.));
-        let foot = match page_width(window, cx) < wide(NARROW) {
-            true => foot
-                .flex_col()
-                .child(audience)
-                .child(div().flex().justify_between().child(self.tools(cx)).children(done)),
-            false => foot.items_center().child(self.tools(cx)).child(audience.flex_1().min_w_0()).children(done),
-        };
+        let ends = is_note.then(|| self.end(cx));
+        let foot = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .pt(px(12.))
+            .child(self.tools(cx))
+            // Both go to the next line together if there is no room.
+            .child(div().flex().items_center().gap(px(8.)).ml_auto().children(ends).children(done));
         let note = self.note().map(|words| {
             let icon = Icon::Lock.size(px(14.)).flex_none().text_color(c.text_secondary);
             div().flex().gap(px(8.)).pt(px(12.)).child(icon).child(div().text_caption(&style).child(words))
@@ -490,8 +672,9 @@ impl Render for Composer {
             .clone()
             .map(|words| div().pt(px(12.)).text_caption(&style).text_color(c.critical).child(words));
         let glow = c.selected;
-        div()
+        let all = div()
             .id("composer")
+            .relative()
             .w_full()
             .flex()
             .flex_col()
@@ -501,11 +684,13 @@ impl Render for Composer {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.add(paths.paths().iter().cloned().map(Source::File).collect(), window, cx);
             }))
+            .child(self.head(window, cx))
             .child(
                 div()
                     .flex()
                     .gap(px(12.))
-                    .when(!is_change, |this| {
+                    .pt(px(12.))
+                    .when(self.place == Place::Page, |this| {
                         this.child(div().flex_none().child(Avatar::new(me.name.clone()).of(me.id).size(FACE)))
                     })
                     .child(
@@ -531,6 +716,14 @@ impl Render for Composer {
             .child(smooth("note").children(note))
             .child(smooth("trouble").children(trouble))
             .child(foot)
-            .children(buttons)
+            .children(buttons);
+        if is_dialog {
+            return all.into_any_element();
+        }
+        // It takes on the color of the note, so nobody mistakes the one for the other.
+        let tint = Tint::of(&self.paper(cx), &style);
+        let paper = div().absolute().inset_0().rounded(style.metrics.card_radius).bg(tint.soft);
+        let paper = paper.border_1().border_color(tint.solid.opacity(0.16)).shown("paper", is_note);
+        Card::new().child(paper).child(all).into_any_element()
     }
 }

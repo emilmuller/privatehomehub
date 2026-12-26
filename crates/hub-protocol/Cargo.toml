@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 data-encoding.workspace = true
+hub-colors.workspace = true
+hub-words.workspace = true
 jiff.workspace = true
 schemars.workspace = true
 serde.workspace = true

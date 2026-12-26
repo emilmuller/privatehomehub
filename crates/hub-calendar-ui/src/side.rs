@@ -206,7 +206,7 @@ fn small_day(page: &CalendarPage, day: Date, inside: bool, circle: f32, cx: &mut
                 })
                 .border_1()
                 .border_color(if picked && !is_today { c.accent } else { transparent_black() })
-                .when(is_today, |this| this.bg(c.accent).font_weight(FontWeight::SEMIBOLD))
+                .when(is_today, |this| this.bg(c.accent_ground).font_weight(FontWeight::SEMIBOLD))
                 .when(!is_today, |this| this.hover(|this| this.bg(c.subtle_hover)))
                 .on_click(cx.listener(move |this, _, _, cx| this.go(day, cx)))
                 .child(day.day().to_string()),
@@ -231,9 +231,9 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
         .size(px(16.))
         .rounded(px(if combined { 8. } else { 4. }))
         .border_2()
-        .border_color(tint.solid)
-        .bg(if on { tint.solid } else { transparent_black() })
-        .when(on, |this| this.child(Icon::Check.size(px(12.)).text_color(tint.on_solid)));
+        .border_color(tint.plain)
+        .bg(if on { tint.plain } else { transparent_black() })
+        .when(on, |this| this.child(Icon::Check.size(px(12.)).text_color(tint.on_plain)));
     let (this, edited) = (cx.weak_entity(), calendar.clone());
     let deeds = Rc::new(move |index: usize, window: &mut Window, cx: &mut App| {
         let _ = this.update(cx, |this, cx| match index {

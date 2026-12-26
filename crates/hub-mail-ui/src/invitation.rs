@@ -155,8 +155,6 @@ fn whole(
         .p(px(18.))
         .rounded(px(14.))
         .bg(c.card)
-        .border_1()
-        .border_color(c.card_border)
         .child(top)
         .child(deeds)
         .child(div().text_caption(&style).text_color(c.text_tertiary).child(what_happens(one)))
@@ -188,7 +186,7 @@ fn leaf(when: &When, is_open: bool, size: f32, cx: &App) -> Div {
     let style = cx.style();
     let c = &style.colors;
     let day = here(when).start().date();
-    let (band, on_band) = if is_open { (c.accent, c.on_accent) } else { (c.selected, c.text_secondary) };
+    let (band, on_band) = if is_open { (c.accent_ground, c.on_accent) } else { (c.selected, c.text_secondary) };
     div()
         .flex_none()
         .w(px(size))
@@ -568,8 +566,6 @@ pub fn guest_answer(mail: Uuid, one: &GuestAnswer, cx: &App) -> AnyElement {
         .p(px(18.))
         .rounded(px(14.))
         .bg(c.card)
-        .border_1()
-        .border_color(c.card_border)
         .child(head)
         .child(div().text_caption(&style).text_color(c.text_tertiary).child(what_it_did(one)))
         .into_any_element()
