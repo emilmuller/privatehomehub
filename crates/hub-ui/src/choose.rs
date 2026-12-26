@@ -14,7 +14,7 @@ use crate::{
     motion::{GLIDE, Leaving, Opens, blend},
     on_desktop::is_on_desktop,
     on_photo::off_photo,
-    region,
+    page_width, region,
     style::{high, wide},
 };
 use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
@@ -330,8 +330,11 @@ impl Menu {
     }
 }
 
-/// The very press that closes a menu is also a click on what opened it.
-const SAME_PRESS: Duration = Duration::from_millis(400);
+/// The very press that closes a menu is also one on what opened it.
+const SAME_PRESS: Duration = Duration::from_millis(100);
+
+/// Somebody who holds the button for longer than this and moves away from the menu wants none of it.
+const HOLDS: Duration = Duration::from_millis(500);
 
 impl RenderOnce for Menu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -348,7 +351,7 @@ impl RenderOnce for Menu {
         spot.update(cx, |spot, _| spot.offers = offers);
         let open = {
             let spot = spot.clone();
-            Rc::new(move |by_key: bool, window: &mut Window, cx: &mut App| {
+            Rc::new(move |by_key: bool, pressed_at: Option<Point<Pixels>>, window: &mut Window, cx: &mut App| {
                 let menus = cx.default_global::<OpenMenus>();
                 let is_same_press =
                     |(closed, when): &(EntityId, Instant)| *closed == from && when.elapsed() < SAME_PRESS;
@@ -358,6 +361,7 @@ impl RenderOnce for Menu {
                 let place = Place::By { target: spot.read(cx).bounds, anchor, wide };
                 let mut menu = OpenMenu::new(place, options.clone(), on_pick.clone());
                 menu.from = Some(from);
+                menu.held = pressed_at.map(|at| (at, Instant::now()));
                 menu.stand.selected = selected;
                 menu.stand.at = by_key.then(|| selected.unwrap_or(0));
                 // In a long list the one that is chosen can be far down.
@@ -367,7 +371,7 @@ impl RenderOnce for Menu {
                 put_up(menu, window, cx);
             })
         };
-        let by_key = open.clone();
+        let (by_press, by_key) = (open.clone(), open.clone());
         div()
             .id(self.id)
             .relative()
@@ -378,11 +382,22 @@ impl RenderOnce for Menu {
                     .absolute()
                     .inset_0(),
             )
-            .on_click(move |_, window, cx| open(false, window, cx))
+            // As in every menu of macOS and Windows, it opens with the press, and people can go on to an option and let go
+            // there. What is behind doesn't begin a drag then.
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                cx.stop_propagation();
+                by_press(false, Some(event.position), window, cx);
+            })
+            // Programs that read the screen to somebody click without a mouse.
+            .on_click(move |event, window, cx| {
+                if !matches!(event, ClickEvent::Mouse(_)) {
+                    open(false, None, window, cx);
+                }
+            })
             .on_key_down(move |event, window, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space" | "down") {
                     cx.stop_propagation();
-                    by_key(true, window, cx);
+                    by_key(true, None, window, cx);
                 }
             })
     }
@@ -700,6 +715,8 @@ struct OpenMenu {
     stand: Stand,
     /// The [`Menu`] that opened it.
     from: Option<EntityId>,
+    /// Where and when the press began that opened it, as long as the button is held.
+    held: Option<(Point<Pixels>, Instant)>,
     turn: usize,
 }
 
@@ -711,7 +728,7 @@ impl OpenMenu {
             options[index].divided |= keeps(&options[index]) || keeps(&options[index - 1]);
         }
         let search = (options.len() > MANY).then(String::new);
-        Self { place, options, on_pick, stand: Stand { search, ..Stand::default() }, from: None, turn: 0 }
+        Self { place, options, on_pick, stand: Stand { search, ..Stand::default() }, from: None, held: None, turn: 0 }
     }
 }
 
@@ -854,6 +871,40 @@ pub(crate) fn init(cx: &mut App) {
     .detach();
 }
 
+/// The button was let go that opened the menu of a window. On an option that picks it, like a click.
+fn let_go(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let menus = cx.default_global::<OpenMenus>();
+    let Some(menu) = menus.open.get_mut(&id) else { return };
+    let Some((from, when)) = menu.held.take() else { return };
+    // Whoever only presses slowly wants the menu to stay, also where it comes out right under the pointer.
+    if (at - from).magnitude() < 6. {
+        return;
+    }
+    match menu.stand.at {
+        Some(option) => {
+            if let Some(on_pick) = menus.close(id) {
+                on_pick(option, window, cx);
+            }
+        }
+        None if when.elapsed() > HOLDS => drop(menus.close(id)),
+        None => return,
+    }
+    window.refresh();
+}
+
+/// Hears where the button is let go, see [`let_go`].
+fn until_let_go() -> impl IntoElement {
+    let paint = |_, (), window: &mut Window, _: &mut App| {
+        window.on_mouse_event(|event: &MouseUpEvent, phase, window, cx| {
+            if phase.capture() && event.button == MouseButton::Left {
+                let_go(event.position, window, cx);
+            }
+        });
+    };
+    canvas(|_, _, _| {}, paint).absolute()
+}
+
 pub(crate) fn is_menu_open(window: &Window, cx: &App) -> bool {
     let id = window.window_handle().window_id();
     cx.try_global::<OpenMenus>().is_some_and(|menus| menus.open.contains_key(&id))
@@ -878,7 +929,9 @@ pub fn menu_layer(window: &Window, cx: &App) -> Vec<AnyElement> {
         let pick = move |index, window: &mut Window, cx: &mut App| on_pick(index, window, cx);
         list_at(&menu.place, &menu.options, &menu.stand, Stage::Open(menu.turn), pick, close, window, cx)
     });
-    leaving.into_iter().chain(open).collect()
+    let is_held = menus.open.get(&id).is_some_and(|menu| menu.held.is_some());
+    let held = is_held.then(|| until_let_go().into_any_element());
+    leaving.into_iter().chain(open).chain(held).collect()
 }
 
 /// The line above what is parted from the rest.
@@ -912,6 +965,8 @@ fn menu_row(
         .id(id.into())
         .role(Role::MenuItem)
         .aria_label(option.text.clone())
+        // As it lights up at once under the pointer, a press adds nothing.
+        .active(|this| this)
         .relative()
         .flex()
         .flex_none()
@@ -1037,6 +1092,7 @@ pub struct Segmented {
     selected: usize,
     on_pick: OnPick,
     in_toolbar: bool,
+    folds_below: Option<f32>,
 }
 
 impl Segmented {
@@ -1056,7 +1112,29 @@ impl Segmented {
         selected: usize,
         on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), options, notes: Vec::new(), selected, on_pick: Rc::new(on_pick), in_toolbar: false }
+        let (id, on_pick) = (id.into(), Rc::new(on_pick));
+        Self { id, options, notes: Vec::new(), selected, on_pick, in_toolbar: false, folds_below: None }
+    }
+
+    /// On a page that is narrower than `room` it is one button with the picked option on it, which opens a menu with all of
+    /// them.
+    pub fn folds_below(mut self, room: f32) -> Self {
+        self.folds_below = Some(room);
+        self
+    }
+
+    fn folded(self) -> Menu {
+        let name = self.options.get(self.selected).cloned().unwrap_or_default();
+        let options = self.options.into_iter().enumerate();
+        let options = options.map(|(index, name)| Picked::from(name).chosen(index == self.selected)).collect();
+        let button = Button::new((self.id.clone(), "folded"), name).opens_menu();
+        let mut menu = menu(self.id, button, Anchor::TopRight, options, move |index, window, cx| {
+            (self.on_pick)(index, window, cx);
+        });
+        if self.in_toolbar {
+            menu.put_in_toolbar(true);
+        }
+        menu
     }
 
     /// As high as everything on a [`Toolbar`](crate::Toolbar), which brings the ground for it.
@@ -1074,6 +1152,9 @@ impl Segmented {
 impl RenderOnce for Segmented {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         const EDGE: f32 = 2.;
+        if self.folds_below.is_some_and(|room| page_width(window, cx) < wide(room)) {
+            return self.folded().into_any_element();
+        }
         let style = cx.style();
         let c = &style.colors;
         let height = if self.in_toolbar { style.metrics.tool_height } else { style.metrics.control_height };
@@ -1153,6 +1234,7 @@ impl RenderOnce for Segmented {
             .when(!self.in_toolbar, |this| this.bg(c.control))
             .children(light)
             .children(buttons)
+            .into_any_element()
     }
 }
 

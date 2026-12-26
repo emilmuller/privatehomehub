@@ -32,8 +32,8 @@ use hub_client::{
         accounts::NewAccount,
         activity::{By, Filter, ModelRequest, State as Happened},
         ai::{
-            Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, AiStatus, AiUse, AiUseNow, Answer,
-            AnswerPart, Area, Autonomy, AutonomySettings, ChooseForUse, ChosenBy, Computer, Content,
+            Absence, AiEvent, AiModel, AiPart, AiPrice, AiProtocol, AiProvider, AiSettings, AiStatus, AiUse, AiUseNow,
+            Answer, AnswerPart, Area, Autonomy, AutonomySettings, ChooseForUse, ChosenBy, Computer, Content,
             ConversationChange, ConversationDetails, ConversationKind, ConversationState, CostOf, EntryBody, Freedom,
             HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW, NewConversation, NewMessage, NewTask, Preview,
             Schedule, ScheduleChange, SearchEngine, SkillGoBack, SkillName, WaitsFor, Watch, WebSearch, When,
@@ -5013,12 +5013,178 @@ async fn it_finds_what_is_written_in_files() {
     assert!(filter().await.is_none_or(|page| page.lines.is_empty()));
 }
 
+/// A picture of its own for each number, so that no two of them look like copies.
+fn picture(seed: u32) -> Vec<u8> {
+    let picture = image::RgbImage::from_fn(900, 600, |x, y| {
+        let block = (x / 150 + y / 150 * 6 + 1) * (seed + 1);
+        image::Rgb([7919, 104_729, 1_299_709].map(|prime: u32| (block.wrapping_mul(prime) >> 5) as u8))
+    });
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    png.into_inner()
+}
+
+/// Adds nine photos of one afternoon, and waits until there is something to see of them. Only their names say when it was.
+async fn afternoon(session: &Session, day: &str, space: Audience) -> Vec<Uuid> {
+    let folder = tempfile::tempdir().unwrap();
+    let mut ids = Vec::new();
+    for n in 0..9 {
+        let path = folder.path().join(format!("IMG_{day}_15{:02}00.png", n * 5));
+        std::fs::write(&path, picture(day.parse::<u32>().unwrap() % 1000 * 10 + n)).unwrap();
+        ids.push(session.upload(&path, space, None, |_| {}).await.unwrap().id);
+    }
+    for id in &ids {
+        for _ in 0..200 {
+            if session.file(*id).await.unwrap().has_preview {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+    ids
+}
+
+/// Has the hub look at the photos again, and waits until `is_true`.
+async fn organized(session: &Session, space: Audience, is_true: impl AsyncFn() -> bool) {
+    for on in [false, true] {
+        session.set_keeps_order(KeepsOrder { space, on, waits: None }).await.unwrap();
+    }
+    for _ in 0..100 {
+        if is_true().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the photos should have been organized");
+}
+
+#[tokio::test]
+async fn it_looks_at_photos_to_organize_them() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let party = afternoon(&emil, "20260314", Audience::Home).await;
+    let boxes = afternoon(&emil, "20260410", Audience::Home).await;
+    let secret = afternoon(&anna, "20260501", Audience::Private).await;
+
+    fn pictures(seen: &Seen) -> usize {
+        let parts = seen.messages().iter().filter_map(|message| message["content"].as_array()).flatten();
+        parts.filter(|part| part["type"] == "image_url").count()
+    }
+    let is_blind = Arc::new(AtomicBool::new(false));
+    let cannot_see = is_blind.clone();
+    let model = model(&emil, 100_000, move |seen| {
+        if cannot_see.load(Ordering::SeqCst) && pictures(seen) > 0 {
+            return Say { error: Some((400, "This model cannot read images")), ..Say::default() };
+        }
+        let album = |name: &str, cover: usize| {
+            call("album", json!({ "worth_an_album": !name.is_empty(), "name": name, "cover": cover }))
+        };
+        match seen.last() {
+            it if it.contains("2026-03-14") => album("Cake in the garden", 3),
+            it if it.contains("2026-05-01") => album("A secret", 1),
+            it if it.contains("2026-02-28") => album("Candles", 0),
+            it if it.contains("2026-06-20") => album("Midsummer", 2),
+            _ => album("", 0),
+        }
+    })
+    .await;
+    // Anna has chosen one of her own.
+    let mut settings = emil.ai().settings().await.unwrap();
+    for name in ["Other", "Blind", "Dear"] {
+        settings.models.push(AiModel { name: name.into(), model: name.to_lowercase(), ..settings.models[0].clone() });
+    }
+    let price = AiPrice { input: 1000., cached: 1000., output: 1000. };
+    settings.models.last_mut().unwrap().price = Some(price);
+    emil.ai().change_settings(&settings).await.unwrap();
+    let choice = ChooseForUse { what: AiUse::Photos, model: Some("Other".into()) };
+    anna.ai().choose_for_use(&choice).await.unwrap();
+    let asked = |day: &str| -> Vec<Seen> {
+        let seen = model.seen.lock().unwrap().clone().into_iter().map(Seen);
+        seen.filter(|seen| !seen.0["tools"].is_null() && seen.last().contains(day)).collect()
+    };
+    let names = async |session: &Session| -> Vec<String> {
+        let mut names: Vec<_> = session.albums().await.unwrap().into_iter().map(|album| album.name).collect();
+        names.sort();
+        names
+    };
+
+    // It sees what happened, gives it a name and a cover, and leaves out what nobody wants to look back at.
+    organized(&anna, Audience::Home, async || names(&anna).await.contains(&"Cake in the garden".into())).await;
+    organized(&anna, Audience::Private, async || names(&anna).await.contains(&"A secret".into())).await;
+    for _ in 0..50 {
+        if !asked("2026-04-10").is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let album = anna.albums().await.unwrap().into_iter().find(|album| album.name == "Cake in the garden").unwrap();
+    assert_eq!((album.count, album.cover), (9, Some(party[2])));
+    assert_eq!(names(&emil).await, ["Cake in the garden"]);
+    let looks = asked("2026-03-14");
+    assert_eq!(looks.iter().map(pictures).collect::<Vec<_>>(), [9]);
+    assert!(looks[0].last().contains("9 photos"), "{}", looks[0].last());
+
+    // Only the model that Anna has chosen sees what is private, and nobody else hears of it.
+    let secrets = asked("2026-05-01");
+    assert!(!secrets.is_empty() && secrets.iter().all(|seen| seen.0["model"] == "other"));
+    assert!(looks.iter().all(|seen| seen.0["model"] == "fake"));
+    let about = async |session: &Session| {
+        let items = session.activity(None, Filter::Everything).await.unwrap().items;
+        items.into_iter().filter(|item| item.audience == Audience::Private && item.title.contains("photos")).count()
+    };
+    assert_eq!((about(&anna).await, about(&emil).await), (1, 0));
+
+    // People choose another cover, and it is one from the album.
+    anna.choose_cover(album.id, party[5]).await.unwrap();
+    assert!(anna.choose_cover(album.id, boxes[0]).await.is_err());
+    assert!(emil.choose_cover(album.id, secret[0]).await.is_err());
+    let cover = async || anna.albums().await.unwrap().into_iter().find(|it| it.id == album.id).unwrap().cover;
+    assert_eq!(cover().await, Some(party[5]));
+
+    // Models that cannot see still find names in words.
+    is_blind.store(true, Ordering::SeqCst);
+    settings.uses = [(AiUse::Photos, "Blind".into())].into();
+    emil.ai().change_settings(&settings).await.unwrap();
+    let me = emil.me().await.unwrap().person.id;
+    emil.set_birthday(me, Some(jiff::civil::date(1990, 2, 28))).await.unwrap();
+    afternoon(&emil, "20260228", Audience::Home).await;
+    organized(&emil, Audience::Home, async || names(&emil).await.contains(&"Candles".into())).await;
+    let looks = asked("2026-02-28");
+    let (words, sights) = looks.split_last().unwrap();
+    assert_eq!((pictures(words), &words.0["model"]), (0, &json!("blind")));
+    assert!(sights.iter().all(|seen| pictures(seen) == 9) && sights[0].0["model"] == "blind");
+    assert_eq!(asked("2026-04-10").iter().filter(|seen| pictures(seen) > 0).count(), 1, "nobody has to say no twice");
+
+    // What would cost too much waits until somebody wants it.
+    is_blind.store(false, Ordering::SeqCst);
+    settings.uses = [(AiUse::Photos, "Dear".into())].into();
+    emil.ai().change_settings(&settings).await.unwrap();
+    afternoon(&emil, "20260620", Audience::Home).await;
+    let waits = async || {
+        let keeps = emil.keeps_order().await.unwrap();
+        keeps.into_iter().find(|keeps| keeps.space == Audience::Home).and_then(|keeps| keeps.waits)
+    };
+    organized(&emil, Audience::Home, async || waits().await.is_some_and(|waits| waits.photos >= 9)).await;
+    assert!(waits().await.unwrap().dollars > 2.);
+    assert!(asked("2026-06-20").is_empty());
+    emil.show_waiting_photos(Audience::Home).await.unwrap();
+    for _ in 0..100 {
+        if names(&emil).await.contains(&"Midsummer".into()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(names(&anna).await.contains(&"Midsummer".into()));
+    assert_eq!(cover().await, Some(party[5]), "what people choose stays");
+    hub.running.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn it_puts_photos_and_files_in_order() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     // Copies would stand behind each other.
-    emil.set_keeps_order(KeepsOrder { space: Audience::Home, on: false }).await.unwrap();
+    emil.set_keeps_order(KeepsOrder { space: Audience::Home, on: false, waits: None }).await.unwrap();
     let folder = tempfile::tempdir().unwrap();
     let rome = include_bytes!("../../hub-eval/photos/rome.jpg");
     let oslo = include_bytes!("../../hub-eval/photos/oslo.jpg");
@@ -5145,7 +5311,8 @@ async fn it_opens_photos_and_files_wherever_they_are() {
     // How many pictures the model got last.
     let pictures = || {
         let seen = model.seen.lock().unwrap();
-        let last = seen.iter().rfind(|seen| Seen((*seen).clone()).last_is_result() || seen.to_string().contains("above"));
+        let last =
+            seen.iter().rfind(|seen| Seen((*seen).clone()).last_is_result() || seen.to_string().contains("above"));
         last.map_or(0, |seen| seen.to_string().matches("data:image/jpeg").count())
     };
     let photo = include_bytes!("../../hub-eval/photos/rome.jpg");

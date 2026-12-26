@@ -10,7 +10,7 @@
 
 mod apps;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -128,13 +128,30 @@ pub fn open(cx: &mut App) {
 /// Opens it because the app itself was opened. Whoever does not know the app yet has not asked for this window, so it
 /// stays until they choose something or close it.
 pub fn begin(cx: &mut App) {
+    const LONGEST: Duration = Duration::from_secs(2);
+
+    if !Account::is_in(cx) {
+        return open(cx);
+    }
     if floating::show_again(SEARCH, cx) {
         return;
     }
-    if hub_widgets_ui::has_offers(cx) {
-        floating::stay(SEARCH, cx);
-    }
-    open(cx);
+    // It opens with what needs somebody, so it waits for that, though not for a hub that does not answer.
+    let (today, asked) = (Today::of(cx), Instant::now());
+    cx.spawn(async move |cx| {
+        while !cx.update(|cx| today.read(cx).is_here()) && asked.elapsed() < LONGEST {
+            cx.background_executor().timer(Duration::from_millis(30)).await;
+        }
+        cx.update(|cx| {
+            if !floating::show_again(SEARCH, cx) {
+                if hub_widgets_ui::has_offers(cx) {
+                    floating::stay(SEARCH, cx);
+                }
+                open(cx);
+            }
+        });
+    })
+    .detach();
 }
 
 /// How the things of a group are drawn.

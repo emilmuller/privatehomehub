@@ -56,8 +56,9 @@ impl Files {
     pub async fn albums(&self, viewer: &Viewer) -> Result<Vec<Album>> {
         let rows: Vec<AlbumRow> = sqlx::query_as(
             "select a.id, a.audience, a.name, count(i.id) as count,
-                    (array_agg(i.id order by i.taken_at desc) filter (where i.id is not null))[1] as cover
-             from albums a
+                    (array_agg(i.id order by i.id = coalesce(c.stack, c.id) desc nulls last, i.taken_at desc)
+                        filter (where i.id is not null))[1] as cover
+             from albums a left join items c on c.id = a.cover
              left join album_items ai on ai.album = a.id
              left join items i on i.id = ai.item and i.trashed_at is null and (i.stack is null or i.stack = i.id
                  or not exists (select from album_items best where best.album = a.id and best.item = i.stack))
@@ -111,6 +112,20 @@ impl Files {
             .await?;
         self.home_changed();
         Ok(())
+    }
+
+    /// Has a photo of the album stand for it.
+    pub async fn choose_cover(&self, viewer: &Viewer, album: Uuid, item: Uuid) -> Result<()> {
+        self.album_audience(viewer, album).await?;
+        let changed = sqlx::query(
+            "update albums set cover = $2, cover_by_hand = true
+             where id = $1 and exists (select from album_items where album = $1 and item = $2)",
+        )
+        .bind(album)
+        .bind(item)
+        .execute(&self.0.pool)
+        .await?;
+        if changed.rows_affected() == 0 { Err(FilesError::NotFound) } else { Ok(()) }
     }
 
     /// Deletes the album. The photos stay. One of another home only disappears here.

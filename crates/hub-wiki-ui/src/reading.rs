@@ -588,8 +588,8 @@ impl Reading {
             .shadow_sm()
             // Not `occlude`, because then the pointer would leave the line, and these would go away under it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .invisible()
-            .group_hover(name.clone(), |this| this.visible())
+            .opacity(0.)
+            .group_hover(name.clone(), |this| this.opacity(1.))
             .child(edit)
             .child(add)
             .children(remove)

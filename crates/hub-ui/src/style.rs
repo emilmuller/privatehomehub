@@ -281,7 +281,7 @@ impl Metrics {
             control_radius: px(8.),
             card_radius: px(14.),
             row_height: grown(32., text),
-            title_bar_height: px(52.),
+            title_bar_height: px(16.) + grown(36., text),
             fine: Letters::of(12., 16., text),
             caption,
             body,

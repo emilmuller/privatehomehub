@@ -10,9 +10,10 @@ use gpui_kit::{
 use hub_app::{Account, Hit, Loaded, could_not_load, go_to, keep_in};
 use hub_client::protocol::house::{Device, DeviceKind};
 use hub_ui::{
-    ActiveStyle, AfterClick, AppIcon, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, Picture, Reachable, Scrolls,
-    Side, StyledText, Toolbar, Tools, Turn, cheer, fitting_icon, high, list_room, motion::Rise, page_width, paper,
-    progress_ring, screen, side, side_heading, side_icon, side_item, side_title, smooth, wide, with_list,
+    ActiveStyle, AfterClick, AppIcon, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, PAGE_EDGE, Picture,
+    Reachable, Scrolls, Side, StyledText, Toolbar, Tools, Turn, cheer, fitting_icon, high, list_room, motion::Rise,
+    page_width, paper, progress_ring, screen, side, side_heading, side_icon, side_item, side_title, smooth, wide,
+    with_list,
 };
 
 use crate::{
@@ -514,8 +515,7 @@ impl HousePage {
         let is_small = |room: &Room<'_>| room.tiles.len() <= 2;
         let room = page_width(window, cx).as_f32() - list_room(LIST, WIDE, window, cx);
         let room_for_two = room > wide(740.).as_f32();
-        let edge = if page_width(window, cx) < px(560.) { 16. } else { 28. };
-        let width = (room - 2. * edge).min(WIDEST);
+        let width = (room - 2. * PAGE_EDGE.as_f32()).min(WIDEST);
         let mut sections: Vec<AnyElement> = Vec::new();
         let mut left = shown.as_slice();
         while let [first, rest @ ..] = left {
@@ -537,7 +537,7 @@ impl HousePage {
             }
         }
         let known = known(notes(&here_now), all, cx);
-        let content = div().id("house").size_full().scrolls().px(px(edge)).pt(px(18.)).pb(px(32.)).child(
+        let content = div().id("house").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(32.)).child(
             div()
                 .flex()
                 .flex_col()

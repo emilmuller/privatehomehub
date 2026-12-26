@@ -25,6 +25,7 @@ pub fn show(window: &mut Window, cx: &mut App) {
         line("Close window", "Ctrl+Shift+W"),
         line("Duplicate window", "Ctrl+Shift+N"),
         line("Move tab to new window", "Ctrl+Shift+D"),
+        line("Show or hide sidebar", "Ctrl+Shift+S"),
         line("Full screen", "F11"),
         line("Exit full screen", "Esc"),
     ];
