@@ -39,6 +39,9 @@ impl Homes {
         if let Err(error) = self.0.store.forget_old_invitations().await {
             tracing::warn!(%error, "old invitations could not be thrown away");
         }
+        if let Err(error) = self.0.store.forget_ended().await {
+            tracing::warn!(%error, "what was shared a long time ago could not be thrown away");
+        }
         let rounds = async {
             loop {
                 self.tend().await;

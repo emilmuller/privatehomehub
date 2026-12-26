@@ -102,6 +102,10 @@ pub struct Program {
     /// each new one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hosts: Vec<String>,
+    /// Only for a sandbox: other folders in which it has to change files, as complete paths. The person is asked about each
+    /// new one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
     /// Runs it without the sandbox, where it reaches what the person does. They are asked, so only use it for what cannot
     /// work in the sandbox.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

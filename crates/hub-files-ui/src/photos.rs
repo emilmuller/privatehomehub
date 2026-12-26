@@ -17,16 +17,17 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, HomeBackground, Loaded, OtherHomes, Section,
-    Seen, Thing, ToShare, Turns, Whose, add_to_do, ask_hub, can_undo, could_not_load, did_not_work, each, each_of,
-    failure, go_to, go_to_and, gone, gone_and, hide_shared, keep, keep_in, offer_access, on_change, online,
+    Seen, Thing, ToShare, Turns, Whose, add_to_do, ask_hub, can_restore, can_undo, could_not_load, did_not_work, each,
+    each_of, failure, go_to, go_to_and, gone, gone_and, hide_shared, keep, keep_in, offer_access, on_change, online,
     open_window, seen_by, seen_sign, share, show, show_on_desktop_words, soon, who_can_see, words,
 };
 use hub_client::{
     Error, Session, Topics,
     protocol::{
-        Album, Audience, ContactInPhotos, Destination, FaceIn, File, Guess, HomeOf, InPhotos, NewAlbum, NewTag, Person,
+        Album, Audience, ContactInPhotos, Destination, FaceIn, File, Guess, HomeOf, InPhotos, NewTag, Person,
         PersonSummary, PhotoSort, PhotosApart, Tagged, WallPhoto,
         ai::AiSees,
+        changes::DeletedBy,
         contacts::CONTACTS,
         homes::{ALBUMS, FILES},
         notices::ThingKind,
@@ -2046,32 +2047,16 @@ fn rename_album(album: Uuid, name: SharedString, window: &mut Window, cx: &mut A
 
 fn delete_album(album: Uuid, cx: &mut App) {
     let session = Account::session(cx);
-    let answer = online(cx, async move {
-        let known = session.albums().await?.into_iter().find(|it| it.id == album);
-        let mut files: Vec<Uuid> = Vec::new();
-        loop {
-            let page = session.album(album, files.len()).await?;
-            if page.is_empty() {
-                break;
-            }
-            files.extend(page.iter().map(|file| file.id));
-        }
-        session.delete_album(album).await?;
-        Ok::<_, Error>((known, files))
-    });
+    let answer = online(cx, async move { session.delete_album(album).await });
     cx.spawn(async move |cx| {
-        let (known, files) = match answer.await {
-            Ok((Some(known), files)) => (known, files),
-            // Somebody else was faster.
-            Ok((None, _)) => return,
-            Err(error) => return cx.update(|cx| did_not_work("Couldn't delete the album.", &error, cx)),
-        };
-        let words = format!("Album “{}” deleted. Its photos are still in All photos", known.name);
-        let back = async move |session: Session| {
-            let made = session.create_album(&NewAlbum { space: known.space, name: known.name }).await?;
-            each(session, files, move |session, id| async move { session.add_to_album(made.id, id).await }).await
-        };
-        cx.update(|cx| gone(words, back, cx));
+        let deleted = answer.await;
+        cx.update(|cx| match deleted {
+            Ok(Some(DeletedBy { change })) => {
+                can_restore("Album deleted. Its photos are still in All photos", change, cx);
+            }
+            Ok(None) => {}
+            Err(error) => did_not_work("Couldn't delete the album.", &error, cx),
+        });
     })
     .detach();
 }

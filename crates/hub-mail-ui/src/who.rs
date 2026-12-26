@@ -10,8 +10,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Entity, Focusable, Hsla, Pixels, SharedString, Window, div, px,
 };
-use hub_app::{Account, AskHub, Entered, HomePeople, Loaded, Relation, did_not_work, failure, on_change, online};
+use hub_app::{
+    Account, AskHub, Entered, HomePeople, Loaded, Relation, can_restore, did_not_work, failure, on_change, online,
+};
 use hub_client::protocol::{
+    changes::DeletedBy,
     contacts::{CONTACTS, Contacts, Introduce, KNOWN, Known, Whom},
     mail::{AboutAddress, Doubt, MAIL, Mail, Party},
 };
@@ -246,9 +249,11 @@ fn card(subject: &Subject, act: &OnAct, close: &Close, window: &mut Window, cx: 
             let session = Account::session(cx);
             let answer = online(cx, async move { session.remove_mail_rule(rule).await });
             cx.spawn(async move |cx| {
-                if let Err(error) = answer.await {
-                    cx.update(|cx| did_not_work("They couldn't be unblocked.", &error, cx));
-                }
+                let unblocked = answer.await;
+                cx.update(|cx| match unblocked {
+                    Ok(DeletedBy { change }) => can_restore("Unblocked", change, cx),
+                    Err(error) => did_not_work("They couldn't be unblocked.", &error, cx),
+                });
             })
             .detach();
         });
