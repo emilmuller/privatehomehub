@@ -1,0 +1,3 @@
+closed: Calendar; 
+closed: Files; 
+closed: Messages; Weather; Photos; 
