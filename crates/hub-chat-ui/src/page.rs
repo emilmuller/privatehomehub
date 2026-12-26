@@ -150,6 +150,7 @@ pub(crate) struct Shows {
     title: Option<SharedString>,
     project: Option<Uuid>,
     computer: Option<Computer>,
+    also_on: Vec<Computer>,
     /// What it is answered with, as far as it doesn't go by what the person has chosen.
     model: (Option<String>, Option<AiEffort>),
     pub is_working: bool,
@@ -166,6 +167,7 @@ impl Shows {
             title: conversation.map(|it| it.title.trim()).filter(|title| !title.is_empty()).map(SharedString::new),
             project: conversation.and_then(|it| it.project),
             computer: conversation.and_then(|it| it.computer.clone()),
+            also_on: conversation.map(|it| it.also_on.clone()).unwrap_or_default(),
             model: conversation.map(|it| (it.model.clone(), it.effort)).unwrap_or_default(),
             is_working: chat.is_working(),
             asks: chat.question().is_some(),
@@ -347,6 +349,14 @@ impl Page {
         match &self.shown {
             Shown::Chat(open) => open.shows.computer.clone(),
             _ => self.project(cx)?.computer,
+        }
+    }
+
+    /// The other computers that it uses there.
+    pub(crate) fn also_on(&self, cx: &App) -> Vec<Computer> {
+        match &self.shown {
+            Shown::Chat(open) => open.shows.also_on.clone(),
+            _ => self.project(cx).map(|project| project.also_on).unwrap_or_default(),
         }
     }
 
@@ -709,20 +719,55 @@ impl Page {
         .detach();
     }
 
-    /// The same for a chat that works on its own.
-    fn set_workplace(&self, chat: Uuid, ready: Task<hands::Told<Computer>>, cx: &mut Context<Self>) {
+    /// Changes the place where the AI works on one computer, as soon as that computer has it ready. It is one of the
+    /// project, or else of the chat itself. Without a folder it isn't used any more.
+    fn set_place(&self, ready: Task<hands::Told<Computer>>, cx: &mut Context<Self>) {
+        let project = self.project(cx).filter(|project| project.computer.is_some());
+        let (chat, main) = (self.open_id(), project.as_ref().map_or(self.computer(cx), |it| it.computer.clone()));
         let assistant = self.assistant.clone();
         cx.spawn(async move |_, cx| {
             let ready = ready.await;
-            assistant.update(cx, |assistant, cx| match ready {
-                Ok(computer) => {
-                    let change = ConversationChange { computer: Some(computer), ..Default::default() };
-                    assistant.change(chat, change, cx);
+            assistant.update(cx, |assistant, cx| {
+                let place = match ready {
+                    Ok(place) => place,
+                    Err(why) => return assistant.fails(why, cx),
+                };
+                let is_main = main.is_none_or(|main| main.device_id == place.device_id);
+                let (computer, also_on) = if is_main { (Some(place), None) } else { (None, Some(place)) };
+                if let Some(project) = project {
+                    assistant.change_project(project.id, ProjectChange { computer, also_on, ..Default::default() }, cx);
+                } else if let Some(chat) = chat {
+                    assistant.change(chat, ConversationChange { computer, also_on, ..Default::default() }, cx);
                 }
-                Err(why) => assistant.fails(why, cx),
             });
         })
         .detach();
+    }
+
+    /// Lets the AI use a folder on another computer as well.
+    pub(crate) fn also_work_in(&mut self, place: Where, window: &mut Window, cx: &mut Context<Self>) {
+        match place {
+            Where::Other => hands::show_computers(cx),
+            Where::Folder(computer, folder) => {
+                let chosen = hands::choose(computer, folder, cx);
+                self.set_place(chosen, cx);
+            }
+            Where::New(computer) => {
+                let project = self.project(cx).map(|project| project.name);
+                let name = project.or(self.shows().and_then(|chat| chat.title.as_ref().map(ToString::to_string)));
+                let made = hands::new_folder(computer, &name.unwrap_or_else(|| "New chat".into()), cx);
+                self.set_place(made, cx);
+            }
+            Where::Existing(computer) => {
+                let chosen = hands::pick_folder(computer, window, cx);
+                cx.spawn_in(window, async move |this, cx| {
+                    let Some(folder) = chosen.await else { return };
+                    let at = Where::Folder(computer, folder);
+                    let _ = this.update_in(cx, |this, window, cx| this.also_work_in(at, window, cx));
+                })
+                .detach();
+            }
+        }
     }
 
     // Drawing
@@ -750,16 +795,14 @@ impl Page {
                 self.subscriptions.push(cx.subscribe_in(&composer, window, |this, _, said, window, cx| match said {
                     Said::Send(content) => this.say(content.clone(), window, cx),
                     Said::WorkIn(place) => this.work_in(place.clone(), window, cx),
-                    Said::Freely(freedom) => {
-                        let Some(computer) = this.computer(cx) else { return };
-                        let set = hands::set_freedom(&computer, *freedom, cx);
-                        // The folder is that of the project, or else of the chat itself.
-                        let project = this.project(cx).filter(|project| project.computer.is_some());
-                        match (project, this.open_id()) {
-                            (Some(project), _) => this.set_folder(project.id, set, cx),
-                            (None, Some(chat)) => this.set_workplace(chat, set, cx),
-                            (None, None) => {}
-                        }
+                    Said::AlsoWorkIn(place) => this.also_work_in(place.clone(), window, cx),
+                    Said::Leave(computer) => {
+                        let none = Computer { folder: String::new(), ..computer.clone() };
+                        this.set_place(Task::ready(Ok(none)), cx);
+                    }
+                    Said::Freely(computer, freedom) => {
+                        let set = hands::set_freedom(computer, *freedom, cx);
+                        this.set_place(set, cx);
                     }
                     Said::Stop => {
                         if let Some(open) = this.open().cloned() {
@@ -800,6 +843,7 @@ impl Page {
         composer::Now {
             place: self.writing_place(),
             computer: self.computer(cx),
+            also_on: self.also_on(cx),
             is_working: self.shows().is_some_and(|chat| chat.is_working),
             is_answering: self.shows().is_some_and(|chat| chat.asks),
             invites,

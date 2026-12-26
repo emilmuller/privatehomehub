@@ -28,7 +28,7 @@ use crate::{
     assistant::{Assistant, Trouble},
     composer::WIDEST,
     details::Details,
-    hands::{self, Where, places_to_work},
+    hands::{self, Where},
     list::title,
     page::{Page, Shown},
 };
@@ -82,7 +82,9 @@ impl Page {
 
     pub(crate) fn new_project_menu(&self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let new = Picked::from("New project").icon(Icon::Add);
-        let places = places_to_work(false, cx).into_iter().map(|(option, place)| (option, Some(place)));
+        let places = hands::folders_to_pick("New project from a folder", &[], cx)
+            .into_iter()
+            .map(|(option, place)| (option, Some(place)));
         let (options, picks): (Vec<_>, Vec<_>) = std::iter::once((new, None)).chain(places).unzip();
         let this = cx.weak_entity();
         let on_pick = move |index: usize, window: &mut Window, cx: &mut App| {
