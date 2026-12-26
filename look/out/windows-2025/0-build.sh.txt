@@ -1,0 +1,9 @@
+warning: unused workspace dependency `hub-libraries`
+warning: workspace (manifest) generated 1 warning
+crates\hub-app\src\windows.rs:725:30: warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+crates\hub-app\src\windows.rs:806:34: warning: calls to `std::mem::drop` with a value that implements `Copy` does nothing
+warning: `hub-app` (lib) generated 2 warnings
+   Compiling hub-homes-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-homes-ui)
+   Compiling hub-desktop v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-desktop)
+    Finished `dev` profile [unoptimized] target(s) in 12m 30s
+result 0
