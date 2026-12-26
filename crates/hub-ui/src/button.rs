@@ -414,6 +414,7 @@ pub struct Link {
     id: ElementId,
     label: SharedString,
     on_click: OnClick,
+    in_text: bool,
 }
 
 impl Link {
@@ -422,7 +423,13 @@ impl Link {
         label: impl Into<SharedString>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), label: label.into(), on_click: Rc::new(on_click) }
+        Self { id: id.into(), label: label.into(), on_click: Rc::new(on_click), in_text: false }
+    }
+
+    /// Stands for a name among other words, which can be too long for its place and goes on in the next line.
+    pub fn in_text(mut self) -> Self {
+        self.in_text = true;
+        self
     }
 }
 
@@ -436,10 +443,11 @@ impl RenderOnce for Link {
             .role(Role::Link)
             .aria_label(self.label.clone())
             .relative()
-            .flex_none()
+            .map(|this| if self.in_text { this.min_w_0() } else { this.flex_none() })
             .px(px(6.))
             .py(px(3.))
             .mx(px(-6.))
+            .when(self.in_text, |this| this.my(px(-3.)))
             .rounded(style.metrics.control_radius)
             .text_body(&style)
             .text_color(style.colors.accent_text)

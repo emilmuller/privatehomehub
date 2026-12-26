@@ -502,7 +502,6 @@ impl MapPage {
 
     pub(crate) fn set_settings(&mut self, settings: Settings, cx: &mut Context<Self>) {
         self.settings = settings;
-        settings.save(cx);
         self.fetch_events(cx);
         self.count_photos(cx);
         self.arrange(cx);

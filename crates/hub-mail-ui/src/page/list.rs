@@ -1,6 +1,8 @@
 //! The conversations in one place, and what somebody writes. The search and its filters are above them.
 
 use super::*;
+use crate::signs;
+use hub_views::mail;
 
 impl MailPage {
     /// What the hub needs somebody for, above everything.
@@ -50,7 +52,7 @@ impl MailPage {
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(div().flex_1().min_w_0().text_caption(&style).child(words::stays(role, meant)))
+            .child(div().flex_1().min_w_0().text_caption(&style).child(mail::stays(role, meant)))
             .child(div().flex_none().child(empty));
         Some(line.into_any_element())
     }
@@ -78,13 +80,15 @@ impl MailPage {
                     .find(|folder| folder.id == id)
                     .map_or("Folder".into(), |folder| folder.name.clone().into())
             }
-            Here::In(place) => words::place(place).0.into(),
-            Here::Assistant | Here::Settings(_) => return div().into_any_element(),
+            Here::In(place) => mail::place_name(place).into(),
+            Here::Assistant => return div().into_any_element(),
         };
         let is_of_writing = self.lists_drafts(cx);
         let filter = (!is_of_writing).then(|| {
             let options = Filter::ALL.map(|filter| {
-                let picked = Picked::from(filter.name()).icon(filter.icon()).chosen(self.filters.contains(&filter));
+                let picked = Picked::from(filter.name())
+                    .icon(signs::icon_of_filter(filter))
+                    .chosen(self.filters.contains(&filter));
                 if filter == Filter::Week { picked.divided() } else { picked }
             });
             let this = cx.weak_entity();
@@ -102,12 +106,8 @@ impl MailPage {
         let chips: Vec<_> = chips.collect();
         let chips = (!chips.is_empty()).then(|| div().flex().flex_wrap().gap(px(6.)).children(chips));
         let subscriptions = (place == Place::Inbox(Some(Kind::News)) && words.is_empty()).then(|| {
-            let mailbox = self.mailbox;
-            Button::icon_only("subscriptions", Icon::Settings, "Manage subscriptions").on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.go_to(Here::Settings(Topic::Subscriptions), mailbox, window, cx);
-                },
-            ))
+            Button::icon_only("subscriptions", Icon::Settings, "Manage subscriptions")
+                .on_click(|_, _, cx| Topic::Subscriptions.open(cx))
         });
         let head = match is_alone {
             true => {
@@ -133,7 +133,7 @@ impl MailPage {
                     nothing(("No unread mail", "You're all caught up."), cx)
                 }
                 Some(0) if !self.filters.is_empty() => nothing(("No results", "Try fewer filters."), cx),
-                Some(0) => nothing(words::nothing(place), cx),
+                Some(0) => nothing(mail::nothing(place), cx),
                 Some(_) => self.lines(window, cx),
                 None => self.list.show(cx, |_| div().into_any_element()),
             }
@@ -246,16 +246,16 @@ impl MailPage {
             Kind::Updates => counts.updates,
             Kind::News => counts.news,
         };
-        let names = words::KINDS.map(|kind| match count(kind) {
+        let names = mail::KINDS.map(|kind| match count(kind) {
             0 => SharedString::from(kind.name()),
             count => format!("{}  {count}", kind.name()).into(),
         });
-        let at = words::KINDS.iter().position(|kind| Some(*kind) == here).unwrap_or(0);
+        let at = mail::KINDS.iter().position(|kind| Some(*kind) == here).unwrap_or(0);
         let this = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
                 let mailbox = this.mailbox;
-                this.go_to(Here::In(Place::Inbox(Some(words::KINDS[index]))), mailbox, window, cx);
+                this.go_to(Here::In(Place::Inbox(Some(mail::KINDS[index]))), mailbox, window, cx);
             });
         };
         let segments = Segmented::of("kinds", names.into(), at, pick);
@@ -368,7 +368,7 @@ impl MailPage {
             this.choose(id, cx);
         });
         let threads = if look.is_chosen { self.chosen.iter().copied().collect() } else { vec![id] };
-        let dragged = DraggedMail { threads, name: words::subject(&line.subject), held: Point::default() };
+        let dragged = DraggedMail { threads, name: mail::subject(&line.subject).into(), held: Point::default() };
         self.keys
             .row(lines::draw(line, look, now, tools, choose, cx), is_selected, cx)
             .on_drag(dragged, |dragged, held, _, cx| {

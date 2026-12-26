@@ -2,35 +2,11 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, ElementId, div, px};
-use hub_client::protocol::ai::{AiProvider, AiSettings, AiSpending};
+use hub_client::protocol::ai::AiSettings;
 use hub_ui::{ActiveStyle, Avatar, Card, Choice, Picked, StyledText, row};
+use hub_views::models::costs::{ALLOWANCES, LIMITS, costs, what_for};
 
 use super::{Place, Setup, heading};
-use crate::uses;
-
-/// How many tokens the AI may use for each person and day when nobody asked it to do something.
-const ALLOWANCES: [(u64, &str, &str); 4] = [
-    (0, "None", "No scheduled tasks or suggestions"),
-    (500_000, "Low", "500,000 tokens a day"),
-    (2_000_000, "Medium", "2 million tokens a day"),
-    (10_000_000, "High", "10 million tokens a day"),
-];
-
-/// How many dollars the AI may cost in a month.
-const LIMITS: [Option<u32>; 7] = [Some(5), Some(10), Some(20), Some(50), Some(100), Some(200), None];
-
-/// What most of it went to, such as `Messages $1.20 · Wiki $0.40`. Nothing before there is anything to tell apart.
-fn what_for(spending: &AiSpending) -> Option<String> {
-    let mut uses: Vec<_> = spending.uses.iter().filter(|(_, dollars)| **dollars >= 0.01).collect();
-    uses.sort_by(|one, other| other.1.total_cmp(one.1));
-    let words: Vec<_> = uses.iter().map(|(what, dollars)| format!("{} ${dollars:.2}", uses::name(**what))).collect();
-    (words.len() > 1).then(|| words.join(" · "))
-}
-
-/// Whether somebody has to pay for it.
-fn costs(provider: &AiProvider) -> bool {
-    provider.account.is_none() && (provider.address.is_none() || provider.has_key)
-}
 
 impl Setup {
     /// What it has cost, and how much it may. Nothing to see when all models run at home.

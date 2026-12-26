@@ -333,8 +333,10 @@ impl Job for Open {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        if input.what.is_empty() || input.what.len() > MOST {
-            return Err(Failure(format!("what needs 1 to {MOST} of them")));
+        // Asking for one too many is no reason to open none.
+        let (now, mut left) = input.what.split_at(input.what.len().min(MOST));
+        if now.is_empty() {
+            return Err(Failure("Say in what which ones to open".into()));
         }
         let asked = Asked {
             find: input.find.as_deref().map(str::trim).filter(|find| !find.is_empty()),
@@ -344,13 +346,13 @@ impl Job for Open {
             after: input.after.as_deref(),
             r#as: input.r#as,
             private: input.private,
-            count: input.what.len(),
+            count: now.len(),
             all: work.room(ROOM).await?.saturating_sub(NAMES),
         };
         let (mut texts, mut titles) = (Vec::new(), Vec::new());
         let (mut secrecy, mut pictures, mut is_there) = (Secrecy::Open, 0, false);
-        let (mut used, mut left) = (0, &input.what[..0]);
-        for (nr, what) in input.what.iter().enumerate() {
+        let mut used = 0;
+        for (nr, what) in now.iter().enumerate() {
             match open(work, what, &asked).await {
                 Ok(opened) => {
                     let length = opened.text.chars().count();

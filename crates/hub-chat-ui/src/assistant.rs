@@ -10,7 +10,9 @@ use std::{
 };
 
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
-use hub_app::{Account, InTab, Loaded, failure, follow, is_somebody_here, keep, online, run_with, set_badges};
+use hub_app::{
+    Account, InTab, Loaded, can_restore, failure, follow, is_somebody_here, keep, online, run_with, set_badges,
+};
 use hub_client::{
     Error,
     protocol::{
@@ -18,6 +20,7 @@ use hub_client::{
             AiEvent, AiStatus, Conversation, ConversationChange, ConversationKind, ConversationState, Notification,
             computers::KnownComputer,
         },
+        changes::DeletedBy,
         projects::{self, NewProject, Project, ProjectChange},
     },
 };
@@ -415,7 +418,13 @@ impl Assistant {
     pub(crate) fn delete(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         // It leaves the list on all devices when the hub says that it is gone.
-        self.ask(async move { ai.delete(id).await }, cx).detach();
+        let deleted = self.ask(async move { ai.delete(id).await }, cx);
+        cx.spawn(async move |_, cx| {
+            let DeletedBy { change } = deleted.await?;
+            cx.update(|cx| can_restore("Chat deleted", change, cx));
+            Some(())
+        })
+        .detach();
     }
 
     pub(crate) fn make_project(&self, new: NewProject, cx: &mut Context<Self>) -> Task<Option<Project>> {
@@ -441,11 +450,11 @@ impl Assistant {
         if let Loaded::Ready(all) = &mut self.projects
             && let Some(known) = all.iter_mut().find(|project| project.id == id)
         {
-            let ProjectChange { name, icon, about, private, computer, archived } = change.clone();
+            let ProjectChange { name, icon, about, audience, computer, archived } = change.clone();
             known.name = name.unwrap_or(std::mem::take(&mut known.name));
             known.icon = icon.unwrap_or(std::mem::take(&mut known.icon));
             known.about = about.unwrap_or(std::mem::take(&mut known.about));
-            known.private = private.unwrap_or(known.private);
+            known.audience = audience.unwrap_or(known.audience);
             known.archived = archived.unwrap_or(known.archived);
             if let Some(computer) = computer {
                 known.computer = Some(computer).filter(|computer| !computer.folder.is_empty());
@@ -458,22 +467,12 @@ impl Assistant {
 
     pub(crate) fn remove_project(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        self.ask(async move { ai.remove_project(id).await }, cx).detach();
-    }
-}
-
-/// The conversation that an event is about, if it is about what goes on in one.
-pub(crate) fn conversation_of(event: &AiEvent) -> Option<Uuid> {
-    match event {
-        AiEvent::Conversation { conversation } => Some(conversation.id),
-        AiEvent::Queued { conversation, .. }
-        | AiEvent::Entry { conversation, .. }
-        | AiEvent::Thinking { conversation, .. }
-        | AiEvent::Text { conversation, .. }
-        | AiEvent::DraftDropped { conversation }
-        | AiEvent::CallDone { conversation, .. } => Some(*conversation),
-        AiEvent::Call { call } => Some(call.conversation),
-        AiEvent::Command { command } => Some(command.conversation),
-        _ => None,
+        let deleted = self.ask(async move { ai.remove_project(id).await }, cx);
+        cx.spawn(async move |_, cx| {
+            let DeletedBy { change } = deleted.await?;
+            cx.update(|cx| can_restore("Project deleted", change, cx));
+            Some(())
+        })
+        .detach();
     }
 }

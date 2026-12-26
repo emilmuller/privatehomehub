@@ -171,7 +171,10 @@ pub fn search_with(weights: &Weights, shelves: &[&Shelf], question: &Question, m
             let meaning = close.map_or(0.0, |close| how_close(weights, close));
             let meaning = seen.get(&card.key).map_or(meaning, |fits| meaning.max(fits * SAME));
             let (words, own) = how_well(weights, &card, &wanted, &worth);
-            let score = together(weights, words, meaning, card.when());
+            let mut score = together(weights, words, meaning, card.when());
+            if is_called(&card.title, &wanted) {
+                score = CALLED + (1.0 - CALLED) * score;
+            }
             let found = Found { shelf: n, score, words, meaning, is_like_the_others: own < words / 2.0, card };
             match best.entry(format!("{n}/{}", found.card.key)) {
                 Entry::Vacant(place) => _ = place.insert(found),
@@ -286,6 +289,16 @@ fn how_well(weights: &Weights, card: &Card, wanted: &[Wanted], worth: &[f32]) ->
     let all = worth.iter().sum::<f32>().max(f32::MIN_POSITIVE);
     let part = |fits: f32| (fits / all * (1.0 - weights.whole_title + weights.whole_title * whole)).min(1.0);
     (part(fits), part(own))
+}
+
+/// Something with exactly the name that somebody looks for comes before all that is only close to it.
+const CALLED: f32 = 0.95;
+
+/// Whether all words of the question are in the title and one of them has a number in it, such as “scan0121” or “invoice
+/// 4711”. To a model for meanings, all numbers are about the same.
+fn is_called(title: &str, wanted: &[Wanted]) -> bool {
+    let has_number = |word: &Wanted| word.word.contains(|c: char| c.is_ascii_digit());
+    wanted.iter().any(has_number) && Text::new(title).fits(wanted).iter().all(|word| word.fit == 1.0)
 }
 
 /// One of the two is enough, and both are better.

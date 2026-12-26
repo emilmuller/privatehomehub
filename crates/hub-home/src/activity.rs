@@ -18,10 +18,11 @@ use hub_protocol::{
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sqlx::{Connection, FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
-use crate::{Doer, Home, Preview, PrivateHomes, Result};
+use crate::{Doer, Home, PartOf, Preview, PrivateHomes, Result};
 
 /// What says more than that is not read by anybody.
 const MOST: usize = 40;
@@ -377,6 +378,21 @@ impl Journal {
         }
     }
 
+    /// Everything with this key, for [`Self::bring_back`].
+    pub async fn lines(&self, owner: Option<Uuid>, key: &str) -> Result<Vec<Value>> {
+        let Some(home) = self.home(owner).await? else { return Ok(Vec::new()) };
+        let lines = "select to_json(a) from hub.activity a where key = $1";
+        Ok(sqlx::query_scalar(lines).bind(key).fetch_all(&mut *home.connection().await?).await?)
+    }
+
+    /// Writes down again what was forgotten, because what it was about is restored.
+    pub async fn bring_back(&self, owner: Option<Uuid>, lines: &[Value]) -> Result<()> {
+        match self.home(owner).await? {
+            Some(home) => Doer::nobody(Preview::none(home.bring_activity_back(lines))).await,
+            None => Ok(()),
+        }
+    }
+
     /// Forgets everything with this key, because what it was about is deleted.
     pub async fn forget(&self, owner: Option<Uuid>, key: &str) -> Result<()> {
         match self.home(owner).await? {
@@ -499,6 +515,14 @@ impl Home {
         tell(&mut connection).await
     }
 
+    async fn bring_activity_back(&self, lines: &[Value]) -> Result<()> {
+        let mut connection = self.connection().await?;
+        let back = "insert into hub.activity select * from jsonb_populate_recordset(null::hub.activity, $1)
+            on conflict (id) do nothing";
+        sqlx::query(back).bind(Json(lines)).execute(&mut *connection).await?;
+        tell(&mut connection).await
+    }
+
     async fn forget_activity(&self, key: &str) -> Result<()> {
         let mut connection = self.connection().await?;
         sqlx::query("delete from hub.activity where key = $1").bind(key).execute(&mut *connection).await?;
@@ -506,7 +530,13 @@ impl Home {
     }
 
     /// The newest of what the assistant and the hub did, or what was before `before`.
-    pub async fn activity(&self, before: Option<Timestamp>, most: usize, filter: Filter) -> Result<Vec<Kept>> {
+    pub async fn activity(
+        &self,
+        before: Option<Timestamp>,
+        most: usize,
+        filter: Filter,
+        part: Option<&PartOf>,
+    ) -> Result<Vec<Kept>> {
         let by = match filter {
             Filter::People => Some("person"),
             Filter::Assistant => Some("assistant"),
@@ -520,12 +550,14 @@ impl Home {
              where ($1::timestamptz is null or a.at < $1) and ($2::text is null or $2 = case
                      when a.by_assistant then 'assistant' when a.entry ? 'person' then 'person' else 'hub' end)
                and (a.is_outside or not $3)
+               and ($5::text[] is null or exists (select from unnest($5) part where starts_with(a.key, part)))
              order by a.at desc, a.id desc limit $4",
         )
         .bind(before.map(|at| at.to_sqlx()))
         .bind(by)
         .bind(filter == Filter::Outside)
         .bind(most as i64)
+        .bind(part.map(|part| part.keys))
         .fetch_all(&mut *self.connection().await?)
         .await?;
         Ok(rows.into_iter().map(Kept::from).collect())

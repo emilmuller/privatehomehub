@@ -1,5 +1,5 @@
-mod activity;
 mod appearance;
+mod background;
 mod customize;
 mod default_apps;
 mod files;
@@ -13,8 +13,8 @@ mod security;
 mod updates;
 mod your_home;
 
-pub use activity::ACTIVITY;
 pub use appearance::APPEARANCE;
+pub use background::BACKGROUND;
 pub use customize::CUSTOMIZE;
 pub use default_apps::DEFAULT_APPS;
 pub use files::FILES_HERE;

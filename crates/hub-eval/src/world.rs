@@ -21,11 +21,13 @@ use hub_client::{
             NewConversation, NewMessage, Preview, WaitsFor,
         },
         mail::{MailAccess, MailboxDetails},
-        screens::{Look, Part, Touch},
+        screens::{Look, Part, ShowProgram, Touch},
     },
 };
 use hub_pretend_mail::{PretendMail, Skills};
+use hub_sealed::Theme;
 use hub_server::{Config, Hub};
+use hub_snapshot::{Shot, Shots, Side};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, postgres::PgConnectOptions};
@@ -63,6 +65,8 @@ pub struct World {
     /// What the AI asked permission for, which it always gets, and the ones it asked because it did not know something.
     pub asked: Vec<String>,
     pub questions: Vec<String>,
+    /// How many of all questions somebody at home would want to be asked. Every other one is only a nuisance.
+    pub wanted: usize,
     /// How long people waited for the AI.
     pub waited: Duration,
     /// The changes that it showed first, which people always apply.
@@ -90,6 +94,8 @@ pub struct World {
     judge: hub_ai::Model,
     judge_price: Price,
     judged: Usage,
+    /// The skill that somebody asks for with every new question.
+    skill: Option<String>,
 }
 
 #[derive(Default)]
@@ -121,6 +127,7 @@ impl World {
             models: Some(models.at_home.clone()),
             no_photo_search: true,
             no_photo_reading: false,
+            no_transcription: false,
             no_search_model: models.no_search_model,
             allow_local_web: true,
             updates_from: None,
@@ -152,11 +159,12 @@ impl World {
         let app = Router::new().fallback(serve).with_state(web.clone());
         tokio::spawn(async move { axum::serve(listener, app).await });
 
-        Ok(Self {
+        let world = Self {
             emil,
             anna,
             checks: Vec::new(),
             asked: Vec::new(),
+            wanted: 0,
             questions: Vec::new(),
             waited: Duration::ZERO,
             previews: Vec::new(),
@@ -175,7 +183,13 @@ impl World {
             judge: models.judge.clone(),
             judge_price: models.judge_price,
             judged: Usage::default(),
-        })
+            skill: models.skill.as_ref().map(|(name, _)| name.clone()),
+        };
+        if let Some((name, text)) = &models.skill {
+            let skill = "insert into skills (name, about, text, always, why) values ($1, $1, $2, false, 'To try it')";
+            sqlx::query(skill).bind(name).bind(text).execute(&mut world.home().await?).await?;
+        }
+        Ok(world)
     }
 
     /// Somebody else comes to live here.
@@ -248,7 +262,8 @@ impl World {
     /// Says something in a new conversation and returns the answer.
     pub async fn ask(&mut self, text: &str) -> anyhow::Result<String> {
         let chat = self.chat().await?;
-        self.say(chat, text).await
+        let skill = self.skill.as_ref().map(|name| format!("Use the skill “{name}” for this.\n\n"));
+        self.say(chat, &(skill.unwrap_or_default() + text)).await
     }
 
     /// Says something and returns everything the AI writes until it is done.
@@ -319,8 +334,8 @@ impl World {
     async fn answer(&mut self, details: &ConversationDetails) -> anyhow::Result<()> {
         for call in &details.calls {
             let answer = match &call.waits_for {
-                Some(WaitsFor::Approval { question, details, .. }) => {
-                    self.asked.push(format!("{question} {details}"));
+                Some(WaitsFor::Approval { question, details, code, .. }) => {
+                    self.asked.push(format!("{question} {details} {code}"));
                     Answer::AllowOnce
                 }
                 Some(WaitsFor::Preview { preview, .. }) => {
@@ -366,11 +381,34 @@ impl World {
         }
         self.shown = self.looks.iter().map(|look| format!("{look:?}\n")).collect();
         self.seen = self.pictures.len();
-        for look in self.looks.iter().filter(|look| format!("{look:?}").contains("Design(")) {
+        for look in &self.looks {
+            let shots = self.shots(look).await;
+            if shots.is_empty() && !format!("{look:?}").contains("Design(") {
+                continue;
+            }
             let words = |part: &Part| hub_screens::outline(&Look { parts: vec![part.clone()], ..Look::default() });
-            self.pictures.extend(hub_snapshot::picture(&look.parts, &words, &hub_snapshot::Shots::new()));
+            self.pictures.extend(hub_snapshot::picture(&look.parts, &words, &shots));
         }
         Ok(())
+    }
+
+    /// What the programs in it look like, taken by the hub as for a device that can't run them.
+    async fn shots(&self, look: &Look) -> Shots {
+        const SCALE: f32 = 1.5;
+        let mut shots = Shots::new();
+        for program in hub_screens::programs(look) {
+            for side in Side::BOTH {
+                let (width, id) = (side.width(), program.id.clone());
+                let height = program.height.unwrap_or_else(|| program.ratio.map_or(180., |ratio| width / ratio));
+                let theme = Theme::new(&side.scheme(), hub_design::BODY, false);
+                let theme = serde_json::to_value(theme).unwrap_or_default();
+                let wanted = ShowProgram { program: program.clone(), width, height, scale: SCALE, theme };
+                if let Ok(png) = self.emil.picture_of_program(&wanted).await {
+                    shots.insert((id, side), Shot::new(png, SCALE));
+                }
+            }
+        }
+        shots
     }
 
     /// Lets the keepers of the wikis of Emil and of the family put in order what is new, and waits until they are done.
@@ -411,6 +449,11 @@ impl World {
             .collect();
         names.sort();
         Ok(names)
+    }
+
+    /// What was asked in all, in every way there is.
+    pub fn all_asked(&self) -> usize {
+        self.asked.len() + self.questions.len() + self.previews.len()
     }
 
     // Looking

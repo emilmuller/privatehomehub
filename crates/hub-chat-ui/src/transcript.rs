@@ -17,16 +17,17 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter, ObjectFit, SharedString, Stateful,
     Subscription, Task, Transformation, Window, div, img, percentage, px, svg,
 };
-use hub_app::{ASSISTANT_MAY, Account, Loaded, failure, go_to_part, go_to_screen_called, kept, online, show};
+use hub_app::{
+    AI_MODELS, Account, Loaded, changed_things, failure, go_to_part, go_to_screen_called, kept, online, show,
+    words::many,
+};
 use hub_client::{
     Session,
     protocol::{
         access::Saved,
         ai::{
             AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Computer, Content, Conversation, ConversationChange,
-            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, Viewers, WaitsFor,
-            computer::{CommandState, RunningCommand},
-            is_signed_out_of,
+            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, Viewers, WaitsFor, is_signed_out_of,
         },
         projects::Project,
         screens::{Look, Touch},
@@ -39,27 +40,32 @@ use hub_ui::{
     motion::{Moves as _, ROOM},
     paper, smooth,
 };
-use hub_views::conversation::{Built, Changed, Doing, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn};
+use hub_views::conversation::{
+    Built, Changed, Doing, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn,
+    acts::{self as did, Headline},
+    awaited,
+    code::{Code, Given},
+    is_browsing,
+    made::{in_full, in_short, read_elsewhere, sent_in_full},
+};
 use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
-    acts::{self, Headline, Stills},
+    acts::{self, Stills},
     assistant::Assistant,
     bubble::{self, Side},
     changes::{self, Card, Lines, Resizes},
-    code::{Code, Given},
-    exactly, hands,
+    code, exactly, hands,
     how::How,
     look,
-    made::{in_full, in_short, read_elsewhere, sent_in_full},
     model_input::Of,
     motion::{FOLDING, appear},
     page::thing_of,
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
     saved::{self, SavedCard},
-    setup::OWN_MODELS,
+    setup::{LIMITS, OWN_MODELS},
     signs::{icon_of, picture},
     take_over, terminal,
     watch::{self, Watch},
@@ -182,6 +188,8 @@ enum Fold {
     TurnStep(usize, usize),
     /// All pages that a search found, by its number in the step.
     Pages(StepPlace, usize),
+    /// Exactly what would run after somebody allows it.
+    Asked(Uuid),
 }
 
 /// Whether it is a step of an answer as a whole, the number of the row and the one of the step in it.
@@ -665,7 +673,7 @@ impl Transcript {
         // The box around a running command opens and closes, and the line under a step that says what goes on.
         let runs = |rows: &[Row], index: usize| match rows.get(index) {
             Some(Row::Work { steps, .. }) => {
-                (awaited(steps).is_some(), Headline::of(steps).now.is_some(), is_browsing(steps))
+                (awaited(steps).is_some(), Headline::of(steps, Timestamp::now()).now.is_some(), is_browsing(steps))
             }
             _ => (false, false, false),
         };
@@ -872,7 +880,7 @@ impl Transcript {
             }
             Row::Foot { number, turn } => self.foot(index, number, &turn, time, window, cx),
             Row::Built(built) => screen_card(index, built, cx).into_any_element(),
-            Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(call, cx)).into_any_element(),
+            Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(index, call, cx)).into_any_element(),
             Row::Beginning => begins(cx).into_any_element(),
             Row::Notice(text) => aside(Icon::Clock, text.into(), cx).into_any_element(),
             Row::Interrupted => aside(Icon::Info, "Stopped".into(), cx).into_any_element(),
@@ -1201,7 +1209,8 @@ impl Transcript {
             window,
             cx,
         );
-        let words: Vec<SharedString> = time.into_iter().chain(in_short(&turn.made, turn.took)).collect();
+        let words: Vec<SharedString> =
+            time.into_iter().chain(in_short(&turn.made, turn.took).map(Into::into)).collect();
         let words = (!words.is_empty()).then(|| {
             div()
                 .id(("how", number))
@@ -1277,10 +1286,10 @@ impl Transcript {
         let is_open = self.opened.contains(&fold);
         let running = steps.iter().rev().find(|step| step.state == StepState::Running);
         let did = || steps.iter().filter(|step| step.kind != StepKind::Thinking);
-        let Headline { words, facts, now } = Headline::of(steps);
+        let Headline { words, facts, now } = Headline::of(steps, Timestamp::now());
         // Below it stands what they are called then, and nothing should be there twice.
         let is_list = steps.len() > 1;
-        let words = if is_open && is_list { acts::counted(steps.len(), "step").into() } else { words };
+        let words = if is_open && is_list { many(steps.len(), "step", "steps").into() } else { words };
         let facts = facts.filter(|_| !(is_open && is_list));
         let now = now.filter(|_| !is_open);
         let openness = transition(
@@ -1342,7 +1351,7 @@ impl Transcript {
                     // Open, it is there with all of its words.
                     .when(!is_open, |this| this.truncate())
                     .when(is_open, |this| this.py(px(6.)))
-                    .child(words),
+                    .child(SharedString::from(words)),
             )
             .children(
                 facts.map(|facts| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(facts)),
@@ -1504,17 +1513,16 @@ impl Transcript {
             None => {
                 let Written { given, output, .. } = &*self.written(step);
                 if !given.is_empty() {
-                    let values = given.draw_values(cx).map(Div::into_any_element);
-                    let codes =
-                        given.codes.iter().enumerate().map(|(at, (_, code))| {
-                            code.draw(SharedString::from(format!("given-{}-{at}", step.call)), cx)
-                        });
+                    let values = code::draw_values(given, cx).map(Div::into_any_element);
+                    let codes = given.codes.iter().enumerate().map(|(at, (_, code))| {
+                        code::draw(code, SharedString::from(format!("given-{}-{at}", step.call)), cx)
+                    });
                     parts.push(
                         exact(step.kind.input_name(), values.into_iter().chain(codes).collect()).into_any_element(),
                     );
                 }
                 if let Some(code) = output {
-                    let code = code.draw(SharedString::from(format!("output-{}", step.call)), cx);
+                    let code = code::draw(code, SharedString::from(format!("output-{}", step.call)), cx);
                     parts.push(exact(step.kind.output_name(), vec![code]).into_any_element());
                 }
             }
@@ -1528,11 +1536,11 @@ impl Transcript {
             let lines = lines.as_ref().map(|lines| lines.draw(window, cx));
             parts.push(div().flex().flex_col().gap(px(4.)).children(name).children(lines).into_any_element());
         }
-        let made = acts::made(&step.record);
+        let made = did::made(&step.record);
         let mut sent = step.sent.to_vec();
         sent.extend(read_elsewhere(&made));
         let rows = DetailRows::new().model(in_full(&made));
-        let rows = rows.lines("Duration", step.record.milliseconds.map(acts::time));
+        let rows = rows.lines("Duration", step.record.milliseconds.map(did::time));
         let rows = if sent.is_empty() { rows } else { rows.sent(sent_in_full(&sent)) };
         let whole = step.record.whole.as_ref().map(|whole| {
             format!(
@@ -1541,7 +1549,7 @@ impl Transcript {
             )
         });
         let rows = rows.lines("Shortened", whole);
-        let rows = rows.lines("Hidden", acts::hides(step).then_some("Passwords and keys"));
+        let rows = rows.lines("Hidden", did::hides(step).then_some("Passwords and keys"));
         parts.push(rows.into_any_element());
         let links = div().flex().ml(px(-8.)).children(exactly).children(helper);
         Some(div().flex().flex_col().gap(px(6.)).children(parts).child(links))
@@ -1589,20 +1597,19 @@ impl Transcript {
         let c = &style.colors;
         let is_thought = step.kind == StepKind::Thinking;
         let (added, removed) = Changed::by(std::iter::once(step)).lines();
-        let place = match fold {
-            Fold::Work(place) | Fold::Step(_, place) | Fold::Turn(place) | Fold::TurnStep(_, place) => place,
-            Fold::Pages((.., place), _) => place,
-        };
-        let at = match fold {
+        let at @ (.., place) = match fold {
             Fold::TurnStep(number, place) => (true, number, place),
-            Fold::Step(number, _) | Fold::Work(number) | Fold::Turn(number) => (false, number, place),
+            Fold::Step(number, place) => (false, number, place),
+            Fold::Work(number) | Fold::Turn(number) => (false, number, number),
             Fold::Pages(at, _) => at,
+            // A question is not among the steps.
+            Fold::Asked(_) => (false, index, 0),
         };
         let is_open = self.opened.contains(&fold);
         let has_more = self.has_more(step);
         let facts = match step.state {
-            StepState::Running => acts::running(step.began),
-            _ => acts::facts(&[step]),
+            StepState::Running => did::running(step.began, Timestamp::now()),
+            _ => did::facts(&[step]),
         };
         let facts = facts.map(|facts| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(facts));
         let icon = match step.state {
@@ -1678,7 +1685,7 @@ impl Transcript {
     }
 
     /// The AI needs an answer.
-    fn wait(&mut self, call: Call, cx: &mut Context<Self>) -> AnyElement {
+    fn wait(&mut self, index: usize, call: Call, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let id = call.id;
@@ -1694,7 +1701,7 @@ impl Transcript {
             div().relative().rounded(radius).child(paper(radius)).w_full().flex().flex_col().gap(px(14.)).p(px(18.));
         match call.waits_for {
             Some(WaitsFor::Preview { .. }) => self.planned(call, cx).into_any_element(),
-            Some(WaitsFor::Approval { question, details, can_always, always, can_repeat, look }) => {
+            Some(WaitsFor::Approval { question, details, preview, code, can_always, always, can_repeat, look }) => {
                 let sample = look.map(|look| self.sample(id, *look, cx));
                 let page = self.watch.clone().filter(|watch| call.name == CONFIRMS && watch.read(cx).is_there());
                 let page = page.map(|watch| watch::beside_question(&watch, cx));
@@ -1702,7 +1709,19 @@ impl Transcript {
                     Button::new((name, id.as_u128() as u64), label)
                         .on_click(cx.listener(move |this, _, _, cx| this.answer(id, answer.clone(), cx)))
                 };
+                // What would be different is there in words. What makes it so is for those who want to know.
+                let things = preview.map(|preview| {
+                    let indent = px(28.);
+                    changed_things(&preview.things, preview.more, preview.audience, cx).pl(indent)
+                });
+                let fold = Fold::Asked(id);
+                let is_open = self.opened.contains(&fold);
+                let exactly = (is_open && !code.is_empty()).then(|| {
+                    let code = code::draw(&Code::asked(&call.name, &code), ("exactly", id.as_u128() as u64), cx);
+                    look::exact(&style).id("exactly").max_h(px(220.)).child(code).scrolls()
+                });
                 card.child(head(Icon::Shield, question))
+                    .children(things)
                     .children(sample.map(|sample| {
                         div()
                             .id("sample")
@@ -1727,7 +1746,7 @@ impl Transcript {
                                 if code.language.is_none() {
                                     plain(&details, &style).id("details").max_h(px(240.))
                                 } else {
-                                    let code = code.draw(("details", id.as_u128() as u64), cx);
+                                    let code = code::draw(&code, ("details", id.as_u128() as u64), cx);
                                     look::exact(&style).id("details").max_h(px(180.)).child(code)
                                 }
                             }
@@ -1752,11 +1771,17 @@ impl Transcript {
                                 this.child(button("always", words.into(), Answer::AllowAlways))
                             })
                             .child(div().flex_1())
+                            .when(!code.is_empty(), |this| {
+                                let toggle = cx.listener(move |this, _, _, cx| this.toggle(fold, index, cx));
+                                let details = Button::new(("exactly", id.as_u128() as u64), "Details");
+                                this.child(details.unfolds(is_open).kind(Kind::Subtle).on_click(toggle))
+                            })
                             .child(
                                 button("deny", "Don't allow".into(), Answer::Deny { text: String::new() })
                                     .kind(Kind::Subtle),
                             ),
                     )
+                    .child(smooth("asked").in_gap(px(14.)).children(exactly))
                     .into_any_element()
             }
             Some(WaitsFor::Folder { question, computer }) => {
@@ -1917,7 +1942,7 @@ impl Transcript {
                             hub_accounts_ui::look_at(account.id, hub_accounts_ui::Look::SignIn, window, cx);
                         }
                         // It has been removed since, and can be added there.
-                        None => go_to_part(ASSISTANT_MAY, OWN_MODELS, cx),
+                        None => go_to_part(AI_MODELS, OWN_MODELS, cx),
                     }
                 }
                 Err(error) => {
@@ -1942,8 +1967,7 @@ impl Transcript {
             true => format!("{problem}. If you switch models, this chat is sent to a cloud provider."),
             false => problem.to_string(),
         };
-        let raise = Button::new("raise", "Raise the limit")
-            .on_click(|_, _, cx| go_to_part("ai-models", "Usage and limits", cx));
+        let raise = Button::new("raise", "Raise the limit").on_click(|_, _, cx| go_to_part(AI_MODELS, LIMITS, cx));
         let sign_in = is_signed_out_of(&problem).map(|provider| {
             let provider = provider.to_owned();
             Button::new("sign-in", "Sign in again")
@@ -2033,19 +2057,6 @@ fn letter(whole: &str, style: &Style) -> Div {
                 .children(lines.collect::<Vec<_>>()),
         )
         .child(div().px(px(14.)).py(px(12.)).text_reading(style).child(text.trim_end().to_owned()))
-}
-
-/// Whether the AI uses its browser right now, or thinks about what to do there next.
-fn is_browsing(steps: &[Step]) -> bool {
-    let last = steps.iter().rev().find(|step| step.kind != StepKind::Thinking);
-    last.is_some_and(|step| step.kind == StepKind::Browser) && steps.iter().any(|step| step.state == StepState::Running)
-}
-
-/// The command that the AI waits for right now.
-fn awaited(steps: &[Step]) -> Option<Arc<RunningCommand>> {
-    let is_live = |command: &&Arc<RunningCommand>| command.state == CommandState::Running && !command.in_background;
-    let steps = steps.iter().rev().filter(|step| step.state == StepState::Running);
-    steps.filter_map(|step| step.command.as_ref()).find(is_live).cloned()
 }
 
 /// What somebody wrote, the way it looks in every chat.

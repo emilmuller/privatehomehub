@@ -9,6 +9,7 @@
 
 use std::time::Duration;
 
+use hub_index::{Audience as Shelf, Touch, gone};
 use hub_protocol::{
     ChangeNote, DAYS_NOTES_ARE_KEPT, LONGEST_NOTE, MOST_NOTES, NewNote, NoteEnd, NoteStays, POSTS, Post, Wall,
     free_paper,
@@ -18,7 +19,7 @@ use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use uuid::Uuid;
 
-use crate::{Posts, PostsError, Result, Row, checked, posts, title};
+use crate::{News, Posts, PostsError, Result, Row, checked, posts, title, touched};
 
 /// How often the hub looks at the wall if nothing on it ends sooner. The clock of a computer can be set, or it slept.
 const ROUND: Duration = Duration::from_secs(15 * 60);
@@ -107,8 +108,8 @@ impl Posts {
             self.0.files.put_together(&viewer, POSTS, id, &new.photos).await?;
         }
         sqlx::query(
-            "insert into posts (id, author, name, text, is_note, color, until, chosen_by)
-             values ($1, $2, $3, $4, true, $5, $6, $7)",
+            "insert into posts (id, author, name, text, is_note, color, until, chosen_by, at)
+             values ($1, $2, $3, $4, true, $5, $6, $7, least($8, now()))",
         )
         .bind(id)
         .bind(person.id)
@@ -117,10 +118,14 @@ impl Posts {
         .bind(color)
         .bind(until)
         .bind(chosen_by)
+        .bind(new.at.map(|at| at.to_sqlx()))
         .execute(&self.0.pool)
         .await?;
+        touched(id, Touch::Added);
         self.wall_is_different();
-        self.post(me, id).await
+        let note = self.post(me, id).await?;
+        self.tell_of(&note);
+        Ok(note)
     }
 
     /// Only whoever wrote it can do that.
@@ -168,8 +173,13 @@ impl Posts {
                 .execute(&self.0.pool)
                 .await?;
         }
+        touched(id, Touch::Changed);
         self.wall_is_different();
-        self.post(me, id).await
+        let note = self.post(me, id).await?;
+        if note.text != before.text {
+            self.tell_of(&note);
+        }
+        Ok(note)
     }
 
     /// Everybody at home can do that. It is not gone, see [`put_on_wall`](Self::put_on_wall).
@@ -184,8 +194,13 @@ impl Posts {
         .bind(person.name)
         .execute(&self.0.pool)
         .await?;
-        if done.rows_affected() == 0 && self.post(me, id).await?.note.is_none() {
+        let note = self.post(me, id).await?;
+        if note.note.is_none() {
             return Err(PostsError::NotFound);
+        }
+        if done.rows_affected() > 0 {
+            gone(POSTS, id, ("note", &title(&note.text)), Some(Shelf::Home));
+            (self.0.tell)(News::Over(id));
         }
         Ok(())
     }
@@ -227,11 +242,12 @@ impl Posts {
                     .await?;
             }
         }
+        touched(id, Touch::Changed);
         self.wall_is_different();
         self.post(me, id).await
     }
 
-    fn wall_is_different(&self) {
+    pub(crate) fn wall_is_different(&self) {
         self.0.entities_behind.notify_one();
         self.0.wall_changed.notify_one();
         self.0.undecided.notify_one();
@@ -253,9 +269,12 @@ impl Posts {
     /// Says how long it takes until the next one ends.
     async fn clear_wall(&self) -> Result<Option<Duration>> {
         // The trigger of the table tells the apps, so nothing is written if nothing is over.
-        sqlx::query("update posts set removed_at = until where is_note and removed_at is null and until <= now()")
-            .execute(&self.0.pool)
-            .await?;
+        let over: Vec<Uuid> = sqlx::query_scalar(
+            "update posts set removed_at = until where is_note and removed_at is null and until <= now() returning id",
+        )
+        .fetch_all(&self.0.pool)
+        .await?;
+        over.into_iter().for_each(|id| (self.0.tell)(News::Over(id)));
         let old: Vec<(Uuid, String)> = sqlx::query_as(
             "select id, text from posts where is_note and removed_at < now() - make_interval(days => $1)",
         )

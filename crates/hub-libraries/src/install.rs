@@ -3,7 +3,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use futures::{StreamExt, TryStreamExt, stream};
@@ -33,21 +33,33 @@ pub async fn install(
     wanted: &BTreeSet<Import>,
     folder: &Path,
 ) -> Result<BTreeMap<String, String>> {
-    let found = choose(wanted, async |name| npm::library(web, name).await).await?;
-    let all = found.iter().map(|(place, (name, _, dist))| async move {
-        let packed = npm::download(web, name, dist).await?;
-        let (name, to) = (name.clone(), folder.join(place));
-        tokio::task::spawn_blocking(move || npm::unpack(&packed, &name, &to)).await.map_err(std::io::Error::other)?
-    });
+    let ask = |name: String| {
+        let web = web.clone();
+        async move { npm::library(&web, &name).await }
+    };
+    let found = choose(wanted, ask).await?;
+    let mut all = Vec::with_capacity(found.len());
+    for (place, (name, _, dist)) in &found {
+        all.push(bring(web.clone(), name.clone(), dist.clone(), folder.join(place)));
+    }
     stream::iter(all).buffer_unordered(AT_ONCE).try_collect::<()>().await?;
     let version = |name: &str| found.get(&format!("node_modules/{name}")).map(|(_, version, _)| version.to_string());
     Ok(wanted.iter().filter_map(|one| Some((one.name.clone(), version(&one.name)?))).collect())
 }
 
+/// Downloads one and puts it where it belongs.
+async fn bring(web: reqwest::Client, name: String, dist: Dist, to: PathBuf) -> Result<()> {
+    let packed = npm::download(&web, &name, &dist).await?;
+    tokio::task::spawn_blocking(move || npm::unpack(&packed, &name, &to)).await.map_err(std::io::Error::other)?
+}
+
 type Found = BTreeMap<String, (String, Version, Dist)>;
 
 /// Which version of what goes where.
-async fn choose(wanted: &BTreeSet<Import>, ask: impl AsyncFn(&str) -> Result<Library>) -> Result<Found> {
+async fn choose<A: Future<Output = Result<Library>>>(
+    wanted: &BTreeSet<Import>,
+    ask: impl Fn(String) -> A,
+) -> Result<Found> {
     let mut found = Found::new();
     let mut known: HashMap<String, Library> = HashMap::new();
     let mut needs: VecDeque<Need> = VecDeque::new();
@@ -62,7 +74,7 @@ async fn choose(wanted: &BTreeSet<Import>, ask: impl AsyncFn(&str) -> Result<Lib
             _ => (name.clone(), range),
         };
         if !known.contains_key(&real) {
-            known.insert(real.clone(), ask(&real).await?);
+            known.insert(real.clone(), ask(real.clone()).await?);
         }
         let library = &known[&real];
         let there = nearest(&found, &place, &name);
@@ -160,8 +172,8 @@ mod tests {
             version: version.map(Into::into),
             file: None,
         });
-        let ask = async |name: &str| {
-            Ok(match name {
+        let ask = async |name: String| {
+            Ok(match &*name {
                 "scene" => library("2.0.0", &[("1.4.0", &[]), ("2.0.0", &[]), ("3.0.0-beta.1", &[])]),
                 "controls" => library("1.0.0", &[("1.0.0", &[("scene", ">=1.2 <2")])]),
                 "map" => library("5.1.0", &[("5.1.0", &[("scene", "^2.0.0"), ("controls", "*")])]),

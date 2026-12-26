@@ -38,7 +38,6 @@ enum Step {
 }
 
 pub struct Elsewhere {
-    known: Known,
     step: Step,
     /// Counts up, so that every step comes in anew.
     turn: usize,
@@ -54,7 +53,7 @@ pub struct Elsewhere {
 }
 
 impl Elsewhere {
-    pub fn new(known: Known, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(known: &Known, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let field = |example: &str, window: &mut Window, cx: &mut Context<Self>| {
             let example = example.to_owned();
             let state = cx.new(|cx| InputState::new(window, cx).placeholder(example));
@@ -78,14 +77,13 @@ impl Elsewhere {
         let free = colors::free(known.calendars.iter().map(|calendar| calendar.details.color.as_str()));
         Self {
             color: free.to_owned(),
-            known,
             step: Step::Begin,
             turn: 0,
             services: Loaded::Loading,
             accounts: Loaded::Loading,
             typed,
             name,
-            audience: Audience::Private,
+            audience: Audience::OF_NEW,
             busy: false,
             trouble: None,
         }
@@ -278,7 +276,7 @@ impl Elsewhere {
                 .h(high(34.))
                 .child(div().w(px(3.)).h(px(20.)).rounded_full().bg(tint.plain))
                 .child(div().flex_1().min_w_0().truncate().text_body(&style).child(occurrence.title.clone()))
-                .child(div().flex_none().text_caption(&style).child(words::when(&occurrence.when, self.known.today)))
+                .child(div().flex_none().text_caption(&style).child(words::when(&occurrence.when)))
                 .appears(("next", index))
         });
         let rows: Vec<_> = rows.collect();

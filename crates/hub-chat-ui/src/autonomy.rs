@@ -8,41 +8,12 @@ use hub_client::{
     protocol::ai::{AiEvent, Area, Autonomy, AutonomySettings, HouseholdAutonomy, Ideas},
 };
 use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, Picked, StyledText, Tone, row, switch};
+use hub_views::autonomy::{LEVELS, about, about_shared, area, name};
 
 use crate::{assistant::Assistant, mind::MIND};
 
-const LEVELS: [Autonomy; 4] = [Autonomy::OnlyWhenAsked, Autonomy::Suggests, Autonomy::HelpsOut, Autonomy::WorksFreely];
-
 /// Wide enough for the longest name of a level.
 const CHOICE: f32 = 190.;
-
-fn name(level: Autonomy) -> &'static str {
-    match level {
-        Autonomy::OnlyWhenAsked => "Only when asked",
-        Autonomy::Suggests => "Suggests",
-        Autonomy::HelpsOut => "Helps out",
-        Autonomy::WorksFreely => "Works freely",
-    }
-}
-
-fn about(level: Autonomy) -> &'static str {
-    match level {
-        Autonomy::OnlyWhenAsked => "Does nothing until someone asks",
-        Autonomy::Suggests => "Suggests one thing a day at most, and changes nothing before you accept",
-        Autonomy::HelpsOut => "Adds things and fills in what's missing a few times a day, and tells you about it",
-        Autonomy::WorksFreely => "Can also edit what's already there, day and night. You can undo every change",
-    }
-}
-
-fn area(area: Area) -> &'static str {
-    match area {
-        Area::Plans => "Calendars and lists",
-        Area::Files => "Files and albums",
-        Area::Mail => "Email folders and drafts",
-        Area::Messages => "Questions to people at home",
-        Area::Devices => "Lights and devices",
-    }
-}
 
 /// Which of the settings on this page.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -178,7 +149,7 @@ impl HowMuch {
         } else {
             div().text_body(&cx.style()).text_color(c.text_secondary).child(name(shared)).into_any_element()
         };
-        let shared = row(icon(Icon::Home), "Shared", about(shared), vec![choice], false, cx);
+        let shared = row(icon(Icon::Home), "Shared", about_shared(shared), vec![choice], false, cx);
 
         let most = is_in_charge.then(|| {
             let choice = self.level("most", household.most, Autonomy::WorksFreely, cx, |this, level, cx| {

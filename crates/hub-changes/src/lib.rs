@@ -5,7 +5,9 @@
 //! or in a group only for those it belongs to. What is kept elsewhere, such as files, joins in with [`Elsewhere`].
 
 mod activity;
+mod areas;
 mod routes;
+mod trash;
 mod words;
 
 use std::{
@@ -25,6 +27,7 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 pub use routes::router;
+pub use trash::{Deleted, Trash, who_deletes};
 use words::{Names, Row};
 
 /// How many people get at once.
@@ -167,7 +170,7 @@ impl History {
             let mut parts = Vec::new();
             let mut next: Option<Timestamp> = None;
             for (audience, home) in &homes {
-                let deeds = home.deeds(before, None, PAGE, ROWS).await?;
+                let deeds = home.deeds(before, None, None, PAGE, ROWS).await?;
                 // One database may go further back than the other. What is older than that comes the next time.
                 if deeds.len() == PAGE {
                     next = next.max(deeds.last().map(|deed| deed.at));
@@ -399,7 +402,10 @@ fn joined(mut changes: Vec<Change>, elsewhere: Vec<Change>, most: usize) -> Vec<
             known.audience = other.audience;
         }
         known.more += other.more;
-        known.things.extend(other.things);
+        // One part of something can be in the home and another one elsewhere.
+        let is_known = |thing: &ChangedThing| thing.id.is_some() && known.things.iter().any(|one| one.id == thing.id);
+        let others: Vec<ChangedThing> = other.things.into_iter().filter(|thing| !is_known(thing)).collect();
+        known.things.extend(others);
         known.more += known.things.len().saturating_sub(most);
         known.things.truncate(most);
     }

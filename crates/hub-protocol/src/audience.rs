@@ -22,6 +22,13 @@ pub enum Audience {
     Circle(Uuid),
 }
 
+impl Audience {
+    /// Whatever somebody adds is theirs alone until they let others see it. Only what they add inside of something that
+    /// others have, such as an event in a calendar, is for the same people from the start. Every form begins with this.
+    /// A post is the exception, because there is no other reason to write one.
+    pub const OF_NEW: Self = Self::Private;
+}
+
 /// Some of the people at home, who share things that the others do not know of. People call it a group if it has a name.
 ///
 /// A group is the same everywhere: it has its own files, photos, calendars, notes and contacts, and one chat.

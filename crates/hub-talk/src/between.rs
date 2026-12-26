@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_homes::{FromHome, HomeNews};
+use hub_homes::{FromHome, HomeNews, HomesError};
 use hub_live::To;
 use hub_protocol::{LONGEST_COMMENT, List, TALK, clean_name, known::all_known};
 use jiff::Timestamp;
@@ -232,6 +232,9 @@ pub(crate) async fn hear<S: Subject>(subject: &S, from: &FromHome, thing: Uuid, 
 /// Writes down what somebody says about a thing of another home, and brings it there as soon as that is possible.
 pub(crate) async fn send<S: Subject>(subject: &S, home: Uuid, theirs: Uuid, word: Word) -> Result<()> {
     let books = &subject.books().0;
+    if !books.homes.knows(home, TALK) {
+        return Err(HomesError::NotSupported.into());
+    }
     sqlx::query("insert into talk_sent (home, item, word) values ($1, $2, $3)")
         .bind(home)
         .bind(theirs)
@@ -323,7 +326,6 @@ async fn compare<S: Subject>(subject: &S, home: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Nothing from another home is believed without a look at it.
 /// Nothing from another home is believed without a look at it.
 fn checked_speaker(mut speaker: Speaker) -> Speaker {
     speaker.name = clean_name(&speaker.name).unwrap_or_else(|_| "Someone".into());

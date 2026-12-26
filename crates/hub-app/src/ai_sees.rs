@@ -13,7 +13,10 @@ use hub_client::{
 };
 use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, offer, on_off, row, smooth};
 
-use crate::{ASSISTANT_MAY, Account, Loaded, did_not_work, go_to_part, online, seen_by_icon, words::listed};
+use crate::{
+    AI_MODELS, Account, Loaded, MODELS_BY_TASK, OWN_MODELS_BY_TASK, did_not_work, go_to_part, online, seen_by_icon,
+    words::listed,
+};
 
 /// What people read about it.
 struct Words {
@@ -290,11 +293,10 @@ impl AiSeesRows {
         // Whose model it is decides who can choose another one.
         let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
         if at == 2 || is_in_charge {
-            let (section, part) =
-                if at == 2 { (ASSISTANT_MAY, "Models by task") } else { ("ai-models", "Models by task") };
+            let part = if at == 2 { OWN_MODELS_BY_TASK } else { MODELS_BY_TASK };
             let model = Button::new(("ai-sees-model", at), "Change model")
                 .kind(Kind::Subtle)
-                .on_click(move |_, _, cx| go_to_part(section, part, cx));
+                .on_click(move |_, _, cx| go_to_part(AI_MODELS, part, cx));
             actions.push(model.into_any_element());
         }
         if one.yours {

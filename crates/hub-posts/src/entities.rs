@@ -15,6 +15,9 @@ impl Posts {
             if let Err(error) = self.update_entities().await {
                 tracing::warn!(%error, "posts are missing among the things the hub knows");
             }
+            if let Err(error) = self.forget_deleted().await {
+                tracing::warn!(%error, "deleted posts could not be forgotten");
+            }
             _ = tokio::time::timeout(ROUND, self.0.entities_behind.notified()).await;
         }
     }

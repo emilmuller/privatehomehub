@@ -4,11 +4,12 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{
-    Account, Loaded, Offer, OtherHomes, ToShare, access_words, ask_file, failure, online, share, visible_to, who,
+    Account, Loaded, Offer, OtherHomes, ToShare, access_words, ask_file, can_restore, failure, online, share,
+    visible_to, who,
 };
 use hub_client::{
     Session,
-    protocol::{Audience, calendar::*, colors, homes::CALENDARS},
+    protocol::{Audience, calendar::*, changes::DeletedBy, colors, homes::CALENDARS},
 };
 use hub_repeat_ui::special;
 use hub_ui::{
@@ -24,7 +25,6 @@ use crate::{
     elsewhere::Elsewhere,
     holidays::{HolidayPicker, HolidaysPicked, Picked, home_country},
     page::Known,
-    person::set_birthday,
     provided::{Choices, Chosen},
     ticks::Ticks,
     tint::{Tint, color_dots},
@@ -97,7 +97,7 @@ impl CalendarEditor {
 
     /// Goes on with the steps for a calendar that is somewhere else.
     fn look_elsewhere(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Elsewhere> {
-        let elsewhere = cx.new(|cx| Elsewhere::new(self.known.clone(), window, cx));
+        let elsewhere = cx.new(|cx| Elsewhere::new(&self.known, window, cx));
         // It decides whether there is still a choice of something else.
         cx.observe(&elsewhere, |_, _, cx| cx.notify()).detach();
         elsewhere.read(cx).focus_handle(cx).focus(window, cx);
@@ -159,7 +159,7 @@ impl CalendarEditor {
         let free = colors::free(known.calendars.iter().map(|calendar| calendar.details.color.as_str()));
         Self {
             name_is_ours: existing.is_none(),
-            audience: existing.as_ref().map_or(Audience::Home, |calendar| calendar.audience),
+            audience: existing.as_ref().map_or(Audience::OF_NEW, |calendar| calendar.audience),
             color: details.as_ref().map_or(free.to_owned(), |details| details.color.clone()),
             icon,
             people: details.as_ref().map(|details| details.people.clone()).unwrap_or_default(),
@@ -266,7 +266,19 @@ impl CalendarEditor {
         let Some(id) = self.existing.as_ref().map(|calendar| calendar.id) else { return };
         let session = Account::session(cx);
         let call = async move { session.delete_calendar(id).await };
-        self.run(call, |_, (), window, cx| close_dialog(window, cx), window, cx);
+        let comes_back = !self.is_from_elsewhere();
+        let done = move |_: &mut Self, DeletedBy { change }: DeletedBy, window: &mut Window, cx: &mut Context<Self>| {
+            close_dialog(window, cx);
+            if comes_back {
+                can_restore("Calendar deleted", change, cx);
+            }
+        };
+        self.run(call, done, window, cx);
+    }
+
+    /// The hub only shows it, and can't restore the connection to it.
+    fn is_from_elsewhere(&self) -> bool {
+        matches!(self.content, CalendarContent::Shared { .. } | CalendarContent::Connected { .. })
     }
 
     /// What was picked has an icon of its own, such as the moon.
@@ -335,7 +347,8 @@ impl CalendarEditor {
             cx.notify();
             return;
         };
-        let call = set_birthday(Account::session(cx), person.id, text);
+        let (session, person) = (Account::session(cx), person.id);
+        let call = async move { session.write_birthday(person, text).await };
         let done = |this: &mut Self, day: Option<Date>, window: &mut Window, cx: &mut Context<Self>| {
             if day.is_none() {
                 this.trouble = Some("Enter the full date, such as 3 May 2014.".into());
@@ -669,15 +682,9 @@ impl CalendarEditor {
         let style = cx.style();
         let is_theirs = matches!(self.content, CalendarContent::Shared { .. });
         if self.deleting {
-            let words = match self.content {
-                CalendarContent::Events => "This deletes the calendar and all its events for everyone.",
-                CalendarContent::Followed { .. } | CalendarContent::Connected { .. } => {
-                    "This removes the calendar from the hub. The original isn't affected."
-                }
-                CalendarContent::Shared { .. } => {
-                    "This hides the calendar for everyone at home. The original isn't affected."
-                }
-                _ => "This removes the calendar. The events in it aren't deleted.",
+            let words = match is_theirs {
+                true => "This hides the calendar for everyone at home. The original isn't affected.",
+                false => "This removes the calendar from the hub. The original isn't affected.",
             };
             let yes = Button::new("really", if is_theirs { "Hide" } else { "Delete" })
                 .kind(Kind::Danger)
@@ -698,9 +705,14 @@ impl CalendarEditor {
         let delete = self.existing.is_some().then(|| {
             Button::new("delete", if is_theirs { "Hide" } else { "Delete" })
                 .kind(Kind::Danger)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.deleting = true;
-                    cx.notify();
+                .busy(self.busy)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if this.is_from_elsewhere() {
+                        this.deleting = true;
+                        cx.notify();
+                    } else {
+                        this.delete(window, cx);
+                    }
                 }))
                 .into_any_element()
         });
@@ -806,20 +818,5 @@ impl Render for CalendarEditor {
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
             )
             .child(self.buttons(cx))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use jiff::civil::date;
-
-    use crate::person::born;
-
-    #[test]
-    fn nobody_was_born_in_the_future() {
-        let today = date(2026, 12, 23);
-        assert_eq!(born(date(2085, 3, 12), today), Some(date(1985, 3, 12)));
-        assert_eq!(born(date(2014, 5, 3), today), Some(date(2014, 5, 3)));
-        assert_eq!(born(date(2027, 5, 3), today), None);
     }
 }

@@ -20,6 +20,9 @@ pub struct Handling {
     /// What it has cost in the last 30 days.
     #[serde(default)]
     pub dollars: f64,
+    /// Who gets to read what comes in: the model that decides about it, and the one that does the work. Empty without an AI.
+    #[serde(default)]
+    pub models: Vec<AiChoice>,
     /// What has come in lately, the newest first.
     #[serde(default)]
     pub handled: Vec<Handled>,

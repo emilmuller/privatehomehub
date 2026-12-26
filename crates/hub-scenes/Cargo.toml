@@ -1,0 +1,21 @@
+[package]
+name = "hub-scenes"
+description = "The backgrounds in which something moves, drawn live by the graphics card"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck = { workspace = true, features = ["derive"] }
+glam = { workspace = true, features = ["bytemuck"] }
+hub-earth.workspace = true
+hub-extras.workspace = true
+hub-gpu.workspace = true
+hub-protocol.workspace = true
+image.workspace = true
+jiff.workspace = true
+
+[lints]
+workspace = true

@@ -29,6 +29,7 @@ mod provided;
 mod pull;
 mod quick;
 mod reminders;
+mod settings;
 mod side;
 mod tasks;
 mod ticks;
@@ -50,11 +51,10 @@ use jiff::{ZonedDateTime, tz::TimeZone};
 pub use on_home::{has_tasks, to_do, upcoming};
 pub use open::{open_event, open_event_of, open_event_on};
 pub use page::{fill_in, new_event_for, show_day, show_family};
-pub use person::{
-    Birthday, Everybody, Plan, With, birthdays, next_for_everybody, next_in, next_with, read_birthday, set_birthday,
-};
+pub use person::{Everybody, With, next_for_everybody, next_in, next_with};
 pub use quick::{Quick, QuickEvent};
-pub use tasks::{done, tick};
+pub use settings::CALENDAR_SETTINGS;
+pub use tasks::tick;
 pub use tint::Tint;
 pub use widget::events_widget;
 pub use words::{day, here, when};

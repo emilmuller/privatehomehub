@@ -19,6 +19,7 @@ htmd.workspace = true
 hub-accounts.workspace = true
 hub-ai.workspace = true
 hub-calendar.workspace = true
+hub-changes.workspace = true
 hub-files.workspace = true
 hub-format.workspace = true
 hub-contacts.workspace = true

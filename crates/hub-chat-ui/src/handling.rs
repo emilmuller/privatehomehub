@@ -11,7 +11,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, Context, Div, Entity, Focusable, Hsla, SharedString, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, HomeAssistant, Loaded, failure, gone, online, open_thing_from_afar, words::ago};
+use hub_app::{
+    Account, HomeAssistant, Loaded, failure, gone, online, open_thing_from_afar,
+    words::{ago, capital, dollars},
+};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -25,13 +28,13 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Card, DetailRows, Icon, Kind, StyledText, go_on_with, on_off, progress_ring,
-    row, smooth,
+    ActiveStyle, AssistantIcon, Button, Card, DetailRows, Details, Icon, Kind, StyledText, go_on_with, on_off,
+    progress_ring, row, smooth,
 };
-use hub_views::tasks::changes;
+use hub_views::{conversation::made::name_of, tasks::changes};
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, jobs::edges, made::name_of, model_input, page};
+use crate::{assistant::Assistant, jobs::edges, model_input, page};
 
 /// More of it only shows on request.
 const AT_FIRST: usize = 6;
@@ -549,7 +552,7 @@ impl Arrivals {
             .into_any_element()
     }
 
-    /// The switch for the place, with what it means or what it has cost.
+    /// The switch for the place, with what it means.
     fn head(&self, all: &Handling, cx: &Context<Self>) -> Div {
         let style = cx.style();
         let c = &style.colors;
@@ -557,14 +560,7 @@ impl Arrivals {
         let words = match (&all.problem, all.is_on) {
             (Some(problem), _) => problem.clone(),
             (None, true) => {
-                let cost = match all.dollars {
-                    ..=0. => None,
-                    ..0.01 => Some("Less than $0.01 in the last 30 days".to_owned()),
-                    dollars => Some(format!("${dollars:.2} in the last 30 days")),
-                };
-                let begins = HomeAssistant::begins(cx);
-                let does = format!("{begins} reads each new {noun} and notifies you only when it matters.");
-                [Some(does), cost].into_iter().flatten().collect::<Vec<_>>().join(" ")
+                format!("{} reads each new {noun} and notifies you only when it matters.", HomeAssistant::begins(cx))
             }
             (None, false) => {
                 let does = format!(
@@ -589,6 +585,35 @@ impl Arrivals {
             let _ = this.update(cx, |this, cx| this.turn(on, cx));
         });
         row(icon, name, words, vec![turn.into_any_element()], true, cx)
+    }
+
+    /// Who gets to read what comes in, where it goes for that and what it costs. None without an AI.
+    fn about_it(&self, all: &Handling) -> Option<Details> {
+        let noun = self.noun;
+        let (decides, works) = (all.models.first()?, all.models.last()?);
+        let models = match decides == works {
+            true => vec![name_of(decides)],
+            false => {
+                vec![format!("{} decides what to do", name_of(decides)), format!("{} does the work", name_of(works))]
+            }
+        };
+        let mut sent = vec![(decides, format!("each new {noun} and your instructions"))];
+        if works.provider != decides.provider {
+            sent.push((works, format!("each {noun} with something to do")));
+        }
+        let sent = sent.into_iter().filter(|(to, _)| !to.at_home).map(|(to, what)| format!("{}: {what}", to.provider));
+        let mut sent: Vec<_> = sent.collect();
+        if sent.is_empty() {
+            sent.push("Nothing leaves your home".into());
+        }
+        let cost = (all.dollars > 0.).then(|| capital(&format!("{} in the last 30 days", dollars(all.dollars))));
+        let rows = DetailRows::new()
+            .model(models)
+            .cost(cost)
+            .sent(sent)
+            .lines("Not read", [format!("Spam and suspicious {noun}s")])
+            .lines("Asks before", ["Sending, sharing or deleting something"]);
+        Some(Details::new("handling-details", rows))
     }
 
     fn place(&self, all: &Handling, cx: &Context<Self>) -> AnyElement {
@@ -627,7 +652,13 @@ impl Arrivals {
             part("Activity", card.into_any_element())
         });
         div()
-            .child(Card::new().flush().child(self.head(all, cx)).child(smooth("handling-trouble").children(trouble)))
+            .child(
+                Card::new()
+                    .flush()
+                    .child(self.head(all, cx))
+                    .child(smooth("handling-trouble").children(trouble))
+                    .children(self.about_it(all)),
+            )
             .child(smooth("handling-instructions").children(instructions))
             .children(activity)
             .into_any_element()

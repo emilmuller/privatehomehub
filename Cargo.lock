@@ -4001,6 +4001,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "extended"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af9673d8203fcb076b19dfd17e38b3d4ae9f44959416ea532ce72415a6020365"
+
+[[package]]
 name = "fallible-iterator"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6911,6 +6917,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-activity-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-chat-ui",
+ "hub-client",
+ "hub-ui",
+ "hub-views",
+ "jiff 1.1.1",
+ "uuid",
+]
+
+[[package]]
 name = "hub-agent"
 version = "0.1.0"
 dependencies = [
@@ -6940,6 +6960,7 @@ dependencies = [
  "hub-homes",
  "hub-index",
  "hub-internet",
+ "hub-libraries",
  "hub-live",
  "hub-map",
  "hub-notice",
@@ -6952,6 +6973,7 @@ dependencies = [
  "hub-sealed",
  "hub-sites",
  "hub-snapshot",
+ "hub-to-dos",
  "hub-web",
  "hub-wiki",
  "hub-words",
@@ -7426,6 +7448,7 @@ dependencies = [
  "futures",
  "hub-dates",
  "hub-home",
+ "hub-postgres",
  "hub-protocol",
  "hub-vault",
  "hub-web",
@@ -7434,6 +7457,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "thiserror 2.0.21",
+ "tracing",
  "uuid",
 ]
 
@@ -7454,6 +7478,7 @@ dependencies = [
  "hub-protocol",
  "hub-vault",
  "hub-web",
+ "jiff 1.1.1",
  "tokio",
  "tracing",
  "uuid",
@@ -7480,8 +7505,6 @@ dependencies = [
  "hub-views",
  "image",
  "jiff 1.1.1",
- "nucleo-matcher",
- "regex",
  "serde",
  "serde_json",
  "tokio",
@@ -7663,6 +7686,7 @@ dependencies = [
  "hub-views",
  "hub-weather-ui",
  "jiff 1.1.1",
+ "serde_json",
  "tracing",
  "uuid",
 ]
@@ -7684,12 +7708,14 @@ dependencies = [
 name = "hub-desktop"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "auto-launch",
  "dirs 7.0.0",
  "futures",
  "global-hotkey",
  "gpui-kit",
  "hub-accounts-ui",
+ "hub-activity-ui",
  "hub-app",
  "hub-apps-ui",
  "hub-atlas-ui",
@@ -7715,12 +7741,14 @@ dependencies = [
  "hub-messages-ui",
  "hub-posts-ui",
  "hub-release",
+ "hub-scenes",
  "hub-screens-ui",
  "hub-setup",
  "hub-stamp",
  "hub-sync",
  "hub-ui",
  "hub-views",
+ "hub-wallpaper",
  "hub-weather-ui",
  "hub-widgets-ui",
  "hub-wiki-ui",
@@ -7813,10 +7841,12 @@ dependencies = [
  "futures",
  "hub-ai",
  "hub-client",
+ "hub-design",
  "hub-local",
  "hub-meaning",
  "hub-pretend-mail",
  "hub-screens",
+ "hub-sealed",
  "hub-server",
  "hub-snapshot",
  "hub-vision",
@@ -7842,6 +7872,7 @@ dependencies = [
  "hub-sync",
  "jiff 1.1.1",
  "percent-encoding",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
@@ -7957,8 +7988,10 @@ dependencies = [
  "futures",
  "hub-blobs",
  "hub-calendar",
+ "hub-changes",
  "hub-contacts",
  "hub-front",
+ "hub-hearing",
  "hub-home",
  "hub-homes",
  "hub-index",
@@ -7966,6 +7999,7 @@ dependencies = [
  "hub-media",
  "hub-notice",
  "hub-places",
+ "hub-postgres",
  "hub-protocol",
  "hub-reader",
  "hub-search",
@@ -7973,6 +8007,7 @@ dependencies = [
  "hub-vault",
  "hub-vision",
  "hub-web",
+ "hub-words",
  "image",
  "jiff 1.1.1",
  "jiff-sqlx",
@@ -8119,6 +8154,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-hearing"
+version = "0.1.0"
+dependencies = [
+ "hub-models",
+ "rten",
+ "rten-tensor",
+ "rubato",
+ "symphonia",
+ "symphonia-opus",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "hub-helper"
 version = "0.1.0"
 dependencies = [
@@ -8221,8 +8271,7 @@ dependencies = [
  "hub-colors",
  "hub-elements-ui",
  "hub-ui",
- "jiff 1.1.1",
- "serde_json",
+ "hub-views",
  "uuid",
 ]
 
@@ -8467,6 +8516,7 @@ dependencies = [
  "hub-accounts",
  "hub-ai",
  "hub-calendar",
+ "hub-changes",
  "hub-contacts",
  "hub-files",
  "hub-format",
@@ -8516,6 +8566,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "hub-accounts-ui",
+ "hub-activity-ui",
  "hub-app",
  "hub-calendar-ui",
  "hub-chat-ui",
@@ -8526,14 +8577,13 @@ dependencies = [
  "hub-papers-ui",
  "hub-sites",
  "hub-ui",
+ "hub-views",
  "hub-wiki-ui",
  "image",
  "jiff 1.1.1",
- "percent-encoding",
  "serde_json",
  "tokio",
  "tracing",
- "url",
  "uuid",
 ]
 
@@ -8772,6 +8822,7 @@ dependencies = [
  "hub-media",
  "hub-notice",
  "hub-protocol",
+ "hub-to-dos",
  "hub-web",
  "image",
  "jiff 1.1.1",
@@ -8896,8 +8947,11 @@ dependencies = [
  "aws-lc-rs",
  "data-encoding",
  "futures",
+ "jiff 1.1.1",
+ "jiff-sqlx",
  "liblzma",
  "reqwest",
+ "serde_json",
  "sqlx",
  "tar",
  "tempfile",
@@ -8915,6 +8969,7 @@ dependencies = [
  "axum",
  "blake3",
  "futures",
+ "hub-changes",
  "hub-files",
  "hub-front",
  "hub-home",
@@ -8922,9 +8977,11 @@ dependencies = [
  "hub-index",
  "hub-live",
  "hub-notice",
+ "hub-postgres",
  "hub-protocol",
  "hub-talk",
  "hub-web",
+ "hub-wiki",
  "hub-written",
  "jiff 1.1.1",
  "jiff-sqlx",
@@ -8945,10 +9002,12 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-day-ui",
  "hub-elements-ui",
  "hub-files-ui",
  "hub-talk-ui",
  "hub-ui",
+ "hub-views",
  "hub-written",
  "jiff 1.1.1",
  "uuid",
@@ -9133,6 +9192,7 @@ dependencies = [
 name = "hub-runner-ui"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui-kit",
  "hub-app",
  "hub-browser",
@@ -9143,6 +9203,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -9174,6 +9235,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-scenes"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "glam",
+ "hub-earth",
+ "hub-extras",
+ "hub-gpu",
+ "hub-protocol",
+ "image",
+ "jiff 1.1.1",
+]
+
+[[package]]
 name = "hub-screens"
 version = "0.1.0"
 dependencies = [
@@ -9188,6 +9264,7 @@ dependencies = [
  "hub-home",
  "hub-homes",
  "hub-icons",
+ "hub-libraries",
  "hub-live",
  "hub-notice",
  "hub-plugins",
@@ -9320,6 +9397,7 @@ dependencies = [
  "hub-index",
  "hub-internet",
  "hub-keeper",
+ "hub-libraries",
  "hub-licenses",
  "hub-line",
  "hub-live",
@@ -9558,8 +9636,10 @@ dependencies = [
  "anyhow",
  "axum",
  "blake3",
+ "hub-changes",
  "hub-homes",
  "hub-live",
+ "hub-postgres",
  "hub-protocol",
  "hub-web",
  "jiff 1.1.1",
@@ -9604,7 +9684,9 @@ dependencies = [
  "futures",
  "hub-client",
  "hub-colors",
+ "hub-conformance",
  "hub-dates",
+ "hub-homes",
  "hub-pretend-mail",
  "hub-server",
  "image",
@@ -9637,9 +9719,11 @@ dependencies = [
 name = "hub-to-dos"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "hub-home",
  "hub-live",
  "hub-protocol",
+ "hub-web",
  "jiff 1.1.1",
  "jiff-sqlx",
  "serde",
@@ -9664,10 +9748,14 @@ dependencies = [
  "hub-colors",
  "hub-earth",
  "hub-emoji",
+ "hub-extras",
  "hub-glass",
  "hub-gpu",
  "hub-icons",
+ "hub-protocol",
+ "hub-scenes",
  "hub-sky",
+ "hub-wallpaper",
  "hub-words",
  "image",
  "jiff 1.1.1",
@@ -9678,7 +9766,6 @@ dependencies = [
  "sys-locale",
  "tracing",
  "tracing-subscriber",
- "unicode-normalization",
  "uuid",
  "windows 0.62.2",
  "windows-registry 0.101.0",
@@ -9740,15 +9827,20 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "emojis",
+ "hub-dates",
  "hub-messenger",
  "hub-protocol",
  "hub-words",
  "hub-written",
  "imagesize",
  "jiff 1.1.1",
+ "nucleo-matcher",
+ "percent-encoding",
+ "regex-lite",
  "serde",
  "serde_json",
  "unicode-segmentation",
+ "url",
  "uuid",
 ]
 
@@ -9769,6 +9861,21 @@ dependencies = [
  "tokio",
  "tracing",
  "zip",
+]
+
+[[package]]
+name = "hub-wallpaper"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hub-gpu",
+ "hub-protocol",
+ "hub-scenes",
+ "image",
+ "jiff 1.1.1",
+ "tracing",
+ "tracing-subscriber",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -9809,6 +9916,7 @@ dependencies = [
  "hub-dates",
  "hub-sky",
  "hub-ui",
+ "hub-views",
  "jiff 1.1.1",
  "serde_json",
  "tracing",
@@ -9847,6 +9955,7 @@ dependencies = [
  "hub-posts-ui",
  "hub-screens-ui",
  "hub-ui",
+ "hub-views",
  "hub-weather-ui",
  "jiff 1.1.1",
  "serde",
@@ -9863,11 +9972,13 @@ dependencies = [
  "axum",
  "blake3",
  "futures",
+ "hub-changes",
  "hub-home",
  "hub-homes",
  "hub-index",
  "hub-internet",
  "hub-live",
+ "hub-notice",
  "hub-postgres",
  "hub-protocol",
  "hub-search",
@@ -9893,6 +10004,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gpui-kit",
+ "hub-activity-ui",
  "hub-app",
  "hub-client",
  "hub-elements-ui",
@@ -9915,6 +10027,8 @@ name = "hub-words"
 version = "0.1.0"
 dependencies = [
  "jiff 1.1.1",
+ "serde",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -16383,6 +16497,7 @@ dependencies = [
  "rten-tensor",
  "rten-vecmath",
  "rustc-hash 2.1.5",
+ "rustfft",
  "smallvec",
  "typeid",
  "wasm-bindgen",
@@ -18476,12 +18591,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7edef6a96b696d4e0cab5ee9ebb7ca155ed95f30a6b45bbb8b97d2727f02424"
 dependencies = [
  "lazy_static",
+ "symphonia-bundle-flac",
  "symphonia-bundle-mp3",
  "symphonia-codec-aac",
  "symphonia-codec-alac",
  "symphonia-codec-pcm",
+ "symphonia-codec-vorbis",
  "symphonia-core",
+ "symphonia-format-caf",
  "symphonia-format-isomp4",
+ "symphonia-format-mkv",
+ "symphonia-format-ogg",
+ "symphonia-format-riff",
+ "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-bundle-flac"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6405d5c34ff6f8f7ca08a4101efe66d21e180f7322ef9359900a0e55698a7892"
+dependencies = [
+ "log",
+ "symphonia-common",
+ "symphonia-core",
  "symphonia-metadata",
 ]
 
@@ -18530,6 +18663,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "symphonia-codec-vorbis"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73d90b4fcf796137cc683c538282804ff9629f8ad9dbfd881fcbba331ac4e986"
+dependencies = [
+ "log",
+ "symphonia-common",
+ "symphonia-core",
+]
+
+[[package]]
 name = "symphonia-common"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -18555,6 +18699,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "symphonia-format-caf"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab64327ee1920531c5bf86cf7e9cd1a599d57013ddc30691da62683cefc65191"
+dependencies = [
+ "log",
+ "symphonia-common",
+ "symphonia-core",
+]
+
+[[package]]
 name = "symphonia-format-isomp4"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -18562,6 +18717,42 @@ checksum = "0e681a70e1870d34e02abf1dbc51e4267c3f1827801474e8870be8c689fc4dc3"
 dependencies = [
  "log",
  "symphonia-common",
+ "symphonia-core",
+ "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-format-mkv"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d015c5c0558864665894b3f4cbd95e10abb01b9c868e751c72670f326a56360e"
+dependencies = [
+ "lazy_static",
+ "log",
+ "symphonia-common",
+ "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-format-ogg"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b5495e7f7e3c7035328d82b6d6e377eef289bb0c4105bdeb557fc93a833f994"
+dependencies = [
+ "log",
+ "symphonia-common",
+ "symphonia-core",
+ "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-format-riff"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ff70929083a8c1a5f6cd7c904b6071c7914ad04739b510c2f7239dfc9b7dabe"
+dependencies = [
+ "extended",
+ "log",
  "symphonia-core",
  "symphonia-metadata",
 ]
@@ -18577,6 +18768,17 @@ dependencies = [
  "regex-lite",
  "smallvec",
  "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-opus"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5af6bc6d58f41f4f5107f0b58c2f128fd24531b104bc3ef13e1e50785994c63c"
+dependencies = [
+ "log",
+ "symphonia-core",
+ "thiserror 1.0.69",
 ]
 
 [[package]]

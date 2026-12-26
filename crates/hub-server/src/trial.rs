@@ -73,6 +73,7 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
             "/files/tree",
             "/trash",
             "/photos",
+            "/background",
             "/photos/home?today=2026-12-24",
             "/photos/order",
             "/photos/people",
@@ -97,7 +98,7 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     // Its tasks are on the page To-do, which belongs to the screens, and the mail shows them as well.
     ("hub-to-dos", &[]),
     ("hub-vault", &["/me", "/devices", "/people/pictures"]),
-    ("hub-wiki", &["/wiki", "/wiki/history", "/wiki/memos?of=home", "/wiki/memos?of=private", "/wiki/questions"]),
+    ("hub-wiki", &["/wiki", "/wiki/memos?of=home", "/wiki/memos?of=private", "/wiki/questions"]),
 ];
 
 /// Paths that show something of every part of the home, to whoever asks.
