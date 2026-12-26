@@ -119,6 +119,7 @@ pub struct D3D11Renderer {
     pub(crate) fast_composition: crate::fast::composition::DirectXComposition,
     pub(crate) fast_recovery: crate::fast::device_recovery::RecoveryState,
     pub(crate) fast_partial: crate::fast::partial::Partial,
+    pub(crate) fast_clock: crate::fast::gpu_time::Clock,
 }
 
 /// Direct3D objects
@@ -295,6 +296,7 @@ impl D3D11Renderer {
             fast_composition: crate::fast::composition::DirectXComposition::default(),
             fast_recovery: crate::fast::device_recovery::RecoveryState::default(),
             fast_partial,
+            fast_clock: Default::default(),
         })
     }
 
@@ -462,6 +464,7 @@ impl D3D11Renderer {
             &devices.adapter,
         );
         self.fast_partial = crate::fast::partial::Partial::for_adapter(&devices.adapter);
+        self.fast_clock = Default::default();
         let resources = DirectXResources::new(&devices, self.width, self.height, target)
             .context("Creating DirectX resources")?;
         let globals = DirectXGlobalElements::new(&devices.device)
@@ -501,8 +504,14 @@ impl D3D11Renderer {
             // and so likely do not have the textures anymore that are required for drawing
             return Ok(());
         }
+        if let Some(devices) = &self.devices {
+            self.fast_clock.begin(&devices.device, &devices.device_context);
+        }
         if !crate::fast::partial::draw(self, scene, background_appearance)? {
             self.render(scene, clear_color(background_appearance))?;
+        }
+        if let Some(devices) = &self.devices {
+            self.fast_clock.end(&devices.device_context);
         }
         crate::fast::ready_textures::sweep();
         self.present()

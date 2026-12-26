@@ -31,6 +31,7 @@ use image::{Frame, RgbaImage};
 use crate::{
     MovingPicture,
     covered::is_covered,
+    effects::{Effects, effects, observe_effects},
     number_of,
     system::wants_motion,
     watch::{is_watched, mark},
@@ -123,12 +124,13 @@ pub struct Live<S: Scene> {
     count: Count,
     /// Whether the system wants to see movement, and when it said so.
     moves: (bool, Instant),
+    effects: Effects,
     place: Rc<Cell<Place>>,
     /// How many frames had shown the picture when the last one was asked for, and how many pictures nobody has seen.
     drawn: (u64, u32),
     wake: mpsc::UnboundedSender<()>,
     _drawing: Task<()>,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
     scene: PhantomData<fn() -> S>,
 }
 
@@ -171,6 +173,9 @@ const LOOK: Duration = Duration::from_millis(400);
 /// How often whatever shows the scene out of focus gets a new picture, at its full pace. That takes some work, and
 /// nobody sees the difference.
 const REFOCUS: Duration = Duration::from_millis(700);
+/// With [reduced effects](Effects::Reduced) no picture is good for less than this, and each has this part of the pixels
+/// in a line.
+const REDUCED: (Duration, f32) = (Duration::from_millis(30), 0.75);
 /// Seconds after which it calms down, if nothing happens in the window, and how fast it moves from then on.
 const CALM: f32 = 6.;
 const CALMLY: f32 = 0.25;
@@ -214,11 +219,15 @@ impl<S: Scene> Live<S> {
             effort: Effort::default(),
             count: Count::default(),
             moves: (wants_motion(), now),
+            effects: effects(window, cx),
             place: Rc::new(Cell::new(Place { bounds: Bounds::default(), seen: now, is_hidden: false })),
             drawn: (0, 0),
             wake,
             _drawing: drawing,
-            _subscription: cx.observe_window_activation(window, |this, _, _| this.wake()),
+            _subscriptions: [
+                cx.observe_window_activation(window, |this, _, _| this.wake()),
+                observe_effects(cx, |this, _| this.wake()),
+            ],
             scene: PhantomData,
         }
     }
@@ -280,7 +289,7 @@ impl<S: Scene> Live<S> {
     }
 
     fn can_move(&self) -> bool {
-        self.moves.0 && !self.effort.is_too_much()
+        self.moves.0 && self.effects != Effects::Off && !self.effort.is_too_much()
     }
 
     fn touch(&mut self, at: Point<Pixels>, bounds: Bounds<Pixels>) {
@@ -292,7 +301,8 @@ impl<S: Scene> Live<S> {
     }
 
     /// What there is to know for the next picture, which belongs to this frame of the screen, and whether anybody sees it.
-    fn beat(&mut self, frame: Instant, window: &Window) -> (Beat, bool) {
+    fn beat(&mut self, frame: Instant, window: &Window, cx: &App) -> (Beat, bool) {
+        self.effects = effects(window, cx);
         let passed = self.clock.tick(frame);
         let is_shown = self.is_shown();
         self.last = Instant::now();
@@ -319,7 +329,8 @@ impl<S: Scene> Live<S> {
         let (width, height) = (view.width.as_f32().max(1.), view.height.as_f32().max(1.));
         let largest = if self.is_direct { LARGEST } else { LARGEST_TO_BRING };
         let most = window.scale_factor().min((largest / (width * height)).sqrt());
-        let scale = if self.pace > 0.02 { most * self.effort.detail } else { most };
+        let detail = if self.effects == Effects::All { self.effort.detail } else { self.effort.detail.min(REDUCED.1) };
+        let scale = if self.pace > 0.02 { most * detail } else { most };
         let size = ((width * scale).round().max(1.) as u32, (height * scale).round().max(1.) as u32);
         let shown_for = self.began.map_or(0., |then| then.elapsed().as_secs_f32());
         (Beat { view, size, scale, passed, life: self.life, lean: self.lean, shown_for, moves }, is_shown)
@@ -344,6 +355,7 @@ impl<S: Scene> Live<S> {
         // After each picture the graphics card has as much time for everything else. A slow one leaves out frames of the
         // screen for that.
         let at_ease = Duration::from_secs_f32(self.effort.takes * 2.).min(Duration::from_millis(90));
+        let at_ease = if self.effects == Effects::All { at_ease } else { at_ease.max(REDUCED.0) };
         let away = self.pull - self.lean;
         let follows = self.pace > 0.02 && away.x.abs() + away.y.abs() > 0.02;
         match good {
@@ -533,7 +545,7 @@ impl<S: Scene> Drawing<S> {
             let (order, wait, next) = self
                 .this
                 .update_in(cx, |this, window, cx| {
-                    let (beat, is_seen) = this.beat(frame, window);
+                    let (beat, is_seen) = this.beat(frame, window, cx);
                     let (shot, good) = direct(beat, window, cx);
                     if !is_seen {
                         // If it is still in the window, it is painted again now, and goes on.

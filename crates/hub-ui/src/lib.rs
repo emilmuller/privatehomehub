@@ -36,6 +36,7 @@ mod details;
 mod dialog;
 mod drag_picture;
 mod drawer;
+mod effects;
 mod emoji;
 mod face_tabs;
 mod faces;
@@ -116,6 +117,9 @@ pub use dialog::{
 };
 pub use drag_picture::drag_picture;
 pub use drawer::{AfterClick, Beside, close_list, list_folds, list_room, open_list, with_list};
+pub use effects::{
+    AboutEffects, Effects, EffectsChoice, about_effects, choose_effects, effects, effects_choice, init_effects,
+};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use face_tabs::{FaceTab, FaceTabs};
 pub use faces::{Face, Faces};
