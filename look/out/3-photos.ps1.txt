@@ -1,0 +1,73 @@
+--- photos open
+6704 1920x48 at 0,1032 [Shell_TrayWnd] 
+6520 1196x788 at 0,244 [GpuiFast::Window] Photos   <- in front
+6520 656x788 at 632,101 [GpuiFast::Window] Private Home Hub
+624 420x192 at 589,449 [#32770] System Properties
+6704 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4320 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+6520 362x172 at 1548,200 [GpuiFast::Window] Weather
+6520 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+6520 362x172 at 1548,564 [GpuiFast::Window] For you
+6520 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+6704 1920x1080 at 0,0 [Progman] Program Manager
+--- what the page says
+[Photos]
+TitleBar "Photos" at 8,252 1180x23
+MenuBar "System Menu Bar" at 8,252 22x22
+MenuItem "System" at 8,252 22x22
+Button "Menu" at 21,255 30x30
+Button "Hide sidebar" at 172,252 36x36
+ListItem "All photos" at 16,296 192x32
+ListItem "People" at 16,329 192x32
+ListItem "Albums" at 16,362 192x32
+ListItem "Christmas 2026" at 16,395 192x32
+ListItem "First snow" at 16,428 192x32
+ListItem "Autumn colours" at 16,461 192x32
+ListItem "A week by the sea" at 16,494 192x32
+ListItem "Road trip to the mountains" at 16,527 192x32
+ListItem "Leo's birthday" at 16,560 192x32
+ListItem "Our garden" at 16,593 192x32
+ListItem "Skiing in the Alps" at 16,626 192x32
+ListItem "New Year's Eve" at 16,659 192x32
+ListItem "Christmas 2025" at 16,692 192x32
+TabItem "Show all 12" at 16,725 192x32
+TabItem "New album" at 16,758 192x32
+ListItem "At the cabin" at 16,822 192x32
+ListItem "Auto-organize" at 16,855 192x32
+Button "1 year ago" at 232,308 216x184
+Button "2 years ago" at 460,308 216x184
+Button "Christmas 2026" at 688,308 216x184
+Button "First snow" at 916,308 216x184
+Button "Photo of 24 December at 9:08 pm" at 232,584 333x221
+CheckBox "Select" at 232,584 32x32
+Button "Photo of 24 December at 6:55 pm" at 569,584 221x221
+CheckBox "Select" at 569,584 32x32
+Button "Photo of 24 December at 5:20 pm" at 794,584 338x221
+CheckBox "Select" at 794,584 32x32
+Button "Photo of 24 December at 4:35 pm" at 232,809 349x232
+CheckBox "Select" at 232,809 32x32
+Button "Photo of 24 December at 3:10 pm" at 585,809 311x232
+CheckBox "Select" at 585,809 32x32
+Button "Photo of 24 December at 2:52 pm" at 900,809 232x232
+CheckBox "Select" at 900,809 32x32
+Button "Photo of 24 December at 1:15 pm" at 232,1045 279x229
+CheckBox "Select" at 232,1045 32x32
+Button "Photo of 24 December at 12:44 pm" at 515,1045 344x229
+CheckBox "Select" at 515,1045 32x32
+Button "Photo of 24 December at 12:20 pm" at 863,1045 269x229
+CheckBox "Select" at 863,1045 32x32
+Button "Photo of 24 December at 11:37 am" at 232,1279 274x205
+CheckBox "Select" at 232,1279 32x32
+Button "Photo of 24 December at 10:58 am" at 510,1279 311x205
+CheckBox "Select" at 510,1279 32x32
+Button "Photo of 24 December at 10:26 am" at 824,1279 308x205
+CheckBox "Select" at 824,1279 32x32
+Button "Slideshow" at 430,255 120x30
+Button "Zoom out" at 558,252 36x36
+Button "Zoom in" at 595,252 36x36
+Edit "Search" at 676,256 190x28
+Button "Upload photos" at 887,255 149x30
+Button "Minimize" at 1050,244 46x52
+Button "Maximize" at 1096,244 46x52
+Button "Close" at 1142,244 46x52
+

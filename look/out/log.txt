@@ -4,3 +4,4 @@
 22:19:13 did 0-build.sh: 0 after 801 s
 22:22:57 did 1-start.ps1: 0 after 222 s
 22:23:24 did 2-app.ps1: 0 after 25 s
+22:23:35 did 3-photos.ps1: 0 after 9 s
