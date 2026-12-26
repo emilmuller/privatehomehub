@@ -122,8 +122,8 @@ pub use colors::{Colors, contrast, legible};
 pub use copyable::Copyable;
 pub use details::{DetailRows, Details};
 pub use dialog::{
-    Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, dialog_room, open_beside, open_dialog,
-    open_one_beside,
+    Asked, Sure, close_dialog, close_dialogs, closes_by_itself, dialog_buttons, dialog_content, dialog_room,
+    open_beside, open_dialog, open_one_beside,
 };
 pub use drag_picture::drag_picture;
 pub use drawer::{
