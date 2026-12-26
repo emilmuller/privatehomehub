@@ -1,6 +1,6 @@
 //! What the AI has in mind at the beginning of every conversation, before it looks anything up.
 
-use hub_protocol::wiki::{AppliesTo, WikiCard, WikiMemo};
+use hub_protocol::wiki::{AppliesTo, WikiCard, WikiLine, WikiMemo};
 
 use crate::{
     Result, Wiki,
@@ -72,9 +72,11 @@ impl Wiki {
     /// not get a word into every conversation with that, so what rests on it is left out.
     async fn known_of(&self, card: &WikiCard, sight: Sight) -> Result<String> {
         let page = self.page(card.id, None, sight).await?;
+        let now = self.lines_with_data(&page).await;
         let is_outside = |note: u32| page.sources.get(note as usize - 1).is_none_or(|source| source.outside);
         let lines = page.lines.iter().filter(|line| !line.sources.iter().any(|cite| is_outside(cite.source)));
-        Ok(joined(lines.map(|line| (line.text.as_str(), line.gap, line.against.is_some()))))
+        let text = |line: &WikiLine| now.get(&line.number).unwrap_or(&line.text).clone();
+        Ok(joined(lines.map(|line| (text(line), line.gap, line.against.is_some()))))
     }
 
     /// How much there is that only private conversations see.
@@ -91,17 +93,17 @@ impl Wiki {
 
 /// Lines without footnotes, for the AI.
 pub(crate) fn in_one_text(lines: &[Line]) -> String {
-    joined(lines.iter().map(|line| (line.text.as_str(), line.gap, line.against.is_some())))
+    joined(lines.iter().map(|line| (line.text.clone(), line.gap, line.against.is_some())))
 }
 
 /// Each line with whether there is an empty one before it, and whether another one says otherwise.
-fn joined<'a>(lines: impl Iterator<Item = (&'a str, bool, bool)>) -> String {
+fn joined(lines: impl Iterator<Item = (String, bool, bool)>) -> String {
     let mut text = String::new();
     for (line, gap, is_open) in lines {
-        if (gap || heading(line).is_some()) && !text.is_empty() {
+        if (gap || heading(&line).is_some()) && !text.is_empty() {
             text.push('\n');
         }
-        text += line;
+        text += &line;
         if is_open {
             text += " (another line says otherwise, and nobody has decided yet)";
         }

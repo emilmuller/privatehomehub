@@ -49,10 +49,13 @@ pub struct AllowWeather {
     pub allowed: bool,
 }
 
-/// Whether the hub starts whenever its user signs in to the computer it runs on.
+/// Whether the hub starts whenever its computer does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartByItself {
     pub on: bool,
+    /// Only an administrator of that computer can change it, on the computer itself.
+    #[serde(default)]
+    pub needs_administrator: bool,
 }
 
 /// Another name for the whole hub.
