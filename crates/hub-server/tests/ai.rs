@@ -8809,6 +8809,11 @@ fn handled<'a>(handling: &'a Handling, title: &str) -> &'a Handled {
     handling.handled.iter().find(|one| one.title == title).unwrap_or_else(|| panic!("no {title}: {handling:#?}"))
 }
 
+/// Whether it is off, and nothing has come of it.
+fn is_untouched(handling: &Handling) -> bool {
+    Handling { models: Vec::new(), ..handling.clone() } == Handling::default()
+}
+
 /// Whether nothing is open any more.
 fn is_through(count: usize) -> impl Fn(&Handling) -> bool {
     let is_done = |one: &Handled| match one.outcome {
@@ -8879,7 +8884,10 @@ async fn new_mail_is_handled_and_only_what_matters_is_told() {
     let own = add_mailbox(&service, &emil, "emil@post.example").await;
     allow(&emil, &own, MailAccess::Organize).await;
     let (ai, topic) = (emil.ai(), Topic::mail_account(own.id));
-    assert_eq!(ai.handling(&topic).await.unwrap(), Handling::default());
+    let before = ai.handling(&topic).await.unwrap();
+    assert!(is_untouched(&before));
+    // Whoever is about to turn it on sees who will read it.
+    assert_eq!(before.models.len(), 2);
     let newest = emil.mail_news(&FindNews { after: None }).await.unwrap().newest;
     service.deliver("emil@post.example", &letter(KARI, "Before", "Nobody has turned it on yet."));
     inbox(&emil, 1).await;
@@ -8921,7 +8929,7 @@ async fn new_mail_is_handled_and_only_what_matters_is_told() {
     let lands = async |who: &Session| who.search_events("Kari lands").await.unwrap().len();
     assert_eq!((lands(&emil).await, lands(&anna).await), (1, 0));
     assert_eq!(anna.ai().handled(&flight.thing).await.unwrap(), []);
-    assert_eq!(anna.ai().handling(&topic).await.unwrap(), Handling::default());
+    assert!(is_untouched(&anna.ai().handling(&topic).await.unwrap()));
     assert!(anna.ai().conversation(run.conversation).await.is_err());
     // It is no task that he has to look after, and no chat.
     assert_eq!(ai.schedules().await.unwrap(), []);
@@ -9430,6 +9438,6 @@ async fn no_mail_gets_lost_because_the_assistant_is_not_there() {
 
     // With the mailbox, all of it goes.
     emil.turn_off(own.id, MailPart::Mail).await.unwrap();
-    assert_eq!(ai.handling(&topic).await.unwrap(), Handling::default());
+    assert!(is_untouched(&ai.handling(&topic).await.unwrap()));
     hub.running.stop().await.unwrap();
 }
