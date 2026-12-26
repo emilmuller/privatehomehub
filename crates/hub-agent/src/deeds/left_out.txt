@@ -111,6 +111,7 @@ GET /photos
 GET /photos/apart
 GET /photos/apart/{sort}
 GET /photos/contacts
+GET /photos/day
 GET /photos/home
 GET /photos/map
 GET /photos/map/all
@@ -350,6 +351,8 @@ POST,PUT,DELETE /old-chats/{id}
 GET,PUT /old-chats/{id}/pages/{page}
 
 # Nothing to do there: how the apps show things, keep up to date and move files
+POST /access
+POST /access/now
 GET /ai/at-home
 POST /ai/computer/asked/{id}
 POST /ai/computer/calls/{id}
@@ -365,15 +368,16 @@ GET /ai/conversations/{id}/kept/{kept}
 POST /ai/conversations/{id}/messages
 POST /ai/conversations/{id}/pieces/{call}
 GET /ai/conversations/{id}/requests
-POST /ai/conversations/{id}/stop
 GET /ai/events
 GET /ai/handled/{kind}/{id}
-PUT /ai/in-view
 POST /ai/ideas/look
+PUT /ai/in-view
 POST /ai/messages
 GET /ai/notifications
 POST /ai/notifications/read
 DELETE /ai/queued/{id}
+POST /ai/sharing/check
+PUT /ai/sharing/check/{id}
 GET /ai/status
 POST /ai/tidy
 GET /app/extra/{fingerprint}

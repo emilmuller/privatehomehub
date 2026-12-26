@@ -38,6 +38,15 @@ struct Spot {
     place: Option<PlaceConfig>,
 }
 
+impl Places {
+    /// Disks that files are on, but that nobody can reach.
+    fn missing_disks(&self) -> Vec<PlaceConfig> {
+        let missing =
+            [Some(&self.now), self.leaving.as_ref()].into_iter().flatten().filter(|spot| !spot.is_connected());
+        missing.filter_map(|spot| spot.place.clone()).collect()
+    }
+}
+
 impl Default for Spot {
     fn default() -> Self {
         Self { name: "This hub".into(), place: None }
@@ -79,6 +88,7 @@ impl Spot {
 /// Opens the store for everything that anybody keeps in this hub.
 pub async fn open_store(data: &Path) -> anyhow::Result<Store> {
     let places: Places = settings::load(data, FILE)?;
+    disks::take_back(places.missing_disks()).await;
     if places.now.place.is_none() {
         std::fs::create_dir_all(data.join("files"))?;
     }
@@ -175,6 +185,10 @@ impl Backups {
         lock(&self.0.main.places).now.config(&self.0.data)
     }
 
+    pub(crate) fn missing_disks_with_files(&self) -> Vec<PlaceConfig> {
+        lock(&self.0.main.places).missing_disks()
+    }
+
     pub(crate) fn ensure_main_connected(&self) -> anyhow::Result<()> {
         ensure!(lock(&self.0.main.places).now.is_connected(), "the disk with the files is not connected");
         Ok(())
@@ -223,6 +237,7 @@ impl Backups {
                 folder.path.push(disks::FILES);
             }
             ensure!(!folder.path.starts_with(&self.0.data), "This folder is inside the hub's own folder");
+            disks::take(&folder.path).await?;
         }
         let config = new.config(&self.0.data);
         let (now, is_moving) = {

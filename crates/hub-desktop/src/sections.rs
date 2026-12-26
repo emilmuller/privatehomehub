@@ -4,16 +4,14 @@ use std::rc::Rc;
 
 use gpui_kit::{App, SharedString, px, size};
 use hub_app::{Create, Go, Reference, Section, Thing, arrangement};
-use hub_client::protocol::{
-    Audience,
-    customize::{self, Arrangement},
-};
+use hub_client::protocol::customize::{self, Arrangement, BuiltIn};
 use hub_screens_ui::Screens;
 use hub_ui::Icon;
+use hub_views::pages::{self, Page};
 use uuid::Uuid;
 
 use crate::{
-    pages,
+    pages as ours,
     settings::{self, Settings},
 };
 
@@ -31,7 +29,7 @@ static PLACES: &[Section] = &[
     hub_files_ui::PHOTOS,
     hub_files_ui::FILES,
     hub_homes_ui::OTHER_HOMES,
-    pages::PEOPLE,
+    ours::PEOPLE,
     hub_day_ui::ATTENTION,
     hub_widgets_ui::WIDGETS,
 ];
@@ -42,11 +40,12 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
     (
         "You",
         &[
-            pages::APPEARANCE,
-            pages::HOME_SCREEN,
-            pages::CUSTOMIZE,
-            pages::SECURITY,
-            pages::PRIVACY,
+            ours::APPEARANCE,
+            ours::BACKGROUND,
+            ours::HOME_SCREEN,
+            ours::CUSTOMIZE,
+            ours::SECURITY,
+            ours::PRIVACY,
             hub_accounts_ui::ACCOUNTS,
             hub_apps_ui::CONNECTED_APPS,
             hub_import_ui::BRING,
@@ -55,10 +54,13 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
     ),
     (
         "This computer",
-        &[pages::NOTIFICATIONS, pages::QUICK_ADD, hub_calls_ui::CALL_SETTINGS, pages::FILES_HERE, pages::DEFAULT_APPS],
+        &[ours::NOTIFICATIONS, ours::QUICK_ADD, hub_calls_ui::CALL_SETTINGS, ours::FILES_HERE, ours::DEFAULT_APPS],
     ),
     ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS, hub_chat_ui::COMPUTERS]),
-    ("Your hub", &[pages::YOUR_HOME, hub_activity_ui::ACTIVITY, hub_house_ui::PLUGINS, hub_files_ui::BACKUPS, pages::UPDATES]),
+    (
+        "Your hub",
+        &[ours::YOUR_HOME, hub_activity_ui::ACTIVITY, hub_house_ui::PLUGINS, hub_files_ui::BACKUPS, ours::UPDATES],
+    ),
 ];
 
 /// All of them, the settings last.
@@ -111,51 +113,29 @@ pub fn all_places(cx: &mut App) -> Vec<Place> {
 
 /// The same for any arrangement, such as that of everyone.
 pub fn arranged_places(arrangement: &Arrangement, cx: &mut App) -> Vec<Place> {
-    let screens = Screens::all(cx).read(cx);
-    let about = |section: &'static Section| match screens.instead_of(section.id) {
-        Some(screen) => screen.about.clone().into(),
-        None => section.about.into(),
+    let screens = Screens::all(cx).read(cx).list();
+    let ours = listed(cx).map(|section| BuiltIn { id: section.id, name: section.name, about: section.about });
+    let place = |page: Page| {
+        let (is, icon) = match page.is {
+            pages::Is::BuiltIn => {
+                let section = section(&page.key)?;
+                (Is::Ours(section), page.icon.as_deref().and_then(Icon::named).unwrap_or(section.icon))
+            }
+            pages::Is::Screen(id) => (Is::Screen(id), hub_screens_ui::icon(page.icon.as_deref().unwrap_or_default())),
+            pages::Is::Settings => (Is::Settings, Icon::Settings),
+        };
+        Some(Place {
+            key: page.key.into(),
+            name: page.name.into(),
+            usual_name: page.usual_name.into(),
+            about: page.about.into(),
+            icon,
+            is_private: page.is_private,
+            is_hidden: page.is_hidden,
+            is,
+        })
     };
-    let ours = listed(cx).map(|section| Place {
-        key: section.id.into(),
-        name: arrangement.name(section.id).unwrap_or(section.name).to_owned().into(),
-        usual_name: section.name.into(),
-        about: about(section),
-        icon: arrangement.icon(section.id).and_then(Icon::named).unwrap_or(section.icon),
-        is_private: false,
-        is_hidden: arrangement.is_hidden(section.id),
-        is: Is::Ours(section),
-    });
-    let made = screens.pages().map(|screen| {
-        let key = screen_key(screen.id);
-        Place {
-            name: arrangement.name(&key).unwrap_or(&screen.name).to_owned().into(),
-            usual_name: screen.name.clone().into(),
-            about: screen.about.clone().into(),
-            icon: hub_screens_ui::icon(arrangement.icon(&key).unwrap_or(&screen.icon)),
-            is_private: screen.audience != Audience::Home,
-            is_hidden: arrangement.is_hidden(&key),
-            is: Is::Screen(screen.id),
-            key,
-        }
-    });
-    let mut all: Vec<Place> = ours.chain(made).collect();
-    all.push(Place {
-        key: SETTINGS.into(),
-        name: "Settings".into(),
-        usual_name: "Settings".into(),
-        about: "Appearance, security, AI and your hub".into(),
-        icon: Icon::Settings,
-        is_private: false,
-        is_hidden: false,
-        is: Is::Settings,
-    });
-    all.sort_by_cached_key(|place| (arrangement.place(&place.key), place.name.to_lowercase()));
-    all
-}
-
-pub fn screen_key(id: Uuid) -> SharedString {
-    format!("{}{id}", customize::SCREEN).into()
+    pages::pages(ours, screens, arrangement).into_iter().filter_map(place).collect()
 }
 
 /// Every feature that somebody can open, also what is a part of something else, for whoever is signed in.

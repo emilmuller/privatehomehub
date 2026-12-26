@@ -500,14 +500,7 @@ impl Render for Activity {
             .flex_col()
             .gap(px(16.))
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.))
-                    .child(filters)
-                    .children(areas),
+                div().flex().flex_wrap().items_center().justify_between().gap(px(12.)).child(filters).children(areas),
             )
             .child(smooth("said").in_gap(px(16.)).children(said))
             .child(list);

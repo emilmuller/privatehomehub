@@ -75,11 +75,13 @@ pub async fn run(config: &Config, started: impl Fn(&Hub)) -> anyhow::Result<End>
 async fn start(config: &Config, data: &Path, programs: Option<&Update>) -> anyhow::Result<Hub> {
     let trouble = data.join(TROUBLE_FILE);
     let _ = std::fs::remove_file(&trouble);
+    hub_service::tell_nobody(TROUBLE_FILE);
     let error = match Hub::start(config).await {
         Ok(hub) => return Ok(hub),
         Err(error) => error,
     };
-    if let Err(error) = write_private(&trouble, &format!("{error:#}")) {
+    let words = format!("{error:#}");
+    if let Err(error) = write_private(&trouble, &words).and_then(|()| hub_service::tell_all(TROUBLE_FILE, &words)) {
         tracing::warn!(%error, "an app on this computer will not hear why the hub is not there");
     }
     if let Some(programs) = programs.filter(|programs| programs.is_on_trial(hub_release::VERSION, data)) {

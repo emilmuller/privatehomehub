@@ -4,9 +4,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, Context, DragMoveEvent, Entity, Pixels, SharedString, Task, Window, WindowId, div, px,
 };
 use hub_activity_ui::Activity;
-use hub_app::{
-    Account, Loaded, Part, Section, arrange, arrangement, can_undo, failure, on_arrangement, online,
-};
+use hub_app::{Account, Loaded, Part, Section, arrange, arrangement, can_undo, failure, on_arrangement, online};
 use hub_client::{
     Error, Session,
     protocol::{
