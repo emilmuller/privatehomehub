@@ -4959,11 +4959,11 @@ async fn it_finds_what_is_written_in_files() {
     let found = async |session: &Session, words: &str| -> Vec<Uuid> {
         session.search(None, words, None).await.unwrap().files.iter().map(|file| file.id).collect()
     };
-    for _ in 0..100 {
-        if found(&anna, "hemmelighet").await == [ids[2]] {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+    for (session, words, id) in
+        [(&emil, "Northside", ids[0]), (&emil, "garanti", ids[1]), (&anna, "hemmelighet", ids[2])]
+    {
+        let is_read = || async { (found(session, words).await == [id]).then_some(()) };
+        friends::until("that the hub has read all of them", is_read).await;
     }
     assert_eq!(found(&anna, "skapet garanti").await.len(), 2);
     assert_eq!(found(&emil, "SKAPET garanti").await, [ids[1]]);
