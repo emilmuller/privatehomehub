@@ -1,0 +1,23 @@
+Get-Process : Cannot find a process with the name "homehub". Verify the process name and call the cmdlet again.
+At D:\a\privatehomehub\privatehomehub\look\do2\45-poll.ps1:3 char:1
++ Get-Process homehub | Stop-Process; Wait 1
++ ~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (homehub:String) [Get-Process], ProcessCommandException
+    + FullyQualifiedErrorId : NoProcessFoundForGivenName,Microsoft.PowerShell.Commands.GetProcessCommand
+ 
+3478 3c0084 996x708 Test copy: Settings   <- in front
+3950 3a0082 1096x748 Test copy: Calendar   <- in front | 3c0084 996x708 Test copy: Settings
+4413 5c0088 996x728 Test copy: Messages   <- in front | 3a0082 1096x748 Test copy: Calendar | 3c0084 996x708 Test copy: Settings
+4920 100168 1196x788 Test copy: Photos   <- in front | 5c0088 996x728 Test copy: Messages | 3a0082 1096x748 Test copy: Calendar | 3c0084 996x708 Test copy: Settings
+5428 b0178 1116x748 Test copy: Files   <- in front | 100168 1196x788 Test copy: Photos | 5c0088 996x728 Test copy: Messages | 3a0082 1096x748 Test copy: Calendar | 3c0084 996x708 Test copy: Settings
+5787 55021c 1096x788 Test copy: People   <- in front | b0178 1116x748 Test copy: Files | 100168 1196x788 Test copy: Photos | 5c0088 996x728 Test copy: Messages | 3a0082 1096x748 Test copy: Calendar | 3c0084 996x708 Test copy: Settings
+6305 7022a 1196x788 Test copy: Map   <- in front | 55021c 1096x788 Test copy: People | b0178 1116x748 Test copy: Files | 100168 1196x788 Test copy: Photos | 5c0088 996x728 Test copy: Messages | 3a0082 1096x748 Test copy: Calendar | 3c0084 996x708 Test copy: Settings
+6598 7022a 1196x788 Test copy: Map   <- in front | 55021c 1096x788 Test copy: People | b0178 1116x748 Test copy: Files | 100168 1196x788 Test copy: Photos | 5c0088 996x728 Test copy: Messages | 3a0082 1096x748 Test copy: Calendar | 3c0084 996x708 Test copy: Settings | 56023a 1336x848 Test copy: Mail
+6737 56023a 1336x848 Test copy: Mail   <- in front | 7022a 1196x788 Test copy: Map | 55021c 1096x788 Test copy: People | b0178 1116x748 Test copy: Files | 100168 1196x788 Test copy: Photos | 5c0088 996x728 Test copy: Messages | 3a0082 1096x748 Test copy: Calendar | 3c0084 996x708 Test copy: Settings
+6868 640294 684x756    <- in front | 56023a 1336x848 Test copy: Mail | 7022a 1196x788 Test copy: Map | 55021c 1096x788 Test copy: People | b0178 1116x748 Test copy: Files | 100168 1196x788 Test copy: Photos | 5c0088 996x728 Test copy: Messages | 3a0082 1096x748 Test copy: Calendar | 3c0084 996x708 Test copy: Settings
+[2m2026-12-26T16:10:46.334446Z[0m [32m INFO[0m [2mgpui_platform_windows::direct_write[0m[2m:[0m Use Segoe UI as UI font.
+[2m2026-12-26T16:10:46.345281Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Using GPU: Microsoft Basic Render Driver
+[2m2026-12-26T16:10:46.351661Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Created device with Direct3D 11.1 feature level.
+[2m2026-12-26T16:10:46.353966Z[0m [33m WARN[0m [2mgpui::fast::text[0m[2m:[0m failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: Failed to select font: Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }
+[2m2026-12-26T16:10:48.260086Z[0m [33m WARN[0m [2mhub_video::windows::gpu[0m[2m:[0m The graphics card cannot work with video, the processor has to: No such interface supported (0x80004002)
+[2m2026-12-26T16:10:48.264602Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
