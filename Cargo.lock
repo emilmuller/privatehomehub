@@ -6882,12 +6882,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "http-range-header"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9171a2ea8a68358193d15dd5d70c1c10a2afc3e7e4c5bc92bc9f025cebd7359c"
-
-[[package]]
 name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8352,7 +8346,7 @@ name = "hub-guests"
 version = "0.1.0"
 dependencies = [
  "axum",
- "data-encoding",
+ "bytes",
  "futures",
  "hub-call",
  "hub-icons",
@@ -8365,6 +8359,7 @@ dependencies = [
  "hub-sound",
  "hub-video",
  "hub-web",
+ "hub-web-pages",
  "jiff 1.1.1",
  "parking_lot 0.13.0",
  "serde",
@@ -9534,6 +9529,7 @@ dependencies = [
  "hub-figures",
  "hub-keeper",
  "hub-release",
+ "hub-web-pages",
  "jiff 1.1.1",
  "serde_json",
  "tempfile",
@@ -9922,6 +9918,7 @@ dependencies = [
  "hub-weather",
  "hub-web",
  "hub-web-address",
+ "hub-web-pages",
  "hub-web-way",
  "hub-wiki",
  "hyper",
@@ -10544,6 +10541,21 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "hub-web-pages"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "brotli 9.1.6",
+ "bytes",
+ "data-encoding",
+ "http-body-util",
+ "hub-primitives",
+ "tar",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -20576,22 +20588,13 @@ version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "08a05a66a4fdd61cbbe0a1d755ffe0ca6aba159dd4820936a0ff8a8278245b9c"
 dependencies = [
- "async-compression",
  "bitflags 2.13.2",
  "bytes",
- "futures-core",
- "futures-util",
  "http",
  "http-body",
- "http-body-util",
- "http-range-header",
- "httpdate",
- "mime",
- "mime_guess",
  "percent-encoding",
  "pin-project-lite",
  "tokio",
- "tokio-util",
  "tower-layer",
  "tower-service",
  "tracing",

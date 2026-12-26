@@ -107,7 +107,7 @@ On a Mac, on Linux and on a phone, files and photos are available as a network d
 
 AI apps that support MCP need the address that ends in `/mcp`. The app opens a page with a code. Choose **Add connection** and enter the code there.
 
-These addresses only work on the hub's computer. To use them on other devices, put a proxy with a certificate in front, for example `tailscale serve 7480`, and start the hub with `--apps-address https://<name>.ts.net`. AI apps that run on external servers, such as Claude or ChatGPT on the web, need an address that is reachable from the internet, for example with `tailscale funnel 7480`.
+These addresses only work on the hub's computer. To use them on other devices and with AI apps that run on external servers, such as Claude or ChatGPT on the web, set up a [web address](#web-address).
 
 ### Other calendars
 
@@ -143,19 +143,28 @@ A group shares files, photos, calendars, contacts and a wiki, and has its own ch
 
 Select **New meeting** in **Messages**, or turn on **Video meeting** in a calendar event, and copy the meeting link. Whoever has the link can ask to join in a browser, without an account. Someone in the call has to admit them. In Chrome, Edge and Firefox, guests can keep the call in a mini window while they use or share another tab.
 
-Meeting links open a page at `https://emilmuller.github.io/privatehomehub/meet/`, which `.github/workflows/pages.yml` publishes from `crates/hub-guests/page`. To host the page yourself, copy that folder to a web server with HTTPS and start the hub with `--guest-page https://meet.example.com/`.
+Meeting links open a page on your hub, so your home needs a [web address](#web-address) first.
 
 ### Remote access
 
 To use the app away from home, open **Settings**, then **Your home**, and turn on **Remote access**. It works without changes to the router and without another account. Devices that are signed in can then connect from anywhere, and people in other places can join with an invitation. Remote access is off by default.
 
+### Web address
+
+A web address lets people reach your hub with a browser, without the app. It's needed for browser access, meeting links and connected apps on other devices. To set one up, open **Settings**, then **Your home**, and select **Set up** next to **Web address**. There are two ways:
+
+- **Tailscale** gives your home a free address such as `https://home.tail1234.ts.net`. You need a Tailscale account. Nothing has to be installed, and your router stays as it is.
+- **Your own**: use a domain that you own with a reverse proxy or a tunnel, such as Cloudflare Tunnel. Send visitors to port 7480 on the computer with your hub.
+
+Web addresses are listed publicly, so choose a name that doesn't say who you are or where you live.
+
 ### Browser access
 
-To use the hub on a phone or a computer without the app, turn on **Remote access** in **Settings**, then **Your home**, and **Browser access** below it. Open `https://emilmuller.github.io/privatehomehub/` in a browser and sign in with a passkey. Without a passkey, select **Approve on another device** and enter the code in the app under **Settings**, then **Sign-in and security**, then **Sign in on a browser**.
+To use the hub on a phone or a computer without the app, turn on **Browser access** in **Settings**, then **Your home**. Open the web address of your home in a browser and sign in with your username and password. A password that is easy to guess only works in the app. You can change yours under **Settings**, then **Sign-in and security**.
 
-The browser is signed out automatically after 15 minutes without activity, and nothing is stored on the device. Chats, calls and folders on the computer aren't available in a browser yet.
+If you don't want to enter your password on someone else's computer, select **Approve on another device** and enter the code in the app under **Sign-in and security**, then **Sign in on a browser**.
 
-`.github/workflows/pages.yml` publishes the page from `crates/hub-in-browser`. The page is the same for every home and contains no names.
+The browser is signed out automatically after 15 minutes without activity, and nothing is stored on the device. Before you sign in, the page shows no names and nothing about your home. Chats, calls and folders on the computer aren't available in a browser yet.
 
 ### Connected homes
 

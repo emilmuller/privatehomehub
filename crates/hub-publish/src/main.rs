@@ -66,6 +66,13 @@ enum Command {
         #[arg(long)]
         to: PathBuf,
     },
+    /// Puts the app for browsers into one file, as small as it gets. That goes beside the programs of the hub.
+    Site {
+        /// What crates/hub-in-browser/build.sh has made.
+        folder: PathBuf,
+        #[arg(long)]
+        to: PathBuf,
+    },
     /// Writes unsigned.json for all packages in a folder.
     Describe {
         folder: PathBuf,
@@ -99,6 +106,13 @@ fn main() -> anyhow::Result<()> {
         }
         Command::Pack { part, target, from, to } => pack(part, &target, &from, &to),
         Command::Extras { files, programs, target, to } => extras(&files, &programs, &target, &to),
+        Command::Site { folder, to } => {
+            fs::create_dir_all(&to)?;
+            let file = to.join(hub_keeper::SITE);
+            hub_web_pages::pack(&folder, &file).with_context(|| format!("couldn't pack {}", folder.display()))?;
+            println!("{:.1} MB  {}", fs::metadata(&file)?.len() as f64 / 1e6, file.display());
+            Ok(())
+        }
         Command::Describe { folder, version, news } => describe(&folder, version, &news),
         Command::Sign { folder, key } => sign(&folder, &read_key(&key)?),
         Command::Check { folder, fingerprint } => check(&folder, fingerprint),
@@ -180,6 +194,11 @@ fn pack(part: Part, target: &str, from: &Path, to: &Path) -> anyhow::Result<()> 
     let mut files: Vec<PathBuf> = programs.iter().map(|program| from.join(format!("{program}{ending}"))).collect();
     if target.contains("windows") && part == Part::Hub {
         files.extend(hub_keeper::LIBRARIES.map(|library| from.join(library)));
+    }
+    if part == Part::Hub {
+        // Built elsewhere, because they are the same for several systems or made with other tools.
+        let others = [hub_keeper::SITE.to_owned(), format!("{}{ending}", hub_keeper::FUNNEL)];
+        files.extend(others.map(|file| from.join(file)).into_iter().filter(|file| file.exists()));
     }
     if let Some(missing) = files.iter().find(|file| !file.exists()) {
         bail!("{} is missing", missing.display());
@@ -289,6 +308,11 @@ mod tests {
         for library in hub_keeper::LIBRARIES {
             fs::write(built.join(library), library).unwrap();
         }
+        let page = here.join("page");
+        fs::create_dir(&page).unwrap();
+        fs::write(page.join("index.html"), "<p>").unwrap();
+        hub_web_pages::pack(&page, &built.join(hub_keeper::SITE)).unwrap();
+        fs::write(built.join("homehub-funnel.exe"), "another program").unwrap();
         let windows = "x86_64-pc-windows-msvc";
         pack(Part::Hub, windows, &built, &out).unwrap();
         pack(Part::App, windows, &built, &out).unwrap();
@@ -316,7 +340,7 @@ mod tests {
         assert_eq!(names, ["extra-diagrams-x86_64-pc-windows-msvc.tar.zst", "extra-noise-cancellation.tar.zst"]);
         let hub = &release.package_for(Part::Hub, windows).unwrap().download;
         hub_release::unpack(&out.join(&hub.file), &here.join("programs")).unwrap();
-        assert_eq!(fs::read_dir(here.join("programs")).unwrap().count(), 5);
+        assert_eq!(fs::read_dir(here.join("programs")).unwrap().count(), 7);
 
         assert!(describe(&out, Version::new(3, 0, 0), &news).is_err(), "nobody has said what is new");
         assert!(describe(&out, Version::new(0, 1, 0), &news).is_err(), "programs from source would seem as new");

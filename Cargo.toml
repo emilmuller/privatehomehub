@@ -112,6 +112,7 @@ hub-browser = { path = "crates/hub-browser" }
 hub-vision = { path = "crates/hub-vision" }
 hub-web = { path = "crates/hub-web" }
 hub-web-address = { path = "crates/hub-web-address" }
+hub-web-pages = { path = "crates/hub-web-pages" }
 hub-web-way = { path = "crates/hub-web-way" }
 hub-wiki = { path = "crates/hub-wiki" }
 hub-written = { path = "crates/hub-written" }

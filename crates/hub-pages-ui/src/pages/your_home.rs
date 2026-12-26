@@ -185,29 +185,35 @@ impl YourHome {
         });
         // Both take as much room, so that nothing moves when it is switched.
         let at = access.page_to_type().unwrap_or("your web address");
-        let words = format!(
-            "People in your home can use the app in a browser at {at}. They sign in with their password, or approve the \
-             sign-in on another device."
-        );
-        let copy = access.page.clone().filter(|_| who.browsers).map(|page| {
+        let words = if access.has_page {
+            format!(
+                "People in your home can use the app in a browser at {at}. They sign in with their password, or approve \
+                 the sign-in on another device."
+            )
+        } else {
+            "This hub was built without the web app.".into()
+        };
+        let copy = access.page.clone().filter(|_| access.has_page && who.browsers).map(|page| {
             let copy = Button::new("copy-page", "Copy link").on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(page.clone()));
             });
             copy.into_any_element()
         });
         let has_address = access.page.is_some();
-        let pick = on_off("in-browsers", "Browser access", who.browsers, cx, move |on, window, cx| {
-            turn(&on, window, cx);
-            // Nobody gets to the page without one.
-            if on && !has_address {
-                set_up(window, cx);
-            }
+        let pick = access.has_page.then(|| {
+            on_off("in-browsers", "Browser access", who.browsers, cx, move |on, window, cx| {
+                turn(&on, window, cx);
+                // Nobody gets to the page without one.
+                if on && !has_address {
+                    set_up(window, cx);
+                }
+            })
         });
         row(
             Icon::Globe.size(px(24.)).text_color(cx.style().colors.text_secondary),
             "Browser access",
             words,
-            copy.into_iter().chain([pick.into_any_element()]).collect(),
+            copy.into_iter().chain(pick.map(IntoElement::into_any_element)).collect(),
             false,
             cx,
         )

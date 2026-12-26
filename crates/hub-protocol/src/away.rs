@@ -49,6 +49,9 @@ pub struct FromAnywhere {
 pub struct RemoteAccess {
     #[serde(flatten)]
     pub who: FromAnywhere,
+    /// Whether the hub has the app for browsers. One that somebody built may be without.
+    #[serde(default)]
+    pub has_page: bool,
     /// Where the hub serves the app for browsers. None if nothing leads there from the internet yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<String>,

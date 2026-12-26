@@ -9,7 +9,8 @@
 //! - **A password for one app**, for programs that ask for a username and a password. See [`routes`].
 //! - **OAuth 2.1**, for apps that can ask by themselves, as the Model Context Protocol wants it: the app is known by
 //!   the address of its description (Client ID Metadata Documents), and a person lets it in with a code. They do that
-//!   in our own app, so nobody ever types the password of the hub into a web page. See [`authorize`] and [`token`].
+//!   in our own app, so the page that an app opens never asks for the password of the hub. See [`authorize`] and
+//!   [`token`].
 
 mod authorize;
 mod client;

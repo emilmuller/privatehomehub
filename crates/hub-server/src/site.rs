@@ -21,10 +21,10 @@ use axum::{
     Router,
     body::Body,
     extract::{ConnectInfo, DefaultBodyLimit, Request, State, WebSocketUpgrade, ws::WebSocket},
-    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
-    routing::any,
+    routing::{any, get},
 };
 use hub_live::{Live, To};
 use hub_vault::{DEVICES, Vault};
@@ -32,10 +32,11 @@ use hub_web::{
     ApiError,
     visitors::{Visit, Visitors, place},
 };
+use hub_web_pages::Pages;
 use hub_web_way::{Limits, PATH, Stream, Who, receive};
 use hyper::{body::Incoming, server::conn::http1, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use rustls::ServerConfig;
 use tokio::{
     task::JoinSet,
@@ -44,7 +45,6 @@ use tokio::{
 use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
-use tower_http::services::ServeDir;
 
 use crate::{
     app::App,
@@ -76,8 +76,10 @@ const PAGE_MAY: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'
 pub struct Site(Arc<Inner>);
 
 struct Inner {
-    /// What `crates/hub-in-browser/build.sh` makes.
-    folder: Option<PathBuf>,
+    /// Where the files of the page are. Not everybody who builds the hub also builds that.
+    page: Option<PathBuf>,
+    /// The files, while browsers may come.
+    pages: RwLock<Option<Arc<Pages>>>,
     tls: TlsAcceptor,
     vault: Vault,
     live: Live,
@@ -96,27 +98,48 @@ struct Behind {
 }
 
 impl Site {
-    pub fn new(folder: Option<PathBuf>, tls: Arc<ServerConfig>, vault: Vault, live: Live) -> Self {
-        let (is_on, open) = Default::default();
+    pub fn new(page: Option<PathBuf>, tls: Arc<ServerConfig>, vault: Vault, live: Live) -> Self {
+        let (pages, is_on, open) = Default::default();
         let strangers = Visitors::new(STRANGERS, STRANGERS_FROM_ONE_PLACE);
-        Self(Arc::new(Inner { folder, tls: tls.into(), vault, live, is_on, open, strangers }))
+        Self(Arc::new(Inner { page, pages, tls: tls.into(), vault, live, is_on, open, strangers }))
+    }
+
+    /// Whether the hub has the page at all.
+    pub fn is_there(&self) -> bool {
+        self.0.page.is_some()
     }
 
     /// Lets browsers in if an administrator wants that.
     pub async fn start(&self) -> anyhow::Result<()> {
-        self.0.is_on.store(self.0.vault.from_anywhere().await?.browsers, Relaxed);
+        self.let_in(self.0.vault.from_anywhere().await?.browsers).await;
         tokio::spawn(end_closed(Arc::downgrade(&self.0)));
         Ok(())
     }
 
     /// When they may not come any more, everybody who is there has to go.
     pub async fn switch(&self, is_on: bool) -> anyhow::Result<()> {
-        self.0.is_on.store(is_on, Relaxed);
+        self.let_in(is_on).await;
         if !is_on {
             self.stop();
             self.0.end_browsers(true).await?;
         }
         Ok(())
+    }
+
+    async fn let_in(&self, is_on: bool) {
+        let pages = match self.0.page.clone().filter(|_| is_on) {
+            Some(page) => match tokio::task::spawn_blocking(move || Pages::read(&page, PAGE_MAY)).await {
+                Ok(Ok(pages)) => Some(pages.into()),
+                Ok(Err(error)) => {
+                    tracing::error!(%error, "the page for browsers cannot be read");
+                    None
+                }
+                Err(_) => None,
+            },
+            None => None,
+        };
+        *self.0.pages.write() = pages;
+        self.0.is_on.store(is_on, Relaxed);
     }
 
     pub fn stop(&self) {
@@ -131,12 +154,11 @@ impl Site {
             .layer(DefaultBodyLimit::max(64 * 1024))
             .with_state(app.clone());
         let behind = Behind { site: self.clone(), everything, for_strangers };
-        let router = Router::new().route(PATH, any(come)).with_state(behind);
-        let router = match &self.0.folder {
-            Some(folder) => router.fallback_service(ServeDir::new(folder).precompressed_br()),
-            None => router.fallback(async || StatusCode::NOT_FOUND),
-        };
-        router.layer(middleware::from_fn_with_state(self.clone(), serve_page))
+        Router::new()
+            .route(PATH, any(come))
+            .with_state(behind)
+            .fallback_service(get(offer).with_state(self.clone()))
+            .layer(middleware::from_fn_with_state(self.clone(), if_on))
     }
 }
 
@@ -174,29 +196,29 @@ async fn end_closed(site: std::sync::Weak<Inner>) {
 }
 
 /// In front of the page and everything that belongs to it.
-async fn serve_page(State(site): State<Site>, request: Request, next: Next) -> Response {
-    if !site.0.is_on.load(Relaxed) {
-        let is_off = "<!doctype html><html lang=\"en\"><meta name=\"viewport\" content=\"width=device-width\">\
-                      <title>Private Home Hub</title><p>Browser access is off. An administrator can turn it on in the \
-                      app.</p></html>";
-        return (StatusCode::NOT_FOUND, Html(is_off)).into_response();
+async fn if_on(State(site): State<Site>, request: Request, next: Next) -> Response {
+    if site.0.is_on.load(Relaxed) {
+        return next.run(request).await;
     }
-    let mut response = next.run(request).await;
-    let headers = response.headers_mut();
-    let says = [
-        // Asks each time whether there is a newer one, and takes the one it has if not.
-        (header::CACHE_CONTROL, "no-cache"),
-        (header::CONTENT_SECURITY_POLICY, PAGE_MAY),
-        (header::REFERRER_POLICY, "no-referrer"),
-        (header::STRICT_TRANSPORT_SECURITY, "max-age=31536000"),
-        (HeaderName::from_static("cross-origin-opener-policy"), "same-origin"),
-        (HeaderName::from_static("cross-origin-resource-policy"), "same-origin"),
-        (HeaderName::from_static("x-robots-tag"), "noindex"),
-    ];
-    for (name, value) in says {
-        headers.insert(name, HeaderValue::from_static(value));
-    }
+    says("Browser access is off. An administrator can turn it on in the app.")
+}
+
+async fn offer(State(site): State<Site>, address: Uri, asks: HeaderMap) -> Response {
+    let Some(pages) = site.0.pages.read().clone() else {
+        return says("This hub was built without the web app.");
+    };
+    let mut response = pages.offer(address.path().trim_start_matches('/'), &asks).await;
+    let always_encrypted = HeaderValue::from_static("max-age=31536000");
+    response.headers_mut().insert(header::STRICT_TRANSPORT_SECURITY, always_encrypted);
     response
+}
+
+fn says(what: &str) -> Response {
+    let page = format!(
+        "<!doctype html><html lang=\"en\"><meta name=\"viewport\" content=\"width=device-width\"><title>Private Home \
+         Hub</title><p>{what}</p></html>"
+    );
+    (StatusCode::NOT_FOUND, Html(page)).into_response()
 }
 
 /// A page opens its WebSocket.

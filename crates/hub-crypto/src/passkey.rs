@@ -1,11 +1,10 @@
-//! What locks the account key for a passkey, and what a passkey signs in a browser.
+//! What locks the account key for a passkey.
 
-use hub_primitives::{derive, sha256};
+use hub_primitives::derive;
 use hub_protocol::HubKey;
-use jiff::Timestamp;
 use zeroize::Zeroizing;
 
-use crate::{device::DevicePublicKey, password::ExportKey};
+use crate::password::ExportKey;
 
 /// Follows from the secret of a passkey, and takes the place of what follows from a password. A passkey tells the same
 /// secret wherever it is asked, so this makes it a different one for each hub.

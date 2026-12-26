@@ -41,8 +41,10 @@ pub async fn come(
         let Some(browser) = ask(&mut socket).await else { return };
         let (says, heard) = watch::channel(None);
         let Some(inner) = inner.upgrade() else { return };
-        // The same page can have come back before the hub noticed that it had gone. The older connection ends with this.
-        inner.doors.lock().insert(browser, says.clone());
+        // The same page can have come back before the hub noticed that it had gone. The older connection ends with this,
+        // because nobody is left who could tell it something.
+        let mine = heard.clone();
+        inner.doors.lock().insert(browser, says);
         let weak = Arc::downgrade(&inner);
         drop(inner);
         let arrived = |packet: &[u8]| {
@@ -53,7 +55,7 @@ pub async fn come(
         serve(socket, heard, arrived, visit).await;
         if let Some(inner) = weak.upgrade() {
             let mut doors = inner.doors.lock();
-            if doors.get(&browser).is_some_and(|now| now.same_channel(&says)) {
+            if doors.get(&browser).is_some_and(|now| now.subscribe().same_channel(&mine)) {
                 doors.remove(&browser);
             }
         }

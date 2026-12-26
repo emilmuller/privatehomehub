@@ -45,10 +45,16 @@ pub fn router() -> Router<App> {
 async fn who(
     State(apps): State<Apps>,
     State(vault): State<Vault>,
+    State(site): State<Site>,
     State(relay): State<Relay>,
     _: SignedIn,
 ) -> Result<Json<RemoteAccess>, ApiError> {
-    Ok(Json(RemoteAccess { who: vault.from_anywhere().await?, page: apps.public_address(), relay: relay.in_use() }))
+    Ok(Json(RemoteAccess {
+        who: vault.from_anywhere().await?,
+        has_page: site.is_there(),
+        page: apps.public_address(),
+        relay: relay.in_use(),
+    }))
 }
 
 async fn switch(

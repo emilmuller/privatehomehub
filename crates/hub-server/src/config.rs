@@ -65,14 +65,14 @@ pub struct Config {
     )]
     pub apps_addresses: Vec<String>,
 
-    /// The program that leads the internet to the hub with Tailscale, built from crates/hub-web-address/helper. For
-    /// development.
+    /// The program that leads the internet to the hub with Tailscale, built from crates/hub-web-address/helper, instead
+    /// of the one beside the hub.
     #[arg(long, env = "HOMEHUB_FUNNEL", global = true, hide = true, value_name = "FILE")]
     pub funnel: Option<PathBuf>,
 
-    /// Folder with the app for browsers, as crates/hub-in-browser/build.sh makes it. The hub serves it at the address
-    /// above. For development.
-    #[arg(long, env = "HOMEHUB_SITE", global = true, hide = true, value_name = "FOLDER")]
+    /// The app for browsers instead of the one beside the hub: a file that `homehub-release site` makes, or a folder that
+    /// crates/hub-in-browser/build.sh makes.
+    #[arg(long, env = "HOMEHUB_SITE", global = true, hide = true, value_name = "PATH")]
     pub site: Option<PathBuf>,
 
     /// Use this PostgreSQL (version 18 or newer) instead of the hub's own. The user must be allowed to create
