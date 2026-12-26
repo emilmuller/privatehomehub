@@ -26,7 +26,7 @@ const MOST: usize = 250;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct AgendaInput {
-    /// home for the calendars of the family, private for those and all others that the person sees.
+    /// home for the family's calendars, private for all that the person sees.
     database: Place,
     /// Such as 2026-12-24.
     #[schemars(with = "String")]
@@ -41,7 +41,7 @@ pub struct AgendaInput {
     /// Only what has this in its title or place, or is with somebody of this name.
     #[serde(default)]
     text: Option<String>,
-    /// Also the ids and dates of special days such as easter-sunday and full-moon, which repeat can be relative to.
+    /// Also special days such as easter-sunday and full-moon, with the ids that repeat can use.
     #[serde(default)]
     special_days: bool,
 }
@@ -51,9 +51,9 @@ pub struct LookAtAgenda;
 impl Job for LookAtAgenda {
     type Input = AgendaInput;
     const NAME: &'static str = "agenda";
-    const ABOUT: &'static str = "Shows what is on in all calendars between two days, with everything that repeats, birthdays \
-        and holidays. For every question about when something is or who has time, and to check events you wrote. SQL only \
-        finds the first day of what repeats.";
+    const ABOUT: &'static str = "Shows what is on in all calendars between two days, with birthdays, holidays and everything \
+        that repeats, of which SQL only finds the first day. For every question about when something is or who has time, \
+        and to check events you wrote.";
 
     fn title(input: &Self::Input) -> String {
         match input.until.filter(|until| *until != input.from) {

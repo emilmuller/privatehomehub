@@ -70,12 +70,7 @@ impl Instructions {
     }
 
     /// For something that others may have as well. `whose` are the wikis that can say something about it.
-    pub fn of(
-        applies_to: Vec<AppliesTo>,
-        whose: Vec<Audience>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn of(applies_to: Vec<AppliesTo>, whose: Vec<Audience>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let new = cx.new(|cx| InputState::new(window, cx).placeholder("Add an instruction"));
         let typing = cx.subscribe_in(&new, window, |this, _, event, window, cx| match event {
             InputEvent::PressEnter { .. } => this.add(window, cx),

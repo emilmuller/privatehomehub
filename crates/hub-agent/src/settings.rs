@@ -662,6 +662,13 @@ mod lines {
         Settings { file, safe, in_safe: OF_THE_HOME.into(), current: RwLock::new(Arc::new(current)) }
     }
 
+    /// Without writing it down.
+    fn change(settings: &Settings, mut new: AiSettings) {
+        settings.remember_those_at_home(&mut new);
+        check(&new).unwrap();
+        *settings.current.write() = Arc::new(new);
+    }
+
     fn names(line: Vec<Candidate>) -> Vec<String> {
         line.into_iter().map(|one| one.choice.name).collect()
     }
@@ -692,7 +699,7 @@ mod lines {
             home.models.retain(|model| !names.contains(&model.name.as_str()));
             home.standins.retain(|name| !names.contains(&name.as_str()));
             home.small_model = home.small_model.filter(|name| !names.contains(&name.as_str()));
-            settings.change(home).unwrap();
+            change(&settings, home);
         };
         let line = |what, wishes: &Wishes| {
             let (line, by) = settings.line_and_why(what, wishes);
@@ -726,7 +733,7 @@ mod lines {
         let mut home = settings.shown();
         home.uses = [(AiUse::Coding, "Big".into())].into();
         home.providers[1].address = Some("https://models.example.com/v1".into());
-        settings.change(home).unwrap();
+        change(&settings, home);
         let mut now = settings.shown();
         assert_eq!(now.models[2].name, "Big (Basement)");
         assert_eq!(now.small_model.as_deref(), Some("Little (Basement)"));
@@ -737,7 +744,7 @@ mod lines {
         now.providers[1].address = Some("http://basement:11434/v1".into());
         now.models[2].name = "Big".into();
         (now.standins, now.uses) = Default::default();
-        settings.change(now).unwrap();
+        change(&settings, now);
         assert_eq!(big(), ["Big"]);
         assert!(!settings.get().were_at_home.contains("Big"));
     }

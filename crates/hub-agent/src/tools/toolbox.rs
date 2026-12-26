@@ -80,8 +80,8 @@ const fn of(part: usize) -> &'static str {
 const GROUPS: &[Group] = &[
     Group {
         name: PYTHON,
-        about: "run Python: work out what is in a file of any kind or size, calculate with data, and make files such as \
-            pictures, charts, documents, spreadsheets and sounds",
+        about: "run Python: work out what is in any file, calculate with data, and make files such as charts, documents, \
+            spreadsheets and sounds",
         tools: super::ON_THE_HUB,
         guides: &[Guide::Making],
         kinds: &[],

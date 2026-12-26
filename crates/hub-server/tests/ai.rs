@@ -2503,7 +2503,9 @@ async fn it_learns_right_after_something_went_wrong() {
             let about = json!({ "text": "Where the bills are" });
             call("write_page", json!({ "name": "Bills", "about": about, "how_to": how_to, "why": "Looked in a table" }))
         }
-        words if words.contains("Look up") => call("query", json!({ "database": "home", "sql": "select * from bills" })),
+        words if words.contains("Look up") => {
+            call("query", json!({ "database": "home", "sql": "select * from bills" }))
+        }
         _ => say("Fine."),
     })
     .await;
@@ -2788,7 +2790,8 @@ async fn each_kind_of_work_has_a_model_and_people_can_choose_their_own() {
     settings.models.retain(|model| model.name != "Other");
     settings.uses.clear();
     emil.ai().change_settings(&settings).await.unwrap();
-    assert_eq!(who(&anna.ai().uses().await.unwrap().own, AiUse::Assistant), ("Fake".into(), ChosenBy::Hub));
+    // It ran at home, so another one at home goes on, and the choice still counts.
+    assert_eq!(who(&anna.ai().uses().await.unwrap().own, AiUse::Assistant), ("Fake".into(), ChosenBy::Person));
     let unknown = ChooseForUse { what: AiUse::Wiki, model: Some("Nobody".into()) };
     assert!(anna.ai().choose_for_use(&unknown).await.is_err());
     hub.running.stop().await.unwrap();
@@ -3539,8 +3542,7 @@ async fn the_keeper_turns_similar_entries_into_a_table() {
         let page = emil.wiki_page(Audience::Home, card.id).await.unwrap();
         page.lines.into_iter().map(|line| line.text).collect()
     };
-    let all_letters =
-        || -> String { model.seen.lock().iter().cloned().map(|seen| Seen(seen).all()).collect() };
+    let all_letters = || -> String { model.seen.lock().iter().cloned().map(|seen| Seen(seen).all()).collect() };
     for count in [3, 1] {
         tokio::time::sleep(Duration::from_secs(1)).await;
         emil.ai().tidy().await.unwrap();

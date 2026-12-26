@@ -25,8 +25,7 @@ use crate::{
 pub const DEVICES: &str = "Devices of this person";
 
 const WHERE_THEY_WRITE: &str = "\
-Each message says which device it was written on. The person sees and hears what happens there, and nothing of what you do \
-on another one, so say where something is when that differs. On a phone there is little room.";
+Each message says which device it was written on. Say where something is when it's on another one.";
 
 const CHOOSING: &str = "\
 Name one in `computer` to do a part of the work there. Where you have no folder yet, you get one the first time. Stay where \
@@ -38,7 +37,7 @@ const OF_OTHERS: &str = "Take one that belongs to someone else only if none of t
 for it: its owner can open the files there.";
 
 /// What it is good for, among the computers.
-const HUB: &str = "the hub itself, always on. Only files and Python, for when no other computer is there";
+const HUB: &str = "the hub itself, only for files and Python, when no other computer is there";
 
 /// All devices that this person can use, those of others that are shared with them as well.
 #[derive(Default)]
