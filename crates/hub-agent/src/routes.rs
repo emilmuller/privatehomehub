@@ -26,7 +26,7 @@ use hub_protocol::{
         Website,
         browser::Hand,
         computer::{ComputerNews, RunningCommand},
-        computers::{Ask, ComputerCall, ComputerEvent, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
+        computers::{Ask, ComputerCall, ComputerReady, ComputerResult, KeepFile, KnownComputer, Told},
         handling::{Handled, Handling, SetHandling},
     },
     changes::DeletedBy,

@@ -11,7 +11,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{Agents, account::Account, books::Talk, finds::CONVERSATIONS, journal::key};
+use crate::{Agents, account::Account, books::Talk, finds::CONVERSATIONS};
 
 /// What is about a chat and kept elsewhere: its lines in Activity, by whose they are.
 #[derive(Default, Serialize, Deserialize)]

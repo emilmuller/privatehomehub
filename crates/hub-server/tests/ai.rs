@@ -1536,6 +1536,7 @@ async fn a_chat_goes_on_in_another_hub() {
     let ai = emil.ai();
     let chat = new_chat(&ai).await;
     ai.say(chat, "How much is it?").await.unwrap();
+    until(&ai, chat, "a title", |details| details.conversation.title == "A fitting title").await;
     let before = until_idle(&ai, chat).await;
     let copy = ai.copy_conversation(chat).await.unwrap();
     assert_eq!(ai.all_conversations().await.unwrap().len(), 1);
