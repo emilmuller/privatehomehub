@@ -2,8 +2,8 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{App, SharedString, px, size};
-use hub_app::{Create, Go, Reference, Section, Thing, arrangement};
+use gpui_kit::{App, Context, SharedString, px, size};
+use hub_app::{Create, Go, Reference, Section, Thing, arrangement, on_arrangement};
 use hub_client::protocol::customize::{self, Arrangement, BuiltIn};
 use hub_screens_ui::Screens;
 use hub_ui::Icon;
@@ -142,6 +142,13 @@ pub fn arranged_places(arrangement: &Arrangement, cx: &mut App) -> Vec<Place> {
         })
     };
     pages::pages(ours, screens, arrangement).into_iter().filter_map(place).collect()
+}
+
+/// Calls `then` when there is another page or one is gone, and when somebody arranged them in another way.
+pub fn on_places<V: 'static>(cx: &mut Context<V>, then: fn(&mut V, &mut Context<V>)) {
+    on_arrangement(cx, then);
+    let screens = Screens::all(cx);
+    cx.observe(&screens, move |this, _, cx| then(this, cx)).detach();
 }
 
 /// Every feature that somebody can open, also what is a part of something else, for whoever is signed in.
