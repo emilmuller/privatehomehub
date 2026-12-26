@@ -13,6 +13,7 @@
 
 mod about;
 mod asks;
+mod calls;
 mod commands;
 mod desk;
 mod diff;
@@ -43,6 +44,7 @@ pub use hub_python::Python;
 
 pub use self::{
     about::this_computer,
+    calls::Calls,
     editors::{CodeEditor, code_editor},
     folders::{Chosen, Folders},
     hands::Hands,

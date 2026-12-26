@@ -138,6 +138,27 @@ impl Body {
     }
 }
 
+/// As JSON for PostgreSQL, which cannot keep a text with the NUL character in it. Code that has `\u0000` written out stays as
+/// it is.
+fn without_nul(what: &impl Serialize) -> Result<String> {
+    fn clean(value: &mut Value) {
+        match value {
+            Value::String(text) => text.retain(|letter| letter != '\0'),
+            Value::Array(all) => all.iter_mut().for_each(clean),
+            Value::Object(all) => all.values_mut().for_each(clean),
+            _ => {}
+        }
+    }
+    let wrong = |error: serde_json::Error| sqlx::Error::Encode(error.into());
+    let text = serde_json::to_string(what).map_err(wrong)?;
+    if !text.contains("\\u0000") {
+        return Ok(text);
+    }
+    let mut value = serde_json::to_value(what).map_err(wrong)?;
+    clean(&mut value);
+    Ok(value.to_string())
+}
+
 /// The words of an answer, with those and the titles of the pieces in it.
 pub fn said(reply: &Reply) -> String {
     let shown = reply
@@ -645,7 +666,7 @@ impl Books {
             let kind = serde_json::to_value(&body).ok().and_then(|value| Some(value["kind"].as_str()?.to_owned()));
             // PostgreSQL cannot store this character, and binary files and broken web pages contain it.
             let text = body.text().replace('\0', "");
-            let json = serde_json::to_string(&body).map_err(|e| sqlx::Error::Encode(e.into()))?.replace("\\u0000", "");
+            let json = without_nul(&body)?;
             let (id, at): (Uuid, SqlTimestamp) = sqlx::query_as(
                 "insert into entries (conversation_id, parent_id, kind, body, text) values ($1, $2, $3, $4::json, $5)
                  returning id, created_at",
@@ -815,7 +836,7 @@ impl Books {
         .bind(position as i32)
         .bind(&call.id)
         .bind(&call.name)
-        .bind(call.input.to_string().replace("\\u0000", ""))
+        .bind(without_nul(&call.input)?)
         .execute(connection)
         .await?;
         Ok(())
@@ -929,7 +950,7 @@ impl Books {
     }
 
     pub async fn post(connection: &mut PgConnection, talk: Uuid, letter: &NewLetter) -> Result<Uuid> {
-        let content = serde_json::to_string(&letter.content).map_err(|error| sqlx::Error::Encode(error.into()))?;
+        let content = without_nul(&letter.content)?;
         sqlx::query_scalar(
             "insert into inbox (conversation_id, origin, content, later, replaces, schedule_id, private, notice,
                  quiet, pressed)
@@ -937,7 +958,7 @@ impl Books {
         )
         .bind(talk)
         .bind(word(letter.origin))
-        .bind(content.replace("\\u0000", ""))
+        .bind(content)
         .bind(letter.later)
         .bind(letter.replaces)
         .bind(letter.schedule)
@@ -1065,4 +1086,18 @@ pub fn word(value: impl Serialize) -> String {
 
 pub fn from_word<T: DeserializeOwned>(word: &str) -> Option<T> {
     serde_json::from_value(Value::String(word.into())).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::without_nul;
+
+    #[test]
+    fn only_the_nul_character_itself_goes_away() {
+        let code = json!({ "text": "let end = \"\\u0000\";", "all": ["a\0b"] });
+        let kept: serde_json::Value = serde_json::from_str(&without_nul(&code).unwrap()).unwrap();
+        assert_eq!(kept, json!({ "text": "let end = \"\\u0000\";", "all": ["ab"] }));
+    }
 }

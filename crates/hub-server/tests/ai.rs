@@ -34,12 +34,12 @@ use hub_client::{
         ai::{
             Absence, AiEvent, AiModel, AiPart, AiPrice, AiProtocol, AiProvider, AiSettings, AiStatus, AiUse, AiUseNow,
             Answer, AnswerPart, Area, Autonomy, AutonomySettings, ChooseForUse, ChosenBy, Computer, Content,
-            ConversationChange, ConversationDetails, ConversationKind, ConversationState, CostOf, EntryBody, Freedom,
-            HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW, NewConversation, NewMessage, NewTask, Preview,
-            Schedule, ScheduleChange, SearchEngine, SkillGoBack, SkillName, WaitsFor, Watch, WebSearch, When,
+            ConversationChange, ConversationDetails, ConversationKind, ConversationState, CostOf, Entry, EntryBody,
+            Freedom, HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW, NewConversation, NewMessage, NewTask,
+            Preview, Schedule, ScheduleChange, SearchEngine, SkillGoBack, SkillName, WaitsFor, Watch, WebSearch, When,
             browser::{BrowserNews, Glimpse, Hand},
             computer::CommandState,
-            computers::{Ask, FoldersThere, KeepFile, Step, StepsThere, Undone},
+            computers::{Ask, ComputerResult, FoldersThere, KeepFile, Step, StepsThere, Undone},
             record::{self, Did, Record},
         },
         apps::{Access, Allowed},
@@ -3512,7 +3512,8 @@ fn hands_in(
     history: Option<Arc<hub_local::History>>,
 ) -> Arc<hub_local::Hands> {
     let (pages, python) = (hub_local::Pages::new(place.join("browser")), hub_local::Python::new(place.join("python")));
-    hub_local::Hands::new(worker, folders, history, pages, python)
+    let calls = hub_local::Calls::open(&place.join("calls.redb")).ok();
+    hub_local::Hands::new(worker, folders, history, calls, pages, python)
 }
 
 /// A shop where Kari has an account. Returns its address and how often somebody has ordered or deleted something there.
@@ -3786,7 +3787,7 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
             && details.conversation.state == ConversationState::Waiting
     })
     .await;
-    assert!(details.conversation.problem.unwrap().contains("Waiting for “"));
+    assert!(details.conversation.problem.unwrap().contains("the app isn't open there"));
     let app = tokio::spawn(there.hands.clone().work());
 
     // Looking needs no yes, but it would come too early while the change before it still waits for one.
@@ -3925,6 +3926,88 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
     // That is no reason to begin to work again.
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(answers(&ai.conversation(id).await.unwrap()).last().unwrap(), "Still waiting.");
+    app.abort();
+}
+
+#[tokio::test]
+async fn nothing_on_a_computer_runs_twice_or_gets_lost() {
+    let hub = TestHub::start().await;
+    let owner = owner(&hub).await;
+    let publish = "echo sent >> sent.txt; echo half way; sleep 60";
+    model(&owner, 100_000, move |seen| match seen.last().as_str() {
+        last if last.contains("Publish") => call("run_command", json!({ "command": publish })),
+        last if last.contains("Release") => call("run_command", json!({ "command": "echo again > released.txt" })),
+        last if last.contains("Serve") => {
+            call("run_command", json!({ "command": "echo ready; sleep 60", "background": true }))
+        }
+        last if last.contains("app was closed") => say("It has ended."),
+        last if last.contains("interrupted") => say("I'll look first."),
+        last => say(last),
+    })
+    .await;
+    let ai = owner.ai();
+    let TheirComputer { place, folder, computer, hands } = TheirComputer::new(&owner).await;
+    let new = NewProject {
+        name: "Notes".into(),
+        private: true,
+        computer: Some(Computer { freedom: Freedom::Everything, ..computer }),
+        ..Default::default()
+    };
+    let project = Some(ai.make_project(&new).await.unwrap().id);
+    let id = ai.start(&NewConversation { project, ..Default::default() }).await.unwrap().id;
+    let app = tokio::spawn(hands.work());
+
+    // The app is closed in the middle of a command. When it is back, the AI hears that instead of doing it again.
+    ai.say(id, "Publish").await.unwrap();
+    until(&ai, id, "a running command", |details| {
+        details.commands.first().is_some_and(|command| command.printed.contains("half way"))
+    })
+    .await;
+    app.abort();
+    assert!(app.await.unwrap_err().is_cancelled());
+    let commands = async || ai.conversation(id).await.unwrap().commands;
+    assert_eq!(commands().await[0].state, CommandState::Running, "nobody knows yet");
+    let (_, hands) = TheirComputer::open(&owner, &place, &folder).await;
+    let app = tokio::spawn(hands.work());
+    let details = until_idle(&ai, id).await;
+    let (output, failed) = results(&details).pop().unwrap();
+    assert!(failed && output.contains("interrupted") && output.ends_with("half way\n"), "{output}");
+    assert_eq!(answers(&details), ["I'll look first."]);
+    assert_eq!(std::fs::read_to_string(folder.join("sent.txt")).unwrap(), "sent\n");
+    assert_eq!(commands().await, []);
+
+    // The same for what runs in the background, only that nobody waits for it.
+    ai.say(id, "Serve").await.unwrap();
+    until_idle(&ai, id).await;
+    app.abort();
+    assert!(app.await.unwrap_err().is_cancelled());
+    let (_, hands) = TheirComputer::open(&owner, &place, &folder).await;
+    let app = tokio::spawn(hands.work());
+    let is_told = |entry: &Entry| match &entry.body {
+        EntryBody::Notice { text, .. } => text.contains("the app was closed"),
+        _ => false,
+    };
+    ai.say(id, "What about it?").await.unwrap();
+    until(&ai, id, "the news", |details| details.entries.iter().any(is_told)).await;
+    app.abort();
+    assert!(app.await.unwrap_err().is_cancelled());
+    until_idle(&ai, id).await;
+
+    // It was done before, and the hub was away when the computer wanted to say so.
+    ai.say(id, "Release").await.unwrap();
+    let details = until(&ai, id, "a wait for the computer", |details| {
+        matches!(details.calls.first().and_then(|call| call.waits_for.as_ref()), Some(WaitsFor::Computer { .. }))
+    })
+    .await;
+    let calls = hub_local::Calls::open(&place.path().join("calls.redb")).unwrap();
+    let done = ComputerResult { output: "Version 2 is out".into(), ..Default::default() };
+    calls.ended(details.calls[0].id, done).unwrap();
+    drop(calls);
+    let (_, hands) = TheirComputer::open(&owner, &place, &folder).await;
+    let app = tokio::spawn(hands.work());
+    let details = until_idle(&ai, id).await;
+    assert_eq!(answers(&details).last().unwrap(), "Version 2 is out");
+    assert!(!folder.join("released.txt").exists());
     app.abort();
 }
 
