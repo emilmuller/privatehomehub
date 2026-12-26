@@ -35,13 +35,13 @@ impl Transparency {
     /// How much of the tone of the theme lies in front, and what the glass behind that lets through. Little of light and
     /// dark, because of the words, and most of the colors. Words are checked against every color, see `colors.rs`.
     pub(crate) fn of_glass(self, dark: bool) -> (f32, Through) {
-        // A little lighter than the tones themselves, so that a dark desktop doesn't make a dark window black.
-        let toward = if dark { 0.3 } else { 1. };
+        // Not black itself, so that a dark desktop doesn't make a dark window black.
+        let toward = if dark { 0.12 } else { 1. };
         let (tone, light, color) = match (self, dark) {
-            (Self::High, true) => (0.4, 0.32, [2.1, 0.9, 2.3]),
+            (Self::High, true) => (0.4, 0.45, [2.1, 0.9, 2.3]),
             (Self::Medium, true) => (0.7, 0.32, [2., 0.9, 2.1]),
             (Self::Low, true) => (0.82, 0.3, [1.8, 0.9, 1.8]),
-            (Self::High, false) => (0.42, 0.36, [1.7; 3]),
+            (Self::High, false) => (0.42, 0.5, [1.7; 3]),
             (Self::Medium, false) => (0.58, 0.4, [1.4; 3]),
             (Self::Low, false) => (0.75, 0.38, [1.1; 3]),
             (Self::Off, _) => (1., 0., [0.; 3]),
@@ -61,9 +61,9 @@ impl Transparency {
 
 /// How round the corners of a window are, as in macOS 27.
 pub(crate) const RADIUS: f32 = 20.;
-/// The edge of a window: as wide as its corners are round, so that light goes around them without a break.
-/// It is thin where it begins, so that what is behind it goes on there from outside.
-const EDGE: Edge = Edge { width: 18., height: 18., base: 0., apart: 0.05, shine: 0.85, sky: 0.55 };
+/// The edge of a window. The glass is thick and only a little round, so what is behind the edge looks larger there, as
+/// through a lens, and nothing is turned over.
+const EDGE: Edge = Edge { width: 26., height: 10., base: 50., apart: 0.06, shine: 0.85, sky: 0.55 };
 
 /// How much comes through windows now, or `None` if nothing does.
 pub(crate) fn seen_through(cx: &App) -> Option<Transparency> {
@@ -148,7 +148,7 @@ pub fn edge_light() -> impl IntoElement {
 }
 
 /// How soft what is behind becomes.
-const BLUR: f32 = 20.;
+const BLUR: f32 = 7.;
 
 /// Where people read and work: a calmer place on the glass of the window. Put it in like [`ground`](crate::ground).
 pub fn page_fill(radius: Pixels) -> impl IntoElement {
@@ -269,7 +269,6 @@ mod windows_11 {
             radius: (radius * unit).round(),
             edge: edge.times(unit),
             blur: BLUR * unit,
-            edge_blur: 0.7 * unit,
             through: clear_tone(style.colors.window, style.dark, much).1,
             shadow: if window.is_window_active() { 1. } else { 0.6 },
         };

@@ -120,6 +120,15 @@ impl Through {
         std::array::from_fn(|i| (calm + (color[i] - grey) * self.color[i]).clamp(0., 1.))
     }
 
+    /// What is left of it right at the edge. Goes with `CALM_AT_EDGE` in `glass.wgsl`.
+    pub fn at_edge(&self) -> Self {
+        const CALM_AT_EDGE: f32 = 0.6;
+        let less = |whole: f32, calm: f32| whole + (calm - whole) * CALM_AT_EDGE;
+        let light = less(1., self.light);
+        // What is held back goes along with `1 - light`, so it is as far from black as before.
+        Self { light, color: self.color.map(|color| less(1., color)), toward: self.toward }
+    }
+
     /// The same as numbers for someone who mixes colours: how much of each part goes into red, into green and into blue,
     /// and what is added to all three.
     pub fn mix(&self) -> ([[f32; 3]; 3], f32) {
@@ -258,15 +267,24 @@ mod tests {
 
     /// The edge of a window in the app, with 1.5 pixels for each unit.
     #[test]
-    fn a_thin_edge_goes_on_from_outside_and_turns_nothing_over() {
-        let edge = Edge { width: 27., height: 27., base: 0., ..Edge::default() };
-        for index in [INDEX - 0.025, INDEX, INDEX + 0.025] {
+    fn a_thick_edge_is_a_lens_and_turns_nothing_over() {
+        let edge = Edge { width: 39., height: 15., base: 75., ..Edge::default() };
+        for index in [INDEX - 0.03, INDEX, INDEX + 0.03] {
             let shows = |far: f32| far + edge.bend(far, index);
-            assert!(shows(0.).abs() < 0.01 && (shows(27.) - 27.).abs() < 0.01);
-            for step in 0..270 {
+            assert!(shows(0.) > 10. && (shows(39.) - 39.).abs() < 0.01);
+            for step in 0..390 {
                 let [from, to] = [step, step + 1].map(|step| shows(step as f32 / 10.));
-                assert!(to > from, "at {} it goes from {from} to {to}", step as f32 / 10.);
+                assert!((0.02..0.1).contains(&(to - from)), "at {} it goes from {from} to {to}", step as f32 / 10.);
             }
+        }
+    }
+
+    #[test]
+    fn the_edge_is_between_nothing_and_the_middle() {
+        let through = Through { light: 0.4, color: [0.9, 0.6, 1.1], toward: 0.2 };
+        let color = [0.3, 0.5, 0.2];
+        for (part, (edge, middle)) in through.at_edge().of(color).into_iter().zip(through.of(color)).enumerate() {
+            assert!((edge - (color[part] + 0.6 * (middle - color[part]))).abs() < 1e-5);
         }
     }
 

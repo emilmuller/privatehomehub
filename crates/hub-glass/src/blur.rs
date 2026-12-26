@@ -29,6 +29,19 @@ pub(crate) fn halved(blur: f32) -> f32 {
     HALVES as f32
 }
 
+/// How soft a pane is right at its edge that is blurred by `blur` where it is flat. Goes with `SOFT_AT_EDGE` in
+/// `glass.wgsl`.
+#[cfg(windows)]
+pub(crate) fn at_edge(blur: f32) -> f32 {
+    let halved = SOFT_AT_EDGE * halved(blur);
+    let less = halved.floor();
+    let [from, to] = [less, less + 1.].map(|times| variance(times as usize));
+    (from + (to - from) * (halved - less)).sqrt()
+}
+
+#[cfg(windows)]
+const SOFT_AT_EDGE: f32 = 0.5;
+
 /// Whole pixels, as left, top, width and height.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Part {

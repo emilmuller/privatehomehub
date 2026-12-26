@@ -27,8 +27,11 @@ use windows::{
 };
 use windows_numerics::{Vector2, Vector3, Vector4};
 
-use super::effects::{blur, factory, flood, given, mixed};
-use crate::{Edge, INDEX, Mesh};
+use super::{
+    Look,
+    effects::{blur, factory, flood, given, mixed, through},
+};
+use crate::{Edge, INDEX, Mesh, blur::at_edge};
 
 /// The colors, and how much more or less the glass slows each of them down.
 const PARTS: [(&str, [f32; 4], f32); 3] =
@@ -68,22 +71,21 @@ pub struct Rim {
 }
 
 impl Rim {
-    /// Lengths are in pixels.
-    pub fn new(compositor: &Compositor, others: &Visual, radius: f32, edge: &Edge, soft: f32) -> Result<Self> {
+    pub fn new(compositor: &Compositor, others: &Visual, look: &Look) -> Result<Self> {
         let behind = compositor.CreateVisualSurface()?;
         behind.SetSourceVisual(others)?;
-        let effect = blur("Blur", soft.max(0.1), together());
+        let effect = through("Through", look.through.at_edge(), blur("Blur", at_edge(look.blur).max(0.1), together()));
         let brush = factory(compositor, &effect)?.CreateBrush()?;
         let mut parts = Vec::new();
         for (name, _, spread) in PARTS {
-            let part = Part::new(compositor, &behind, INDEX + spread * edge.apart)?;
+            let part = Part::new(compositor, &behind, INDEX + spread * look.edge.apart)?;
             brush.SetSourceParameter(&HSTRING::from(name), &as_it_is(compositor, &part.picture)?)?;
             parts.push(part);
         }
         let all = compositor.CreateSpriteVisual()?;
         all.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;
         all.SetBrush(&brush)?;
-        Ok(Self { all, parts, behind, radius, edge: *edge, size: Cell::default() })
+        Ok(Self { all, parts, behind, radius: look.radius, edge: look.edge, size: Cell::default() })
     }
 
     /// Fits it to a window of this size that is here on the picture of the screen.

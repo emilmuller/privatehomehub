@@ -73,12 +73,10 @@ use crate::{Edge, Through};
 pub struct Look {
     /// How round the corners are. A window without round corners has no round edge.
     pub radius: f32,
-    /// Its shape. It ends where the corners do.
     pub edge: Edge,
-    /// How soft what is behind becomes, in the middle and at the edge, as the standard deviation of a blur.
+    /// How soft what is behind becomes, as the standard deviation of a blur. There is less of it at the edge.
     pub blur: f32,
-    pub edge_blur: f32,
-    /// What the middle does to it. At the edge everything has its true colors.
+    /// What the glass does to light and colors. There is less of that at the edge, too.
     pub through: Through,
     /// How dark the shadow is in its corners, where 1 goes with the one that Windows gives to the window in use.
     pub shadow: f32,
@@ -268,14 +266,14 @@ impl Layers {
         let glass = compositor.CreateContainerVisual()?;
         let shape = compositor.CreateRoundedRectangleGeometry()?;
         shape.SetCornerRadius(Vector2 { X: look.radius, Y: look.radius })?;
-        let band = look.edge.width.min(look.radius);
+        let band = if look.radius > 0. { look.edge.width } else { 0. };
         let cut = compositor.CreateRoundedRectangleGeometry()?;
         cut.SetOffset(Vector2 { X: FRAME, Y: 0. })?;
         cut.SetCornerRadius(Vector2 { X: ROUND * unit, Y: ROUND * unit })?;
         let mut rim = None;
         if band >= 1. {
             glass.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape)?)?;
-            let edge = Rim::new(compositor, others, look.radius, &look.edge, look.edge_blur)?;
+            let edge = Rim::new(compositor, others, &look)?;
             glass.Children()?.InsertAtTop(&edge.all)?;
             // Outside of our corners is the screen as it is, over what Windows draws at the top of a window by itself.
             let outside = compositor.CreateContainerVisual()?;
@@ -305,7 +303,7 @@ impl Layers {
         around.Children()?.InsertAtTop(&seen)?;
         let soft = compositor.CreateVisualSurface()?;
         soft.SetSourceVisual(&around)?;
-        let middle = Middle::new(compositor, &soft, look.radius, band)?;
+        let middle = Middle::new(compositor, &soft, look.radius.max(band), band)?;
         glass.Children()?.InsertAtTop(&middle.all)?;
         let margin = (look.blur * 3.).ceil() as i32;
         Ok(Self { all, glass, shape, cut, rim, screen, margin, seen, _around: around, soft, middle })
@@ -368,7 +366,7 @@ fn shadows(compositor: &Compositor, radius: f32, much: f32) -> Result<Vec<Sprite
     made.collect()
 }
 
-/// The soft part of the glass. It gets clear towards the edge.
+/// The soft part of the glass. Towards the edge there is less and less of it.
 struct Middle {
     all: ContainerVisual,
     /// Each piece shows its part of the same picture, from this share of the window on.
@@ -376,7 +374,7 @@ struct Middle {
 }
 
 impl Middle {
-    /// The edge is `band` wide, and there is none with 0.
+    /// The edge is `band` wide and goes around the corners in a curve with this radius. There is none with 0.
     fn new(compositor: &Compositor, soft: &CompositionVisualSurface, radius: f32, band: f32) -> Result<Self> {
         let all = compositor.CreateContainerVisual()?;
         all.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;

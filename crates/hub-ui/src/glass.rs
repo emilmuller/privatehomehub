@@ -110,13 +110,12 @@ impl Glass {
         };
         let corners = self.corners.map(|corner| corner.as_f32() * unit);
         let roundest = self.corners.max().as_f32();
-        let bevel = if self.is_clear { roundest * 0.8 } else { (4. + roundest * 0.7).min(16.) };
-        // A lens bends more than a pane that has words on it.
-        let height = if self.is_clear { bevel * 1.6 } else { bevel };
+        // Everything is cut from the same glass as a window, and what is smaller is thinner.
+        let bevel = if self.is_clear { roundest * 0.8 } else { (5. + roundest * 0.8).min(20.) };
         let edge = Edge {
             width: bevel,
-            height,
-            base: bevel * 0.6,
+            height: bevel * 0.4,
+            base: bevel * 1.9,
             apart: 0.05,
             shine: if style.dark { 0.75 } else { 0.95 },
             sky: 0.6,

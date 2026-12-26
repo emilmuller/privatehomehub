@@ -295,13 +295,12 @@ mod shows {
 
     fn look() -> Look {
         // As on a screen with 1.5 pixels for each unit.
-        let edge = Edge { width: 18., height: 18., base: 0., apart: 0.05, shine: 0., sky: 0. }.times(1.5);
+        let edge = Edge { width: 26., height: 10., base: 50., apart: 0.06, shine: 0., sky: 0. }.times(1.5);
         Look {
             radius: 30.,
             edge,
-            blur: 30.,
-            edge_blur: 1.,
-            through: Through { light: 0.32, color: [2.1, 0.9, 2.3], toward: 0.3 },
+            blur: 10.5,
+            through: Through { light: 0.45, color: [2.1, 0.9, 2.3], toward: 0.12 },
             shadow: 1.,
         }
     }

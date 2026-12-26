@@ -249,6 +249,11 @@ fn bend(shape: vec2f, index: f32) -> f32 {
 
 const INDEX: f32 = 1.5;
 
+// How much of its tone the glass has right at the edge, and how many of the halves that make it soft. `at_edge` in
+// `pane.rs` and `blur.rs` say the same.
+const CALM_AT_EDGE: f32 = 0.6;
+const SOFT_AT_EDGE: f32 = 0.5;
+
 // What a round edge reflects of what is above the window: a wide bright sky over its upper end, and one lamp. The lamp
 // stands still, so what shines on a pane changes with where that is.
 fn reflected(normal: vec3f, place: vec2f) -> vec2f {
@@ -296,10 +301,12 @@ fn glass(in: Corner) -> @location(0) vec4f {
     let dome = surface(-lens.x / width);
     var color = pane.tint.rgb;
     var covered = pane.tint.a;
-    // Only the flat part is frosted and has a tone. The edge is clear, so that one sees how it bends light, and no words
-    // stand there.
-    let frosted = smoothstep(0.08, 0.72, -lens.x / width);
-    let toned = pane.tint.a * mix(0.3, 1.0, frosted);
+    // The edge is a little clearer, so that one sees how it bends light. From there on the glass gets the rest of its
+    // tone, which words need, and more slowly it gets as soft as it is where it is flat. So it is one piece, and nobody
+    // sees where one ends and the other begins.
+    let calmed = mix(CALM_AT_EDGE, 1.0, smoothstep(0.0, 0.55, -lens.x / width));
+    let frosted = mix(SOFT_AT_EDGE, 1.0, smoothstep(0.0, 1.0, -lens.x / width));
+    let toned = pane.tint.a * calmed;
     if (pane.unit.y > 1.5) {
         covered = toned;
     }
@@ -320,18 +327,24 @@ fn glass(in: Corner) -> @location(0) vec4f {
         color = to_screen(color);
         let grey = dot(color, LUMINANCE);
         let through = mix(pane.through.w, grey, pane.tone.z) + (color - grey) * pane.through.rgb;
-        color = mix(color, clamp(through, vec3f(0.0), vec3f(1.0)), frosted);
+        color = mix(color, clamp(through, vec3f(0.0), vec3f(1.0)), calmed);
         color = to_light(mix(color, pane.tint.rgb, toned));
-        color = to_screen(mix(color, calm(color, pane.tone.x, pane.tone.y), mix(0.35, 1.0, frosted)));
+        color = to_screen(mix(color, calm(color, pane.tone.x, pane.tone.y), calmed));
         covered = there + toned * (1.0 - there);
     }
 
     let level = inverseSqrt(1.0 + dome.x * dome.x);
     let shines = reflected(vec3f(lens.yz * dome.x * level, level), in.place);
-    // The very edge is cut, and that thin line catches light from above and from below.
-    let rim = 1.0 - smoothstep(0.55 * u, 1.75 * u, -shape.x);
-    let cut = 0.24 + 0.76 * pow(max(-shape.z, 0.0), 1.5) + 0.34 * pow(max(shape.z, 0.0), 2.0);
-    let bright = clamp(pane.edge.w * (0.9 * rim * cut + pane.unit.w * shines.x + 0.34 * shines.y), 0.0, 1.0);
+    // The very edge is cut, and that thin line catches light. It comes from the upper left, gets into the glass there and
+    // out again at the opposite corner, so those two are bright and the others are hardly there.
+    let inward = -shape.x / u;
+    let rim = 1.0 - smoothstep(0.3, 1.3, inward);
+    let along = dot(at / middle, vec2f(-0.5, -0.5));
+    let caught = pow(min(abs(along) * 1.25, 1.0), 1.6) * select(0.62, 1.0, along > 0.0);
+    // Next to it the glass is the steepest and lets the least through. That sets it off from what is around it.
+    let held = pane.edge.w * 0.2 * exp(-max(inward - 0.6, 0.0) / 3.2) * (1.0 - 0.6 * caught);
+    let bright = clamp(pane.edge.w * (rim * mix(0.16, 0.9, caught) + 0.12 * caught * exp(-inward / 5.0)
+        + 0.35 * pane.unit.w * shines.x + 0.12 * shines.y), 0.0, 1.0);
 
     // The light under the pointer. It is brightest on the edge, which it makes shine.
     let far = length(in.place - pane.place.xy - pane.light.xy) / max(pane.light.z, 0.001);
@@ -340,6 +353,7 @@ fn glass(in: Corner) -> @location(0) vec4f {
 
     // Each lies on the one before, and colours are multiplied with their alpha.
     var over = vec4f((color + grain(in.place)) * covered, covered);
+    over = over * (1.0 - held) + vec4f(0.0, 0.0, 0.0, held);
     over = over * (1.0 - glow) + vec4f(pane.glow.rgb, 1.0) * glow;
     over = over * (1.0 - bright) + vec4f(bright);
     let body = over.a * inside;
