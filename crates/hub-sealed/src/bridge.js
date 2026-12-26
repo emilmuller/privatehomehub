@@ -148,6 +148,48 @@ begin => {
         return null;
     };
 
+    // The window in which a browser lets people choose a color can't be seen in the app, so the page has its own.
+    const choose_color = input => {
+        document.getElementById('__colors')?.remove();
+        const colors = document.createElement('div');
+        colors.id = '__colors';
+        colors.popover = 'auto';
+        const pen = document.createElement('canvas').getContext('2d');
+        for (const light of [92, 76, 60, 44, 28]) {
+            for (const hue of [null, 0, 25, 45, 90, 145, 185, 215, 260, 320]) {
+                const gray = { 92: 100, 28: 0 }[light] ?? light;
+                pen.fillStyle = hue === null ? `hsl(0 0% ${gray}%)` : `hsl(${hue} 85% ${light}%)`;
+                const color = pen.fillStyle;
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.style.background = color;
+                button.ariaLabel = color;
+                button.className = color === input.value ? 'is-now' : '';
+                button.onclick = () => {
+                    colors.hidePopover();
+                    if (color === input.value) return;
+                    input.value = color;
+                    for (const kind of ['input', 'change']) input.dispatchEvent(new Event(kind, { bubbles: true }));
+                };
+                colors.append(button);
+            }
+        }
+        colors.addEventListener('toggle', event => event.newState === 'closed' && colors.remove());
+        document.body.append(colors);
+        colors.showPopover();
+        const from = input.getBoundingClientRect(), { offsetWidth: wide, offsetHeight: tall } = colors;
+        const under = from.bottom + tall + 8 <= innerHeight ? from.bottom : from.top - tall - 8;
+        colors.style.left = `${Math.max(4, Math.min(from.left, innerWidth - wide - 4))}px`;
+        colors.style.top = `${Math.max(0, under)}px`;
+    };
+    addEventListener('click', event => {
+        const input = event.target;
+        if (!(input instanceof HTMLInputElement) || !['color', 'file'].includes(input.type)) return;
+        event.preventDefault();
+        if (input.type === 'color') choose_color(input);
+        else broke("A program can't open files of the device. Give it photos and files with `files`");
+    });
+
     // The app draws the pointer and scrolls what is around the page, so it has to know what the pointer is over.
     const wheels = new WeakSet();
     const listen = EventTarget.prototype.addEventListener;

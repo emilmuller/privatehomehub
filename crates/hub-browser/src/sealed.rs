@@ -281,7 +281,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::{Browsers, Reach};
+    use crate::{Browsers, Press, Reach};
 
     async fn start(page: &str) -> Option<(Browsers, Sealed, mpsc::Receiver<Said>, tempfile::TempDir)> {
         start_with(page, Size { width: 400, height: 250, is_phone: false }).await
@@ -344,6 +344,29 @@ mod tests {
         let number = sealed.ask();
         assert_eq!(says.recv().await, Some(Said::Here { number }));
         assert!(sealed.picture(1.).await.unwrap().starts_with(b"\x89PNG"));
+        browsers.stop().await;
+    }
+
+    /// Browsers open them in windows of their own, which no picture shows.
+    #[tokio::test]
+    async fn menus_and_colors_open_in_the_page() {
+        let page = r#"<style>body { font-size: 16px }</style>
+        <select id="one"><option>One<option>Two</select><input id="two" type="color"><script>
+            one.addEventListener('click', () => {
+                setTimeout(() => {
+                    const menu = one.options[1].getBoundingClientRect().height > 0;
+                    two.click();
+                    console.log(`${menu} ${document.querySelectorAll('#__colors:popover-open button').length}`);
+                }, 200);
+            }, { once: true });
+        </script>"#;
+        let Some((browsers, sealed, mut says, _folder)) = start(page).await else { return };
+        while says.recv().await.is_some_and(|said| said != Said::Ready) {}
+        for press in [Press::Down, Press::Up] {
+            sealed.view().press(press, (20., 30.), 1);
+        }
+        let heard = all(&mut says).await;
+        assert!(heard.contains(&Said::Note { text: "true 50".into() }), "{heard:?}");
         browsers.stop().await;
     }
 

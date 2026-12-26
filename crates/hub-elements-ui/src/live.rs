@@ -20,7 +20,7 @@ use hub_client::{
 };
 use hub_runner_ui::Runner;
 use hub_ui::{
-    ActiveStyle, Asked, Button, Icon, Notice, OnGlass, PAGE_EDGE, PAGE_WIDTH, Scrolls, StyledText, Sure, Tone, glass,
+    ActiveStyle, Asked, Button, Icon, Kind, Notice, OnGlass, PAGE_EDGE, PAGE_WIDTH, Scrolls, StyledText, Sure, Tone, glass,
     motion::Appears, open_dialog, page_column,
 };
 use serde_json::{Map, Value};
@@ -93,6 +93,8 @@ pub struct Live {
     said: Option<Said>,
     /// What is wrong with the program, for the AI that repairs it.
     broken: Option<String>,
+    /// Whether people read what is wrong.
+    shows_problem: bool,
     /// Counts what was said, so that a new one stays for its full time.
     sayings: usize,
 }
@@ -150,6 +152,7 @@ impl Live {
             ticked: HashMap::new(),
             said: None,
             broken: None,
+            shows_problem: false,
             sayings: 0,
         };
         this.look_again(cx).detach();
@@ -550,23 +553,48 @@ impl Live {
         input
     }
 
-    /// People do not have to know what is wrong, only that somebody can fix it.
-    fn repair(&self) -> Option<impl IntoElement + use<>> {
+    /// Somebody can fix it without knowing what is wrong, and can read what it is.
+    fn repair(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let on_device = (!self.problems.is_empty()).then(|| self.problems.join("\n"));
         let problem = self.broken.clone().or(on_device)?;
+        let style = cx.style();
+        let details = self.shows_problem.then(|| {
+            div()
+                .id("problem")
+                .pt(px(12.))
+                .max_h(px(180.))
+                .scrolls()
+                .text_code(&style)
+                .text_color(style.colors.text_secondary)
+                .child(SharedString::from(&problem))
+        });
         let (name, ask) = (self.program.name.clone(), self.program.ask.clone());
         let fix = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
             let words = format!("{name} has an error. Please fix it. The error is: {problem}");
             ask(Pressed { words, on: "Fix it".into() }, cx);
         };
+        let unfold = cx.listener(|this, _, _, cx| {
+            this.shows_problem = !this.shows_problem;
+            cx.notify();
+        });
         let what = match self.program.room {
             Room::Page => "Part of this screen has an error",
             Room::Between | Room::Added => "This has an error",
         };
-        let notice = Notice::new(Tone::Caution, what)
-            .text("The assistant can fix it.")
-            .child(div().flex().pt(px(8.)).child(Button::new("repair", "Fix it").icon(Icon::Assistant).on_click(fix)));
-        Some(div().pb(px(18.)).child(notice).appears(("broken", self.sayings)))
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.))
+            .pt(px(8.))
+            .child(Button::new("repair", "Fix it").icon(Icon::Assistant).on_click(fix))
+            .child(Button::new("details", "Details").unfolds(self.shows_problem).kind(Kind::Subtle).on_click(unfold));
+        let notice = Notice::new(Tone::Caution, what).text("The assistant can fix it.").child(buttons).children(details);
+        // What somebody just pressed stays where it is, so it comes below, unless nobody would see it there.
+        let line = match self.program.room {
+            Room::Page => div().pb(px(18.)),
+            Room::Between | Room::Added => div().when(matches!(self.look, Loaded::Ready(_)), |this| this.pt(px(10.))),
+        };
+        Some(line.child(notice).appears(("broken", self.sayings)))
     }
 
     /// What it has to say, for a moment.
@@ -612,7 +640,7 @@ impl Render for Live {
             look => look.show(cx, |_| div().into_any_element()),
         };
         self.sweep();
-        let (repair, saying) = (self.repair(), self.saying(cx));
+        let (repair, saying) = (self.repair(cx), self.saying(cx));
         match self.program.room {
             Room::Page => div()
                 .relative()
@@ -630,7 +658,7 @@ impl Render for Live {
                 )
                 .children(saying),
             Room::Between | Room::Added => {
-                div().flex().flex_col().w_full().children(repair).child(inside).children(saying)
+                div().flex().flex_col().w_full().child(inside).children(repair).children(saying)
             }
         }
     }
