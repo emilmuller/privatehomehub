@@ -28,7 +28,7 @@ use hub_client::{
     protocol::{
         PersonSummary, ProblemCode,
         accounts::{Part as Uses, Service},
-        ai::{AiProvider, AiSettings, AiSpending, AiTrouble, AiUses, ChosenBy, MODELS, MyAiSpending},
+        ai::{self, AiProvider, AiSettings, AiSpending, AiTrouble, AiUses, ChosenBy, MyAiSpending},
     },
 };
 use hub_ui::{
@@ -179,9 +179,9 @@ impl Setup {
             Loaded::follow(cx, &[], |this: &mut Self| &mut this.spending, spending);
             let settings = |session: Session| async move { session.ai().settings().await };
             // Somebody can choose a model elsewhere too.
-            Loaded::follow(cx, &[MODELS], |this: &mut Self| &mut this.settings, settings);
+            Loaded::follow(cx, &[ai::MODELS], |this: &mut Self| &mut this.settings, settings);
             let uses = |session: Session| async move { session.ai().uses().await };
-            Loaded::follow(cx, &[MODELS], |this: &mut Self| &mut this.uses, uses);
+            Loaded::follow(cx, &[ai::MODELS], |this: &mut Self| &mut this.uses, uses);
             let found = online(cx, async move { ai.at_home().await });
             cx.spawn(async move |this, cx| {
                 if let Ok(found) = found.await {

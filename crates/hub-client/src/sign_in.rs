@@ -57,14 +57,14 @@ impl PageSignIn {
         let answer = async {
             loop {
                 let Ok((stream, _)) = self.listener.accept().await else { continue };
-                let read = tokio::time::timeout(Duration::from_secs(5), hear(stream, &self.page.state)).await;
+                let read = hub_tasks::timeout(Duration::from_secs(5), hear(stream, &self.page.state)).await;
                 // Browsers also ask for an icon, or connect and say nothing.
                 if let Ok(Some(answer)) = read {
                     return FinishSignIn { id: self.page.id, answer };
                 }
             }
         };
-        tokio::time::timeout(PATIENCE, answer).await.ok()
+        hub_tasks::timeout(PATIENCE, answer).await.ok()
     }
 }
 

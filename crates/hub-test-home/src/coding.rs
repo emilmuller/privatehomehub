@@ -192,7 +192,8 @@ pub fn in_any_chat(question: &str, turn: usize) -> Option<Say> {
         words if words.contains("mandelbrot") => Some(mandelbrot(turn)),
         words if words.contains("on my mac") => Some(on_the_mac(turn)),
         words if words.contains("how much space") => Some(space(turn)),
-        _ => None,
+        // Such as `Add the discount to the shop here, and to the app on Bob's Mac`.
+        words => words.split_once("the app on ").map(|(_, other)| on_both(other.trim_end_matches(['.', '\n']), turn)),
     }
 }
 
@@ -252,6 +253,38 @@ fn on_the_mac(turn: usize) -> Say {
         }
         2 => Say { calls: vec![("list_files", json!({ "depth": 2 }))], ..Say::default() },
         _ => Say { text: "I found your app. What do you want to change?", ..Say::default() },
+    }
+}
+
+/// Something that needs two computers, at the same time as far as that goes.
+fn on_both(other: &str, turn: usize) -> Say {
+    let there = |(name, mut input): (&'static str, Value)| {
+        input["computer"] = other.into();
+        (name, input)
+    };
+    match turn {
+        0 => Say { calls: vec![("open_tools", json!({ "groups": ["computer"] }))], ..Say::default() },
+        1 => Say {
+            text: "The shop runs here, and the app is built on the other computer. I'll change both.",
+            calls: vec![
+                write("prices.json", "{\n  \"cake\": 40,\n  \"discount\": 0.1\n}\n"),
+                there(write("Prices.swift", "struct Prices {\n    let cake = 40.0\n    let discount = 0.1\n}\n")),
+                there(write("build.sh", "echo \"Building the app\"; sleep 4; echo \"Build succeeded\"\n")),
+            ],
+            ..Say::default()
+        },
+        2 => Say {
+            calls: vec![
+                run("grep discount prices.json", "Checking the shop"),
+                there(run("sh build.sh", "Building the app")),
+            ],
+            ..Say::default()
+        },
+        3 => Say { calls: vec![("read_file", json!({ "path": "/etc/hosts" }))], ..Say::default() },
+        _ => Say {
+            text: "The discount of 10% is in the shop and in the app. The app was built without errors.",
+            ..Say::default()
+        },
     }
 }
 

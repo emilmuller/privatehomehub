@@ -77,7 +77,7 @@ impl NewApp {
         let (file, programs) = (programs.with_extension("package"), programs.to_owned());
         let size = self.package.download.size.max(1) as f32;
         self.hub.save(&path, &self.package.download, &file, |bytes| heard(bytes as f32 / size)).await?;
-        let unpacked = tokio::task::spawn_blocking(move || {
+        let unpacked = hub_tasks::spawn_blocking(move || {
             unpack(&file, &programs)?;
             std::fs::remove_file(&file).map_err(hub_release::Error::from)
         });

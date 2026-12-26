@@ -920,6 +920,16 @@ impl Conversation {
     }
 }
 
+/// The computer that a step runs on. It may be gone by now, or have another name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunsOn {
+    pub device_id: Uuid,
+    /// The one that it had then.
+    pub name: String,
+    #[serde(default)]
+    pub in_sandbox: bool,
+}
+
 /// What the AI may do in a folder without a question. It is written down on that computer, which only lets the person's
 /// other devices change it if they may [use it](computers::AboutComputer::is_shared).
 ///
@@ -1162,6 +1172,9 @@ pub enum EntryBody {
         /// Where those files are. The conversation may work somewhere else by now.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         changed_on: Option<Computer>,
+        /// Nothing if it ran on the hub.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ran_on: Option<RunsOn>,
         /// The letter it read, which is shown with what the hub would add because of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paper: Option<Uuid>,
@@ -1298,6 +1311,9 @@ pub struct Call {
     pub name: String,
     pub title: String,
     pub waits_for: Option<WaitsFor>,
+    /// Nothing if it runs on the hub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_on: Option<RunsOn>,
     /// Since when it runs. None while it waits for a person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub began_at: Option<Timestamp>,

@@ -3,6 +3,7 @@
 use gpui_kit::SharedString;
 use hub_calls::{Choice, Devices, Trouble, cameras, microphones, speakers};
 use hub_ui::{Icon, Picked};
+use hub_words::or;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
@@ -118,6 +119,23 @@ pub fn trouble_in_words(trouble: Trouble) -> SharedString {
     }
 }
 
+/// The same for all that goes wrong at once, each with the settings of the system that would help. What this computer
+/// doesn't have is one sentence, so that it isn't said three times in a row.
+pub fn troubles_in_words(troubles: &[Trouble]) -> Vec<(SharedString, Option<&'static str>)> {
+    let missing = troubles.iter().filter_map(|trouble| match trouble {
+        Trouble::NoCamera => Some("camera"),
+        Trouble::NoMicrophone => Some("microphone"),
+        Trouble::NoSpeakers => Some("speakers"),
+        _ => None,
+    });
+    let missing = or(missing).map(|names| (format!("No {names} found").into(), None));
+    let others = troubles
+        .iter()
+        .filter(|trouble| !matches!(trouble, Trouble::NoCamera | Trouble::NoMicrophone | Trouble::NoSpeakers))
+        .map(|trouble| (trouble_in_words(*trouble), system_settings(*trouble)));
+    missing.into_iter().chain(others).collect()
+}
+
 /// Where the settings of the system are that somebody has to change.
 pub fn system_settings(trouble: Trouble) -> Option<&'static str> {
     match trouble {
@@ -134,6 +152,14 @@ mod tests {
 
     fn choice(name: &str, is_usual: bool) -> Choice {
         Choice { id: name.to_lowercase(), name: name.into(), is_usual }
+    }
+
+    #[test]
+    fn what_is_missing_is_one_sentence() {
+        let all = [Trouble::NoMicrophone, Trouble::CameraBusy, Trouble::NoSpeakers];
+        let words: Vec<_> = troubles_in_words(&all).into_iter().map(|(words, _)| words).collect();
+        assert_eq!(words, ["No microphone or speakers found".into(), trouble_in_words(Trouble::CameraBusy)]);
+        assert_eq!(troubles_in_words(&[Trouble::NoCamera])[0].0, trouble_in_words(Trouble::NoCamera));
     }
 
     #[test]

@@ -57,7 +57,7 @@ pub async fn find_out(last: Option<Known>) -> Start {
         return new;
     }
     // Perhaps the hub runs on this very computer. If it takes its time, it turns up among those on the network.
-    match tokio::time::timeout(Duration::from_millis(400), Hub::find("localhost")).await {
+    match hub_tasks::timeout(Duration::from_millis(400), Hub::find("localhost")).await {
         Ok(Ok(hub)) if hub.info().claimed => Start::SignIn(hub),
         _ => Start::Find,
     }
@@ -100,7 +100,7 @@ pub async fn come_back(saved: SavedSession, copies: impl Fn() -> Option<PathBuf>
         Some(Start::Inside(session, me))
     };
     let answer = pin!(try_again(Again::Session(saved.clone().into())));
-    match select(answer, pin!(tokio::time::sleep(PATIENCE))).await {
+    match select(answer, pin!(hub_tasks::sleep(PATIENCE))).await {
         Either::Left((gone @ Start::Unreachable(_, Error::Unreachable), _)) => offline().await.unwrap_or(gone),
         Either::Left((start, _)) => start,
         Either::Right(((), answer)) => match offline().await {

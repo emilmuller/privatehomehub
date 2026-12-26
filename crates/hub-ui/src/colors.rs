@@ -279,10 +279,26 @@ impl Colors {
 
     /// For what lies on the accent color, such as the selected row of a list.
     pub fn on_selected(&self) -> Self {
-        let ink = |opacity| self.on_accent.opacity(opacity);
+        self.on_color(self.accent_ground, self.on_accent)
+    }
+
+    /// For what lies on the color of somebody's own messages.
+    pub(crate) fn on_own_message(&self) -> Self {
+        self.on_color(self.said, self.on_said)
+    }
+
+    /// For what lies on [`danger`](Self::danger).
+    pub(crate) fn on_danger(&self) -> Self {
+        self.on_color(self.danger, rgb(WHITE))
+    }
+
+    /// `ink` is black or white, whichever reads well on the ground.
+    fn on_color(&self, ground: Hsla, ink: Hsla) -> Self {
+        let is_white = ink.l > 0.5;
+        let ink = |opacity| ink.opacity(opacity);
         // Gray and orange leave little room for words that stand back.
         let quiet = |opacity: f32| {
-            let reads = |opacity| contrast(over(ink(opacity), self.accent_ground), self.accent_ground) >= 4.5;
+            let reads = |opacity| contrast(over(ink(opacity), ground), ground) >= 4.5;
             ink((0..)
                 .map(|step| opacity + 0.02 * step as f32)
                 .find(|opacity| *opacity >= 1. || reads(*opacity))
@@ -290,7 +306,7 @@ impl Colors {
                 .min(1.))
         };
         // Away from the ink, so that words on it are easier to read than those beside it.
-        let shade = clear(if self.on_accent.l > 0.5 { BLACK } else { WHITE }, 0.2);
+        let shade = |opacity| clear(if is_white { BLACK } else { WHITE }, opacity);
         Self {
             text: ink(1.),
             text_secondary: quiet(0.86),
@@ -302,19 +318,20 @@ impl Colors {
             accent_ground: ink(1.),
             accent_hover: ink(0.9),
             accent_pressed: ink(0.8),
-            on_accent: self.accent_ground,
+            on_accent: ground,
             critical: ink(1.),
-            critical_background: shade,
-            critical_control: shade,
+            critical_background: shade(0.2),
+            critical_control: shade(0.2),
             on_critical_control: ink(1.),
             waiting_text: ink(1.),
-            waiting_background: shade,
-            control: ink(0.2),
-            control_hover: ink(0.28),
-            control_pressed: ink(0.34),
-            subtle_hover: ink(0.14),
-            subtle_pressed: ink(0.22),
-            here: self.accent_ground,
+            waiting_background: shade(0.2),
+            control: shade(0.16),
+            control_hover: shade(0.24),
+            control_pressed: shade(0.32),
+            card: shade(0.12),
+            subtle_hover: shade(0.12),
+            subtle_pressed: shade(0.2),
+            here: ground,
             divider: ink(0.2),
             ..self.clone()
         }
@@ -331,8 +348,8 @@ impl Colors {
         let white = |opacity| clear(WHITE, opacity);
         Self {
             text: white(1.),
-            text_secondary: white(0.8),
-            text_tertiary: white(0.68),
+            text_secondary: white(0.9),
+            text_tertiary: white(0.78),
             text_disabled: white(0.4),
             accent: white(0.96),
             accent_ground: white(0.96),
@@ -457,15 +474,20 @@ mod tests {
             (c.of_name("Kari"), ground, 4.95),
             (c.of_name("The Bergs"), ground, 4.95),
         ];
-        let selected = c.on_selected();
-        let tags = [
-            (selected.text, c.accent_ground, 4.4),
-            (over(selected.text_secondary, c.accent_ground), c.accent_ground, 4.4),
-            (over(selected.text_tertiary, c.accent_ground), c.accent_ground, 4.4),
-            (selected.waiting_text, over(selected.waiting_background, c.accent_ground), 4.4),
-            (selected.critical, over(selected.critical_background, c.accent_ground), 4.4),
-        ];
-        for (i, (front, back, least)) in pairs.into_iter().chain(tags).enumerate() {
+        let grounds = [(c.on_selected(), c.accent_ground), (c.on_own_message(), c.said), (c.on_danger(), c.danger)];
+        let on_grounds = grounds.iter().flat_map(|(on, ground)| {
+            [
+                (on.text, *ground, 4.4),
+                (over(on.text_secondary, *ground), *ground, 4.4),
+                (over(on.text_tertiary, *ground), *ground, 4.4),
+                (on.accent_text, *ground, 4.4),
+                (on.on_accent, on.accent_ground, 4.4),
+                (over(on.text_secondary, over(on.control, *ground)), over(on.control, *ground), 4.4),
+                (on.waiting_text, over(on.waiting_background, *ground), 4.4),
+                (on.critical, over(on.critical_background, *ground), 4.4),
+            ]
+        });
+        for (i, (front, back, least)) in pairs.into_iter().chain(on_grounds).enumerate() {
             let is = contrast(front, back);
             assert!(is >= least, "pair {i} {what}: {is}");
         }

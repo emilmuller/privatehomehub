@@ -555,6 +555,8 @@ async fn everybody_in_a_chat_can_choose_its_model() {
 
     // It counts from the next answer on, for this chat alone, and everybody sees who did it.
     let mut news = Box::pin(emil.session.changes());
+    // The first thing that it says is that it is connected.
+    news.next().await;
     let now = anna.session.ai().choose_model_in_chat(chat, second()).await.unwrap();
     assert_eq!((now.now.model.unwrap().name.as_str(), now.now.chosen_by), ("Second", ChosenBy::Person));
     assert!(common::hears(&mut news, MODELS).await);
@@ -568,7 +570,7 @@ async fn everybody_in_a_chat_can_choose_its_model() {
     let who_answered = |view: &View| {
         let last = view.chat(chat)?.messages.iter().rfind(|message| message.is_ai)?.body.clone();
         let Body::Text { answer: Some(answer), .. } = last else { return None };
-        Some(answer.made?.by.name)
+        Some(answer.made.as_ref()?.by.name.clone())
     };
     assert_eq!(anna.sees("who answered", who_answered).await, "Second");
     let of_home = emil.session.ai().uses().await.unwrap().home;
