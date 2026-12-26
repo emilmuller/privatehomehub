@@ -7,7 +7,7 @@ use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, passkey:
 use hub_passkey::{Ask, Authenticator, Error as Trouble, KeptBy, New, Verifies};
 use hub_protocol::{
     Bytes, HubKey, SignedIn,
-    ai::browser::{self, PasskeyAnswer, PasskeyAsk},
+    ai::browser::{self, PasskeyAsk},
     passkeys::{
         NewPasskeyFinish, NewPasskeyStarted, Passkey, PasskeyAnswer, PasskeyLoginFinish, PasskeyLoginStarted, RP_ID,
         RP_NAME, RenamePasskey, SECRET_FOR, Whose, origin,
@@ -165,7 +165,10 @@ impl Hub {
 }
 
 /// Asks the person for their passkey of a website that is open in the browser of their hub.
-pub async fn passkey_for_website(keeper: Arc<dyn Authenticator>, ask: PasskeyAsk) -> Result<PasskeyAnswer, Error> {
+pub async fn passkey_for_website(
+    keeper: Arc<dyn Authenticator>,
+    ask: PasskeyAsk,
+) -> Result<browser::PasskeyAnswer, Error> {
     if !is_of_its_website(&ask) {
         return Err(Trouble::Failed("this isn't a passkey of the website that is open".into()).into());
     }
@@ -185,7 +188,7 @@ pub async fn passkey_for_website(keeper: Arc<dyn Authenticator>, ask: PasskeyAsk
         })
     })
     .await?;
-    Ok(PasskeyAnswer {
+    Ok(browser::PasskeyAnswer {
         credential_id: answer.credential_id.into(),
         user: answer.user.map(Into::into),
         authenticator_data: answer.authenticator_data.into(),
