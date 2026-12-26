@@ -1,0 +1,48 @@
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -ReferencedAssemblies System.Drawing @"
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Threading;
+public static class Win {
+  [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
+  delegate bool Each(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder t, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder t, int n);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
+  [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr Long(IntPtr h, int i);
+  struct R { public int l, t, r, b; }
+  static Win() { SetProcessDpiAwarenessContext((IntPtr)(-4)); }
+  public static void Move(int x, int y) { SetCursorPos(x, y); mouse_event(1, 0, 0, 0, IntPtr.Zero); Thread.Sleep(40); }
+  public static void Click(int x, int y) { Move(x, y); Thread.Sleep(150); mouse_event(2, 0, 0, 0, IntPtr.Zero); Thread.Sleep(60); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+  public static void Right(int x, int y) { Move(x, y); Thread.Sleep(150); mouse_event(8, 0, 0, 0, IntPtr.Zero); Thread.Sleep(60); mouse_event(16, 0, 0, 0, IntPtr.Zero); }
+  public static void Down(int x, int y) { Move(x, y); Thread.Sleep(150); mouse_event(2, 0, 0, 0, IntPtr.Zero); Thread.Sleep(60); }
+  public static void Up() { mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+  public static void Glide(int x, int y, int tox, int toy, int steps) { for (int i = 1; i <= steps; i++) { SetCursorPos(x + (tox - x) * i / steps, y + (toy - y) * i / steps); Thread.Sleep(16); } }
+  public static void Wheel(int d) { mouse_event(0x800, 0, 0, d, IntPtr.Zero); }
+  public static void Keys(params int[] ks) { foreach (int k in ks) keybd_event((byte)k, 0, 0, IntPtr.Zero); Thread.Sleep(50); Array.Reverse(ks); foreach (int k in ks) keybd_event((byte)k, 0, 2, IntPtr.Zero); }
+  public static string List() {
+    var all = new StringBuilder(); var front = GetForegroundWindow();
+    EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true;
+      var t = new StringBuilder(200); GetWindowText(h, t, 200); var c = new StringBuilder(200); GetClassName(h, c, 200);
+      R r; GetWindowRect(h, out r); uint p; GetWindowThreadProcessId(h, out p);
+      if (r.r - r.l < 2) return true;
+      all.AppendFormat("{0,8:x} {1,6} {2}x{3} at {4},{5} style {6:x} ex {7:x} owner {8:x} [{9}] {10}{11}\n", h.ToInt64(), p, r.r - r.l, r.b - r.t, r.l, r.t, Long(h, -16).ToInt64(), Long(h, -20).ToInt64(), GetWindow(h, 4).ToInt64(), c, t, h == front ? "   <- in front" : ""); return true; }, IntPtr.Zero);
+    return all.ToString(); }
+}
+"@
+function Shot($name, $quality = 82) {
+  $s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $b = New-Object System.Drawing.Bitmap $s.Width, $s.Height
+  $g = [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($s.Location, [System.Drawing.Point]::Empty, $s.Size)
+  $e = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | ? { $_.MimeType -eq 'image/jpeg' }
+  $p = New-Object System.Drawing.Imaging.EncoderParameters 1
+  $p.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, [long]$quality)
+  $b.Save("$PWD\look\out\$name.jpg", $e, $p); $g.Dispose(); $b.Dispose()
+}
+function Wait($s) { Start-Sleep -Milliseconds ([int]($s * 1000)) }

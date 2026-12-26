@@ -1,0 +1,31 @@
+name: Look at Windows
+
+# Only on the branch of whoever works on the widgets: a Windows desktop to try the app on. It builds the app and a test
+# home, does what stands in look/do, and puts pictures of the screen into look/out.
+on:
+  push:
+    branches: ["claude/project-thread-7xvl4s"]
+    paths: [.github/workflows/look.yml]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  look:
+    runs-on: windows-2025
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - run: .github/get-postgres.sh
+      - run: bash look/run.sh
