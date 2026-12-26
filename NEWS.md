@@ -6,6 +6,8 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 - The first release: calendar, to-do lists, messages, calls, photos, files, mail, posts, map, weather, wiki and the assistant.
 - A wall in Posts for notes at home, such as “Back at 5”. Notes that are no longer needed are removed automatically.
+- The assistant reads new posts and notes at home and suggests what to do about them, such as adding what's missing to the shopping list. To turn this off, set “Shared” under Autonomy to “Only when asked”.
+- Before a post goes to other homes, the assistant asks you if it looks like it's only meant for your home.
 - The assistant can handle new email automatically and notify you only when it matters. Turn it on for each mailbox in Mail.
 - Groups with their own chat, files, photos, calendars and wiki, the same in every part of the app.
 - One place for everything you have to do: what the assistant finds in your email goes on your list in To-do, and a checkmark counts everywhere.

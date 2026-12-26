@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use hub_app::{AccessChip, Fact, tint::Tint};
 use hub_client::protocol::{Audience, DAYS_NOTES_ARE_KEPT, Post};
-use hub_day_ui::{Today, offered_about};
+use hub_day_ui::{SUGGESTION, Today, offered_about};
 use hub_files_ui::{Shelf, Shot};
 use hub_ui::{
     ActiveStyle, Button, Icon, KeyboardFocus, Kind, Link, PAGE_EDGE, Picked, RightClickMenu, StyledText, high, page_width,
@@ -40,8 +40,6 @@ const HEIGHT: f32 = 148.;
 const LEAST: f32 = 170.;
 /// How high the button is with what the assistant offers, for [`high`].
 const OFFER: f32 = 26.;
-/// What the hub calls a notice that waits for a yes.
-const SUGGESTION: &str = "suggestion";
 /// So many rows are in view, and the others behind a click.
 const ROWS: usize = 3;
 
@@ -188,11 +186,10 @@ impl WallView {
         let color = note.note.as_ref().map(|note| note.color.as_str()).unwrap_or_default();
         let tint = Tint::of(color, &style);
         let ink = if is_on_photo { white() } else { tint.text };
+        // One without a button is being done.
         let press = notice.presses.first().filter(|_| notice.kind == SUGGESTION).cloned();
-        let (icon, words) = match &press {
-            Some(press) => (Icon::Assistant, press.label.clone()),
-            None => (Icon::Check, notice.title.clone()),
-        };
+        let icon = if notice.kind == SUGGESTION { Icon::Assistant } else { Icon::Check };
+        let words = press.as_ref().map_or_else(|| notice.title.clone(), |press| press.label.clone());
         let all = SharedString::from(format!("{}\n{}", notice.title, notice.text).trim().to_owned());
         let ground = if is_on_photo { white().opacity(0.24) } else { tint.solid.opacity(0.16) };
         let pill = div()

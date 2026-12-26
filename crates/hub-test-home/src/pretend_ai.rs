@@ -372,8 +372,8 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("# Nobody has asked for this") {
         return ideas::look_into(&question, turn, is_told("You may also act here"));
     }
-    if is_told("They want it. You can do everything") {
-        return ideas::wanted(turn, is_told("oat milk"));
+    if messages.iter().any(|message| text(message).contains("They want it. You can do everything")) {
+        return ideas::wanted(turn, about("oat milk"));
     }
     if is_told("Here you set up a task") {
         return tasks::set_up(&question, turn);

@@ -940,7 +940,7 @@ fn tell_the_assistant(agents: Agents) -> Box<dyn Fn(hub_posts::News) + Send + Sy
                     let kind = if is_note { "note" } else { "post" };
                     agents.heard(&Heard { thing, kind, topic: Topic::posts(), by, text }).await
                 }
-                hub_posts::News::Over(id) => agents.is_over(id).await,
+                hub_posts::News::Over(id) => agents.is_over(&Thing::new(ThingKind::Post, id)).await,
             };
             if let Err(error) = heard {
                 tracing::warn!("The AI could not read what somebody has written: {error:#}");

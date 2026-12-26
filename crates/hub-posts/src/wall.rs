@@ -19,7 +19,7 @@ use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use uuid::Uuid;
 
-use crate::{Posts, PostsError, Result, Row, checked, posts, title, touched};
+use crate::{News, Posts, PostsError, Result, Row, checked, posts, title, touched};
 
 /// How often the hub looks at the wall if nothing on it ends sooner. The clock of a computer can be set, or it slept.
 const ROUND: Duration = Duration::from_secs(15 * 60);

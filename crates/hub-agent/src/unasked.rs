@@ -69,9 +69,9 @@ impl Work {
     }
 
     /// Whether nobody sees what is done here, so that it is written down and can be undone: what nobody has asked for,
-    /// and what a task does.
+    /// what they only said yes to, and what a task does.
     pub fn is_recorded(&self) -> bool {
-        self.is_unasked() || self.talk.shown.task.is_some()
+        matches!(self.talk.shown.kind, ConversationKind::Idea | ConversationKind::Task) || self.talk.shown.task.is_some()
     }
 
     /// Whether this may change what people entered themselves. Otherwise it only adds things and fills in what is empty.

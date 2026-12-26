@@ -132,10 +132,8 @@ pub fn noticed_by(today: &Entity<Today>, part: &str, cx: &App) -> Vec<AnyElement
 
 /// What the assistant did because of something or offers to do about it, such as a note on the wall, the newest first.
 pub fn offered_about(today: &Entity<Today>, thing: &Thing, cx: &App) -> Vec<Notice> {
-    let is_it = |notice: &Notice| {
-        notice.about.as_ref() == Some(thing) && notice.id.split_once(':').is_some_and(|(id, _)| id == ASSISTANT)
-    };
-    today.read(cx).notices().into_iter().filter(is_it).collect()
+    let is_from_it = |notice: &Notice| notice.id.split_once(':').is_some_and(|(id, _)| id == ASSISTANT);
+    today.read(cx).notices_about(thing).into_iter().filter(is_from_it).collect()
 }
 
 /// One of these on the thing itself, with everything about it.

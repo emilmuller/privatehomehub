@@ -2,10 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_protocol::notices::{Notice, Weight};
+use hub_protocol::notices::{Notice, ThingKind, Weight};
 use jiff::Timestamp;
 
-/// Nobody reads more than this about one day.
+/// Nobody reads more than this about one day. What stands on the thing that it is about comes on top.
 const MOST: usize = 12;
 
 /// Somebody who waves off so many of a kind, and never uses one, does not want it in front.
@@ -66,8 +66,13 @@ pub fn arrange(mut notices: Vec<Notice>, known: &Known, now: Timestamp) -> Vec<N
             arranged.push(notice);
         }
     }
-    arranged.truncate(MOST);
-    arranged
+    let kept = arranged.into_iter().enumerate().filter(|(place, notice)| *place < MOST || is_shown_there(notice));
+    kept.map(|(_, notice)| notice).collect()
+}
+
+/// Whether people see it on the thing that it is about, however much else there is.
+fn is_shown_there(notice: &Notice) -> bool {
+    notice.about.as_ref().is_some_and(|about| about.kind == ThingKind::Post)
 }
 
 fn part(notice: &Notice) -> &str {
@@ -84,7 +89,7 @@ fn is_about_the_same(one: &Notice, other: &Notice) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use hub_protocol::notices::{Does, Press, Thing, ThingKind};
+    use hub_protocol::notices::{Does, Press, Thing};
 
     use super::*;
 
@@ -180,5 +185,14 @@ mod tests {
             about(notice("day:invited#1", Weight::Note), "7@2027-01-04"),
         ];
         assert_eq!(ids(&arrange(notices, &Known::default(), NOW)), ["day:nobody-free#1", "day:invited#1"]);
+    }
+
+    #[test]
+    fn what_stands_on_a_post_is_there_however_much_else_there_is() {
+        let mut all: Vec<_> = (0..20).map(|n| notice(&format!("chores#{n}"), Weight::Urgent)).collect();
+        let post = Some(Thing { kind: ThingKind::Post, id: "milk".into() });
+        all.push(Notice { about: post, ..notice("assistant#milk", Weight::Note) });
+        let arranged = arrange(all, &Known::default(), NOW);
+        assert_eq!((arranged.len(), arranged.last().unwrap().id.as_str()), (MOST + 1, "assistant#milk"));
     }
 }
