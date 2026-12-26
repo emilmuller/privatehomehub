@@ -10,3 +10,4 @@
 14:56:31 did 9-build.sh: 0
 14:57:46 did 10-more.ps1: 0
 15:23:12 did 11-build-app.sh: 0
+15:48:15 did 12-build-app.sh: 124
