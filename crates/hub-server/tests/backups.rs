@@ -109,6 +109,8 @@ async fn a_hub_survives_the_loss_of_its_computer() {
 
     // Whoever asks for a backup gets one of right now, even if no file is new.
     let before = overview.backups[0].state.databases_at;
+    // The name of a snapshot says to the second when it was made.
+    tokio::time::sleep(Duration::from_secs(1)).await;
     emil.run_backups().await.unwrap();
     assert!(finished(&emil).await.backups[0].state.databases_at > before);
 
