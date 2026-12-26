@@ -1,0 +1,12 @@
+built: 0
+warning: function `off_photo` is never used
+  --> crates\hub-ui\src\on_photo.rs:76:15
+   |
+76 | pub(crate) fn off_photo<E: IntoElement>(cx: &mut App, draw: impl FnOnce(&mut App) -> E) -> OnPhoto {
+   |               ^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `hub-ui` (lib) generated 1 warning
+   Compiling hub-desktop v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-desktop)
+    Finished `dev` profile [unoptimized] target(s) in 26.34s
