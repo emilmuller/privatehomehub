@@ -11,16 +11,15 @@ mod moves;
 mod in_pixels;
 #[cfg(windows)]
 mod on_direct3d;
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_family = "wasm"))]
 mod on_wgpu;
 
-use std::{
-    collections::HashMap,
-    sync::{Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, time::Duration};
+
+use web_time::Instant;
 
 use bytemuck::{Pod, Zeroable};
+use parking_lot::{Mutex, MutexGuard};
 
 pub use moves::{AT_REST, Mood, PICTURE};
 use moves::{Light, Pose, Rest, SETTLES, voice};
@@ -29,7 +28,7 @@ use moves::{Light, Pose, Rest, SETTLES, voice};
 pub use in_pixels::Pixels;
 #[cfg(windows)]
 pub use on_direct3d::Painter;
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_family = "wasm"))]
 pub use on_wgpu::Painter;
 
 /// How far what is drawn reaches from the middle, in halves of the icon. The rest is room for its glow.
@@ -281,7 +280,7 @@ impl Drawn {
 static SPARKS: Mutex<Option<HashMap<u32, Spark>>> = Mutex::new(None);
 
 fn sparks() -> MutexGuard<'static, Option<HashMap<u32, Spark>>> {
-    SPARKS.lock().unwrap_or_else(PoisonError::into_inner)
+    SPARKS.lock()
 }
 
 /// Makes the texture with this number an icon.

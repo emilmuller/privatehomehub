@@ -7,13 +7,13 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-aws-lc-rs.workspace = true
 data-encoding.workspace = true
 futures.workspace = true
 hub-crypto.workspace = true
+hub-primitives.workspace = true
 hub-protocol.workspace = true
+hub-tasks.workspace = true
 jiff.workspace = true
-openmls.workspace = true
 openmls_libcrux_crypto.workspace = true
 openmls_memory_storage.workspace = true
 openmls_traits.workspace = true
@@ -21,10 +21,17 @@ redb.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util"] }
 tracing.workspace = true
 uuid = { workspace = true, features = ["v8"] }
 zeroize.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+openmls.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+openmls = { version = "0.10.0", default-features = false, features = ["draft-ietf-mls-pq-ciphersuites", "js"] }
+tokio = { version = "1.55.0", features = ["io-util", "macros", "sync"] }
 
 [dev-dependencies]
 tempfile.workspace = true

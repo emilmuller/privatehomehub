@@ -9,7 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Div, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Point, Role,
     SharedString, Size, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
-    WindowDecorations, WindowId, WindowOptions, div, point, px, rgb, white,
+    WindowDecorations, WindowId, WindowKind, WindowOptions, div, point, px, rgb, white,
 };
 
 use crate::{ActiveStyle, Icon, Platform, Style, StyledText, frame::tab_row};
@@ -366,6 +366,23 @@ pub fn window_options() -> WindowOptions {
     WindowOptions { inactive_frame_interval: None, ..Default::default() }
 }
 
+/// For a window that floats above the others and has no frame, so that people see only what is drawn in it. It does not
+/// take the keys from the window that has them.
+pub fn floating_options(bounds: Bounds<Pixels>, display: Option<Rc<dyn PlatformDisplay>>) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: None,
+        focus: false,
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        display_id: display.map(|display| display.id()),
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..window_options()
+    }
+}
+
 /// The strip at the top that moves the window. Windows and Linux get their window buttons here, macOS brings its own.
 #[derive(IntoElement, Default)]
 pub struct TitleBar {
@@ -596,7 +613,8 @@ pub(crate) fn close_button(window: &Window, cx: &App) -> Option<impl IntoElement
 /// As Windows draws them, and as high as the row that they are in.
 fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
     let style = cx.style();
-    if style.platform == Platform::MacOs {
+    // A tab in a browser has none of these.
+    if style.platform == Platform::MacOs || cfg!(target_family = "wasm") {
         return None;
     }
     let c = &style.colors;

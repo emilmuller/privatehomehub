@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
-    sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, LazyLock, OnceLock},
 };
 
 use anyrender::ImageRenderer;
@@ -16,6 +16,7 @@ use blitz_traits::{
 };
 use bytes::Bytes;
 use kurbo::Rect;
+use parking_lot::{Mutex, MutexGuard};
 use peniko::Blob;
 
 use crate::{Link, Look, Over, PIECE, Paper, Piece, Said, dark::Dark};
@@ -107,7 +108,7 @@ fn number_of(address: &str) -> Option<u32> {
 
 impl Pictures {
     fn places(&self) -> MutexGuard<'_, HashMap<u32, Place>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.lock()
     }
 
     fn put(&self, number: u32, content: Option<Bytes>) {
@@ -173,7 +174,7 @@ impl Drawing {
             ua_stylesheets: vec![UserAgentStylesheet::default_sheet(), UserAgentStylesheet::parse(PLAIN)],
             net_provider: Some(pictures.clone()),
             font_ctx: Some(match letters {
-                [] => FONTS.lock().unwrap_or_else(PoisonError::into_inner).clone(),
+                [] => FONTS.lock().clone(),
                 letters => with_fonts(FontContext::default(), letters),
             }),
             ..Default::default()

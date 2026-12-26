@@ -10,7 +10,7 @@ use std::{
     io::SeekFrom,
     net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 use http_body_util::{BodyExt, Full, StreamBody, combinators::UnsyncBoxBody};
@@ -22,6 +22,7 @@ use hyper::{
     service::service_fn,
 };
 use hyper_util::rt::TokioIo;
+use parking_lot::Mutex;
 use tokio::{
     fs::File,
     io::{AsyncReadExt, AsyncSeekExt},
@@ -30,7 +31,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::{lock, place};
+use crate::place;
 
 type Body = UnsyncBoxBody<Bytes, std::io::Error>;
 type Folders = Arc<Mutex<HashMap<String, PathBuf>>>;
@@ -46,7 +47,7 @@ impl Sites {
     /// Where a folder can be seen, with a `/` at the end.
     pub async fn address(&self, folder: &Path) -> std::io::Result<String> {
         let port = self.port.get_or_try_init(|| listen(self.folders.clone())).await?;
-        let mut folders = lock(&self.folders);
+        let mut folders = self.folders.lock();
         let known = folders.iter().find(|(_, known)| *known == folder).map(|(name, _)| name.clone());
         let name = known.unwrap_or_else(|| {
             let name = name(folder);
@@ -60,7 +61,7 @@ impl Sites {
     pub fn folder(&self, address: &str) -> Option<(PathBuf, String)> {
         let rest = address.strip_prefix("http://")?;
         let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-        let folder = lock(&self.folders).get(host.split_once(".localhost")?.0)?.clone();
+        let folder = self.folders.lock().get(host.split_once(".localhost")?.0)?.clone();
         Some((folder, path.to_owned()))
     }
 }
@@ -96,7 +97,7 @@ async fn listen(folders: Folders) -> std::io::Result<u16> {
 
 async fn answer(request: &Request<Incoming>, folders: &Folders) -> Response<Body> {
     let host = request.headers().get(HOST).and_then(|host| host.to_str().ok()).unwrap_or_default();
-    let folder = host.split_once(".localhost").and_then(|(name, _)| lock(folders).get(name).cloned());
+    let folder = host.split_once(".localhost").and_then(|(name, _)| folders.lock().get(name).cloned());
     let Some(folder) = folder else { return words(StatusCode::NOT_FOUND, "There is nothing here.") };
     if !matches!(*request.method(), Method::GET | Method::HEAD) {
         return words(

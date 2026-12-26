@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, ListAlignment, ListOffset, Pixels, SharedString, StyleRefinement,
     Window, div, px,
 };
-use hub_app::{Account, Loaded, Thing, failure, keep, keep_in, online, words};
+use hub_app::{Account, AskHub, Loaded, Thing, failure, keep, keep_in, online, words};
 use hub_chat_ui::{
     bubble::{self, Side, WIDTH},
     days::between,
@@ -168,17 +168,13 @@ impl OldTalk {
         }
         self.is_opening = true;
         let (session, chat) = (Account::session(cx), self.id);
-        let answer = online(cx, async move { session.old_page(chat, page).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_opening = false;
-                match answer {
-                    Ok(messages) => this.put_before(messages, cx),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            });
+        cx.ask(async move { session.old_page(chat, page).await }, |this, answer, cx| {
+            this.is_opening = false;
+            match answer {
+                Ok(messages) => this.put_before(messages, cx),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
     }

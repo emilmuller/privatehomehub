@@ -77,7 +77,19 @@ pub fn heading(title: impl Into<SharedString>, words: impl Into<SharedString>, c
 /// A part of a page: its [`heading`], and what is added to it goes below that. It keeps more room to what is above it than
 /// to its own, so that people see what belongs together.
 pub fn section(title: impl Into<SharedString>, words: impl Into<SharedString>, cx: &App) -> Div {
-    div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(heading(title, words, cx))
+    section_with(title, words, None::<Div>, cx)
+}
+
+/// A [`section`] with a button beside its heading, for what belongs to all of it, such as adding something.
+pub fn section_with(
+    title: impl Into<SharedString>,
+    words: impl Into<SharedString>,
+    button: Option<impl IntoElement>,
+    cx: &App,
+) -> Div {
+    let heading = heading(title, words, cx).flex_1().min_w_0();
+    let row = div().flex().items_end().gap(px(16.)).child(heading).children(button);
+    div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(row)
 }
 
 /// What a page shows while it has nothing, in the middle of its room: a large quiet symbol, what is missing and how
@@ -196,7 +208,30 @@ pub fn row(
     first: bool,
     cx: &App,
 ) -> Div {
-    let (style, title) = (cx.style(), title.into());
+    row_of(front, title.into(), div().child(text.into()), actions, first, cx)
+}
+
+/// The same for a text that others have written and that can be of any length. Two lines of it are enough to recognise it.
+pub fn short_row(
+    front: impl IntoElement,
+    title: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    actions: Vec<AnyElement>,
+    first: bool,
+    cx: &App,
+) -> Div {
+    row_of(front, title.into(), div().line_clamp(2).text_ellipsis().child(text.into()), actions, first, cx)
+}
+
+fn row_of(
+    front: impl IntoElement,
+    title: SharedString,
+    text: Div,
+    actions: Vec<AnyElement>,
+    first: bool,
+    cx: &App,
+) -> Div {
+    let style = cx.style();
     let words = div()
         .relative()
         .flex_1()
@@ -205,7 +240,7 @@ pub fn row(
         .flex_col()
         .child(place(title.clone()))
         .child(div().text_body(&style).line_clamp(2).child(title))
-        .child(div().text_note(&style).max_w(note_width(&style)).child(text.into()));
+        .child(text.text_note(&style).max_w(note_width(&style)));
     div()
         .flex()
         .flex_wrap()

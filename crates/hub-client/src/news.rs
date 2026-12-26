@@ -7,13 +7,11 @@ use std::{
 
 use futures::{FutureExt, Stream, StreamExt, stream};
 use hub_protocol::Changed;
+use hub_tasks::Running;
 use jiff::Timestamp;
-use tokio::{
-    sync::{
-        broadcast::{self, error::RecvError},
-        watch,
-    },
-    task::AbortHandle,
+use tokio::sync::{
+    broadcast::{self, error::RecvError},
+    watch,
 };
 
 use crate::{Chats, Error, Session};
@@ -36,13 +34,7 @@ struct Listening {
     session: Session,
     changes: broadcast::Sender<Changed>,
     contact: watch::Sender<Contact>,
-    listens: AbortHandle,
-}
-
-impl Drop for Listening {
-    fn drop(&mut self) {
-        self.listens.abort();
-    }
+    _listens: Running,
 }
 
 /// How it stands between this device and its hub.
@@ -65,8 +57,8 @@ impl Session {
     pub fn news(&self) -> News {
         let away = self.is_silent().then(|| Contact::Away { last_heard: self.copied_at() });
         let (changes, contact) = (broadcast::Sender::new(WAITING), watch::Sender::new(away.unwrap_or(Contact::There)));
-        let listens = tokio::spawn(listen(self.changes_and_silences(), changes.clone(), contact.clone()));
-        News(Arc::new(Listening { session: self.clone(), changes, contact, listens: listens.abort_handle() }))
+        let listens = Running::new(listen(self.changes_and_silences(), changes.clone(), contact.clone()));
+        News(Arc::new(Listening { session: self.clone(), changes, contact, _listens: listens }))
     }
 }
 
@@ -233,7 +225,7 @@ mod tests {
         let events = stream::poll_fn(move |cx| events.poll_recv(cx));
         let mut hears = changes.subscribe();
         let mut stands = contact.subscribe();
-        tokio::spawn(listen(events, changes, contact));
+        hub_tasks::spawn(listen(events, changes, contact));
 
         say.send(Ok(Changed::EVERYTHING)).unwrap();
         assert_eq!(hears.recv().await.unwrap(), Changed::EVERYTHING);

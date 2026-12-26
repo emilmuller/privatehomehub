@@ -5,6 +5,7 @@
 //! opened twice, and all of them can be remembered.
 
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs, io,
     path::PathBuf,
@@ -229,6 +230,10 @@ struct Place {
 impl Place {
     /// `None` on the whole screen, where nobody wants the next one to begin.
     fn of(window: &Window) -> Option<Self> {
+        // The bounds don't say so on X11.
+        if window.is_fullscreen() {
+            return None;
+        }
         let (bounds, maximized) = match window.window_bounds() {
             WindowBounds::Windowed(bounds) => (bounds, false),
             WindowBounds::Maximized(bounds) => (bounds, true),
@@ -607,17 +612,17 @@ fn observe_place<V: 'static>(
     cx: &mut Context<V>,
     then: impl Fn(&mut V, Place, &mut Context<V>) + 'static,
 ) -> Subscription {
-    let (then, mut settling) = (Rc::new(then), Task::ready(()));
+    let (then, settling) = (Rc::new(then), Cell::new(Task::ready(())));
     cx.observe_window_bounds(window, move |_, window, cx| {
         let then = then.clone();
-        settling = cx.spawn_in(window, async move |this, cx| {
+        settling.set(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(SETTLED).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Some(place) = Place::of(window) {
                     then(this, place, cx);
                 }
             });
-        });
+        }));
     })
 }
 
@@ -1478,7 +1483,14 @@ impl HubWindow {
             place: Place::of(window),
             signed: None,
             _follows: Style::follow_system(window, cx),
-            _others: [faces, lists, moved, signs, cx.observe_global::<HubIs>(|_, cx| cx.notify()), follow_window(window, cx)],
+            _others: [
+                faces,
+                lists,
+                moved,
+                signs,
+                cx.observe_global::<HubIs>(|_, cx| cx.notify()),
+                follow_window(window, cx),
+            ],
         }
     }
 

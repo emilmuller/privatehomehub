@@ -10,11 +10,12 @@
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    sync::{Arc, OnceLock},
 };
 
 use hub_line::line::Terms;
 use hub_sockets::Sockets;
+use parking_lot::Mutex;
 
 use crate::RelayError;
 
@@ -54,7 +55,7 @@ struct Pairs {
 
 impl Pairs {
     fn number(&self, from: SocketAddr, to: SocketAddr, data: &[u8]) -> Option<u8> {
-        let mut all = self.all.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all = self.all.lock();
         if let Some(known) = all.iter().position(|pair| *pair == (from, to)) {
             return Some(known as u8);
         }
@@ -108,7 +109,7 @@ impl Passing {
     /// Something came from the other hub.
     pub fn arrived(&self, packet: &[u8]) {
         let Some((pair, data)) = packet.split_first() else { return };
-        let pair = self.pairs.all.lock().unwrap_or_else(PoisonError::into_inner).get(usize::from(*pair)).copied();
+        let pair = self.pairs.all.lock().get(usize::from(*pair)).copied();
         if let Some((device, here)) = pair {
             self.sockets.send(here, device, data);
         }

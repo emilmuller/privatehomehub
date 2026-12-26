@@ -1,10 +1,4 @@
-use std::{
-    any::Any,
-    cmp::Ordering,
-    collections::HashMap,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{any::Any, cmp::Ordering, collections::HashMap, rc::Rc, time::Duration};
 
 use crate::{
     ActiveStyle, Avatar, Button, Icon, OnGlass, Picture, Scrolls, Sign, Style, StyledText,
@@ -31,6 +25,7 @@ use gpui_kit::{
     Toggled, WeakEntity, Window, WindowId, anchored, canvas, div, outline, point, posed, px, relative, size,
 };
 use uuid::Uuid;
+use web_time::Instant;
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
