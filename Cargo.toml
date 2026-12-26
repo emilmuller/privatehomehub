@@ -511,3 +511,19 @@ libcrux-sha3 = { opt-level = 3 }
 polyval = { opt-level = 3 }
 sha2 = { opt-level = 3 }
 sha3 = { opt-level = 3 }
+
+# What people get to see while the app is developed: as fast as the released app, and quick to build again after a change.
+# `cargo build --profile preview --bin homehub`. A development build is many times slower, so nobody can tell from one
+# whether something is smooth.
+[profile.preview]
+inherits = "app"
+codegen-units = 16
+debug = "line-tables-only"
+incremental = true
+lto = "off"
+strip = "none"
+
+[profile.preview.package]
+# It may still sign in to a test home automatically, and never starts with the computer.
+hub-app = { debug-assertions = true }
+hub-desktop = { debug-assertions = true }
