@@ -16,6 +16,7 @@ use hub_protocol::{
     ai::{Area, Preview, WaitsFor},
 };
 use hub_screens::{Reach, ScreenError, Viewer, Watch};
+use hub_words::listed;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
@@ -29,7 +30,6 @@ use crate::{
     account::Space,
     backs::Back,
     context,
-    groups::listed,
     previews::{Planned, consequences},
     secrecy::Secrecy,
 };

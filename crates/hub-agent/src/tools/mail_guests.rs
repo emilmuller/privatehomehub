@@ -5,6 +5,7 @@ use hub_protocol::{
     calendar::Event,
     mail::{Changed, EventGuest, GuestList, MailAccess, Mailbox, News, TellGuests},
 };
+use hub_words::listed;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -14,7 +15,7 @@ use super::{
     mail::{get, may_send, post},
     mail_invitation::told,
 };
-use crate::{books::Talk, groups::listed, secrecy::Secrecy};
+use crate::{books::Talk, secrecy::Secrecy};
 
 #[derive(Deserialize, JsonSchema)]
 pub struct InviteGuestsInput {

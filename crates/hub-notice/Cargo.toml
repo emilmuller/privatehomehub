@@ -14,6 +14,7 @@ hub-home.workspace = true
 hub-live.workspace = true
 hub-protocol.workspace = true
 hub-web.workspace = true
+hub-words.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true

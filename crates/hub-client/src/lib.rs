@@ -27,6 +27,7 @@ mod emergency;
 mod error;
 mod events;
 mod facts;
+mod features;
 mod files;
 mod find;
 mod front;
