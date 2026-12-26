@@ -40,7 +40,7 @@ use hub_elements_ui::{Live, Pressed, Program, Room, ready, with_figures};
 use hub_files_ui::open_by_id;
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone, high,
+    ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone, high, in_message,
     motion::{Moves as _, ROOM},
     paper, smooth,
 };
@@ -2114,10 +2114,21 @@ pub fn said_bubble(
     writings: &mut Writings,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
+    let says = in_message(true, cx, |cx| what_it_says(id, said, writings, cx));
+    div()
+        .relative()
+        .min_w_0()
+        .max_w(bubble::widest(&cx.style()))
+        .when(is_faint, |this| this.opacity(0.7))
+        .child(bubble::background(Side::Mine, bubble::corners(Side::Mine, shape.opens, shape.closes), 0., cx))
+        .child(div().relative().px(bubble::BESIDE).py(px(8.)).child(says))
+}
+
+fn what_it_says(id: u64, said: &Said, writings: &mut Writings, cx: &mut App) -> Div {
     writings.hug(cx.style().metrics.measure);
-    let words = (!said.text.is_empty()).then(|| writings.draw(id, &said.text, cx.style().colors.on_said, true, cx));
+    let words = (!said.text.is_empty()).then(|| writings.draw(id, &said.text, cx));
     let style = cx.style();
-    let ink = style.colors.on_said;
+    let c = &style.colors;
     let has_more = !said.text.is_empty() || !said.files.is_empty();
     let pictures =
         (!said.pictures.is_empty()).then(|| {
@@ -2152,11 +2163,10 @@ pub fn said_bubble(
             .px(px(10.))
             .py(px(6.))
             .rounded(px(10.))
-            .bg(ink.opacity(0.12))
-            .hover(|this| this.bg(ink.opacity(0.2)))
+            .bg(c.control)
+            .hover(|this| this.bg(c.control_hover))
             .cursor_pointer()
             .text_body(&style)
-            .text_color(ink)
             .child(Icon::File.size(px(16.)).flex_none())
             .child(div().min_w_0().truncate().child(SharedString::from(name.clone())))
             .on_click(move |_, _, cx| open_by_id(file, cx))
@@ -2165,13 +2175,7 @@ pub fn said_bubble(
         let below = !said.text.is_empty();
         div().flex().flex_col().items_start().gap(px(4.)).when(below, |this| this.pb(px(7.))).children(files)
     });
-    div()
-        .relative()
-        .min_w_0()
-        .max_w(bubble::widest(&style))
-        .when(is_faint, |this| this.opacity(0.7))
-        .child(bubble::background(Side::Mine, bubble::corners(Side::Mine, shape.opens, shape.closes), 0., cx))
-        .child(div().relative().px(bubble::BESIDE).py(px(8.)).children(pictures).children(files).children(words))
+    div().children(pictures).children(files).children(words)
 }
 
 /// The small words under a message.

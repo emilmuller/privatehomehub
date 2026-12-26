@@ -226,6 +226,7 @@ flowchart LR
 |---|---|
 | `hub-protocol` | Messages between app and hub, invitation links, rules for names. No I/O. |
 | `hub-words` | How every part says lists, amounts, sizes, distances and times, on the clock and in the units of whoever reads it. No I/O. |
+| `hub-primitives` | The ciphers, hashes and signatures that everything else is made of: AWS-LC, and in a browser ring and libcrux |
 | `hub-crypto` | Sign-in protocol, device keys, account key |
 | `hub-passkey` | Asks the system for passkeys: Windows Hello, a phone or a security key |
 | `hub-safe` | Keys and passwords that people gave the hub for other services, sealed |
@@ -235,7 +236,11 @@ flowchart LR
 | `hub-bridge` | Connects this hub with those of other homes, wherever they are: finding, sealing, requests and packets |
 | `hub-away` | The way between a device that is not at home and its hub: the door on the hub, the address on the device |
 | `hub-call-in` | Takes a device into the calls of its hub, at home and elsewhere, and joins chats, hub and the engine for calls |
-| `hub-reach` | Network endpoints that can be found from anywhere, for the two above |
+| `hub-reach` | Network endpoints that can be found from anywhere, for `hub-bridge`, `hub-away` and `hub-approval` |
+| `hub-approval` | Signing in on one device by approving it on another: both sides of it |
+| `hub-tasks` | Time and tasks, from tokio or from the browser |
+| `hub-http` | Requests over any stream of bytes, with the names of reqwest, for where that cannot go |
+| `hub-in-browser` | The app as a page, for a computer without the app |
 | `hub-homes` | Homes that are connected with this one: invitations, who can be found, and what each may see |
 | `hub-postgres` | Installs, starts and stops PostgreSQL, creates databases |
 | `hub-vault` | Accounts, devices, passkeys, links to set up, join or recover, and the pictures people chose for themselves |
@@ -463,7 +468,7 @@ What people set up once for an app goes on its page under Settings, in the group
 - `PlaceSearch` finds a place on the map, and `SavedPlaces` offers those that are saved already below any field that asks for one.
 - `gpui-kit` brings the matching `gpui`. Never add `gpui` on its own.
 
-`HUB_STYLE=windows HUB_THEME=light cargo desktop` shows the app as it looks elsewhere. `HUB_WATCH=1` writes down when its windows stood still, for how long, what the app was busy with, and what happened around that (`watch` in `hub-ui`). On Windows it also names the functions that the app was in, including those of Windows and the graphics driver. While something moves, there is a line for each second: how long a picture of the window takes, in which parts, how long it is from one to the next, how long the graphics card works on it, and which views took most of the time. A view that is built often gets a line with the reason, such as the place in the code that called `cx.notify()`. `hub_ui::mark` adds a line of your own. On Windows, `HUB_CARD=intel` draws with the graphics card that has that in its name, and `HUB_CARD=none` without any, to see how the app runs on a weaker computer.
+`HUB_STYLE=windows HUB_THEME=light cargo desktop` shows the app as it looks elsewhere. `HUB_WATCH=1` writes down when its windows stood still, for how long, what the app was busy with, and what happened around that (`watch` in `hub-ui`). On Windows it also names the functions that the app was in, including those of Windows and the graphics driver. While something moves, there is a line for each second: how long a picture of the window takes, in which parts, how long it is from one to the next, how long the graphics card works on it, and which views took most of the time. A view that is built often gets a line with the reason, such as the place in the code that called `cx.notify()`. `hub_ui::mark` adds a line of your own. `HUB_TEXTS=folder` writes down which text and icons each window shows and in which color, and `scripts/contrast.py` compares that with a picture of the window and lists what is hard to see. On Windows, `HUB_CARD=intel` draws with the graphics card that has that in its name, and `HUB_CARD=none` without any, to see how the app runs on a weaker computer.
 
 ### What makes a page clear
 
@@ -877,6 +882,7 @@ At the end they spring back with a glint. `spark/moves.rs` in `hub-glass` says w
 
 - *No domain name.* A passkey belongs to a name on the internet, and a hub at home has none. All hubs share one name (`RP_ID`), and each has an address below it that comes from its key (`origin`). The person signs that address, so an answer for one hub is worth nothing at another. Nobody has to own the name for this to be safe. Phone apps only accept a name that vouches for them, so it is one that we control. Changing it makes all passkeys useless.
 - *It opens the account key.* A signature lets somebody in, but does not open what is encrypted. So each passkey also works out a secret (the PRF extension), and that wraps a copy of the account key. The hub keeps the copy and never sees the secret. A passkey that has no secrets is refused when it is made. Windows Hello has them since the update of February 2026 (version 8 of its interface). Before that, Windows only offers phones and security keys.
+- *Which hub it is for.* The passkey also carries what the hub is called on the internet, for [browsers](#in-a-browser).
 - *Whose it is.* The passkey names the person, so on a computer that several people share it also says who comes. The app remembers which one somebody uses there, and Windows goes straight to it. Where the app does not remember one, Windows says which passkeys it keeps for whom (`kept`), so whoever the app knows is not offered the one for another home, which looks the same. If they have none there, or theirs was removed, the page asks for the password and then offers to make one. Windows Hello belongs to the Windows account: whoever can unlock that can use every passkey in it. People who share a Windows account better use their phones.
 - *When it is gone.* The password always works. A new password from a link removes all passkeys, because the account key they open is no more.
 - *Trying it out.* `cargo run -p hub-desktop --features pretend-passkeys` has passkeys that agree to everything and are gone when the app ends. Tests use the same (`hub_passkey::pretend`).
@@ -1711,7 +1717,7 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 - *Who gets in* is decided by the devices in the call and not by the hub. Somebody selects *Admit*, their device signs that, and all others take over what it says. One of the devices, always the same one, seals the key of the call for each guest who was admitted, with a key that the browser made up for this meeting (X-Wing, so ML-KEM-768 and X25519 together). When a guest leaves or is removed, the chat gets a new key before anybody goes on.
 - *When a link works.* One that was copied in a call or a chat works for a day, and for another one if somebody copies it when half of that is over. One that belongs to an event works from 15 minutes before to two hours after each occurrence. While somebody of the chat is in the call, it always works. `hub-server/src/meetings.rs` tells the chats when their meetings are. It compares, so it also notices what the AI, an import or an undo has changed.
 - *Meetings do not ring.* Whoever starts or joins one waits up to half an hour for the others.
-- *The page* (`hub-guests/page`) is plain files without a build. It opens and seals what is said in a worker of its own, with the same formats as the apps, and `hub-guests/tests/page.rs` compares them (it needs Node.js). A browser that cannot do that is told so and gets no further. `.github/workflows/meet.yml` publishes the page from `main`, so newer pages have to understand older hubs. `--guest-page` leads links somewhere else.
+- *The page* (`hub-guests/page`) is plain files without a build. It opens and seals what is said in a worker of its own, with the same formats as the apps, and `hub-guests/tests/page.rs` compares them (it needs Node.js). A browser that cannot do that is told so and gets no further. `.github/workflows/pages.yml` publishes the page from `main`, so newer pages have to understand older hubs. `--guest-page` leads links somewhere else.
 - *The mini window* (`mini.js`) is the whole call, moved into a picture-in-picture window that stays in front, so that somebody who shares another tab still sees the others. Chrome and Edge can open it by themselves when the tab is left, Firefox opens it with the button, and Safari has none. The hub only sends the pictures that the window with the call shows.
 - *Whoever closes the page* is gone at once, from the list of those who wait and from the call. The page has no time to seal anything then, so it always has a goodbye ready. What was decided about them holds for another half a minute, because they may only load the page again.
 
@@ -1762,11 +1768,28 @@ An app looks for its hub in three ways, and takes the first where it answers: at
 - Devices that somebody signed in on. The network layer knows a device by an Ed25519 key, which follows from the key it signs requests with, so the device has nothing more to keep. The hub learns the public half when somebody signs in. A device that is signed out from another one is turned away, and so are all devices of somebody who chose a new password with a link. Whoever signed out on the device itself can sign in there again from anywhere.
 - People with an invitation, for as long as that is good. Their key follows from the secret in the link.
 
-Everybody else is sent away before they can say a word, so a stranger on the internet does not even see a sign-in. How a hub is found is in no directory: devices hear it from the hub and keep it with their session, and invitations contain it.
+Everybody else is sent away before they can say a word (except [browsers](#in-a-browser), if the owner wants them), so a stranger on the internet does not even see a sign-in. How a hub is found is in no directory: devices hear it from the hub and keep it with their session, and invitations contain it.
 
 Photos and other large things have a connection of their own while the device is away. Over a bad line, asking something took 14 s while a photo was on its way before that, and 0.2 s since.
 
 `crates/hub-client/examples/elsewhere.sh` tries all of this on one computer: two routers that let nobody in, a relay, and an internet that is as slow and bad as wanted. With `moving`, the device leaves home and comes back: the app needs about 2 s to get to the hub from its new place, and nothing at all when it returns.
+
+### In a browser
+
+`hub-in-browser` is the app as a page, for a computer without the app. It is the same code: GPUI draws on a canvas, and `hub-client` does what it does everywhere. A page can only talk to servers, so its way to the hub always goes through a relay (iroh over a WebSocket). `hub-away` gives it a stream there instead of an address, and `hub-http` makes the requests, inside the same TLS as at home.
+
+The computer may be somebody else's, so three things are different:
+
+- **The page knows nothing.** It is the same for all homes, names none, and has no field for a username. An owner who wants this turns on **Browser access** under **Your home**.
+- **The hub says nothing.** Nobody knows a new browser, so it comes in at a door of its own (`Way::to_sign_in`). There is one thing to ask for behind it, the sign-in with a passkey. Everything else is "not found", and whatever is wrong with a passkey, the answer is the same.
+- **Nothing stays.** Keys and token are in the memory of the page and nowhere else. The hub signs a browser out ten minutes after it last heard of it, and twelve hours after the sign-in in any case. The page signs out after 15 minutes without a touch or a key. Such a session also cannot give anybody lasting access: no new passkeys, PINs, invitations, connected apps, connectors, plugins or connections to other homes (`is_lasting` in `hub-web/src/gate.rs`).
+
+There are two ways to sign in, and neither needs an address or a name:
+
+- *With a passkey.* Its user handle says who it belongs to and which hub it is for. No hub could be asked for a challenge before that, so the page makes it itself, from the key that it will sign requests with and the time. The hub accepts it for ten minutes and once (`browser_login` in `hub-server/src/passkeys.rs`). The page takes the time from the server it came from, because the clocks of computers are often wrong. Then the secret of the passkey opens the account key, which only works with what the right hub sent.
+- *With approval on another device.* The page shows a code, and somebody types it into the app under **Sign-in and security**. The two find each other through a relay and talk to each other directly, and the account key goes from one to the other without the hub. `hub-approval` says how, and why seeing the code over a shoulder is not enough.
+
+To try it without the internet, `hub-in-browser/try` starts a relay, a test home and the page.
 
 **Calls** need packets that may get lost, and those go over the same connection next to everything else (`Way::flow` on the device, `Visit::flows` on the hub). See *Not at home* under Calls.
 
@@ -1993,6 +2016,8 @@ New encryption has to follow the same rule: ML-KEM next to a classic method for 
 **Other homes** are strangers with a key: see [Other homes](#other-homes).
 
 **Guests of meetings** have the same encryption as everybody in the call, and neither the hub nor a relay can listen. Two things are different from a call without guests. Whoever serves the page could change it, and a changed page could give away the meetings that are joined with it. That is GitHub for the page that everybody uses. Apps have no such weak spot, because they check who made an update. And nobody vouches for a guest: the name is what they typed, so the app always shows that somebody is a guest, and a person has to admit them.
+
+**Browsers** have the weak spot of the page for guests: whoever serves the page could change it, and a changed page could read what somebody opens with it. A program on the computer that reads the memory of the browser can do that too. So it is for when the app is not there, and it is off until an administrator turns it on.
 
 What this does not protect against yet: somebody with full access to the hub's computer can read the `home` database.
 

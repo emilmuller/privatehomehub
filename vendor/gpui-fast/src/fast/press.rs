@@ -19,7 +19,9 @@
 //!   and the retained subtrees around it ([`ActiveRedraw`]), as a hover style
 //!   does. Other elements redraw nothing.
 
-use std::{cell::RefCell, rc::Rc, time::Instant};
+use std::{cell::RefCell, rc::Rc};
+
+use gpui_scheduler::Instant;
 
 use smallvec::SmallVec;
 

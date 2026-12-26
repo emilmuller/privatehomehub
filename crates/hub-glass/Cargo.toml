@@ -9,8 +9,9 @@ publish.workspace = true
 [dependencies]
 bytemuck = { workspace = true, features = ["derive"] }
 parking_lot.workspace = true
+web-time = "1.1"
 
-[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_family = "wasm"))'.dependencies]
 wgpu.workspace = true
 
 [target.'cfg(windows)'.dependencies]
@@ -33,7 +34,7 @@ find-msvc-tools = "0.1.11"
 # Turns the shader into the language of Direct3D. The same version as in wgpu.
 naga = { version = "31.0.1", features = ["hlsl-out", "wgsl-in"] }
 
-[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dev-dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_family = "wasm"))'.dev-dependencies]
 anyhow.workspace = true
 pollster.workspace = true
 image.workspace = true

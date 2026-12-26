@@ -75,6 +75,7 @@ pub use start_by_itself::StartByItself;
 pub use trial::{Trouble, first_questions};
 
 use app::{About, App};
+use away::Behind;
 use databases::Databases;
 use jobs::Jobs;
 use nearby::Sign;
@@ -176,7 +177,7 @@ impl Hub {
         prove(&data, programs, &inside, &databases, &journal).await?;
         app.open_to_homes(config);
         app.agents.give_hands(inside.clone());
-        app.away.start(router.clone()).await?;
+        app.away.start(Behind { door: router.clone(), for_browsers: passkeys::for_browsers(&app) }).await?;
 
         let handle = Handle::new();
         let tls = RustlsConfig::from_config(tls);

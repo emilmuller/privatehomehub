@@ -15,7 +15,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, Card, Choice, FormGroup, Icon, Notice, Picked, StyledText, Sure, Tone, close_dialog,
-    dialog_buttons, heading, open_dialog, row, smooth,
+    dialog_buttons, open_dialog, row, section_with, smooth,
 };
 use uuid::Uuid;
 
@@ -234,19 +234,7 @@ impl Render for Emergency {
             })
         });
         let words = "Choose someone who can export your private data if something happens to you.";
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .pt(px(12.))
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap(px(16.))
-                    .child(heading("Emergency access", words, cx).flex_1().min_w_0())
-                    .children(add),
-            )
+        section_with("Emergency access", words, add, cx)
             .child(
                 smooth("trouble")
                     .in_gap(px(10.))

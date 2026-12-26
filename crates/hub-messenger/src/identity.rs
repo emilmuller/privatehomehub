@@ -1,10 +1,7 @@
 //! Who somebody is in chats, and which devices are theirs.
 
-use aws_lc_rs::{
-    digest,
-    signature::{KeyPair, ML_DSA_65, ML_DSA_65_SIGNING, PqdsaKeyPair, UnparsedPublicKey},
-};
 use hub_crypto::account::AccountKey;
+use hub_primitives::{MlDsa65, ml_dsa_65_verify, sha512};
 pub use hub_protocol::chats::Address;
 use hub_protocol::{Bytes, chats::PublicIdentity};
 use openmls_traits::{crypto::OpenMlsCrypto, types::HpkeKeyPair};
@@ -16,37 +13,27 @@ use crate::{Error, group::SUITE};
 /// The secret half of an identity. Every device of a person can work it out from the account key.
 pub struct Identity {
     pub address: Address,
-    signing: PqdsaKeyPair,
+    signing: MlDsa65,
     pub(crate) sealing: HpkeKeyPair,
 }
 
 impl Identity {
     pub fn new(crypto: &impl OpenMlsCrypto, address: Address, account_key: &AccountKey) -> Result<Self, Error> {
         let seed = account_key.derive("chat identity: signing");
-        let signing = PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, seed.as_slice()).map_err(|_| Error::Keys)?;
+        let signing = MlDsa65::from_seed(&seed);
         let seed = account_key.derive("chat identity: sealing");
         let sealing = crypto.derive_hpke_keypair(SUITE.hpke_config(), seed.as_slice()).map_err(|_| Error::Keys)?;
         Ok(Self { address, signing, sealing })
     }
 
     pub fn public(&self) -> PublicIdentity {
-        PublicIdentity {
-            signing: self.signing.public_key().as_ref().to_vec().into(),
-            sealing: self.sealing.public.clone().into(),
-        }
-    }
-
-    fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Error> {
-        let mut signature = vec![0; ML_DSA_65_SIGNING.signature_len()];
-        self.signing.sign(message, &mut signature).map_err(|_| Error::Keys)?;
-        Ok(signature)
+        PublicIdentity { signing: self.signing.public().into(), sealing: self.sealing.public.clone().into() }
     }
 
     /// Vouches for a device of this person.
-    pub fn certify(&self, device: Uuid, device_key: &[u8]) -> Result<Certificate, Error> {
+    pub fn certify(&self, device: Uuid, device_key: &[u8]) -> Certificate {
         let unsigned = Certificate { address: self.address, device, signature: Bytes::default() };
-        let signature = self.sign(&unsigned.message(device_key))?.into();
-        Ok(Certificate { signature, ..unsigned })
+        Certificate { signature: self.signing.sign(&unsigned.message(device_key)).into(), ..unsigned }
     }
 }
 
@@ -69,9 +56,7 @@ impl Certificate {
     }
 
     pub fn is_valid(&self, identity: &PublicIdentity, device_key: &[u8]) -> bool {
-        UnparsedPublicKey::new(&ML_DSA_65, identity.signing.as_ref())
-            .verify(&self.message(device_key), self.signature.as_ref())
-            .is_ok()
+        ml_dsa_65_verify(identity.signing.as_ref(), &self.message(device_key), self.signature.as_ref()).is_ok()
     }
 
     pub(crate) fn to_bytes(&self) -> Vec<u8> {
@@ -87,13 +72,10 @@ impl Certificate {
 /// same one, whoever asks.
 pub fn safety_number(one: &PublicIdentity, other: &PublicIdentity) -> String {
     let fingerprint = |identity: &PublicIdentity| {
-        let mut hash = digest::Context::new(&digest::SHA512);
-        hash.update(b"private home hub safety number v1");
-        hash.update(identity.signing.as_ref());
-        hash.update(identity.sealing.as_ref());
-        let hash = hash.finish();
+        let (signing, sealing) = (identity.signing.as_ref(), identity.sealing.as_ref());
+        let hash = sha512(&[b"private home hub safety number v1", signing, sealing].concat());
         // Six groups of five digits, as in Signal.
-        let groups = hash.as_ref().chunks(5).take(6).map(|part| {
+        let groups = hash.chunks(5).take(6).map(|part| {
             let number = part.iter().fold(0u64, |number, byte| number << 8 | u64::from(*byte));
             format!("{:05}", number % 100_000)
         });

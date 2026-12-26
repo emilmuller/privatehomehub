@@ -22,7 +22,7 @@ use hub_words::playback_time;
 
 use crate::{
     Calls,
-    devices::{Connected, Part, system_settings, trouble_in_words},
+    devices::{Connected, Part, troubles_in_words},
     effects::open_effects,
     grid::{beside_screen, grid},
     guests::{copy_link, has_link, turn_off_link, who_wants_to_join},
@@ -903,7 +903,7 @@ impl CallWindow {
         let row = Row::new(is_small, view.width);
         // Once is enough.
         let beside_name = if is_gone { SharedString::default() } else { self.words() };
-        let title = TitleBar::new().in_the_dark().child(self.title(has_people.then_some(beside_name), cx));
+        let title = TitleBar::new().child(self.title(has_people.then_some(beside_name), cx));
         let tools = div()
             .absolute()
             .inset_0()
@@ -1093,11 +1093,9 @@ impl CallWindow {
     fn notes(&self, said: Option<SharedString>, cx: &App) -> Vec<AnyElement> {
         let style = cx.style();
         let trouble = self.call.iter().flat_map(|call| call.trouble.clone()).filter(|_| self.goodbye.is_none());
-        let trouble = trouble.map(|trouble| {
-            let link = system_settings(trouble).map(|url| {
-                Link::new(("allow", trouble as usize), "Open Windows settings", move |_, _, cx| cx.open_url(url))
-            });
-            (trouble_in_words(trouble), link)
+        let trouble = troubles_in_words(&trouble.collect::<Vec<_>>()).into_iter().map(|(words, settings)| {
+            let open = |url| Link::new(url, "Open Windows settings", move |_, _, cx| cx.open_url(url));
+            (words, settings.map(open))
         });
         let coming = awaited(For::Calls, cx).map(|awaited| awaited.words);
         let notes = trouble.chain(said.into_iter().chain(coming).map(|words| (words, None)));

@@ -20,7 +20,6 @@ hub-icons.workspace = true
 hub-protocol.workspace = true
 hub-scenes.workspace = true
 hub-words.workspace = true
-file_icon_provider.workspace = true
 image.workspace = true
 jiff.workspace = true
 mime_guess.workspace = true
@@ -30,10 +29,14 @@ serde_json.workspace = true
 sys-locale.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+web-time = "1.1"
 
 [dev-dependencies]
 hub-sky = { workspace = true, features = ["draw"] }
 tracing-subscriber.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+file_icon_provider.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd.workspace = true
