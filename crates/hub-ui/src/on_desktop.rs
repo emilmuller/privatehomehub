@@ -10,6 +10,7 @@
 //! and they have glass only with `HUB_WALLPAPER`.
 
 use std::{
+    collections::HashSet,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -22,7 +23,8 @@ use futures::{
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyView, AnyWindowHandle, App, Bounds, Context, Corners, Entity, Global, Pixels, PlatformDisplay, RenderImage,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div, point, px, size,
+    Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions, canvas, div,
+    point, px, size,
 };
 use uuid::Uuid;
 
@@ -99,6 +101,21 @@ pub enum Drag {
     Dropped(Spot),
 }
 
+/// Whether windows can lie on the desktop here, or somebody tries out how that looks.
+pub fn has_place() -> bool {
+    cfg!(windows) || std::env::var_os("HUB_WALLPAPER").is_some()
+}
+
+/// Set when screens come, go or change.
+struct Changed;
+
+impl Global for Changed {}
+
+/// Says when screens come, go or change, as long as there is a window on the desktop.
+pub fn on_screens(then: impl Fn(&mut App) + 'static, cx: &mut App) -> Subscription {
+    cx.observe_global::<Changed>(then)
+}
+
 /// Where something is on all screens together, in their own pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Place {
@@ -155,6 +172,17 @@ fn spot_at(place: Place, large: gpui_kit::Size<Pixels>, cx: &App) -> Option<Spot
     Some(Spot { screen: display.uuid().ok()?, bounds: Bounds { origin, size: large } })
 }
 
+/// The windows that are there.
+#[derive(Default)]
+struct There(HashSet<WindowId>);
+
+impl Global for There {}
+
+/// Whether this is such a window. Nothing that opens in front of it has to stay inside of it.
+pub(crate) fn is_on_desktop(window: &Window, cx: &App) -> bool {
+    cx.try_global::<There>().is_some_and(|there| there.0.contains(&window.window_handle().window_id()))
+}
+
 type OnDrag = Rc<dyn Fn(Drag, &mut App) -> Option<Spot>>;
 
 /// A window on the desktop. It stays open until [`Self::close`], also when nobody keeps this.
@@ -206,6 +234,8 @@ impl OnDesktop {
         let opening = gpui_kit::open_window(options, cx, {
             let pane = pane.clone();
             move |window, cx| {
+                let id = window.window_handle().window_id();
+                cx.default_global::<There>().0.insert(id);
                 remove_system_shadow(window);
                 see_through(window, cx);
                 if let Err(error) = native::stand(window, tell) {
@@ -299,6 +329,7 @@ impl OnDesktop {
             pane.window.take()
         });
         if let Some((window, _)) = window {
+            cx.default_global::<There>().0.remove(&window.window_id());
             // Whoever calls this may be in that window.
             cx.defer(move |cx| {
                 let _ = window.update(cx, |_, window, _| window.remove_window());
@@ -335,6 +366,7 @@ impl OnDesktop {
             Told::Wallpaper => look_again(cx),
             Told::Screens => {
                 look_again(cx);
+                cx.set_global(Changed);
                 return place_of(spot, cx);
             }
         }

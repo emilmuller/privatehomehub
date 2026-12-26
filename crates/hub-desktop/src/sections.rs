@@ -32,6 +32,8 @@ static PLACES: &[Section] = &[
     hub_files_ui::FILES,
     hub_homes_ui::OTHER_HOMES,
     pages::PEOPLE,
+    hub_day_ui::ATTENTION,
+    hub_widgets_ui::WIDGETS,
 ];
 
 /// Those in the window with the settings, by whom they are for. Somebody who looks for something reads a few headings

@@ -8,7 +8,7 @@ use gpui_kit::{
 use hub_app::{go_to, go_to_screen};
 use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{
-    ActiveStyle, Avatar, HomeTile, StyledText, TILE_ROW, Tick, high, region, tile_more, tile_name, tile_words,
+    ActiveStyle, Avatar, HomeTile, StyledText, TILE_ROW, Tick, high, region, smooth, tile_more, tile_name, tile_words,
 };
 use jiff::{Timestamp, ZonedDateTime, civil::Date};
 use uuid::Uuid;
@@ -82,20 +82,24 @@ fn tile(name: &'static str, day: Date) -> HomeTile {
 }
 
 /// The day it is on. What began days ago and goes on is a part of today.
-fn date(occurrence: &Occurrence, now: &ZonedDateTime) -> Date {
+pub(crate) fn date(occurrence: &Occurrence, now: &ZonedDateTime) -> Date {
     now.time_zone().to_datetime(occurrence.starts_at).date().max(now.date())
 }
 
 /// What is on now or comes, the first thing first. Things that take whole days are the last of their day.
-fn ahead<'a>(known: &'a Known, now: &ZonedDateTime, without_tasks: bool) -> Vec<&'a Occurrence> {
-    let counts = |it: &&Occurrence| next::is_ahead(it, now.timestamp()) && !(without_tasks && done(it).is_some());
+pub(crate) fn ahead<'a>(known: &'a Known, now: &ZonedDateTime, without_tasks: bool) -> Vec<&'a Occurrence> {
+    let is_left = |it: &Occurrence| match done(it) {
+        Some(is_done) => !is_done && !without_tasks,
+        None => true,
+    };
+    let counts = |it: &&Occurrence| next::is_ahead(it, now.timestamp()) && is_left(it);
     let mut ahead: Vec<&Occurrence> = known.occurrences.iter().filter(counts).collect();
     ahead.sort_by_key(|it| (date(it, now), layout::is_bar(it), it.starts_at));
     ahead
 }
 
 /// The next ones of these. Those that take whole days only count if there is nothing else.
-fn coming(known: &Known, ahead: &[&Occurrence], now: &ZonedDateTime, most: usize) -> Vec<Found> {
+pub(crate) fn coming(known: &Known, ahead: &[&Occurrence], now: &ZonedDateTime, most: usize) -> Vec<Found> {
     let soon = words::days_after(now.date(), SOON);
     let near: Vec<_> = ahead.iter().filter(|it| date(it, now) < soon).collect();
     let is_timed = |it: &&&&Occurrence| !layout::is_bar(it);
@@ -108,13 +112,13 @@ fn coming(known: &Known, ahead: &[&Occurrence], now: &ZonedDateTime, most: usize
     wanted.into_iter().take(most).map(|it| details(known, (*it).clone()).covered()).collect()
 }
 
-struct Day {
-    date: Date,
-    found: Vec<Found>,
+pub(crate) struct Day {
+    pub date: Date,
+    pub found: Vec<Found>,
 }
 
 /// The next days that have something on.
-fn by_day(known: &Known, ahead: &[&Occurrence], now: &ZonedDateTime) -> Vec<Day> {
+pub(crate) fn by_day(known: &Known, ahead: &[&Occurrence], now: &ZonedDateTime) -> Vec<Day> {
     let mut days: Vec<Day> = Vec::new();
     for it in ahead {
         let (date, found) = (date(it, now), details(known, (*it).clone()).covered());
@@ -145,7 +149,14 @@ fn column(Day { date, found }: Day, most: usize, now: &ZonedDateTime, cx: &App) 
 }
 
 /// One thing that is on, in a row that is this `wide`. It says which `day` that is, if nothing above it does.
-fn event(index: usize, found: Found, wide: Pixels, day: Option<Date>, now: &ZonedDateTime, cx: &App) -> Stateful<Div> {
+pub(crate) fn event(
+    index: usize,
+    found: Found,
+    wide: Pixels,
+    day: Option<Date>,
+    now: &ZonedDateTime,
+    cx: &App,
+) -> Stateful<Div> {
     let style = cx.style();
     let Found { occurrence, title, color, people, .. } = found;
     let clock = |at: Timestamp| region().time(now.time_zone().to_datetime(at).time());
@@ -254,24 +265,42 @@ pub fn to_do(
     if left == 0 {
         return None;
     }
-    let rows: Vec<_> = all.into_iter().take(HomeTile::rows(room)).collect();
-    let shown = rows.iter().filter(|it| done(it) == Some(false)).count();
-    let rows = rows.into_iter().enumerate();
-    let rows = rows.map(|(index, it)| task(index, details(known, it.clone()).covered(), everybody, &now, cx));
-    let rows = div().flex().flex_col().children(rows.collect::<Vec<_>>());
+    let is_ticked = |it: &Occurrence| everybody.read(cx).is_just_ticked(it);
+    let shown = in_view(&all, HomeTile::rows(room), is_ticked);
+    let between = HomeTile::between(shown.iter().filter(|is_shown| **is_shown).count(), room);
+    let rows = all.iter().zip(&shown).map(|(it, is_shown)| {
+        let row = task(details(known, (*it).clone()).covered(), everybody, &now, cx);
+        smooth(SharedString::from(format!("{} {}", it.starts_at, it.title)))
+            .in_gap(between)
+            .folded(!is_shown)
+            .child(row)
+    });
+    let shown = all.iter().zip(&shown).filter(|(it, is_shown)| **is_shown && done(it) == Some(false)).count();
+    let rows = div().flex().flex_col().gap(between).children(rows.collect::<Vec<_>>());
     let go = move |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to_screen(screen, cx);
     let tile = HomeTile::new("to-do", name.to_owned(), go);
     let more = tile_more(left.saturating_sub(shown));
     Some(tile.child(tile_name(name.to_owned(), more, cx)).child(rows).into_any_element())
 }
 
-fn task(index: usize, found: Found, everybody: &Entity<Everybody>, now: &ZonedDateTime, cx: &App) -> Div {
+/// Which of these tasks there is room for. What is done makes room for the rest, but only a moment after somebody ticked
+/// it off, so that they see it happen.
+fn in_view(all: &[&Occurrence], most: usize, is_ticked: impl Fn(&Occurrence) -> bool) -> Vec<bool> {
+    let mut shown = vec![false; all.len()];
+    let counts = |it: &Occurrence| done(it) == Some(false) || is_ticked(it);
+    let first = (0..all.len()).filter(|index| counts(all[*index]));
+    let then = (0..all.len()).filter(|index| !counts(all[*index]));
+    first.chain(then).take(most).for_each(|index| shown[index] = true);
+    shown
+}
+
+fn task(found: Found, everybody: &Entity<Everybody>, now: &ZonedDateTime, cx: &App) -> Div {
     let style = cx.style();
     let c = &style.colors;
     let Found { occurrence, title, .. } = found;
     let is_done = done(&occurrence) == Some(true);
     let day = near(date(&occurrence, now), now.date());
-    let id: ElementId = SharedString::from(format!("task-{index}-{}", occurrence.title)).into();
+    let id: ElementId = SharedString::from(format!("task-{}-{}", occurrence.starts_at, occurrence.title)).into();
     let mark = Tick::new(id, if is_done { "Mark as not done" } else { "Mark as done" }, is_done).size(px(18.)).colors(
         c.text.opacity(0.7),
         c.accent,
@@ -330,6 +359,21 @@ mod tests {
         assert_eq!(titles(1, false), ["Dentist"]);
         assert_eq!(titles(9, false), ["Dentist", "Chore", "Football"]);
         assert_eq!(titles(9, true), ["Dentist", "Football"], "there is a list for the others");
+    }
+
+    #[test]
+    fn what_is_done_makes_room() {
+        let task = |title: &str, done| Occurrence {
+            title: title.into(),
+            look: Look::Task { done },
+            ..event("2026-12-22T09:20:00Z", "2026-12-22T10:00:00Z")
+        };
+        let all = [task("Bake", true), task("Wrap", false), task("Water", false), task("Clean", true)];
+        let all: Vec<&Occurrence> = all.iter().collect();
+        assert_eq!(in_view(&all, 2, |_| false), [false, true, true, false]);
+        assert_eq!(in_view(&all, 2, |it| it.title == "Bake"), [true, true, false, false], "somebody still looks at it");
+        assert_eq!(in_view(&all, 3, |_| false), [true, true, true, false]);
+        assert_eq!(in_view(&all, 9, |_| false), [true; 4]);
     }
 
     #[test]

@@ -4,7 +4,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Div, Pixels, Size, Window, div, px};
 use hub_app::go_to;
 use hub_client::protocol::house::Device;
-use hub_ui::{ActiveStyle, Button, HomeTile, StyledText, TILE_ROW, high, tile_figure, tile_icon, tile_name, tile_row};
+use hub_ui::{
+    ActiveStyle, Button, HomeTile, StyledText, TILE_ROW, high, tile_figure, tile_icon, tile_name, tile_number,
+    tile_row, wide,
+};
 
 use crate::{
     HOUSE,
@@ -53,6 +56,38 @@ pub fn on_home(room: Size<Pixels>, cx: &mut App) -> Option<AnyElement> {
         }
     };
     Some(tile.child(tile_name("Smart home", None, cx)).child(told).into_any_element())
+}
+
+/// The same as a widget on the desktop: how warm it is, and what there is to know.
+pub fn widget(room: Size<Pixels>, cx: &mut App) -> Option<AnyElement> {
+    /// How wide the temperature is beside the rest, for [`wide`].
+    const WARMTH: f32 = 92.;
+    let all = House::of(cx).read(cx).devices().filter(|all| !all.is_empty())?;
+    let AtHome { icon, warmth, words, is_danger } = at_home(&all);
+    let style = cx.style();
+    let go = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(HOUSE.id, cx);
+    let said = warmth.iter().map(|warmth| format!("{warmth} inside")).chain([words.replace('\n', ". ")]);
+    let tile = HomeTile::new("house", format!("Smart home. {}", said.collect::<Vec<_>>().join(". ")), go);
+    let color = if is_danger { style.colors.critical } else { style.colors.text };
+    let picture = tile_icon(icon, px(28.), cx).when(is_danger, |this| this.plain().text_color(color));
+    let has_warmth = warmth.is_some();
+    let number = match warmth {
+        Some(warmth) => tile_number("Inside", warmth, cx),
+        None => tile_name("Smart home", None, cx),
+    };
+    let is_wide = room.width - HomeTile::around().width >= ROWS;
+    let known = notes(&all);
+    if !is_wide || known.is_empty() {
+        let top = div().flex().flex_none().justify_between().child(number).child(picture);
+        let line = div().text_strong(&style).text_color(color).line_clamp(2).text_ellipsis();
+        let line = line.child(known.first().map_or(words, |note| note.words.clone()));
+        return Some(tile.justified().child(top).child(line).into_any_element());
+    }
+    let most = ((room.height - HomeTile::around().height + px(1.)) / high(TILE_ROW)).floor().max(1.) as usize;
+    let rows = known.into_iter().take(most).enumerate().map(|(index, note)| told(index, note, &all, cx));
+    let rows = div().flex().flex_col().flex_1().min_w_0().children(rows.collect::<Vec<_>>());
+    let number = has_warmth.then(|| number.w(wide(WARMTH)));
+    Some(tile.child(div().flex().flex_1().min_h_0().gap(px(12.)).children(number).child(rows)).into_any_element())
 }
 
 /// One thing to know, and what to do about it right there.

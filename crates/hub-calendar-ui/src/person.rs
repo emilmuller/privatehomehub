@@ -1,6 +1,6 @@
 //! What the calendar knows about one person: what is on with them, and their birthday.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Window, div, px};
@@ -117,13 +117,18 @@ impl Render for With {
 /// What comes next for everybody, for a page that shows them side by side.
 pub struct Everybody {
     known: Loaded<next::Known>,
+    /// What somebody has just ticked off. It stays in view for a moment.
+    ticked: Vec<Occurrence>,
 }
+
+/// How long that is.
+const LINGERS: Duration = Duration::from_millis(1600);
 
 pub fn next_for_everybody(cx: &mut App) -> Entity<Everybody> {
     cx.new(|cx| {
         follow(cx, |this: &mut Everybody| &mut this.known);
         every_minute(cx);
-        Everybody { known: Loaded::Loading }
+        Everybody { known: Loaded::Loading, ticked: Vec::new() }
     })
 }
 
@@ -233,17 +238,26 @@ impl Everybody {
     /// Ticks something off, or takes the tick away again. It looks like that right away.
     pub fn tick(&mut self, task: &Occurrence, cx: &mut Context<Self>) {
         let Look::Task { done } = task.look else { return };
-        let is_it = |other: &Occurrence, task: &Occurrence| {
-            (other.calendar, other.event, other.starts_at) == (task.calendar, task.event, task.starts_at)
-                && other.title == task.title
-        };
         let mark = move |this: &mut Self, task: &Occurrence, done: bool| {
             let Loaded::Ready(known) = &mut this.known else { return };
-            for other in known.occurrences.iter_mut().filter(|other| is_it(other, task)) {
+            for other in known.occurrences.iter_mut().filter(|other| is_same(other, task)) {
                 other.look = Look::Task { done };
             }
         };
         mark(self, task, !done);
+        self.ticked.retain(|other| !is_same(other, task));
+        if !done {
+            self.ticked.push(task.clone());
+            let task = task.clone();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(LINGERS).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.ticked.retain(|other| !is_same(other, &task));
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
         cx.notify();
         let call = online(cx, tasks::tick(&Account::session(cx), task));
         let task = task.clone();
@@ -258,6 +272,11 @@ impl Everybody {
         .detach();
     }
 
+    /// Whether somebody ticked it off a moment ago.
+    pub(crate) fn is_just_ticked(&self, task: &Occurrence) -> bool {
+        self.ticked.iter().any(|other| is_same(other, task))
+    }
+
     /// Everybody at home, whoever is signed in first.
     pub fn people(&self, cx: &App) -> Vec<Person> {
         let me = cx.global::<Account>().me.person.id;
@@ -265,6 +284,12 @@ impl Everybody {
         people.sort_by_key(|person| person.id != me);
         people
     }
+}
+
+/// Whether both are the same task, on the same day.
+fn is_same(one: &Occurrence, other: &Occurrence) -> bool {
+    (one.calendar, one.event, one.starts_at) == (other.calendar, other.event, other.starts_at)
+        && one.title == other.title
 }
 
 /// When somebody turns how old.
