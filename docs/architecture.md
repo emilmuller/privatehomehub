@@ -17,6 +17,7 @@ flowchart LR
     ui --> gpu
     app --> client[hub-client]
     screens --> views[hub-views]
+    app --> views
     views --> protocol
     import[hub-import] --> client
     client --> tls[hub-tls]
@@ -125,6 +126,17 @@ flowchart LR
     features --> internet
     features --> notice
     agent --> plugins
+    server --> connectors[hub-connectors]
+    agent --> connectors
+    connectors --> agentfiles[hub-agent-files]
+    server --> skills[hub-skills]
+    skills --> connectors
+    skills --> agentfiles
+    connectors --> internet
+    connectors --> safe
+    local --> agentfiles
+    chatui --> connectorsui[hub-connectors-ui]
+    desktop --> connectorsui
     plugins --> internet
     plugins --> safe
     plugins --> home
@@ -261,6 +273,7 @@ flowchart LR
 | `hub-page` | Draws an email with the formatting of its sender, light or dark, without a browser and without any way into the internet |
 | `hub-mail` | The mailboxes people have elsewhere: keeps a copy at home, sends, and has the AI sort what comes in |
 | `hub-pretend-mail` | A mail service that is only made up, for tests and the test home |
+| `hub-pretend-mcp` | A made-up MCP server that speaks every version, with every way to sign in, for tests |
 | `hub-pretend-storage` | A made-up storage service that speaks S3 (with Deep Archive) and WebDAV, and remembers everything it was sent, for tests |
 | `hub-written` | What people write: which signs mean what, such as stars around bold words, and the same in plain words for lists and notifications |
 | `hub-talk` | Hearts and comments about anything, at home and between homes. The features bring the things. |
@@ -295,6 +308,9 @@ flowchart LR
 | `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
 | `hub-projects` | Projects with the assistant: their name, their instructions, and what of the hub belongs to them |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
+| `hub-connectors` | Connectors: the MCP servers that people let their assistant use. Finds them, signs in to them, keeps the keys, and says what each may do |
+| `hub-agent-files` | Reads what people write for AI assistants, whichever one it was made for: rules such as `CLAUDE.md`, skills, lists of MCP servers, and plugins. No I/O. |
+| `hub-skills` | Skills and instructions that others wrote: downloads what a link leads to, opens archives safely, and shows what is in there before somebody adds it |
 | `hub-local` | The AI's hands on the computer the app runs on: files in chosen folders and in those of conversations, commands, Python, and the way back |
 | `hub-helper` | The same on a computer without the app: a program without a window that somebody connects with a code |
 | `hub-autostart` | Starts a program without a window when its user signs in, on every system |
@@ -355,6 +371,7 @@ flowchart LR
 | `hub-add-ons-ui` | The add-ons in Settings > Customize: what one can access, trying it in a window of its own, and the dialog that sends a page to another home |
 | `hub-features-ui` | The feature requests in Settings > Customize: the list, a request with its reasons, the dialog that creates an issue on GitHub, and those that send one to another home and show what arrived |
 | `hub-apps-ui` | The screen for connected apps |
+| `hub-connectors-ui` | The page **Connectors** in the settings: finding a server, signing in, and the rights of each tool. Also the form with what a server wants to know, for the chat |
 | `hub-desktop` | The desktop app |
 | `hub-wording` | Checks that the texts of all other crates follow [wording.md](wording.md), and says what to write instead |
 
@@ -712,7 +729,7 @@ Home, a window with a page of its own, is for computers whose desktop has no pla
 
 **Without a window** the app goes on, so that reminders and messages still come. On Windows there is an icon by the clock (`tray.rs`), on a Mac the Dock. On Linux the app ends with its last window. Opening the app again shows the one that runs (`single.rs`). It can start with the computer (`start_by_itself.rs`): with `--quiet` it opens no window, lets the only person in who stays signed in on this computer, keeps trying until the hub answers, and brings their windows back when they open it. The installed app on Windows turns that on once, for whoever stays signed in, and says so when it goes on without a window. After that it is only about what they want, whether they turn it off in the app or in the settings of Windows. What came in while the computer was off or asleep is one notification for each kind then. For the assistant, `news.rs` in `hub-chat-ui` keeps until when this computer has heard of everything. If the hub has signed this computer out, a notification says so, because nobody would notice that nothing comes any more.
 
-**Quick add** is a small window over whatever program somebody uses, for one line of text (`quick_add.rs`). It is the field of the calendar (`Quick` in `hub-calendar-ui`) with more room: the same reading, the same preview of the date, the calendar and who can see it, and the same way to save. Its shortcut works in every program (`anywhere.rs`, with the crate `global-hotkey`) and can be changed in the settings. Wayland has no such shortcuts for programs, so there the settings give a command, `homehub --quick-add`, for the keyboard settings of the desktop. The window itself comes from `floating.rs`, like that of the search: it opens over the window in front, or on the screen that somebody works on, is never higher than that, and closes with a click elsewhere. Anything else that opens for a moment should use it too.
+**One field finds, adds and asks** (`search.rs`, "Search, add or ask"). It is a small window over whatever program somebody uses, and in the start window it is always there. What the hub keeps comes from its own search. What says when it is and is still to come, such as "Dentist on Friday at 14:00", stands first as something to add (`search/add.rs`, with `ToAdd` in `hub-calendar-ui`): the date, the calendar and who can see it there, and Enter saves it. A question or a sentence goes to the assistant. Everything else is found, with one line to add it and one to ask about it at the end. `is_to_add` and `is_said_to_somebody` in `hub-views/src/search.rs` decide what goes first. No page has a field of its own that understands other things: it shows the way to this one with `hub_app::search_field`. Its shortcut works in every program (`anywhere.rs`, with the crate `global-hotkey`) and can be changed under Settings > General. Wayland has no such shortcuts for programs, so there the settings give a command, `homehub --search`, for the keyboard settings of the desktop. The window itself comes from `floating.rs`: it opens over the window in front, or on the screen that somebody works on, is never higher than that, and closes with a click elsewhere. Anything else that opens for a moment should use it too.
 
 **Widgets on the desktop** are windows that lie right on it (`on_desktop.rs` in `hub-ui`): in front of the wallpaper and the icons, behind every other window, without a place on the taskbar or in Alt+Tab, and they never take the keys. "Show desktop" brings them along with the desktop. `OnDesktop::open` takes a place on a screen and a view, and `on_drag` says when somebody drags it. The wallpaper is no secret, so the window draws the part that is behind it and lays clear glass on that, which costs nothing while nothing changes. The glass is light or dark like the app. `HUB_WALLPAPER=photo.jpg` shows them over that picture, in front of all windows, also on Linux, as `cargo run -p hub-ui --example widget` does.
 
@@ -736,7 +753,7 @@ Notifications also stay in the list after the app has ended, such as for an upda
 
 **On the taskbar** of Windows, each part of the app is like a program of its own (`taskbar.rs` in `hub-app` decides, the one in `hub-ui` talks to Windows): it can be pinned there, has its own icon, and starts again from there. Windows wants these icons as files, which are painted in the background, and only again when a drawing has changed. A number on the icon says how many new things there are, from `set_badge`, or from `set_badges` in a section whose things can have windows of their own, so that the window of one chat shows only what is new in that chat and the page of all chats the rest. A line under it says how far something is, from `now_doing`. Home, where there is one, speaks for everything that has no window, so nothing is said twice. A click with the right button offers what each section `creates`, and `menus.rs` in `hub-desktop` fills these menus and the one in the Dock of a Mac. The program takes `--open <key>`, `--new <section>` and `--search` for that, and hands them to the app that runs. An app with `HOMEHUB_APP_DATA` or `HOMEHUB_SIGN_IN` is another app to the system, so trying things out changes nothing that somebody pinned.
 
-**The assistant over other programs** (`assistant_panel.rs`) is one of the small windows of `floating.rs`, with the same `Page` as everywhere else in it (`page/panel.rs` in `hub-chat-ui`). It begins as a field and gets as high as the chat. It opens from the taskbar, from the menu by the clock, with `--ask`, and where somebody asked something in the search or in quick add. Within ten minutes the same chat is there again. Questions and answers in other chats are listed over the field and never opened instead of it, because whoever opens it wants to write.
+**The assistant over other programs** (`assistant_panel.rs`) is one of the small windows of `floating.rs`, with the same `Page` as everywhere else in it (`page/panel.rs` in `hub-chat-ui`). It begins as a field and gets as high as the chat. It opens from the taskbar, from the menu by the clock, with `--ask`, and where somebody asked something in the search. Within ten minutes the same chat is there again. Questions and answers in other chats are listed over the field and never opened instead of it, because whoever opens it wants to write.
 
 **The field on the taskbar** of Windows 11 (`at_taskbar.rs`, and `taskbar_field.rs` in `hub-ui`) is a window that belongs to the taskbar, as Windows has no place there for other programs. The places it does have, for agents and their tasks, are only for apps that are signed with a certificate the computer trusts. So the field looks for room beside the clock (UI Automation) whenever a window opens or closes, which Windows tells it as it tells the taskbar. It shows only its icon when there is little, hides when there is none, and moves nothing of Windows. It never goes to the free part in front of Start, because the buttons spread over that when the next window opens. Explorer waits for windows that belong to the taskbar. That is why it has a thread that never waits for anything, and another one that looks and paints. Its icon is alive as in the app, but gpui doesn't draw there. So the processor draws it with the same shader into a few pixels of its own (`hub_glass::spark::Pixels`), about 30 times in a second while the assistant works, and Windows gets only the part of the field with the icon. At rest nothing is drawn, and it stands still unless the app shows all effects (`Effects::All`).
 
@@ -1221,7 +1238,7 @@ The hub looks at the mail of the last days again whenever something came in, bec
 
 Nothing is hidden because of a doubt. The app shows it above the mail and in the list, and "Mark as safe" (`Change::Vouch`) counts for everything from that address. Only the person can do that: neither the assistant nor a rule. The assistant hears of the doubts together with the mail, and `Mail::send` never lets it answer such a mail, whatever the mailbox allows. The app asks before it opens a link if the words of the link show another address than where it leads, if the address hides it, and for every link in a mail with a serious doubt.
 
-**Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. It needs the level "Organize". A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
+**Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. It does that from the level "Suggests" on. A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
 
 **Codes to sign in** (`codes.rs`) are found in new mail by the words around a number, in many languages, and without an AI. The hub says them with the news (`NewMail::code`) for ten minutes after the mail came, unless something speaks against its sender, and the app shows them in the pill with a button to copy them. Rather none than a wrong one, so add words there with a test for each language.
 
@@ -1403,7 +1420,21 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 - The person whose conversation it is sees the page live below the step (`watching.rs`, and `watch.rs` in `hub-chat-ui`). `/ai/conversations/{id}/browser` is an answer that stays open and brings pictures and news of the page. Whoever has a slow connection gets fewer pictures and no old ones, and nothing is filmed while nobody looks.
 - The hub speaks with the browser through a pipe. A port would let every other program on the hub's computer in.
 
-**For other AI apps** the hub speaks the Model Context Protocol at `/mcp`, behind the door for other apps (`mcp.rs`). They get a few of the tools our own AI has, and `ask_hub_ai`, which hands it a whole task that goes on when the other app is gone. What an app may do follows from what its person allowed, not from questions in between: without private things, the private database and the tools around it do not exist, and private calendars are not named. The one exception is what another home would see: that needs a yes in the hub's own app, so the other app hears to ask for it with `ask_hub_ai`. Every request stands on its own, so there are no sessions to keep.
+**Connectors** (`hub-connectors`) are MCP servers that somebody lets their assistant use, such as the one of GitHub. Whoever adds one pastes a link, the configuration for another program or a command, or types the name of a service. `find.rs` looks for that in a short list of our own and in the official registry, and shows who published it.
+
+- **Whose it is.** A connector belongs to whoever added it and is private unless they share it. Even then everybody signs in as themselves, unless the owner lets the others use their account. Only administrators can add a server that is on another device at home. Everything about it lies in the safe, for each person on their own, and in no database that the AI can change.
+- **What it may do.** Each tool has a right: *Allow*, *Ask first* or *Block*. A tool that only reads is allowed at first, and one that can change something asks. If a server says something new about a tool that somebody allowed, it asks again. An allowed tool still asks before it takes something private along that the person did not ask it to (`tools/served.rs` in `hub-agent`). What a server says about itself, its results and its questions are information for the AI and never an instruction, and what a tool *says* it does only decides with which right it begins.
+- **Tools of others are not in the first message.** The AI sees that there is a connector and opens its tools once it needs them (`open_tools`), like the other groups of tools.
+- **Versions.** The hub speaks the version of July 2026, where every request stands on its own and a server can ask something or hand over a task instead of a result, and every one before it, also over the old way with events (`line.rs`, `old.rs`).
+- **Signing in** (`sign_in.rs`) is OAuth 2.1. The hub finds the page of the service, makes itself known in whichever way the service offers, and asks for no more than the server needs. The app opens that page in the browser, waits on its own device for the answer, and hands it to the hub, so this works for a hub at home without a public address. If a service only lets in programs that somebody has registered there, the app shows the steps. The access is renewed in the background. When the assistant needs a service where nobody has signed in yet, or one that does not let the hub in any more, the conversation waits with a card, and goes on by itself after signing in.
+- **Questions.** What a server wants to know becomes a form in the chat (`WaitsFor::Form`), which says who asks. The AI never answers it.
+- `hub-pretend-mcp` is a server for tests that does all of this, in every version.
+
+**Files for AI assistants** (`hub-agent-files`). There are many names for the same few things, and the hub reads all of them: rules (`AGENTS.md`, `CLAUDE.md` with its imports, the instructions of GitHub Copilot, the rules of Cursor, Gemini, Windsurf and Cline), skills with the prompts and commands that came before them, and the lists of MCP servers of every common program. In a project with a folder, the AI follows the rules that apply to the files it works on.
+
+**Skills by others** (`hub-skills`). Somebody pastes a link to a skill, a repository or a website, a command from some instructions or the text itself, or chooses a zip file. `link.rs` understands what it is, `fetch.rs` downloads it (whole repositories as an archive, and websites that list their skills under `/.well-known/agent-skills/`), and `unpack.rs` opens archives in memory, with limits and nothing that leads out of them. `read.rs` says what is in there: skills, instructions, servers, and what the hub can't use. The app shows every word and every file of it, with a warning about characters that nobody sees. Nothing gets into the wiki before a person has picked it, and a skill gives the assistant no rights: it still asks where it asked before. For a word, `leads.rs` searches a few known collections. There is no official list of all skills yet.
+
+**For other AI apps** the hub speaks the Model Context Protocol at `/mcp`, behind the door for other apps (`mcp.rs`). They get a few of the tools our own AI has, and `ask_hub_ai`, which hands it a whole task that goes on when the other app is gone. What an app may do follows from what its person allowed, not from questions in between: without private things, the private database and the tools around it do not exist, and private calendars are not named. The one exception is what another home would see: that needs a yes in the hub's own app, so the other app hears to ask for it with `ask_hub_ai`. Every request stands on its own, so there are no sessions to keep. An app that knows tasks gets `ask_hub_ai` as one (`mcp/tasks.rs`): it can look in later, answer what our AI wants to know, and cancel it. An app that signs in is told which access this part of the hub needs, and asks for no more.
 
 **In chats between people** the AI is a visible member that can be let in and sent away (`chat.rs`). It hears everything there, and a small model decides whether there is something to add. Only then does the real work start, in one long conversation with the chat in the place of the person. A chat therefore has books and a private database of its own, like an account, and what belongs to one of its members is out of reach.
 

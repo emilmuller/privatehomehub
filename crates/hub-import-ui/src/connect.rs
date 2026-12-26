@@ -3,15 +3,17 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, failure, online, words};
+use hub_app::{Account, failure, online};
 use hub_client::{
     Error, Session,
     protocol::sources::{ChangeSource, NewSource, Service, Source, SourceState},
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Field, FormGroup, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog,
-    dialog_buttons, dialog_content, in_order, menu, open_dialog, progress_ring, row, smooth, switch,
+    dialog_buttons, dialog_content, in_order, menu, open_dialog, progress_ring, region, row, smooth, switch,
 };
+use hub_views::sources::how_it_is;
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{guide::steps, page::Bring};
@@ -124,33 +126,8 @@ impl Bring {
                 }
             });
         let title = format!("{name}, {}", source.account);
-        row(front, title, how_it_is(source), vec![more.into_any_element()], first, cx).into_any_element()
-    }
-}
-
-fn how_it_is(source: &Source) -> String {
-    let count = |count: u64| words::many(count as usize, "photo or video", "photos and videos");
-    let here = format!("{} imported", count(source.here));
-    let failed = match source.failed {
-        0 => String::new(),
-        failed => format!(". {} failed and will be retried", count(failed)),
-    };
-    match &source.state {
-        _ if source.paused => format!("Paused. {here}"),
-        SourceState::Trouble { why } => {
-            // Some of them are questions.
-            let why = words::capital(why);
-            let end = if why.ends_with(['.', '?', '!']) { "" } else { "." };
-            format!("{why}{end} The hub will try again. {here}")
-        }
-        SourceState::Working if source.waiting > 0 => {
-            format!("{here}, {} remaining", words::many(source.waiting as usize, "more", "more"))
-        }
-        SourceState::Working => format!("{here}. Checking for photos…"),
-        SourceState::Done => match source.looked_at.filter(|_| source.stay_connected) {
-            Some(then) => format!("{here}{failed}. Last checked {}", words::ago(then)),
-            None => format!("{here}{failed}"),
-        },
+        row(front, title, how_it_is(source, &ZonedDateTime::now(), region()), vec![more.into_any_element()], first, cx)
+            .into_any_element()
     }
 }
 

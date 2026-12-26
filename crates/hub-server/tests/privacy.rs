@@ -194,6 +194,12 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) -> Shareable {
         "idea": format!("Add {word}"),
     });
     who.does("POST", "/features", missing).await;
+    // Nothing answers there, and it is a connector all the same.
+    let server = json!({ "text": format!("https://{word}.example/mcp") });
+    let mut offers = who.does("POST", "/connectors/look", server).await;
+    let connector =
+        json!({ "source": offers[0]["source"].take(), "name": format!("Connector {word}"), "audience": of });
+    who.does("POST", "/connectors", connector).await;
     Shareable { calendar, album, folder }
 }
 
@@ -675,6 +681,8 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ),
     ("PUT", "/facts/{id}", &[], r#"{"id":"$id","audience":"home","about":"$child","name":"mine","value":"mine"}"#),
     ("PUT", "/places/{id}/shown", &[], r#"{"clock":true,"weather":true}"#),
+    ("POST", "/connectors/{id}", &[], r#"{"name":"mine","audience":"home","rights":{"read":"allow"}}"#),
+    ("POST", "/connectors/{id}/begin", &[], r#"{"port":47653}"#),
     ("PUT", "/places/{id}", &[], r#"{"audience":"home","name":"mine","address":"","latitude":1.0,"longitude":2.0}"#),
     (
         "POST",
@@ -1396,6 +1404,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/apps",
     "/apps/request",
     "/apps/request/answer",
+    "/connectors/finish",
     "/oauth/revoke",
     "/oauth/token",
     "/passkeys",
@@ -1434,6 +1443,10 @@ const WITHOUT_IDS: &[&str] = &[
     // Text and files that come along with the request.
     "/ai/conversations/bring",
     "/ai/schedules",
+    "/connectors",
+    "/connectors/look",
+    "/packages/look",
+    "/packages/open",
     "/calendar/bring",
     "/calendar/find",
     "/calendar/look",

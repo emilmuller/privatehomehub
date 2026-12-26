@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 
-use super::{Failure, Job, Output, Work};
+use super::{Done, Failure, Job, Output, Work};
 use crate::chat;
 
 const LONGEST: Duration = Duration::from_secs(5 * 60);
@@ -96,16 +96,21 @@ fn call<'a>(
         if name == ASK_EACH {
             return ask_each(work, input).await;
         }
-        let tool = super::find(name)
-            .filter(|tool| super::is_offered(*tool, &work.account, &work.talk) && tool.name() != RunScript::NAME)
+        let tool = super::find(&work.account, name)
+            .filter(|tool| super::is_offered(&**tool, &work.account, &work.talk) && tool.name() != RunScript::NAME)
             .ok_or_else(|| Failure(format!("There is no tool called {name}")))?;
-        if super::missing_permission(tool, work, input).await?.is_some() {
+        if super::missing_permission(&*tool, work, input).await?.is_some() {
             return Err(Failure(format!(
                 "{name} needs permission for this, so call it directly instead of in a script"
             )));
         }
-        super::refused(tool, work, input)?;
-        super::run(tool, work, input).await
+        super::refused(&*tool, work, input)?;
+        match super::run(&*tool, work, input).await? {
+            Done::Said(text) => Ok(text),
+            Done::Waits(_) => Err(Failure(format!(
+                "{name} needs something from the person first, so call it directly instead of in a script"
+            ))),
+        }
     })
 }
 

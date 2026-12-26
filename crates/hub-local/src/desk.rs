@@ -1,7 +1,7 @@
 //! What the AI has in front of it in one conversation.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     ops::Range,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -94,8 +94,6 @@ pub struct Desk {
     pub turn: Arc<RwLock<()>>,
     /// The newest first.
     seen: Mutex<HashMap<PathBuf, VecDeque<Version>>>,
-    /// The files with rules that the AI has got.
-    told: Mutex<HashSet<PathBuf>>,
 }
 
 /// Without the invisible mark at the beginning, which says nothing and would only confuse.
@@ -150,10 +148,5 @@ impl Desk {
             lock(&self.seen).get(place).map(|versions| versions.iter().cloned().collect()).unwrap_or_default();
         let is_changed = versions.first().is_some_and(|newest| newest.answer == answer && newest.text == plain(now));
         Seen { versions, answer, is_changed }
-    }
-
-    /// Whether the AI has not got these rules yet.
-    pub fn is_news(&self, rules: &Path) -> bool {
-        lock(&self.told).insert(rules.to_owned())
     }
 }

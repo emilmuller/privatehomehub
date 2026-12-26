@@ -67,7 +67,7 @@ pub fn show(found: &Found, choices: &Choices, albums: usize, importer: &Entity<I
     }
     let style = cx.style();
     let rows = rows.all;
-    let nothing = is_nothing(found, choices);
+    let nothing = !found.has_something(choices);
     let (start, stop) = (importer.clone(), importer.clone());
     div()
         .flex()
@@ -101,18 +101,6 @@ pub fn show(found: &Found, choices: &Choices, albums: usize, importer: &Entity<I
                 .child(div().text_caption(&style).child("Only you can see it until you share it.")),
         )
         .into_any_element()
-}
-
-fn is_nothing(found: &Found, choices: &Choices) -> bool {
-    let things = &found.things;
-    (choices.without_photos || things.photos.is_empty())
-        && !things.calendars.iter().any(|calendar| choices.has_calendar(calendar))
-        && !things.chats.iter().any(|chat| choices.has_chat(chat))
-        && !things.data.iter().any(|data| !choices.without_data.contains(&data.name))
-        && (choices.without_files || things.files.is_empty())
-        && (choices.without_wiki || things.wiki.is_empty())
-        && (choices.without_assistant || things.assistant.is_empty())
-        && (!choices.with_posts || things.posts.is_empty())
 }
 
 type Change = Box<dyn Fn(&mut Choices, bool)>;
@@ -194,7 +182,7 @@ fn from_a_hub(found: &Found, choices: &Choices, rows: &mut Rows) {
         rows.add(
             if data.audience == Audience::Home { Icon::People } else { Icon::Lock },
             format!("Lists, contacts and other data: {}", data.name),
-            kinds(data),
+            data.in_words(),
             is_on.then(|| who_sees(data, choices, rows.importer)),
             Some((is_on, Box::new(move |choices, on| keep_or_leave(&mut choices.without_data, &name, on)))),
         );
@@ -236,32 +224,6 @@ fn from_a_hub(found: &Found, choices: &Choices, rows: &mut Rows) {
             None,
             Some((choices.with_posts, Box::new(|choices, on| choices.with_posts = on))),
         );
-    }
-}
-
-/// How many there are of what people know, and how many other things.
-fn kinds(data: &Data) -> String {
-    const KNOWN: [(&str, &str, &str); 7] = [
-        ("contact", "contact", "contacts"),
-        ("event", "event", "events"),
-        ("calendar", "calendar", "calendars"),
-        ("list", "list", "lists"),
-        ("project", "project", "projects"),
-        ("fact", "detail about someone", "details about people"),
-        ("place", "place", "places"),
-    ];
-    let count = |kind: &str| data.kinds.get(kind).copied().unwrap_or_default();
-    let known = KNOWN.iter().filter(|(kind, ..)| count(kind) > 0);
-    let mut parts: Vec<_> = known.map(|(kind, one, more)| words::many(count(kind), one, more)).collect();
-    let is_other = |kind: &str| kind != "person" && !KNOWN.iter().any(|(known, ..)| *known == kind);
-    let others: usize = data.kinds.iter().filter(|(kind, _)| is_other(kind)).map(|(_, count)| count).sum();
-    if others > 0 {
-        parts.push(words::many(others, "other entry", "other entries"));
-    }
-    match parts.as_slice() {
-        [] => "Settings and tables".into(),
-        [one] => one.clone(),
-        [parts @ .., last] => format!("{} and {last}", parts.join(", ")),
     }
 }
 
