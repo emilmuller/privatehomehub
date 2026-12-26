@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, hash_map::Entry};
 
-use hub_home::{Home, HomeError};
+use hub_home::{Home, HomeError, made_by};
 use hub_protocol::{
     Audience,
     customize::{Customization, CustomizationState},
@@ -118,11 +118,12 @@ pub struct Maker {
 
 /// Puts the table for screens into a database.
 pub async fn furnish(home: &Home) -> Result<(), HomeError> {
-    home.brings(&["screens", "customizations", "to_do_lists", "to_dos"]);
+    let sql = [include_str!("screens.sql"), include_str!("arrange.sql"), include_str!("to_do.sql")];
+    home.brings("screens", || made_by(sql));
     // The AI can delete it like any other table. This brings it back, and does nothing when all is well.
     let mut connection = home.connection().await?;
-    sqlx::raw_sql(include_str!("screens.sql")).execute(&mut *connection).await?;
-    sqlx::raw_sql(include_str!("arrange.sql")).execute(&mut *connection).await?;
+    sqlx::raw_sql(sql[0]).execute(&mut *connection).await?;
+    sqlx::raw_sql(sql[1]).execute(&mut *connection).await?;
     home.announce_new_tables(&mut connection).await?;
     drop(connection);
     // The apps list them all, and what is shown on them has tables of its own.

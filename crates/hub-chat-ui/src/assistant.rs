@@ -11,7 +11,8 @@ use std::{
 
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
 use hub_app::{
-    Account, InTab, Loaded, can_restore, failure, follow, is_somebody_here, keep, online, run_with, set_badges,
+    Account, InTab, Loaded, can_restore, failure, follow, is_somebody_here, keep, on_change, online, run_with,
+    set_badges,
 };
 use hub_client::{
     Error,
@@ -90,6 +91,8 @@ impl Assistant {
                 |this: &mut Self| &mut this.projects,
                 |session| async move { session.ai().projects().await },
             );
+            // One of them may have another name now.
+            on_change(cx, &["devices"], |this: &mut Self, cx| this.load_computers(cx));
             let looks = cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(LOOKS).await;

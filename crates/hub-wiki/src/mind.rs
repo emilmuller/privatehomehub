@@ -47,7 +47,7 @@ impl Wiki {
                 let is_to_look_up = match applies_to {
                     AppliesTo::Everything => false,
                     AppliesTo::WhenItFits => true,
-                    AppliesTo::Topic(topic) => !topic.is_a_place(),
+                    AppliesTo::Topic(topic) => !topic.comes_by_itself(),
                 };
                 mind.instructions.extend(is_to_look_up.then_some(card));
                 continue;

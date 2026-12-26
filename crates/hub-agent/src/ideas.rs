@@ -19,6 +19,7 @@ use hub_protocol::{
     },
     notices::{Does, Notice, Press, Pressed, Thing, ThingKind, Weight},
 };
+use hub_words::shortened;
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde_json::{Value, json};
@@ -116,7 +117,7 @@ pub async fn say_what_waited(account: &Account) -> anyhow::Result<()> {
     .fetch_all(&account.books.pool)
     .await?;
     for (talk, title, text) in due {
-        account.point_to(talk, &title, &tools::first_words(&text, 240), false).await?;
+        account.point_to(talk, &title, &shortened(&text, 240), false).await?;
     }
     Ok(())
 }
@@ -234,7 +235,7 @@ pub async fn finished(account: &Account, talk: Uuid, last_words: &str) -> anyhow
                     .bind(talk)
                     .fetch_one(&account.books.pool)
                     .await?;
-            let text = tools::first_words(last_words, 300);
+            let text = shortened(last_words, 300);
             reported(account, talk, &ReportInput { title, text, who: Vec::new(), soon: false }).await?;
         }
         Some(false) => end(account, talk, IdeaOutcome::Nothing).await?,
@@ -251,7 +252,7 @@ pub async fn came_of(account: &Account, talk: Uuid, last_words: &str) -> sqlx::R
          where conversation_id = $1 and outcome = 'wanted' and result is null",
     )
     .bind(talk)
-    .bind(tools::first_words(last_words, 300))
+    .bind(shortened(last_words, 300))
     .execute(&account.books.pool)
     .await?;
     if done.rows_affected() > 0 {
@@ -271,7 +272,7 @@ async fn end(account: &Account, talk: Uuid, outcome: IdeaOutcome) -> sqlx::Resul
 }
 
 /// Lets the apps know of whoever can see the ideas of this account.
-fn changed(account: &Account) {
+pub fn changed(account: &Account) {
     account.emit(AiEvent::IdeasChanged);
     match account.works_for {
         WorksFor::Person { user, .. } => account.hub.notices.changed(To::User(user)),
@@ -341,7 +342,7 @@ pub async fn what_became_of_them(account: &Account) -> anyhow::Result<String> {
     };
     let zone = clock::zone(&account.time_zone().await?);
     let line = |(at, lead, title, outcome): &Row, whose: &str| {
-        let what = if title.is_empty() { tools::first_words(lead, 160) } else { title.clone() };
+        let what = if title.is_empty() { shortened(lead, 160) } else { title.clone() };
         let outcome = match outcome.as_deref().and_then(from_word) {
             None if title.is_empty() => "is being looked into",
             None => "suggested, and they have not answered yet",
@@ -569,7 +570,7 @@ impl Latest {
 fn headline(words: &str) -> (String, String) {
     let end = words.find('\n').into_iter().chain(words.find(". ").map(|end| end + 1)).min().unwrap_or(words.len());
     let (first, rest) = words.split_at(end);
-    let first = tools::first_words(first.trim().trim_end_matches('.'), 100);
+    let first = shortened(first.trim().trim_end_matches('.'), 100);
     (first, rest.trim().to_owned())
 }
 

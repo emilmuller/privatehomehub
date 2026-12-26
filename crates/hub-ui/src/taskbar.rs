@@ -2,7 +2,10 @@
 //! its own icon there, with a number for what is new, a line for how far something is, and a menu of what can be done
 //! right away.
 
-use std::path::{Path, PathBuf};
+use std::{
+    env, io,
+    path::{Path, PathBuf},
+};
 
 use gpui_kit::{App, Hsla, Rgba, SvgRenderer};
 use image::RgbaImage;
@@ -11,6 +14,22 @@ use crate::{
     ActiveStyle, Icon,
     window_icon::{IconPainter, hex, paint},
 };
+
+/// Says which program opens this one, if another one picks the version. See `hub-current`.
+const OPENED_BY: &str = "HOMEHUB_OPENED_BY";
+
+/// What the system starts to open the app again: from a pin, a menu or a notification, or with the computer.
+pub fn program() -> io::Result<PathBuf> {
+    match env::var_os(OPENED_BY).filter(|_| is_opened_by_another()) {
+        Some(program) => Ok(program.into()),
+        None => env::current_exe(),
+    }
+}
+
+/// Whether another program picks the version of the app, and opens it again even when this version is gone.
+pub fn is_opened_by_another() -> bool {
+    env::var_os(OPENED_BY).is_some_and(|program| !program.is_empty())
+}
 
 /// Windows that stand together on the taskbar. Pinned there, they start again from there.
 pub struct TaskbarGroup<'a> {
@@ -274,7 +293,7 @@ mod on_windows {
     }
 
     fn write_tasks(group: &str, tasks: &[TaskbarTask]) -> Result<()> {
-        let (program, title) = (HSTRING::from(std::env::current_exe()?.as_os_str()), PKEY_Title);
+        let (program, title) = (HSTRING::from(super::program()?.as_os_str()), PKEY_Title);
         // SAFETY: these are plain calls to objects made right here, and they copy all the words they get.
         #[allow(unsafe_code)]
         unsafe {

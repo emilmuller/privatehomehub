@@ -16,7 +16,7 @@ use hub_protocol::ai::ConversationKind;
 use super::{
     ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, browser, carry, computer, data, delegate, element,
     event, feature, house, is_offered, kits, letter, library, loose, map, memory, message, offered, own, page, piece,
-    places, plugin, project, schedule, screen, script, served, skill, visit, whereabouts,
+    places, plugin, project, schedule, screen, script, served, visit, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
@@ -257,13 +257,8 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: WIKI,
-        about: "write wiki pages, save how you do something as a skill, forget something",
-        tools: &[
-            <page::WritePage as Job>::NAME,
-            <memory::Forget as Job>::NAME,
-            <skill::SaveSkill as Job>::NAME,
-            <skill::RemoveSkill as Job>::NAME,
-        ],
+        about: "write wiki pages about what you know or how you do something, forget something",
+        tools: &[<page::WritePage as Job>::NAME, <memory::Forget as Job>::NAME],
         guides: &[Guide::Wiki, Guide::Audience],
         kinds: &[],
     },
@@ -340,6 +335,9 @@ pub fn definitions(account: &Account, talk: &Talk) -> Vec<ToolDefinition> {
     let kits = kits(account, talk);
     let define = |tool: &'static dyn Tool| {
         let mut definition = tool.definition();
+        if (tool.is_on_the_computer() || tool.name() == delegate::Delegate::NAME) && !talk.has_choice {
+            computer::without_choice(&mut definition.input);
+        }
         if tool.name() == OPEN_TOOLS {
             for group in &groups {
                 definition.description.push_str(&format!("\n- {}: {}", group.name, group.about));

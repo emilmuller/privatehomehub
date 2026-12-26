@@ -9,6 +9,7 @@ use hub_protocol::{
     design::{Align, Amount, Ink, Length, LiveText, Node, Order, Photo, Place, Role, Span, TimePart},
     screens::{Act, Part},
 };
+use hub_words::cut;
 use jiff::tz::TimeZone;
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -651,8 +652,7 @@ fn words_of(inside: &[Value]) -> String {
 }
 
 fn short(value: &Value) -> String {
-    let text = value.to_string();
-    if text.chars().count() > 60 { format!("{}…", text.chars().take(60).collect::<String>()) } else { text }
+    cut(&value.to_string(), 60)
 }
 
 /// Puts words, and boxes that stand among them, into one line that wraps.

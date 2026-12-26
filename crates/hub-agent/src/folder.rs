@@ -126,6 +126,9 @@ pub fn topics(computer: &Computer, about: &AboutComputer, around: Option<&Surrou
     topics
 }
 
+/// The topic about how commands run, which is the same on every computer that has it.
+pub const THE_SANDBOX: &str = "The sandbox";
+
 /// Rules that apply to everything in a folder, or to a file that the AI has opened.
 pub fn rules_of_a_project(rules: &Rules) -> (String, String) {
     (format!("Rules of the project, from {}", rules.path), tools::cut(&rules.text, 40_000))
@@ -169,7 +172,7 @@ pub fn what_it_may(freedom: Freedom, about: &AboutComputer) -> Vec<(String, Stri
     };
     let mut topics = vec![("What you may do here".to_owned(), may.to_owned())];
     if about.has_sandbox_for_commands && freedom != Freedom::Everything {
-        topics.push(("The sandbox".into(), SANDBOX.into()));
+        topics.push((THE_SANDBOX.into(), SANDBOX.into()));
     }
     topics
 }

@@ -17,6 +17,7 @@ use hub_protocol::{
     ai::{AiEvent, ConversationKind, ConversationState, NewTask, Schedule, TaskRun, Undone, WaitsFor, When},
     notices::Thing,
 };
+use hub_words::shortened;
 use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use sqlx::{AssertSqlSafe, FromRow, PgConnection, types::Json};
@@ -31,7 +32,7 @@ use crate::{
     finds::TASKS,
     handling, saved,
     secrecy::Secrecy,
-    show, timer, tools,
+    show, timer,
 };
 
 /// So much can be seen of what it did.
@@ -89,8 +90,9 @@ them what you want to do and waits. Never ask with notify.
 yourself. What belongs to one person or one thing never goes to another.
 - notify is for what they wanted to hear about, or would be sorry to find out later. They see the rest in their list.
 - If you cannot finish it, do what you can. Then tell them once, with notify: what you wanted to do, how far you came, what \
-stopped you and what they can do now. If this app is missing something for it, note that with feature_requests first, and say in the \
-message that you did. A page that is down or someone who has not answered yet is nothing that is missing.
+stopped you and what they can do now. A to-do or a note that you leave for them is good, but does not tell them. If this app is \
+missing something for it, note that with feature_requests first, and say in the message that you did. A page that is down or someone \
+who has not answered yet is nothing that is missing.
 - End with one sentence for that list, about what you did and for whom, in the language of their task and not longer than 15 words. If \
 you could not finish, begin it with what did not work, so that nobody takes it for done. If there was nothing to do, answer only with \
 the word none.
@@ -129,7 +131,7 @@ pub async fn add(account: &Arc<Account>, new: NewTask) -> anyhow::Result<Schedul
     if let Some(zone) = new.time_zone.filter(|zone| jiff::tz::TimeZone::get(zone).is_ok()) {
         account.set_time_zone(&zone).await?;
     }
-    let title = tools::first_words(&words, 60);
+    let title = shortened(&words, 60);
     let talk = account.books.new_talk(ConversationKind::Task, &title, None, None, &Secrecy::Open).await?;
     let id: Uuid = sqlx::query_scalar(
         "insert into schedules (conversation_id, title, instructions, words, about, rule, time_zone, enabled, is_ready, own)
@@ -327,7 +329,7 @@ pub async fn is_too_often(account: &Account, task: Uuid) -> sqlx::Result<bool> {
 /// as over, so that nobody reads that there was nothing to do.
 pub async fn sum_up(account: &Account, talk: &Talk, last_words: &str) -> anyhow::Result<()> {
     let is_nothing = last_words.trim().trim_matches(|c: char| !c.is_alphanumeric()).eq_ignore_ascii_case("none");
-    let words = if is_nothing { String::new() } else { tools::first_words(last_words, 400) };
+    let words = if is_nothing { String::new() } else { shortened(last_words, 400) };
     // Whatever it says, what it changed is worth knowing.
     sqlx::query("update conversations set summary = coalesce(nullif($2, ''), did[cardinality(did)], '') where id = $1")
         .bind(talk.shown.id)

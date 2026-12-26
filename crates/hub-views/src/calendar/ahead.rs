@@ -1,6 +1,11 @@
 //! What is on next: over the calendar, on the page of a person, on Home and in the widget.
 
-use hub_protocol::{Audience, Person, calendar::*};
+use hub_protocol::{
+    Audience, Person,
+    calendar::*,
+    notices::{Thing, ThingKind},
+    to_dos::Source,
+};
 use hub_words::{Region, planned_day};
 use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -194,6 +199,22 @@ pub fn done(occurrence: &Occurrence) -> Option<bool> {
         Look::Task { done } => Some(done),
         _ => None,
     }
+}
+
+/// The event, or one of its days, for a task that is about it. `None` for what isn't an event of this home, such as the
+/// moon, or what is something to do already.
+pub fn source_of(occurrence: &Occurrence, calendars: &[Calendar]) -> Option<Source> {
+    if done(occurrence).is_some() {
+        return None;
+    }
+    let event = occurrence.event?;
+    let calendar = calendars.iter().find(|calendar| calendar.id == occurrence.calendar)?;
+    let day = occurrence.original.map(|original| format!("@{}", original.date())).unwrap_or_default();
+    Some(Source {
+        thing: Thing::new(ThingKind::Event, format!("{event}{day}")),
+        title: occurrence.title.clone(),
+        audience: occurrence.audience.unwrap_or(calendar.audience),
+    })
 }
 
 /// The screen that fills this calendar, if one does.

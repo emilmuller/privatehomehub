@@ -9,6 +9,7 @@ use hub_protocol::{
         Subscription, Template, TriedRule, Unsubscribe,
     },
 };
+use hub_words::shortened;
 use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -16,7 +17,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Request, Sent, Work, first_words, is_helper,
+    Failure, Job, Output, Request, Sent, Work, is_helper,
     mail::{ask, get, mailbox_called, may_act_in, may_send, post, zone},
 };
 use crate::{backs::Back, books::Talk, clock, secrecy::Secrecy};
@@ -432,7 +433,7 @@ impl Job for SaveMailRule {
         if !tried.newest.is_empty() {
             let line = |line: &hub_protocol::mail::ThreadLine| {
                 let from = line.people.last().map(|party| party.called()).unwrap_or_default();
-                format!("- {from}: {}", first_words(&line.subject, 80))
+                format!("- {from}: {}", shortened(&line.subject, 80))
             };
             let lines: Vec<_> = tried.newest.iter().map(line).collect();
             text += &format!("\n\nFor example:\n{}", lines.join("\n"));
@@ -518,7 +519,7 @@ impl Job for UnsubscribeFrom {
 
     fn title(input: &Self::Input) -> String {
         match input.senders.as_slice() {
-            [one] => format!("Unsubscribing from {}", first_words(one, 60)),
+            [one] => format!("Unsubscribing from {}", shortened(one, 60)),
             all => format!("Unsubscribing from {} newsletters", all.len()),
         }
     }

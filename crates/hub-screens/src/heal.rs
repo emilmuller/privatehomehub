@@ -34,7 +34,7 @@ pub(crate) async fn show(
     let guest = if reach.guest.is_none() { Guest::of(&reach, row).await? } else { None };
     let reach = Reach { guest: guest.as_ref().or(reach.guest), ..reach };
     let attempt = async |code: &str| run(reach, code, viewer, state.clone(), task()).await;
-    let is_done_by_someone = matches!(task(), Task::Act(_) | Task::Add(_, Some(_)));
+    let is_done_by_someone = matches!(task(), Task::Act(_) | Task::Add(_, Some(_)) | Task::Widget(_, Some(_)));
     let blames_program = |error: &ScreenError| match error {
         ScreenError::Broken(_) => !is_done_by_someone,
         ScreenError::Unshown(_) => true,

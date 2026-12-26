@@ -19,21 +19,25 @@ mod share;
 pub mod voice;
 mod window;
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc};
 
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Context, Entity, Global, SharedString, WeakEntity};
+use gpui_kit::{AnyWindowHandle, App, Context, Entity, Global, WeakEntity};
 use hub_app::{Account, HubIs, Loaded, Online, StaysOn, Watched, follow, on_change, others_watch, run_with, stay_on};
-use hub_call_in::{Phone, Waiting, others};
+use hub_call_in::{Phone, Waiting};
 use hub_calls::{CallView, Caller, Devices, Ending, Look, Person, Setup, Stage};
 use hub_client::{
     Chats as Client,
-    messenger::{ChatKind, ChatView, MemberView, Reach},
+    messenger::ChatView,
     protocol::{
         chats::{CALLS, GoingCall},
         meet::GUESTS,
     },
+};
+use hub_views::{
+    calls::{self, Other, how_many},
+    chat::others,
 };
 use tokio::sync::{mpsc::UnboundedReceiver, watch::Receiver};
 use uuid::Uuid;
@@ -275,21 +279,12 @@ impl Calls {
 
     /// Who is at the other end, as a name and a person to show the picture of. In a group that is whoever called.
     fn other(&self, call: &CallView) -> Other {
-        let Some(chat) = self.chat(call.chat) else { return Other::default() };
-        let mut all = others(&chat);
-        let other = all.clone().find(|member| member.address.mark() == call.by).or_else(|| all.next());
-        let other = other.map(Other::from).unwrap_or_default();
-        if call.group { Other { group: Some((chat.id, chat.title.clone())), ..other } } else { other }
+        self.chat(call.chat).map(|chat| Other::of(&chat, call.by, call.group)).unwrap_or_default()
     }
 
     /// Somebody in a call. Guests choose their names themselves, so it says that they are guests.
     fn member(&self, call: &CallView, who: &Person) -> Other {
-        if let Some(name) = &who.guest {
-            return Other { name: name.clone(), is_guest: true, ..Other::default() };
-        }
-        let chat = self.chat(call.chat);
-        let member = chat.as_ref().and_then(|it| it.members.iter().find(|member| member.address.mark() == who.account));
-        member.map(Other::from).unwrap_or_default()
+        Other::in_call(self.chat(call.chat).as_deref(), who.account, who.guest.as_deref())
     }
 
     /// Everybody who may come into a call.
@@ -298,47 +293,14 @@ impl Calls {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
-struct Other {
-    name: String,
-    person: Option<Uuid>,
-    /// The chat and its name, if there are more people in it.
-    group: Option<(Uuid, String)>,
-    /// Came with a link and chose the name themselves.
-    is_guest: bool,
-}
-
-impl Other {
-    /// Whom a call is with.
-    fn title(&self) -> &str {
-        self.group.as_ref().map_or(&self.name, |(_, title)| title)
-    }
-
-    /// Whose picture stands for the call, among the [`hub_ui::Faces`].
-    fn face(&self) -> Option<Uuid> {
-        self.group.as_ref().map(|(chat, _)| *chat).or(self.person)
-    }
-
-    /// What it says at their picture.
-    fn label(&self) -> SharedString {
-        if self.is_guest { format!("{} (guest)", self.name).into() } else { self.name.clone().into() }
-    }
-}
-
-impl std::convert::From<&MemberView> for Other {
-    fn from(member: &MemberView) -> Self {
-        Self { name: member.name.clone(), person: member.person, ..Self::default() }
-    }
-}
-
 /// Whether there is anybody in this chat to call, and a hub that tells them.
 pub fn can_call(chat: &ChatView, cx: &App) -> bool {
-    *cx.global::<HubIs>() == HubIs::There && !chat.gone && others(chat).any(|who| who.reach == Reach::Here)
+    *cx.global::<HubIs>() == HubIs::There && calls::can_call(chat)
 }
 
 /// Whether a meeting can begin in this chat, also while nobody else is in it. Others can come with a link.
 pub fn can_meet(chat: &ChatView, cx: &App) -> bool {
-    *cx.global::<HubIs>() == HubIs::There && !chat.gone && chat.kind == ChatKind::Group
+    *cx.global::<HubIs>() == HubIs::There && calls::can_meet(chat)
 }
 
 /// The call that goes on in a chat, with how many people are in it.
@@ -373,10 +335,7 @@ pub fn going(chat: Uuid, cx: &App) -> Option<Going> {
         return Some(Going { people: active.others.len() + 1, video: active.video, is_here: true });
     }
     let going = calls.known(cx)?.iter().find(|call| call.chat == chat)?;
-    let mut people = going.people.clone();
-    people.sort_unstable();
-    people.dedup();
-    Some(Going { people: people.len() + going.guests, video: going.video, is_here: false })
+    Some(Going { people: how_many(going), video: going.video, is_here: false })
 }
 
 /// Calls everybody in a chat, or shows the call that is going on there.
@@ -387,11 +346,4 @@ pub fn call(chat: Uuid, video: bool, cx: &mut App) {
     if let Some(window) = this.window {
         cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.activate_window())));
     }
-}
-
-/// `0:07`, `12:30` or `1:02:03`.
-fn time(lasted: Duration) -> String {
-    let seconds = lasted.as_secs();
-    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
 }

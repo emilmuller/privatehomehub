@@ -12,8 +12,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Field, Kind, LongField, Notice, StyledText, Tone, close_dialog, dialog_buttons,
-    open_one_beside, smooth,
+    Button, Field, FormGroup, Kind, LongField, Notice, Tone, close_dialog, dialog_buttons, form_words, open_one_beside,
+    smooth,
 };
 
 /// Asks for a new one.
@@ -116,7 +116,6 @@ impl Form {
 
 impl Render for Form {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let is_empty = self.title.read(cx).value().trim().is_empty();
         // Later on, sharing is what changes it.
         let audience = self.before.is_none().then(|| {
@@ -128,8 +127,7 @@ impl Render for Form {
                 });
             });
             let means = seen_by_means(self.audience, cx);
-            let means = div().text_caption(&style).text_color(style.colors.text_secondary).child(means);
-            div().flex().flex_col().gap(px(6.)).child(choice).child(means)
+            div().child(choice).child(form_words(means, cx))
         });
         let save = Button::new("save", if self.before.is_some() { "Save" } else { "Add" })
             .kind(Kind::Primary)
@@ -141,10 +139,13 @@ impl Render for Form {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(Field::new(&self.title, "Title"))
-            .child(LongField::new(&self.missing, "What's missing").height(px(84.)))
-            .child(LongField::new(&self.idea, "How it could work (optional)").height(px(84.)))
-            .children(audience)
+            .child(
+                FormGroup::new()
+                    .child(Field::new(&self.title, "Title"))
+                    .child(LongField::new(&self.missing, "What's missing").height(px(84.)))
+                    .child(LongField::new(&self.idea, "How it could work (optional)").height(px(84.)))
+                    .children(audience),
+            )
             .child(
                 smooth("trouble")
                     .in_gap(px(16.))

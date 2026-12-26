@@ -21,6 +21,7 @@ use hub_client::{
             EntryBody, NewConversation, NewMessage, Preview, WaitsFor,
         },
         screens::{Agreed, Look, Part, ShowProgram, Touch},
+        wiki::{AppliesTo, SaveWikiPage},
     },
 };
 use hub_pretend_mail::{PretendMail, Skills};
@@ -191,8 +192,21 @@ impl World {
             skill: models.skill.as_ref().map(|(name, _)| name.clone()),
         };
         if let Some((name, text)) = &models.skill {
-            let skill = "insert into skills (name, about, text, always, why) values ($1, $1, $2, false, 'To try it')";
-            sqlx::query(skill).bind(name).bind(text).execute(&mut world.home().await?).await?;
+            let page = SaveWikiPage {
+                of: Audience::Home,
+                id: None,
+                folder: "Instructions".into(),
+                name: name.clone(),
+                about: name.clone(),
+                always: false,
+                applies_to: Some(AppliesTo::WhenItFits),
+                private: false,
+                text: text.clone(),
+                version: 0,
+                shown: Vec::new(),
+                sources: Vec::new(),
+            };
+            world.emil.save_wiki_page(&page).await?;
         }
         Ok(world)
     }

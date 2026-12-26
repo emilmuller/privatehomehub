@@ -13,13 +13,14 @@ use hub_protocol::{
     screens::{ChartKind, Item, Label, Look, Part, Series, Size, TableColumn, TableRow, Touch},
     wiki_data::{LiveBlock, Shows, query_of_value},
 };
+use hub_tables::cells;
 use jiff::tz::TimeZone;
 use serde_json::Map;
 use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
 use crate::{
-    Asking, OnThePage, Reach, ScreenError, Screens, Task, Viewer, bring_libraries, cells, outline, programs,
+    Asking, OnThePage, Reach, ScreenError, Screens, Task, Viewer, bring_libraries, outline, programs,
     run::{self, open, run, still_works},
 };
 
@@ -71,6 +72,12 @@ impl Screens {
         };
         let (id, name) = person.unwrap_or_default();
         Ok(Opened { audience: page.audience, home, viewer: Viewer { id, name, zone } })
+    }
+
+    /// The database that a page shows something from, and the time zone of whoever looks.
+    pub async fn database_of(&self, page: &PageFor) -> Result<(Home, String), ScreenError> {
+        let Opened { home, viewer, .. } = self.open_for(page).await?;
+        Ok((home, viewer.zone.iana_name().unwrap_or("UTC").into()))
     }
 
     /// What a block shows now, after doing something if there is something to do. What its programs keep is for whoever asks

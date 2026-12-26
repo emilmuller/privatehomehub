@@ -470,6 +470,10 @@ fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
 /// there.
 pub const BRING: &str = "bring";
 
+/// The [`Section::id`] of the page with everything that the hub is connected with, see
+/// [`Connected`](crate::Connected).
+pub const CONNECTIONS: &str = "connections";
+
 /// The [`Section::id`] of the page where people decide what the assistant may do, see [`offer_access`].
 pub const ASSISTANT_MAY: &str = "assistant-mind";
 

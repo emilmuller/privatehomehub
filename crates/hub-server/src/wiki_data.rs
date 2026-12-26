@@ -1,9 +1,10 @@
 //! Lets the pages of the wiki show what is in the databases.
 
 use futures::future::BoxFuture;
-use hub_home::Asking;
+use hub_home::{Asking, Doer};
 use hub_protocol::{
     screens::{Look, Touch},
+    tables::{TableCard, TableChange, TableChanged, TableRows, TableView},
     wiki_data::LiveBlock,
 };
 use hub_screens::{OnWiki, PageFor, ScreenError, Screens};
@@ -50,6 +51,39 @@ impl Data for OnPages {
         Box::pin(async move {
             let values = self.0.values_on_page(&page_for(viewing), &asks).await;
             values.into_iter().map(|value| value.map_err(wrong)).collect()
+        })
+    }
+
+    fn tables<'a>(&'a self, viewing: &'a Viewing) -> BoxFuture<'a, Result<Vec<TableCard>, ApiError>> {
+        Box::pin(async move {
+            let (home, _) = self.0.database_of(&page_for(viewing)).await?;
+            Ok(hub_tables::all(&home, viewing.of).await?)
+        })
+    }
+
+    fn table<'a>(
+        &'a self,
+        viewing: &'a Viewing,
+        name: &'a str,
+        view: &'a TableView,
+    ) -> BoxFuture<'a, Result<TableRows, ApiError>> {
+        Box::pin(async move {
+            let (home, zone) = self.0.database_of(&page_for(viewing)).await?;
+            Ok(hub_tables::open(&home, viewing.of, name, view, &zone).await?)
+        })
+    }
+
+    fn change_table<'a>(
+        &'a self,
+        viewing: &'a Viewing,
+        name: &'a str,
+        change: &'a TableChange,
+    ) -> BoxFuture<'a, Result<TableChanged, ApiError>> {
+        Box::pin(async move {
+            let (home, zone) = self.0.database_of(&page_for(viewing)).await?;
+            hub_tables::change(&home, viewing.of, name, change, &zone).await?;
+            let is_written_down = !matches!(change, TableChange::Explain { .. });
+            Ok(TableChanged { deed: Doer::now().filter(|_| is_written_down).map(|doer| doer.deed) })
         })
     }
 }
