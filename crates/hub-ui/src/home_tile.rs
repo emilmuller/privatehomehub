@@ -146,7 +146,7 @@ pub fn tile_row(
 /// elsewhere.
 pub fn tile_icon(icon: Icon, size: Pixels, cx: &App) -> SizedIcon {
     let style = cx.style();
-    if style.on_photo { icon.size(size).text_color(style.colors.text) } else { icon.size(size).painted() }
+    if style.on_photo { icon.size(size).plain() } else { icon.size(size).painted() }
 }
 
 /// Room for a picture, so that everything beside pictures of any shape begins at the same place.

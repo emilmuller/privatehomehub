@@ -9,6 +9,7 @@ use gpui_kit::{
 
 use crate::{
     ActiveStyle, Icon, Style, StyledText,
+    style::own,
     button::OnClick,
     focus::KeyboardFocus,
     glass::paper,
@@ -432,10 +433,10 @@ impl Launcher {
         self
     }
 
-    /// The icon on its plate. All plates are the same, so that a row of them is calm whatever the icons are.
+    /// The icon on its plate. All plates are the same, so that a row of them is calm whatever the icons are. They are light
+    /// or dark as the app is, also on a photo.
     pub fn plate(icon: Icon, size: Pixels, cx: &App) -> gpui_kit::Div {
-        let style = cx.style();
-        let is_dark = style.dark || style.on_photo;
+        let is_dark = own(cx).dark;
         let (above, below, edge) = match is_dark {
             true => (rgb(0x4b4d56), rgb(0x27282e), white().opacity(0.1)),
             false => (rgb(0xffffff), rgb(0xf1f1f4), black().opacity(0.07)),
@@ -460,6 +461,8 @@ impl Launcher {
 impl RenderOnce for Launcher {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         const DOT: Pixels = px(4.);
+        /// The red that numbers on icons have on every phone and every Mac.
+        const NEWS: u32 = 0xf0383b;
         let style = cx.style();
         let c = &style.colors;
         let focus = KeyboardFocus::of(&self.id, window, cx);
@@ -472,7 +475,7 @@ impl RenderOnce for Launcher {
         let (aside, under) = ((size.width - plate) / 2., (size.height - plate) / 2.);
         let round = plate * Self::ROUND;
         let badge = (self.waiting > 0).then(|| {
-            div().absolute().top(px(-5.)).left(plate - px(13.)).child(badge(self.waiting, &style))
+            div().absolute().top(px(-6.)).left(plate - px(13.)).child(number(self.waiting, rgb(NEWS).into(), white(), &style))
         });
         // It gives way at once.
         let pressed = div()

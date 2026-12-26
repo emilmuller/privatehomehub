@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt, AnyElement, App, BoxShadow, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Pixels,
-    ScrollHandle, Size, SpringAnimation, Task, Window, black, div, linear_color_stop, linear_gradient, px, size,
+    ScrollHandle, Size, SpringAnimation, Task, Window, black, div, px, size,
 };
 use hub_app::{Account, Badges, keep_clear, on_arrangement, on_doing, on_windows_change};
 use hub_chat_ui::AtHand;
@@ -57,8 +57,9 @@ const WIDEST: Pixels = px(1480.);
 const GAP: Pixels = px(16.);
 /// How high all of them are: three rows of two lines each.
 const PANE: f32 = 188.;
-/// How high the top of the window is.
+/// How high the top of the window is, and the greeting.
 const BAR: f32 = 48.;
+const HEADLINE: f32 = 150.;
 /// What the bar has below and above it.
 const UNDER: Pixels = px(12.);
 const OVER: Pixels = px(16.);
@@ -236,8 +237,8 @@ impl Home {
         self.is_on_picture
     }
 
-    /// Everything that was chosen, in a room this wide.
-    fn things(&mut self, room: Pixels, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Everything that was chosen, in the room that there is for it. In a narrow window it can be longer than that.
+    fn things(&mut self, room: Size<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let placed = self.front.read(cx).things();
         let on_page = placed.into_iter().filter(|placed| placed.size != HomeSize::Background);
         let (there, missing): (Vec<_>, Vec<_>) = on_page.partition(|placed| self.has(&placed.thing, cx));
@@ -260,8 +261,13 @@ impl Home {
             div().pb(GAP).child(content).rise_for(ARRIVE, 14., "danger", 0)
         });
         let panes = Pane::of(there.into_iter().filter(|placed| !self.is_dangerous(placed, cx)).collect());
-        let wide: Vec<_> = panes.iter().map(Pane::wide).collect();
-        let places = stand(&wide, room, high(PANE), GAP);
+        let wide: Vec<_> = panes.iter().map(|pane| pane.wide(self.is_list(pane, cx))).collect();
+        let mut places = stand(&wide, room.width, high(PANE), GAP);
+        if room.width >= NARROW {
+            // A row that would only be there after scrolling is left out. The most important things come first.
+            let rows = ((room.height - high(HEADLINE) + GAP) / (high(PANE) + GAP)).floor().max(1.);
+            places.retain(|place| place.top() < (high(PANE) + GAP) * rows - px(1.));
+        }
         let mut row = shelf("things").from_bottom(self.is_on_picture).leaves(|cx| ground(TILE_RADIUS, false, cx));
         for (pane, place) in panes.iter().zip(places) {
             let content = self.pane(pane, place.size, window, cx);
@@ -271,7 +277,7 @@ impl Home {
             let content = self.headline(placed.size, window.viewport_size().width, cx);
             let content = self.by_hand(placed, content).size_auto();
             let content = div().relative().min_w_0().children(self.is_on_picture.then(dusk)).child(content);
-            div().flex().w(room).pl(px(4.)).pb(px(18.)).child(content).rise_for(ARRIVE, 14., "headline", 0)
+            div().flex().w(room.width).pl(px(4.)).pb(px(18.)).child(content).rise_for(ARRIVE, 14., "headline", 0)
         });
         Some(div().flex().flex_col().children(headline).children(danger).child(row).into_any_element())
     }
@@ -320,7 +326,7 @@ impl Home {
         let is_on_picture = self.is_on_picture;
         // The page goes on behind the bar if it is longer than the window.
         let room = size(whole.width - edge * 2., whole.height - high(BAR) - dock);
-        let things = self.things(room.width, window, cx);
+        let things = self.things(room, window, cx);
         // Some of the picture is always to be seen. Without one, the page stands a little above the middle.
         let above = div().flex_none().min_h(px(if is_on_picture { 40. } else { 8. })).flex_grow(1.);
         let below = (!is_on_picture).then(|| div().flex_grow(1.6));
@@ -346,7 +352,6 @@ impl Home {
             .flex_col()
             .size_full()
             .text_color(cx.style().colors.text)
-            .when(is_on_picture, |this| this.child(shade()))
             .child(div().relative().flex_none().child(self.bar(window, cx)))
             .child(page)
             .children(self.notices(size(room.width, room.height - GAP), edge, cx))
@@ -384,18 +389,9 @@ fn ground(radius: Pixels, is_thick: bool, cx: &App) -> AnyElement {
     }
 }
 
-/// The picture gets a little darker where words stand on it, at the top and from the greeting on down.
-fn shade() -> impl IntoElement {
-    let dark = |to: f32, from: f32, until: f32| {
-        linear_gradient(to, linear_color_stop(black().opacity(0.), from), linear_color_stop(black().opacity(until), 1.))
-    };
-    let top = div().absolute().top_0().left_0().right_0().h(px(150.)).bg(dark(0., 0., 0.34));
-    div().absolute().inset_0().child(top).child(div().absolute().inset_0().bg(dark(180., 0.2, 0.42)))
-}
-
-/// And a little more right behind the greeting, for pictures with small lights or branches there. It has no edge that
+/// The picture is a little darker behind the greeting, for those with small lights or branches there. It has no edge that
 /// anybody could see.
 fn dusk() -> impl IntoElement {
-    let dark = BoxShadow::new(px(0.), px(0.), black().opacity(0.34)).blur_radius(px(56.));
+    let dark = BoxShadow::new(px(0.), px(0.), black().opacity(0.44)).blur_radius(px(60.));
     div().absolute().top(px(20.)).bottom(px(4.)).left(px(-20.)).right(px(8.)).rounded(px(40.)).shadow(vec![dark])
 }

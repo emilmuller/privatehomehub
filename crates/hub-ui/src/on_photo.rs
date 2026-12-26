@@ -3,7 +3,7 @@ use std::{panic::Location, sync::Arc};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyImageCache, App, Bounds, Context, ElementId, Global, GlobalElementId, ImageCache, ImageCacheError,
-    ImgResourceLoader, InspectorElementId, LayoutId, Pixels, RenderImage, Resource, TextStyleRefinement, Window,
+    ImgResourceLoader, InspectorElementId, LayoutId, Pixels, RenderImage, Resource, TextStyleRefinement, Window, px,
 };
 
 use crate::{
@@ -30,6 +30,8 @@ fn its_style(cx: &App) -> Arc<Style> {
     let mut style = if own.dark { Style::clone(&own) } else { own.by_night(cx) };
     style.colors = style.colors.on_photo();
     style.on_photo = true;
+    // Plain capsules, as macOS has them on glass and on pictures.
+    style.metrics.button_radius = px(100.);
     Arc::new(style)
 }
 

@@ -13,7 +13,10 @@ use hub_emoji::{Emoji, Group, Languages};
 use hub_icons::Lead;
 use jiff::tz::TimeZone;
 
-use crate::{ActiveStyle, Button, Field, Icon, Kind, StyledText, icon::painted};
+use crate::{
+    ActiveStyle, Button, Field, Icon, Kind, StyledText,
+    icon::{SizedIcon, painted},
+};
 
 /// One emoji as a picture. Anything else shows nothing. The weather looks as it does everywhere else in the app.
 #[derive(IntoElement)]
@@ -61,8 +64,7 @@ impl RenderOnce for Picture {
         let pixels = (f32::from(size) * scale).round() as u32;
         let content = emoji.filter(|_| pixels > 0).map(|emoji| {
             if let Some(ours) = ours {
-                let ink = window.text_style().color;
-                return ours.size(size).when(is_grey, |this| this.text_color(ink)).into_any_element();
+                return ours.size(size).when(is_grey, SizedIcon::plain).into_any_element();
             }
             match painted(emoji.as_str(), pixels, Lead::default(), || hub_emoji::svg(emoji, pixels), cx) {
                 Some(image) => img(image).size(px(pixels as f32 / scale)).grayscale(is_grey).into_any_element(),

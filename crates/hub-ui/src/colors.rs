@@ -295,7 +295,7 @@ impl Colors {
             control: white(0.14),
             control_hover: white(0.22),
             control_pressed: white(0.1),
-            control_border: white(0.2),
+            control_border: white(0.),
             field: white(0.1),
             field_focused: clear(BLACK, 0.4),
             field_edge: white(0.22),

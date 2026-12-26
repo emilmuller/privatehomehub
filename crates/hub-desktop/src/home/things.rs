@@ -17,7 +17,7 @@ use hub_ui::{
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
-use super::{Home, NARROW};
+use super::{Home, NARROW, tiles::Pane};
 use crate::{locate, pages::PEOPLE};
 
 /// In a window as wide as this, the greeting is larger.
@@ -123,12 +123,24 @@ impl Home {
         self.front.read(cx).page().is_some_and(|page| page.things.iter().any(|placed| placed.thing.kind == kind))
     }
 
-    /// Whether what is to do has a tile of its own.
+    /// Whether what is to do has a pane of its own.
     fn has_tasks(&self, cx: &App) -> bool {
         let Some(page) = self.front.read(cx).page() else { return false };
-        let screens = page.things.iter().filter(|placed| placed.thing.kind == HomeKind::Screen);
-        let mut screens = screens.filter_map(|placed| Uuid::parse_str(&placed.thing.id).ok());
-        screens.any(|screen| hub_calendar_ui::has_tasks(self.today.read(cx).everybody(), screen, cx))
+        page.things.iter().any(|placed| self.is_tasks(placed, cx))
+    }
+
+    fn is_tasks(&self, placed: &HomePlaced, cx: &App) -> bool {
+        let screen = Some(&placed.thing).filter(|thing| thing.kind == HomeKind::Screen);
+        let screen = screen.and_then(|thing| Uuid::parse_str(&thing.id).ok());
+        screen.is_some_and(|screen| hub_calendar_ui::has_tasks(self.today.read(cx).everybody(), screen, cx))
+    }
+
+    /// Whether a pane shows words one below the other.
+    pub(super) fn is_list(&self, pane: &Pane, cx: &App) -> bool {
+        match pane {
+            Pane::ToDo(_) => true,
+            Pane::One(placed) => placed.thing.kind == HomeKind::Upcoming || self.is_tasks(placed, cx),
+        }
     }
 
     /// A welcome, and the day in a sentence. In the smaller size it is the day without the welcome.

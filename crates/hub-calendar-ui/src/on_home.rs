@@ -175,7 +175,7 @@ fn event(
     let place = place.map(|place| place.lines().next().unwrap_or_default().to_owned());
     let place = place.filter(|_| !is_on);
     let (more, end) = match wide >= TIME {
-        true => (day.map(|day| words::day(day, now.date())).or(place).or(until).unwrap_or_default(), Some(time.clone())),
+        true => (day.map(|day| near(day, now.date())).or(place).or(until).unwrap_or_default(), Some(time.clone())),
         false => ([Some(time.clone()), place].into_iter().flatten().collect::<Vec<_>>().join("  ·  "), None),
     };
     let end = end.map(|time| div().flex_none().text_note(&style).child(time));
@@ -205,6 +205,14 @@ fn open(occurrence: &Occurrence) -> impl Fn(&ClickEvent, &mut Window, &mut App) 
     move |_, window, cx| {
         cx.stop_propagation();
         open_event(it.clone(), window, cx);
+    }
+}
+
+/// The name of a day. In the next week that is the one of the weekday alone.
+fn near(day: Date, today: Date) -> String {
+    match (day - today).get_days() {
+        2..=6 => day.strftime("%A").to_string(),
+        _ => words::day(day, today),
     }
 }
 
@@ -269,7 +277,8 @@ pub fn to_do(
     }
     let most = HomeTile::rows(room, high(TASK));
     let rows = all.into_iter().take(most).enumerate();
-    let rows = rows.map(|(index, it)| task(index, details(known, it.clone()).covered(), everybody, &now, cx));
+    let says_day = HomeTile::inside(room).width >= DAY;
+    let rows = rows.map(|(index, it)| task(index, details(known, it.clone()).covered(), says_day, everybody, &now, cx));
     let rows = div().flex().flex_col().children(rows.collect::<Vec<_>>());
     let go = move |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to_screen(screen, cx);
     let tile = HomeTile::new("to-do", name.to_owned(), go);
@@ -277,13 +286,20 @@ pub fn to_do(
     Some(tile.child(tile_name(name.to_owned(), more, cx)).child(rows).into_any_element())
 }
 
-fn task(index: usize, found: Found, everybody: &Entity<Everybody>, now: &ZonedDateTime, cx: &App) -> Div {
+fn task(
+    index: usize,
+    found: Found,
+    says_day: bool,
+    everybody: &Entity<Everybody>,
+    now: &ZonedDateTime,
+    cx: &App,
+) -> Div {
     let style = cx.style();
     let c = &style.colors;
     let Found { occurrence, title, .. } = found;
     let is_done = done(&occurrence) == Some(true);
     let day = date(&occurrence, now);
-    let day = (day != now.date()).then(|| words::day(day, now.date()));
+    let day = (says_day && day != now.date()).then(|| near(day, now.date()));
     let id: ElementId = SharedString::from(format!("task-{index}-{}", occurrence.title)).into();
     let mark = div()
         .flex()

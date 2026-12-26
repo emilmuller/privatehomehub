@@ -48,11 +48,13 @@ impl Pane {
         }
     }
 
-    pub fn wide(&self) -> Wide {
+    /// A list that is as narrow as a number would only show how its words begin.
+    pub fn wide(&self, is_list: bool) -> Wide {
         match self {
             Self::ToDo(all) if all.len() > 1 => LARGE,
             Self::ToDo(_) => MEDIUM,
             Self::One(placed) => match placed.size {
+                HomeSize::Small if is_list => MEDIUM,
                 HomeSize::Small => SMALL,
                 HomeSize::Large => LARGE,
                 HomeSize::Medium | HomeSize::Background => MEDIUM,
