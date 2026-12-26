@@ -17,6 +17,7 @@ use hub_protocol::{
         record::{Act, Did, Kept, Record, WebPage},
     },
 };
+use hub_words::shortened;
 use jiff::Timestamp;
 use serde::Serialize;
 use uuid::Uuid;
@@ -24,7 +25,6 @@ use uuid::Uuid;
 use crate::{
     account::{Account, lock},
     hidden, journal,
-    tools::first_words,
 };
 
 /// How often apps hear of what is new. Models write faster than people can read.
@@ -45,7 +45,7 @@ pub fn about<'a>(names: impl IntoIterator<Item = &'a str>) {
     const MOST: usize = 3;
     let names: Vec<_> = names.into_iter().filter(|name| !name.trim().is_empty()).collect();
     let Some(recorder) = current().filter(|_| !names.is_empty()) else { return };
-    let shown = names.iter().take(MOST).map(|name| first_words(name, 80)).collect::<Vec<_>>().join(", ");
+    let shown = names.iter().take(MOST).map(|name| shortened(name, 80)).collect::<Vec<_>>().join(", ");
     let more = names.len().saturating_sub(MOST);
     let about = if more > 0 { format!("{shown} and {more} more") } else { shown };
     lock(&recorder.record).about = Some(about);

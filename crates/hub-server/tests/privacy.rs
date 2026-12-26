@@ -1437,7 +1437,6 @@ const WITHOUT_IDS: &[&str] = &[
     "/calendar/bring",
     "/calendar/find",
     "/calendar/look",
-    "/calendar/preview",
     "/calendar/read",
     "/contacts/import",
     "/contacts/look",

@@ -15,6 +15,7 @@ use hub_protocol::{
     wiki::WikiMemo,
 };
 use hub_wiki::{Changed, Overtaken, Sight};
+use hub_words::shortened;
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use sqlx::{FromRow, types::Json};
@@ -331,7 +332,7 @@ async fn ask_again(account: &Arc<Account>, talk: Uuid) -> anyhow::Result<bool> {
     // The first line says what it is, with its id.
     let documents = documents.iter().filter(|(thing, _)| !named.contains(thing) && !decided.contains(thing)).map(
         |(thing, text)| {
-            let title = tools::first_words(text.lines().next().unwrap_or_default(), LONGEST_TITLE);
+            let title = shortened(text.lines().next().unwrap_or_default(), LONGEST_TITLE);
             // A long name can cut it off.
             let id = if title.contains(&thing.to_string()) { String::new() } else { format!(", id {thing}") };
             format!("\n- {title}{id}")

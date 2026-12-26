@@ -22,6 +22,7 @@ use hub_protocol::{
     notices::Thing,
     wiki::Topic,
 };
+use hub_words::shortened;
 use jiff::{SignedDuration, Timestamp, ToSpan, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde_json::Value;
@@ -558,7 +559,7 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
     }
     dates.sort_by_key(|date| date.on);
     let dates = dates.iter().map(|Ahead { on, what, thing }| {
-        let more = tools::first_words(&thing.parts.iter().map(|part| part.text.as_str()).collect::<String>(), 200);
+        let more = shortened(&thing.parts.iter().map(|part| part.text.as_str()).collect::<String>(), 200);
         format!("- {on} {what}: “{}” ({}). {more}\n", thing.title, thing.kind)
     });
 
@@ -577,8 +578,7 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
 
     let planned = timer::list(account).await?;
     let planned = planned.iter().map(|(schedule, _)| schedule).filter(|schedule| schedule.enabled);
-    let planned =
-        planned.map(|schedule| format!("- {}: {}\n", schedule.title, tools::first_words(&schedule.instructions, 160)));
+    let planned = planned.map(|schedule| format!("- {}: {}\n", schedule.title, shortened(&schedule.instructions, 160)));
 
     let known = knowledge::always_known(account).await?;
 
@@ -613,7 +613,7 @@ async fn begin(account: &Arc<Account>, lead: &str, about: Option<(&Thing, String
     let mut tx = account.books.pool.begin().await?;
     let talk: Uuid =
         sqlx::query_scalar("insert into conversations (kind, title, private) values ('idea', $1, $2) returning id")
-            .bind(tools::first_words(lead, 60))
+            .bind(shortened(lead, 60))
             .bind(private)
             .fetch_one(&mut *tx)
             .await?;

@@ -20,6 +20,7 @@ use hub_protocol::ai::{
     signed_out_of,
 };
 use hub_protocol::connectors::Form;
+use hub_words::shortened;
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -331,7 +332,7 @@ impl Thread {
             ConversationKind::Tidying => Some("Runs automatically when there is something new to remember".into()),
             _ => match is_from(Origin::Person) {
                 Some(letter) => {
-                    let words = tools::first_words(&hidden::text(&text_of(&letter.content)), 200);
+                    let words = shortened(&hidden::text(&text_of(&letter.content)), 200);
                     Some(if words.is_empty() { "You asked".into() } else { format!("You asked: “{words}”") })
                 }
                 None => is_from(Origin::Schedule).and_then(|letter| show::reason(&text_of(&letter.content))),
@@ -735,11 +736,11 @@ impl Thread {
         if is_chat && run.origin() == Origin::Person && !account.is_in_view(talk.shown.id) && !answer.is_empty() {
             // It gets its name from the first answer.
             let title = if talk.shown.title.is_empty() { "New answer" } else { &talk.shown.title };
-            account.point_to(talk.shown.id, title, &tools::first_words(&answer, 240), false).await?;
+            account.point_to(talk.shown.id, title, &shortened(&answer, 240), false).await?;
         }
         let answers = self.path().iter().filter(|entry| matches!(entry.body, Body::Person { .. })).count();
         if is_chat && answers == 1 {
-            tokio::spawn(find_title(account.clone(), talk.shown.id, self.first_words()));
+            tokio::spawn(find_title(account.clone(), talk.shown.id, self.shortened()));
         }
         Ok(Next::Again)
     }
@@ -1555,11 +1556,11 @@ impl Thread {
     }
 
     /// The beginning of the conversation, to find a title for it.
-    fn first_words(&self) -> String {
+    fn shortened(&self) -> String {
         let said = self.path().iter().filter_map(|entry| match &entry.body {
-            Body::Person { content, .. } => Some(format!("Person: {}", tools::first_words(&text_of(content), 1500))),
+            Body::Person { content, .. } => Some(format!("Person: {}", shortened(&text_of(content), 1500))),
             Body::Ai { reply, .. } if !reply.text().is_empty() => {
-                Some(format!("Assistant: {}", tools::first_words(&reply.text(), 1500)))
+                Some(format!("Assistant: {}", shortened(&reply.text(), 1500)))
             }
             _ => None,
         });
@@ -1632,7 +1633,7 @@ fn spent(usage: Usage) -> i64 {
 }
 
 fn provisional_title(text: &str) -> String {
-    tools::first_words(text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default(), 60)
+    shortened(text.lines().find(|line| !line.trim().is_empty()).unwrap_or_default(), 60)
 }
 
 const NAMES_IT: &str = "\

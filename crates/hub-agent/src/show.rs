@@ -4,6 +4,7 @@ use hub_ai::{Lookup, LookupKind, Part, Stop};
 use hub_protocol::ai::{
     AiPart, Call, Content, Effects, Entry as Shown, EntryBody, WaitsFor, computer::FileChange, record::Record,
 };
+use hub_words::shortened;
 use jiff::Timestamp;
 
 use crate::{
@@ -147,12 +148,12 @@ pub fn reason(text: &str) -> Option<String> {
         let news =
             news.lines().next().filter(|line| !line.starts_with("It is time.")).map(|line| line.trim_end_matches(':'));
         return Some(match news.filter(|news| !news.is_empty()) {
-            Some(news) => format!("Task “{title}”: {}", tools::first_words(&hidden::text(news), 200)),
+            Some(news) => format!("Task “{title}”: {}", shortened(&hidden::text(news), 200)),
             None => format!("Task “{title}”, at the time it is set to"),
         });
     }
     match notice(text, &Effects::default()) {
-        EntryBody::Notice { text, .. } => Some(tools::first_words(&text, 200)),
+        EntryBody::Notice { text, .. } => Some(shortened(&text, 200)),
         // Their own words, for a task that they have just written.
         _ => Some("You asked".into()),
     }

@@ -5,6 +5,7 @@
 
 use hub_changes::who_deletes;
 use hub_postgres::trash::{self, Thrown, Unwanted};
+use hub_words::shortened;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -36,11 +37,7 @@ pub async fn unsay<S: Subject>(subject: &S, me: &Me, thing: Uuid, comment: Uuid)
     let place = subject.thing(me, thing).await?;
     let said = talk(subject, me, thing).await?.comments;
     let said = said.into_iter().find(|one| one.id == comment && one.removable).ok_or(TalkError::NotFound)?;
-    let name: String = said.text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let name = match name.char_indices().nth(LONGEST_NAME) {
-        Some((end, _)) => format!("{}…", &name[..end]),
-        None => name,
-    };
+    let name = shortened(&said.text, LONGEST_NAME);
     let about = serde_json::json!(About { thing, text: said.text, at: said.at });
     let table = matches!(place, Thing::Here { .. }).then_some("comments");
     let by = who_deletes(me.person);

@@ -1,12 +1,13 @@
 //! Deleting mail permanently. Nobody can undo that, so the person sees what goes and says yes each time.
 
 use hub_protocol::mail::{Erase, Erased, FindThreads, FolderRole, Last, Mailbox, Place, Thread, ThreadLine, Threads};
+use hub_words::shortened;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Request, Work, first_words, is_helper,
+    Failure, Job, Output, Request, Work, is_helper,
     mail::{get, mailbox_called, post},
 };
 use crate::{books::Talk, secrecy::Secrecy};
@@ -79,7 +80,7 @@ async fn meant(work: &Work, input: &DeleteMailInput) -> Result<Meant, Failure> {
             let folders = mailboxes.iter().flat_map(|mailbox| &mailbox.folders);
             let mut there = folders.filter(|folder| thread.folders.contains(&folder.id));
             if !there.any(|folder| matches!(folder.role, Some(FolderRole::Trash | FolderRole::Spam))) {
-                let subject = first_words(&thread.line.subject, 80);
+                let subject = shortened(&thread.line.subject, 80);
                 return Err(Failure(format!("“{subject}” is not in the trash. Move it there with change_mail first")));
             }
             lines.push(thread.line);
@@ -150,7 +151,7 @@ impl Job for DeleteMail {
         let Some(first) = lines.first() else { return Ok(None) };
         let subject = |line: &ThreadLine| match line.subject.trim() {
             "" => "(No subject)".to_owned(),
-            subject => first_words(subject, 80),
+            subject => shortened(subject, 80),
         };
         let what = match lines.len() {
             1 => format!("“{}”", subject(first)),
@@ -159,7 +160,7 @@ impl Job for DeleteMail {
         };
         let question = format!("Permanently delete {what} {whence}?");
         let name = |line: &ThreadLine| {
-            let who = line.people.last().map(|party| first_words(party.called(), 40)).unwrap_or_default();
+            let who = line.people.last().map(|party| shortened(party.called(), 40)).unwrap_or_default();
             format!("- {who}: {}", subject(line)).split_whitespace().collect::<Vec<_>>().join(" ")
         };
         let mut details: Vec<String> = lines.iter().take(NAMED).map(name).collect();

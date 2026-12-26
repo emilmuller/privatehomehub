@@ -770,21 +770,6 @@ pub enum Meaning {
     Place,
 }
 
-/// Shows what a repeat would do before it is saved.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PreviewRepeat {
-    pub when: When,
-    pub repeat: Repeat,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RepeatPreview {
-    /// Such as `Every full moon` or `Every Tuesday`.
-    pub description: String,
-    /// The first few times it happens.
-    pub next: Vec<When>,
-}
-
 /// A day in the catalogue: a feast, a moon phase, the start of summer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpecialDay {

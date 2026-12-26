@@ -17,6 +17,7 @@ use hub_protocol::{
     ai::{AiEvent, ConversationKind, ConversationState, NewTask, Schedule, TaskRun, Undone, WaitsFor, When},
     notices::Thing,
 };
+use hub_words::shortened;
 use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use sqlx::{AssertSqlSafe, FromRow, PgConnection, types::Json};
@@ -31,7 +32,7 @@ use crate::{
     finds::TASKS,
     handling, saved,
     secrecy::Secrecy,
-    show, timer, tools,
+    show, timer,
 };
 
 /// So much can be seen of what it did.
@@ -129,7 +130,7 @@ pub async fn add(account: &Arc<Account>, new: NewTask) -> anyhow::Result<Schedul
     if let Some(zone) = new.time_zone.filter(|zone| jiff::tz::TimeZone::get(zone).is_ok()) {
         account.set_time_zone(&zone).await?;
     }
-    let title = tools::first_words(&words, 60);
+    let title = shortened(&words, 60);
     let talk = account.books.new_talk(ConversationKind::Task, &title, None, None, &Secrecy::Open).await?;
     let id: Uuid = sqlx::query_scalar(
         "insert into schedules (conversation_id, title, instructions, words, about, rule, time_zone, enabled, is_ready, own)
@@ -327,7 +328,7 @@ pub async fn is_too_often(account: &Account, task: Uuid) -> sqlx::Result<bool> {
 /// as over, so that nobody reads that there was nothing to do.
 pub async fn sum_up(account: &Account, talk: &Talk, last_words: &str) -> anyhow::Result<()> {
     let is_nothing = last_words.trim().trim_matches(|c: char| !c.is_alphanumeric()).eq_ignore_ascii_case("none");
-    let words = if is_nothing { String::new() } else { tools::first_words(last_words, 400) };
+    let words = if is_nothing { String::new() } else { shortened(last_words, 400) };
     // Whatever it says, what it changed is worth knowing.
     sqlx::query("update conversations set summary = coalesce(nullif($2, ''), did[cardinality(did)], '') where id = $1")
         .bind(talk.shown.id)

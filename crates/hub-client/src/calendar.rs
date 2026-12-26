@@ -176,10 +176,6 @@ impl Session {
         self.post("/calendar/read", typed).await
     }
 
-    pub async fn preview_repeat(&self, repeat: &PreviewRepeat) -> Result<RepeatPreview, Error> {
-        self.post(&here("/calendar/preview"), repeat).await
-    }
-
     /// The catalogue of feasts, moon phases and other days that move around.
     pub async fn special_days(&self) -> Result<Vec<SpecialDay>, Error> {
         self.get(&here("/calendar/special-days")).await

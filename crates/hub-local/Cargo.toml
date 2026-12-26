@@ -23,6 +23,7 @@ hub-client.workspace = true
 hub-python.workspace = true
 hub-sandbox.workspace = true
 hub-shell.workspace = true
+hub-words.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 ignore.workspace = true

@@ -18,6 +18,7 @@ use std::{
 use hub_index::{Audience, Change, How, News, OUTSIDE};
 use hub_live::To;
 use hub_protocol::ai::{Autonomy, Watch};
+use hub_words::shortened;
 use sqlx::{FromRow, types::Json};
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
@@ -339,7 +340,7 @@ async fn what_fits<'a>(
     let waits: Vec<_> = could_be
         .iter()
         .enumerate()
-        .filter_map(|(n, one)| Some(format!("{}: {}", letter(n), tools::first_words(&one.in_words()?, 600))))
+        .filter_map(|(n, one)| Some(format!("{}: {}", letter(n), shortened(&one.in_words()?, 600))))
         .collect();
     let new: Vec<_> = happened
         .iter()

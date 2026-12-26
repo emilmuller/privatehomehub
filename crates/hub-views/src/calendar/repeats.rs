@@ -426,7 +426,7 @@ mod tests {
         let mut weekly = event(None);
         assert_eq!(weekly.value(), None);
         let usual = weekly.usual();
-        let at = usual.iter().position(|usual| usual.name.contains("week")).unwrap();
+        let at = usual.iter().position(|usual| usual.name == "Every Tuesday").unwrap();
         assert_eq!(weekly.choose(usual[at].repeat.clone()), None);
         assert_eq!(weekly.which(&usual), Some(at));
         assert_eq!(
