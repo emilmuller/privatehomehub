@@ -17,6 +17,7 @@ mod detail;
 mod element;
 mod elsewhere;
 mod event;
+mod feature;
 mod find;
 mod house;
 mod hub;
@@ -65,7 +66,7 @@ pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words}
 pub use place::{NOTHING_YET, Place, Spot};
 pub use plugin::known as known_plugins;
 pub use suggest::{ReportInput, SuggestInput};
-pub use toolbox::{BROWSER, DATA, DESIGN, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
+pub use toolbox::{BROWSER, DATA, DESIGN, FEATURES, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
 pub use words::Words;
 
 use std::{
@@ -507,6 +508,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<page::WritePage>(),
         hidden::<detail::SaveDetail>(),
         hidden::<left_out::LeaveOut>(),
+        hidden::<feature::RequestFeature>(),
         hidden::<skill::SaveSkill>(),
         hidden::<skill::RemoveSkill>(),
         hidden::<piece::Show>(),
@@ -623,6 +625,7 @@ const IN_A_FOLDER: &[&str] = &[
     <page::WritePage as Job>::NAME,
     <project::SaveProject as Job>::NAME,
     <skill::SaveSkill as Job>::NAME,
+    <feature::RequestFeature as Job>::NAME,
     <ask::Notify as Job>::NAME,
     <ask::AskPerson as Job>::NAME,
     <delegate::Delegate as Job>::NAME,
@@ -631,12 +634,19 @@ const IN_A_FOLDER: &[&str] = &[
 
 /// What the AI may always do for an idea of its own besides reading. Nobody has asked for it, so everything else is up to
 /// [`Job::UNASKED`], and to how much of that people want.
-const FOR_IDEAS: &[&str] = &[SUGGEST, REPORT, <memory::Remember as Job>::NAME, <script::RunScript as Job>::NAME];
+const FOR_IDEAS: &[&str] = &[
+    SUGGEST,
+    REPORT,
+    REQUEST_FEATURE,
+    <memory::Remember as Job>::NAME,
+    <script::RunScript as Job>::NAME,
+];
 
 /// What is no change that people want to read about afterwards.
 const NO_DEEDS: &[&str] = &[
     SUGGEST,
     REPORT,
+    REQUEST_FEATURE,
     <memory::Remember as Job>::NAME,
     <script::RunScript as Job>::NAME,
     <ask::Notify as Job>::NAME,
@@ -678,6 +688,7 @@ pub const SEARCH_WEB: &str = <web::SearchWeb as Job>::NAME;
 
 pub const SUGGEST: &str = <suggest::Suggest as Job>::NAME;
 pub const REPORT: &str = <suggest::Report as Job>::NAME;
+pub const REQUEST_FEATURE: &str = <feature::RequestFeature as Job>::NAME;
 
 /// The permission to write where everybody at home can read.
 pub const WRITE_HOME: &str = "home:write";
@@ -951,6 +962,7 @@ mod tests {
         "change_files",
         "arrange_photos",
         "remember",
+        "request_feature",
         "write_page",
         "save_skill",
         "show",

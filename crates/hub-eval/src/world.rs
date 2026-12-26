@@ -120,6 +120,7 @@ impl World {
             kept: false,
             weather_service: None,
             sign_in_service: None,
+            issue_service: None,
             mail_service: Some(post.address().into()),
             // No question needs a map, and the real one is large.
             map: Some("http://127.0.0.1:9/no.pmtiles".into()),

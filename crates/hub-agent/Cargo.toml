@@ -24,6 +24,7 @@ hub-changes.workspace = true
 hub-crypto.workspace = true
 hub-dates.workspace = true
 hub-facts.workspace = true
+hub-features.workspace = true
 hub-files.workspace = true
 hub-home.workspace = true
 hub-homes.workspace = true

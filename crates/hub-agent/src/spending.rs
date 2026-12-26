@@ -179,7 +179,7 @@ pub fn what_for(job: &str) -> AiUse {
         "tidying" | "what is worth keeping" | "whether it was said" => AiUse::Wiki,
         "part of the hub" | "few words" | "whether an email says too much" => AiUse::Reading,
         "photos" => AiUse::Photos,
-        "title" | "whether it was done" | "whether they want to share it" | "whether a step needs a yes" => {
+        "title" | "whether it was done" | "whether it was requested before" | "whether they want to share it" | "whether a step needs a yes" => {
             AiUse::Small
         }
         _ => AiUse::Other,

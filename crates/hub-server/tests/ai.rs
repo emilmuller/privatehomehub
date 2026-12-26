@@ -48,6 +48,7 @@ use hub_client::{
         },
         contacts::{Contact, Way, Ways},
         customize::{CustomizationState, Customize},
+        features::FeatureState,
         homes::{self, CALENDARS, SCREENS},
         mail::{
             Answer as Comes, Author, Begins, Change, Did as MailDid, Doubt, Draft, DraftContent, DraftState,
@@ -131,7 +132,12 @@ impl Seen {
 
     /// Whether the hub wants to know if an answer after which nothing was changed is true.
     fn is_about_a_claim(&self) -> bool {
-        self.last().ends_with("Does the answer claim something that no step did?")
+        self.last().ends_with("Does the answer claim something that no step did, or say that the app lacks something?")
+    }
+
+    /// Whether the hub wants to know if somebody has asked for the same feature before.
+    fn is_about_a_request(&self) -> bool {
+        self.last().ends_with("Which one is the same?")
     }
 
     /// Whether the hub wants to know if somebody has to say yes to a step on a website.
@@ -217,7 +223,12 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
             say(*model.shares_from_private.lock().unwrap())
         }
         () if seen.is_about_sharing() => say(*model.shares.lock().unwrap()),
-        () if seen.is_about_a_claim() => say(if seen.last().contains("I have saved it") { "yes" } else { "no" }),
+        () if seen.is_about_a_claim() => say(match seen.last() {
+            last if last.contains("I have saved it") => "claims",
+            last if last.contains("The hub can't do that") => "lacks",
+            _ => "none",
+        }),
+        () if seen.is_about_a_request() => say(if seen.last().contains("Clean the floor") { "1" } else { "none" }),
         () if seen.is_about_a_step() => say(if seen.last().contains("<name>Delete") { "yes" } else { "no" }),
         () => (model.script)(&seen),
     };
@@ -4213,6 +4224,53 @@ async fn an_answer_that_claims_what_was_not_done_is_noticed() {
     };
     assert_eq!(remembered("I like tea").await, (vec!["I have saved it.".into(), "Now I have saved it.".into()], 1));
     assert_eq!(remembered("I like cake").await, (vec!["I have saved it.".into(), "I have saved it.".into()], 1));
+}
+
+#[tokio::test]
+async fn it_notes_what_is_missing() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let note = |title: &str, because: &str| {
+        let missing = "There is no way to control vacuums.";
+        call("request_feature", json!({ "title": title, "missing": missing, "because": because }))
+    };
+    let model = model(&emil, 100_000, move |seen| match seen.last().as_str() {
+        _ if seen.last_is_result() => say("I noted it."),
+        // Said once, the hub has to remind it.
+        last if last.contains("no feature request was added") => note("Start the robot vacuum", "Start the vacuum"),
+        last if last.contains("Start the vacuum") => say("The hub can't do that."),
+        last if last.contains("Clean the floor") => note("Clean the floor at night", "Clean the floor"),
+        _ => note("Water the plants", "I was planning the week"),
+    })
+    .await;
+    let ai = emil.ai();
+    let mut chats = vec![];
+    for words in ["Start the vacuum", "Clean the floor", "What about the plants?"] {
+        let id = new_chat(&ai).await;
+        ai.say(id, words).await.unwrap();
+        let details = until_idle(&ai, id).await;
+        assert_eq!(answers(&details).last().unwrap(), "I noted it.");
+        chats.push(id);
+    }
+    // The second one is the same as the first, so it is one more reason for it.
+    let requests = emil.features().await.unwrap().requests;
+    let short: Vec<_> = requests.iter().map(|request| (request.title.as_str(), request.audience)).collect();
+    assert_eq!(short, [("Water the plants", Audience::Private), ("Start the robot vacuum", Audience::Private)]);
+    let me = Some(emil.me().await.unwrap().person.id);
+    let reasons: Vec<_> = requests[1].reasons.iter().map(|one| (one.words.as_str(), one.person, one.conversation)).collect();
+    assert_eq!(reasons, [("Clean the floor", me, Some(chats[1])), ("Start the vacuum", me, Some(chats[0]))]);
+    // Nobody has said this one.
+    assert_eq!((requests[0].reasons[0].person, requests[0].reasons[0].conversation), (None, Some(chats[2])));
+    assert!(anna.features().await.unwrap().requests.is_empty());
+
+    // What is there already is not asked for again.
+    emil.settle_feature(requests[1].id, FeatureState::Done).await.unwrap();
+    let id = new_chat(&ai).await;
+    ai.say(id, "Clean the floor").await.unwrap();
+    until_idle(&ai, id).await;
+    assert_eq!(emil.feature(requests[1].id).await.unwrap().reasons.len(), 2);
+    let told = model.seen.lock().unwrap().iter().cloned().map(Seen).any(|seen| seen.all().contains("is done"));
+    assert!(told);
 }
 
 #[tokio::test]

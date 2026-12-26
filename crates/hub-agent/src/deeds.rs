@@ -196,7 +196,7 @@ pub const PARTS: [Part; 11] = [
     Part {
         tool: "use_app",
         about: "the app itself: its pages, Home, notices, backups and where they are signed in",
-        names: &["app", "assistant", "home", "notices", "projects", "backups", "devices", "apps"],
+        names: &["app", "features", "assistant", "home", "notices", "projects", "backups", "devices", "apps"],
     },
 ];
 
@@ -415,6 +415,35 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Does an undone change again, or brings back this version of a screen.",
     ),
+    // Feature requests, which request_feature adds
+    deed(
+        "features.list",
+        "GET",
+        "/features",
+        Looks,
+        "",
+        "What is missing in the app and was requested, with what became of it. The person sees it in Settings > Customize and can take a request to GitHub there. Only they can do that, because it is public.",
+    ),
+    deed(
+        "features.change",
+        "PUT",
+        "/features/{id}",
+        Shared,
+        "{ id, title?: string, missing?: string, idea?: string }",
+        "Changes the text of a feature request. No private details in it. Undo it with changes.undo.",
+    )
+    .tells(Tells::WhoeverSeesIt("/features/{id}"))
+    .onto("/features/{id}"),
+    deed(
+        "features.settle",
+        "PUT",
+        "/features/{id}/state",
+        Shared,
+        "{ id, state: \"open\" | \"done\" | \"declined\" }",
+        "Marks a feature request as done, such as when you have built it, or opens it again.",
+    )
+    .tells(Tells::WhoeverSeesIt("/features/{id}")),
+    deed("features.delete", "DELETE", "/features/{id}", Shared, "{ id }", "Undo it with changes.undo."),
     // Projects
     deed(
         "projects.remove",
