@@ -377,6 +377,13 @@ mod tests {
             ..chat.members[0].clone()
         };
         let both = [ai(7, None), ai(8, Some("The Hansens"))];
+        let home = |number: u8| HomeView {
+            key: key(number),
+            name: String::new(),
+            is_mine: number == 1,
+            ai: HomeAi::Here(both[usize::from(number) - 1].address),
+        };
+        chat.homes = vec![home(1)];
         chat.members.push(both[0].clone());
         assert_eq!(
             who_reads(&chat, Some(&opus)),
@@ -384,7 +391,6 @@ mod tests {
         );
 
         chat.members.push(both[1].clone());
-        let home = |number| HomeView { key: key(number), name: String::new(), is_mine: number == 1, ai: HomeAi::Not };
         chat.homes = vec![home(1), home(2)];
         let says = |model: &AiChoice, sends_to: &[&str]| AiModels {
             model: model.clone(),

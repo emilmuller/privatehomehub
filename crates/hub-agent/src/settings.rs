@@ -649,13 +649,13 @@ mod lines {
         // The home does not have it any more, and what is said there still goes nowhere else.
         let mut home = (*settings.get()).clone();
         home.models.retain(|model| model.name != "Big");
-        *settings.current.write().unwrap() = Arc::new(home.clone());
+        *settings.current.write() = Arc::new(home.clone());
         let gone = settings.in_chat(&at_home);
         assert_eq!((name(&gone.now).as_deref(), gone.gone.as_deref()), (Some("Little"), Some("Big")));
         assert!(gone.sends_to.is_empty());
         home.models.retain(|model| model.provider == "Claude");
         home.standins.clear();
-        *settings.current.write().unwrap() = Arc::new(home);
+        *settings.current.write() = Arc::new(home);
         let gone = settings.in_chat(&at_home);
         assert_eq!((gone.now.model, gone.listens), (None, None));
         assert!(gone.sends_to.is_empty());
