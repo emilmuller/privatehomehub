@@ -4515,7 +4515,8 @@ mod integration {
     }
 
     /// What is shown larger, elsewhere or less clearly than it was laid out
-    /// ([`crate::posed`]) is painted into a layer the way it is shown.
+    /// ([`crate::posed`]) is painted into a layer the way it is shown. It is
+    /// still there then, so it doesn't begin to leave.
     #[crate::test]
     fn posed_elements_in_a_layer_match_drawing_without_layers(cx: &mut TestAppContext) {
         use super::decisions::{LayerPage, new_page};
@@ -4538,7 +4539,8 @@ mod integration {
                         let round = round.child(div().size_full().bg(crate::green()));
                         let inside = posed("inside", round).at(Pose::REST.scaled(0.8), Glide::AtOnce);
                         let mark = div().size(px(12.)).bg(crate::red()).child(inside);
-                        posed(index, mark).at(pose, Glide::AtOnce)
+                        let away = Glide::Curve(std::time::Duration::from_secs(1), [0., 0., 1., 1.]);
+                        posed(index, mark).at(pose, Glide::AtOnce).goes(Pose::AWAY, away)
                     });
                     div().flex().children(marks).into_any_element()
                 })),
