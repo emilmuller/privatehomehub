@@ -78,7 +78,8 @@ flowchart LR
     desktop --> dayui[hub-day-ui]
     dayui --> calendarui
     dayui --> accountsui
-    desktop --> accountsui
+    desktop --> connectionsui[hub-connections-ui]
+    connectionsui --> accountsui
     server --> mail[hub-mail]
     mail --> accounts
     mail --> papers
@@ -136,7 +137,7 @@ flowchart LR
     connectors --> safe
     local --> agentfiles
     chatui --> connectorsui[hub-connectors-ui]
-    desktop --> connectorsui
+    connectionsui --> connectorsui
     plugins --> internet
     plugins --> safe
     plugins --> home
@@ -357,7 +358,7 @@ flowchart LR
 | `hub-find-ui` | What the hub has found, for every page that shows it: a line for each hit, the dialog that chooses a source, and an entry of the database that no page shows |
 | `hub-wiki-ui` | The wiki: the list of its pages, a page with its sources and earlier versions, the editor, and the memories. |
 | `hub-mail-ui` | The mail of whoever is signed in: conversations, writing, and letting the hub into a mailbox |
-| `hub-accounts-ui` | Letting the hub into an account at another service, for mail, calendars, both or a subscription, and the page **Accounts** in the settings |
+| `hub-accounts-ui` | Letting the hub into an account at another service, for mail, calendars, both or a subscription, and the list of accounts under **Connections** |
 | `hub-talk-ui` | Hearts and comments, wherever they are shown |
 | `hub-posts-ui` | The page with posts and the wall, the place to write a post or a note, and the wall for the widget and Home |
 | `hub-activity-ui` | The page Activity, and the part of it that belongs to one app |
@@ -370,8 +371,9 @@ flowchart LR
 | `hub-screens-ui` | The pages of the screens that the AI builds |
 | `hub-add-ons-ui` | The add-ons in Settings > Customize: what one can access, trying it in a window of its own, and the dialog that sends a page to another home |
 | `hub-features-ui` | The feature requests in Settings > Customize: the list, a request with its reasons, the dialog that creates an issue on GitHub, and those that send one to another home and show what arrived |
-| `hub-apps-ui` | The screen for connected apps |
-| `hub-connectors-ui` | The page **Connectors** in the settings: finding a server, signing in, and the rights of each tool. Also the form with what a server wants to know, for the chat |
+| `hub-apps-ui` | The apps that use the hub: the list, what each may do, and letting new ones in |
+| `hub-connections-ui` | The page **Connections** in the settings, with everything that the hub is connected with, and the dialog that adds more |
+| `hub-connectors-ui` | The connectors of the assistant: signing in, and the rights of each tool. Its `Finder` is how somebody finds anything to connect. Also the form with what a server wants to know, for the chat |
 | `hub-desktop` | The desktop app |
 | `hub-wording` | Checks that the texts of all other crates follow [wording.md](wording.md), and says what to write instead |
 
@@ -1169,9 +1171,18 @@ The originals are ordinary files, and the paper and its proposals are in the pri
 
 `crates/hub-papers/letters` has made-up letters with what should come out of them, and `cargo run -p hub-papers --example score` measures how often it does. Half of them are only for checking (`--held-out`), so do not look at them while improving the instructions.
 
+## Connections
+
+Everything that the hub is connected with is on one page, **Settings > Connections**: accounts, photo libraries, plugins, connectors, websites that the assistant uses, and the apps that use the hub. Nobody has to know first which of these a service is.
+
+- Every kind is a `Connected` (`connections.rs` in `hub-app`), in the crate that knows it: a view with the ones that are there, and a `ToConnect` for each that somebody can add. `Page::kinds` in `hub-connections-ui` lists them, and that is all it takes to add another kind.
+- "Add connection" has one field for all of them (`Finder` in `hub-connectors-ui`). It searches the names, asks the hub for connectors, and lets every kind say what else it understands (`Connected::understands`): the address of a website, an email address, the code that an app shows. What can only be one thing, such as an email address or a code, is never looked up on the internet.
+- Every line says what the connection is for and who has something from it, with an `AccessChip` or in words. When that is always the same people, `IsFor::Always` says so before anybody connects anything.
+- What somebody brings along once is under Import and not here. A photo library that stays connected is here.
+
 ## Accounts elsewhere
 
-People have one account at Google or iCloud and not one for mail and another for calendars. So somebody signs in once (`hub-accounts`), and the account is then good for as many **parts** as they want: `Mail`, `Calendars`, or `Models` where a subscription can pay for somebody's own AI. Each can be turned on and off at any time without signing in again. **Settings > Accounts** shows all of them that have mail or calendars, what the hub does with each, which servers it asks and how that goes.
+People have one account at Google or iCloud and not one for mail and another for calendars. So somebody signs in once (`hub-accounts`), and the account is then good for as many **parts** as they want: `Mail`, `Calendars`, or `Models` where a subscription can pay for somebody's own AI. Each can be turned on and off at any time without signing in again. **Settings > Connections** shows all of them that have mail or calendars, what the hub does with each, which servers it asks and how that goes.
 
 - `Connections` has everything that is the same for all parts: finding the service, signing in, keeping the password or the key in the safe, and letting go again. A part of the hub that does something with accounts implements `PartOfHub` (`hub-mail/src/account.rs`, `hub-calendar/src/outside/account.rs` and `hub-agent/src/plans.rs`), and `hub-server` hands all of them over. Another part, such as contacts, would be one more of these.
 - What a part has to know about an account, such as its servers, is with the account in the safe under a name of its own (`Account::used_for`). When the last part is turned off, the hub forgets the account.

@@ -10,8 +10,8 @@ use serde_json::json;
 
 use crate::pretend_ai::Say;
 
-/// Always the same one, because the home remembers it.
-const PORT: u16 = 7482;
+/// Always the same one, because the home remembers it. The homes of friends have the ports up to 7482.
+const PORT: u16 = 7489;
 
 /// Goes on for as long as the program does.
 pub async fn start() {
