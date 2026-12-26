@@ -507,9 +507,8 @@ impl Composer {
         let emoji = flyout(
             "emoji",
             Button::icon_only("emoji-button", Icon::Named("react"), "Emoji"),
-            Anchor::TopLeft,
+            Anchor::TopCenter,
             move |_, _| div().children(picker.clone()),
-            cx,
         )
         .open(self.emoji.is_some())
         .on_open_change(cx.listener(|this, is_open: &bool, window, cx| this.offer_emoji(*is_open, window, cx)));

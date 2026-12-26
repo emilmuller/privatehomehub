@@ -207,7 +207,7 @@ impl Editor {
         let editor = cx.weak_entity();
         let there = move |cx: &App| editor.upgrade().map(|editor| editor.read(cx).invited()).unwrap_or_default();
         let button = || Button::new("add-person", "Add a person").icon(Icon::Add).kind(Kind::Subtle);
-        let add_who = cx.new(|cx| AddWho::new(button, Anchor::BottomLeft, there, window, cx));
+        let add_who = cx.new(|cx| AddWho::new(button, Anchor::BottomCenter, there, window, cx));
         cx.subscribe(&add_who, |this, _, WhoPicked(known), cx| {
             match known.contact {
                 Some(audience) => {

@@ -298,7 +298,7 @@ impl Person {
             .icon(Icon::Named("birthday"));
         let sheet = self.birthday.clone();
         let content = move |_: &mut Window, _: &mut App| div().w(px(320.)).child(sheet.clone());
-        flyout("ask-birthday", trigger, Anchor::TopLeft, content, cx).open(self.asks_birthday).on_open_change(
+        flyout("ask-birthday", trigger, Anchor::TopCenter, content).open(self.asks_birthday).on_open_change(
             move |open, window, cx| {
                 this.update(cx, |this, cx| {
                     this.asks_birthday = *open;
@@ -384,7 +384,7 @@ impl Person {
                     )
             }
         };
-        flyout("ask-invite", trigger, Anchor::TopLeft, content, cx).open(self.asks_invite).on_open_change(
+        flyout("ask-invite", trigger, Anchor::TopCenter, content).open(self.asks_invite).on_open_change(
             move |open, _, cx| {
                 this.update(cx, |this, cx| {
                     (this.asks_invite, this.trouble) = (*open, None);

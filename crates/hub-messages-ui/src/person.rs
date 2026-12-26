@@ -128,7 +128,7 @@ impl Render for ShareWith {
         let asks = self.asks.clone();
         let button = Button::new("share-where", "Share location").icon(Icon::Named("place"));
         div().child(
-            flyout("share-where-flyout", button, Anchor::TopLeft, move |_, _| div().children(asks.clone()), cx)
+            flyout("share-where-flyout", button, Anchor::TopCenter, move |_, _| div().children(asks.clone()))
                 .open(self.asks.is_some())
                 .on_open_change(cx.listener(move |this, is_open: &bool, _, cx| this.ask(address, *is_open, cx))),
         )

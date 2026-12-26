@@ -210,27 +210,24 @@ impl Conversation {
             this.chats.read(cx).stop_sharing_location(&ends);
         }));
         let longer = sharing.clone();
-        let time = flyout(
-            ("how-long", id),
-            Button::new(("change-end", id), "Change time"),
-            Anchor::TopRight,
-            move |_, _| div().children(changing.clone()),
-            cx,
-        )
-        .open(is_changing)
-        .on_open_change(cx.listener(move |this, is_open: &bool, _, cx| {
-            this.changing = is_open.then(|| {
-                let (chat, chats) = (this.id, this.chats.clone());
-                let asks = cx.new(|cx| HowLong::new(To::Chat(chat), Some(longer.clone()), chats, cx));
-                cx.subscribe(&asks, |this, _, Done, cx| {
-                    this.changing = None;
-                    cx.notify();
-                })
-                .detach();
-                (longer.id, asks)
-            });
-            cx.notify();
-        }));
+        let time =
+            flyout(("how-long", id), Button::new(("change-end", id), "Change time"), Anchor::TopCenter, move |_, _| {
+                div().children(changing.clone())
+            })
+            .open(is_changing)
+            .on_open_change(cx.listener(move |this, is_open: &bool, _, cx| {
+                this.changing = is_open.then(|| {
+                    let (chat, chats) = (this.id, this.chats.clone());
+                    let asks = cx.new(|cx| HowLong::new(To::Chat(chat), Some(longer.clone()), chats, cx));
+                    cx.subscribe(&asks, |this, _, Done, cx| {
+                        this.changing = None;
+                        cx.notify();
+                    })
+                    .detach();
+                    (longer.id, asks)
+                });
+                cx.notify();
+            }));
 
         let ai = match (sharing.with_ai, HomeAssistant::called(cx)) {
             (true, ai) => format!("Stop sharing with {ai}"),
