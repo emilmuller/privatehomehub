@@ -1,7 +1,0 @@
-196802
-   200c0   3028 1920x48 at 0,1032 style 96000000 ex 88 owner 0 [Shell_TrayWnd] 
-   1008e   2888 420x192 at 589,449 style 94c801c5 ex 10101 owner 2003a [#32770] System Properties
-   30108   3028 1905x4 at 15,0 style 94000000 ex 8200080 owner 0 [EdgeUiInputTopWndClass] 
-   300c2  10176 160x28 at -32000,-32000 style 34cf0000 ex 200100 owner 0 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
-   100dc   3028 1920x1080 at 0,0 style 96000000 ex 200080 owner 0 [Progman] Program Manager   <- in front
-
