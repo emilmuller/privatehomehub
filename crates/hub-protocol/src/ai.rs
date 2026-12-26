@@ -771,6 +771,9 @@ pub struct Helper {
     pub dollars: f64,
     /// How long it has worked until now.
     pub milliseconds: u64,
+    /// Someone stopped it before it was done.
+    #[serde(default)]
+    pub was_stopped: bool,
 }
 
 /// A conversation with everything there is to show.

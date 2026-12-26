@@ -1032,6 +1032,9 @@ async fn helpers_think_like_the_chat_unless_they_are_told_otherwise() {
             () if last.contains("go outside") => {
                 call("delegate", json!({ "title": "Four", "task": "count to four", "model": "Away" }))
             }
+            () if last.contains("count at home") => {
+                call("delegate", json!({ "title": "Five", "task": "count to two", "model": "Home" }))
+            }
             () if last.contains("start it again") => {
                 call("delegate", json!({ "title": "one", "task": "which number was it", "model": "Home" }))
             }
@@ -1097,6 +1100,17 @@ async fn helpers_think_like_the_chat_unless_they_are_told_otherwise() {
     assert_eq!((slow.title.as_str(), slow.state), ("Slow", ConversationState::Working));
     ai.stop(slow.id).await.unwrap();
     until(&ai, id, "that it hears about it", |details| answers(details).pop().unwrap() == "Then without it.").await;
+    let stopped: Vec<_> = ai.helpers(id).await.unwrap().iter().map(|one| one.was_stopped).collect();
+    assert_eq!(stopped, [false, false, true]);
+
+    // Another model thinks as hard as somebody has chosen for all of their chats.
+    ai.choose_effort(Some(AiEffort::High)).await.unwrap();
+    let id = new_chat(&ai).await;
+    let change = ConversationChange { model: Some("Away".into()), ..ConversationChange::default() };
+    ai.change(id, &change).await.unwrap();
+    ai.say(id, "Please count at home").await.unwrap();
+    until_idle(&ai, id).await;
+    assert_eq!(how(&ai.helpers(id).await.unwrap()[0]), ("Five".into(), "Home".into(), AiEffort::High));
 
     // What is said to a model at home stays there.
     let id = new_chat(&ai).await;

@@ -164,6 +164,9 @@ impl Helpers {
             }
             ConversationState::Waiting => Icon::Comment.size(px(16.)).text_color(c.waiting_text).into_any_element(),
             ConversationState::Failed => Icon::Warning.size(px(16.)).text_color(c.waiting_text).into_any_element(),
+            ConversationState::Idle if helper.was_stopped => {
+                Icon::Named("stop").size(px(16.)).text_color(c.text_tertiary).into_any_element()
+            }
             ConversationState::Idle => Icon::Check.size(px(16.)).text_color(c.text_tertiary).into_any_element(),
         };
         let now = match chat.state {
@@ -172,6 +175,7 @@ impl Helpers {
                 chat.asks.clone().or(helper.doing.clone()).unwrap_or_else(|| "Waiting for an answer".into())
             }
             ConversationState::Failed => chat.problem.clone().unwrap_or_else(|| "Failed".into()),
+            ConversationState::Idle if helper.was_stopped => "Stopped".into(),
             ConversationState::Idle => "Done".into(),
         };
         let since = if chat.state == ConversationState::Working { self.at.elapsed().as_millis() as u64 } else { 0 };

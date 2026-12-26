@@ -312,6 +312,7 @@ pub struct HelperWork {
     pub steps: i64,
     pub milliseconds: i64,
     pub dollars: f64,
+    pub was_stopped: bool,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -733,11 +734,12 @@ impl Books {
     /// How much the helpers of this conversation have done until now.
     pub async fn work_of_helpers(&self, parent: Uuid) -> Result<HashMap<Uuid, HelperWork>> {
         let rows: Vec<HelperWork> = sqlx::query_as(
-            "select c.id, r.steps, r.milliseconds, e.dollars from conversations c
+            "select c.id, r.steps, r.milliseconds, r.was_stopped, e.dollars from conversations c
                  cross join lateral (
                      select coalesce(sum(steps), 0)::bigint as steps,
                          coalesce(sum(extract(epoch from coalesce(ended_at, now()) - started_at) * 1000), 0)::bigint
-                             as milliseconds
+                             as milliseconds,
+                         coalesce((array_agg(state order by id desc))[1] = 'stopped', false) as was_stopped
                      from runs where conversation_id = c.id
                  ) r
                  cross join lateral (

@@ -63,7 +63,8 @@ pub async fn give(work: &Work, order: Order) -> Result<String, Failure> {
         None => {
             let line = account.line(&work.talk.shown).await?;
             let mine = line.first().ok_or_else(|| Failure("There is no model to work with".into()))?;
-            let (model, effort) = brain(mine, work.talk.shown.effort, &account.models(), &order)?;
+            let chosen = account.wishes_in(&work.talk.shown).await?.effort;
+            let (model, effort) = brain(mine, chosen, &account.models(), &order)?;
             let new = NewHelper { title, model: &model, effort, project: order.project, secrecy: &work.secrecy() };
             let helper = account.books.new_helper(parent, &new).await?;
             let with = match model == mine.choice.name {
@@ -96,7 +97,8 @@ fn is_called(name: &str, wished: &str) -> bool {
     name.eq_ignore_ascii_case(wished.trim())
 }
 
-/// With which model a new helper thinks, and how hard. `effort` is what somebody chose for the conversation.
+/// With which model a new helper thinks, and how hard. `effort` is what somebody chose for the conversation or for
+/// all of theirs.
 fn brain(
     mine: &Candidate,
     effort: Option<AiEffort>,
@@ -198,6 +200,7 @@ pub async fn all(account: &Arc<Account>, parent: uuid::Uuid) -> sqlx::Result<Vec
             steps: done.steps.try_into().unwrap_or(0),
             milliseconds: done.milliseconds.try_into().unwrap_or(0),
             dollars: done.dollars,
+            was_stopped: done.was_stopped,
             conversation: talk.shown,
         });
     }
