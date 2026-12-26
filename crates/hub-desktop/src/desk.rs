@@ -528,7 +528,9 @@ pub fn switch_user(to: Option<Person>, cx: &mut App) {
 /// The same when nobody is there. They come back with their code or their passkey.
 pub fn lock(cx: &mut App) {
     let Some(person) = remember::known(&Account::session(cx)) else { return };
-    let had_windows = !cx.windows().is_empty();
+    let had_windows = on_desktop::other_windows(cx) > 0;
+    // They stay on the desktop, without anything in them, and are a way back, too.
+    hub_widgets_ui::lock(show_door, cx);
     let ready = desktop::sign_out(cx);
     go_out(Arrival::Locked(person), ready, cx);
     if cx.global::<Desk>().home.is_none() && had_windows {
