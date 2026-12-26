@@ -110,11 +110,27 @@ public static class Bar {
       Thread.Sleep(20); }
     if (since >= 0) { said.AppendFormat("still over {0} after {1:0.00} s\n", over, clock.Elapsed.TotalSeconds - since); worst = Math.Max(worst, clock.Elapsed.TotalSeconds - since); }
     said.AppendFormat("{0} looks, worst {1:0.00} s\n", looks, worst); return said.ToString(); }
+  // The same, and what the taskbar itself tells whoever listens to it.
+  public static string Listen(double seconds) {
+    var said = new StringBuilder(); var clock = Stopwatch.StartNew(); var bar = AutomationElement.FromHandle(FindWindow("Shell_TrayWnd", null));
+    StructureChangedEventHandler heard = (o, e) => { lock (said) said.AppendFormat("{0,6:0.00} told: {1}\n", clock.Elapsed.TotalSeconds, e.StructureChangeType); };
+    AutomationPropertyChangedEventHandler moved = (o, e) => { lock (said) said.AppendFormat("{0,6:0.00} told: {1} of {2}\n", clock.Elapsed.TotalSeconds, e.Property.ProgrammaticName, ((AutomationElement)o).Current.Name); };
+    Automation.AddStructureChangedEventHandler(bar, TreeScope.Subtree, heard);
+    Automation.AddAutomationPropertyChangedEventHandler(bar, TreeScope.Subtree, moved, AutomationElement.BoundingRectangleProperty, AutomationElement.NameProperty);
+    int count = -1, end = 0; string at = null;
+    while (clock.Elapsed.TotalSeconds < seconds) {
+      var all = Buttons(); var f = Field(); int last = 0; foreach (var b in all) if (b.Id.StartsWith("Window") || b.Id.StartsWith("Appid")) last = Math.Max(last, b.Right);
+      var now = f == null ? "hidden" : f[0] + "-" + f[2];
+      if (all.Count != count || last != end || now != at) { count = all.Count; end = last; at = now; lock (said) said.AppendFormat("{0,6:0.00} {1} buttons, the last ends at {2}, field {3}{4}\n", clock.Elapsed.TotalSeconds, count, end, now, f != null && last > f[0] ? "  <- under it" : ""); }
+      Thread.Sleep(60); }
+    Automation.RemoveAllEventHandlers(); return said.ToString(); }
   // What stands in menus and in the Start menu.
+  public static bool NotOnBar = false;
   public static string Find(string words, bool click) {
     var said = new StringBuilder(); var skip = new[] { "homehub", "powershell", "WindowsTerminal", "conhost", "notepad", "Notepad" };
     foreach (AutomationElement top in AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition)) {
       try { if (Array.IndexOf(skip, Process.GetProcessById(top.Current.ProcessId).ProcessName) >= 0) continue; } catch { continue; }
+      if (NotOnBar && top.Current.ClassName == "Shell_TrayWnd") continue;
       AutomationElementCollection all; try { all = top.FindAll(TreeScope.Descendants, Condition.TrueCondition); } catch { continue; }
       foreach (AutomationElement e in all) { try {
         var name = e.Current.Name; if (name == null || name.IndexOf(words, StringComparison.OrdinalIgnoreCase) < 0) continue;
@@ -137,7 +153,7 @@ function Strip($name) {
 function Hub { Get-Process homehub -ErrorAction SilentlyContinue | Select-Object -First 1 }
 $programs = "$env:LOCALAPPDATA\Programs\PrivateHomeHub"
 function App { (Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter homehub.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
-function CloseHub($title = $null) { "closed: $([Win]::CloseAll((Hub).Id, $title))" }
+function CloseHub($title = [NullString]::Value) { "closed: $([Win]::CloseAll((Hub).Id, $title))" }
 $env:HOMEHUB_SIGN_IN = 'alice:123'; $env:HOMEHUB_MARK = 'off'
 
 function Open($what) { Start-Process $app -ArgumentList $what }
