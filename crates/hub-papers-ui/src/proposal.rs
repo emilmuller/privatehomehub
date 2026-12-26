@@ -283,8 +283,6 @@ fn leaf(date: Option<Date>, color: gpui_kit::Hsla, style: &Style) -> Div {
         .h(high(60.))
         .rounded(px(10.))
         .overflow_hidden()
-        .border_1()
-        .border_color(c.card_border)
         .bg(c.control);
     let small = |words: String| div().text_fine(&style).font_weight(FontWeight::SEMIBOLD).child(words);
     let Some(date) = date else {

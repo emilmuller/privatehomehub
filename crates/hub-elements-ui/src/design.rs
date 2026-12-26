@@ -202,7 +202,7 @@ impl Artist<'_, '_, '_, '_> {
             }
         }
         this = self.placed(this, node, &look, around, path);
-        this = self.painted(this, &paint, &look, &around.on, has_surface);
+        this = self.painted(this, &paint, &look, &around.on);
         this = match node {
             Node { words: spans, .. } if !spans.is_empty() => {
                 this.child(self.words(spans, &look.inks, &words, path, &inner))
@@ -465,7 +465,7 @@ impl Artist<'_, '_, '_, '_> {
         if place.cuts { this.overflow_hidden() } else { this }
     }
 
-    fn painted(&mut self, this: Div, paint: &Paint, look: &Look, behind: &Surface, has_surface: bool) -> Div {
+    fn painted(&mut self, this: Div, paint: &Paint, look: &Look, behind: &Surface) -> Div {
         let points = self.points;
         let is_solid = match &look.back {
             Back::Plain(color) => color.0[3] >= 1.,
@@ -488,18 +488,11 @@ impl Artist<'_, '_, '_, '_> {
             let color = stops.iter().skip(1).fold(stops[0].0, |mixed, (color, _)| look::color(mixed, *color, 0.5));
             shadows.push(BoxShadow::new(px(0.), px(0.), hsla(color)).blur_radius(px(blur * points)));
         }
-        let is_card = has_surface
-            && paint.back == Some(Fill::Plain(Ink::role(Role::Card)))
-            && paint.border == [0.; 4]
-            && !behind.own
-            && !casts;
-        let border = if is_card { [1.; 4] } else { look.border };
-        if border != [0.; 4] {
-            let edge = if is_card { self.draw.style.colors.card_border } else { hsla(look.edge) };
-            let [top, right, bottom, left] = border.map(|side| Some(px(side).into()));
+        if look.border != [0.; 4] {
+            let [top, right, bottom, left] = look.border.map(|side| Some(px(side).into()));
             let widths = &mut this.style().border_widths;
             (widths.top, widths.right, widths.bottom, widths.left) = (top, right, bottom, left);
-            this = this.border_color(edge).when(paint.dashed, |this| this.border_dashed());
+            this = this.border_color(hsla(look.edge)).when(paint.dashed, |this| this.border_dashed());
         }
         this = round(this, self.corners(look.radius));
         if !shadows.is_empty() {

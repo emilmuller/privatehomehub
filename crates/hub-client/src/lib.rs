@@ -8,6 +8,7 @@
 //!
 //! All futures need a tokio runtime.
 
+mod access;
 mod accounts;
 mod ai;
 mod apps;
@@ -25,6 +26,7 @@ mod emergency;
 mod error;
 mod events;
 mod facts;
+mod features;
 mod files;
 mod find;
 mod front;

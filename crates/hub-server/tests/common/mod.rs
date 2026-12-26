@@ -4,6 +4,7 @@
 pub mod friends;
 pub mod model;
 pub mod people;
+pub mod ways;
 
 use std::{
     path::{Path, PathBuf},
@@ -57,6 +58,9 @@ impl Drop for Folder {
     }
 }
 
+/// What a test prints when it fails. `RUST_LOG` can ask for more.
+const LOG: &str = "warn,hub_server=info,hub_messenger=debug,hub_homes=debug,hub_bridge=debug";
+
 impl TestHub {
     pub async fn start() -> Self {
         Self::start_on("127.0.0.1:0").await
@@ -68,7 +72,7 @@ impl TestHub {
 
     pub async fn start_with(change: impl FnOnce(&mut Config)) -> Self {
         let _ = tracing_subscriber::fmt()
-            .with_env_filter("warn,hub_server=info,hub_messenger=debug,hub_homes=debug,hub_bridge=debug")
+            .with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| LOG.into()))
             .with_test_writer()
             .try_init();
         let folder = tempfile::tempdir().unwrap();
@@ -141,6 +145,7 @@ pub fn config(data: &Path, listen: &str) -> Config {
         kept: false,
         weather_service: None,
         sign_in_service: None,
+        issue_service: None,
         mail_service: None,
         // No test needs a map, and the real one is large.
         map: Some("http://127.0.0.1:9/no.pmtiles".into()),

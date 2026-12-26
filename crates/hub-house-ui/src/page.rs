@@ -364,14 +364,12 @@ impl RenderOnce for Scene {
             .py(px(7.))
             .rounded(style.metrics.card_radius)
             .bg(c.card)
-            .border_1()
-            .border_color(c.card_border)
             .child(icon)
             .child(div().text_strong(&style).child(name))
             .map(|this| match reachable {
                 false => this.opacity(0.5),
                 true => this
-                    .hover(|this| this.bg(c.subtle_hover).border_color(c.selected_border))
+                    .hover(|this| this.bg(c.control_hover))
                     .active(|this| this.bg(c.subtle_pressed))
                     .reachable(cx)
                     .on_click(move |_, window, cx| {
@@ -418,8 +416,8 @@ fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
             .pr(px(if has_button { 6. } else { 16. }))
             .rounded(px(12.))
             .map(|this| match note.weight {
-                Weight::Danger => this.bg(c.critical_background).border_1().border_color(c.critical.opacity(0.4)),
-                Weight::Mind => this.bg(c.waiting_background).border_1().border_color(c.waiting.opacity(0.35)),
+                Weight::Danger => this.bg(c.critical_background),
+                Weight::Mind => this.bg(c.waiting_background),
                 Weight::Fine => this.child(paper(px(12.))),
             })
             // One thing leads to what it can do. Several are on the page anyway.

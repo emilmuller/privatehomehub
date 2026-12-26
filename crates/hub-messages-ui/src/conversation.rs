@@ -17,7 +17,9 @@ use gpui_kit::{
     MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, StyleRefinement, Subscription, Window, anchored,
     deferred, div, point, px,
 };
-use hub_app::{Account, DraggedFiles, TasksOf, add_to_do, did_not_work, failure, gone, online};
+use hub_app::{
+    Account, DraggedFiles, TasksOf, add_to_do, did_not_work, failure, gone, online, words::listed,
+};
 use hub_chat_ui::{
     InChat, Moved, Transcript,
     bubble::{self, Side, WIDTH},
@@ -41,7 +43,7 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, Mood, OnGlass, PickedEmoji, StyledText, cheer,
     floats_below, glass, high, messages,
     motion::{Appears, Moves as _, USUAL, pop},
-    pt, smooth,
+    pt, region, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -214,7 +216,7 @@ impl Conversation {
             cx.notify();
             return;
         };
-        let new = rows(&chat, chats.writers(&chat), self.new_after, &ZonedDateTime::now());
+        let new = rows(&chat, chats.writers(&chat), self.new_after, &ZonedDateTime::now(), region());
         let is_first = self.chat.is_none();
         self.chat = Some(chat);
 
@@ -477,8 +479,7 @@ impl Conversation {
                 Some(home) => format!("This is the start of your chat with {name} from {home}."),
                 None => format!("This is the start of your chat with {name}."),
             },
-            (_, [names @ .., last]) if !names.is_empty() => format!("With {} and {last}.", names.join(", ")),
-            (_, [name, ..]) => format!("With {name}."),
+            (_, names) => format!("With {}.", listed(names)),
         };
         let secret = format!("Messages are end-to-end encrypted. Only {} can read them.", readers(chat));
         div()
@@ -959,7 +960,7 @@ impl Conversation {
                 .rounded_full()
                 .bg(c.flyout)
                 .border_1()
-                .border_color(if is_mine { c.accent } else { c.card_border })
+                .border_color(if is_mine { c.accent } else { c.edge })
                 .shadow_sm()
                 .hover(|this| this.border_color(c.accent))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1052,8 +1053,8 @@ impl Conversation {
         let names: Vec<&str> = writers.iter().map(|writer| first_name(&writer.name)).collect();
         let words = match names.as_slice() {
             [name] => format!("{name} is typing…"),
-            [names @ .., last] => format!("{} and {last} are typing…", names.join(", ")),
             [] => String::new(),
+            names => format!("{} are typing…", listed(names)),
         };
         let front = match writers {
             [writer] if writer.is_ai => ai_face(0, writer.home.as_deref(), FACE, (Mood::Thinking, 0), cx),

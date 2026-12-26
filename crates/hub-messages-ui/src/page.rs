@@ -9,14 +9,15 @@ use gpui_kit::{
     Stateful, Subscription, Task, Window, div, px,
 };
 use hub_app::{
-    BRING, Go, Hit, HubIs, InTab, Reference, Sign, Taker, Thing, go_to, go_to_and, keep_in, kept, own_window, show,
-    show_and, words::capital,
+    AccessChip, BRING, Fact, Go, Hit, HubIs, InTab, Reference, Sign, Taker, Thing, go_to, go_to_and, keep_in, kept,
+    own_window, show, show_and,
+    words::{capital, listed, short_time},
 };
-use hub_chat_ui::days::short_time;
+use hub_chat_ui::where_it_goes;
 use hub_client::{
     Source,
-    messenger::{Address, Body, ChatKind, ChatView, Emblem, MemberRole, MemberView, Message},
-    protocol::HubKey,
+    messenger::{Address, Body, ChatKind, ChatView, Emblem, HomeAi, MemberRole, MemberView, Message},
+    protocol::{Audience, HubKey},
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
@@ -45,6 +46,8 @@ const LIST: &str = "chats-list";
 const LIST_WIDTH: f32 = 292.;
 /// With less over a chat, its tools say less, so that its name keeps its room.
 const ROOM_FOR_WORDS: f32 = 640.;
+/// Who can read the chat is only an icon with less.
+const ROOM_FOR_ACCESS: f32 = 780.;
 /// With more than this, there is a button for each kind of call.
 const ROOM_FOR_CALLS: f32 = 500.;
 /// With less room than this there is only the list.
@@ -604,6 +607,11 @@ impl Messages {
             let button = Button::icon_only("live-locations", Icon::Named("place"), name).on_click(lead);
             toolbar = toolbar.right(div().text_color(c.waiting_text).child(button));
         }
+        if !chat.gone {
+            let access = who_sees_it(chat, cx);
+            let access = if has_words && room >= wide(ROOM_FOR_ACCESS) { access } else { access.icon_only() };
+            toolbar = toolbar.right(div().pr(px(6.)).child(access));
+        }
         if let Some(ai) = ai {
             toolbar = toolbar.right(div().pr(px(6.)).child(ai));
         }
@@ -1047,6 +1055,37 @@ enum Beside {
     /// One from another app.
     Old(Entity<OldTalk>),
     Nothing,
+}
+
+/// Who can read a chat, and what the assistants in it do with that.
+fn who_sees_it(chat: &ChatView, cx: &mut App) -> AccessChip {
+    let mut names: Vec<String> = others(chat)
+        .map(|member| match &member.home {
+            Some(home) => format!("{} ({home})", member.name),
+            None => member.name.clone(),
+        })
+        .collect();
+    let words = match names.as_slice() {
+        [one] => format!("You and {}", first_name(one)),
+        _ => "Members".to_owned(),
+    };
+    names.insert(0, "You".into());
+    let mut facts = vec![Fact::end_to_end()];
+    if chat.ais().next().is_some() {
+        facts = vec![
+            Fact::new(Icon::Lock, "End-to-end encrypted. Only members can read it."),
+            Fact::new(Icon::Assistant, format!("{} can read it as a member.", capital(&all_called(chat)))),
+        ];
+    }
+    if chat.my_home().is_some_and(|home| matches!(home.ai, HomeAi::Here(_))) {
+        facts.push(Fact::new(Icon::Cloud, where_it_goes("What your home's assistant reads", cx)));
+    }
+    let mut elsewhere: Vec<&str> = chat.ais().filter_map(|ai| ai.home.as_deref()).collect();
+    elsewhere.dedup();
+    facts.extend(elsewhere.into_iter().map(|home| {
+        Fact::new(Icon::Named("homes"), format!("The assistant from {home} uses models chosen by that home."))
+    }));
+    AccessChip::of("chat-access", Audience::Private, listed(&names), facts).words(words)
 }
 
 impl Render for Messages {

@@ -26,7 +26,7 @@ use hub_client::{
 use jiff::ToSpan;
 use serde_json::{Value, json};
 
-use crate::{coding, day, designs, ideas, letters, mail, photos, pretend_web, projects, tasks, wiki};
+use crate::{access, coding, day, designs, ideas, letters, mail, photos, posts, pretend_web, projects, tasks, wiki};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -326,6 +326,9 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("Decide whether that needs a yes") {
         return Say { text: if about("order") { "yes" } else { "no" }, ..Say::default() };
     }
+    if is_told("Someone who lives here is about to share something") {
+        return access::second_look(&question);
+    }
     if is_told("Somebody writes to their assistant") {
         return Say { text: goes_to(&question), ..Say::default() };
     }
@@ -338,6 +341,9 @@ fn decide(messages: &[Value]) -> Say {
         let number = said.and_then(|line| line.split(' ').next()?.parse::<u32>().ok());
         let made = number.map(|number| format!("{number}: Mia cannot have strawberries, she gets a rash"));
         return Say { made: made.unwrap_or_else(|| "none".into()), ..Say::default() };
+    }
+    if is_told("A family has a wall at home for short notes") {
+        return Say { made: posts::ends(&question), ..Say::default() };
     }
     if is_told("a sentence that someone wants to keep of them for years") {
         return Say { text: "yes", ..Say::default() };
@@ -399,6 +405,12 @@ fn decide(messages: &[Value]) -> Say {
             _ => Say { text: letters::about(&messages.last().map(text).unwrap_or_default()), ..Say::default() },
         };
     }
+    if is_told("has an assistant that takes care of what comes in") {
+        return Say { calls: vec![("decide", mail::arrivals::decided(&question))], ..Say::default() };
+    }
+    if is_told("Something came in for") {
+        return mail::arrivals::work(&question, turn);
+    }
     if is_told("You sort the new mail of one person") {
         return Say { calls: vec![("sort_mail", mail::sorted(&question))], ..Say::default() };
     }
@@ -425,6 +437,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("boarding pass") => "The flight to Lisbon",
             () if about("game of snake") => "Snake and other programs",
             () if about("bread") => "Bread in the oven",
+            () if about("personal number") => "Emma's personal number",
             () if about("next bus") => "The next bus",
             () if about("mortgage") => "The mortgage",
             () if about("sits where") => "Seats at the table",
@@ -473,6 +486,11 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("game night") {
         return game_nights().turn(turn);
+    }
+    if about("personal number") {
+        // The hub may add a note after the result.
+        let result = messages[since..].iter().rfind(|message| message["role"] == "tool").map(text);
+        return access::personal_number(turn, &result.unwrap_or_default());
     }
     if about("shopping") {
         return shopping(turn);
