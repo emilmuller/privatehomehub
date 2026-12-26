@@ -8,7 +8,7 @@ pub mod computers;
 pub mod page;
 pub mod record;
 
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,15 @@ use self::{
     computer::{FileChange, Picture, RunningCommand},
     record::Record,
 };
-use crate::{Audience, access::Saved, activity::Sent, changes::ChangedThing, notices::Notice, screens::Look};
+use crate::{
+    Audience,
+    access::Saved,
+    activity::Sent,
+    changes::ChangedThing,
+    connectors::{Form, FormAnswers},
+    notices::Notice,
+    screens::Look,
+};
 
 /// Whether the AI can be used, and what this person may choose from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1079,8 +1087,41 @@ pub enum WaitsFor {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sign_in: Option<String>,
     },
+    /// A connector wants to know something before it goes on. [`Answer::Filled`] tells it, and with [`Answer::Deny`] it has to
+    /// do without.
+    Form { form: Form },
+    /// A connector does not let the hub in any more, so the person signs in there. It goes on by itself then, or with
+    /// [`Answer::AllowOnce`].
+    SignIn {
+        connector: Uuid,
+        /// What the person calls it, such as `GitHub`.
+        name: String,
+        /// Why, if it is more than that they are signed out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     /// That computer has to do it.
     Computer { device_id: Uuid },
+}
+
+impl WaitsFor {
+    /// What somebody has to do, in a line for people. `None` if nobody has to do anything.
+    pub fn question(&self) -> Option<Cow<'_, str>> {
+        Some(match self {
+            Self::Approval { question, .. }
+            | Self::Question { question, .. }
+            | Self::WhoSees { question, .. }
+            | Self::Folder { question, .. } => question.into(),
+            Self::Preview { summary, .. } => summary.into(),
+            Self::TakeOver { what, .. } => what.into(),
+            Self::Form { form } => match form.questions.first() {
+                Some(question) => format!("{}: {}", form.connector, question.message).into(),
+                None => format!("{} needs an answer", form.connector).into(),
+            },
+            Self::SignIn { name, .. } => format!("Sign in to {name}").into(),
+            Self::Computer { .. } => return None,
+        })
+    }
 }
 
 /// People at home who may see something.
@@ -1162,6 +1203,10 @@ pub enum Answer {
     /// These people can see it, and nobody else.
     SeenBy {
         viewers: Viewers,
+    },
+    /// What somebody filled in for a connector.
+    Filled {
+        answers: FormAnswers,
     },
 }
 

@@ -44,6 +44,7 @@ mod reading;
 mod schedule;
 pub mod screen;
 mod script;
+pub mod served;
 mod skill;
 mod suggest;
 mod toolbox;
@@ -68,20 +69,25 @@ pub use suggest::{ReportInput, SuggestInput};
 pub use toolbox::{BROWSER, DATA, DESIGN, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
 pub use words::Words;
 
+use served::Kit;
+
 use std::{
     collections::HashMap,
     marker::PhantomData,
+    ops::Deref,
     sync::{Arc, LazyLock, Mutex},
 };
 
 use futures::future::BoxFuture;
 use hub_ai::ToolDefinition;
+use hub_connectors::{Said, Then};
 use hub_home::{Doer, Entry};
 use hub_protocol::{
     Audience,
     access::Saved,
     activity::Sent,
     ai::{Area, Autonomy, ConversationKind, WaitsFor},
+    connectors::Form,
     screens::Look,
 };
 use schemars::JsonSchema;
@@ -214,11 +220,31 @@ impl Work {
 pub struct Output {
     pub text: String,
     pub secrecy: Secrecy,
+    /// Set when it turned out on the way that somebody has to do something first. Then the text says nothing.
+    pub waits: Option<Box<Waits>>,
+}
+
+/// What a call has to wait for that nobody knew before it ran.
+pub struct Waits {
+    pub on: WaitsFor,
+    /// How it goes on. Without that, it runs once more from the beginning.
+    pub then: Option<Then>,
+}
+
+/// What a call came to.
+pub enum Done {
+    /// For the AI.
+    Said(String),
+    Waits(Box<Waits>),
 }
 
 impl Output {
     pub fn new(text: impl Into<String>, secrecy: impl Into<Secrecy>) -> Self {
-        Self { text: text.into(), secrecy: secrecy.into() }
+        Self { text: text.into(), secrecy: secrecy.into(), waits: None }
+    }
+
+    pub fn waits(on: WaitsFor, then: Option<Then>) -> Self {
+        Self { waits: Some(Box::new(Waits { on, then })), ..Self::new("", Secrecy::Open) }
     }
 }
 
@@ -325,9 +351,10 @@ trait Job: Send + Sync + 'static {
     fn run(work: &Work, input: Self::Input) -> impl Future<Output = Result<Output, Failure>> + Send;
 }
 
-/// A [`Job`] whose types are hidden, so that all of them fit into one list.
+/// Either a [`Job`] whose types are hidden, so that all of them fit into one list, or what a connector offers, see
+/// [`served`].
 pub trait Tool: Send + Sync {
-    fn name(&self) -> &'static str;
+    fn name(&self) -> &str;
     fn changes(&self) -> bool;
     fn is_on_the_computer(&self) -> bool;
     fn is_offered(&self, talk: &Talk) -> bool;
@@ -342,6 +369,33 @@ pub trait Tool: Send + Sync {
     fn preview<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Shown>, Failure>>;
     fn sent<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Vec<Sent>, Failure>>;
     fn run<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Output, Failure>>;
+
+    /// Keeps it where the person sees and changes it that they always allow this. `false` if the permissions of the AI are
+    /// the place for that.
+    fn allow_always(&self, _work: &Work) -> Result<bool, Failure> {
+        Ok(false)
+    }
+
+    fn served(&self) -> Option<&served::Served> {
+        None
+    }
+}
+
+/// One of the tools of the hub, or one of a connector.
+pub enum Found {
+    Own(&'static dyn Tool),
+    Served(Arc<served::Served>),
+}
+
+impl Deref for Found {
+    type Target = dyn Tool;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Own(tool) => *tool,
+            Self::Served(tool) => &**tool,
+        }
+    }
 }
 
 struct Hidden<J>(PhantomData<fn() -> J>);
@@ -705,12 +759,30 @@ pub const REPORT: &str = <suggest::Report as Job>::NAME;
 /// The permission to write where everybody at home can read.
 pub const WRITE_HOME: &str = "home:write";
 
-pub fn find(name: &str) -> Option<&'static dyn Tool> {
+/// One of the tools of the hub itself.
+pub fn own(name: &str) -> Option<&'static dyn Tool> {
     TOOLS.iter().find(|tool| tool.name() == name).map(|tool| &**tool)
 }
 
-pub fn offered(account: &Account, talk: &Talk) -> impl Iterator<Item = &'static dyn Tool> {
+pub fn find(account: &Account, name: &str) -> Option<Found> {
+    own(name).map(Found::Own).or_else(|| served::find(account, name).map(Found::Served))
+}
+
+/// Whether a call of it could change something. Whatever is not known could.
+pub fn changes(account: &Account, name: &str) -> bool {
+    find(account, name).is_none_or(|tool| tool.changes())
+}
+
+fn offered(account: &Account, talk: &Talk) -> impl Iterator<Item = &'static dyn Tool> {
     TOOLS.iter().map(|tool| &**tool).filter(|tool| is_offered(*tool, account, talk))
+}
+
+/// The connectors that this conversation can use.
+fn kits(account: &Account, talk: &Talk) -> Vec<Kit> {
+    let mut kits = served::kits(account);
+    kits.iter_mut().for_each(|kit| kit.tools.retain(|tool| is_offered(&**tool, account, talk)));
+    kits.retain(|kit| !kit.tools.is_empty());
+    kits
 }
 
 pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
@@ -748,7 +820,10 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         && (!is_report || account.autonomy() >= Autonomy::HelpsOut)
         && (!is_mail || has_mail(account))
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
-        && (!is_in_a_folder || tool.is_on_the_computer() || IN_A_FOLDER.contains(&tool.name()))
+        && (!is_in_a_folder
+            || tool.is_on_the_computer()
+            || IN_A_FOLDER.contains(&tool.name())
+            || tool.served().is_some())
         && (is_for_a_person || !tool.is_on_the_computer() && tool.name() != USE_COMPUTER)
         && (!matches!(account.works_for, WorksFor::Home | WorksFor::Group(_))
             || !FOR_PEOPLE.contains(&tool.name()) && (is_tidying || !is_deed && !ONLY_OF_SOMEBODY.contains(&tool.name())))
@@ -770,7 +845,10 @@ fn has_mail(account: &Account) -> bool {
 }
 
 pub fn title(name: &str, input: &Value) -> String {
-    let title = match find(name) {
+    if let Some(title) = served::title(name) {
+        return title;
+    }
+    let title = match own(name) {
         Some(tool) => tool.title(input),
         // It was a tool once, and said what it did.
         None => input["what"].as_str().unwrap_or_default().to_owned(),
@@ -799,6 +877,9 @@ pub fn about_permission(key: &str) -> String {
     }
     if let Some(host) = key.strip_prefix("web:") {
         return format!("Use {host} after reading private information");
+    }
+    if let Some((_, name)) = key.strip_prefix("connector:").and_then(|rest| rest.split_once(":tells:")) {
+        return format!("Send private information to {name}");
     }
     let folder = key.strip_prefix("computer:").and_then(|rest| rest.split_once(':')).map(|(_, rest)| rest);
     let Some(rest) = folder else { return key.into() };
@@ -860,9 +941,30 @@ pub fn refused(tool: &dyn Tool, work: &Work, input: &Value) -> Result<(), Failur
 }
 
 /// Runs a call that needs no permission or already has it. What not everyone may know leaves its mark before anybody sees it.
-pub async fn run(tool: &dyn Tool, work: &Work, input: &Value) -> Result<String, Failure> {
+pub async fn run(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Done, Failure> {
     note(tool, work, input).await;
-    let (output, touched) = hub_index::watched(work.doer.does(tool.run(work, input))).await;
+    finish(tool, work, input, tool.run(work, input)).await
+}
+
+/// Goes on with a call once the person has filled in what a connector wants to know.
+pub async fn go_on(
+    tool: &served::Served,
+    work: &Work,
+    input: &Value,
+    form: &Form,
+    then: Then,
+    said: &Said,
+) -> Result<Done, Failure> {
+    finish(tool, work, input, tool.go_on(work, form, then, said)).await
+}
+
+async fn finish(
+    tool: &dyn Tool,
+    work: &Work,
+    input: &Value,
+    running: impl Future<Output = Result<Output, Failure>>,
+) -> Result<Done, Failure> {
+    let (output, touched) = hub_index::watched(work.doer.does(running)).await;
     if tool.changes() {
         work.account.show_changes();
         // Also what a step did before it failed.
@@ -870,11 +972,14 @@ pub async fn run(tool: &dyn Tool, work: &Work, input: &Value) -> Result<String, 
         work.show(|extras| extras.saved = saved);
     }
     let output = output?;
+    if let Some(waits) = output.waits {
+        return Ok(Done::Waits(waits));
+    }
     work.mark(output.secrecy).await?;
     if work.is_recorded() && tool.changes() && !NO_DEEDS.contains(&tool.name()) {
         work.did(&tool.title(input)).await?;
     }
-    Ok(output.text)
+    Ok(Done::Said(output.text))
 }
 
 /// Lets people read in Activity what the AI looks at, changes and sends. Written down before it happens, so that it is

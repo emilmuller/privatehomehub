@@ -204,8 +204,9 @@ pub const PARTS: [Part; 13] = [
     },
     Part {
         tool: "use_hub",
-        about: "the hub: its name, updates, backups, reaching it from anywhere, signed-in devices, connected accounts and apps",
-        names: &["hub", "backups", "devices", "accounts", "apps"],
+        about: "the hub: its name, updates, backups, reaching it from anywhere, signed-in devices, connected accounts, \
+                apps and connectors",
+        names: &["hub", "backups", "devices", "accounts", "apps", "connectors"],
     },
     Part {
         tool: "use_assistant",
@@ -1223,6 +1224,23 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Takes a plugin out, with its devices and everything it wrote. Only for administrators.",
     ),
+    deed(
+        "connectors.list",
+        "GET",
+        "/connectors",
+        Looks,
+        "",
+        "The connectors of the person: servers elsewhere such as GitHub's that you can use, what each can do, what you may \
+         do there and what is wrong with it. Only people add and change them, in Settings › Connectors.",
+    ),
+    deed(
+        "connectors.refresh",
+        "POST",
+        "/connectors/{id}/refresh",
+        Mine,
+        "{ id }",
+        "Connects to one again and asks it what it can do.",
+    ),
     // Safety
     deed(
         "backups.list",
@@ -1628,7 +1646,11 @@ mod tests {
     fn answered() -> BTreeSet<String> {
         let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut answered = BTreeSet::new();
-        for part in fs::read_dir(crates).unwrap().flatten().filter(|part| part.file_name() != "hub-test-home") {
+        let is_real = |part: &fs::DirEntry| {
+            let name = part.file_name().to_string_lossy().into_owned();
+            name != "hub-test-home" && !name.starts_with("hub-pretend-")
+        };
+        for part in fs::read_dir(crates).unwrap().flatten().filter(is_real) {
             let mut folders = vec![part.path().join("src")];
             while let Some(folder) = folders.pop() {
                 for path in fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()) {
@@ -1686,7 +1708,7 @@ mod tests {
             DEEDS.iter().map(|deed| format!("{} {}", deed.method, plain(deed.path))).collect();
         for line in include_str!("deeds/left_out.txt").lines() {
             if let Some(tool) = line.strip_prefix("# With the tool ") {
-                assert!(crate::tools::find(tool).is_some(), "there is no tool {tool} any more");
+                assert!(crate::tools::own(tool).is_some(), "there is no tool {tool} any more");
             }
             let Some((methods, path)) = line.split_once(" /") else { continue };
             for method in methods.split(',') {

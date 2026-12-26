@@ -9,6 +9,7 @@ use crate::app::App;
 pub async fn account(app: &App, user: Uuid) -> anyhow::Result<()> {
     // Whatever still brings something in comes first.
     app.sources.forget(user).await?;
+    app.connectors.forget(user).await?;
     app.mail.forget(user).await?;
     app.messages.forget(user).await?;
     belongings(app, user).await?;

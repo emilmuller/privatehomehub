@@ -894,6 +894,27 @@ impl Books {
         Ok(planned.flatten().map(|planned| planned.0))
     }
 
+    /// A call has stopped in the middle, because a connector needs something from somebody. `kept` is how it goes on.
+    pub async fn call_stops(&self, id: Uuid, waits_for: &WaitsFor, kept: Option<&hub_connectors::Kept>) -> Result<()> {
+        sqlx::query(
+            "update calls set state = 'waiting', waits_for = $2, planned = $3, answer = null, began_at = null
+             where id = $1",
+        )
+        .bind(id)
+        .bind(Json(waits_for))
+        .bind(kept.map(Json))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// How a call goes on that has stopped in the middle.
+    pub async fn goes_on_with(&self, id: Uuid) -> Result<Option<hub_connectors::Kept>> {
+        let kept: Option<Option<Json<hub_connectors::Kept>>> =
+            sqlx::query_scalar("select planned from calls where id = $1").bind(id).fetch_optional(&self.pool).await?;
+        Ok(kept.flatten().map(|kept| kept.0))
+    }
+
     pub async fn call_done(&self, id: Uuid, output: &str, failed: bool, extras: &Extras) -> Result<()> {
         sqlx::query(
             "update calls set state = 'done', waits_for = null, output = $2, failed = $3, extras = $4

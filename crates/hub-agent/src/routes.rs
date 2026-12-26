@@ -674,7 +674,17 @@ async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply
         (Some(WaitsFor::Folder { .. }), _) => return Err(ApiError::bad_request("Choose a folder")),
         (Some(WaitsFor::Preview { .. }), Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. }) => {}
         (Some(WaitsFor::Preview { .. }), _) => return Err(ApiError::bad_request("Apply or discard this change")),
-        (Some(WaitsFor::TakeOver { .. }), Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. }) => {}
+        (
+            Some(WaitsFor::TakeOver { .. } | WaitsFor::SignIn { .. }),
+            Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. },
+        ) => {}
+        (Some(WaitsFor::Form { form }), Answer::Filled { answers }) => {
+            if let Some(field) = form.missing(answers) {
+                return Err(ApiError::bad_request(format!("Fill in “{field}”")));
+            }
+        }
+        (Some(WaitsFor::Form { .. }), Answer::Text { .. } | Answer::Deny { .. }) => {}
+        (Some(WaitsFor::Form { .. }), _) => return Err(ApiError::bad_request("Fill in the form or choose Skip")),
         _ => return Err(ApiError::not_found()),
     }
     save_answer(&mine, id, &serde_json::to_value(answer).map_err(ApiError::internal)?).await

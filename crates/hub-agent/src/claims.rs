@@ -35,7 +35,9 @@ const MOST_STEPS: usize = 30;
 /// Whether the AI's last answer claims something that it did not do. It is only told once.
 pub async fn is_untrue(account: &Account, talk: &Talk, path: &[Entry]) -> bool {
     let is_work = matches!(talk.shown.kind, ConversationKind::Chat | ConversationKind::Task | ConversationKind::Helper);
-    let Some(question) = is_work.then(|| question(path)).flatten() else { return false };
+    let Some(question) = is_work.then(|| question(path, |name| tools::changes(account, name))).flatten() else {
+        return false;
+    };
     let occasion = account.part_of(&talk.shown, "Checked an answer");
     let answer = async {
         let line = account.small_line(&talk.shown).await?;
@@ -51,7 +53,7 @@ pub async fn is_untrue(account: &Account, talk: &Talk, path: &[Entry]) -> bool {
 }
 
 /// None if there is nothing to find out.
-fn question(path: &[Entry]) -> Option<String> {
+fn question(path: &[Entry], changes: impl Fn(&str) -> bool) -> Option<String> {
     let Some(Body::Ai { reply, .. }) = context::last_said(path) else { return None };
     let answer = books::said(reply);
     if reply.stop != Stop::Done || answer.trim().is_empty() || answer.trim() == QUIET {
@@ -65,9 +67,7 @@ fn question(path: &[Entry]) -> Option<String> {
         _ => return None,
     };
     let changed = |entry: &Entry| match &entry.body {
-        Body::Result { call, name, failed: false, .. } if tools::find(name).is_none_or(|tool| tool.changes()) => {
-            Some((call.clone(), name.clone()))
-        }
+        Body::Result { call, name, failed: false, .. } if changes(name) => Some((call.clone(), name.clone())),
         _ => None,
     };
     if path[last..].iter().any(|entry| changed(entry).is_some()) {

@@ -135,7 +135,7 @@ impl Server {
             return false;
         }
         let Some((_, is_private)) = OFFERED.iter().find(|(offered, _)| *offered == name) else { return false };
-        let changes = tools::find(name).is_none_or(|tool| tool.changes()) || name == "remember";
+        let changes = tools::own(name).is_none_or(|tool| tool.changes()) || name == "remember";
         (self.user.private || !is_private) && (self.can_write || !changes)
     }
 
@@ -143,7 +143,7 @@ impl Server {
         let offered = OFFERED.iter().filter(|(name, _)| self.is_offered(name));
         let places = tools::places(&self.account, &self.work().talk);
         let mut all: Vec<_> = offered
-            .filter_map(|(name, _)| tools::find(name))
+            .filter_map(|(name, _)| tools::own(name))
             .map(|tool| {
                 let mut definition = tool.definition();
                 if tool.name() == tools::OPEN {
@@ -176,7 +176,7 @@ impl Server {
         if !self.user.private && !is_open(&input["database"]) {
             return Err(Failure("This app has no access to private things. Use the database home.".into()));
         }
-        let tool = tools::find(name).ok_or_else(|| Failure(format!("There is no tool called {name}")))?;
+        let tool = tools::own(name).ok_or_else(|| Failure(format!("There is no tool called {name}")))?;
         let work = self.work();
         if name == USE_DEVICES && tool.permission(&work, &input).await?.is_some() {
             return Err(Failure("This needs the person's approval, which only works in the hub's own app".into()));

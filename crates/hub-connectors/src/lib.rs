@@ -49,13 +49,17 @@ use uuid::Uuid;
 
 pub use ask::Said;
 use call::Failed;
-pub use call::{Asks, File, Kept, Outcome, Output, Then};
+pub use call::{Asks, File, Kept, Open, Outcome, Output, Then};
+pub use catalog::words;
 use catalog::{Catalog, Listed};
 use line::{Line, NoLine};
 use outside::Outside;
 pub use routes::router;
 use sign_in::{Keeper, NoVisit, PATIENCE, Visit, Wish};
 use store::{Added, Allowed, Mine, Store};
+
+/// Describes the hub to services where people sign in, see `page/client.json`. `.github/workflows/meet.yml` publishes it.
+pub const PAGE: &str = "https://emilmuller.github.io/privatehomehub/connectors/client.json";
 
 /// A connection that nobody uses is closed after this.
 const IDLE: Duration = Duration::from_secs(5 * 60);
@@ -170,17 +174,37 @@ enum State {
 pub struct Offered {
     pub id: Uuid,
     pub name: String,
-    /// Short and without anything special, for the names of its tools. No two servers of a person have the same.
+    /// Its name in letters, numbers and `_` alone, for the names of its tools. No two servers of a person have the same.
     pub handle: String,
+    /// Who may know what comes from it. `None` if each person uses it as themselves.
+    pub shared_with: Option<Audience>,
     pub about: Option<String>,
     /// How to use it, in its own words.
     pub instructions: Option<String>,
     /// Whose site it is, or where it is at home.
     pub site: String,
     pub is_at_home: bool,
+    /// With [`READ`] at the end, if it has things to read.
     pub tools: Vec<OfferedTool>,
-    /// It has things to read, see [`Connectors::read`].
-    pub has_resources: bool,
+}
+
+/// Not a tool of the server, but the other thing that servers have: files and pages with addresses of their own.
+pub const READ: &str = "resources/read";
+
+/// How to read what a result names by its address.
+fn reading() -> OfferedTool {
+    let address = serde_json::json!({ "type": "string", "description": "Exactly as a result names it" });
+    let input = serde_json::json!({ "type": "object", "properties": { "uri": address }, "required": ["uri"] });
+    OfferedTool {
+        name: READ.into(),
+        title: "Read".into(),
+        about: Some("Reads a file or page that a result of these tools links to.".into()),
+        input,
+        does: Does::Reads,
+        is_open: false,
+        mark: String::new(),
+        right: Right::Allow,
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -193,6 +217,8 @@ pub struct OfferedTool {
     pub does: Does,
     /// Reaches people or places outside of this service.
     pub is_open: bool,
+    /// Changes whenever the server says something else about it.
+    pub mark: String,
     /// Never [`Right::Block`].
     pub right: Right,
 }
@@ -615,6 +641,7 @@ impl Connectors {
                     input: tool.input.clone(),
                     does: tool.does,
                     is_open: tool.is_open,
+                    mark: tool.mark.clone(),
                     right,
                 })
             };
@@ -626,26 +653,59 @@ impl Connectors {
             offered.push(Offered {
                 id: added.id,
                 handle,
+                shared_with: added.is_access_shared.then_some(added.audience),
                 about: added.server.about.clone().or_else(|| catalog.about.clone()),
                 name: added.name,
                 instructions: catalog.instructions.clone(),
                 site,
                 is_at_home: added.is_at_home,
-                tools: catalog.tools.iter().filter_map(tool).collect(),
-                has_resources: catalog.has_resources,
+                tools: catalog
+                    .tools
+                    .iter()
+                    .filter(|listed| listed.name != READ)
+                    .filter_map(tool)
+                    .chain(catalog.has_resources.then(reading))
+                    .collect(),
             });
         }
         offered
+    }
+
+    /// The person lets their assistant use a tool from now on without asking, as the server describes it now.
+    pub fn allow(&self, who: Who, id: Uuid, tool: &str) -> Result<()> {
+        let (using, added) = self.usable(who, id)?;
+        let catalog = self.used(using).now().catalog;
+        let listed = catalog.iter().flat_map(|catalog| &catalog.tools).find(|listed| listed.name == tool);
+        let mark = listed.ok_or(Error::NotFound)?.mark.clone();
+        self.0.store.change_mine(who.user, id, |mine| {
+            mine.rights.insert(tool.to_owned(), Allowed { right: Right::Allow, mark });
+        })?;
+        self.tell(&added);
+        Ok(())
+    }
+
+    /// Whether the hub can get in now, after somebody had to sign in first.
+    pub fn is_open(&self, who: Who, id: Uuid) -> bool {
+        self.usable(who, id).is_ok_and(|(using, _)| matches!(self.used(using).now().state, State::Ready))
     }
 
     /// Lets the server do something. The caller has made sure that the person wants it.
     pub async fn call(&self, who: Who, id: Uuid, tool: &str, input: JsonObject) -> Result<Outcome> {
         let (using, added) = self.usable(who, id)?;
         let mine = self.0.store.mine(who.user, id)?;
+        let is_off = || Error::Refused("The person has turned this off for the assistant".into());
+        if mine.is_off {
+            return Err(is_off());
+        }
+        if tool == READ {
+            let address = input.get("uri").and_then(Value::as_str);
+            let address = address.ok_or_else(|| Error::Invalid("The uri is missing".into()))?;
+            return self.read(using, &added, address).await.map(Outcome::Done);
+        }
         let catalog = self.used(using).now().catalog;
         let listed = catalog.iter().flat_map(|catalog| &catalog.tools).find(|listed| listed.name == tool);
-        if mine.is_off || listed.is_none_or(|listed| mine.right(listed).0 == Right::Block) {
-            return Err(Error::Refused("The person has turned this off for the assistant".into()));
+        if listed.is_none_or(|listed| mine.right(listed).0 == Right::Block) {
+            return Err(is_off());
         }
         let line = self.line(using, &added).await?;
         let outcome = call::begin(&line, tool, input).await;
@@ -661,11 +721,10 @@ impl Connectors {
     }
 
     /// Reads something that a server has besides its tools.
-    pub async fn read(&self, who: Who, id: Uuid, address: &str) -> Result<Output> {
-        let (using, added) = self.usable(who, id)?;
-        let line = self.line(using, &added).await?;
+    async fn read(&self, using: Use, added: &Added, address: &str) -> Result<Output> {
+        let line = self.line(using, added).await?;
         let read = call::read(&line, address).await;
-        self.after(using, &added, read)
+        self.after(using, added, read)
     }
 
     fn usable(&self, who: Who, id: Uuid) -> Result<(Use, Added)> {
@@ -881,22 +940,24 @@ fn name(wanted: &str, otherwise: &str) -> String {
     if wanted.is_empty() { otherwise.to_owned() } else { wanted }
 }
 
-/// `github` for `GitHub`, and `github_2` if somebody has two.
+/// `Home_Assistant` for `Home Assistant`, and `Home_Assistant_2` if somebody has two.
 fn handle(name: &str, taken: &mut HashSet<String>) -> String {
     let mut plain = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {
-            plain.push(c.to_ascii_lowercase());
+            plain.push(c);
         } else if !plain.is_empty() && !plain.ends_with('_') {
             plain.push('_');
         }
     }
-    let plain: String = plain.trim_end_matches('_').chars().take(20).collect();
-    let plain = if plain.is_empty() { "server".to_owned() } else { plain };
-    let mut all = std::iter::once(plain.clone()).chain((2..).map(|number| format!("{plain}_{number}")));
-    let free = all.find(|one| !taken.contains(one)).expect("numbers never end");
-    taken.insert(free.clone());
-    free
+    let plain: String = plain.chars().take(20).collect();
+    let plain = match plain.trim_end_matches('_') {
+        "" => "Connector",
+        plain => plain,
+    };
+    let mut all = std::iter::once(plain.to_owned()).chain((2..).map(|number| format!("{plain}_{number}")));
+    // Nobody can tell two apart that differ only in their capitals.
+    all.find(|one| taken.insert(one.to_lowercase())).expect("numbers never end")
 }
 
 fn place(server: &Server) -> ConnectorPlace {

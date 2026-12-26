@@ -20,6 +20,7 @@ hub-ai.workspace = true
 hub-atlas.workspace = true
 hub-browser.workspace = true
 hub-calendar.workspace = true
+hub-connectors.workspace = true
 hub-changes.workspace = true
 hub-crypto.workspace = true
 hub-dates.workspace = true

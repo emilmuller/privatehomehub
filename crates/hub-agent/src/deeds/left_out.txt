@@ -294,6 +294,12 @@ GET /computers/arriving
 DELETE /computers/arriving/{id}
 POST /computers/arriving/{id}/allow
 POST /computers/arriving/{id}/choose
+POST /connectors
+POST /connectors/finish
+POST /connectors/look
+GET,POST,DELETE /connectors/{id}
+POST /connectors/{id}/begin
+POST /connectors/{id}/sign-out
 GET /emergency-access
 PUT,DELETE /emergency-access/contacts/{person}
 POST /emergency-access/contacts/{person}/deny

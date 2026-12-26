@@ -14,6 +14,7 @@ use hub_backup::Backups;
 use hub_calendar::Calendars;
 use hub_changes::History;
 use hub_chat_ai::ChatAi;
+use hub_connectors::Connectors;
 use hub_contacts::Contacts;
 use hub_crypto::password::PasswordServer;
 use hub_day::Days;
@@ -80,6 +81,7 @@ pub struct App {
     pub days: Days,
     pub sources: Sources,
     pub plugins: Plugins,
+    pub connectors: Connectors,
     pub homes: Homes,
     pub away: Away,
     pub apps: Apps,
@@ -208,6 +210,7 @@ pub fn router(app: &App) -> Router {
         .merge(hub_agent::router(gate.clone(), app.agents.clone()))
         .merge(hub_screens::router(gate.clone(), app.screens.clone()))
         .merge(hub_plugins::router(gate.clone(), app.plugins.clone()))
+        .merge(hub_connectors::router(gate.clone(), app.connectors.clone()))
         .merge(hub_messages::router(gate.clone(), app.messages.clone()))
         .merge(hub_posts::router(gate.clone(), app.posts.clone()))
         .merge(hub_chat_ai::router(gate.clone(), app.chat_ai.clone()))

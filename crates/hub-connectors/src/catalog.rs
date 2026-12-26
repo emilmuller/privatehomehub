@@ -132,7 +132,7 @@ impl Catalog {
 }
 
 /// `Create issue` for `create_issue`.
-fn words(name: &str) -> String {
+pub fn words(name: &str) -> String {
     let mut words = String::new();
     let mut before = ' ';
     for c in name.chars() {

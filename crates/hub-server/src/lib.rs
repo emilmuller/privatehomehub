@@ -47,6 +47,7 @@ use hub_backup::Backups;
 use hub_calendar::{Calendars, Viewer};
 use hub_changes::History;
 use hub_chat_ai::ChatAi;
+use hub_connectors::Connectors;
 use hub_contacts::{Contacts, Ties};
 use hub_day::Days;
 use hub_facts::Facts;
@@ -246,6 +247,17 @@ impl Hub {
             !config.allow_local_web,
         )
         .await?;
+        let connectors = Connectors::open(hub_connectors::Setup {
+            safe: safe.clone(),
+            is_in: {
+                let circles = databases.private_homes.circles().clone();
+                Arc::new(move |circle, person| circles.for_person(circle, person).is_some())
+            },
+            live: live.clone(),
+            folder: data.join("connectors"),
+            only_public: !config.allow_local_web,
+            page: Some(hub_connectors::PAGE.into()),
+        })?;
         let screens = Screens::new(
             databases.home.clone(),
             databases.private_homes.clone(),
@@ -310,6 +322,7 @@ impl Hub {
                 })
             },
             plugins: plugins.clone(),
+            connectors: connectors.clone(),
             homes: homes.clone(),
             screens: screens.clone(),
             index: index.clone(),
@@ -353,7 +366,10 @@ impl Hub {
         let accounts = databases.vault.owners().await?;
         // Before anybody begins to work for them.
         let resting = databases.vault.owners_of_removed().await?;
-        resting.iter().for_each(|(user, _)| outside_accounts.set_resting(*user, true));
+        for (user, _) in &resting {
+            outside_accounts.set_resting(*user, true);
+            connectors.set_resting(*user, true);
+        }
         let backups = Backups::open(
             data.clone(),
             files.clone(),
@@ -553,6 +569,7 @@ impl Hub {
             fronts: fronts.clone(),
             days: days.clone(),
             sources: sources.clone(),
+            connectors,
             plugins: plugins.clone(),
             homes: homes.clone(),
             away: away.clone(),

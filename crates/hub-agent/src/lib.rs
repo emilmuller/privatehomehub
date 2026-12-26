@@ -86,6 +86,7 @@ use hub_accounts::Accounts;
 use hub_ai::{Effort, Message, Model, Piece, Price, Reply, Request, Stop, ToolDefinition};
 use hub_atlas::Atlas;
 use hub_browser::{Browsers, Reach};
+use hub_connectors::Connectors;
 use hub_files::Files;
 use hub_home::{Home, Journal, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
@@ -151,6 +152,8 @@ pub struct Setup {
     pub people: People,
     /// The devices of the house, and whatever else plugins can do.
     pub plugins: Plugins,
+    /// Servers outside of the home that people let their assistant use.
+    pub connectors: Connectors,
     /// The homes that are connected with this one, and what they see here.
     pub homes: Homes,
     /// The pages that people and the AI made.
@@ -205,6 +208,7 @@ pub struct Shared {
     people: People,
     atlas: Atlas,
     plugins: Plugins,
+    connectors: Connectors,
     homes: Homes,
     screens: Screens,
     index: Index,
@@ -432,6 +436,7 @@ impl Agents {
             devices: setup.devices,
             people: setup.people,
             plugins: setup.plugins,
+            connectors: setup.connectors,
             homes: setup.homes,
             screens: setup.screens,
             index: setup.index,
@@ -668,10 +673,11 @@ impl Agents {
             WorksFor::Person { person, .. } => Some(person),
             WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
         };
-        let news = self.0.shared.live.listen(id, person);
+        let [news, news_of_connectors] = [(); 2].map(|()| self.0.shared.live.listen(id, person));
         let groups = Groups::new(&works_for, self.0.shared.home.home.clone(), self.0.private_homes.clone());
         let own = person.map(|person| self.0.shared.own.open(id, person)).transpose()?;
-        let account = Account::new(works_for, self.0.shared.clone(), books, private, groups, own, news);
+        let account =
+            Account::new(works_for, self.0.shared.clone(), books, private, groups, own, news, news_of_connectors);
         account.load_autonomy().await?;
         account.resume().await?;
         Ok(account)

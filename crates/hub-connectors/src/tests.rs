@@ -10,8 +10,6 @@ use tempfile::TempDir;
 
 use super::*;
 
-/// The page that describes the hub. Nobody opens it here.
-const PAGE: &str = "https://hub.example/client.json";
 const PORT: u16 = 41_234;
 
 struct Hub {
@@ -121,7 +119,7 @@ async fn uses_a_server_of_the_newest_version() {
     assert!(!hub.pretend.heard().iter().any(|method| method == "initialize"), "{:?}", hub.pretend.heard());
 
     let [offered] = &hub.connectors.offered(bob)[..] else { panic!("one server") };
-    assert_eq!((offered.handle.as_str(), offered.has_resources), ("notes", true));
+    assert_eq!((offered.handle.as_str(), offered.tools.last().unwrap().name.as_str()), ("Notes", READ));
     assert_eq!(offered.instructions.as_deref(), Some("Look at the notes before you add one."));
     let tool = |name: &str| offered.tools.iter().find(|tool| tool.name == name).unwrap();
     assert_eq!((tool("read_notes").does, tool("read_notes").right), (Does::Reads, Right::Allow));
@@ -137,7 +135,7 @@ async fn uses_a_server_of_the_newest_version() {
     let drawn = done(hub.call(bob, notes.id, "draw", Value::Null).await);
     assert_eq!((drawn.files[0].kind.as_str(), &drawn.files[0].bytes[1..4]), ("image/png", &b"PNG"[..]));
     assert_eq!(drawn.text, "[All notes](notes://all)");
-    let read = hub.connectors.read(bob, notes.id, "notes://all").await.unwrap();
+    let read = done(hub.call(bob, notes.id, READ, json!({ "uri": "notes://all" })).await);
     assert!(read.text.ends_with("Buy milk"), "{}", read.text);
 }
 
@@ -194,7 +192,7 @@ async fn goes_on_after_the_hub_was_started_again() {
     let kept = serde_json::to_string(kept).unwrap();
     hub.again();
     // It also knows the tools without asking the server.
-    assert_eq!(hub.connectors.offered(bob)[0].tools.len(), 5);
+    assert_eq!(hub.connectors.offered(bob)[0].tools.len(), 6);
     let then = Then::Kept(serde_json::from_str(&kept).unwrap());
     let outcome = hub.connectors.go_on(bob, id, &asks.questions, then, &yes(&asks)).await;
     assert_eq!(done(outcome).text, "Deleted, because: old");
@@ -429,5 +427,13 @@ async fn reaches_only_what_somebody_may_reach() {
 fn gives_every_server_a_name_of_its_own() {
     let mut taken = HashSet::new();
     let handles = ["GitHub", "github", "Home Assistant (upstairs)", "日本"].map(|name| handle(name, &mut taken));
-    assert_eq!(handles, ["github", "github_2", "home_assistant_upsta", "server"]);
+    assert_eq!(handles, ["GitHub", "github_2", "Home_Assistant_upsta", "Connector"]);
+}
+
+#[test]
+fn the_page_about_the_hub_says_where_it_is() {
+    let page: Value = serde_json::from_str(include_str!("../page/client.json")).unwrap();
+    assert_eq!(page["client_id"], PAGE);
+    assert_eq!((&page["application_type"], &page["token_endpoint_auth_method"]), (&json!("native"), &json!("none")));
+    assert_eq!(page["redirect_uris"][0], "http://127.0.0.1/callback");
 }

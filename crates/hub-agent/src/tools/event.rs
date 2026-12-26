@@ -216,7 +216,7 @@ impl Plan {
         // Whoever sees the event may not know of everybody who comes.
         let known_to: Vec<Audience> =
             self.planned.details.guests.iter().flatten().map(|guest| guest.audience).collect();
-        let Output { text, secrecy } = self.change.run(work).await?;
+        let Output { text, secrecy, .. } = self.change.run(work).await?;
         Ok(Output::new(text, secrecy.and(known_to.into_iter().collect())))
     }
 }

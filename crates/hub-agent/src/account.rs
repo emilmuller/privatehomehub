@@ -35,7 +35,9 @@ use crate::{
     recorder::Running,
     settings::Wishes,
     standins::Candidate,
-    tidy, timer, work,
+    tidy, timer,
+    tools::served,
+    work,
 };
 
 const MOST_COMMANDS: usize = 200;
@@ -94,7 +96,9 @@ pub struct Account {
     pub computers: Computers,
     /// What the calls that run right now have done so far.
     pub running: Running,
-    /// Which steps on websites need a yes, by what was asked about them.
+    /// Calls that wait for an answer while an older connector waits on its connection, see [`hub_connectors::Then::Open`].
+    pub open_calls: Mutex<HashMap<Uuid, hub_connectors::Open>>,
+    /// Which steps on websites and in connectors need a yes, by what was asked about them.
     pub judged_steps: Mutex<HashMap<String, bool>>,
     /// Commands that run on people's computers, with the device they run on.
     commands: Mutex<Vec<RunningCommand>>,
@@ -128,6 +132,7 @@ impl Account {
         groups: Groups,
         own: Option<Arc<Own>>,
         news: Listening,
+        news_of_connectors: Listening,
     ) -> Arc<Self> {
         let account = Arc::new(Self {
             home: match &works_for {
@@ -151,6 +156,7 @@ impl Account {
             drafts: Mutex::default(),
             computers: Computers::default(),
             running: Running::default(),
+            open_calls: Mutex::default(),
             judged_steps: Mutex::default(),
             commands: Mutex::default(),
             background: Mutex::default(),
@@ -161,6 +167,7 @@ impl Account {
             tokio::spawn(initiative::run(account.clone())),
             tokio::spawn(tidy::run(account.clone())),
             tokio::spawn(minutes::run(account.clone())),
+            tokio::spawn(served::run(account.clone(), news_of_connectors)),
         ]);
         account
     }

@@ -153,7 +153,9 @@ pub enum ConnectorState {
         reason: Option<String>,
     },
     /// The hub tries again by itself.
-    Trouble { reason: String },
+    Trouble {
+        reason: String,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -250,6 +252,18 @@ pub struct Form {
     /// The name of the connector.
     pub connector: String,
     pub questions: Vec<Question>,
+}
+
+impl Form {
+    /// The label of the first field that needs an answer and has none.
+    pub fn missing(&self, answers: &FormAnswers) -> Option<&str> {
+        let is_missing = |question: &Question, field: &Field| {
+            let given = answers.get(&question.key).and_then(|given| given.get(&field.name)).or(field.default.as_ref());
+            field.is_needed && given.is_none_or(|given| given.is_null() || given.as_str().is_some_and(str::is_empty))
+        };
+        let fields = self.questions.iter().flat_map(|one| one.fields.iter().map(move |field| (one, field)));
+        fields.into_iter().find(|(question, field)| is_missing(question, field)).map(|(_, field)| &*field.label)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

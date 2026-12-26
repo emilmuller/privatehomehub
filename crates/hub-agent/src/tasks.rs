@@ -9,7 +9,7 @@
 //! time does not get into another, and a task that runs for years does not get more expensive. What it changes can be
 //! undone, see [`crate::backs`].
 
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 use anyhow::{Context, ensure};
 use hub_protocol::ai::{
@@ -356,15 +356,7 @@ pub async fn runs(books: &Books) -> sqlx::Result<Vec<(Uuid, TaskRun)>> {
     .bind(SHOWN)
     .fetch_all(&books.pool)
     .await?;
-    let question = |waits_for: WaitsFor| match waits_for {
-        WaitsFor::Approval { question, .. }
-        | WaitsFor::Question { question, .. }
-        | WaitsFor::WhoSees { question, .. }
-        | WaitsFor::Folder { question, .. } => Some(question),
-        WaitsFor::Preview { summary, .. } => Some(summary),
-        WaitsFor::TakeOver { what, .. } => Some(what),
-        WaitsFor::Computer { .. } => None,
-    };
+    let question = |waits_for: WaitsFor| waits_for.question().map(Cow::into_owned);
     let mut saved = saved::in_all(books, &rows.iter().map(|row| row.id).collect::<Vec<_>>()).await?;
     let mut run = |row: RunRow| TaskRun {
         saved: saved.remove(&row.id).unwrap_or_default(),
