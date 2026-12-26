@@ -4,7 +4,6 @@
 use std::{sync::Arc, time::Duration};
 
 use futures::{StreamExt, channel::mpsc::unbounded};
-use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, SharedString, Task};
 use hub_app::{Account, For, HomeBackground, awaited, keep, on_awaited};
 use hub_client::protocol::background::{Background, Scene};
