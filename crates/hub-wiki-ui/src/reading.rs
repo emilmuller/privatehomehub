@@ -32,10 +32,14 @@ use hub_ui::{
     ActiveStyle, Button, Choice, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high, menu, motion::Appears,
     progress_ring, smooth,
 };
+use hub_views::{
+    wiki::{Block, Change, Piece, Target, mark, next_mark, pieces, rewritten, target},
+    wiki_sources::{details, numbers, title},
+};
+use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 use crate::{
-    blocks::{Block, Change, Piece, Target, mark, next_mark, pieces, rewritten, target},
     change::{note, unchanged, undo},
     deeds::part_deeds,
     live,
@@ -119,7 +123,7 @@ enum Edited {
 
 impl Laid {
     fn new(page: WikiPage, before: Option<&Self>, cx: &mut App) -> Self {
-        let numbers = source::numbers(&page.sources);
+        let numbers = numbers(&page.sources, &TimeZone::system());
         let (pieces, targets) = pieces(&page, &numbers);
         let mut texts = HashMap::new();
         let blocks = pieces.iter().flat_map(|piece| match piece {
@@ -678,7 +682,7 @@ impl Reading {
                     .bg(c.subtle_pressed)
                     .text_caption(&style)
                     .child(source::icon(source).size(px(13.)).flex_none())
-                    .child(div().min_w_0().truncate().child(source::title(source)))
+                    .child(div().min_w_0().truncate().child(title(source)))
                     .child(Button::icon_only(("without", at), Icon::Close, "Remove source").small().on_click(
                         cx.listener(move |this, _, _, cx| {
                             if let Some(edit) = &mut this.line {
@@ -858,8 +862,8 @@ impl Reading {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_body(&style).truncate().child(source::title(source)))
-                            .child(div().text_caption(&style).truncate().child(source::details(source))),
+                            .child(div().text_body(&style).truncate().child(title(source)))
+                            .child(div().text_caption(&style).truncate().child(details(source, &TimeZone::system()))),
                     );
                 row.when(leads, |this| {
                     this.cursor_pointer()
@@ -1137,7 +1141,7 @@ impl Reading {
 /// What a line rests on, in short. That is what tells somebody which of two is right.
 fn known_from(laid: &Laid, line: &WikiLine) -> SharedString {
     match line.sources.first().and_then(|cite| laid.source(cite.source)) {
-        Some(source) => format!("{} · {}", source::title(source), source::details(source)).into(),
+        Some(source) => format!("{} · {}", title(source), details(source, &TimeZone::system())).into(),
         None => edited(line.by.as_deref(), line.at).into(),
     }
 }

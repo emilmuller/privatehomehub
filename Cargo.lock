@@ -7326,6 +7326,7 @@ dependencies = [
  "hub-protocol",
  "hub-repeat-ui",
  "hub-ui",
+ "hub-views",
  "jiff 1.1.1",
  "serde_json",
  "tokio",
@@ -7482,6 +7483,7 @@ dependencies = [
  "hub-release",
  "hub-sites",
  "hub-ui",
+ "hub-views",
  "image",
  "jiff 1.1.1",
  "nucleo-matcher",
@@ -7664,6 +7666,7 @@ dependencies = [
  "hub-mail-ui",
  "hub-messages-ui",
  "hub-ui",
+ "hub-views",
  "hub-weather-ui",
  "jiff 1.1.1",
  "tracing",
@@ -7687,6 +7690,7 @@ dependencies = [
 name = "hub-desktop"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "auto-launch",
  "dirs 7.0.0",
  "futures",
@@ -7718,11 +7722,14 @@ dependencies = [
  "hub-messages-ui",
  "hub-posts-ui",
  "hub-release",
+ "hub-scenes",
  "hub-screens-ui",
  "hub-setup",
  "hub-stamp",
  "hub-sync",
  "hub-ui",
+ "hub-views",
+ "hub-wallpaper",
  "hub-weather-ui",
  "hub-widgets-ui",
  "hub-wiki-ui",
@@ -7785,6 +7792,7 @@ dependencies = [
  "hub-runner-ui",
  "hub-sealed",
  "hub-ui",
+ "hub-views",
  "hub-written",
  "image",
  "jiff 1.1.1",
@@ -8008,6 +8016,7 @@ dependencies = [
  "hub-soundtrack",
  "hub-talk-ui",
  "hub-ui",
+ "hub-views",
  "image",
  "imara-diff",
  "jiff 1.1.1",
@@ -8029,6 +8038,7 @@ dependencies = [
  "hub-elements-ui",
  "hub-files-ui",
  "hub-ui",
+ "hub-views",
  "jiff 1.1.1",
  "serde_json",
  "uuid",
@@ -8671,7 +8681,6 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "dirs 7.0.0",
- "emojis",
  "futures",
  "gpui-kit",
  "hub-app",
@@ -8684,12 +8693,12 @@ dependencies = [
  "hub-map-ui",
  "hub-position",
  "hub-ui",
+ "hub-views",
  "image",
  "jiff 1.1.1",
  "thumbhash",
  "tokio",
  "tracing",
- "unicode-segmentation",
  "uuid",
 ]
 
@@ -9191,6 +9200,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-scenes"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "glam",
+ "hub-earth",
+ "hub-extras",
+ "hub-gpu",
+ "hub-protocol",
+ "image",
+ "jiff 1.1.1",
+]
+
+[[package]]
 name = "hub-screens"
 version = "0.1.0"
 dependencies = [
@@ -9599,6 +9623,7 @@ dependencies = [
  "hub-client",
  "hub-elements-ui",
  "hub-ui",
+ "hub-views",
  "hub-written",
  "jiff 1.1.1",
  "tracing",
@@ -9680,10 +9705,14 @@ dependencies = [
  "hub-colors",
  "hub-earth",
  "hub-emoji",
+ "hub-extras",
  "hub-glass",
  "hub-gpu",
  "hub-icons",
+ "hub-protocol",
+ "hub-scenes",
  "hub-sky",
+ "hub-wallpaper",
  "hub-words",
  "image",
  "jiff 1.1.1",
@@ -9751,6 +9780,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-views"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "emojis",
+ "hub-messenger",
+ "hub-protocol",
+ "hub-words",
+ "hub-written",
+ "imagesize",
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
+ "uuid",
+]
+
+[[package]]
 name = "hub-vision"
 version = "0.1.0"
 dependencies = [
@@ -9767,6 +9814,21 @@ dependencies = [
  "tokio",
  "tracing",
  "zip",
+]
+
+[[package]]
+name = "hub-wallpaper"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hub-gpu",
+ "hub-protocol",
+ "hub-scenes",
+ "image",
+ "jiff 1.1.1",
+ "tracing",
+ "tracing-subscriber",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -9896,6 +9958,7 @@ dependencies = [
  "hub-elements-ui",
  "hub-find-ui",
  "hub-ui",
+ "hub-views",
  "jiff 1.1.1",
  "uuid",
 ]

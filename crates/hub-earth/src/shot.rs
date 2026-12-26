@@ -68,14 +68,14 @@ impl Shot {
             light: 0.44,
             life: self.life,
             turned: heaven::turned(self.moment) as f32 % TAU,
-            ..self.camera.view_in(self.size)
+            ..self.camera.view(self.size)
         }
     }
 }
 
 impl Camera {
     /// What it sees in a picture of this size, without a sun or anything that moves.
-    fn view_in(&self, (width, height): (u32, u32)) -> View {
+    pub fn view(&self, (width, height): (u32, u32)) -> View {
         let Self { over, distance, middle, lens, tilt, roll } = *self;
         let out = over.direction();
         let east = Vec3::Z.cross(out).normalize_or(Vec3::Y);
