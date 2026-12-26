@@ -1,0 +1,126 @@
+closed: 
+field: 1532 1040 1708 1072
+476-521 Start (StartButton)
+523-743 Search (SearchButton)
+745-789 Task View (TaskViewButton)
+789-833 File Explorer pinned (Appid: Microsoft.Windows.Explorer)
+833-877 Microsoft Edge pinned (Appid: MSEdge)
+877-1044 Performance Options - 1 running window (Window: 0x20036)
+1044-1224 C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent - 1 running window (Window: 0x20176)
+1224-1339 Pick an app - 1 running window (Window: 0x150340)
+1339-1444 Messages - 1 running window (Window: 0x502b2)
+1718-1750 Show Hidden Icons (SystemTrayIcon)
+1750-1778 Network Network
+Internet access
+
+Ethernet 4
+No internet access (SystemTrayIcon)
+1778-1806 Volume No audio device is installed (SystemTrayIcon)
+1806-1880 Clock 4:57 PM
+‎12/‎26/‎2026 (SystemTrayIcon)
+1880-1908 Notifications No new notifications (Do not disturb on) (SystemTrayIcon)
+1908-1920 Show Desktop (SystemTrayIcon)
+button: 1339-1444 Messages - 1 running window (Window: 0x502b2)
+field: 1532 1040 1708 1072
+476-521 Start (StartButton)
+523-743 Search (SearchButton)
+745-789 Task View (TaskViewButton)
+789-833 File Explorer pinned (Appid: Microsoft.Windows.Explorer)
+833-877 Microsoft Edge pinned (Appid: MSEdge)
+877-1044 Performance Options - 1 running window (Window: 0x20036)
+1044-1224 C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent - 1 running window (Window: 0x20176)
+1224-1339 Pick an app - 1 running window (Window: 0x150340)
+1339-1444 Messages - 1 running window (Window: 0x502b2)
+1718-1750 Show Hidden Icons (SystemTrayIcon)
+1750-1778 Network Network
+Internet access
+
+Ethernet 4
+No internet access (SystemTrayIcon)
+1778-1806 Volume No audio device is installed (SystemTrayIcon)
+1806-1880 Clock 4:58 PM
+‎12/‎26/‎2026 (SystemTrayIcon)
+1880-1908 Notifications No new notifications (Do not disturb on) (SystemTrayIcon)
+1908-1920 Show Desktop (SystemTrayIcon)
+closed: Messages; 
+field: 1532 1040 1708 1072
+507-552 Start (StartButton)
+554-774 Search (SearchButton)
+776-820 Task View (TaskViewButton)
+820-864 File Explorer pinned (Appid: Microsoft.Windows.Explorer)
+864-908 Microsoft Edge pinned (Appid: MSEdge)
+908-1075 Performance Options - 1 running window (Window: 0x20036)
+1075-1255 C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent - 1 running window (Window: 0x20176)
+1255-1370 Pick an app - 1 running window (Window: 0x150340)
+1370-1414 Messages pinned (Appid: PrivateHomeHub.Test.messages)
+1718-1750 Show Hidden Icons (SystemTrayIcon)
+1750-1778 Network Network
+Internet access
+
+Ethernet 4
+No internet access (SystemTrayIcon)
+1778-1806 Volume No audio device is installed (SystemTrayIcon)
+1806-1880 Clock 4:58 PM
+‎12/‎26/‎2026 (SystemTrayIcon)
+1880-1908 Notifications No new notifications (Do not disturb on) (SystemTrayIcon)
+1908-1920 Show Desktop (SystemTrayIcon)
+button: 1370-1414 Messages pinned (Appid: PrivateHomeHub.Test.messages)
+--- opened from the pin
+10348 1920x48 at 0,1032 [Shell_TrayWnd] 
+9520 996x728 at 924,8 [GpuiFast::Window] Messages   <- in front
+1188 346x267 at 104,73 [#32770] Performance Options
+10348 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+4092 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+11216 160x28 at -32000,-32000 [Open With Dummy Window Class For Interim Dialog] Pick an app
+9520 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+9520 362x172 at 1548,200 [GpuiFast::Window] Weather
+9520 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+9520 362x172 at 1548,564 [GpuiFast::Window] For you
+10348 1920x1080 at 0,0 [Progman] Program Manager
+field: 1532 1040 1708 1072
+476-521 Start (StartButton)
+523-743 Search (SearchButton)
+745-789 Task View (TaskViewButton)
+789-833 File Explorer pinned (Appid: Microsoft.Windows.Explorer)
+833-877 Microsoft Edge pinned (Appid: MSEdge)
+877-1044 Performance Options - 1 running window (Window: 0x20036)
+1044-1224 C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent - 1 running window (Window: 0x20176)
+1224-1339 Pick an app - 1 running window (Window: 0x150340)
+1339-1444 Messages - 1 running window (Window: 0x60100)
+1718-1750 Show Hidden Icons (SystemTrayIcon)
+1750-1778 Network Network
+Internet access
+
+Ethernet 4
+No internet access (SystemTrayIcon)
+1778-1806 Volume No audio device is installed (SystemTrayIcon)
+1806-1880 Clock 4:58 PM
+‎12/‎26/‎2026 (SystemTrayIcon)
+1880-1908 Notifications No new notifications (Do not disturb on) (SystemTrayIcon)
+1908-1920 Show Desktop (SystemTrayIcon)
+field: 1532 1040 1708 1072
+426-471 Start (StartButton)
+473-693 Search (SearchButton)
+695-739 Task View (TaskViewButton)
+739-783 File Explorer pinned (Appid: Microsoft.Windows.Explorer)
+783-827 Microsoft Edge pinned (Appid: MSEdge)
+827-994 Performance Options - 1 running window (Window: 0x20036)
+994-1174 C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent - 1 running window (Window: 0x20176)
+1174-1289 Pick an app - 1 running window (Window: 0x150340)
+1289-1394 Messages - 1 running window (Window: 0x60100)
+1394-1494 Calendar - 1 running window (Window: 0x1b01bc)
+1718-1750 Show Hidden Icons (SystemTrayIcon)
+1750-1778 Network Network
+Internet access
+
+Ethernet 4
+No internet access (SystemTrayIcon)
+1778-1806 Volume No audio device is installed (SystemTrayIcon)
+1806-1880 Clock 4:58 PM
+‎12/‎26/‎2026 (SystemTrayIcon)
+1880-1908 Notifications No new notifications (Do not disturb on) (SystemTrayIcon)
+1908-1920 Show Desktop (SystemTrayIcon)
+File Explorer.lnk:   icon %windir%\explorer.exe,0
+Messages.lnk: C:\Users\runneradmin\AppData\Local\Programs\PrivateHomeHub\homehub.exe --open messages icon C:\Users\runneradmin\AppData\Local\PrivateHomeHub\test-app\icons\messages.ico,0
+Microsoft Edge.lnk: C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe --source-shortcut-location=start-menu icon C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe,0
+closed: Calendar; Messages; 
