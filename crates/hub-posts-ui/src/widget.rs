@@ -7,14 +7,16 @@ use hub_app::{InTab, Thing, show};
 use hub_client::protocol::Post;
 use hub_files_ui::{Shelf, Shot};
 use hub_ui::{
-    ActiveStyle, Button, HomeTile, Icon, Kind, KeyboardFocus, Scrolls, StyledText, TILE_RADIUS, Toolbar, high, screen,
-    tile_icon, tile_name, wide,
+    ActiveStyle, Button, HomeTile, Icon, KeyboardFocus, Kind, Scrolls, StyledText, TILE_RADIUS, Toolbar, high, region,
+    screen, tile_icon, tile_name, wide,
 };
+use hub_views::notes::in_full;
+use jiff::ZonedDateTime;
 
 use crate::{
     POSTS, SIGN, alone,
     composer::{Composer, Wrote},
-    note::{Foot, Place, in_full, paper},
+    note::{Foot, Place, paper},
     notes::Notes,
     outbox::Outbox,
 };
@@ -99,7 +101,7 @@ impl WallWidget {
             .zip(spots)
             .enumerate()
             .map(|(at, (note, spot))| {
-                let foot = Foot { more: if at == last { more } else { 0 }, adds: at == 0 };
+                let foot = Foot { more: if at == last { more } else { 0 }, adds: at == 0, offer: None };
                 let place = div().absolute().left(spot.left).top(spot.top);
                 place.child(self.one(note, spot.room, radius, foot, window, cx)).into_any_element()
             })
@@ -123,7 +125,7 @@ impl WallWidget {
         paper(note, &shots, Place { room, radius, from_afar: true }, foot, &self.shelf, window, cx)
             .id(key)
             .role(Role::Button)
-            .aria_label(in_full(note))
+            .aria_label(in_full(note, &ZonedDateTime::now(), region()))
             .rounded(radius)
             .cursor_pointer()
             .track_focus(&focus.handle)

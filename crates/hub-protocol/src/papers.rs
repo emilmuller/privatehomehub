@@ -4,7 +4,12 @@ use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Audience, Bytes, calendar::EventDetails, notices::Thing};
+use crate::{
+    Audience, Bytes,
+    calendar::EventDetails,
+    notices::Thing,
+    to_dos::{Listed, NewTask},
+};
 
 /// Something that somebody handed to the hub to sort. It belongs to that person alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,10 +100,13 @@ pub struct Proposal {
     /// What somebody should check, such as a date that is not on the weekday the paper says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doubt: Option<String>,
-    /// Something like it that is in a calendar already.
+    /// Something like it that is in a calendar or on a list already.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub already: Option<String>,
     pub state: ProposalState,
+    /// How the task is now that it was added. `None` if somebody has deleted it since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<Listed>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,36 +114,24 @@ pub struct Proposal {
 pub enum Suggested {
     /// Something that takes place.
     Event(EventDetails),
-    /// Something to do before a day is over, such as paying or answering. It is kept in a calendar, which reminds of it.
-    Reminder(EventDetails),
-    /// Something for the list of chores, which everybody at home sees.
-    Chore(NewChore),
+    /// Something to do, such as paying, answering or putting names on clothes. It goes on a list of To-do.
+    Task(NewTask),
 }
 
 impl Suggested {
     pub fn title(&self) -> &str {
         match self {
-            Self::Event(details) | Self::Reminder(details) => &details.title,
-            Self::Chore(chore) => &chore.title,
+            Self::Event(details) => &details.title,
+            Self::Task(task) => &task.name,
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NewChore {
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub who: Option<Uuid>,
-    /// The last day to do it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub due: Option<Date>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ProposalState {
     Waiting,
-    /// It is there now, as this event or chore.
+    /// It is there now, as this event or task.
     Added {
         thing: Uuid,
     },

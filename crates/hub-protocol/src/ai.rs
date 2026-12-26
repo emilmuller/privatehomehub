@@ -20,7 +20,15 @@ use self::{
     computer::{FileChange, Picture, RunningCommand},
     record::Record,
 };
-use crate::{Audience, access::Saved, activity::Sent, changes::ChangedThing, notices::Notice, screens::Look};
+use crate::{
+    Audience,
+    access::Saved,
+    activity::Sent,
+    changes::ChangedThing,
+    known_look::from_elsewhere,
+    notices::{Notice, Thing},
+    screens::Look,
+};
 
 /// Whether the AI can be used, and what this person may choose from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +39,9 @@ pub struct AiStatus {
     pub models: Vec<AiChoice>,
     /// The name of the one that this person uses.
     pub model: Option<String>,
+    /// How hard it thinks for them.
+    #[serde(default)]
+    pub effort: AiEffort,
     /// Names of the models that step in when another one does not answer, in this order.
     #[serde(default)]
     pub standins: Vec<String>,
@@ -62,6 +73,12 @@ pub struct AiChoice {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChooseModel {
     pub model: Option<String>,
+}
+
+/// Chooses how hard the AI thinks about what this person says. The usual effort of each model when empty.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChooseEffort {
+    pub effort: Option<AiEffort>,
 }
 
 /// Which model gave an answer, and what that took.
@@ -585,6 +602,9 @@ pub struct Idea {
     pub saved: Vec<Saved>,
     /// None as long as it is open.
     pub outcome: Option<IdeaOutcome>,
+    /// What somebody wrote that it follows from, such as a note on the wall.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<Thing>,
     pub at: Timestamp,
 }
 
@@ -701,9 +721,9 @@ pub struct Conversation {
     /// The [task](Schedule) that is set up here, or that does its work here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<Uuid>,
-    /// The call there that started the helper. Refers to [`AiPart::Call::id`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub call: Option<String>,
+    /// The calls there that gave the helper something to do, the first one first. They refer to [`AiPart::Call::id`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<String>,
     pub state: ConversationState,
     /// Why it failed, or why it is taking so long.
     pub problem: Option<String>,
@@ -712,6 +732,9 @@ pub struct Conversation {
     pub asks: Option<String>,
     /// Set when it does not use the default model.
     pub model: Option<String>,
+    /// Set when it does not think as hard as its model usually does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<AiEffort>,
     /// The [project](crate::projects::Project) it belongs to.
     #[serde(default)]
     pub project: Option<Uuid>,
@@ -782,6 +805,9 @@ pub struct ConversationChange {
     /// An empty name goes back to the default model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// How hard it thinks from now on. The usual effort of its model with `Some(None)`.
+    #[serde(default, deserialize_with = "crate::given", skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Option<AiEffort>>,
     /// Nil takes it out of its project.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<Uuid>,
@@ -790,6 +816,27 @@ pub struct ConversationChange {
     pub computer: Option<Computer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archived: Option<bool>,
+}
+
+/// A helper of a conversation, and how far it is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Helper {
+    pub conversation: Conversation,
+    /// Who thinks there. Nobody if there is no model any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<AiChoice>,
+    pub effort: AiEffort,
+    /// What it is doing right now, such as `Reading Contract.pdf`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doing: Option<String>,
+    /// How often it has asked its model until now.
+    pub steps: u32,
+    pub dollars: f64,
+    /// How long it has worked until now.
+    pub milliseconds: u64,
+    /// Someone stopped it before it was done.
+    #[serde(default)]
+    pub was_stopped: bool,
 }
 
 /// A conversation with everything there is to show.
@@ -986,8 +1033,14 @@ pub enum AnswerPart {
     Step { call: String, name: String, title: String, state: StepState },
     /// Something to look at and use. `look` is what it showed when the AI made it, for whoever cannot reach the hub that
     /// it belongs to. `is_live` when it takes something from a database, so that it can change by itself.
-    Piece { call: String, title: String, look: Look, is_live: bool },
-    /// From a newer hub.
+    Piece {
+        call: String,
+        title: String,
+        #[serde(deserialize_with = "from_elsewhere")]
+        look: Look,
+        is_live: bool,
+    },
+    /// From a newer hub. If there is something to see, it says in a field `text` what that is.
     #[serde(untagged)]
     Unknown(Value),
 }
@@ -1006,7 +1059,8 @@ impl ChatAnswer {
         let parts = self.parts.iter().filter_map(|part| match part {
             AnswerPart::Text { text } => Some(text.trim()),
             AnswerPart::Piece { title, .. } => Some(title.as_str()),
-            AnswerPart::Thought { .. } | AnswerPart::Step { .. } | AnswerPart::Unknown(_) => None,
+            AnswerPart::Unknown(all) => all["text"].as_str().map(str::trim),
+            AnswerPart::Thought { .. } | AnswerPart::Step { .. } => None,
         });
         parts.filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
@@ -1068,8 +1122,14 @@ pub enum WaitsFor {
     /// The AI wants to do something that somebody has to allow.
     Approval {
         question: String,
-        /// Exactly what would happen, such as the file it would write.
+        /// What would happen, in words that everybody understands, or the command that it would run.
         details: String,
+        /// What would be different in the databases, and who could see it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview: Option<Box<Preview>>,
+        /// Exactly what would run, for those who want to know.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        code: String,
         /// Whether [`Answer::AllowAlways`] is possible.
         can_always: bool,
         /// What that would allow, when it is not obvious.
@@ -1134,6 +1194,21 @@ pub enum WaitsFor {
     },
     /// That computer has to do it.
     Computer { device_id: Uuid },
+}
+
+impl WaitsFor {
+    /// What it asks somebody. Nothing if it only waits for a computer.
+    pub fn asks(&self) -> Option<&str> {
+        match self {
+            Self::Approval { question: asks, .. }
+            | Self::Question { question: asks, .. }
+            | Self::WhoSees { question: asks, .. }
+            | Self::Preview { summary: asks, .. }
+            | Self::Folder { question: asks, .. }
+            | Self::TakeOver { what: asks, .. } => Some(asks),
+            Self::Computer { .. } => None,
+        }
+    }
 }
 
 /// People at home who may see something.
@@ -1526,6 +1601,8 @@ pub enum AiEvent {
     ModelChosen {
         model: Option<String>,
     },
+    /// The AI thinks harder or less hard for this person from now on.
+    EffortChosen,
     SchedulesChanged,
     /// Something came in that the assistant handles, or it has done something about it, see [`handling`].
     HandlingChanged,

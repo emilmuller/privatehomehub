@@ -4,23 +4,60 @@ use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window, div, px};
-use hub_app::HomePeople;
-use hub_client::protocol::homes::PEOPLE;
+use hub_app::{HomePeople, access_words};
+use hub_client::protocol::homes::{ALBUMS, Access, CALENDARS, FILES, Feature, OtherHome, PEOPLE, Received};
 use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, switch};
 use uuid::Uuid;
 
+/// What to call something that homes can do with each other. What this app has never heard of brings its own name.
+pub fn feature(feature: &Feature) -> String {
+    let known = || known_area(&feature.name).map(|(_, name)| name.to_owned());
+    feature.title.clone().or_else(known).unwrap_or_else(|| feature.name.clone())
+}
+
 /// The icon and the name of a part of the hub that homes share something of.
 pub fn area(id: &str) -> (Icon, &'static str) {
-    match id {
+    known_area(id).unwrap_or((UNKNOWN, "Unknown"))
+}
+
+/// For what only another version of the hub has.
+const UNKNOWN: Icon = Icon::Named("puzzle");
+
+fn known_area(id: &str) -> Option<(Icon, &'static str)> {
+    Some(match id {
         PEOPLE => (Icon::People, "People"),
+        "talk" => (Icon::Comment, "Comments"),
+        "calls" => (Icon::Named("call"), "Calls"),
+        "guests" => (Icon::Link, "Meeting links"),
         "calendar" | "calendars" => (Icon::Calendar, "Calendar"),
         "photos" => (Icon::Photos, "Photos"),
         "files" => (Icon::Folder, "Files"),
         "screens" => (Icon::Named("screen"), "Page"),
         "posts" => (Icon::Named("posts"), "Posts"),
         "chats" | "messages" => (Icon::Named("messages"), "Messages"),
-        _ => (Icon::Link, "Shared"),
+        _ => return None,
+    })
+}
+
+/// The areas in which a home can see things, or change them too.
+pub const SHARED_ANY_WAY: [&str; 3] = [CALENDARS, ALBUMS, FILES];
+
+/// What a home can do, for the middle of a line about something that it can use.
+pub fn how(area: &str, access: Access) -> String {
+    match SHARED_ANY_WAY.contains(&area) {
+        true => format!(", {}", access_words(access).to_lowercase()),
+        false => String::new(),
     }
+}
+
+/// What it is that another home shares, and what can be done with it here.
+pub fn shared_with_us(home: &OtherHome, got: &Received) -> (Icon, String) {
+    let (icon, name) = area(&got.area);
+    if got.is_supported {
+        return (icon, format!("{name}{}", how(&got.area, got.access)));
+    }
+    let theirs = home.only.there.iter().find(|one| one.name == got.area).map(feature);
+    (icon, format!("{}, not supported by your hub", theirs.unwrap_or_else(|| name.to_owned())))
 }
 
 type Choose = Rc<dyn Fn(Uuid, bool, &mut Window, &mut App)>;

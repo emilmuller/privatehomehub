@@ -28,7 +28,7 @@ On Linux the app also needs `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayl
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-This installs or updates the version in this folder for your Windows user. The app appears in the Start menu, and the hub runs in the background as soon as you sign in to Windows. The owner can turn that off in the app under **Settings**, then **Your home**. The log is in the `logs` folder of the hub's data.
+This installs or updates the version in this folder for your Windows user, so every program you run can read the hub's data. The app appears in the Start menu, and the hub runs in the background as soon as you sign in to Windows. The owner can turn that off in the app under **Settings**, then **Your home**. The log is in the `logs` folder of the hub's data.
 
 | Option | Effect |
 |---|---|
@@ -51,7 +51,7 @@ export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
 cargo build --release --target aarch64-unknown-linux-gnu --bin homehub-server --bin homehub-background
 ```
 
-Copy both programs from `target/aarch64-unknown-linux-gnu/release` to a folder on the device and run `./homehub-server install` there as a regular user, not as root. The hub then starts with the device, and you get a link to set it up. To move an existing hub, restore its backup there with `homehub-server restore`.
+Copy both programs from `target/aarch64-unknown-linux-gnu/release` to a folder on the device and run `sudo ./homehub-server install` there. The hub gets a user of its own and starts with the device, and you get a link to set it up. To move an existing hub, restore its backup there with `sudo homehub-server restore`.
 
 ## Test home
 
@@ -63,11 +63,20 @@ This runs a hub with a sample family. Sign in as `bob`, `alice`, `emma` or `rose
 
 - `--fresh` starts again with new data.
 - `--friends` adds a second home that is connected to the first. Sign in there as `kari` or `nils`, for example with `HOMEHUB_SIGN_IN=kari:123@127.0.0.1:7446`.
+- `--friends --fork` lets this second home run a changed version, with features that the first one doesn't have. Use it to see how the app shows them.
 - `--practice-restore` backs up a new home, restores it as a new hub, and lists what is different there.
 - `--allow-local-web` lets the assistant use a sample shop. Ask it to “order the stroller” to see how it signs in and asks before it orders.
 - With `HOMEHUB_SIGN_IN=bob:123` the app signs in to the test home automatically and leaves the accounts of the real app unchanged.
 
 To add sample data for a feature, add a module to `crates/hub-test-home`.
+
+## Your own version
+
+You can change the hub and stay connected with homes that run another version. [The protocol between homes](docs/between-homes.md) says how to add something so that nothing breaks on either side. To check a running hub, create an invitation in the app under *People > All homes* and run:
+
+```
+cargo run -p hub-conformance -- 'homehub://home/…'
+```
 
 ## Features
 

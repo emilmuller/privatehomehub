@@ -8,28 +8,28 @@ use gpui_kit::{
     Focusable, Pixels, Role, SharedString, Subscription, Window, black, div, px, white,
 };
 use hub_app::{
-    Account, DraggedFiles, ask_files, failure, half_written, keep_half_written, moments, online,
+    Account, DraggedFiles, ask_files, failure, half_written, keep_half_written, online,
     tint::{Tint, swatches},
 };
 use hub_client::{
     Source,
-    protocol::{
-        ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto,
-        free_paper,
-    },
+    protocol::{ChangeNote, ChangePost, LONGEST_NOTE, LONGEST_POST, MOST_IN_A_POST, NoteStays, Post, WallPhoto},
 };
 use hub_files_ui::{Shelf, Shot, choose_photos};
 use hub_ui::{
     ActiveStyle, Asked, Avatar, Button, Card, EmojiPicker, Icon, Picked, PickedEmoji, Segmented, StyledText,
-    close_dialog, dialog_buttons, flyout, go_on_with, menu, motion::Appears, open_dialog, page_width, smooth, well, wide,
+    close_dialog, dialog_buttons, flyout, go_on_with, menu, motion::Appears, open_dialog, page_width, region, smooth,
+    well, wide,
 };
+use hub_views::{notes::Ends, who::homes_that_see};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    audience::{Friends, in_words},
-    ends::{self, Ends},
+    audience::Friends,
+    ends,
     notes::Notes,
-    outbox::{Draft, Load, NewLook, bring_all, ids},
+    outbox::{self, Draft, Load, Look, NewLook, bring_all, ids},
 };
 
 const FACE: Pixels = px(42.);
@@ -232,11 +232,7 @@ impl Composer {
 
     /// The color of the note, as it will be on the wall.
     fn paper(&self, cx: &App) -> String {
-        let free = || {
-            let notes = self.notes.read(cx).all();
-            free_paper(notes.iter().filter_map(|note| Some(note.note.as_ref()?.color.as_str())))
-        };
-        self.color.clone().unwrap_or_else(|| free().into())
+        self.color.clone().unwrap_or_else(|| self.notes.read(cx).free_paper())
     }
 
     /// How long the note stays, as things are now.
@@ -270,7 +266,8 @@ impl Composer {
         // Those that somebody chose for a post are not for a note.
         let homes = std::mem::take(&mut self.homes);
         let homes = if note.is_some() { Vec::new() } else { homes };
-        let draft = Draft { id: Uuid::now_v7(), text, shots: std::mem::take(&mut self.shots), homes, note };
+        let shots = std::mem::take(&mut self.shots);
+        let draft = Draft { id: Uuid::now_v7(), text, shots, homes, note, is_settled: false };
         self.trouble = None;
         cx.emit(Wrote(draft));
         cx.notify();
@@ -283,6 +280,16 @@ impl Composer {
         }
     }
 
+    /// Other homes see what somebody writes into a post right away, so the assistant looks at that as well.
+    fn look(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<Look> {
+        let was = self.changes.as_ref()?;
+        let is_same = was.text == text && was.photos.iter().map(|photo| photo.id).eq(self.shots.iter().map(Shot::id));
+        if self.what == What::Note || is_same && self.homes.iter().all(|home| was.homes.contains(home)) {
+            return None;
+        }
+        outbox::look(text, &self.shots, &self.homes, false, window.window_handle(), cx)
+    }
+
     fn save(&mut self, post: Uuid, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let (load, all) = bring_all(&self.shots, |this: &mut Self| Some(&mut this.shots), cx);
         self.saving = Some(load);
@@ -290,6 +297,21 @@ impl Composer {
         cx.spawn_in(window, async move |this, cx| {
             let answer = match all.await {
                 Ok(()) => {
+                    if let Some(look) = this.update_in(cx, |this, window, cx| this.look(&text, window, cx))? {
+                        let settled = look.await.ok();
+                        let goes_on = this.update(cx, |this, cx| {
+                            let goes_on = settled.is_some();
+                            match settled {
+                                Some(settled) => this.homes = settled.reach.homes,
+                                None => this.saving = None,
+                            }
+                            cx.notify();
+                            goes_on
+                        })?;
+                        if !goes_on {
+                            return Ok(());
+                        }
+                    }
                     let asked = this.update(cx, |this, cx| {
                         let (text, photos, session) = (Some(text), Some(ids(&this.shots)), Account::session(cx));
                         match this.what {
@@ -507,9 +529,8 @@ impl Composer {
         let emoji = flyout(
             "emoji",
             Button::icon_only("emoji-button", Icon::Named("react"), "Emoji"),
-            Anchor::TopLeft,
+            Anchor::TopCenter,
             move |_, _| div().children(picker.clone()),
-            cx,
         )
         .open(self.emoji.is_some())
         .on_open_change(cx.listener(|this, is_open: &bool, window, cx| this.offer_emoji(*is_open, window, cx)));
@@ -557,7 +578,7 @@ impl Composer {
         let friends = self.friends.read(cx);
         let homes: Vec<_> = friends.connected().map(|home| (home.id, home.name.clone())).collect();
         let names = friends.names(&self.homes);
-        let words = if names.is_empty() { "My home".into() } else { in_words(&names) };
+        let words = if names.is_empty() { "My home".into() } else { homes_that_see(&names) };
         if homes.is_empty() {
             return div().text_caption(&cx.style()).child("Visible to everyone at home").into_any_element();
         }
@@ -587,7 +608,7 @@ impl Composer {
     /// When the note is removed from the wall.
     fn end(&self, cx: &mut Context<Self>) -> AnyElement {
         let has_assistant = self.notes.read(cx).has_assistant();
-        let (ends, now) = (self.ends(cx), moments::now());
+        let ends = self.ends(cx);
         let this = cx.weak_entity();
         let pick = move |stays: NoteStays, _: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
@@ -595,7 +616,9 @@ impl Composer {
                 cx.notify();
             });
         };
-        let button = Button::new("ends", ends.in_words(now)).icon(ends.icon()).opens_menu();
+        let button = Button::new("ends", ends.in_words(&ZonedDateTime::now(), region()))
+            .icon(Icon::Named(ends.icon()))
+            .opens_menu();
         ends::menu(button, ends, has_assistant, pick).into_any_element()
     }
 
@@ -645,7 +668,10 @@ impl Render for Composer {
             (false, false) => Button::new("post", "Post").primary(),
         };
         let is_empty = self.is_empty(cx).then_some("Write something or add a photo");
-        let done = done.disabled(self.looking > 0).needs(is_empty).on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
+        let done = done
+            .disabled(self.looking > 0)
+            .needs(is_empty)
+            .on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
         let (done, buttons) = match is_dialog {
             true => {
                 let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));

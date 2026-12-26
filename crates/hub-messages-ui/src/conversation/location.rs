@@ -3,20 +3,20 @@
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, Context, FontWeight, Role, SharedString, div, px};
+use gpui_kit::{Anchor, AnyElement, Context, FontWeight, Role, SharedString, StyleRefinement, div, px};
 use hub_app::HomeAssistant;
 use hub_chat_ui::bubble::{self, Side};
 use hub_client::messenger::{Address, Body, ChatView, MemberRole, Message, Sharing};
 use hub_map_ui::{LABEL, MapEvent, MapView};
 use hub_position::Problem;
 use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Link, Picked, StyledText, flyout, high, menu, on_photo};
+use hub_views::chat::first_name;
 use jiff::{Timestamp, ZonedDateTime};
 
 use super::{Conversation, number};
 use crate::{
     how_long::{Done, HowLong, To},
     places::Places,
-    rows::first_name,
     whereabouts::{Somebody, left, show_on_map},
 };
 
@@ -119,7 +119,8 @@ impl Conversation {
             _ => somebody.words(cx),
         };
         let map = match self.maps.get(&sharing.id) {
-            Some(map) => div().size_full().child(map.clone()),
+            // The rest of the chat stays as it is when more of the map arrives.
+            Some(map) => div().size_full().child(map.clone().cached(StyleRefinement::default().size_full())),
             None => {
                 let sign = Icon::Named("place").size(px(26.)).text_color(quiet);
                 div()
@@ -209,27 +210,24 @@ impl Conversation {
             this.chats.read(cx).stop_sharing_location(&ends);
         }));
         let longer = sharing.clone();
-        let time = flyout(
-            ("how-long", id),
-            Button::new(("change-end", id), "Change time"),
-            Anchor::TopRight,
-            move |_, _| div().children(changing.clone()),
-            cx,
-        )
-        .open(is_changing)
-        .on_open_change(cx.listener(move |this, is_open: &bool, _, cx| {
-            this.changing = is_open.then(|| {
-                let (chat, chats) = (this.id, this.chats.clone());
-                let asks = cx.new(|cx| HowLong::new(To::Chat(chat), Some(longer.clone()), chats, cx));
-                cx.subscribe(&asks, |this, _, Done, cx| {
-                    this.changing = None;
-                    cx.notify();
-                })
-                .detach();
-                (longer.id, asks)
-            });
-            cx.notify();
-        }));
+        let time =
+            flyout(("how-long", id), Button::new(("change-end", id), "Change time"), Anchor::TopCenter, move |_, _| {
+                div().children(changing.clone())
+            })
+            .open(is_changing)
+            .on_open_change(cx.listener(move |this, is_open: &bool, _, cx| {
+                this.changing = is_open.then(|| {
+                    let (chat, chats) = (this.id, this.chats.clone());
+                    let asks = cx.new(|cx| HowLong::new(To::Chat(chat), Some(longer.clone()), chats, cx));
+                    cx.subscribe(&asks, |this, _, Done, cx| {
+                        this.changing = None;
+                        cx.notify();
+                    })
+                    .detach();
+                    (longer.id, asks)
+                });
+                cx.notify();
+            }));
 
         let ai = match (sharing.with_ai, HomeAssistant::called(cx)) {
             (true, ai) => format!("Stop sharing with {ai}"),

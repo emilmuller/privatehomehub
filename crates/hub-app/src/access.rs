@@ -274,7 +274,7 @@ fn show_to(area: String, item: String, was: Audience, audience: Audience, cx: &m
 fn card(head: Div, lines: Vec<Div>, share: Option<Button>) -> Div {
     div()
         .w(px(WIDTH))
-        .p(px(14.))
+        .p(px(16.))
         .flex()
         .flex_col()
         .gap(px(12.))
@@ -296,7 +296,7 @@ fn head(audience: Audience, words: SharedString, people: SharedString, change: O
             .justify_center()
             .rounded(px(9.))
             .bg(c.accent.opacity(0.12))
-            .text_color(c.accent)
+            .text_color(c.accent_text)
             .child(seen_by_icon(audience).size(px(16.)))
             .into_any_element(),
     };

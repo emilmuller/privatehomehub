@@ -19,28 +19,21 @@ use hub_calls_ui::Calls;
 use hub_client::{
     Chats as Client, Error, Session,
     messenger::{
-        Address, Body, ChatKind, ChatView, Content, Error as ChatError, MemberRole, MemberView, Message, Position,
-        Sharing, View, Wish,
+        Address, Body, ChatKind, ChatView, Content, Error as ChatError, Message, Position, Sharing, View, Wish,
     },
     protocol::{
         Circle, HubKey,
         chats::{ChatOptions, Writing},
+        notices::{Thing, ThingKind},
     },
 };
 use hub_position::{Found, Problem};
+use hub_views::chat::{self, Writer, in_short, others, writer_of};
 use jiff::Timestamp;
 use tokio::sync::mpsc::UnboundedReceiver;
 use uuid::Uuid;
 
-use crate::{
-    MESSAGES, assistants,
-    faces::others,
-    group::show_pictures,
-    group_photos::GroupPhotos,
-    page,
-    places::Places,
-    rows::{Writer, in_short, writer_of},
-};
+use crate::{MESSAGES, group::show_pictures, group_photos::GroupPhotos, page, places::Places};
 
 /// After this it asks the system again where it is, when it did not say.
 const LOOK_AGAIN: Duration = Duration::from_secs(5);
@@ -68,6 +61,8 @@ pub struct Chats {
     /// The assistants that this home is asked for, each by its chat and its home.
     asked: HashSet<(Uuid, HubKey)>,
     trouble: Option<SharedString>,
+    /// What somebody has said before the chats were open.
+    waiting: Vec<(Uuid, String)>,
     pub(crate) photos: GroupPhotos,
 }
 
@@ -86,9 +81,9 @@ impl Chats {
     }
 
     fn new(cx: &mut Context<Self>) -> Self {
-        let session = Account::session(cx);
+        let (session, news) = (Account::session(cx), Account::news(cx));
         let folder = own_folder(cx).unwrap_or_else(std::env::temp_dir).join("chats");
-        let opened = online(cx, open(session.clone(), folder));
+        let opened = online(cx, open(session, folder));
         let keeps_up = cx.spawn(async move |this, cx| {
             let client = match opened.await {
                 Ok(client) => client,
@@ -105,7 +100,7 @@ impl Chats {
                     });
                 }
             };
-            let mut news = cx.update(|cx| follow(cx, keep_up(session, client.clone())));
+            let mut news = cx.update(|cx| follow(cx, keep_up(news, client.clone())));
             this.update(cx, |this, cx| {
                 this._calls = Calls::listen(client.clone(), cx);
                 if let Some(calls) = &this._calls {
@@ -119,6 +114,9 @@ impl Chats {
                     .detach();
                 }
                 this.client = Some(client);
+                for (chat, words) in std::mem::take(&mut this.waiting) {
+                    this.say(chat, words.as_str());
+                }
             })?;
             while let Some(news) = news.recv().await {
                 this.update(cx, |this, cx| this.hear(news, cx))?;
@@ -139,6 +137,7 @@ impl Chats {
             missed: HashSet::new(),
             asked: HashSet::new(),
             trouble: None,
+            waiting: Vec::new(),
             photos: GroupPhotos::default(),
         }
     }
@@ -232,7 +231,7 @@ impl Chats {
         let is_news = self.online_since.is_some_and(|since| since.elapsed() > CATCH_UP);
         let mut asked = HashSet::new();
         for chat in view.chats.iter().filter(|chat| !chat.gone) {
-            for (home, words) in assistants::asked(chat) {
+            for (home, words) in chat::asked(chat) {
                 asked.insert((chat.id, home));
                 let is_new = is_news && !self.asked.contains(&(chat.id, home));
                 if is_new && !chat.options.is_muted(Timestamp::now()) && !sees(chat.id, cx) {
@@ -243,6 +242,7 @@ impl Chats {
                         says: Says::from(chat.title.clone(), words, "New request"),
                         open: Rc::new(move |cx| page::show_chat(open, cx)),
                         or: None,
+                        thing: Some(Thing::new(ThingKind::Conversation, open)),
                     };
                     cx.defer(move |cx| nudge(news, cx));
                 }
@@ -295,13 +295,7 @@ impl Chats {
         let who = self.writing.iter().filter(|(writing, until)| writing.chat == chat.id && **until > now);
         let who: Vec<Address> = who.map(|(writing, _)| writing.address).collect();
         let members = chat.members.iter().filter(|member| !member.is_me && who.contains(&member.address));
-        let writer = |member: &MemberView| Writer {
-            person: member.person,
-            name: member.name.clone(),
-            home: member.home.clone(),
-            is_ai: member.role == MemberRole::Ai,
-        };
-        members.map(writer).collect()
+        members.map(Writer::from).collect()
     }
 
     /// What this person shares at the moment, from any device.
@@ -366,6 +360,14 @@ impl Chats {
 
     pub fn say(&self, chat: Uuid, content: impl Into<Content>) {
         self.act(|client| client.say(chat, content));
+    }
+
+    /// The same for whoever may not have waited until the chats are open, such as with a reply in a notification.
+    pub fn say_once_open(&mut self, chat: Uuid, words: String) {
+        match self.client {
+            Some(_) => self.say(chat, words.as_str()),
+            None => self.waiting.push((chat, words)),
+        }
     }
 
     pub fn change(&self, chat: Uuid, wish: Wish) {
@@ -454,6 +456,7 @@ fn in_the_corner(chat: &ChatView, last: &Message) -> Nudge {
         says: Says::from(title, in_short(last), "New message"),
         open: Rc::new(move |cx| page::show_chat(id, cx)),
         or: Some(Or::Reply(Rc::new(reply))),
+        thing: Some(Thing::new(ThingKind::Conversation, id)),
     }
 }
 
@@ -474,12 +477,18 @@ async fn open(session: Session, folder: PathBuf) -> Result<Client, Error> {
 }
 
 /// Everything that changes. The chats only move for as long as somebody listens.
-fn keep_up(session: Session, client: Client) -> impl Stream<Item = News> + Send + 'static {
+fn keep_up(news: Option<hub_client::News>, client: Client) -> impl Stream<Item = News> + Send + 'static {
     let views = changes(client.view()).map(|_| News::View);
     let writing = changes(client.writing()).map(News::Writing);
     let positions = changes(client.positions()).map(News::Positions);
     let lost = say_where(client.clone()).map(News::Lost);
-    let work = stream::once(async move { session.keep_up(&client).await }).filter_map(async |()| None);
+    let work = async move {
+        // There is none when somebody has just left, and then this ends, too.
+        if let Some(news) = news {
+            news.keep_up(&client).await;
+        }
+    };
+    let work = stream::once(work).filter_map(async |()| None);
     stream::select(stream::select(stream::select(views, writing), stream::select(positions, lost)), work)
 }
 

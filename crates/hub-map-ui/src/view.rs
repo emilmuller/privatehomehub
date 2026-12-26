@@ -60,6 +60,8 @@ pub struct MapView {
     is_card_open: bool,
     /// How high the card was when it was drawn last.
     card_height: Rc<Shared<f32>>,
+    /// Where the map begins in its window, as of the last time that it was drawn.
+    origin: Rc<Shared<Point<Pixels>>>,
     /// It keeps everybody in view, until somebody moves it.
     follows: bool,
     /// Only one of them, instead of everybody.
@@ -120,8 +122,8 @@ const DOUBLE: Duration = Duration::from_millis(230);
 const VISIT: f64 = 16.6;
 /// How wide the card at a marker is, how far from the marker, and how far from the edge of the map.
 const CARD: f32 = 300.;
-const CARD_RADIUS: Pixels = px(12.);
-const GAP: f32 = 8.;
+const CARD_RADIUS: Pixels = px(20.);
+const GAP: f32 = 12.;
 const EDGE: f32 = 8.;
 /// After this much of the time that a journey takes, the card of the place where it goes opens.
 const NEARLY: f64 = 0.55;
@@ -144,6 +146,7 @@ impl MapView {
             card: None,
             is_card_open: false,
             card_height: Rc::default(),
+            origin: Rc::default(),
             follows: true,
             leading: None,
             is_still: false,
@@ -695,7 +698,10 @@ impl MapView {
             |_, (), _, _| {},
         );
         let inside = div().relative().child(card).child(measure.absolute().inset_0());
-        let whole = div().min_h_0().flex().flex_col().child(raised(CARD_RADIUS)).child(sheet.child(inside));
+        let pin =
+            Bounds::new(self.origin.get() + point(px(x), px(y - radius)), size(px(0.), px(under - GAP - y + radius)));
+        let glass = raised(CARD_RADIUS).points_at(pin);
+        let whole = div().min_h_0().flex().flex_col().child(glass).child(sheet.child(inside));
         let marker = Opener::beside(point((x - left) / width, if has_room { 1. } else { 0. }));
         Some(place.child(whole.pops_out_of(marker, ("map-card", id.as_u128() as u64))))
     }
@@ -955,7 +961,7 @@ impl Render for MapView {
             },
         );
 
-        let origin = Rc::new(Shared::new(Point::<Pixels>::default()));
+        let origin = self.origin.clone();
         let is_grabbed = self.grabbed.is_some();
         let is_on_sight = self.is_on_sight;
         let (at_wheel, at_grab, at_drag) = (origin.clone(), origin.clone(), origin.clone());

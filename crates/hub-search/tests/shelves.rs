@@ -398,3 +398,27 @@ fn an_album_does_not_hide_everything_else() {
     all.dedup();
     assert_eq!(all.len(), 53);
 }
+
+#[test]
+fn an_exact_name_comes_first() {
+    let folder = tempfile::tempdir().unwrap();
+    let shelf = Shelf::open(folder.path()).unwrap();
+    let scans: Vec<Thing> = (100..160)
+        .map(|n| thing(n, &format!("scan{n:04}.txt"), "Agreement no. 121 about the gym. It costs 121 a month."))
+        .collect();
+    shelf.change(&scans, &[]).unwrap();
+    for name in ["scan0121", "scan0121.txt", "Scan0121.TXT"] {
+        assert_eq!(titles(&find(&[&shelf], name)).first(), Some(&"scan0121.txt"), "{name}");
+    }
+    assert_eq!(titles(&find(&[&shelf], "scan0121")), ["scan0121.txt"], "the others are something else");
+
+    // Also when only the others are close in meaning, because nobody has read this one yet.
+    let model = Pretend("first");
+    let visit = |n: u128| thing(n, &format!("Tannlege {n}"), "Bills and appointments");
+    shelf.change(&[visit(4710), visit(4712)], &[]).unwrap();
+    while shelf.read_some(&model).unwrap() > 0 {}
+    shelf.change(&[visit(4711)], &[]).unwrap();
+    let question = Question { text: "tannlege 4711", most: 10, ..Question::default() };
+    let hits = search(&[&shelf], &question, &[&model]).unwrap().hits;
+    assert_eq!((titles(&hits)[0], hits.len()), ("Tannlege 4711", 3), "{:?}", titles(&hits));
+}

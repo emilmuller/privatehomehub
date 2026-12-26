@@ -182,6 +182,7 @@ mod windows {
                             says: Says::openly("Still running in the system tray", words),
                             open: Rc::new(desk::open_hub),
                             or: Some(Or::Press("Quit".into(), Rc::new(commands::quit))),
+                            thing: None,
                         },
                         cx,
                     );

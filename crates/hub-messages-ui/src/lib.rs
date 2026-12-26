@@ -1,8 +1,7 @@
 //! The screens for chats between people.
 //!
 //! - `chats` keeps up with the hub, wherever in the app people are.
-//! - [`rows`] turns a chat into the lines people see. It draws nothing, so it can be tested without a window.
-//! - `conversation` draws one chat, `composer` where people write.
+//! - `conversation` draws one chat, `composer` where people write. `hub_views::chat` turns it into the lines people see.
 //! - `assistants` is about those of the homes in a chat: who they are, and who wants them there.
 //! - `page` puts everything together, with `details` on the right and `start` for new chats.
 //! - `how_long` asks for how long to share where somebody is, and `whereabouts` is everybody who does. `hub-atlas-ui`
@@ -29,7 +28,6 @@ mod person;
 mod photo;
 mod pictures;
 mod places;
-pub mod rows;
 mod sent;
 mod share_where;
 mod start;
@@ -37,7 +35,7 @@ mod voices;
 mod whereabouts;
 
 pub use group::{GroupTalk, message_group};
-pub use page::{Friend, begin_message, can_write_to, friends, write_to};
+pub use page::{Friend, begin_message, can_write_to, friends, show_message, write_to};
 pub use person::{ShareWith, WhereIs};
 pub use places::{InShort, Steady, where_people_are};
 pub use share_where::ShareWhere;
@@ -49,6 +47,12 @@ use gpui_kit::App;
 use hub_app::{Create, Section};
 use hub_client::messenger::ChatView;
 use hub_ui::Icon;
+use uuid::Uuid;
+
+/// Says something in a chat without opening it, as somebody does in a notification. The app may only be starting.
+pub fn reply(chat: Uuid, words: String, cx: &mut App) {
+    chats::Chats::of(cx).update(cx, |chats, _| chats.say_once_open(chat, words));
+}
 
 /// Every chat as this device knows it, for whoever makes a copy. `None` while something may still be missing.
 pub fn all_chats(cx: &mut App) -> Option<Vec<Arc<ChatView>>> {

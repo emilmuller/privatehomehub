@@ -4,6 +4,7 @@
 pub mod friends;
 pub mod model;
 pub mod people;
+pub mod program;
 pub mod ways;
 
 use std::{
@@ -136,9 +137,10 @@ pub fn config(data: &Path, listen: &str) -> Config {
         apps_addresses: vec![],
         database_url: None,
         postgres_programs: std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from),
-        models: std::env::var_os("HUB_TEST_VISION").map(PathBuf::from),
+        models: ["HUB_TEST_VISION", "HUB_TEST_HEARING"].into_iter().find_map(std::env::var_os).map(PathBuf::from),
         no_photo_search: std::env::var_os("HUB_TEST_VISION").is_none(),
         no_photo_reading: std::env::var_os("HUB_TEST_VISION").is_none(),
+        no_transcription: std::env::var_os("HUB_TEST_HEARING").is_none(),
         no_search_model: std::env::var_os("HUB_TEST_VISION").is_none(),
         allow_local_web: true,
         updates_from: None,
@@ -149,6 +151,8 @@ pub fn config(data: &Path, listen: &str) -> Config {
         mail_service: None,
         // No test needs a map, and the real one is large.
         map: Some("http://127.0.0.1:9/no.pmtiles".into()),
+        // Every home that is connected with this one is newer than it, and so is this one for them.
+        between_homes: Some(|routes, about| (hub_conformance::newer(routes), about)),
     }
 }
 

@@ -11,11 +11,12 @@ use std::{
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, ScrollEvent, Window, div, px};
 use hub_client::protocol::front::{HomeKind, HomePlaced, HomeThing};
-use hub_day_ui::{Front, Today, why_and_who};
+use hub_day_ui::{Front, Today};
 use hub_files_ui::PhotoOfTheDay;
 use hub_posts_ui::WallWidget;
 use hub_screens_ui::Screens;
 use hub_ui::{ActiveStyle, Icon, Picked, Turn};
+use hub_views::home::why_and_who;
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -161,7 +162,7 @@ fn kind_of(thing: &HomeThing) -> Option<Kind> {
         HomeKind::Notice => Kind::Attention,
         HomeKind::Wall => Kind::Wall,
         HomeKind::Screen => Kind::Screen(Uuid::parse_str(&thing.id).ok()?),
-        HomeKind::Day | HomeKind::SetUp | HomeKind::Earth | HomeKind::Other => return None,
+        HomeKind::Day | HomeKind::SetUp | HomeKind::Background | HomeKind::Other => return None,
     })
 }
 

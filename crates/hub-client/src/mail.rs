@@ -14,6 +14,10 @@ use uuid::Uuid;
 
 use crate::{Error, Session};
 
+mod undo;
+
+pub use undo::MailBefore;
+
 /// The mail of whoever is signed in. Nobody can ask for that of somebody else.
 impl Session {
     pub async fn mailboxes(&self) -> Result<Vec<Mailbox>, Error> {

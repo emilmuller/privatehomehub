@@ -9,12 +9,12 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Card, Choice, Field, Icon, Link, Notice, Picked, Scrolls, StyledText, Tone,
     close_dialog, dialog_buttons, dialog_content, motion::Appears, open_dialog, progress_ring,
 };
+use hub_views::models::{self, Purpose};
 
 use super::{
     OWN_COMPUTER, Place, Setup, explain,
     source::{LANGUAGES, SERVICES, Source},
 };
-use crate::offers::{self, Purpose};
 
 /// How much a model can read at once, when nobody else says so.
 const ROOMS: [u32; 5] = [16_000, 32_000, 64_000, 128_000, 256_000];
@@ -314,11 +314,11 @@ impl Setup {
                         return this.change(change, cx);
                     }
                     (Ok(offers), _) => {
-                        let models = offers::to_talk(&provider, &offers);
+                        let models = models::to_talk(&provider, &offers);
                         if models.is_empty() {
                             adding.problem = Some("Connected, but no chat models are available.".into());
                         } else {
-                            let chosen = offers::best(provider.protocol, &models);
+                            let chosen = models::best(provider.protocol, &models);
                             let says_nothing =
                                 provider.protocol == AiProtocol::OpenAiChat || provider.address.is_some();
                             adding.connected = Some(Connected {
@@ -349,7 +349,7 @@ impl Setup {
         let room = (!is_said || connected.asks_room).then(|| ROOMS[*room]);
         let is_own = self.place == Place::Own;
         let purpose = if is_own { OWN_PURPOSES[*purpose].0 } else { PURPOSES[*purpose].0 };
-        offers::add(&mut settings, provider, offers, chosen, room, purpose);
+        models::add(&mut settings, provider, offers, chosen, room, purpose);
         // Two programs can have the same name, and then the new one gets another.
         let added = settings.providers.last().map(|provider| (provider.name.clone(), chosen.model.clone()));
         self.save_and_use(settings, added.filter(|_| is_own && purpose == Purpose::First), cx);
@@ -521,7 +521,7 @@ impl Setup {
         let models = match connected.models.len() > MANY {
             true => self.finder(adding, connected, cx).into_any_element(),
             false => {
-                let names = connected.models.iter().map(|offer| offers::title(offer).into()).collect();
+                let names = connected.models.iter().map(|offer| models::title(offer).into()).collect();
                 Choice::new("model", names, Some(connected.chosen))
                     .label("Model")
                     .on_pick(pick(|connected, index| connected.chosen = index))
@@ -592,7 +592,7 @@ impl Setup {
         let wanted = adding.find.read(cx).value().to_lowercase();
         let words: Vec<_> = wanted.split_whitespace().collect();
         let fits = |offer: &AiOffer| {
-            let name = format!("{} {}", offers::title(offer), offer.model).to_lowercase();
+            let name = format!("{} {}", models::title(offer), offer.model).to_lowercase();
             words.iter().all(|word| name.contains(word))
         };
         let found = connected.models.iter().enumerate().filter(|(_, offer)| fits(offer)).take(MOST);
@@ -622,7 +622,7 @@ impl Setup {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_body(&style).truncate().child(offers::title(offer)))
+                            .child(div().text_body(&style).truncate().child(models::title(offer)))
                             .children((!about.is_empty()).then(|| div().text_caption(&style).truncate().child(about))),
                     )
                     .children(is_chosen.then(|| Icon::Check.size(px(16.)).text_color(c.accent_text)))

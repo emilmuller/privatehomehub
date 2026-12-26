@@ -6,7 +6,7 @@ use gpui_kit::{App, Context, Entity};
 use hub_app::{Account, Loaded, did_not_work, gone, keep, on_change, online};
 use hub_client::{
     Session,
-    protocol::{Post, Wall},
+    protocol::{Post, Wall, free_paper},
 };
 use uuid::Uuid;
 
@@ -37,6 +37,11 @@ impl Notes {
         self.known().unwrap_or_default()
     }
 
+    /// The color for a new one, so that notes next to each other look different.
+    pub fn free_paper(&self) -> String {
+        free_paper(self.all().iter().filter_map(|note| Some(note.note.as_ref()?.color.as_str()))).into()
+    }
+
     /// Whether there is an assistant to say how long a note stays.
     pub fn has_assistant(&self) -> bool {
         self.wall.ready().is_some_and(|wall| wall.has_assistant)
@@ -54,7 +59,9 @@ impl Notes {
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| match answer {
-                Ok(()) => gone("Note removed", move |session| async move { session.put_on_wall(id).await.map(drop) }, cx),
+                Ok(()) => {
+                    gone("Note removed", move |session| async move { session.put_on_wall(id).await.map(drop) }, cx)
+                }
                 Err(error) => {
                     did_not_work("Couldn't remove the note.", &error, cx);
                     this.fetch.clone()(cx);

@@ -167,6 +167,8 @@ pub(crate) mod ambient {
     /// The modifier keys and caps lock: [`crate::Window::modifiers`] and
     /// [`crate::Window::capslock`].
     pub(crate) struct Keys;
+    /// Whether the pointer is in the window: [`crate::Window::is_window_hovered`].
+    pub(crate) struct Hovered;
 }
 
 /// A window's handle on the app's dependency recording, so that reading the
@@ -206,6 +208,16 @@ pub(crate) fn read_keys(window: &crate::Window) {
     window.retained_state.ambient_reads.note::<ambient::Keys>();
 }
 
+/// Notes, for any recording that is open, that it was read whether the
+/// pointer is in `window`.
+#[inline(always)]
+pub(crate) fn read_hovered(window: &crate::Window) {
+    window
+        .retained_state
+        .ambient_reads
+        .note::<ambient::Hovered>();
+}
+
 /// The pointer and modifier keys before a window handled an input event, to
 /// tell afterwards which of them the event changed.
 pub(crate) struct AmbientInput {
@@ -242,6 +254,11 @@ impl App {
             globals: self.dependencies.global_read_log.clone(),
             recordings: self.entities.access_log.recordings.clone(),
         }
+    }
+
+    /// A count that grows with every global changed.
+    pub(crate) fn global_generation(&self) -> u64 {
+        self.dependencies.global_generation
     }
 
     /// Stamps a change to the ambient state `T`, as a write to a global.
@@ -673,7 +690,9 @@ impl App {
         let changed_at = &self.dependencies.global_changed_at;
         let mut globals = dependencies.globals.iter();
         let is_newer = |global: &&TypeId| {
-            changed_at.get(*global).is_some_and(|at| *at > dependencies.generation)
+            changed_at
+                .get(*global)
+                .is_some_and(|at| *at > dependencies.generation)
         };
         if let Some(global) = globals.find(is_newer) {
             return Some(format!("it read {}", crate::fast::why::name_of(*global)));

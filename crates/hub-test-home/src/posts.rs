@@ -21,18 +21,21 @@ const CHRISTMAS: &str = "So this is the plan for *Christmas Eve*, please shout i
 
 Rose brings the cloudberry cream. Everyone else brings a good appetite!";
 
-/// Writes something as if it was some time ago.
 /// What the pretend assistant says about how long a note stays on the wall. `note` is what the hub asked, in small letters.
 pub fn ends(note: &str) -> String {
     let now = ZonedDateTime::now();
     let (until, why) = match () {
         () if note.contains("soon") => (now.saturating_add(90.minutes()), "Short trips are over by then"),
-        () if note.contains("tonight") => (now.date().saturating_add(1.day()).to_zoned_datetime(now.time_zone().clone()).unwrap_or(now), "It is about tonight"),
+        () if note.contains("tonight") => (
+            now.date().saturating_add(1.day()).to_zoned_datetime(now.time_zone().clone()).unwrap_or(now),
+            "It is about tonight",
+        ),
         () => return "stays".into(),
     };
     format!("{}: {why}", until.strftime("%Y-%m-%d %H:%M"))
 }
 
+/// Writes something as if it was some time ago.
 async fn write(who: &Session, hours: i64, text: &str, photos: Vec<Uuid>, homes: Vec<Uuid>) -> anyhow::Result<Topic> {
     let at = Timestamp::now().checked_sub(SignedDuration::from_hours(hours))?;
     let new = NewPost { id: None, text: text.into(), photos, homes, at: Some(at) };
@@ -101,6 +104,8 @@ async fn wall(family: &Family) -> anyhow::Result<()> {
     rose.add_comment(parcel, "Those are the new skis for Leo, shh").await?;
     note(rose, "Soup is on the stove 🍲", NoteStays::Until(ahead(5)?)).await?;
     note(alice, "The dishwasher is clean", NoteStays::UntilRemoved).await?;
+    // The assistant has something to say about this one.
+    note(emma, "The oat milk is gone", NoteStays::UntilRemoved).await?;
     let shop = note(alice, "I'm at the store, back soon", NoteStays::Until(ahead(1)?)).await?;
     emma.add_comment(Topic::Post(shop), "Can you bring oat milk?").await?;
     emma.set_heart(parcel, true).await?;

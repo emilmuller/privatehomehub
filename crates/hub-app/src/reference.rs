@@ -8,8 +8,6 @@ use hub_ui::Icon;
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::words::capital;
-
 /// Something in the hub, whichever part of it keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reference {
@@ -82,23 +80,6 @@ impl From<&Found> for Reference {
             audience: found.audience,
         }
     }
-}
-
-/// What it is, for a label. The assistant gives its tables names such as `school_trips`.
-pub fn kind_in_words(kind: &str) -> String {
-    match kind {
-        "mail" => "Email".into(),
-        "memo" => "Memory".into(),
-        "wiki" => "Wiki page".into(),
-        "to_dos" => "To-do".into(),
-        kind => capital(&kind.replace('_', " ")),
-    }
-}
-
-/// What it is in, such as a calendar or a list. A row also says which table it is from, and that is its kind already.
-pub fn places_in_words<'a>(kind: &str, within: &'a str) -> impl Iterator<Item = &'a str> {
-    let kind = kind.replace('_', " ");
-    within.split(", ").filter(move |one| !one.is_empty() && !one.eq_ignore_ascii_case(&kind))
 }
 
 /// What stands for this kind of thing everywhere in the app.

@@ -339,7 +339,7 @@ pub async fn permission_to_open(work: &Work, address: &str) -> Result<Option<Req
              the website."
         ),
         can_always: true,
-        always: None,
+        ..Request::default()
     }))
 }
 

@@ -5,12 +5,10 @@ use std::{collections::BTreeSet, rc::Rc};
 use gpui_kit::{App, Context, Entity};
 use hub_app::{About, Nudge, Says, is_looked_at, keep, line, nudge, take_back};
 use hub_client::protocol::notices::{Notice, Weight};
+use hub_views::notices::is_worth_a_sound;
 use jiff::ZonedDateTime;
 
 use crate::{Today, whole::ATTENTION};
-
-/// Outside of these hours, only danger makes a sound. The rest is still there in the morning.
-const DAY: std::ops::Range<i8> = 7..22;
 
 /// Does so for as long as somebody is signed in. `show` opens the window where it is, with what can be done.
 pub fn tell_what_cannot_wait(show: fn(&mut App), cx: &mut App) {
@@ -38,9 +36,9 @@ impl Tell {
         for id in self.up.extract_if(.., |id| notices.iter().all(|notice| notice.id != *id)).collect::<Vec<_>>() {
             take_back(&id, cx);
         }
-        let (is_day, is_looking) = (DAY.contains(&ZonedDateTime::now().hour()), is_looked_at(ATTENTION.id, cx));
+        let (hour, is_looking) = (ZonedDateTime::now().hour(), is_looked_at(ATTENTION.id, cx));
         for notice in notices {
-            if self.told.contains(&notice.id) || !is_worth_it(notice.weight, is_day) {
+            if self.told.contains(&notice.id) || !is_worth_a_sound(notice.weight, hour) {
                 continue;
             }
             self.told.insert(notice.id.clone());
@@ -50,14 +48,6 @@ impl Tell {
                 nudge(tell(&notice, self.show), cx);
             }
         }
-    }
-}
-
-fn is_worth_it(weight: Weight, is_day: bool) -> bool {
-    match weight {
-        Weight::Danger => true,
-        Weight::Urgent => is_day,
-        Weight::Matters | Weight::Note => false,
     }
 }
 
@@ -72,6 +62,7 @@ fn tell(notice: &Notice, show: fn(&mut App)) -> Nudge {
         says: if is_danger { says } else { Says { name: nothing.clone(), nothing, ..says } },
         open: Rc::new(show),
         or: None,
+        thing: notice.opens.clone().or_else(|| notice.about.clone()),
     }
 }
 
@@ -94,13 +85,6 @@ mod tests {
             opens: None,
             presses: vec![],
         }
-    }
-
-    #[test]
-    fn only_danger_wakes_anybody() {
-        let all = [Weight::Note, Weight::Matters, Weight::Urgent, Weight::Danger];
-        assert_eq!(all.map(|weight| is_worth_it(weight, true)), [false, false, true, true]);
-        assert_eq!(all.map(|weight| is_worth_it(weight, false)), [false, false, false, true]);
     }
 
     #[test]

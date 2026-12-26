@@ -24,13 +24,13 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Card, Field, Icon, Kind, Notice, StyledText, Tile, Tone, close_dialog, dialog_buttons,
     dialog_content, open_dialog, smooth,
 };
+use hub_views::chat::{first_name, in_short};
 use uuid::Uuid;
 
 use crate::{
     chats::Chats,
     emblem::{EmblemChoice, choose_emblem, save_emblem},
     page::open_apart,
-    rows::{first_name, in_short},
     start::{NOT_YET, WhichAis, person, to_choose, toggle},
 };
 

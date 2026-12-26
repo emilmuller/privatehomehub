@@ -9,7 +9,7 @@ use hub_ui::{ActiveStyle, Button, Notice, StyledText, Tone, close_dialog, dialog
 use crate::{
     code::ChooseCode,
     passkeys,
-    remember::{self, WayIn},
+    remember::{self, WayIn, about_way_in, choose_way_in},
 };
 
 struct Share {
@@ -102,8 +102,10 @@ impl Render for Share {
                 .flex_col()
                 .gap(px(6.))
                 .child(div().text_label(&style).child("Next time on this computer"))
-                .child(div().flex().child(self.way_in.choice(move |way_in, window, cx| pick(&way_in, window, cx))))
-                .child(div().text_caption(&style).child(self.way_in.words()))
+                .child(
+                    div().flex().child(choose_way_in(self.way_in, move |way_in, window, cx| pick(&way_in, window, cx))),
+                )
+                .child(div().text_caption(&style).child(about_way_in(self.way_in)))
                 .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
         };
         let go_on = self.choose.is_none().then(|| {

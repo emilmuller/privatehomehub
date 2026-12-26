@@ -5,7 +5,9 @@ use axum::{
     routing::{get, put},
 };
 use hub_homes::{FromHome, Gave, Homes};
-use hub_protocol::{ChangeNote, ChangePost, NewNote, NewPost, POSTS, Post, Posts as Page, Wall};
+use hub_protocol::{
+    ChangeNote, ChangePost, List, NewNote, NewPost, POSTS, Post, Posts as Page, Wall, changes::DeletedBy,
+};
 use hub_talk::Me;
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
@@ -49,11 +51,13 @@ pub fn router(gate: Gate, posts: Posts) -> Router {
 #[derive(Deserialize)]
 struct Asked {
     count: Option<u32>,
+    /// The last post of the page before.
+    before: Option<Uuid>,
 }
 
 async fn newest(State(posts): State<Posts>, me: SignedIn, Query(q): Query<Asked>) -> Reply<Page> {
     const COUNT: u32 = 20;
-    Ok(Json(posts.newest(&Me::from(&me), q.count.unwrap_or(COUNT)).await?))
+    Ok(Json(posts.newest(&Me::from(&me), q.count.unwrap_or(COUNT), q.before).await?))
 }
 
 async fn write(State(posts): State<Posts>, me: SignedIn, Body(new): Body<NewPost>) -> Reply<Post> {
@@ -78,9 +82,8 @@ async fn change(
     Ok(Json(posts.change(&Me::from(&me), id, change).await?))
 }
 
-async fn remove(State(posts): State<Posts>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
-    posts.remove(&Me::from(&me), id).await?;
-    Ok(StatusCode::NO_CONTENT)
+async fn remove(State(posts): State<Posts>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    Ok(Json(DeletedBy { change: posts.remove(&Me::from(&me), id).await? }))
 }
 
 async fn wall(State(posts): State<Posts>, me: SignedIn) -> Reply<Wall> {
@@ -122,19 +125,19 @@ pub fn between_homes(posts: Posts, homes: Homes) -> Router {
         .with_state(BetweenHomesState { posts, homes })
 }
 
-async fn outlines(State(posts): State<Posts>, home: FromHome) -> Reply<Vec<Outline>> {
-    Ok(Json(posts.outlines(home.id).await?))
+async fn outlines(State(posts): State<Posts>, home: FromHome) -> Reply<List<Outline>> {
+    Ok(Json(List::whole(posts.outlines(home.id).await?)))
 }
 
 async fn lent(
     State(posts): State<Posts>,
     State(homes): State<Homes>,
     home: FromHome,
-    Body(wanted): Body<Vec<Uuid>>,
-) -> Reply<Vec<LentPost>> {
+    Body(List { items: wanted, .. }): Body<List<Uuid>>,
+) -> Reply<List<LentPost>> {
     let lent = posts.lent(home.id, Some(&wanted[..wanted.len().min(BATCH)])).await?;
     for post in &lent {
         homes.gave(home.id, POSTS, &post.id.to_string(), Gave::ItsState);
     }
-    Ok(Json(lent))
+    Ok(Json(List::whole(lent)))
 }

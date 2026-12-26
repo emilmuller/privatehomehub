@@ -236,6 +236,7 @@ fn follow_out(person: Person, gone: Task<Left>, cx: &App) -> Task<()> {
                     ),
                     open: Rc::new(move |_| open_folder(&path)),
                     or: None,
+                    thing: None,
                 },
                 cx,
             );
@@ -383,6 +384,7 @@ fn show(person: &Person, now: Now, cx: &mut App) {
                         }
                     })
                 })),
+                thing: None,
             },
             cx,
         ),

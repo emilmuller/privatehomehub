@@ -68,16 +68,7 @@ pub fn first_number(cx: &App) -> usize {
 /// What has to change so that a page goes where another one is. `places` are all pages in their order, with those that
 /// are hidden. Everything between the two makes room, so that it lands where the pointer is.
 pub fn moved(places: &[Place], key: &str, there: &str) -> Arrangement {
-    let mut order: Vec<String> = places.iter().map(|place| place.key.to_string()).collect();
-    put(&mut order, key, there);
-    Arrangement { order, ..Default::default() }
-}
-
-fn put(keys: &mut Vec<String>, key: &str, there: &str) {
-    let find = |wanted: &str| keys.iter().position(|other| other == wanted);
-    let (Some(from), Some(to)) = (find(key), find(there)) else { return };
-    let it = keys.remove(from);
-    keys.insert(to, it);
+    hub_views::pages::moved(places.iter().map(|place| place.key.to_string()), key, there)
 }
 
 /// Something that a click with the right button offers.
@@ -137,24 +128,5 @@ pub fn choices(key: &SharedString, cx: &mut App) -> (Vec<Picked>, Vec<Choice>) {
 pub fn open_apart(key: &str, cx: &mut App) {
     if let Some(thing) = thing(key, cx) {
         open_window(thing, cx);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn something_goes_where_somebody_drops_it() {
-        let put = |key: &str, there: &str| {
-            let mut keys: Vec<String> = ["a", "b", "c"].map(str::to_owned).into();
-            put(&mut keys, key, there);
-            keys.concat()
-        };
-        assert_eq!(put("a", "c"), "bca");
-        assert_eq!(put("c", "a"), "cab");
-        assert_eq!(put("b", "c"), "acb");
-        assert_eq!(put("a", "a"), "abc");
-        assert_eq!(put("a", "gone"), "abc");
     }
 }

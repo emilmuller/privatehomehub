@@ -13,10 +13,12 @@
 //! about who sees them. And nothing that comes from another home can speak to the assistant here, open something here, or
 //! pass for something of this home. Both hubs leave that out: one does not say it, and the other does not believe it.
 
+use std::collections::BTreeMap;
+
 use axum::{
     Json, Router,
     extract::{FromRef, Path, State},
-    routing::post,
+    routing::{get, post},
 };
 use futures::future::BoxFuture;
 use hub_home::reads::tables_in;
@@ -31,12 +33,13 @@ use hub_protocol::{
 use hub_web::{ApiError, Body};
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
 use crate::{
-    Asking, Kept, Reach, Row, ScreenError, Screens, Task, Viewer, check::drawings, moving::origin, run,
-    run::run_watched,
+    Asking, Kept, Reach, Row, ScreenError, Screens, Task, Viewer, bring_libraries, check::drawings, moving::origin,
+    run, run::run_watched,
 };
 
 /// In letters, for what another home says about why something could not be done.
@@ -54,13 +57,14 @@ pub(crate) fn for_sharer(sharer: Sharer) -> Asking {
     Asking { user: sharer.account, person: sharer.person }
 }
 
-/// Why somebody cannot change who sees something.
-pub(crate) fn refused(error: ScreenError) -> HomesError {
-    match error {
-        ScreenError::NotFound => HomesError::NotFound,
-        ScreenError::Refused(why) | ScreenError::Forbidden(why) => HomesError::Refused(why),
-        ScreenError::Homes(error) => error,
-        other => HomesError::Thing(other.into()),
+impl From<ScreenError> for HomesError {
+    fn from(error: ScreenError) -> Self {
+        match error {
+            ScreenError::NotFound => Self::NotFound,
+            ScreenError::Refused(why) | ScreenError::Forbidden(why) => Self::Refused(why),
+            ScreenError::Homes(error) => error,
+            other => Self::Thing(other.into()),
+        }
     }
 }
 
@@ -93,7 +97,7 @@ impl Shareable for Screens {
     ) -> BoxFuture<'a, hub_homes::Result<()>> {
         Box::pin(async move {
             let id = item.parse().map_err(|_| HomesError::NotFound)?;
-            self.move_to(for_sharer(sharer), id, audience).await.map_err(refused)
+            self.move_to(for_sharer(sharer), id, audience).await.map_err(HomesError::from)
         })
     }
 }
@@ -130,7 +134,20 @@ struct BetweenHomesState {
 }
 
 pub fn between_homes(homes: Homes, screens: Screens) -> Router {
-    Router::new().route("/screens/{id}", post(visit)).with_state(BetweenHomesState { homes, screens })
+    Router::new()
+        .route("/screens/{id}", post(visit))
+        .route("/libraries/{bundle}", get(library))
+        .with_state(BetweenHomesState { homes, screens })
+}
+
+/// Everybody can get these from npm as well, so whoever is connected may have them.
+async fn library(
+    State(screens): State<Screens>,
+    _: FromHome,
+    Path(bundle): Path<String>,
+) -> Result<Json<BTreeMap<String, String>>, ApiError> {
+    let bundle = screens.libraries.bundle(&bundle).await.map_err(ScreenError::from)?;
+    Ok(Json(bundle.ok_or(ScreenError::NotFound)?.files))
 }
 
 async fn visit(
@@ -189,7 +206,8 @@ impl Screens {
             tracing::warn!(?read, "“{}” reads more than it was shared with, so other homes don't see it", row.name);
             return Ok(waits());
         }
-        let look = ran.looks.pop().ok_or(ScreenError::NotFound)?;
+        let mut look = ran.looks.pop().ok_or(ScreenError::NotFound)?;
+        bring_libraries(&self.libraries, &mut look).await;
         self.homes.gave(from.id, SCREENS, &id.to_string(), Gave::ItsState);
         Ok(outward(look, can_edit))
     }
@@ -228,7 +246,7 @@ impl Screens {
         }
         let name = self.family.person(asking.person).await?.map(|person| person.name).unwrap_or_default();
         let answer = self.homes.post(got.home, &format!("/screens/{}", got.item), &Visit { touch, name }).await;
-        let look: Look = answer.map_err(|error| match error {
+        let look: Value = answer.map_err(|error| match error {
             // Why it could not be done, such as that something is on the list already, is a part of the page.
             HomesError::Answered(problem) if problem.code == ProblemCode::Refused => {
                 ScreenError::Refused(problem.title.chars().take(LONGEST_REFUSAL).collect())
@@ -236,6 +254,8 @@ impl Screens {
             other => other.into(),
         })?;
         self.homes.sent(asking.user, [got.home], &Parcel::Visit { page: got.name.clone() });
+        let look = Look::from_elsewhere(look).map_err(|_| HomesError::Nonsense)?;
+        self.take_libraries(got.home, &look).await;
         Ok(outward(look, got.access() == Access::Edit))
     }
 
@@ -361,7 +381,8 @@ impl Guest {
             Part::OnDevice(program) => {
                 let act = |one: NamedAct| Some(NamedAct { act: self.press(Some(one.act))?, name: one.name });
                 let acts = program.acts.into_iter().filter_map(act).collect();
-                Part::OnDevice(Box::new(OnDevice { acts, waits: true, ..*program }))
+                // Nobody there has these files.
+                Part::OnDevice(Box::new(OnDevice { acts, files: Vec::new(), waits: true, ..*program }))
             }
             Part::Event { .. }
             | Part::Agenda { .. }

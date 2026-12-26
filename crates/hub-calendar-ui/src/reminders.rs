@@ -9,7 +9,11 @@ use hub_app::{
     on_change, online, show_live, take_back,
 };
 use hub_calls_ui::can_join;
-use hub_client::protocol::{Audience, calendar::*};
+use hub_client::protocol::{
+    Audience,
+    calendar::*,
+    notices::{Thing, ThingKind},
+};
 use hub_ui::Icon;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -269,6 +273,10 @@ impl Reminders {
                 says: says(occurrence, calendar, "Reminder", icon.map_or("", String::as_str), &when),
                 open,
                 or: Some(or),
+                thing: occurrence.event.map(|event| {
+                    let day = occurrence.starts_at.to_zoned_datetime(TimeZone::system()).date();
+                    Thing::new(ThingKind::Event, format!("{event}@{day}"))
+                }),
             },
             cx,
         );

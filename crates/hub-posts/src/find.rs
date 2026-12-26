@@ -98,7 +98,8 @@ impl Source for Posts {
     }
 
     fn kinds(&self) -> &'static [&'static str] {
-        &["post", "note"]
+        // Notes on the wall are among the entities as posts. Those that are called notes there are the assistant's.
+        &["post"]
     }
 
     fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>> {
@@ -156,6 +157,7 @@ mod tests {
             author: who(author),
             text: "The key is under the *red* stone".into(),
             photos: Vec::new(),
+            extras: Vec::new(),
             at: Timestamp::UNIX_EPOCH,
             edited: false,
             homes: Vec::new(),

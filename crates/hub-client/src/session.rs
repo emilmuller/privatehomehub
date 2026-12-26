@@ -581,7 +581,7 @@ impl Session {
     }
 
     pub async fn start_by_itself(&self, on: bool) -> Result<(), Error> {
-        let setting = StartByItself { on };
+        let setting = StartByItself { on, needs_administrator: false };
         self.send(Method::PUT, "/hub/start-by-itself", |request| request.json(&setting)).await.map(drop)
     }
 

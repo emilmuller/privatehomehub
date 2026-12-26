@@ -13,7 +13,7 @@ use hub_ai::Message;
 use hub_index::Audience;
 use hub_protocol::{
     activity::ModelRequest,
-    ai::{AiEvent, AiUse, Answer, ChatAnswer, ChatStep, Content, ConversationKind, WaitsFor},
+    ai::{AiEvent, AiUse, Answer, ChatAnswer, ChatStep, Content, ConversationKind},
     screens::{Look, Touch},
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -457,7 +457,7 @@ async fn talk(account: &Account, chat: &Chat) -> anyhow::Result<Talk> {
             }
             talk
         }
-        None => books.new_talk(ConversationKind::Chat, None, "The chat", None, None, &is_private.into()).await?,
+        None => books.new_talk(ConversationKind::Chat, "The chat", None, None, &is_private.into()).await?,
     })
 }
 
@@ -636,15 +636,7 @@ async fn waiting(account: &Account, talk: &Talk) -> anyhow::Result<Option<Stored
 }
 
 fn question(call: &StoredCall) -> Option<String> {
-    match call.waits_for.as_ref()? {
-        WaitsFor::Approval { question, .. }
-        | WaitsFor::Question { question, .. }
-        | WaitsFor::WhoSees { question, .. }
-        | WaitsFor::Folder { question, .. } => Some(question.clone()),
-        WaitsFor::Preview { summary, .. } => Some(summary.clone()),
-        WaitsFor::TakeOver { what, .. } => Some(what.clone()),
-        WaitsFor::Computer { .. } => None,
-    }
+    call.waits_for.as_ref()?.asks().map(str::to_owned)
 }
 
 async fn answer_to(account: &Account, call: &StoredCall, said: &[&Said]) -> anyhow::Result<Option<Answer>> {
