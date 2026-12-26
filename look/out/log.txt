@@ -7,3 +7,4 @@
 23:11:28 did 4-watch.ps1: 0 after 59 s
 23:11:43 did 5-dialog.ps1: 0 after 6 s
 23:51:50 6-build.sh takes too long
+23:52:03 did 6-build.sh: 137 after 2416 s
