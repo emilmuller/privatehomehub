@@ -87,3 +87,31 @@ No internet access (SystemTrayIcon)
 1188 420x192 at 589,449 [#32770] System Properties
 4092 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
 11020 996x728 at 924,8 [GpuiFast::Window] Messages
+11020 1196x808 at 0,224 [GpuiFast::Window] Weather
+11020 1196x788 at 724,244 [GpuiFast::Window] Photos
+11020 1116x748 at 0,8 [GpuiFast::Window] Files
+11020 1096x748 at 412,146 [GpuiFast::Window] Calendar
+10188 160x28 at -32000,-32000 [Open With Dummy Window Class For Interim Dialog] Pick an app
+11020 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+11020 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+11020 362x172 at 1548,564 [GpuiFast::Window] For you
+11020 362x172 at 1548,200 [GpuiFast::Window] Weather
+3336 1920x1080 at 0,0 [Progman] Program Manager
+--- and a third
+--- open again
+11020 544x676 at 1386,366 [GpuiFast::Window]    <- in front
+3336 1920x48 at 0,1032 [Shell_TrayWnd] 
+3336 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+1188 420x192 at 589,449 [#32770] System Properties
+4092 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+11020 996x728 at 924,8 [GpuiFast::Window] Messages
+11020 1196x808 at 0,224 [GpuiFast::Window] Weather
+11020 1196x788 at 724,244 [GpuiFast::Window] Photos
+11020 1116x748 at 0,8 [GpuiFast::Window] Files
+11020 1096x748 at 412,146 [GpuiFast::Window] Calendar
+10188 160x28 at -32000,-32000 [Open With Dummy Window Class For Interim Dialog] Pick an app
+11020 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+11020 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+11020 362x172 at 1548,564 [GpuiFast::Window] For you
+11020 362x172 at 1548,200 [GpuiFast::Window] Weather
+3336 1920x1080 at 0,0 [Progman] Program Manager
