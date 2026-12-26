@@ -5637,8 +5637,6 @@ dependencies = [
 [[package]]
 name = "gpui-fast-web"
 version = "0.1.24"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a553913edb933c7d371ff63894e5785b844b90d2280e5d27737241962bf482d2"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
@@ -7148,12 +7146,15 @@ dependencies = [
  "gpui-kit",
  "hub-client",
  "hub-colors",
+ "hub-disk",
  "hub-extras",
  "hub-release",
+ "hub-tasks",
  "hub-ui",
  "hub-views",
  "hub-words",
  "jiff 1.1.1",
+ "js-sys",
  "keepawake",
  "rfd",
  "serde",
@@ -7161,6 +7162,9 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "windows 0.62.2",
  "windows-core 0.62.2",
  "windows-registry 0.101.0",
@@ -7490,6 +7494,7 @@ dependencies = [
  "hub-calls-ui",
  "hub-client",
  "hub-dates",
+ "hub-disk",
  "hub-elements-ui",
  "hub-files-ui",
  "hub-protocol",
@@ -7681,6 +7686,7 @@ dependencies = [
  "hub-approval",
  "hub-away",
  "hub-crypto",
+ "hub-disk",
  "hub-http",
  "hub-map",
  "hub-media",
@@ -7988,6 +7994,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-disk"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "hub-tasks",
+ "js-sys",
+ "tokio",
+ "uuid",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "hub-earth"
 version = "0.1.0"
 dependencies = [
@@ -8018,6 +8038,7 @@ dependencies = [
  "hub-repeat-ui",
  "hub-runner-ui",
  "hub-sealed",
+ "hub-tasks",
  "hub-ui",
  "hub-views",
  "hub-written",
@@ -8241,11 +8262,13 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-disk",
  "hub-elements-ui",
  "hub-media",
  "hub-player",
  "hub-soundtrack",
  "hub-talk-ui",
+ "hub-tasks",
  "hub-ui",
  "hub-views",
  "image",
@@ -8565,6 +8588,8 @@ dependencies = [
  "console_error_panic_hook",
  "futures",
  "gpui-kit",
+ "hub-app",
+ "hub-calendar-ui",
  "hub-client",
  "hub-tasks",
  "hub-ui",
@@ -9493,10 +9518,13 @@ dependencies = [
  "hub-app",
  "hub-browser",
  "hub-client",
+ "hub-disk",
  "hub-sealed",
+ "hub-tasks",
  "hub-ui",
  "image",
  "serde_json",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "uuid",
@@ -10018,6 +10046,7 @@ dependencies = [
  "hub-app",
  "hub-client",
  "hub-elements-ui",
+ "hub-tasks",
  "hub-ui",
  "hub-views",
  "hub-written",

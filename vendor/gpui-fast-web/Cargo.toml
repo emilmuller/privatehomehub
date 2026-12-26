@@ -37,7 +37,6 @@ version = "1.10"
 default-features = false
 package = "gpui-fast"
 version = "^0.1.24"
-path = "../gpui"
 
 [target."cfg(target_family = \"wasm\")".dependencies.gpui_util]
 package = "gpui_util"
@@ -46,7 +45,6 @@ version = "=0.3.0"
 [target."cfg(target_family = \"wasm\")".dependencies.gpui_scheduler]
 package = "gpui-fast-scheduler"
 version = "^0.1.24"
-path = "../gpui_scheduler"
 
 [target."cfg(target_family = \"wasm\")".dependencies.parking_lot]
 version = "0.12.1"
@@ -55,7 +53,6 @@ features = ["nightly"]
 [target."cfg(target_family = \"wasm\")".dependencies.gpui_renderer_wgpu]
 package = "gpui-fast-wgpu"
 version = "^0.1.24"
-path = "../gpui_renderer_wgpu"
 
 [target."cfg(target_family = \"wasm\")".dependencies.http_client]
 package = "gpui_http_client"

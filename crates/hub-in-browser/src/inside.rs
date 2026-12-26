@@ -4,7 +4,8 @@ use std::{pin::pin, time::Duration};
 
 use futures::StreamExt;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, SharedString, Task, Window, div, px};
+use gpui_kit::{Context, SharedString, Subscription, Task, Window, div, px};
+use hub_app::{Account, follow_window, frame};
 use hub_client::{
     Error, Session,
     protocol::{Device, Me},
@@ -13,7 +14,10 @@ use hub_tasks::{Instant, sleep, timeout};
 use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Notice, Tone, progress_ring, row, section, smooth};
 use hub_words::playback_time;
 
-use crate::idle::Idle;
+use crate::{
+    desk::{self, SECTIONS},
+    idle::Idle,
+};
 
 /// If nobody does anything for this long, somebody else may sit there soon.
 const LEAVES_AFTER: Duration = Duration::from_secs(15 * 60);
@@ -33,6 +37,7 @@ pub struct Inside {
     /// Until this browser is signed out, if nobody does anything.
     soon: Option<Duration>,
     _follows: [Task<()>; 2],
+    _is_used: Subscription,
 }
 
 /// What the hub has said.
@@ -49,9 +54,10 @@ impl Known {
 }
 
 impl Inside {
-    pub fn new(session: Session, cx: &mut Context<Self>) -> Self {
+    pub fn new(session: Session, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             _follows: [Self::follow(&session, cx), Self::watch(session.clone(), cx)],
+            _is_used: follow_window(window, cx),
             session,
             shows: None,
             trouble: None,
@@ -68,7 +74,13 @@ impl Inside {
             while let Some(answer) = answers.next().await {
                 let shown = this.update(cx, |this, cx| {
                     match answer {
-                        Ok(known) => (this.shows, this.trouble) = (Some(known), None),
+                        Ok(known) => {
+                            if this.shows.is_none() {
+                                Account { session: this.session.clone(), me: known.me.clone() }.enter(cx);
+                                desk::come_in(cx);
+                            }
+                            (this.shows, this.trouble) = (Some(known), None);
+                        }
                         Err(error) if error.is_signed_out() => start_again(),
                         Err(error) => this.trouble = Some(error.explain().into()),
                     }
@@ -124,14 +136,14 @@ impl Inside {
 }
 
 /// Loads the page anew, which leaves nothing in its memory.
-fn start_again() {
+pub fn start_again() {
     if let Some(window) = web_sys::window() {
         _ = window.location().reload();
     }
 }
 
 impl Render for Inside {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sign_out = Button::new("sign-out", "Sign out")
             .busy(self.is_leaving)
             .on_click(cx.listener(|this, _, _, cx| this.sign_out(cx)));
@@ -154,10 +166,21 @@ impl Render for Inside {
                     let words = if device.current { "This browser" } else { "Signed in" };
                     row(icon.size(px(24.)).text_color(color), device.name.clone(), words, vec![], at == 0, cx)
                 });
-                div().flex().flex_col().gap(px(16.)).child(Card::new().flush().child(me)).child(
-                    section("Your devices", "Where you're signed in.", cx)
-                        .child(Card::new().flush().children(devices.collect::<Vec<_>>())),
-                )
+                let pages = SECTIONS.iter().enumerate().map(|(at, section)| {
+                    let open = Button::new(section.id, "Open").on_click(move |_, _, cx| desk::open(section, cx));
+                    let (icon, open) = (section.icon.size(px(24.)), vec![open.into_any_element()]);
+                    row(icon, section.name, section.about, open, at == 0, cx)
+                });
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .child(Card::new().flush().child(me))
+                    .child(Card::new().flush().children(pages.collect::<Vec<_>>()))
+                    .child(
+                        section("Your devices", "Where you're signed in.", cx)
+                            .child(Card::new().flush().children(devices.collect::<Vec<_>>())),
+                    )
             }
         };
         let column = div()
@@ -168,6 +191,7 @@ impl Render for Inside {
             .max_w(px(560.))
             .child(smooth("notices").children(soon).children(trouble))
             .child(known);
-        div().size_full().flex().justify_center().px(px(16.)).pt(px(48.)).child(column)
+        let page = div().size_full().flex().justify_center().px(px(16.)).pt(px(48.)).child(column);
+        frame(page, window, cx)
     }
 }

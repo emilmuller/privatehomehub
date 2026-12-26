@@ -4,6 +4,7 @@
 //! everything it knows is in its memory only, and signing out loads the page anew.
 #![cfg(target_family = "wasm")]
 
+mod desk;
 mod idle;
 mod inside;
 mod sign_in;
@@ -52,8 +53,8 @@ enum Shows {
 impl Whole {
     fn new(here: Rc<Here>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let sign_in = cx.new(|_| SignIn::new(here));
-        let signed_in = cx.subscribe(&sign_in, |this, _, session: &Session, cx| {
-            this.shows = Shows::Inside(cx.new(|cx| Inside::new(session.clone(), cx)));
+        let signed_in = cx.subscribe_in(&sign_in, window, |this, _, session: &Session, window, cx| {
+            this.shows = Shows::Inside(cx.new(|cx| Inside::new(session.clone(), window, cx)));
             cx.notify();
         });
         let follows = Style::follow_system(window, cx).into_iter().chain([signed_in]).collect();
@@ -73,6 +74,8 @@ impl Render for Whole {
 
 fn open(here: Rc<Here>, cx: &mut App) {
     hub_ui::init(cx);
+    hub_app::init(cx);
+    desk::init(cx);
     let opening =
         gpui_kit::open_window(hub_ui::window_options(), cx, |window, cx| cx.new(|cx| Whole::new(here, window, cx)));
     cx.spawn(async move |_| opening.await.map(drop)).detach_and_log_err(cx);
