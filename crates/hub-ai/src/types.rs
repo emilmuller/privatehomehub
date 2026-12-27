@@ -260,6 +260,11 @@ impl Reply {
         texts.join("\n\n")
     }
 
+    /// Whether the model neither said nor did anything. It may have thought.
+    pub fn is_empty(&self) -> bool {
+        self.text().trim().is_empty() && self.calls().next().is_none()
+    }
+
     /// The call that the model was still writing when its answer became too long.
     pub fn cut_off(&self) -> Option<&ToolCall> {
         match self.parts.last() {

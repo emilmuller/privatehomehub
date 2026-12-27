@@ -81,8 +81,9 @@ const LONGEST_ALLOWED: usize = 1_500;
 
 const CALL_CUT_OFF: &str = "Your answer became too long while you were writing this call, so it did not run. Do it in \
                             smaller steps.";
-const CUT_OFF: &str = "Your last answer was cut off because it was too long. Go on exactly where it stopped.";
-const SAID_NOTHING: &str = "Your last answer was empty. Finish what you were doing, then tell the person the result.";
+pub const CUT_OFF: &str = "Your last answer was cut off because it was too long. Go on exactly where it stopped.";
+pub const SAID_NOTHING: &str =
+    "Your last answer was empty. Finish what you were doing, then tell the person the result.";
 
 type Result<T> = anyhow::Result<T>;
 
@@ -590,14 +591,17 @@ impl Thread {
         let cut_off = reply.cut_off().map(|call| call.id.clone());
         let calls: Vec<_> = reply.calls().cloned().collect();
         let (stop, spent) = (reply.stop, spent(reply.usage));
-        let is_empty = reply.text().trim().is_empty() && calls.is_empty();
+        // Its answer was complete already, and it has seen what else there was.
+        let may_be_empty = tools::has_ended(self.path())
+            || matches!(context::last_said(self.path()), Some(Body::Notice { text, .. }) if show::is_remark(text));
+        let is_silent = reply.is_empty() && !may_be_empty;
         self.account.note(Happened { models: vec![made.clone()], ..self.account.work_in(&talk.shown).running() }).await;
         let mut bodies = vec![Body::Ai { reply, made: Some(made) }];
         // Once is enough. If it happens again, going on would not help.
         let told = |text: &str| matches!(context::last_said(self.path()), Some(Body::Notice { text: last, .. }) if last == text);
         let remark = match stop {
             Stop::Length if calls.is_empty() && !told(CUT_OFF) => Some(CUT_OFF),
-            Stop::Done if is_empty && !told(SAID_NOTHING) => Some(SAID_NOTHING),
+            Stop::Done if is_silent && !told(SAID_NOTHING) => Some(SAID_NOTHING),
             _ => None,
         };
         if let Some(text) = remark {

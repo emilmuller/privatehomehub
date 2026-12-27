@@ -12,7 +12,7 @@ use hub_ui::{
     ActiveStyle, Button, Colors, Field, FileIcon, Icon, OnGlass, Picked, StyledText, Toolbar, Tools, foremost, glass,
     high, list_folds, open_menu, status_bar, wide,
 };
-use hub_views::files::{places::Where, things};
+use hub_views::files::places::Where;
 
 use super::{Explorer, keys::keys, places::icon};
 
@@ -302,7 +302,7 @@ impl Explorer {
         let size =
             |files: &mut dyn Iterator<Item = &File>| words::size(files.map(|file| file.size).sum::<u64>() as i64);
         let count = match self.chosen.len() {
-            0 => things(files.len()),
+            0 => self.how_many(),
             // Nobody knows how large folders are.
             some if files.iter().any(|file| file.kind == FileKind::Folder && self.chosen.contains(&file.id)) => {
                 format!("{some} of {} selected", files.len())

@@ -11,9 +11,10 @@ use hub_protocol::ai::ConversationKind;
 
 use crate::{
     account::Account,
-    books::{self, Body, Entry, Talk, text_of},
+    books::{Body, Entry, Talk, text_of},
     chat::{QUIET, ask},
     context, show, tools,
+    work::{CUT_OFF, SAID_NOTHING},
 };
 
 const JUDGES: &str = "\
@@ -54,7 +55,8 @@ pub async fn remark(account: &Account, talk: &Talk, path: &[Entry]) -> Option<St
     let is_work = matches!(talk.shown.kind, ConversationKind::Chat | ConversationKind::Task | ConversationKind::Helper);
     let is_run = talk.is_run();
     let changes = |name: &str| tools::changes(account, name);
-    let Question { text, has_changed, was_told } = is_work.then(|| question(path, is_run, changes)).flatten()?;
+    let Question { text, has_changed, has_piece, was_told } =
+        is_work.then(|| question(path, is_run, changes)).flatten()?;
     let occasion = account.part_of(&talk.shown, "Checked an answer");
     let answer = async {
         let line = account.small_line(&talk.shown).await?;
@@ -63,7 +65,8 @@ pub async fn remark(account: &Account, talk: &Talk, path: &[Entry]) -> Option<St
     match answer.await {
         Ok(answer) => match answer.trim_matches(|c: char| !c.is_alphabetic()).to_lowercase().as_str() {
             "claims" if !has_changed => Some(show::nothing_changed()),
-            "lacks" if can_note(account, talk) => Some(show::not_noted(is_run, was_told)),
+            // With a piece they can do it, whatever the hub cannot do by itself.
+            "lacks" if !has_piece && can_note(account, talk) => Some(show::not_noted(is_run, was_told)),
             _ => None,
         },
         Err(error) => {
@@ -81,18 +84,29 @@ struct Question {
     text: String,
     /// Something was done, so it is only about what is missing for the rest.
     has_changed: bool,
+    /// The answer ends with something that people can use.
+    has_piece: bool,
     /// The person was notified of something, so they know more than the answer says.
     was_told: bool,
 }
 
 /// None if there is nothing to find out.
 fn question(path: &[Entry], is_run: bool, changes: impl Fn(&str) -> bool) -> Option<Question> {
-    let Some(Body::Ai { reply, .. }) = context::last_said(path) else { return None };
-    let answer = books::said(reply);
-    if reply.stop != Stop::Done || answer.trim().is_empty() || answer.trim() == QUIET {
+    let has_piece = tools::has_ended(path);
+    let is_over = match context::last_said(path)? {
+        Body::Ai { reply, .. } => reply.stop == Stop::Done,
+        _ => has_piece,
+    };
+    let answer = context::answer(path);
+    if !is_over || answer.trim().is_empty() || answer.trim() == QUIET {
         return None;
     }
-    let last = path.iter().rposition(|entry| matches!(entry.body, Body::Person { .. } | Body::Notice { .. }))?;
+    // Being asked to go on is nothing new, so what was done before counts as well.
+    let is_new = |body: &Body| match body {
+        Body::Notice { text, .. } => text != SAID_NOTHING && text != CUT_OFF,
+        body => matches!(body, Body::Person { .. }),
+    };
+    let last = path.iter().rposition(|entry| is_new(&entry.body))?;
     let asked = match &path[last].body {
         Body::Person { content, .. } => text_of(content),
         Body::Notice { text, .. } if show::is_remark(text) => return None,
@@ -139,5 +153,5 @@ fn question(path: &[Entry], is_run: bool, changes: impl Fn(&str) -> bool) -> Opt
         "<asked>\n{asked}\n</asked>\n\n<steps>\n{steps}\n</steps>\n\n<looked_at>\n{looks}\n</looked_at>\n\n\
          <answer>\n{answer}\n</answer>\n\nDoes the answer claim something that no step did, or say that the app lacks something?"
     );
-    Some(Question { text, has_changed: !now.is_empty(), was_told })
+    Some(Question { text, has_changed: !now.is_empty(), has_piece, was_told })
 }
