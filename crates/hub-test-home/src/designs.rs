@@ -169,7 +169,7 @@ fn habit_week(turn: usize) -> Say {
                 and an element that looks after its own days.",
             calls: one(
                 "change_data",
-                json!({ "database": "home", "summary": "Create a table for habits", "statements": tables }),
+                json!({ "database": "home", "summary": "Keep track of habits", "statements": tables }),
             ),
             ..Say::default()
         },

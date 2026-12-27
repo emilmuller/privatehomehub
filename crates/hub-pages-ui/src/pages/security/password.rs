@@ -203,6 +203,7 @@ impl Change {
                     cx.notify();
                 }),
             )
+            .comes_last()
         };
         let shown = if !self.forgot {
             Field::new(&self.old, "Current password")

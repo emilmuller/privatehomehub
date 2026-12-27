@@ -5,7 +5,7 @@ use gpui_kit::{App, ClickEvent, MouseButton, base::text::Link};
 use hub_app::open_address;
 pub use hub_design::is_safe_link as is_safe;
 
-/// Leaves only links to the web, to mail addresses and to phone numbers. Windows runs whatever else an address leads to,
+/// Leaves only links to the web, to mail addresses and to phone numbers, also for a text message. Windows runs whatever else an address leads to,
 /// such as a program on a network drive, and a text can come from anyone.
 pub fn safe_links(text: TextView) -> TextView {
     text.link(safe).on_link_click(|address, event, _, cx| open_link(address, event, cx))
@@ -38,8 +38,13 @@ mod tests {
 
     #[test]
     fn nothing_that_runs_is_a_link() {
-        for address in ["https://example.com/a?b=c", "HTTP://example.com", "mailto:bob@example.com", "tel:+4712345678"]
-        {
+        for address in [
+            "https://example.com/a?b=c",
+            "HTTP://example.com",
+            "mailto:bob@example.com",
+            "tel:+4712345678",
+            "sms:+4712345678?body=Hi",
+        ] {
             assert!(is_safe(address), "{address}");
         }
         for address in [

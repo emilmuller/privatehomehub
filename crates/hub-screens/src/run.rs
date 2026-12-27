@@ -47,8 +47,9 @@ const LONGEST: Duration = Duration::from_secs(10);
 const TOO_LONG: &str = "It took too long";
 const LONGEST_STATEMENT: Duration = Duration::from_secs(5);
 const MEMORY: usize = 64 * 1024 * 1024;
-/// How many tabs are tried out before a screen is saved.
-const MOST_TABS: usize = 12;
+/// So much of what somebody can pick is tried out before anybody sees a program, and so many of its widgets.
+const MOST_PICKS: usize = 16;
+const MOST_WIDGETS: usize = 12;
 const MOST_ROWS: usize = 5000;
 /// Making a restore point disconnects everybody for a moment. Nothing has happened then, so it is done again.
 const TRIES: u32 = 4;
@@ -276,7 +277,7 @@ pub struct Seen {
     pub refused: Option<String>,
     /// Somebody has to say yes to this first, so nothing has happened.
     pub question: Option<Question>,
-    /// What is behind the tabs. It only has to work.
+    /// What it looks like once somebody has picked something. It only has to work.
     pub behind: Vec<Value>,
     /// Events, photos and files that it shows and that are not there.
     pub missing: Vec<Uuid>,
@@ -1205,14 +1206,15 @@ fn start<'js>(
                     )));
                 }
             }
-            let mut tabs = Vec::new();
-            choices(&seen.looks[0]["parts"], &mut tabs);
-            for (name, value) in tabs.into_iter().take(MOST_TABS) {
-                let change = json!({ name.as_str(): value });
-                let peek = format!("__hub.peek({change}, view)");
+            let mut picks = Vec::new();
+            choices(&seen.looks[0]["parts"], &mut picks);
+            for Pick { to, forget } in picks.into_iter().take(MOST_PICKS) {
+                let forget: String = forget.iter().map(|name| format!(", {}: undefined", json!(name))).collect();
+                let to = Value::Object(to);
+                let peek = format!("__hub.peek({{ ...{to}{forget} }}, view)");
                 let behind = evaluate::<String>(ctx, "hub", &peek)
                     .catch(ctx)
-                    .map_err(|error| Exception::throw_message(ctx, &format!("When {name} is “{value}”: {error}")))?;
+                    .map_err(|error| no(&format!("When someone picks {to}: {error}")))?;
                 seen.behind.push(serde_json::from_str(&behind).unwrap_or_default());
             }
             // Only to see that it works, with days that have something in them.
@@ -1221,7 +1223,7 @@ fn start<'js>(
             seen.noticed = notices()?;
             let _: String = evaluate(ctx, "hub", "typeof glance === 'function' ? __hub.glance(glance) : 'null'")?;
             seen.offers = widgets()?;
-            for one in seen.offers.iter().filter_map(Value::as_array).flatten().take(MOST_TABS) {
+            for one in seen.offers.iter().filter_map(Value::as_array).flatten().take(MOST_WIDGETS) {
                 let id = one["id"].as_str().unwrap_or_default();
                 let name = one["name"].as_str().map(|name| format!("“{name}”")).unwrap_or_default();
                 let shown = widget(id).catch(ctx);
@@ -1366,17 +1368,49 @@ fn offered(shown: &Value, action: &str) -> Option<Map<String, Value>> {
     }
 }
 
-/// Every tab that can be picked. The AI only sees the first one, and mistakes hide behind the others.
-fn choices(parts: &Value, found: &mut Vec<(String, String)>) {
-    for part in parts.as_array().into_iter().flatten() {
-        choices(&part["parts"], found);
-        choices(&part["inside"], found);
-        let (Some("tabs"), Some(name)) = (part["part"].as_str(), part["name"].as_str()) else { continue };
-        for option in part["options"].as_array().into_iter().flatten() {
-            if let Some(value) = option.as_str().or(option["value"].as_str()).or(option["label"].as_str()) {
-                found.push((name.to_owned(), value.to_owned()));
-            }
+/// What a program remembers once somebody has picked something.
+#[derive(Debug, PartialEq)]
+struct Pick {
+    to: Map<String, Value>,
+    forget: Vec<String>,
+}
+
+/// Everything that somebody can pick there: each tab, both ends of a slider, and whatever a press sets. The AI only sees how
+/// it begins, and mistakes hide behind the rest.
+fn choices(shown: &Value, found: &mut Vec<Pick>) {
+    let mut add = |to: Value, forget: Vec<String>| {
+        let Value::Object(to) = to else { return };
+        let pick = Pick { to, forget };
+        if !found.contains(&pick) {
+            found.push(pick);
         }
+    };
+    match shown {
+        Value::Array(all) => all.iter().for_each(|one| choices(one, found)),
+        Value::Object(all) => {
+            let name = || shown["name"].as_str().unwrap_or_default();
+            match shown["part"].as_str() {
+                Some("tabs") => {
+                    for option in shown["options"].as_array().into_iter().flatten() {
+                        if let Some(value) = option.as_str().or(option["value"].as_str()).or(option["label"].as_str()) {
+                            add(json!({ name(): value }), vec![]);
+                        }
+                    }
+                }
+                Some("slider") => {
+                    for end in ["least", "most"] {
+                        add(json!({ name(): shown[end] }), vec![]);
+                    }
+                }
+                _ => {}
+            }
+            if let Some(set) = shown.get("set").filter(|set| set["to"].is_object()) {
+                let forget = set["forget"].as_array().into_iter().flatten().filter_map(Value::as_str);
+                add(set["to"].clone(), forget.map(str::to_owned).collect());
+            }
+            all.values().for_each(|one| choices(one, found));
+        }
+        _ => {}
     }
 }
 
@@ -1733,7 +1767,18 @@ mod tests {
         let tabs = "const view = s => [tabs('look', ['A', 'B']), s.look === 'B' ? oops() : 'fine'];
                     const actions = { say() { throw new Error('Not today') } };";
         let wrong = look(tabs).unwrap_err();
-        assert!(wrong.contains("“B”") && wrong.contains("oops"), "{wrong}");
+        assert!(wrong.contains(r#"picks {"look":"B"}"#) && wrong.contains("oops"), "{wrong}");
+        for (pick, way) in [
+            ("slider('look', { least: 1, most: 9 })", r#"{"look":9}"#),
+            ("row(button('More', set({ look: 'all', page: undefined })))", r#"{"look":"all"}"#),
+        ] {
+            let program = format!(
+                "const view = s => [{pick}, s.look === 9 || s.look === 'all' ? oops() : 'fine'];
+                const actions = {{ say() {{}} }};"
+            );
+            let wrong = look(&program).unwrap_err();
+            assert!(wrong.contains(way) && wrong.contains("oops"), "{wrong}");
+        }
         // What a program says on purpose is not a mistake.
         let no = look(&tabs.replace("oops()", "(1234567.5).toLocaleString('en')")).unwrap();
         assert_eq!(no[1]["say"], "Not today");

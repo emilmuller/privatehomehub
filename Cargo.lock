@@ -7978,6 +7978,7 @@ dependencies = [
  "hub-tasks",
  "hub-ui",
  "hub-views",
+ "hub-words",
  "hub-written",
  "image",
  "jiff 1.1.1",

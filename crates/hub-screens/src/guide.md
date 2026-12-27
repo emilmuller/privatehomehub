@@ -51,6 +51,14 @@ function widget() {
 - `adds`, `replaces` and `rules` are optional as well, see “Changing the rest of the app”.
 - `state` is an object that stays while someone looks at the screen, for each person on their own. Keep choices there, not data.
 
+## What to build
+Begin with the person, not with the parts. What do they want to get done, and what will they do next: decide, compare, plan, work something out, do it step by step, keep track, understand, pass it on? Build exactly the thing with which they do that, not a picture of the answer.
+- What they would have to work out, look up, count or keep in mind, the code does. It begins with what is known about them, filled in already.
+- What they know better than you or may want otherwise, they can change right there, and everything that depends on it follows at once. Say what you assumed, and let them change that too.
+- What comes next is one press away, with everything in it: `use(…)` does whatever you can do. Nobody copies or types anything twice.
+- What decides stands first and is the largest. What changes nothing for them is left out.
+You are not limited to a set of things. A ready-made part is the quickest where it does exactly what is needed. Everything else you design with ``html`…` `` or write as a program with `on_device(…)`. They all work inside each other.
+
 ## What makes a screen good
 - It does the one thing people come for right away: what matters is on top, adding something takes one field and one press. Rare things go into a dialog.
 - It says what is so in the words of the family, in their language, without explaining itself. Buttons, headings and empty lists use the words that every app uses: Add, Edit, Delete, Undo, Settings, “No items”. A button is a verb, a heading is a noun. No title at the top: the app shows the name.

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use futures::future::BoxFuture;
-use hub_home::{Doer, Home};
+use hub_home::{Circles, Doer, Home};
 use hub_postgres::trash::{self, By, Thrown, Which};
 use hub_protocol::{
     Audience, Person,
@@ -16,20 +16,49 @@ use hub_protocol::{
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{Asked, Elsewhere, Turned, Viewer};
+use crate::{Asked, ChangesError, Elsewhere, Turned, Viewer};
 
-/// Whoever deletes something right now, for [`trash::throw_away`]. `person` is the one who is signed in.
+/// Whoever deletes something of their own right now, for [`trash::throw_away`]. `person` is the one who is signed in. Nobody
+/// else hears of it, because people may take back what they said.
 pub fn who_deletes(person: Uuid) -> By {
     let doer = Doer::now().unwrap_or_else(|| Doer::new(Some(person), false));
-    By { deed: doer.deed, person, by_assistant: doer.is_assistant }
+    // Whoever deletes something again for somebody else does not make it their own.
+    let person = doer.person.unwrap_or(person);
+    By { deed: doer.deed, person, by_assistant: doer.is_assistant, seen_by: None }
+}
+
+/// The same for something that belongs to all who see it, such as an album. They would look for it, so Activity tells them
+/// who deleted it.
+pub fn who_deletes_for(person: Uuid, audience: Audience) -> By {
+    let seen_by = match audience {
+        Audience::Private => None,
+        Audience::Circle(circle) => Some(circle),
+        Audience::Home => Some(Uuid::nil()),
+    };
+    By { seen_by, ..who_deletes(person) }
+}
+
+/// Who sees that something was deleted.
+fn audience(thing: &Thrown) -> Audience {
+    match thing.seen_by {
+        None => Audience::Private,
+        Some(all) if all.is_nil() => Audience::Home,
+        Some(circle) => Audience::Circle(circle),
+    }
+}
+
+impl Viewer {
+    fn may_restore(&self, thing: &Thrown) -> bool {
+        self.may_undo(Some(thing.person), thing.by_assistant, audience(thing))
+    }
 }
 
 /// A feature with things that can be restored after somebody has deleted them.
 pub trait Trash: Send + Sync + 'static {
-    /// The databases in which this person may have deleted something.
+    /// The databases with what this person may have deleted, or others for them to see.
     fn databases(&self, viewer: Viewer) -> BoxFuture<'_, anyhow::Result<Vec<PgPool>>>;
 
-    /// Puts back what this person deleted. False if that is not possible any more.
+    /// Puts back what this person deleted, or somebody else for them to see. False if that is not possible any more.
     fn restore(&self, viewer: Viewer, thing: Thrown) -> BoxFuture<'_, anyhow::Result<bool>>;
 
     /// Deletes once more what they have restored.
@@ -41,13 +70,17 @@ pub struct Deleted<T> {
     pub trash: T,
     /// Knows what people are called.
     pub family: Home,
+    /// Knows who is in which group.
+    pub circles: Circles,
 }
 
 impl<T: Trash> Deleted<T> {
     async fn thrown(&self, viewer: Viewer, which: Which<'_>) -> anyhow::Result<Vec<Thrown>> {
+        let mut groups: Vec<Uuid> = self.circles.of(viewer.person).into_iter().map(|circle| circle.id).collect();
+        groups.push(Uuid::nil());
         let mut all = Vec::new();
         for database in self.trash.databases(viewer).await? {
-            all.extend(trash::thrown(&database, viewer.person, which).await?);
+            all.extend(trash::thrown(&database, viewer.person, &groups, which).await?);
         }
         Ok(all)
     }
@@ -65,7 +98,7 @@ impl<T: Trash> Elsewhere for Deleted<T> {
             if thrown.is_empty() {
                 return Ok(Vec::new());
             }
-            let mut changes = as_changes(thrown, &self.family.people().await?, asked.things());
+            let mut changes = as_changes(viewer, thrown, &self.family.people().await?, asked.things());
             if let Asked::Newest { most, .. } = asked {
                 changes.truncate(most);
             }
@@ -76,7 +109,11 @@ impl<T: Trash> Elsewhere for Deleted<T> {
     fn turn_back(&self, viewer: Viewer, id: Uuid, again: bool) -> BoxFuture<'_, anyhow::Result<Option<Turned>>> {
         Box::pin(async move {
             let mut turned = None;
-            for thing in self.thrown(viewer, Which::Deeds(&[id])).await? {
+            let things = self.thrown(viewer, Which::Deeds(&[id])).await?;
+            if !things.iter().all(|thing| viewer.may_restore(thing)) {
+                return Err(ChangesError::NotAllowed.into());
+            }
+            for thing in things {
                 if thing.restored_at.is_some() != again {
                     continue;
                 }
@@ -105,8 +142,16 @@ impl<T: Trash> Elsewhere for Deleted<T> {
     }
 }
 
+fn reach(audience: Audience) -> u8 {
+    match audience {
+        Audience::Private => 0,
+        Audience::Circle(_) => 1,
+        Audience::Home => 2,
+    }
+}
+
 /// Everything of one deed is one change. The newest comes first.
-fn as_changes(thrown: Vec<Thrown>, people: &[Person], most: usize) -> Vec<Change> {
+fn as_changes(viewer: Viewer, thrown: Vec<Thrown>, people: &[Person], most: usize) -> Vec<Change> {
     let who = |id: Uuid| people.iter().find(|person| person.id == id).cloned();
     let mut deeds: BTreeMap<Uuid, Vec<Thrown>> = BTreeMap::new();
     for one in thrown {
@@ -126,12 +171,12 @@ fn as_changes(thrown: Vec<Thrown>, people: &[Person], most: usize) -> Vec<Change
             by: who(first.person),
             by_assistant: first.by_assistant,
             home: None,
-            // Nobody else hears who deleted what.
-            audience: Audience::Private,
+            // Of several things, more people see some than others.
+            audience: all.iter().map(audience).max_by_key(|seen| reach(*seen)).unwrap_or(Audience::Private),
             things: things.collect(),
             more: all.len().saturating_sub(most),
             undone,
-            can_undo: true,
+            can_undo: all.iter().all(|one| viewer.may_restore(one)),
         }
     };
     let mut changes: Vec<Change> = deeds.into_iter().map(change).collect();
