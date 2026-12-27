@@ -1,4 +1,4 @@
-use hub_protocol::{Backup, BackupOverview, Disk, MoveFiles, NewBackup, Offer, RecoveryKey};
+use hub_protocol::{Backup, BackupOverview, Disk, KeyCheck, MoveFiles, NewBackup, Offer, RecoveryKey, Secret};
 use reqwest::Method;
 use uuid::Uuid;
 
@@ -55,5 +55,11 @@ impl Session {
 
     pub async fn recovery_key(&self) -> Result<RecoveryKey, Error> {
         self.get("/backups/recovery-key").await
+    }
+
+    /// Shows that the owner has a copy of the recovery key, with the last group of it.
+    pub async fn check_recovery_key(&self, ending: Secret) -> Result<(), Error> {
+        let check = KeyCheck { ending };
+        self.send(Method::PUT, "/backups/recovery-key", |request| request.json(&check)).await.map(drop)
     }
 }

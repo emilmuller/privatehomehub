@@ -8,13 +8,13 @@ use std::{
     time::Duration,
 };
 
-use common::{TestHub, back_up, config, family, friends::upload, refusal};
+use common::{TestHub, back_up, config, family, friends::upload, owner_of, program::Program, refusal};
 use hub_client::{
     Hub as FoundHub, Session,
     protocol::{Audience, Folder, HubLink, PlaceConfig, PreviewSize, ProblemCode, Secret},
 };
 use hub_postgres::Engine;
-use hub_server::{End, run, stop};
+use hub_server::{End, Hub, run, stop};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -108,4 +108,50 @@ async fn a_new_hub_becomes_the_one_that_was_lost() {
     assert!(stop(&data).await.unwrap());
     assert_eq!(running.await.unwrap().unwrap(), End::Stopped);
     Engine::halt(&data.join("postgres"), config.postgres_programs.as_deref()).await.unwrap();
+}
+
+/// The disk is all that is left, whatever the hub was doing when it broke.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_is_good_whenever_the_power_goes_off() {
+    let (mut hub, link) = Program::start().await;
+    let emil = owner_of(&link).await;
+    let (disk, samples) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let upload = async |name: String| {
+        let path = samples.path().join(&name);
+        // Nothing makes this smaller, so it takes a moment to copy.
+        let content: Vec<u8> = (0..300_000).flat_map(|_| Uuid::new_v4().into_bytes()).collect();
+        std::fs::write(&path, &content).unwrap();
+        (emil.upload(&path, Audience::Home, None, |_| ()).await.unwrap().id, content)
+    };
+    let safe = upload("safe.bin".into()).await;
+    let key = back_up(&emil, disk.path()).await;
+
+    let config_of = |data: &Path| config(data, "127.0.0.1:0");
+    for (round, moment) in [0, 20, 80, 200, 400, 800].into_iter().enumerate() {
+        upload(format!("{round}.bin")).await;
+        emil.run_backups().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(moment)).await;
+        hub.power_goes_off().await;
+
+        let computer = tempfile::tempdir().unwrap();
+        let config = config_of(&computer.path().join("hub"));
+        let (restored, _) = hub_server::restore_here(&config, place(disk.path()), &key).await.unwrap();
+        assert_eq!(restored.damaged, 0, "a snapshot appears complete or not at all, {moment} ms");
+        // The last one is the new home of the family.
+        if round < 5 {
+            hub.is_back().await;
+            continue;
+        }
+        let running = Hub::start(&config).await.unwrap();
+        let address = running.address.to_string();
+        let emil = FoundHub::find(&address).await.unwrap().sign_in("emil", "correct horse").await.unwrap();
+        let back = async {
+            while emil.content(safe.0, 0..u64::MAX).await.ok().is_none_or(|content| content != safe.1) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), back).await.expect("the file does not come back");
+        running.stop().await.unwrap();
+        Engine::halt(&config.data.unwrap().join("postgres"), config.postgres_programs.as_deref()).await.unwrap();
+    }
 }

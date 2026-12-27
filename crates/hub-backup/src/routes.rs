@@ -4,7 +4,7 @@ use axum::{
     http::StatusCode,
     routing::{delete, get, post, put},
 };
-use hub_protocol::{Backup, BackupOverview, Disk, MoveFiles, NewBackup, Offer, PlaceConfig, RecoveryKey, Secret};
+use hub_protocol::{Backup, BackupOverview, Disk, KeyCheck, MoveFiles, NewBackup, Offer, PlaceConfig, RecoveryKey};
 use hub_web::{Administrator, ApiError, Body, Gate, Owner};
 use uuid::Uuid;
 
@@ -29,7 +29,7 @@ pub fn router(gate: Gate, backups: Backups) -> Router {
         .route("/backups/run", post(run))
         .route("/backups/offers", get(offers))
         .route("/backups/disks", get(disks))
-        .route("/backups/recovery-key", get(recovery_key))
+        .route("/backups/recovery-key", get(recovery_key).put(check_copy))
         .with_state(RouterState { gate, backups })
 }
 
@@ -108,5 +108,16 @@ async fn disks(State(backups): State<Backups>, _: Administrator) -> Reply<Vec<Di
 }
 
 async fn recovery_key(State(backups): State<Backups>, _: Owner) -> Json<RecoveryKey> {
-    Json(RecoveryKey { key: Secret::new(backups.0.key.reveal().as_str()) })
+    Json(backups.recovery_key())
+}
+
+async fn check_copy(
+    State(backups): State<Backups>,
+    _: Owner,
+    Body(check): Body<KeyCheck>,
+) -> Result<StatusCode, ApiError> {
+    match backups.check_copy(check.ending.expose()).map_err(ApiError::internal)? {
+        true => Ok(StatusCode::NO_CONTENT),
+        false => Err(ApiError::bad_request("These aren't the last characters of the recovery key")),
+    }
 }

@@ -60,14 +60,23 @@ pub const STARTS_BY_ITSELF: bool = false;
 
 impl Welcome {
     /// Whether the app can make a home at all.
-    pub(super) fn can_make_hub() -> bool {
+    pub fn can_make_hub() -> bool {
         hub_setup::has_hub_for_here()
     }
 
     pub(super) fn make_hub(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.wants_backup = false;
         // There is nothing to choose for whoever builds the app: only the hub next to it.
         let step = if hub_setup::has_hub_for_others() { Step::Where } else { Step::Here };
         self.go_to(step, window, cx);
+    }
+
+    /// From the page that says that the hub can't be reached, which is where Back leads.
+    pub(super) fn restore_lost_hub(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let unreachable = std::mem::replace(&mut self.step, Step::Looking);
+        self.make_hub(window, cx);
+        self.before.push(unreachable);
+        self.wants_backup = true;
     }
 
     /// A new hub that was set up on another computer, but has no owner yet. Setting it up again brings its link.

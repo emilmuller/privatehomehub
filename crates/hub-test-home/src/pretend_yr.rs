@@ -63,23 +63,26 @@ fn tenths(number: f64) -> f64 {
     (number * 10.0).round() / 10.0
 }
 
+/// The same all day long, so that a home that was lost in one hour and restored in the next one has the same weather.
 fn forecast(now: Timestamp, latitude: f64, longitude: f64) -> Option<Value> {
-    let start = now.round(Unit::Hour).unwrap_or(now) - SignedDuration::from_hours(1);
+    let start = midnight(now)?;
     let mut entries = Vec::new();
     let mut ahead = 0;
     while ahead < 9 * 24 {
-        let time = start + SignedDuration::from_hours(ahead);
-        // From here on in steps of six hours, which begin at midnight, six, twelve and so on.
-        let long = ahead >= 56 && time.as_second() % (6 * 3600) == 0;
-        let hours = if long { 6 } else { 1 };
-        entries.push(entry(time, hours, ahead as f64, latitude, longitude));
+        // After three days in steps of six hours.
+        let hours = if ahead < 72 { 1 } else { 6 };
+        entries.push(entry(start + SignedDuration::from_hours(ahead), hours, latitude, longitude));
         ahead += hours;
     }
     Some(json!({ "type": "Feature", "properties": { "meta": { "updated_at": now }, "timeseries": entries } }))
 }
 
-fn entry(time: Timestamp, hours: i64, ahead: f64, latitude: f64, longitude: f64) -> Value {
-    let wave = |long: f64, shift: f64| ((ahead / long + shift) * TAU).sin();
+fn midnight(now: Timestamp) -> Option<Timestamp> {
+    TimeZone::UTC.to_timestamp(TimeZone::UTC.to_datetime(now).date().at(0, 0, 0, 0)).ok()
+}
+
+fn entry(time: Timestamp, hours: i64, latitude: f64, longitude: f64) -> Value {
+    let wave = |long: f64, shift: f64| ((time.as_second() as f64 / 3600.0 / long + shift) * TAU).sin();
     let sun = (time.as_second() as f64 / 3600.0 + longitude / 15.0).rem_euclid(24.0);
     let day = -(sun / 24.0 * TAU).cos();
     // Warm at the equator, and cold where it is winter now.
@@ -199,7 +202,7 @@ fn weeks(now: Timestamp, latitude: f64, longitude: f64) -> Option<Value> {
     if !is_nordic(latitude, longitude) {
         return None;
     }
-    let today = TimeZone::UTC.to_timestamp(TimeZone::UTC.to_datetime(now).date().at(0, 0, 0, 0)).ok()?;
+    let today = midnight(now)?;
     let entry = |ahead: i64| {
         let time = today + SignedDuration::from_hours(24 * ahead);
         let day = ahead as f64;
