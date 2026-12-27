@@ -11,9 +11,7 @@ use hub_keeper::{KEEPER, SERVER, Step, Update, file_name, files_of_hub, programs
 use hub_release::{Part, VERSION, version};
 use jiff::Timestamp;
 
-use crate::{
-    Config, SETUP_LINK_FILE, StartByItself, control::is_ready, programs::LEFT_OUT, run::TROUBLE_FILE, stop,
-};
+use crate::{Config, SETUP_LINK_FILE, StartByItself, control::is_ready, programs::LEFT_OUT, run::TROUBLE_FILE, stop};
 
 /// The first start gets and makes the database, which takes a while on a small computer with a slow connection.
 const PATIENCE: Duration = Duration::from_secs(15 * 60);
@@ -124,9 +122,8 @@ async fn install_for_this_user(config: &Config, wishes: Wishes, say: impl Fn(&st
 
 /// Fails while the hub that is here tries another version. Its data may still have to be brought back.
 fn is_free(programs: &Path, wishes: Wishes) -> anyhow::Result<()> {
-    let is_updating = Update::of(programs, "hub")
-        .state()
-        .is_some_and(|state| matches!(state.step, Step::Trying | Step::GoneBack));
+    let is_updating =
+        Update::of(programs, "hub").state().is_some_and(|state| matches!(state.step, Step::Trying | Step::GoneBack));
     ensure!(
         wishes.force || !is_updating,
         "The hub hasn't finished its last update. Start the hub if it isn't running, and try again in a few minutes"
@@ -144,6 +141,8 @@ fn put_in_place(new: &Path, programs: &Path, data: &Path, wishes: Wishes) -> any
     if is_update {
         hub_keeper::remove(&update.new_programs())?;
         std::fs::create_dir_all(update.new_programs())?;
+    } else {
+        update.forget()?;
     }
     for program in files_of_hub(new)? {
         // The keeper is new at once, because the one that is there may be what is broken.
@@ -234,9 +233,8 @@ async fn wait(data: &Path, update: Option<&Update>) -> anyhow::Result<Installed>
     let patience = if update.is_some() { PATIENCE_WITH_UPDATE } else { PATIENCE };
     while since.elapsed() < patience {
         let state = update.and_then(Update::state);
-        let is_trying = state
-            .as_ref()
-            .is_some_and(|state| matches!(state.step, Step::Ready | Step::Trying | Step::GoneBack));
+        let is_trying =
+            state.as_ref().is_some_and(|state| matches!(state.step, Step::Ready | Step::Trying | Step::GoneBack));
         let ready = tokio::time::timeout(Duration::from_secs(1), is_ready(data)).await;
         if !is_trying && let Some(trouble) = trouble(data, state.as_ref().map(|state| state.at)) {
             bail!("The hub couldn't start: {trouble}");

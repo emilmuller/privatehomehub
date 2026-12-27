@@ -14,7 +14,7 @@ fn main() {
     let crates = Path::new(&env::var_os("CARGO_MANIFEST_DIR").expect("cargo says where the crate is")).join("..");
     let mut files = BTreeMap::new();
     for feature in fs::read_dir(crates).expect("the crates are there").flatten() {
-        for folder in fs::read_dir(feature.path()).into_iter().flatten().flatten().filter(|folder| has_migrations(folder)) {
+        for folder in fs::read_dir(feature.path()).into_iter().flatten().flatten().filter(has_migrations) {
             println!("cargo:rerun-if-changed={}", folder.path().display());
             read(&folder.path(), &Path::new(&feature.file_name()).join(folder.file_name()), &mut files);
         }
@@ -40,7 +40,8 @@ fn main() {
 fn has_migrations(folder: &fs::DirEntry) -> bool {
     let is_migration = |file: fs::DirEntry| {
         let name = file.file_name();
-        name.to_str().is_some_and(|name| name.ends_with(".sql") && name.starts_with(|first: char| first.is_ascii_digit()))
+        name.to_str()
+            .is_some_and(|name| name.ends_with(".sql") && name.starts_with(|first: char| first.is_ascii_digit()))
     };
     folder.file_name() == "migrations" || fs::read_dir(folder.path()).into_iter().flatten().flatten().any(is_migration)
 }
