@@ -179,7 +179,7 @@ const steps = {
   },
   async use() {
     // One line for each thing that somebody does there: click 100 200, type words, key Escape, drag 1 2 3 4, wheel 1 2 300,
-    // tap 100 200, back, wait 2, shot name. An empty line ends it.
+    // tap 100 200, back, wait 2, shot name. "device address" and so on is what the other device does. An empty line ends it.
     const does = {
       click: (x, y) => page.mouse.click(+x, +y),
       twice: (x, y) => page.mouse.dblclick(+x, +y),
@@ -202,6 +202,7 @@ const steps = {
       size: (width, height) => page.setViewportSize({ width: +width, height: +height }),
       wait: (seconds) => pause(+seconds),
       shot: (name) => shot(name),
+      device: async (...words) => console.log(JSON.stringify(await asks(words.join(" ")))),
     };
     for (let line; (line = await reads("next")); ) {
       const [what, ...how] = line.split(" ");

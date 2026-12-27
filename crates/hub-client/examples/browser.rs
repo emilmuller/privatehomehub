@@ -4,12 +4,17 @@
 //! - `browsers`: lets them in at the home, once. Only an administrator can.
 //! - `approve <code>`: finds the browser with this code. The next line is `allow` or `deny`.
 //! - `devices`: where they are signed in.
+//! - `address <name>`: asks Tailscale for a web address with this name, and `address` says how far that is.
+//! - `notices`: what they are told.
 //!
 //! `browser <address of the hub> <username> <password>`
 
 use std::io::{Lines, StdinLock, stdin};
 
-use hub_client::{Hub, Session, protocol::FromAnywhere};
+use hub_client::{
+    Hub, Session,
+    protocol::{FromAnywhere, web_address::AddressFrom},
+};
 use serde_json::{Value, json};
 
 type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -43,6 +48,13 @@ async fn act(session: &Session, line: &str) -> Outcome<Value> {
             let devices = session.devices().await?;
             json!(devices.iter().map(|device| json!([device.name, device.kind, device.platform])).collect::<Vec<_>>())
         }
+        ("address", name) => {
+            if !name.is_empty() {
+                session.choose_web_address(Some(AddressFrom::Tailscale { name: name.into() })).await?;
+            }
+            json!(session.web_address().await?)
+        }
+        ("notices", _) => json!(session.notices().await?),
         _ => return Err(format!("what is {line}?").into()),
     })
 }
