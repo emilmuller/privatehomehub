@@ -190,12 +190,12 @@ is closed or a deadline that is nearer than it seems changes what is best.
 {ends}";
 
 const ONLY_LOOKS: &str = "\
-Until somebody says yes, you can read everything, but change nothing and write to nobody. That is no reason to give up: \
+Until someone says yes, you can read everything, but change nothing and write to nobody. That is no reason to give up: \
 what you would do goes on a button, with suggest.";
 
 /// The tools for it only come with the yes, so nothing else tells the AI that it can offer this.
 const ONCE_WANTED: &str = "\
-As soon as somebody presses the button of a suggestion, you go on here and carry out your plan. You then get the tools for \
+As soon as someone presses the button of a suggestion, you go on here and carry out your plan. You then get the tools for \
 all of this, so you can promise it, although you don't have them yet:";
 
 const MAY_ACT: &str = "\
