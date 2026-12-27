@@ -1629,8 +1629,7 @@ async fn a_person_writes_to_a_helper() {
     ai.say(helper, "Which one is cheaper?").await.unwrap();
     until(&ai, helper, "the answer", |details| last(details, "The one at nine.") && has_stopped(details)).await;
     let news = ai.notifications().await.unwrap();
-    let is_there = |news: &Notification| news.text == "The one at nine." && news.conversation == Some(helper);
-    assert!(news.iter().any(is_there), "{news:?}");
+    assert!(news.iter().any(|news| news.text == "The one at nine." && news.conversation == Some(helper)), "{news:?}");
     tokio::time::sleep(Duration::from_millis(500)).await;
     let chat = ai.conversation(id).await.unwrap();
     assert!(last(&chat, "Take one of the two.") && has_stopped(&chat));

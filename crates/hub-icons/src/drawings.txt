@@ -2207,7 +2207,7 @@ list: rows bullets
   ink line 9,6 20,6
   ink line 9,12 20,12
   ink line 9,18 20,18
-timeline: gantt lanes swimlanes
+lanes: gantt swimlanes
   ink line 3.5,6 12,6
   accent line 8,12 17,12
   ink line 13,18 20.5,18
