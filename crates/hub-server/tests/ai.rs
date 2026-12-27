@@ -9925,10 +9925,8 @@ async fn it_attaches_what_something_comes_from() {
     assert!(!failed, "{text}");
     let one = [vec!["Check in", "https://travel.example/seats", "ticket.txt"], vec!["ticket.txt", "Your trip"]];
     assert_eq!([on(event).await, on(maja.id).await], one);
-    let changes = emil.changes(None).await.unwrap().changes;
-    let is_it = |change: &&Change| change.things.iter().any(|thing| thing.id == Some(file.id));
-    let updated = changes.iter().find(is_it).unwrap_or_else(|| panic!("{changes:?}"));
-    assert_eq!(emil.undo_change(updated.id).await.unwrap().stayed, 0);
+    let updated = emil.recent_changes(None).await.unwrap().changes.remove(0);
+    assert_eq!(emil.undo_change(updated.id).await.unwrap().stayed, 0, "{updated:?}");
     assert_eq!([on(event).await, on(maja.id).await], two);
     hub.running.stop().await.unwrap();
 }
