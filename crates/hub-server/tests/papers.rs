@@ -23,6 +23,7 @@ use hub_client::{
         contacts::Is,
         notices::{Thing, ThingKind},
         papers::{Accept, Page, Paper, PaperState, ProposalState, Suggested},
+        search::Named,
         to_dos::Listed,
     },
 };
@@ -219,7 +220,12 @@ async fn a_letter_becomes_an_event_and_tasks() {
     assert!(!paper.waits());
     assert_eq!(anna.search_events("Museum with the class").await.unwrap().len(), 1);
     let trip = anna.event(thing(&paper, 2)).await.unwrap();
-    assert!(trip.details.about.is_empty(), "nobody else can open the letter yet");
+    let attached = async |session: &Session| -> Vec<Uuid> {
+        let there = session.attachments(&Named::thing(trip.id)).await.unwrap().attachments;
+        there.iter().filter_map(|one| Some(one.what.thing()?.id)).collect()
+    };
+    assert_eq!(attached(&emil).await, [paper.originals[0].file]);
+    assert!(attached(&anna).await.is_empty(), "nobody else can open the letter yet");
     // What has to be paid is only for Emil until they decide otherwise.
     let pay = task(&paper, 0);
     assert_eq!((pay.task.name.as_str(), pay.audience), ("Betal turen, 150\u{a0}kr", Audience::Private));
@@ -248,15 +254,7 @@ async fn a_letter_becomes_an_event_and_tasks() {
     assert!(shared.is_shared());
     let letter = shared.originals[0].file;
     assert_eq!(anna.file(letter).await.unwrap().space, Audience::Home);
-    let mut connected = false;
-    for _ in 0..100 {
-        connected = anna.event(thing(&paper, 2)).await.unwrap().details.about.contains(&letter);
-        if connected {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(connected);
+    assert_eq!(attached(&anna).await, [letter]);
 
     // Taking back removes it for everybody, and it can be added again.
     let paper = emil.take_back_proposal(paper.id, paper.proposals[2].id).await.unwrap();
@@ -276,10 +274,18 @@ async fn a_letter_becomes_an_event_and_tasks() {
     let paper = emil.accept_proposals(paper.id, &again).await.unwrap();
     let pay = task(&paper, 0);
 
-    // Forgetting the letter keeps what came out of it, and the shared original.
-    emil.remove_paper(paper.id).await.unwrap();
+    // Deleting the letter keeps what came out of it, and the shared original. Until somebody undoes that, there is no letter
+    // to lead to.
+    let tasks = emil.tasks_of(&from_the_letter).await.unwrap();
+    assert!(!tasks.is_empty());
+    let deleted = emil.delete_paper(paper.id).await.unwrap().change;
     assert!(emil.papers().await.unwrap().is_empty());
-    assert!(emil.tasks_of(&from_the_letter).await.unwrap().is_empty(), "there is no letter to lead to");
+    assert!(emil.tasks_of(&from_the_letter).await.unwrap().is_empty());
+    emil.undo_change(deleted).await.unwrap();
+    assert_eq!(emil.paper(paper.id).await.unwrap(), paper);
+    assert_eq!(emil.tasks_of(&from_the_letter).await.unwrap(), tasks);
+    emil.redo_change(deleted).await.unwrap();
+    assert_eq!(refusal(emil.paper(paper.id).await.unwrap_err()), ProblemCode::NotFound);
     emil.tick_task(pay.id, true).await.unwrap();
     assert!(anna.file(letter).await.is_ok());
     hub.running.stop().await.unwrap();
@@ -299,6 +305,18 @@ async fn both_parents_can_hand_in_the_same_letter() {
     let paper = once_read(&anna, paper.id).await;
     assert_eq!(paper.proposals[2].already.as_deref(), Some("Tur til museet"));
     assert_eq!(paper.proposals[1].already.as_deref(), Some("Merk matboksen"));
+
+    // Its original goes to the trash with it, and both are back at once.
+    let original = paper.originals[0].file;
+    let is_in_trash = async || anna.file(original).await.unwrap().trashed_at.is_some();
+    let deleted = anna.delete_paper(paper.id).await.unwrap().change;
+    assert!(is_in_trash().await && anna.papers().await.unwrap().is_empty());
+    let change = anna.change(deleted).await.unwrap();
+    assert!(change.things.iter().any(|thing| thing.kind == "paper" && thing.name == paper.title), "{change:#?}");
+    assert_eq!((change.audience, change.can_undo), (Audience::Private, true));
+    anna.undo_change(deleted).await.unwrap();
+    assert!(!is_in_trash().await);
+    assert_eq!(anna.paper(paper.id).await.unwrap(), paper);
     // What has to be paid is only on the private list of the other one, and nothing may say so.
     assert_eq!(paper.proposals[0].already, None);
 

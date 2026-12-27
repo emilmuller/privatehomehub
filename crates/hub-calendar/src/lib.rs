@@ -14,6 +14,7 @@ mod ics;
 mod import;
 pub mod invited;
 mod items;
+mod linked;
 mod meetings;
 mod outside;
 pub mod plan;
@@ -26,8 +27,8 @@ mod undo;
 
 pub use guests::moved_in;
 pub use homes::between_homes;
-pub use hub_contacts::Ties;
 pub use hub_dates::describe;
+pub use linked::Linked;
 pub use provide::{Answer, Asked, Provided, Provider, Providers, Touched};
 pub use routes::{AREA, outside_router, router};
 
@@ -42,9 +43,10 @@ use hub_internet::Internet;
 use hub_live::Live;
 use hub_protocol::{
     Audience,
+    attachments::ChangeAttachments,
     calendar::{
         Agenda, AgendaRequest, Calendar, CalendarContent, CalendarDetails, DeleteEvent, EditCalendar, EditEvent, Event,
-        EventDetails, EventDraft, NewCalendar, ProviderAbout, ReadText, SpecialDay, TouchProvided,
+        EventDetails, EventDraft, NewCalendar, NewEvent, ProviderAbout, ReadText, SpecialDay, TouchProvided,
     },
     colors,
 };
@@ -52,6 +54,7 @@ use jiff::{civil::Date, tz::TimeZone};
 use serde_json::Value;
 use uuid::Uuid;
 
+use linked::reader;
 use series::{Edit, Series};
 use store::{Back, Change, Row, Store};
 
@@ -73,6 +76,8 @@ pub enum CalendarError {
     Home(#[from] HomeError),
     #[error(transparent)]
     Contacts(#[from] hub_contacts::ContactsError),
+    #[error(transparent)]
+    Attachments(#[from] hub_attachments::AttachmentsError),
     #[error(transparent)]
     Homes(#[from] HomesError),
     #[error(transparent)]
@@ -100,7 +105,7 @@ pub struct Calendars {
     homes: Homes,
     internet: Internet,
     providers: Providers,
-    ties: Ties,
+    linked: Linked,
     undos: undo::Undos,
     accounts: Accounts,
     live: Live,
@@ -114,8 +119,7 @@ struct Stores {
     /// Their own one and those of their circles.
     own: Vec<Store>,
     providers: Providers,
-    /// Which contacts come to events, also those that this person cannot see.
-    ties: Ties,
+    linked: Linked,
 }
 
 impl Stores {
@@ -226,13 +230,13 @@ pub struct Own {
 pub async fn overview(
     family: Home,
     own: Own,
-    (providers, ties): (Providers, Ties),
+    (providers, linked): (Providers, Linked),
     mut request: AgendaRequest,
     matter: impl Fn(&Calendar) -> bool,
 ) -> Result<Overview> {
     let homes = own.homes.into_iter().map(|(audience, home)| Store::open(home, audience));
     let family = Store::open(family, Audience::Home).await?;
-    let stores = Stores { family, own: try_join_all(homes).await?, providers, ties };
+    let stores = Stores { family, own: try_join_all(homes).await?, providers, linked };
     let calendars = stores.calendars().await?;
     let is_there = |id: &Uuid| calendars.iter().any(|calendar| calendar.id == *id);
     if let Some(unknown) = request.calendars.iter().find(|id| !is_there(id)) {
@@ -276,13 +280,13 @@ impl Calendars {
         private: PrivateHomes,
         homes: Homes,
         internet: Internet,
-        (providers, ties): (Providers, Ties),
+        (providers, linked): (Providers, Linked),
         accounts: Accounts,
         live: Live,
         journal: Journal,
     ) -> Self {
         let (undos, worker) = Default::default();
-        Self { family, private, homes, internet, providers, ties, undos, accounts, live, journal, worker }
+        Self { family, private, homes, internet, providers, linked, undos, accounts, live, journal, worker }
     }
 
     async fn stores(&self, viewer: Viewer) -> Result<Stores> {
@@ -291,7 +295,7 @@ impl Calendars {
             family: Store::open(self.family.clone(), Audience::Home).await?,
             own: try_join_all(own.map(|(audience, own)| Store::open(own.home, audience))).await?,
             providers: self.providers.clone(),
-            ties: self.ties.clone(),
+            linked: self.linked.clone(),
         })
     }
 
@@ -449,7 +453,8 @@ impl Calendars {
     }
 
     /// `zone` is where the person is, which decides the day of a full moon.
-    pub async fn add_event(&self, viewer: Viewer, details: EventDetails, zone: &TimeZone) -> Result<Event> {
+    pub async fn add_event(&self, viewer: Viewer, event: impl Into<NewEvent>, zone: &TimeZone) -> Result<Event> {
+        let NewEvent { details, attachments } = event.into();
         let stores = self.stores(viewer).await?;
         let calendar = stores.writable(details.calendar).await?;
         let guests = details.guests.clone().unwrap_or_default();
@@ -461,8 +466,11 @@ impl Calendars {
         }
         let (id, store) = (row.id, stores.of(calendar.audience)?);
         let coming = stores.coming(id, &guests).await?;
+        let attachments = ChangeAttachments::add(attachments);
+        self.linked.attachments.check(&reader(viewer), &attachments).await?;
         self.save(store, vec![Change::Add(row)]).await?;
         self.let_come(&stores, viewer, &coming).await?;
+        stores.attach(&reader(viewer), Some(viewer.user), id, &attachments).await?;
         stores.shown_from(store, id).await
     }
 
@@ -477,17 +485,18 @@ impl Calendars {
         let calendar = stores.writable(details.calendar).await?;
         let (series, original) = series_of(source, opened, edit.original).await?;
         let before = Series { event: series.event.clone(), exceptions: series.exceptions.clone() };
-        let (undo, guests) = (edit.undo, details.guests.clone());
+        let (undo, guests, attachments) = (edit.undo, details.guests.clone(), edit.attachments);
+        self.linked.attachments.check(&reader(viewer), &attachments).await?;
         let edit = Edit { scope: edit.scope, original, details };
         let (shown, mut changes) = series.edit(edit, zone)?;
         let is_there =
             |row: &Row| row.id == before.event.id || before.exceptions.iter().any(|other| other.id == row.id);
         for change in &changes {
-            // Whoever comes every time also comes to the one that is on its own from now on.
+            // Whoever comes every time also comes to the one that is on its own from now on, and it has the same attachments.
             if let Change::Add(row) = change
                 && !is_there(row)
             {
-                stores.bring_guests(viewer.person, before.event.id, row.id, row.series_id.is_some()).await?;
+                stores.bring_linked(viewer.person, before.event.id, row.id, row.series_id.is_some()).await?;
             }
         }
         let coming = match guests {
@@ -512,7 +521,8 @@ impl Calendars {
         if let Some(coming) = &coming {
             self.let_come(&stores, viewer, coming).await?;
         }
-        self.undos.keep(viewer.user, undo, steps, coming);
+        let attached = stores.attach(&reader(viewer), Some(viewer.user), shown, &attachments).await?;
+        self.undos.keep(viewer.user, undo, steps, (coming, attached));
         stores.shown_from(target, shown).await
     }
 
@@ -522,7 +532,7 @@ impl Calendars {
         stores.writable(opened.calendar_id).await?;
         let (series, original) = series_of(store, opened, delete.original).await?;
         let back = self.save(store, series.delete(delete.scope, original, zone)?).await?;
-        self.undos.keep(viewer.user, delete.undo, vec![(store.audience, back)], None);
+        self.undos.keep(viewer.user, delete.undo, vec![(store.audience, back)], (None, Vec::new()));
         Ok(())
     }
 
@@ -766,7 +776,6 @@ fn check_event(details: EventDetails) -> Result<EventDetails> {
     if details.reminders.len() > 20
         || details.people.len() > 500
         || details.guests.as_ref().is_some_and(|all| all.len() > 500)
-        || details.about.len() > 500
     {
         return invalid("This event has too much text");
     }

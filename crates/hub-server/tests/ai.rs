@@ -48,6 +48,7 @@ use hub_client::{
             record::{self, Did, Record},
         },
         apps::{Access, Allowed},
+        attachments::{Attachable, ChangeAttachments},
         calendar::{
             Calendar, CalendarContent, CalendarDetails, Event, EventDetails, Guest, NewCalendar, Participant, Reply,
         },
@@ -64,7 +65,7 @@ use hub_client::{
         notices::{Does, Notice, Press, PressNotice, TakeBack, Thing, ThingKind},
         projects::{NewProject, ProjectChange},
         screens::{Act, Agreed, Doing, Item, Keep, Look, Part, Question, Screen, Subject, Touch},
-        search::{Find, Found},
+        search::{Find, Found, Named},
         tables::{FieldBefore, NewCell, SetField, TableChange, TableView, ThingFields},
         to_dos,
         wiki::{AppliesTo, InstructionIn, NewInstruction, NewWikiMemo, SaveWikiPage, Topic},
@@ -477,8 +478,10 @@ async fn it_builds_something_for_the_family_and_everything_is_shown_live() {
     // Nobody has opened the calendar yet, but the AI has to know about it before it makes one of its own.
     assert!(seen.all().contains("\nevents: Events."), "{}", seen.all());
     let private = seen.all();
-    let private = private.split("like home: ").nth(1).and_then(|rest| rest.lines().next()).unwrap_or_default();
-    assert!(["entities", "events", "people"].iter().all(|table| private.contains(table)), "{private}");
+    let private = private.split("The same tables as in home, but not ").nth(1);
+    let private = private.and_then(|rest| rest.lines().next()).unwrap_or_default();
+    assert!(private.contains("groceries"), "{private}");
+    assert!(!["entities", "events", "people"].iter().any(|table| private.contains(table)), "{private}");
     // Such as the ones for their letters.
     assert!(private.contains("It also has others."), "{private}");
     assert!(seen.all().contains("The AI") || seen.all().contains("Emil Müller"));
@@ -971,7 +974,7 @@ async fn people_can_see_what_it_did_and_why() {
     assert!(anna.ai().model_requests(id, since, None).await.is_err());
 
     // Whoever deletes the chat deletes what is written about it.
-    let deleted = ai.delete(id).await.unwrap().change;
+    let deleted = ai.delete(id, false).await.unwrap().change;
     assert!(list(&emil, Filter::Assistant).await.iter().all(|item| item.conversation != Some(id)));
     assert_eq!(refusal(ai.conversation(id).await.unwrap_err()), ProblemCode::NotFound);
 
@@ -1808,7 +1811,7 @@ async fn it_keeps_what_people_write_at_home_and_puts_it_on_their_lists() {
     // Everybody can delete what it remembers. It stays when a note has only had its time, and goes with one that is deleted.
     let memo =
         emil.wiki_memos_from_posts().await.unwrap().into_iter().find(|memo| memo.message == Some(comment)).unwrap();
-    emil.forget_wiki_memo(Audience::Home, memo.id).await.unwrap();
+    emil.delete_wiki_memo(Audience::Home, memo.id).await.unwrap();
     keeps(note, &all[1..]).await;
     anna.remove_note(note).await.unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -2502,8 +2505,90 @@ async fn what_somebody_asks_for_becomes_an_instruction() {
     assert!(anna.wiki_instructions(Audience::Private, &AppliesTo::Everything).await.unwrap().is_none());
 
     // If they take it back, the instruction goes as well.
-    emil.forget_wiki_memo(Audience::Private, page.sources[0].id).await.unwrap();
+    emil.delete_wiki_memo(Audience::Private, page.sources[0].id).await.unwrap();
     assert!(all().await.is_none());
+    hub.running.stop().await.unwrap();
+}
+
+/// Whoever deletes a chat learns what the wiki keeps from it, and decides whether that goes too. Undo restores all of it.
+#[tokio::test]
+async fn what_was_learned_from_a_chat_can_go_with_it() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let to_do: Arc<Mutex<Vec<(&'static str, Value)>>> = Arc::default();
+    let calls = to_do.clone();
+    let _model = model(&emil, 100_000, move |seen| match seen.last_is_result() {
+        true => say("Done."),
+        false => Say { text: "Fine.".into(), calls: std::mem::take(&mut *calls.lock()), ..Say::default() },
+    })
+    .await;
+    let ai = emil.ai();
+    let tell = async |id: Uuid, words: &str, name: &'static str, input: Value| {
+        *to_do.lock() = vec![(name, input)];
+        ai.say(id, words).await.unwrap();
+        let (text, failed) = results(&until_idle(&ai, id).await).pop().unwrap();
+        assert!(!failed, "{text}");
+        text
+    };
+    let (chat, other) = (new_chat(&ai).await, new_chat(&ai).await);
+    let words = "The boiler at the cabin is a Vaillant";
+    let keep = json!({ "text": words, "quote": words });
+    let kept = tell(chat, words, "remember", keep).await;
+    let memo = kept.rsplit(' ').next().unwrap();
+    tell(other, "I like tea", "remember", json!({ "text": "Emil likes tea", "quote": "I like tea" })).await;
+    let sources = json!([{ "id": memo, "quote": "a Vaillant" }]);
+    let statement =
+        "create table boilers (place text primary key, make text); insert into boilers values ('Cabin', 'Vaillant');";
+    let table = json!({ "database": "private", "summary": "Boilers", "statements": statement, "sources": sources });
+    tell(other, "Make a table of our boilers", "change_data", table).await;
+    let page = json!({ "do": "add", "text": "A Vaillant", "sources": sources });
+    let page =
+        json!({ "name": "Cabin", "folder": "Places", "about": { "text": "Ours" }, "steps": [page], "why": "New" });
+    tell(other, "Write that down", "write_page", page).await;
+
+    let memories = ai.memories(chat).await.unwrap();
+    assert_eq!((memories.len(), memories[0].text.as_str()), (1, words));
+    assert_eq!(memories[0].pages, ["Cabin", "Boilers"]);
+    assert_eq!(refusal(anna.ai().memories(chat).await.unwrap_err()), ProblemCode::NotFound);
+
+    let known = async || -> Vec<String> {
+        let memos = emil.wiki_memos(Audience::Private, None).await.unwrap();
+        memos.into_iter().map(|memo| memo.text).collect()
+    };
+    let rows = async || emil.table("boilers", &TableView::default()).await.unwrap().rows.len();
+    let pages = async || emil.wiki().await.unwrap().iter().filter(|card| card.name == "Cabin").count();
+    let there = async || (known().await, rows().await, pages().await);
+    let all = there().await;
+    assert_eq!(all, (vec!["Emil likes tea".to_owned(), words.to_owned()], 1, 1));
+
+    // Without a word about it, everything stays.
+    let deleted = ai.delete(chat, false).await.unwrap().change;
+    assert_eq!(there().await, all);
+    emil.undo_change(deleted).await.unwrap();
+    assert_eq!(ai.memories(chat).await.unwrap(), memories);
+
+    let deleted = ai.delete(chat, true).await.unwrap().change;
+    assert_eq!(there().await, (vec!["Emil likes tea".to_owned()], 0, 0));
+    let change = emil.change(deleted).await.unwrap();
+    let kinds: Vec<&str> = change.things.iter().map(|thing| &*thing.kind).collect();
+    assert!(kinds.contains(&"conversation") && kinds.contains(&"memo"), "{change:#?}");
+    assert_eq!((change.audience, change.can_undo), (Audience::Private, true));
+    assert_eq!(refusal(anna.change(deleted).await.unwrap_err()), ProblemCode::NotFound);
+    emil.undo_change(deleted).await.unwrap();
+    assert_eq!(there().await, all);
+    assert_eq!(ai.memories(chat).await.unwrap(), memories);
+
+    // The assistant can do it as well, and so can somebody in the wiki.
+    tell(other, "Forget the boiler", "forget", json!({ "id": memo })).await;
+    assert_eq!(there().await.0, ["Emil likes tea"]);
+    let newest = emil.recent_changes(None).await.unwrap().changes.into_iter().next().unwrap();
+    assert!(newest.by_assistant && newest.things.iter().any(|thing| &*thing.name == words), "{newest:#?}");
+    emil.undo_change(newest.id).await.unwrap();
+    assert_eq!(there().await, all);
+    let deleted = emil.delete_wiki_memo(Audience::Private, memories[0].id).await.unwrap().change;
+    assert_eq!(there().await, (vec!["Emil likes tea".to_owned()], 0, 0));
+    emil.undo_change(deleted).await.unwrap();
+    assert_eq!(there().await, all);
     hub.running.stop().await.unwrap();
 }
 
@@ -2611,7 +2696,6 @@ async fn it_learns_right_after_something_went_wrong() {
     let ai = emil.ai();
     let (wrong, outside, fine) = (new_chat(&ai).await, new_chat(&ai).await, new_chat(&ai).await);
     let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
-    let mut home = hub.home().await;
     let from = sqlx::query("update conversations set from_outside = true where id = $1").bind(outside);
     from.execute(&mut books).await.unwrap();
     for (chat, words) in
@@ -2624,11 +2708,15 @@ async fn it_learns_right_after_something_went_wrong() {
         let seen = model.seen.lock().clone().into_iter().map(|seen| Seen(seen).last());
         seen.filter(|letter| letter.contains(LOOKS_BACK)).collect()
     };
-    // The books are moved instead of waiting for a quarter of an hour, and a change at home lets it look at the time again.
+    // The books are moved instead of waiting for a quarter of an hour, and a new task lets it look at the time again.
     let mut an_hour_later = async || {
         let earlier = "update entries set created_at = created_at - interval '1 hour'";
         sqlx::raw_sql(earlier).execute(&mut books).await.unwrap();
-        sqlx::raw_sql("insert into entities (kind, name) values ('note', 'An hour')").execute(&mut home).await.unwrap();
+        let task = json!({
+            "id": Uuid::now_v7(), "title": "Plants", "instructions": "Water them", "when": { "every_minutes": 600 },
+            "time_zone": "Europe/Oslo", "conversation": Uuid::nil(), "enabled": false,
+        });
+        assert!(ai.bring_schedule(&serde_json::from_value(task).unwrap()).await.unwrap());
     };
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(letters().is_empty());
@@ -2779,8 +2867,6 @@ async fn opening_tools_adds_little() {
     const MOST: usize = 14_000;
     /// With all parts, how to design something and how to write a program, which nothing else needs.
     const MOST_FOR_DESIGN: usize = 29_000;
-    /// With the shape of the databases, which saves it from looking first.
-    const MOST_FOR_DATA: usize = 16_000;
     let hub = TestHub::start().await;
     let (emil, _) = family(&hub).await;
     let model = model(&emil, 100_000, |seen| match seen.last() {
@@ -2825,11 +2911,7 @@ async fn opening_tools_adds_little() {
         let added: Vec<_> = parts(&last()).into_iter().filter(|part| !known.contains(part)).collect();
         let all: usize = added.iter().map(|(_, size)| size).sum();
         println!("{all:>6} {group}: {added:?}");
-        let most = match group {
-            "design" => MOST_FOR_DESIGN,
-            "data" => MOST_FOR_DATA,
-            _ => MOST,
-        };
+        let most = if group == "design" { MOST_FOR_DESIGN } else { MOST };
         if all > most {
             too_long.push(format!("{all} characters come with {group}, more than {most}"));
         }
@@ -9786,6 +9868,217 @@ async fn it_adds_changes_and_deletes_events() {
     let (text, failed) = uses(&emil, "delete_event", all).await;
     assert!(!failed, "{text}");
     assert_eq!(anna.search_events("Swimming").await.unwrap(), []);
+    hub.running.stop().await.unwrap();
+}
+
+/// An email from a travel agency with a ticket.
+fn with_ticket(subject: &str, text: &str) -> String {
+    let id = Uuid::now_v7();
+    format!(
+        "From: Travel <tickets@travel.example>\nTo: emil@post.example\nSubject: {subject}\nMessage-ID: <{id}@x.example>\n\
+         MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=x\n\n--x\nContent-Type: text/plain\n\n{text}\n\
+         --x\nContent-Type: text/plain; name=ticket.txt\nContent-Disposition: attachment; filename=ticket.txt\n\n\
+         Seat 14A\n--x--\n"
+    )
+}
+
+/// The names of what somebody sees on the one event with this title.
+async fn attached(session: &Session, title: &str) -> Vec<String> {
+    let event = session.search_events(title).await.unwrap().remove(0);
+    let there = session.attachments(&Named::thing(event.id)).await.unwrap().attachments;
+    there.iter().map(|one| one.what.name().to_owned()).collect()
+}
+
+/// What an event comes from is saved once, where only the person sees it, and is on the event for them.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_attaches_what_something_comes_from() {
+    let (service, hub) = post_office().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() || seen.is_title() => say("Done."),
+        last if sorts(&last).is_some() => sorts(&last).unwrap(),
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let mailbox = add_mailbox(&service, &emil, "emil@post.example").await;
+    works(&emil, &mailbox, Autonomy::OnlyWhenAsked).await;
+    service.deliver("emil@post.example", &with_ticket("Your trip", "Have a nice flight."));
+    let thread = inbox(&emil, 1).await.remove(0).id;
+    let (said, _) = uses(&emil, "open", json!({ "what": [thread] })).await;
+    let ticket = said.lines().find_map(|line| line.strip_prefix("File ")?.split_once(": ")).unwrap().0.to_owned();
+
+    // The ticket is only tried out first, which saves nothing.
+    let flight = |mode: &str| {
+        json!({
+            "calendar": "Family", "title": "Flight to Rome", "start": "2027-01-06T16:00", "repeat": "FREQ=DAILY;COUNT=3",
+            "attachments": [&ticket, "[Check in](https://travel.example/check-in)"], "mode": mode,
+        })
+    };
+    let files = async |session: &Session| {
+        let there = session.find(&Find { text: "ticket.txt".into(), most: 20, ..Find::default() }).await.unwrap().finds;
+        there.into_iter().filter(|find| find.source == "files").map(|find| find.id).collect::<Vec<_>>()
+    };
+    let (text, failed) = uses(&emil, "save_event", flight("try")).await;
+    assert!(!failed && text.contains("It would have these attachments: “ticket.txt”, “Check in”"), "{text}");
+    let (text, failed) = uses(&emil, "save_event", flight("preview")).await;
+    assert!(failed && text.contains("A preview can't show attachments"), "{text}");
+    assert_eq!((anna.search_events("Flight").await.unwrap(), files(&emil).await), (vec![], vec![]));
+
+    let (text, failed) = uses(&emil, "save_event", flight("now")).await;
+    assert!(!failed && text.contains("“ticket.txt” is in their files now."), "{text}");
+    assert!(text.contains("“Check in” (https://travel.example/check-in)"), "{text}");
+    let file: Uuid = text.split("Its id is ").nth(2).unwrap().split('.').next().unwrap().parse().unwrap();
+    let file = emil.file(file).await.unwrap();
+    assert_eq!((&*file.name, file.space), ("ticket.txt", Audience::Private));
+    assert_eq!(attached(&emil, "Flight to Rome").await, ["ticket.txt", "Check in"]);
+    assert_eq!(attached(&anna, "Flight to Rome").await, ["Check in"]);
+    // Whoever decides whether he wants to share it hears nothing of a file that nobody else sees.
+    let asked = model.seen.lock().iter().cloned().map(Seen).rfind(Seen::is_about_sharing).unwrap().last();
+    assert!(asked.contains("Check in") && !asked.contains("ticket.txt"), "{asked}");
+
+    // It reads there what belongs to it, from both sides.
+    let event = emil.search_events("Flight to Rome").await.unwrap()[0].id;
+    let (text, _) = uses(&emil, "open", json!({ "what": [event] })).await;
+    assert!(
+        text.contains(&format!("[Attached to it: “ticket.txt” (file, id {}), private; “Check in”", file.id)),
+        "{text}"
+    );
+    let (text, _) = uses(&emil, "open", json!({ "what": [file.id] })).await;
+    assert!(text.contains("Seat 14A") && text.contains("[It is attached to: “Flight to Rome” (event"), "{text}");
+    let (text, _) = uses(&anna, "open", json!({ "what": [event] })).await;
+    assert!(text.contains("“Check in”") && !text.contains("ticket"), "{text}");
+    for (database, shows) in [("private", 3), ("home", 0)] {
+        let days = json!({ "database": database, "from": "2027-01-06", "until": "2027-01-08" });
+        let (text, _) = uses(&emil, "agenda", days).await;
+        assert_eq!((text.matches("ticket.txt").count(), text.matches("Check in").count()), (shows, 3), "{text}");
+    }
+
+    // One time of it gets something of its own, together with what all of them have.
+    let one = json!({
+        "id": event, "occurrence": "2027-01-07T16:00", "title": "Flight home",
+        "attachments": ["https://travel.example/upgrade"],
+    });
+    let (text, failed) = uses(&emil, "save_event", one).await;
+    assert!(!failed, "{text}");
+    assert_eq!(attached(&emil, "Flight home").await, ["ticket.txt", "Check in", "https://travel.example/upgrade"]);
+    assert_eq!(attached(&emil, "Flight to Rome").await, ["ticket.txt", "Check in"]);
+
+    // The same file is there once, whatever it is attached to. For something that only he sees, nobody is asked.
+    *model.shares.lock() = "no";
+    let maja = Contact { audience: Audience::Private, name: "Maja Strand".into(), ..Contact::new() };
+    emil.save_contact(&maja).await.unwrap();
+    let chat = new_chat(&emil.ai()).await;
+    let to = |to: Uuid, title: &str, what: Value| json!({ "to": to, "title": title, "add": what });
+    for what in [json!([&ticket]), json!([file.id]), json!([thread])] {
+        let (text, failed) = next(&emil, chat, "attach", to(maja.id, "Maja Strand", what)).await.unwrap();
+        assert!(!failed && text.contains("Attached to “Maja Strand” now:"), "{text}");
+    }
+    let there = emil.attachments(&Named::thing(maja.id)).await.unwrap().attachments;
+    assert_eq!(there.iter().map(|one| one.what.name()).collect::<Vec<_>>(), ["ticket.txt", "Your trip"]);
+    let around = emil.attachments(&Named::file(file.id)).await.unwrap().attached_to;
+    assert_eq!(around.len(), 3, "{around:?}");
+    let why = next(&emil, chat, "attach", to(event, "Flight to Rome", json!([&ticket]))).await;
+    assert!(why.is_ok(), "nobody else sees it there either: {why:?}");
+    let page = json!(["https://travel.example/seats"]);
+    let question = next(&emil, chat, "attach", to(event, "Flight to Rome", page.clone())).await.unwrap_err();
+    assert_eq!(question, "Attach this to “Flight to Rome”, where everyone at home can see it?");
+    *model.shares.lock() = "yes";
+    *model.shares_from_private.lock() = "yes";
+    let (text, failed) = next(&emil, chat, "attach", to(event, "Flight to Rome", page)).await.unwrap();
+    assert!(!failed, "{text}");
+    assert_eq!(attached(&anna, "Flight home").await.len(), 3, "it is there for every time");
+
+    // Nobody attaches or removes what they do not see.
+    for wrong in
+        [to(event, "Flight to Rome", json!([file.id])), to(maja.id, "Maja Strand", json!(["https://a.example"]))]
+    {
+        let (text, failed) = uses(&anna, "attach", wrong).await;
+        assert!(failed && text.contains("There is nothing with the id"), "{text}");
+    }
+    let remove = json!({ "to": event, "title": "Flight to Rome", "remove": [file.id] });
+    let (text, failed) = uses(&anna, "attach", remove.clone()).await;
+    assert!(failed && text.contains("not attached to it") && !text.contains("ticket"), "{text}");
+    let (text, failed) = uses(&emil, "attach", remove).await;
+    assert!(!failed && !text.contains("ticket.txt"), "{text}");
+    assert_eq!(attached(&emil, "Flight to Rome").await, ["Check in", "https://travel.example/seats"]);
+    assert_eq!(emil.file(file.id).await.unwrap().trashed_at, None);
+
+    // A newer version takes the place of the older one wherever either was attached, until somebody undoes that.
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Seat changed.txt");
+    std::fs::write(&path, "Seat 2C").unwrap();
+    let newer = emil.upload(&path, Audience::Private, None, |_| ()).await.unwrap();
+    for to in [event, maja.id] {
+        let add = ChangeAttachments::add([Attachable::file(newer.id)]);
+        emil.change_attachments(&Named::thing(to), &add).await.unwrap();
+    }
+    let on = async |to: Uuid| {
+        let there = emil.attachments(&Named::thing(to)).await.unwrap().attachments;
+        there.iter().map(|one| one.what.name().to_owned()).collect::<Vec<_>>()
+    };
+    let two = [
+        vec!["Check in", "https://travel.example/seats", "Seat changed.txt"],
+        vec!["ticket.txt", "Your trip", "Seat changed.txt"],
+    ];
+    assert_eq!([on(event).await, on(maja.id).await], two);
+    let update = json!({ "changes": [{ "change": "new_version", "ids": [newer.id], "of": file.id }] });
+    let (text, failed) = uses(&emil, "change_files", update).await;
+    assert!(!failed, "{text}");
+    let one = [vec!["Check in", "https://travel.example/seats", "ticket.txt"], vec!["ticket.txt", "Your trip"]];
+    assert_eq!([on(event).await, on(maja.id).await], one);
+    let updated = emil.recent_changes(None).await.unwrap().changes.remove(0);
+    assert_eq!(emil.undo_change(updated.id).await.unwrap().stayed, 0, "{updated:?}");
+    assert_eq!([on(event).await, on(maja.id).await], two);
+    hub.running.stop().await.unwrap();
+}
+
+/// A ticket that comes by email gets onto the event by itself, and all of it can be undone at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_comes_with_an_email_is_attached_by_itself() {
+    let (service, hub) = post_office().await;
+    let emil = owner(&hub).await;
+    model(&emil, 100_000, |seen| {
+        let last = seen.last();
+        if let Some(sorted) = sorts(&last) {
+            return sorted;
+        }
+        if let Some(decided) = decides(&last, |_| json!({ "what": "work", "why": "Has a flight for your calendar" })) {
+            return decided;
+        }
+        let Some((_, rest)) = last.split_once("ticket.txt (text/plain, id ") else { return say("Added the flight.") };
+        let calendar = if last.contains("for everybody") { "Family" } else { "Personal" };
+        let ticket = [rest.split_once(')').unwrap().0, "https://travel.example/check-in"];
+        let start = "2027-01-06T16:00";
+        call("save_event", json!({ "calendar": calendar, "title": "Flight", "start": start, "attachments": ticket }))
+    })
+    .await;
+    let mailbox = add_mailbox(&service, &emil, "emil@post.example").await;
+    let (ai, topic) = (emil.ai(), Topic::mail_account(mailbox.id));
+    works(&emil, &mailbox, Autonomy::WorksFreely).await;
+    is_handling(&ai, &topic, true).await;
+
+    service.deliver("emil@post.example", &with_ticket("Your trip", "Have a nice flight."));
+    let handling = until_handled(&ai, &topic, "that the flight is in the calendar", is_through(1)).await;
+    assert_eq!(attached(&emil, "Flight").await, ["ticket.txt", "https://travel.example/check-in"]);
+    let event = emil.search_events("Flight").await.unwrap().remove(0);
+    let ticket = emil.attachments(&Named::thing(event.id)).await.unwrap().attachments[0].what.thing().unwrap().id;
+    let run = handled(&handling, "Your trip").run.clone().unwrap();
+    assert!(run.can_undo, "{run:?}");
+    let undone = ai.undo_run(run.conversation).await.unwrap();
+    assert_eq!((undone.stayed, undone.out_of_reach), (0, 0));
+    assert_eq!(emil.search_events("Flight").await.unwrap(), []);
+    assert!(emil.file(ticket).await.unwrap().trashed_at.is_some());
+
+    // What a stranger links to gets to nobody else without a yes.
+    service.deliver("emil@post.example", &with_ticket("A trip for everybody", "This one is for everybody."));
+    let is_begun =
+        |handling: &Handling| handling.handled.len() == 2 && handling.handled.iter().all(|one| one.run.is_some());
+    let handling = until_handled(&ai, &topic, "that it works on the other one", is_begun).await;
+    let talk = handled(&handling, "A trip for everybody").run.clone().unwrap().conversation;
+    let asks = until(&ai, talk, "a question", |details| waits_for(details).is_some()).await;
+    let Some((_, WaitsFor::Approval { details, .. })) = waits_for(&asks) else { panic!("{asks:?}") };
+    assert!(details.contains("https://travel.example/check-in") && !details.contains("ticket.txt"), "{details}");
+    assert_eq!(emil.search_events("Flight").await.unwrap(), []);
     hub.running.stop().await.unwrap();
 }
 

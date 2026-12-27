@@ -74,7 +74,6 @@ fn event(calendar: Uuid, title: &str, day: Date) -> EventDetails {
         reminders: vec![45],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     }
 }
@@ -122,7 +121,14 @@ async fn change(session: &Session, id: Uuid, change: impl FnOnce(&mut EventDetai
     let event = session.event(id).await.unwrap();
     let mut details = event.details;
     change(&mut details);
-    let edit = EditEvent { version: event.version, scope: Scope::All, original: None, undo: None, details };
+    let edit = EditEvent {
+        version: event.version,
+        scope: Scope::All,
+        original: None,
+        undo: None,
+        details,
+        attachments: Default::default(),
+    };
     session.change_event(id, &edit).await.unwrap()
 }
 

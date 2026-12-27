@@ -254,6 +254,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
             | Part::Agenda { .. }
             | Part::Photos { .. }
             | Part::Files { .. }
+            | Part::Attachments { .. }
             | Part::Devices { .. } => {
                 match self.page.own(path, part, self.window, self.cx) {
                     // Photos are enough by themselves, and devices bring their own paper. Everything else needs some.
@@ -499,6 +500,7 @@ fn kind_of(part: &Part) -> &'static str {
         Part::Agenda { .. } => "agenda",
         Part::Photos { .. } => "photos",
         Part::Files { .. } => "files",
+        Part::Attachments { .. } => "attachments",
         Part::Devices { .. } => "devices",
         Part::Drawing { .. } => "drawing",
         Part::Slider { .. } => "slider",

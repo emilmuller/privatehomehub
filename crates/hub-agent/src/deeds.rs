@@ -747,11 +747,11 @@ pub static DEEDS: &[Deed] = &[
     deed(
         "conversations.delete",
         "DELETE",
-        "/ai/conversations/{id}",
+        "/ai/conversations/{id}?with_memories",
         Mine,
-        "{ id }",
-        "Deletes a conversation of the person with the assistant. What was made in it stays. Undo it with changes.undo \
-         within 30 days.",
+        "{ id, with_memories?: boolean }",
+        "Deletes a conversation of the person with the assistant. What was made in it stays, and so does what you remember \
+         from it, unless with_memories is true. Undo it with changes.undo within 30 days.",
     ),
     deed(
         "websites.list",
@@ -1124,7 +1124,14 @@ pub static DEEDS: &[Deed] = &[
         "Reads a letter again and proposes again what to add, such as when something was wrong the first time.",
     )
     .harmless(),
-    deed("letters.remove", "DELETE", "/papers/{id}", Final, "{ id }", "Its files go to the trash. What was added because of it stays."),
+    deed(
+        "letters.delete",
+        "DELETE",
+        "/papers/{id}",
+        Mine,
+        "{ id }",
+        "Deletes a letter with its files. What was added because of it stays. Undo it with changes.undo within 30 days.",
+    ),
     deed(
         "mail.mailboxes",
         "GET",
@@ -2015,7 +2022,9 @@ impl Deed {
                 Some(name) => {
                     let given = input.remove(name).and_then(|given| given.as_str()?.trim().parse::<Uuid>().ok());
                     whole.push_str(
-                        &given.ok_or_else(|| format!("{} needs {name}, which is an id", self.name))?.to_string(),
+                        &given
+                            .ok_or_else(|| format!("{} needs {name}, which is an id and not a name", self.name))?
+                            .to_string(),
                     );
                 }
                 None => whole.push_str(part),

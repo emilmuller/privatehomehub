@@ -201,7 +201,6 @@ fn found(thing: &Thing, written: Option<Date>, known: &Known) -> Option<Found> {
         reminders: vec![if has_times { 60 } else { 360 }],
         people: people.into_iter().map(|person| Participant { person, reply: Answer::Waiting }).collect(),
         guests: None,
-        about: vec![],
         meeting: None,
     };
     doubt = doubt.or_else(|| pay::doubt(thing.amount.as_ref()?));

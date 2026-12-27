@@ -4,16 +4,17 @@
 use std::{borrow::Cow, fmt, str::FromStr};
 
 use hub_files::Loose;
-use hub_protocol::{Keep, Kept, mail::MailFile};
+use hub_protocol::{Keep, Kept, changes::How, mail::MailFile};
 use hub_words::shortened;
 use jiff::tz::TimeZone;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Work, mail, reading::viewer};
+use super::{Failure, Job, Output, Work, library, mail, reading::viewer};
 use crate::{
     account::WorksFor,
+    backs::Back,
     clock,
     post::{Listener, SentFile},
     recorder,
@@ -186,7 +187,8 @@ impl Job for KeepFile {
         invoice, a certificate or the manual of something they bought, and with one that you make an event, a to-do or \
         anything else from. Not with advertising, logos of a signature, or what only matters today. If they have the same \
         file already, you get that one. The hub chooses the folder for a new one, so only use change_files if they want it \
-        in a certain place. To read a file, open it where it is.";
+        in a certain place. If it belongs to an event or something else, attach it there instead, which saves it as well. \
+        To read a file, open it where it is.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
@@ -207,13 +209,22 @@ impl Job for KeepFile {
 
 /// Keeps it among the files of the person, see [`hub_files::Files::keep`].
 pub async fn keep(work: &Work, id: FileId, found: &Found) -> Result<Kept, Failure> {
-    if let FileId::Mail { mail, file } = id {
-        return mail::post(work, &format!("/mail/mails/{mail}/files/{file}/keep"), &Keep::UNSORTED).await;
+    let kept: Kept = match id {
+        FileId::Mail { mail, file } => {
+            mail::post(work, &format!("/mail/mails/{mail}/files/{file}/keep"), &Keep::UNSORTED).await?
+        }
+        FileId::Id(_) => {
+            let Loose { name, mime, content } = found.open(work).await?;
+            let me = viewer(work).await?;
+            let me = if found.is_from_a_guest() { me.handing_on() } else { me };
+            work.account.hub.files.keep(&me, name, mime, content).await?
+        }
+    };
+    if !kept.was_there {
+        let told = library::told(How::Added, &kept.file);
+        work.can_go_back(Back::ToTrash { id: kept.file.id }, vec![told]).await?;
     }
-    let Loose { name, mime, content } = found.open(work).await?;
-    let me = viewer(work).await?;
-    let me = if found.is_from_a_guest() { me.handing_on() } else { me };
-    Ok(work.account.hub.files.keep(&me, name, mime, content).await?)
+    Ok(kept)
 }
 
 /// What became of a file that was called `name`, for the AI.

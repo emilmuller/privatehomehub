@@ -246,7 +246,6 @@ impl Reader<'_> {
             reminders: self.reminders(event),
             people: vec![],
             guests: None,
-            about: vec![],
             meeting: None,
         };
         let mut row = Row::new(details, Some(self.person));

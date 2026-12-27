@@ -7,6 +7,7 @@
 use std::{collections::HashSet, sync::Arc};
 
 use futures::future::BoxFuture;
+use hub_attachments::key;
 use hub_changes::{Asked, Elsewhere, Turned, Viewer};
 use hub_files::FilesError;
 use hub_home::{
@@ -16,9 +17,11 @@ use hub_home::{
 use hub_protocol::{
     Audience, ChangeFile, Destination, Role,
     ai::Undone,
+    attachments::ChangeAttachments,
     changes::{Change, ChangedThing, UndoneBy},
     house::Command,
     mail::{ChangeThreads, NewRule, RuleDetails},
+    search::Named,
 };
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -143,6 +146,10 @@ pub enum Back {
         id: Uuid,
         commands: Vec<Command>,
     },
+    Attachments {
+        to: Named,
+        change: ChangeAttachments,
+    },
 }
 
 impl Back {
@@ -159,6 +166,7 @@ impl Back {
             Self::RemoveAlbum { id } | Self::RestoreAlbum { id } | Self::RenameAlbum { id, .. } => vec![*id],
             Self::AddToAlbum { album, .. } | Self::RemoveFromAlbum { album, .. } => vec![*album],
             Self::AlbumCover { album, .. } => vec![*album],
+            Self::Attachments { to, .. } => vec![to.id],
             // Nothing about the mail itself is different, and the search does not know the pages of the app.
             Self::Mail { .. } | Self::NewMailRule { .. } | Self::Invitation { .. } | Self::Screen { .. } => vec![],
         }
@@ -391,10 +399,14 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
                 return Ok((1, None));
             }
             files.part_again(&viewer, new, old, version).await?;
+            let (back, stays) = (Named::file(new), Named::file(old));
+            account.hub.linked.attachments.apart(&key(&back), &key(&stays)).await?;
             Some(Back::JoinFiles { new, old })
         }
         Back::JoinFiles { new, old } => {
             let (_, version) = files.become_version(&viewer, new, old).await?;
+            let (gone, stays) = (Named::file(new), Named::file(old));
+            account.hub.linked.attachments.became(&key(&gone), &key(&stays)).await?;
             Some(Back::PartFiles { new, old, version })
         }
         Back::RemoveFolder { id } => {
@@ -442,6 +454,12 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
                 account.hub.plugins.use_device(id, command, false).await?;
             }
             None
+        }
+        Back::Attachments { to, change } => {
+            let (attachments, thing) = (&account.hub.linked.attachments, key(&to));
+            let done = attachments.change(&account.reader(), account.user(), &thing, &change).await?;
+            stayed = usize::from(done.is_empty());
+            Some(Back::Attachments { to, change: done.back() })
         }
     };
     Ok((stayed, the_other_way))

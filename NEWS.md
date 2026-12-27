@@ -20,6 +20,9 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Tasks can have a time. You get a reminder then, and so does anyone else who does the task.
 - Tasks know when you're away. When a trip or an illness is in the calendar, chores wait until you're back, turns go to someone who's home, and things like the bins are due the day before you leave. On a long trip, there's a task to find someone for the plants. Each task says why, and one click puts everything back as planned.
 - Upload without choosing a folder. The assistant looks at the beginning of each file, puts it in the right folder and gives files like “scan_0042.pdf” a better name. You see where everything is and can undo it. Files stay private, and the assistant asks before it moves one to a shared folder. To choose the folder yourself, use the arrow next to “Upload”.
+- Attachments for events, tasks, people and organizations: add files, photos, emails, wiki pages or web links, or drop files there. A file stays in Files, which shows what it's attached to. Only people who can see both, such as the event and the file, see the attachment. Pages that the assistant makes can have attachments too.
+- When the assistant adds an event from a document, such as a flight from a PDF, it saves the document in Files and attaches it.
+- PDFs open in the app when you click them in an attachment, a chat or the search. “Show in folder” takes you to the file.
 - “Organize automatically” does the same for files and folders that are on your hub already. Right-click them in Files.
 - Documents from email, chats, letters and websites are organized the same way when the assistant saves them, and so are files that you attach to a message to the assistant. If a document is in your files already, it isn't added again.
 - Version history: a newer version of a document, such as a changed ticket, takes the place of the older one. Earlier versions are in the details of the file, where you can restore them.
@@ -39,7 +42,8 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Ask the assistant how to do something in the app, or why your hub did something. It looks it up in the source code of your version instead of guessing, and tells you where to find it. It also checks there whether the app has a feature before it adds a feature request.
 - Word and PowerPoint files from before 2007 and RTF files can be searched, and the assistant can read them.
 - One list of everything you've told the assistant, under Instructions in the wiki. If an instruction needs a scheduled task or a mail rule, it's set up automatically and shown below the instruction. Delete one, and the other is deleted too. You can undo that in Activity.
-- Restore what you deleted: files, photos, albums, and labels, rules and templates in Mail are now in Activity too, with Undo for 30 days. If other homes could see it, they can see it again. For something shared, everyone who could see it sees who deleted it.
+- Restore what you deleted: files, photos, albums, documents, memories, and labels, rules and templates in Mail are now in Activity too, with Undo for 30 days. If other homes could see it, they can see it again. For something shared, everyone who could see it sees who deleted it.
+- When you delete a chat with the assistant, you see what it remembers from that chat and can delete that too.
 - If the assistant wants to make a new table for everyone at home, it says what the table is for and shows what will be in it before you allow it.
 - Export has more: scheduled tasks, the files of skills, and your labels, rules and templates for email are in it now, and another hub can import them. Imported tasks are paused until you turn them on.
 - Your own relay: remote access no longer has to depend on free public relays, which are meant for testing. Settings > Your home shows how to turn a small rented server into a relay that only your home can use.

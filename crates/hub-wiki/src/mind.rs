@@ -82,7 +82,7 @@ impl Wiki {
     /// How much there is that only private conversations see.
     async fn hidden(&self) -> Result<usize> {
         let hidden: i64 = sqlx::query_scalar(
-            "select (select count(*) from sources where kind = 'memo' and private)
+            "select (select count(*) from sources where kind = 'memo' and private and deleted_at is null)
                   + (select count(distinct page) from lines where private and gone_in is null)",
         )
         .fetch_one(&self.pool)

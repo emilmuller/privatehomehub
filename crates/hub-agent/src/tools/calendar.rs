@@ -3,8 +3,10 @@
 
 use std::collections::HashMap;
 
+use hub_attachments::thing;
 use hub_calendar::{Overview, Own, Viewer, overview, special_days};
 use hub_home::Home;
+use hub_index::{Key, Reader};
 use hub_protocol::{
     Audience,
     calendar::{AgendaRequest, EventStatus, Occurrence, Participant, When},
@@ -15,7 +17,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Work};
+use super::{Failure, Job, Output, Place, Work, attach};
 use crate::{
     account::{Account, WorksFor},
     clock,
@@ -124,7 +126,7 @@ async fn look_into(
         WorksFor::Person { user, person } => Some(Viewer { user, person }),
         WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
     };
-    let filled_by = (account.hub.calendar_providers.clone(), account.hub.ties.clone());
+    let filled_by = (account.hub.calendar_providers.clone(), account.hub.linked.clone());
     let homes = in_reach(account, database).await?;
     let own = Own { viewer: viewer.filter(|_| !homes.is_empty()), homes };
     Ok((overview(account.home.home.clone(), own, filled_by, request, |_| true).await?, zone))
@@ -175,11 +177,24 @@ async fn agenda(account: &Account, input: AgendaInput, known: &Secrecy) -> Resul
         guests.into_iter().chain([audience(occurrence)])
     };
     let secrecy: Secrecy = all.iter().flat_map(known_to).collect();
+    let names = account.groups.names().await?;
+    // What is only theirs is not told together with what the family sees, unless they ask for that.
+    let reader = match database {
+        Audience::Home => Reader::home(),
+        Audience::Circle(id) => Reader::circle(id),
+        Audience::Private => account.reader(),
+    };
+    let events: Vec<Key> = all.iter().take(MOST).filter_map(|one| one.event).map(thing).collect();
+    let attachments = account.hub.linked.attachments.of(&reader, &events).await?;
+    let attached = |event: Uuid| attachments.get(&thing(event)).map(|all| attach::listed(all, &names));
+    let known_to = events.iter().filter_map(|event| attached(event.id)).map(|(_, known_to)| known_to);
+    let secrecy = known_to.fold(secrecy, Secrecy::and);
 
     let mut text = days(&all, input.from, &zone, |occurrence| {
         let id = occurrence.event.map(|id| {
             let repeats = occurrence.original.map(|original| format!(", repeats, this one is {original}"));
-            format!(" · id {id}{}", repeats.unwrap_or_default())
+            let attached = attached(id).map(|(all, _)| format!(" · attached: {}", all.join("; ")));
+            format!(" · id {id}{}{}", repeats.unwrap_or_default(), attached.unwrap_or_default())
         });
         format!("{}{}", line(occurrence, &found, &zone), id.unwrap_or_default())
     });
@@ -187,7 +202,6 @@ async fn agenda(account: &Account, input: AgendaInput, known: &Secrecy) -> Resul
         text.push_str(&format!("[Calendar {} is incomplete: {}]\n", problem.calendar, problem.reason));
     }
     text.push_str("\nCalendars:\n");
-    let names = account.groups.names().await?;
     // The names of what not everyone sees are only told together with what is in there, or where something as private has
     // come up already.
     let secrecy_now = known.clone().and(secrecy.clone());

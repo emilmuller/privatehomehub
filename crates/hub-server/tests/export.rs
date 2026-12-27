@@ -12,10 +12,12 @@ use hub_client::{
         Audience, Bytes, NewAlbum, NewFolder, NewNote, NewPost, NoteStays, ProblemCode,
         accounts::NewAccount,
         ai::{Content as Said, EntryBody, ScheduleChange, When as Rhythm},
+        attachments::{Attachable, ChangeAttachments},
         calendar::{EventDetails, EventStatus, When},
         contacts::{Contact, Way, Ways},
         mail::{Change, Fits, FolderRole, NewLabel, NewRule, RuleDetails, TemplateContent},
-        wiki::{AppliesTo, BringWikiPage, SaveWikiPage, WikiFileCopy},
+        search::Named,
+        wiki::{AppliesTo, BringWikiPage, SaveWikiPage, WikiFileCopy, private_lines},
     },
 };
 use hub_export::{Outcome, Part, Wanted, export};
@@ -57,7 +59,6 @@ fn dentist(calendar: Uuid) -> EventDetails {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     }
 }
@@ -255,7 +256,8 @@ async fn everything_comes_along_to_another_hub() {
     let new_folder =
         NewFolder { space: Audience::Private, parent: None, name: "Taxes".into(), keep_out_of_photos: false };
     let taxes = emil.create_folder(&new_folder).await.unwrap();
-    emil.upload(&on_disk("letter.txt", b"Dear Emil"), Audience::Private, Some(taxes.id), |_| {}).await.unwrap();
+    let letter = on_disk("letter.txt", b"Dear Emil");
+    let letter = emil.upload(&letter, Audience::Private, Some(taxes.id), |_| {}).await.unwrap();
     let lake = emil.upload(&on_disk("lake.jpg", &photo(7)), Audience::Private, None, |_| {}).await.unwrap();
     let sea = emil.upload(&on_disk("sea.jpg", &photo(9)), Audience::Private, None, |_| {}).await.unwrap();
     let album = NewAlbum { space: Audience::Private, name: "Summer".into() };
@@ -267,7 +269,7 @@ async fn everything_comes_along_to_another_hub() {
     let personal = emil.calendars().await.unwrap().into_iter().find(|it| it.audience == Audience::Private).unwrap();
     let mut dentist = dentist(personal.id);
     dentist.notes = "Bring the card".into();
-    emil.add_event(&dentist).await.unwrap();
+    let dentist = emil.add_event(&dentist).await.unwrap().id;
     let phones = vec![Way { label: "Work".into(), value: "+47 00 00 05 60".into() }];
     let plumber = Contact { name: "Plumber".into(), ways: Ways { phones, ..Ways::default() }, ..Contact::new() };
     emil.save_contact(&plumber).await.unwrap();
@@ -317,7 +319,7 @@ async fn everything_comes_along_to_another_hub() {
         shown: vec![],
         sources: vec![],
     };
-    emil.save_wiki_page(&page).await.unwrap();
+    let boiler = emil.save_wiki_page(&page).await.unwrap().page.card.id;
     let skill = SaveWikiPage {
         folder: "Skills".into(),
         name: "Plan a week".into(),
@@ -337,6 +339,15 @@ async fn everything_comes_along_to_another_hub() {
                ('{talk}', 'Trip', 'Book it', '', '{{"once": "2026-01-01T00:00:00Z"}}', 'UTC', true, false)"#
     );
     sqlx::raw_sql(sqlx::AssertSqlSafe(made)).execute(&mut books).await.unwrap();
+    let boiler = Named::wiki_page(private_lines(boiler));
+    let web = |address: &str| Attachable::Web { address: address.into(), title: "How to get there".into() };
+    for (to, what) in [
+        (Named::thing(dentist), vec![Attachable::file(letter.id), web("https://example.com/map")]),
+        (Named::thing(plumber.id), vec![Attachable::file(lake.id), Attachable::Thing(boiler.clone())]),
+        (boiler, vec![Attachable::file(letter.id)]),
+    ] {
+        emil.change_attachments(&to, &ChangeAttachments::add(what)).await.unwrap();
+    }
     let swim = NewPost { text: "What a day".into(), photos: vec![sea.id], ..NewPost::default() };
     let swim = emil.write_post(&swim).await.unwrap();
     anna.add_comment(Topic::Post(swim.id), "Lovely").await.unwrap();
@@ -357,6 +368,18 @@ async fn everything_comes_along_to_another_hub() {
     assert_eq!(read("Data/Private/Plants.csv"), "\u{feff}Name,Photo\r\nRose,lake.jpg\r\n");
     let photos = read("Data/Photos.csv");
     assert!(photos.contains(",Summer,,Emil Müller,Emil Müller: The first swim\r\n"), "{photos}");
+    let attached = read("Data/Attachments.csv");
+    let lake_is = attached.lines().find_map(|line| line.strip_prefix("Plumber,lake.jpg,")).unwrap();
+    assert!(lake_is.starts_with("Photos (Private)/") && lake_is.ends_with("/lake.jpg"), "{lake_is}");
+    let rows = [
+        "\u{feff}Attached to,Attachment,Location",
+        "Boiler,letter.txt,Private/Taxes/letter.txt",
+        "Dentist,letter.txt,Private/Taxes/letter.txt",
+        "Dentist,How to get there,https://example.com/map",
+        &format!("Plumber,lake.jpg,{lake_is}"),
+        "Plumber,Boiler,",
+    ];
+    assert_eq!(attached.lines().collect::<Vec<_>>(), rows);
     let post = all.iter().find(|name| name.starts_with("Posts/") && name.ends_with("What a day.md")).unwrap();
     let post = read(post);
     assert!(post.contains("\nWhat a day\n") && post.contains("sea.jpg)") && post.contains("\nLovely\n"), "{post}");
@@ -418,6 +441,17 @@ async fn everything_comes_along_to_another_hub() {
     assert_eq!(details.talk.comments[0].text, "The first swim");
     let pages = there.wiki().await.unwrap();
     assert!(pages.iter().any(|page| page.folder == "House" && page.name == "Boiler" && page.of == Audience::Private));
+    let attached = there.all_attachments().await.unwrap();
+    let attached =
+        attached.iter().flat_map(|with| with.attachments.iter().map(|it| (&*with.thing.title, it.what.name())));
+    let pairs = [
+        ("Boiler", "letter.txt"),
+        ("Dentist", "letter.txt"),
+        ("Dentist", "How to get there"),
+        ("Plumber", "lake.jpg"),
+        ("Plumber", "Boiler"),
+    ];
+    assert_eq!(attached.collect::<Vec<_>>(), pairs);
     let skill = pages.iter().find(|page| page.name == "Plan a week").unwrap();
     assert_eq!(skill.applies_to, Some(AppliesTo::WhenItFits));
     assert_eq!(there.wiki_file(skill.of, skill.id, "scripts/plan.py").await.unwrap(), b"print('Fish')");

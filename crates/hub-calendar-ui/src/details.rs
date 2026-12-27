@@ -1,10 +1,16 @@
+use std::{cell::RefCell, rc::Rc};
+
+use futures::FutureExt;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Role, SharedString, Window, div, px};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, Role, SharedString, Subscription, Window, div, px,
+};
 use hub_app::{
-    AccessChip, Account, AskHub, Loaded, OtherHomes, TasksOf, add_to_do_button, failure, go_to_screen, on_change, show,
-    thing, words::listed,
+    AccessChip, Account, AskHub, Loaded, OtherHomes, TasksOf, add_to_do_button, failure, go_to_screen, on_change,
+    online, show, thing, words::listed,
 };
 use hub_astronomy_ui::SkyPicture;
+use hub_attachments_ui::{AttachmentList, Back, Save, Then, save_to};
 use hub_client::{
     Session,
     protocol::{calendar::*, mail::TellGuests, search::Named},
@@ -20,6 +26,7 @@ use hub_views::calendar::{
     guests as told,
     reminders::reminder,
 };
+use uuid::Uuid;
 
 use crate::{
     editor::Editor,
@@ -31,6 +38,37 @@ use crate::{
     tint::Tint,
     words,
 };
+
+/// The window with the details. It goes on with another event when somebody changes one time of an event that repeats,
+/// because that is an event of its own from then on.
+struct Card {
+    details: Entity<Details>,
+    _moves: Subscription,
+}
+
+/// This is what the details are about from now on.
+struct Moved(Occurrence);
+
+impl EventEmitter<Moved> for Details {}
+
+impl Card {
+    fn new(details: Entity<Details>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let moves = cx.subscribe_in(&details, window, |this, details, Moved(occurrence), window, cx| {
+            let now = details.read(cx);
+            let (editable, elsewhere, known) = (now.editable, now.elsewhere, now.known.clone());
+            let details = cx.new(|cx| Details::new(occurrence.clone(), editable, elsewhere, known, window, cx));
+            *this = Self::new(details, window, cx);
+            cx.notify();
+        });
+        Self { details, _moves: moves }
+    }
+}
+
+impl Render for Card {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.details.clone()
+    }
+}
 
 /// A closer look at one event, with what can be done about it.
 pub struct Details {
@@ -50,6 +88,8 @@ pub struct Details {
     fields: Option<Entity<Fields>>,
     /// What people have to do because of it.
     tasks: Option<Entity<TasksOf>>,
+    /// Files and whatever else belongs to it. Only for one that is in a calendar here.
+    attachments: Option<Entity<AttachmentList>>,
     known: Known,
     editable: bool,
     /// The calendar is not what it was opened from.
@@ -71,57 +111,125 @@ impl Details {
 
     fn show(occurrence: Occurrence, editable: bool, elsewhere: bool, known: Known, window: &mut Window, cx: &mut App) {
         let title = occurrence.title.clone();
-        let make = move |window: &mut Window, cx: &mut Context<Self>| {
-            let own = occurrence.event.filter(|_| editable);
-            if let Some(id) = own {
-                let call = move |session: Session| async move { session.event(id).await };
-                Loaded::follow(cx, &["events", "contacts"], |this: &mut Self| &mut this.event, call);
-            }
-            if let Some(id) = own.filter(|_| occurrence.original.is_none()) {
-                let find = Loaded::fetcher(
-                    |this: &mut Self| &mut this.now,
-                    move |session: Session| async move {
-                        let day = session.event(id).await?.details.when.start().date();
-                        // The clocks of the event can be on another day.
-                        session.first_of(id, words::days_after(day, -1), 3).await
-                    },
-                );
-                on_change(cx, &["events"], move |_, cx| find(cx));
-            }
-            let inviting = own.map(|id| cx.new(|cx| Inviting::new(Some(id), &occurrence.guests, window, cx)));
-            if let Some(inviting) = &inviting {
-                cx.observe(inviting, |_, _, cx| cx.notify()).detach();
-            }
-            let sky = occurrence.sky.as_ref().map(|scene| cx.new(|_| SkyPicture::new(scene)));
-            let day = occurrence.original.map(|original| original.date());
-            let additions = occurrence.event.map(|event| additions("calendar.event", Some(event), day, cx));
-            if let Some(additions) = &additions {
-                cx.observe(additions, |_, _, cx| cx.notify()).detach();
-            }
-            let title = occurrence.title.clone();
-            let fields = occurrence.event.map(|event| cx.new(|cx| Fields::new(event, title, cx).quiet()));
-            if let Some(fields) = &fields {
-                cx.observe(fields, |_, _, cx| cx.notify()).detach();
-            }
-            let tasks = source_of(&occurrence, &known.calendars).map(|source| TasksOf::new(source.thing, cx));
-            Self {
-                occurrence,
-                now: Loaded::Loading,
-                sky,
-                additions,
-                fields,
-                tasks,
-                event: Loaded::Loading,
-                inviting,
-                invites: false,
-                known,
-                editable,
-                elsewhere,
-                busy: false,
-                trouble: None,
+        let make = move |window: &mut Window, cx: &mut App| {
+            let details = cx.new(|cx| Self::new(occurrence, editable, elsewhere, known, window, cx));
+            cx.new(|cx| Card::new(details, window, cx))
+        };
+        open_beside(title, px(420.), make, window, cx);
+    }
+
+    fn new(
+        occurrence: Occurrence,
+        editable: bool,
+        elsewhere: bool,
+        known: Known,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let own = occurrence.event.filter(|_| editable);
+        if let Some(id) = own {
+            let call = move |session: Session| async move { session.event(id).await };
+            Loaded::follow(cx, &["events", "contacts"], |this: &mut Self| &mut this.event, call);
+        }
+        if let Some(id) = own.filter(|_| occurrence.original.is_none()) {
+            let find = Loaded::fetcher(
+                |this: &mut Self| &mut this.now,
+                move |session: Session| async move {
+                    let day = session.event(id).await?.details.when.start().date();
+                    // The clocks of the event can be on another day.
+                    session.first_of(id, words::days_after(day, -1), 3).await
+                },
+            );
+            on_change(cx, &["events"], move |_, cx| find(cx));
+        }
+        let inviting = own.map(|id| cx.new(|cx| Inviting::new(Some(id), &occurrence.guests, window, cx)));
+        if let Some(inviting) = &inviting {
+            cx.observe(inviting, |_, _, cx| cx.notify()).detach();
+        }
+        let sky = occurrence.sky.as_ref().map(|scene| cx.new(|_| SkyPicture::new(scene)));
+        let day = occurrence.original.map(|original| original.date());
+        let additions = occurrence.event.map(|event| additions("calendar.event", Some(event), day, cx));
+        if let Some(additions) = &additions {
+            cx.observe(additions, |_, _, cx| cx.notify()).detach();
+        }
+        let title = occurrence.title.clone();
+        let fields = occurrence.event.map(|event| cx.new(|cx| Fields::new(event, title, cx).quiet()));
+        if let Some(fields) = &fields {
+            cx.observe(fields, |_, _, cx| cx.notify()).detach();
+        }
+        let tasks = source_of(&occurrence, &known.calendars).map(|source| TasksOf::new(source.thing, cx));
+        let calendar = known.calendars.iter().find(|calendar| calendar.id == occurrence.calendar);
+        let audience = occurrence.seen_by(calendar);
+        let attachments = occurrence.event.map(|event| {
+            let this = cx.weak_entity();
+            let asks = move |then: Then, window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.ask_what_to_change(then, window, cx));
+            };
+            AttachmentList::asking(Named::thing(event), audience, asks, cx)
+        });
+        if let Some(attachments) = &attachments {
+            cx.observe(attachments, |_, _, cx| cx.notify()).detach();
+        }
+        Self {
+            occurrence,
+            now: Loaded::Loading,
+            sky,
+            additions,
+            fields,
+            tasks,
+            attachments,
+            event: Loaded::Loading,
+            inviting,
+            invites: false,
+            known,
+            editable,
+            elsewhere,
+            busy: false,
+            trouble: None,
+        }
+    }
+
+    /// Finds out what somebody means who attaches something or removes it: the event, or some times of one that repeats.
+    fn ask_what_to_change(&mut self, then: Then, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.shown().event else { return };
+        // Whoever can't change the event can still attach something to all of it.
+        let Some(event) = self.event.ready().filter(|_| self.editable && self.repeats()).cloned() else {
+            return then(save_to(Named::thing(id)), window, cx);
+        };
+        let then = RefCell::new(Some(then));
+        let ask = move |this: &mut Self, scope, window: &mut Window, cx: &mut Context<Self>| {
+            if let Some(then) = then.take() {
+                then(this.save_with(event.clone(), scope, cx), window, cx);
             }
         };
-        open_beside(title, px(420.), |window, cx| cx.new(|cx| make(window, cx)), window, cx);
+        ask_which(&self.shown().title.clone(), Which::Attach, ask, window, cx);
+    }
+
+    /// Saves attachments along with the event, which can become two by that.
+    fn save_with(&self, event: Event, scope: Scope, cx: &Context<Self>) -> Save {
+        let (when, original) = (self.shown().when.clone(), self.shown().original);
+        let (this, day) = (cx.weak_entity(), when.start().date());
+        let details = EventDetails { when, ..event.details };
+        Rc::new(move |attachments, cx| {
+            let (this, undo, id) = (this.clone(), Uuid::now_v7(), event.id);
+            let (version, details) = (event.version, details.clone());
+            let edit = EditEvent { version, scope, original, undo: Some(undo), details, attachments };
+            let session = Account::session(cx);
+            let saved = online(cx, async move {
+                let saved = session.change_event(id, &edit).await?;
+                match saved.id == id {
+                    true => Ok::<_, hub_client::Error>(None),
+                    false => session.first_of(saved.id, words::days_after(day, -1), 3).await,
+                }
+            });
+            cx.spawn(async move |cx| {
+                if let Some(occurrence) = saved.await? {
+                    let _ = this.update(cx, |_, cx| cx.emit(Moved(occurrence)));
+                }
+                let back: Back = Box::new(move |session| async move { session.undo_event_change(undo).await }.boxed());
+                Ok(back)
+            })
+        })
     }
 
     fn shown(&self) -> &Occurrence {
@@ -326,6 +434,9 @@ impl Details {
         if !notes.is_empty() {
             lines.push(line(Icon::Notes, text(notes.clone())));
         }
+        if let Some(list) = self.attachments.clone().filter(|list| !list.read(cx).is_missing(cx)) {
+            lines.push(line(Icon::Attach, div().mt(px(-6.)).child(list).into_any_element()));
+        }
         if let Some((tasks, source)) = self.tasks.as_ref().zip(source_of(o, &self.known.calendars)) {
             let tasks = TasksOf::lines(tasks, |_| true, cx);
             // Its words begin where those of the others do.
@@ -409,7 +520,12 @@ impl Render for Details {
                 None => dialog_buttons(close, div(), screen, cx).into_any_element(),
             }
         };
-        div()
+        let whole = div().id("event-details");
+        let whole = match &self.attachments {
+            Some(attachments) => AttachmentList::takes_drops(attachments, whole, cx),
+            None => whole,
+        };
+        whole
             .flex()
             .flex_col()
             .gap(px(14.))
@@ -445,6 +561,8 @@ impl Render for Details {
 pub enum Which {
     Delete,
     Edit,
+    /// Something is attached to it, or removed.
+    Attach,
     /// It is at this time from now on.
     Move(When),
 }
@@ -464,6 +582,10 @@ pub fn ask_which<V: 'static>(
             (format!("Delete “{title}”?"), "This event repeats. Which events do you want to delete?".into())
         }
         Which::Edit => (format!("Edit “{title}”?"), "This event repeats. Which events do you want to edit?".into()),
+        Which::Attach => (
+            format!("Change the attachments of “{title}”?"),
+            "This event repeats. Which events do you want to change?".into(),
+        ),
         Which::Move(when) => {
             let when = words::when(when);
             (

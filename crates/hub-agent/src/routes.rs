@@ -13,6 +13,7 @@ use axum::{
 use futures::{StreamExt, stream::BoxStream};
 use hub_browser::{Held, Press, Size, View};
 use hub_files::FilesError;
+use hub_home::Asking;
 use hub_live::To;
 use hub_notice::Here;
 use hub_protocol::{
@@ -37,7 +38,7 @@ use hub_protocol::{
     data::{ChatCopy, DATA_FORMAT},
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{self, ShowProgram},
-    wiki::Topic,
+    wiki::{Topic, WikiMemo},
 };
 use hub_web::{Administrator, ApiError, Gate, SignedIn};
 use jiff::Timestamp;
@@ -103,6 +104,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/conversations", get(conversations).post(start))
         .route("/conversations/{id}", get(conversation).patch(change).delete(remove))
         .route("/conversations/all", get(all_conversations))
+        .route("/conversations/{id}/memories", get(memories))
         .route("/conversations/{id}/copy", get(copy_conversation))
         .route("/conversations/{id}/requests", get(model_requests))
         .route("/conversations/{id}/answers/{answer}/request", get(model_request))
@@ -238,6 +240,10 @@ impl AtWork {
 }
 
 impl Mine {
+    fn asking(&self) -> Asking {
+        Asking { user: self.who.user_id, person: self.who.person_id }
+    }
+
     async fn talk(&self, id: Uuid) -> Result<Talk, ApiError> {
         self.account.books.talk(id).await?.ok_or_else(ApiError::not_found)
     }
@@ -729,8 +735,24 @@ async fn picture_of_program(mine: Mine, wanted: Sent<ShowProgram>) -> Result<Res
     Ok(([(CONTENT_TYPE, "image/png")], picture).into_response())
 }
 
-async fn remove(mine: Mine, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+/// What the wiki keeps from what somebody said there.
+async fn memories(mine: Mine, Path(id): Path<Uuid>) -> Reply<Vec<WikiMemo>> {
+    mine.talk(id).await?;
+    Ok(Json(mine.account.hub.wikis.memos_of_talk(mine.asking(), id).await?))
+}
+
+#[derive(Deserialize)]
+struct Remove {
+    /// Also what the wiki keeps from it.
+    #[serde(default)]
+    with_memories: bool,
+}
+
+async fn remove(mine: Mine, Path(id): Path<Uuid>, Query(remove): Query<Remove>) -> Reply<DeletedBy> {
     let talk = mine.talk(id).await?;
+    if remove.with_memories {
+        mine.account.hub.wikis.delete_talk(mine.asking(), id).await?;
+    }
     let change = mine.account.delete_talk(&talk, mine.who.person_id).await?.ok_or_else(ApiError::not_found)?;
     Ok(Json(DeletedBy { change }))
 }

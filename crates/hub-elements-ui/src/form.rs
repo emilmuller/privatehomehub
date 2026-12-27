@@ -5,11 +5,20 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState, TextareaState},
 };
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, WeakEntity, Window, div, px};
-use hub_client::protocol::{
-    Audience,
-    calendar::{ReadText, TaskRepeat, When},
-    screens::{self, Act, Doing, Field, FieldKind, Form, Turns},
+use gpui_kit::{
+    AnyElement, App, AsyncWindowContext, Context, Entity, FocusHandle, Focusable, SharedString, Task, WeakEntity,
+    Window, div, px,
+};
+use hub_app::{Account, names, online};
+use hub_client::{
+    Error,
+    protocol::{
+        Audience,
+        attachments::ChangeAttachments,
+        calendar::{ReadText, TaskRepeat, When},
+        screens::{self, Act, Doing, Field, FieldKind, Form, Turns},
+        search::Named,
+    },
 };
 use hub_dates::{
     task::{self, ListWords},
@@ -27,11 +36,13 @@ use jiff::{
 };
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 use crate::{
     doers::doers,
     items::{LINE, LINE_TICK},
-    live::{Live, OnWidget},
+    live::{Live, OnWidget, Outcome, Trouble},
+    own::{Attached, attached_to},
 };
 
 /// Where a form is.
@@ -61,6 +72,8 @@ pub struct FormView {
     pub(crate) moved_from: Option<String>,
     /// Somebody has chosen themselves where it goes.
     pub(crate) is_list_chosen: bool,
+    /// What is attached to the thing that it is about, by the id of that.
+    attached: Option<(Uuid, Box<dyn Attached>)>,
 }
 
 /// Such as "Water the plants every Saturday, me and Alice take turns".
@@ -146,9 +159,14 @@ impl FormView {
             is_told: false,
             saved: None,
             understood: None,
+            attached: None,
             moved_from: None,
             is_list_chosen: false,
         };
+        this.attached = this.form.attachments.filter(|_| this.is_saved_here()).and_then(|id| {
+            let attached = attached_to(id, cx)?;
+            Some((id, attached))
+        });
         this.start(window, cx);
         this.saved = this.values(cx).ok();
         this
@@ -163,6 +181,11 @@ impl FormView {
                 || matches!(field.kind, FieldKind::Switch | FieldKind::People | FieldKind::Turns)
         };
         matches!(form.fields.as_slice(), [first, rest @ ..] if is_line(first) && rest.iter().all(can_wait))
+    }
+
+    /// Whether it stays until the hub has what was filled in.
+    fn is_saved_here(&self) -> bool {
+        self.place == Place::Dialog && matches!(self.form.done, Act::Run { confirm: None, .. })
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -480,13 +503,12 @@ impl FormView {
 
     /// The dialog stays until the hub has it, so that nothing that was typed is lost.
     fn save(&mut self, doing: Doing, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(answer) = self.page.update(cx, |page, cx| page.run(doing, window, cx)) else {
-            return close_dialog(window, cx);
-        };
         self.is_sending = true;
         let page = self.page.clone();
+        // If something can't be uploaded, nothing is saved yet, and they can leave it out.
+        let uploaded = self.attached.as_ref().map(|(id, attached)| (*id, attached.upload(cx)));
         cx.spawn_in(window, async move |this, cx| {
-            let outcome = answer.await;
+            let outcome = save_all(&page, doing, uploaded, cx).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.is_sending = false;
                 cx.notify();
@@ -671,6 +693,38 @@ impl FormView {
             .disabled(self.is_told)
             .busy(self.is_sending)
             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+    }
+}
+
+/// Saves what was filled in, and then what is attached: the thing may only be there after the first.
+async fn save_all(
+    page: &WeakEntity<Live>,
+    doing: Doing,
+    uploaded: Option<(Uuid, Task<Result<ChangeAttachments, Error>>)>,
+    cx: &mut AsyncWindowContext,
+) -> Outcome {
+    let attached = match uploaded {
+        Some((id, uploaded)) => match uploaded.await {
+            Ok(change) => (!change.is_empty()).then_some((id, change)),
+            Err(error) => {
+                return Err(cx.update(|_, cx| Trouble::of(&error, cx)).unwrap_or_else(|_| Trouble::canceled()));
+            }
+        },
+        None => None,
+    };
+    let Ok(answer) = page.update_in(cx, |page, window, cx| page.run(doing, window, cx)) else { return Ok(None) };
+    let words = answer.await?;
+    let Some((id, change)) = attached else { return Ok(words) };
+    let saved = cx.update(|_, cx| {
+        let session = Account::session(cx);
+        online(cx, async move { session.change_attachments(&Named::thing(id), &change).await })
+    });
+    match saved {
+        Ok(saved) => match saved.await {
+            Ok(_) => Ok(words),
+            Err(error) => Err(cx.update(|_, cx| Trouble::of(&error, cx)).unwrap_or_else(|_| Trouble::canceled())),
+        },
+        Err(_) => Ok(words),
     }
 }
 
@@ -913,10 +967,11 @@ impl Render for FormView {
         let fields: Vec<AnyElement> = (0..self.fields.len()).map(|index| self.field(index, cx)).collect();
         let trouble = self.trouble.clone().map(|trouble| Notice::new(Tone::Caution, trouble));
         let shares = self.shares(cx);
+        let attached = self.attached.as_ref().map(|(_, attached)| attached.view());
         if self.place == Place::Dialog {
             let content = match self.has_rows() {
-                true => FormGroup::new().children(fields).into_any_element(),
-                false => div().py(px(4.)).children(fields).into_any_element(),
+                true => FormGroup::new().children(fields).children(attached).into_any_element(),
+                false => div().py(px(4.)).children(fields).children(attached).into_any_element(),
             };
             return div()
                 .flex()

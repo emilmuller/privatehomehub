@@ -6,6 +6,7 @@
 
 mod access;
 mod apps;
+mod attachments;
 mod calendar;
 mod chats;
 mod clinic;
@@ -193,7 +194,10 @@ async fn start() -> anyhow::Result<()> {
         ai.take_over(hub.address).await?;
     }
     if arguments.browsers_here {
-        tracing::info!("In a browser, until the home has a web address: http://localhost:{}", config.apps_listen.port());
+        tracing::info!(
+            "In a browser, until the home has a web address: http://localhost:{}",
+            config.apps_listen.port()
+        );
     }
     pretend_ai::be_watched();
     tracing::info!(
@@ -263,6 +267,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     posts::write_all(family).await?;
     files::add(family, &data.join("papers")).await?;
     files::tell_story(&family.bob, data).await?;
+    attachments::add(family).await?;
     letters::hand_in(family, &data.join("letters")).await?;
     keepsakes::keep(family, &data.join("papers")).await?;
     mail::fill(family, post, &samples).await?;

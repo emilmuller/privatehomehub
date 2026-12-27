@@ -22,6 +22,10 @@ DELETE /files/{id}/tags/{tag}
 PUT /photos/facts
 PUT,DELETE /photos/order/{id}
 
+# With the tools attach and open
+GET /attachments
+GET,POST /attachments/{source}/{id}
+
 # With the tool bring_files
 POST /ai/computers/{id}/keep
 
@@ -75,6 +79,7 @@ GET /mail/subscriptions
 # With the tool open
 GET /ai/conversations
 GET /ai/conversations/{id}
+GET /ai/conversations/{id}/memories
 GET /ai/projects
 GET /ai/projects/{id}/things
 GET /ai/schedules

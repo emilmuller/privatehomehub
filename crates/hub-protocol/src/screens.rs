@@ -499,6 +499,12 @@ pub enum Part {
         #[serde(default)]
         title: Option<String>,
     },
+    /// What is attached to a thing of the hub, with everything to add, open and remove it.
+    Attachments {
+        id: Uuid,
+        #[serde(default)]
+        title: Option<String>,
+    },
     /// Devices in the house, with everything to use them: these, or all in a room, of a kind or both.
     Devices {
         #[serde(default)]
@@ -608,6 +614,9 @@ pub struct Item {
     #[serde(deserialize_with = "maybe_words")]
     pub end: Option<String>,
     pub tags: Vec<Tag>,
+    /// The thing that it stands for. A paperclip says so if there is anything attached to it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Uuid>,
     pub press: Option<Act>,
     /// Small ones at the end, which show up under the pointer.
     pub buttons: Vec<Button>,
@@ -780,6 +789,10 @@ pub struct Form {
     /// Has no button and is saved as soon as somebody changes something. For details of one thing.
     #[serde(default)]
     pub live: bool,
+    /// The thing that it is about. What is attached to it is shown below the fields and saved with them. It can also be one
+    /// that `done` makes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
