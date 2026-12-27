@@ -30,6 +30,9 @@ const COMPLETE: &str = "complete";
 /// What a hub makes for itself and what does not go with the databases of another one.
 const OF_THIS_HUB: &[&str] = &["files", "uploads", "cache", "ai-chats", "weather", "backup", "setup-link.txt"];
 
+/// Folders with something of the home next to programs of this computer, which stay where they are.
+const MIXED: &[&str] = &["postgres", "updates"];
+
 /// What it takes to start the databases of a backup.
 pub struct Opener {
     /// Where the programs of PostgreSQL are.
@@ -195,7 +198,7 @@ pub fn finish(data: &Path) -> anyhow::Result<bool> {
         remove(&data.join(name))?;
     }
     let hub = prepared(data);
-    for inside in ["postgres", "."] {
+    for inside in MIXED.iter().chain(&["."]) {
         let (from, to) = (hub.join(inside), data.join(inside));
         if !from.exists() {
             continue;
@@ -203,8 +206,7 @@ pub fn finish(data: &Path) -> anyhow::Result<bool> {
         fs::create_dir_all(&to)?;
         for entry in fs::read_dir(&from)? {
             let name = entry?.file_name();
-            // The programs of PostgreSQL stay where they are.
-            if name != "postgres" {
+            if !MIXED.iter().any(|mixed| name == *mixed) {
                 remove(&to.join(&name))?;
                 fs::rename(from.join(&name), to.join(&name))?;
             }
@@ -258,7 +260,10 @@ mod tests {
             let noise: Vec<u8> = (0..40_000).flat_map(|_| Uuid::new_v4().into_bytes()).collect();
             fs::write(home.path().join("secrets/noise"), noise).unwrap();
             fs::create_dir_all(home.path().join("tailscale/certs")).unwrap();
-            for file in ["tailscale/tailscaled.state", "tailscale/certs/home.crt", "tailscale/tailscaled.log1.txt"] {
+            fs::create_dir(home.path().join("updates")).unwrap();
+            let web_address =
+                ["tailscale/tailscaled.state", "tailscale/certs/home.crt", "tailscale/tailscaled.log1.txt"];
+            for file in web_address.iter().chain(&["updates/book.json", "updates/this.json"]) {
                 fs::write(home.path().join(file), file).unwrap();
             }
             fs::write(home.path().join("secrets/.tmp1"), "half of it").unwrap();
@@ -300,6 +305,10 @@ mod tests {
     async fn the_newest_backup_that_is_not_damaged_comes_back() {
         let backup = Backup::of(&["2026-12-22", "2026-12-23", "2026-12-24"]).await;
         let data = tempfile::tempdir().unwrap();
+        fs::create_dir(data.path().join("updates")).unwrap();
+        for file in ["updates/book.json", "updates/newest.json"] {
+            fs::write(data.path().join(file), "from the new hub").unwrap();
+        }
         let restore = async |key: &Key| {
             let restored =
                 prepare(data.path(), backup.place(), key.clone(), &opener()).await.map_err(|error| error.to_string());
@@ -309,15 +318,19 @@ mod tests {
         };
         assert_eq!(restore(&backup.key).await.unwrap().damaged, 0);
         assert_eq!(day(data.path()), "2026-12-24");
-        // It keeps its address on the internet, and nothing that is only of use on the old computer.
+        // It keeps its address on the internet and whether it updates by itself, and nothing that is only of use on the old
+        // computer.
         for (file, is_back) in [
             ("tailscale/tailscaled.state", true),
             ("tailscale/certs/home.crt", true),
             ("tailscale/tailscaled.log1.txt", false),
             ("secrets/.tmp1", false),
+            ("updates/book.json", true),
+            ("updates/this.json", false),
         ] {
             assert_eq!(fs::read_to_string(data.path().join(file)).ok(), is_back.then(|| file.to_owned()));
         }
+        assert!(data.path().join("updates/newest.json").exists(), "the new computer keeps its programs");
         // The disk has another name here, and everyone can tell that the hub went back.
         let settings = Settings::load(data.path()).unwrap();
         assert!(settings.targets[0].place.is_same_as(&backup.place()) && !settings.targets[0].is_chosen);
