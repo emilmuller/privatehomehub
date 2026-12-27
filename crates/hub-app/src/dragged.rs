@@ -31,6 +31,14 @@ impl DraggedFiles {
         Self { held, ..self.clone() }
     }
 
+    pub fn icon(&self) -> Icon {
+        self.icon
+    }
+
+    pub fn name(&self) -> &SharedString {
+        &self.name
+    }
+
     /// Some of them.
     pub fn only(&self, ids: impl Into<Arc<[Uuid]>>) -> Self {
         Self { ids: ids.into(), ..self.clone() }

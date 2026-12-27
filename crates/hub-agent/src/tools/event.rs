@@ -207,6 +207,7 @@ impl Plan {
             sources: Vec::new(),
             from_page: None,
             is_small: true,
+            is_newer: false,
         };
         Ok(Self { planner, planned, change })
     }

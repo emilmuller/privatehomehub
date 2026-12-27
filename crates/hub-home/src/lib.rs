@@ -8,6 +8,7 @@ mod announce;
 mod assistant;
 pub mod changes;
 mod circles;
+pub mod columns;
 mod doer;
 pub mod learning;
 mod moving;
@@ -33,7 +34,7 @@ pub use place::time_zone_at;
 pub use preview::{Applied, Draft, Preview};
 pub use private::{Asking, Furnish, PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
-pub use tables::{Tables, made_by};
+pub use tables::{ForPeople, Tables, made_by};
 pub use taking::{bring, rename, take};
 
 use std::{
@@ -82,6 +83,7 @@ pub struct Home {
     needed: Arc<RwLock<Vec<&'static [Part]>>>,
     /// Tables that every database has, although the hub does not rely on them.
     brought: Arc<RwLock<HashMap<&'static str, HashSet<String>>>>,
+    for_people: Arc<RwLock<Vec<&'static [ForPeople]>>>,
     in_use: restore::Gate,
     /// Go on until the last copy of this is gone.
     _tasks: Arc<Tasks>,
@@ -136,6 +138,21 @@ pub type Part = (&'static str, &'static str, &'static str);
 const NEEDED: &[Part] =
     &[("entities", "id", "uuid"), ("entities", "kind", "text"), ("entities", "name", "text"), ("people", "id", "uuid")];
 
+const FOR_PEOPLE: &[ForPeople] = &[
+    ForPeople {
+        table: "people",
+        title: "People",
+        about: "Everyone at home, with or without an account",
+        kind: "person",
+    },
+    ForPeople {
+        table: "places",
+        title: "Places",
+        about: "Your home and the places you have saved on the map",
+        kind: "place",
+    },
+];
+
 impl Home {
     /// Opens the database, creating or updating its first tables. Knows about its restore points, so that making one
     /// waits for whoever is using the database. `to` hears about it whenever something in the database changes.
@@ -151,8 +168,15 @@ impl Home {
         let listening = tokio::spawn(announce::listen(pool.clone(), live.clone(), to, in_use.clone()));
         let forgetting = tokio::spawn(changes::forget(pool.clone(), in_use.clone()));
         let needed = Arc::new(RwLock::new(vec![NEEDED, place::NEEDED]));
-        let home =
-            Self { pool, needed, brought: Arc::default(), in_use, _tasks: Arc::new(Tasks([listening, forgetting])) };
+        let home = Self {
+            pool,
+            needed,
+            brought: Arc::default(),
+            for_people: Arc::default(),
+            in_use,
+            _tasks: Arc::new(Tasks([listening, forgetting])),
+        };
+        home.shows(FOR_PEOPLE);
         home.brings("hub-home", || made_by(sqlx::migrate!().iter().map(|migration| migration.sql.as_str())));
         for part in home.missing_parts().await? {
             tracing::error!("The home database has changed in a way the server cannot work with: {part} is missing");
@@ -238,6 +262,19 @@ impl Home {
         }
     }
 
+    /// Says that people have a use for these tables, which the hub brings.
+    pub fn shows(&self, tables: &'static [ForPeople]) {
+        let mut all = self.for_people.write();
+        if !tables.is_empty() && !all.contains(&tables) {
+            all.push(tables);
+        }
+    }
+
+    /// What people read about a table of the hub, if it is one for them.
+    pub fn for_people(&self, table: &str) -> Option<&'static ForPeople> {
+        self.for_people.read().iter().copied().flatten().find(|one| one.table == table)
+    }
+
     /// Whether every database has this table from the hub. All others were made by the AI, for what somebody wanted.
     pub fn is_from_hub(&self, table: &str) -> bool {
         let needed = self.needed.read();
@@ -245,6 +282,11 @@ impl Home {
         let brought = self.brought.read();
         // Each feature keeps a list of what it has done, and calls it something like `_calendar_migrations`.
         is_needed || brought.values().any(|tables| tables.contains(table)) || table.starts_with('_')
+    }
+
+    /// The table of the hub that this one says more about, see [`columns::details_of`].
+    pub fn says_more_about<'a>(&self, table: &'a str) -> Option<&'a str> {
+        table.strip_suffix(columns::DETAILS).filter(|table| self.is_from_hub(table))
     }
 
     /// The parts the server needs that are gone, such as `people.id`. Check this after changing the structure and

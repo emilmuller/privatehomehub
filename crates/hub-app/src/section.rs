@@ -23,11 +23,19 @@ pub type Find = fn(&str, &mut App) -> Task<Vec<Hit>>;
 pub struct Create {
     pub name: &'static str,
     pub make: fn(&mut Window, &mut App),
+    /// See [`Section::also`].
+    pub also: &'static str,
 }
 
 impl Create {
     pub const fn of(name: &'static str, make: fn(&mut Window, &mut App)) -> Self {
-        Self { name, make }
+        Self { name, make, also: "" }
+    }
+
+    /// What else people type who look for it, see [`Section::also`].
+    pub const fn also(mut self, also: &'static str) -> Self {
+        self.also = also;
+        self
     }
 }
 
@@ -52,6 +60,8 @@ pub struct Hit {
     pub open: Go,
     /// Whether it does something with that window. Otherwise it is the same from anywhere, also if there is none.
     pub needs_window: bool,
+    /// What else people type who look for it, see [`Section::also`].
+    pub also: SharedString,
 }
 
 impl Hit {
@@ -73,6 +83,7 @@ impl Hit {
             is_place: false,
             open: Rc::new(open),
             needs_window: true,
+            also: "".into(),
         }
     }
 
@@ -88,6 +99,11 @@ impl Hit {
 
     pub fn place(mut self) -> Self {
         self.is_place = true;
+        self
+    }
+
+    pub fn also(mut self, also: impl Into<SharedString>) -> Self {
+        self.also = also.into();
         self
     }
 }
@@ -106,6 +122,8 @@ pub struct Section {
     pub name: &'static str,
     /// What it is for, in a few words, see [`Self::about`].
     pub about: &'static str,
+    /// See [`Self::also`].
+    pub also: &'static str,
     pub icon: Icon,
     /// The page. It may use everything between the navigation and the edge of the window.
     pub open: Open,
@@ -156,18 +174,26 @@ pub struct Part {
     pub enter: Option<fn(&mut Window, &mut App)>,
     /// What stands above it there. See [`hub_ui::place`].
     pub title: &'static str,
+    /// See [`Section::also`].
+    pub also: &'static str,
     pub administrators_only: bool,
 }
 
 impl Part {
     /// One that is in view as soon as the page is.
     pub const fn of(name: &'static str, icon: Icon) -> Self {
-        Self { name, icon, enter: None, title: name, administrators_only: false }
+        Self { name, icon, enter: None, title: name, also: "", administrators_only: false }
     }
 
     /// Where the page calls it something else than what most people look for.
     pub const fn titled(mut self, title: &'static str) -> Self {
         self.title = title;
+        self
+    }
+
+    /// What else people type who look for it, see [`Section::also`].
+    pub const fn also(mut self, also: &'static str) -> Self {
+        self.also = also;
         self
     }
 
@@ -198,6 +224,7 @@ impl Section {
             id,
             name,
             about: "",
+            also: "",
             icon,
             open,
             administrators_only: false,
@@ -245,6 +272,14 @@ impl Section {
     /// everything, which everybody has from the first day, so that nothing comes as a surprise.
     pub const fn about(mut self, about: &'static str) -> Self {
         self.about = about;
+        self
+    }
+
+    /// What else people type who look for it, separated by commas: `font size, bigger text`. Most of them do not know what
+    /// the app calls a thing, and not finding it looks as if it was not there. The words are in English and Norwegian, and
+    /// nobody sees them. See [`hub_views::called`] for what fits.
+    pub const fn also(mut self, also: &'static str) -> Self {
+        self.also = also;
         self
     }
 
@@ -335,9 +370,9 @@ impl Section {
         self
     }
 
-    /// Makes something new in it, such as an event. `name` says what, and Ctrl+N does it.
-    pub const fn creates(mut self, name: &'static str, make: fn(&mut Window, &mut App)) -> Self {
-        self.create = Some(Create { name, make });
+    /// Makes something new in it, such as an event. Its name says what, and Ctrl+N does it.
+    pub const fn creates(mut self, create: Create) -> Self {
+        self.create = Some(create);
         self
     }
 

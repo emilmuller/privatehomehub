@@ -536,6 +536,9 @@ pub struct WikiSource {
     pub said_in: SaidIn,
     /// Somebody who does not live here says so.
     pub outside: bool,
+    /// For a `hand`, the version of the page with which somebody wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u32>,
 }
 
 /// Where people say something that the hub keeps.

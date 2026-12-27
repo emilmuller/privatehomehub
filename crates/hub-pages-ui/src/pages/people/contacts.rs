@@ -31,6 +31,7 @@ use hub_client::{
     },
 };
 use hub_day_ui::{Today, noticed_by};
+use hub_fields_ui::Details;
 use hub_files_ui::{Shown, choose_picture_of_contact, photos_of, show_photo};
 use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, Changeable, Chosen, Edge, Faces, Field, FormGroup, Icon, Kind, Link,
@@ -69,8 +70,8 @@ pub struct ContactsPage {
     /// Whether that one takes the place of the list, where there is no room for both.
     is_open: bool,
     has_both: bool,
-    /// The events and photos of the one that is beside the list.
-    with: Option<(Uuid, Entity<With>, Entity<Shown>)>,
+    /// The events, photos and details of the one that is beside the list.
+    with: Option<(Uuid, Entity<With>, Entity<Shown>, Entity<Details>)>,
     chosen: Chosen,
     is_importing: bool,
     /// What came of a file.
@@ -490,7 +491,8 @@ impl ContactsPage {
             let (events, photos) = (next_with(contact.id, cx), photos_of(contact.id, cx));
             cx.observe(&events, |_, _, cx| cx.notify()).detach();
             cx.observe(&photos, |_, _, cx| cx.notify()).detach();
-            self.with = Some((contact.id, events, photos));
+            let details = cx.new(|cx| Details::new(contact.id, contact.name.clone(), cx));
+            self.with = Some((contact.id, events, photos, details));
         }
         let toolbar = match self.has_both {
             true => bare(),
@@ -590,8 +592,9 @@ impl ContactsPage {
         let sees = sees.children(picture_from(contact.id, cx).map(|from| form_row("Picture", from, cx)));
         let sees = if let Some(words) = added_by { sees.note(words) } else { sees };
         // Most contacts are in neither, so these come only with something in them.
+        let details = self.with.as_ref().map(|(.., details)| details.clone());
         let (events, photos) = match &self.with {
-            Some((_, events, photos)) => {
+            Some((_, events, photos, _)) => {
                 let shown = photos.clone();
                 let photos = (!photos.read(cx).is_empty()).then(|| {
                     let title = div().px(CARD_EDGE).text_strong(&style).child("Photos");
@@ -608,6 +611,7 @@ impl ContactsPage {
             .gap(GAP)
             .child(head)
             .child(ways)
+            .children(details)
             .children(wiki::pages(&contact.name, self.wiki.ready(), cx))
             .child(sees)
             .child(smooth("upcoming").in_gap(GAP).children(events))

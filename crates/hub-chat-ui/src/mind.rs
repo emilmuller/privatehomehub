@@ -15,7 +15,12 @@ pub const MIND: Section =
     Section::new(ASSISTANT_MAY, "Assistant", Icon::Assistant, |window, cx| Mind::of(window, cx).into())
         .seen(Seen::Each)
         .setting()
-        .parts(&[Part::of("Autonomy", Icon::Shield), Part::of("Permissions", Icon::Shield).titled("Always allowed")]);
+        .also("name of the assistant, rename the assistant")
+        .parts(&[
+            Part::of("Autonomy", Icon::Shield)
+                .also("what the ai may do, stop asking me, ai permissions, let it decide"),
+            Part::of("Permissions", Icon::Shield).titled("Always allowed").also("ai permissions, stop asking me"),
+        ]);
 
 pub struct Mind {
     how_much: Entity<HowMuch>,

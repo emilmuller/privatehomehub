@@ -1,0 +1,20 @@
+[package]
+name = "hub-fields-ui"
+description = "Shows and edits what is known about a thing, and says where it is from"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+hub-app.workspace = true
+hub-client.workspace = true
+hub-design.workspace = true
+hub-ui.workspace = true
+hub-views.workspace = true
+jiff.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

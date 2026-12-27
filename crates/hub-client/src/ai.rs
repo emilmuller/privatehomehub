@@ -304,6 +304,11 @@ impl Ai {
         self.post(&format!("/projects/{project}/things"), &AddThings { things }).await
     }
 
+    /// Has a document read to the end, and what matters put into the wiki of those who can see it.
+    pub async fn read_for_the_wiki(&self, file: Uuid) -> Result<(), Error> {
+        self.post(&format!("/documents/{file}"), &()).await
+    }
+
     /// The thing itself stays.
     pub async fn take_out_of_project(&self, project: Uuid, thing: Uuid) -> Result<(), Error> {
         self.with(Method::DELETE, &format!("/projects/{project}/things/{thing}"), &()).await

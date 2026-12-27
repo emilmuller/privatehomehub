@@ -10,6 +10,7 @@ use std::{
 
 use hub_home::{
     Draft, Home,
+    columns::{details_of, gets_columns},
     reads::tables_in,
     sql::{self, Done, Trouble, check, is_disconnect, is_hard_to_undo, readable, starts_with},
     undo::{self, NewTable, Recorded},
@@ -341,6 +342,7 @@ async fn change_of(work: &Work, input: &ChangeInput) -> Result<Change, Failure> 
         mode: input.mode,
         says: None,
         is_small: false,
+        is_newer: false,
     })
 }
 
@@ -359,6 +361,9 @@ pub struct Change {
     pub says: Option<String>,
     /// The history of changes is enough to undo it, so it needs no restore point.
     pub is_small: bool,
+    /// Its sources are from later than what it replaces, which whoever made it has checked. Otherwise nothing that people
+    /// have entered is replaced unless somebody has asked for it.
+    pub is_newer: bool,
 }
 
 impl Change {
@@ -470,7 +475,7 @@ impl Change {
         let mut tries = 0;
         let results = loop {
             tries += 1;
-            match change(work, (database, &space), &self.statements, &grounds, is_recorded).await {
+            match change(work, (database, &space), &self.statements, &grounds, is_recorded, self.is_newer).await {
                 Ok(Some(results)) => break results,
                 Ok(None) if is_alone => {
                     let why = "Nothing was changed. This is too much at once to do without being asked";
@@ -659,14 +664,26 @@ async fn execute(tx: &mut PgConnection, statements: &[String]) -> Result<Vec<Str
     Ok(results)
 }
 
-/// Changes nothing and returns nothing if it `is_recorded` and that would be too much to keep.
+/// Changes nothing and returns nothing if it `is_recorded` and that would be too much to keep. What people have entered
+/// themselves stays when nobody has asked for this, unless what it says `is_newer`.
 async fn change(
     work: &Work,
     (place, space): (Audience, &Space),
     statements: &[String],
     grounds: &Grounds,
     is_recorded: bool,
+    is_newer: bool,
 ) -> Result<Option<Vec<String>>, Trouble> {
+    // A newer version of the hub may bring a column of the same name.
+    if let Some(table) =
+        statements.iter().filter_map(|one| gets_columns(one)).find(|table| space.home.is_from_hub(table))
+    {
+        return Err(Trouble::Other(format!(
+            "Nothing was changed. “{table}” belongs to the hub, so it gets no new columns. What is added to its rows \
+             stands in “{}”, with the same id. save_field makes that table and its columns by itself.",
+            details_of(&table)
+        )));
+    }
     let zone = work.account.time_zone().await?;
     let mut connection = sql::connect(&space.home, LONGEST_STATEMENT, &zone).await?;
     let mut tx = connection.begin().await?;
@@ -697,6 +714,7 @@ async fn change(
             prove(grounds, &recorded, &undo::keys(&mut tx).await?)?;
         }
         if work.is_tidying()
+            && !is_newer
             && let Some(what) = recorded.replaces(&work.recorded().await?)
         {
             return Err(Trouble::Other(format!(
