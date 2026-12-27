@@ -680,6 +680,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("PUT", "/files/{id}/sort", &[], r#""screenshot""#),
     ("PATCH", "/albums/{id}", &[], r#"{"name":"mine"}"#),
     ("POST", "/folders", &["files", "folders"], r#"{"space":"private","parent":"$id","name":"in yours"}"#),
+    ("PUT", "/folders", &["files", "folders"], r#"{"space":"private","parent":"$id","name":"in yours"}"#),
     ("PUT", "/photos/home", &["files"], r#"{"photo":"$id"}"#),
     ("PUT", "/photos/facts", &["files"], r#"[{"id":"$id","place":{"at":[1.0,2.0]}}]"#),
     ("POST", "/papers", &["files"], r#"{"files":["$id"]}"#),
@@ -903,6 +904,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("GET", "/to-dos?kind=mail&id=$id", &["mail/threads", "mail/mails"], ""),
     // Putting something into a group that they are not in.
     ("POST", "/folders", &["circles"], r#"{"space":"$id","parent":null,"name":"in yours"}"#),
+    ("PUT", "/folders", &["circles"], r#"{"space":"$id","parent":null,"name":"in yours"}"#),
     ("POST", "/albums", &["circles"], r#"{"space":"$id","name":"in yours"}"#),
     (
         "POST",
