@@ -1,14 +1,14 @@
 use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState, DateTime as Picked};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Context, Entity, Focusable, Role, SharedString, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Context, Entity, Focusable, Pixels, Role, SharedString, Window, div, px};
 use hub_app::{Account, AddWho, AskHub, Circles, SavedPicked, SavedPlaces, WhoPicked, failure, seen_by, who};
 use hub_client::protocol::{Audience, calendar::*};
 use hub_repeat_ui::{RepeatChoice, RepeatEvent};
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, DateField, Field, FormGroup, Icon, IconChoice, Kind, LongField, Notice, Tone,
-    close_dialog, date_state, dialog_buttons, dialog_content, form_block, form_name, form_words, high, open_beside,
-    smooth, switch,
+    close_dialog, date_state, dialog_buttons, dialog_content, expect_height, form_block, form_name, form_words, high,
+    open_beside, smooth, switch,
 };
 use hub_views::calendar::{
     guests::Shape,
@@ -28,6 +28,9 @@ use crate::{
     page::{Known, undoable},
     tint::Tint,
 };
+
+/// As high as all of its fields, so that it opens where there is room for them.
+const HEIGHT: Pixels = px(800.);
 
 /// The form for an event, new or not.
 pub struct Editor {
@@ -92,6 +95,7 @@ impl Editor {
             let focus = view.read(cx).title.focus_handle(cx);
             Asked::focused(view, focus)
         };
+        expect_height(heading, HEIGHT, cx);
         open_beside(heading, px(540.), make, window, cx);
     }
 

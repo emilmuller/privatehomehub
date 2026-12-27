@@ -1275,7 +1275,6 @@ pub struct Segmented {
     selected: usize,
     on_pick: OnPick,
     in_toolbar: bool,
-    folds_below: Option<f32>,
     folded: bool,
 }
 
@@ -1297,16 +1296,10 @@ impl Segmented {
         on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     ) -> Self {
         let (id, on_pick) = (id.into(), Rc::new(on_pick));
-        Self { id, options, notes: Vec::new(), selected, on_pick, in_toolbar: false, folds_below: None, folded: false }
+        Self { id, options, notes: Vec::new(), selected, on_pick, in_toolbar: false, folded: false }
     }
 
-    /// On a page that is narrower than `room` it is one button with the picked option on it, which opens a menu with all of
-    /// them. On a [`Toolbar`](crate::Toolbar) it does so by itself.
-    pub fn folds_below(mut self, room: f32) -> Self {
-        self.folds_below = Some(room);
-        self
-    }
-
+    /// One button with the picked option on it, which opens a menu with all of them.
     fn folded(self) -> Menu {
         let name = self.options.get(self.selected).cloned().unwrap_or_default();
         let options = self.options.into_iter().enumerate();
@@ -1325,12 +1318,11 @@ impl Segmented {
         &self.id
     }
 
-    /// As high as everything on a [`Toolbar`](crate::Toolbar), which brings the ground for it.
+    /// As high as everything on a [`Toolbar`](crate::Toolbar), which brings the ground for it. Without enough room there it
+    /// [folds](Self::folded).
     pub(crate) fn put_in_toolbar(&mut self, look: Look) {
         self.in_toolbar = true;
-        if let Some(folded) = look.folded {
-            (self.folds_below, self.folded) = (None, folded);
-        }
+        self.folded = look.folded == Some(true);
     }
 
     /// What each option leads to, in the same order. It shows while the mouse rests on one, before anybody picks it.
@@ -1345,7 +1337,7 @@ impl RenderOnce for Segmented {
         const EVEN: f32 = 350.;
         // On a toolbar the ground goes around the light. Elsewhere that covers it up to its edge.
         let edge = if self.in_toolbar { 2. } else { 0. };
-        if self.folded || self.folds_below.is_some_and(|room| page_width(window, cx) < wide(room)) {
+        if self.folded {
             return self.folded().into_any_element();
         }
         let style = cx.style();
@@ -1492,8 +1484,7 @@ impl RenderOnce for Pictured {
                 .aria_label(name.clone())
                 .aria_toggled(if picked { Toggled::True } else { Toggled::False })
                 .relative()
-                .flex_1()
-                .min_w(self.least)
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(10.))
@@ -1524,15 +1515,43 @@ impl RenderOnce for Pictured {
                 .children(focus.ring(radius, &style));
             buttons.push(button.into_any_element());
         }
+        let room = window.use_keyed_state((self.id.clone(), "room"), cx, |_, _| None::<Pixels>);
+        // Before it was drawn once, nobody knows how wide it is.
+        let wide = room.read(cx).unwrap_or_else(|| page_width(window, cx).min(px(860.)));
+        let columns = columns(buttons.len(), wide, self.least);
+        let measure = canvas(
+            move |bounds: Bounds<Pixels>, _, cx: &mut App| {
+                if *room.read(cx) != Some(bounds.size.width) {
+                    room.update(cx, |room, cx| {
+                        *room = Some(bounds.size.width);
+                        cx.notify();
+                    });
+                }
+            },
+            |_, (), _, _| (),
+        );
         div()
             .id(self.id)
             .role(Role::RadioGroup)
             .aria_label(self.label)
-            .flex()
-            .flex_wrap()
-            .gap(px(12.))
+            .relative()
+            .grid()
+            .grid_cols(columns)
+            .gap(BETWEEN_PICTURES)
             .children(buttons)
+            .child(measure.absolute().inset_0())
     }
+}
+
+/// Between pictures to choose from.
+const BETWEEN_PICTURES: Pixels = px(12.);
+
+/// How many of `count` stand side by side, each at least this wide. The last row is as full as it can be.
+fn columns(count: usize, room: Pixels, least: Pixels) -> u16 {
+    let fit = ((room + BETWEEN_PICTURES) / (least + BETWEEN_PICTURES)).floor() as usize;
+    let most = fit.clamp(1, count.max(1));
+    let free = |columns: &usize| (columns - count % columns) % columns;
+    (most.min(2)..=most).rev().min_by_key(free).unwrap_or(1) as u16
 }
 
 /// On or off, takes effect right away. The whole of it can be clicked, words included.
@@ -1696,5 +1715,21 @@ impl RenderOnce for DateField {
                     .hover(|this| this.bg(c.control_hover))
                     .child(picker),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_row_of_pictures_is_not_left_nearly_empty() {
+        let columns = |count, room| columns(count, px(room), px(190.));
+        assert_eq!(columns(4, 860.), 4);
+        // Not three of them with one below.
+        assert_eq!(columns(4, 700.), 2);
+        assert_eq!(columns(5, 860.), 3);
+        assert_eq!(columns(3, 300.), 1);
+        assert_eq!(columns(2, 2000.), 2);
     }
 }

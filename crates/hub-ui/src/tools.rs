@@ -215,9 +215,6 @@ pub(crate) fn fit(mut parts: [&mut Vec<Tool>; 3], room: Pixels, window: &mut Win
         parts.iter_mut().flat_map(|tools| tools.iter_mut()).for_each(|tool| tool.fold(goes));
         wide = parts.iter().map(|tools| takes(tools)).sum();
     }
-    if wide > room {
-        eprintln!("BAR over {:?} at {:?}", wide - room, window.viewport_size()); // TEMPORARY
-    }
     wide
 }
 

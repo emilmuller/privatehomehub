@@ -22,7 +22,7 @@ use hub_ui::{
     ActiveStyle, AfterClick, Button, Edge, Faces, Field, Icon, Kind, LEAST_FACE, ListKey, ListKeys, Portrait,
     RightClickMenu, Scrolls, StyledText, Toolbar, Tools, Turn, badge, fold_arrow, high, in_order, list_room, main_row,
     menu, motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, smooth,
-    wide,
+    wide, with_list,
 };
 use hub_views::chat::{self, Friend, all_called, asked, find_words, first_name, label, last_words, others, who_reads};
 use jiff::{Timestamp, ZonedDateTime};
