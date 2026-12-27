@@ -181,6 +181,11 @@ async fn a_password_that_is_easy_to_guess_only_works_in_the_app() {
     // An app would not take such a password. Somebody may have one all the same.
     anna.change_password("battery staple", "123").await.unwrap();
     assert_eq!(anna.password_state().await.unwrap().is_strong, Some(false));
+    let hears = async || {
+        let notices = anna.notices().await.unwrap();
+        notices.iter().any(|notice| notice.title == "Change your password to sign in with a browser")
+    };
+    assert!(hears().await);
     let page = Page::open(&hub).await.unwrap();
     assert_eq!(page.log_in("anna", "123").await.err().unwrap(), None, "it looks like a wrong password");
     let found = hub_client::Hub::find(&hub.running.address.to_string()).await.unwrap();
@@ -188,6 +193,7 @@ async fn a_password_that_is_easy_to_guess_only_works_in_the_app() {
 
     assert!(matches!(anna.change_password("1234", "nine quiet harbours").await, Err(Error::WrongPassword)));
     anna.change_password("123", "nine quiet harbours").await.unwrap();
+    assert!(!hears().await);
     let inside = page.sign_in("anna", "nine quiet harbours").await;
     assert_eq!(inside.session.account_key().as_bytes(), anna.account_key().as_bytes());
     assert!(found.sign_in("anna", "123").await.is_err());

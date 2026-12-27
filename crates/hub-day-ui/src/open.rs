@@ -77,6 +77,7 @@ fn open_window(thing: &Thing, cx: &mut App) {
         (ThingKind::FeatureRequest | ThingKind::HomeRequest, _) => go_to_part("customize", "Feature requests", cx),
         (ThingKind::AddOn, _) => go_to_part("customize", hub_add_ons_ui::PLACE, cx),
         (ThingKind::SetUp, _) if id == "family" => invite(cx),
+        (ThingKind::SetUp, _) if id == "password" => go_to("security", cx),
         (ThingKind::SetUp, _) => go_to("your-home", cx),
         (ThingKind::Contacts, _) => go_to_part("people", "Contacts", cx),
         (ThingKind::Wiki, _) if id.is_empty() => go_to("wiki", cx),

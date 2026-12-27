@@ -1,5 +1,5 @@
-//! What somebody hears about others who might be in their account: a browser that is signed in, and somebody on the
-//! internet who tries passwords. Both only come with browser access, see [`crate::site`].
+//! What somebody hears about signing in with a browser: that one is signed in, that somebody on the internet tries
+//! passwords, and that their own does not work there. All of it only comes with browser access, see [`crate::site`].
 
 use std::sync::Arc;
 
@@ -7,7 +7,7 @@ use hub_live::{Live, To};
 use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::{
     DeviceKind,
-    notices::{Does, NOTICES, Notice, Press, Pressed, Weight},
+    notices::{Does, NOTICES, Notice, Press, Pressed, Thing, ThingKind, Weight},
 };
 use hub_vault::{DEVICES, Vault, VaultError};
 use serde_json::{Value, json};
@@ -43,6 +43,17 @@ impl SignIns {
             );
             let id = format!("guesses@{}", asked.today());
             all.push(notice(id, "Someone is trying to guess your password".into(), text, Weight::Matters));
+        }
+        // Whoever needs a browser has none of their own devices at hand, so then it is too late to change it.
+        if self.vault.from_anywhere().await?.browsers {
+            let words = match self.vault.password_state(asked.user).await?.is_strong {
+                Some(true) => return Ok(all),
+                Some(false) => "Yours is easy to guess, so it only works in the app.",
+                None => "Your current one only works in the app.",
+            };
+            let title = "Change your password to sign in with a browser".into();
+            let opens = Some(Thing::new(ThingKind::SetUp, "password"));
+            all.push(Notice { opens, ..notice("password".into(), title, words.into(), Weight::Matters) });
         }
         Ok(all)
     }
