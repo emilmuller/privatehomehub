@@ -1562,7 +1562,8 @@ async fn helpers_write_to_each_other_and_to_the_chat() {
     until(&ai, hotel, "that it has heard about dinner", has_read).await;
     let details = until_idle(&ai, id).await;
     let reports = |details: &ConversationDetails| {
-        let is_report = |entry: &&Entry| matches!(&entry.body, EntryBody::Notice { text, .. } if text.ends_with("finished"));
+        let is_report =
+            |entry: &&Entry| matches!(&entry.body, EntryBody::Notice { text, .. } if text.ends_with("finished"));
         details.entries.iter().filter(is_report).count()
     };
     assert_eq!((reports(&details), answers(&details).pop().unwrap().as_str()), (2, "They know."));
@@ -1594,8 +1595,7 @@ async fn a_long_job_has_a_plan_and_goes_on_to_the_end() {
     let ai = emil.ai();
     let id = new_chat(&ai).await;
     let remarks = |details: &ConversationDetails| {
-        let is_remark =
-            |entry: &&Entry| matches!(&entry.body, EntryBody::Notice { text, .. } if text == "The plan has open steps.");
+        let is_remark = |entry: &&Entry| matches!(&entry.body, EntryBody::Notice { text, .. } if text == "The plan has open steps.");
         details.entries.iter().filter(is_remark).count()
     };
     ai.say(id, "Compare the offers").await.unwrap();
@@ -1628,10 +1628,13 @@ async fn a_message_can_be_written_again() {
             _ if seen.last_is_result() => say("DONE"),
             Some((_, name)) => {
                 let insert = format!("insert into entities (kind, name) values ('note', '{name}')");
-                let input = json!({ "database": "home", "summary": format!("Write about {name}"), "statements": [insert] });
+                let input =
+                    json!({ "database": "home", "summary": format!("Write about {name}"), "statements": [insert] });
                 call("change_data", input)
             }
-            None if last.contains("get help") => call("delegate", json!({ "title": "Cars", "task": "write about cars" })),
+            None if last.contains("get help") => {
+                call("delegate", json!({ "title": "Cars", "task": "write about cars" }))
+            }
             None => say("OK"),
         }
     })
@@ -1684,9 +1687,7 @@ async fn a_message_can_be_written_again() {
     assert_eq!((now.len(), now[0].0, now[1].1.as_str()), (2, boats.0, "write about planes"));
     let heard = hears(&model);
     assert!(heard.contains("What you changed there is undone.") && !heard.contains("trains"), "{heard}");
-    let is_told = |entry: &Entry| {
-        matches!(&entry.body, EntryBody::Notice { text, .. } if text == "Changes since the replaced message: undone")
-    };
+    let is_told = |entry: &Entry| matches!(&entry.body, EntryBody::Notice { text, .. } if text == "Changes since the replaced message: undone");
     assert!(details.entries.iter().any(is_told));
 
     // Another answer to the same message. What the first one did is still there, and the assistant knows.
@@ -1700,7 +1701,8 @@ async fn a_message_can_be_written_again() {
 
     // Whatever was done since goes away together, also by helpers and for a message that is not there any more.
     ai.say(id, "get help").await.unwrap();
-    let is_back = |entry: &Entry| matches!(&entry.body, EntryBody::Notice { text, .. } if text.contains("“Cars” finished"));
+    let is_back =
+        |entry: &Entry| matches!(&entry.body, EntryBody::Notice { text, .. } if text.contains("“Cars” finished"));
     let has_cars = |details: &ConversationDetails| details.entries.iter().any(is_back);
     until(&ai, id, "the helper", has_cars).await;
     assert_eq!(notes().await, ["boats", "cars", "planes", "planes"]);
@@ -1719,7 +1721,9 @@ async fn a_message_can_be_written_again() {
 async fn chats_write_to_each_other() {
     let hub = TestHub::start().await;
     let (emil, kim) = family(&hub).await;
-    let tell = |to: String, wait: bool| call("tell", json!({ "to": to, "text": "It is on 12 June now. Does that work?", "wait": wait }));
+    let tell = |to: String, wait: bool| {
+        call("tell", json!({ "to": to, "text": "It is on 12 June now. Does that work?", "wait": wait }))
+    };
     model(&emil, 100_000, move |seen| {
         let last = seen.last();
         match () {
@@ -1736,7 +1740,9 @@ async fn chats_write_to_each_other() {
         let id = new_chat(ai).await;
         ai.say(id, "Hello").await.unwrap();
         until_idle(ai, id).await;
-        ai.change(id, &ConversationChange { title: Some(title.into()), ..ConversationChange::default() }).await.unwrap();
+        ai.change(id, &ConversationChange { title: Some(title.into()), ..ConversationChange::default() })
+            .await
+            .unwrap();
         id
     };
     let ai = emil.ai();
@@ -1744,7 +1750,8 @@ async fn chats_write_to_each_other() {
     let secret = named(&kim.ai(), "Secret").await;
 
     ai.say(wedding, "Ask in catering").await.unwrap();
-    let has_heard = |details: &ConversationDetails| answers(details).last().is_some_and(|last| last.contains("caterer"));
+    let has_heard =
+        |details: &ConversationDetails| answers(details).last().is_some_and(|last| last.contains("caterer"));
     let details = until(&ai, wedding, "the answer", has_heard).await;
     assert_eq!(messages(&details), [("Message from “Catering”", "They can come")]);
     let details = until_idle(&ai, catering).await;
