@@ -88,7 +88,7 @@ impl Notifications {
     fn quiet(cx: &App) -> impl IntoElement + use<> {
         let (words, place) = QUIET;
         let open = place.map(|(name, url)| Link::new("quiet", name, move |_, _, cx: &mut App| cx.open_url(url)));
-        let icon = Icon::Moon.size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let icon = row_icon(Icon::Moon, cx);
         let open = open.into_iter().map(IntoElement::into_any_element).collect();
         Card::new().flush().child(row(icon, DO_NOT_DISTURB, words, open, true, cx))
     }

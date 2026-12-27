@@ -151,7 +151,14 @@ impl FilesHere {
                     format!("This file can't be opened right now. Another program may be using it. {why}")
                 }
             };
-            row(Icon::Error.size(px(24.)), problem.name.clone(), words, Vec::new(), index == 0, cx)
+            row(
+                row_icon(Icon::Error, cx).text_color(cx.style().colors.critical),
+                problem.name.clone(),
+                words,
+                Vec::new(),
+                index == 0,
+                cx,
+            )
         });
         let rows: Vec<_> = rows.collect();
         let forget = Button::new("forget", "OK").on_click(|_, _, cx| drives::with_mine(cx, Drive::forget_notices));
