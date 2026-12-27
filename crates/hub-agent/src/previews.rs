@@ -28,9 +28,9 @@ const TRIES: u32 = 4;
 /// Every part of the hub asks the database when somebody wants to see one, so not more than this many at the same time.
 pub const AT_ONCE: usize = 2;
 
-/// So many days ago, and so many things. Whoever writes down a whole year that is over means it.
-const RECENT: i32 = 30;
+/// Whoever writes down a whole year that is over, or what happened so many years ago, means it.
 const MOST_IN_THE_PAST: usize = 3;
+const LONG_AGO: i32 = 3;
 
 /// The changes that a call would make.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,8 +96,9 @@ fn in_the_past(over: &[Over], today: Date) -> Vec<Notice> {
         let written = |day: Date| day.strftime("%A %-d %B %Y").to_string();
         let mut text = format!("It's on {}.", written(*on));
         let years = (0..=8).filter_map(|more| Date::new(today.year() + more, on.month(), on.day()).ok());
-        // Somebody who writes down what has just happened knows which day that was.
-        let next = years.into_iter().find(|day| *day >= today).filter(|_| *on < today.saturating_sub(RECENT.days()));
+        // The nearer one is more likely: in December, somebody means the next January, but the last November.
+        let is_nearer = |day: &Date| (*day - today).get_days() < (today - *on).get_days();
+        let next = years.into_iter().find(|day| *day >= today).filter(is_nearer);
         text.extend(next.map(|day| format!(" Did you mean {}?", written(day))));
         Notice {
             id: format!("past:{id}"),
@@ -114,7 +115,8 @@ fn in_the_past(over: &[Over], today: Date) -> Vec<Notice> {
             presses: vec![],
         }
     };
-    over.iter().take(MOST_IN_THE_PAST).map(notice).collect()
+    let since = today.saturating_sub(LONG_AGO.years());
+    over.iter().filter(|over| over.on >= since).take(MOST_IN_THE_PAST).map(notice).collect()
 }
 
 /// What a change leads to, for the AI. Whatever is private is only told if `may_be_private`.
@@ -163,7 +165,9 @@ mod tests {
             told("Flu shot", date(2026, 12, 21)),
             "It leads to:\n- “Flu shot” is in the past: It's on Monday 21 December 2026.\n"
         );
+        assert!(told("Dentist", date(2026, 11, 10)).ends_with("It's on Tuesday 10 November 2026.\n"));
         assert!(told("Leap", date(2024, 2, 29)).ends_with("Did you mean Tuesday 29 February 2028?\n"));
+        assert_eq!(told("Wedding", date(1985, 6, 8)), "");
     }
 
     #[test]
