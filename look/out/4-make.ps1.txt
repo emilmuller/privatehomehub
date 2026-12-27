@@ -1,0 +1,10 @@
+
+
+    Directory: D:\skill
+
+
+Mode                 LastWriteTime         Length Name                                                                 
+----                 -------------         ------ ----                                                                 
+-a----        12/27/2026   3:56 PM            877 weekly-menu.zip                                                      
+
+
