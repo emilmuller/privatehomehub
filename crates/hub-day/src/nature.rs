@@ -67,7 +67,7 @@ and sometimes its place, in any language. Answer with one line for each: its num
 apply, or - if none does. Nothing else.\n\
 O: it is outdoors, and rain would spoil it.\n\
 V: someone comes to their home for it and has to be let in, such as a plumber or a delivery. Not friends or family.\n\
-A: whoever goes is away from home day and night, such as on a journey or staying with grandparents. Not when somebody \
+A: whoever goes is away from home day and night, such as on a journey or staying with grandparents. Not when someone \
 comes to stay with them.\n\
 H: nobody has to take a child there, because it is at home, online or during school.\n\
 I: one of them is ill or injured then and has to rest. Not an appointment, a birthday or an illness that is over.\n\
