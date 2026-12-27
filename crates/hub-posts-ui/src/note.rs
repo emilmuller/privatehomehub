@@ -89,7 +89,7 @@ pub struct Foot {
     pub more: Option<(usize, OnPress)>,
     /// Lets somebody write another one there.
     pub adds: Option<OnPress>,
-    /// What the assistant offers to do about it, or did. There is no room for much else then.
+    /// What the assistant offers to do about it, or did. On a narrow note, there is no room for much else then.
     pub offer: Option<AnyElement>,
     /// What the hub made of it by itself, as a sign, and in words for whoever points at it.
     pub came: Option<(Icon, SharedString)>,
@@ -198,9 +198,10 @@ pub fn paper_with(
 /// From whom it is, when it is over, and that people said something about it.
 fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer, came }: Foot, cx: &App) -> AnyElement {
     let style = cx.style();
-    let is_free = offer.is_none();
+    let is_wide = width >= wide(290.);
+    let has_words = is_wide || offer.is_none();
     let has_face = has_face(width);
-    let has_talk = (more.is_none() && is_free) || width >= wide(290.);
+    let has_talk = is_wide || (more.is_none() && offer.is_none());
     let sign = |icon: Icon, count: usize| {
         (count > 0 && has_talk).then(|| {
             div()
@@ -212,7 +213,7 @@ fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer, came }:
                 .child(count.to_string())
         })
     };
-    let came = came.filter(|_| is_free).map(|(icon, words)| {
+    let came = came.filter(|_| has_words).map(|(icon, words)| {
         let sign = div().id("came").flex_none().child(icon.size(px(12.)).plain().text_color(ink));
         sign.tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
     });
@@ -229,10 +230,11 @@ fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer, came }:
         .text_caption(&style)
         .text_color(ink)
         .when(has_face, |this| this.child(Avatar::new(note.author.name.clone()).of(note.author.id).size(LEAST_FACE)))
-        .child(match offer {
-            None => div().flex_1().min_w_0().truncate().child(words),
-            Some(offer) => div().flex().flex_1().min_w_0().justify_end().child(offer),
+        .when(has_words, |this| {
+            let words = div().truncate().child(words);
+            this.child(if offer.is_some() { words.flex_none() } else { words.flex_1().min_w_0() })
         })
+        .children(offer.map(|offer| div().flex().flex_1().min_w_0().justify_end().child(offer)))
         .children(came)
         .children(sign(Icon::Loved, note.talk.hearts.len()))
         .children(sign(Icon::Comment, note.talk.comments.len()))

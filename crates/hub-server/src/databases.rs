@@ -7,7 +7,7 @@ use hub_postgres::{AccountDatabases, Database, Engine, Snapshots, close_shared_d
 use hub_protocol::Audience;
 use hub_vault::Vault;
 use sqlx::{
-    PgPool,
+    AssertSqlSafe, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 
@@ -30,7 +30,6 @@ pub struct Databases {
     pub plugins: PgPool,
     pub wiki: PgPool,
     pub contacts: PgPool,
-    pub add_ons: PgPool,
     pub libraries: PgPool,
 }
 
@@ -85,6 +84,32 @@ impl<'a> Opener<'a> {
         database.ensure(&self.administrator).await?;
         Ok(database.pool(self.admin))
     }
+
+    /// Removes what is left of the pages that other homes could send as a copy before the first public version: their own
+    /// database, the copies in which people tried them, and the roles that they had. A role that a restore point still
+    /// mentions stays until that is gone, and nobody can sign in with it.
+    async fn forget_add_ons(&self) -> anyhow::Result<()> {
+        let left = "select quote_ident(datname) from pg_database
+            where pg_get_userbyid(datdba) = 'hub_add_ons' or datname ~ '_trying_[0-9a-f]{32}$'";
+        let left: Vec<String> = sqlx::query_scalar(left).fetch_all(&self.administrator).await?;
+        for database in left {
+            let drop = AssertSqlSafe(format!("drop database if exists {database} with (force)"));
+            sqlx::raw_sql(drop).execute(&self.administrator).await?;
+        }
+        let roles = "do $$
+            declare role text;
+            begin
+                for role in select rolname from pg_roles where rolname ~ '^(hub_add_ons|guest_[0-9a-f]{32})$' loop
+                    begin
+                        execute format('drop role %I', role);
+                    exception when dependent_objects_still_exist then
+                        execute format('alter role %I nologin', role);
+                    end;
+                end loop;
+            end $$";
+        sqlx::raw_sql(roles).execute(&self.administrator).await?;
+        Ok(())
+    }
 }
 
 impl Databases {
@@ -132,7 +157,6 @@ impl Databases {
         let accounts = AccountDatabases::new(admin.clone(), move |role| {
             passwords.database_password(role).map_err(|error| sqlx::Error::Configuration(error.into()))
         });
-        home.open_door(&accounts);
         let circles = Circles::open(opener.open("circles", 5).await?, live.clone()).await?;
         let this = Self {
             engine: None,
@@ -149,9 +173,9 @@ impl Databases {
             plugins: opener.open("plugins", 5).await?,
             wiki: opener.open("wiki", 20).await?,
             contacts: opener.open("contacts", 10).await?,
-            add_ons: opener.open("add_ons", 8).await?,
             libraries: opener.open("libraries", 5).await?,
         };
+        opener.forget_add_ons().await?;
         opener.administrator.close().await;
         Ok(this)
     }

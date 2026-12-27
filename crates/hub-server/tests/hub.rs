@@ -7,7 +7,7 @@ mod common;
 use common::{TestHub, ai_role, connect, family, form, hears, owner, refusal};
 use futures::StreamExt;
 use hub_client::{
-    Error, Hub as FoundHub, SavedSession, Session,
+    Error, Hub as FoundHub, ItIsMe, SavedSession, Session,
     protocol::{
         Audience, ChangePlace, Changed, HubLink, LinkPurpose, Location, NewPlace, ProblemCode, RestorePointReason,
         Role, SavePlace,
@@ -275,6 +275,49 @@ async fn staying_signed_in_and_recovering() {
     assert!(matches!(found.sign_in("emil", "correct horse").await, Err(Error::WrongPassword)));
     assert!(matches!(found.sign_in_with_code(&session.save(), "4711").await, Err(Error::NoCode)));
     found.sign_in("emil", "a new password").await.unwrap();
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn changing_the_password() {
+    let hub = TestHub::start().await;
+    let session = owner(&hub).await;
+    let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
+    let phone = found.sign_in("emil", "correct horse").await.unwrap();
+    let old = || ItIsMe::Password("correct horse".into());
+    session.choose_code("4711").await.unwrap();
+    phone.choose_code("1234").await.unwrap();
+
+    // Being signed in is not enough, and neither is the code of this device.
+    for wrong in ["wrong horse", "4711"] {
+        let refused = session.change_password(ItIsMe::Password(wrong.into()), "somebody else's idea", true).await;
+        assert!(matches!(refused, Err(Error::WrongPassword)), "{refused:?}");
+    }
+
+    // A link to choose another one is of no use after that.
+    let maintenance = Maintenance::open(&Config { listen: hub.running.address, ..hub.config.clone() }).await.unwrap();
+    let link = maintenance.recover("emil").await.unwrap();
+    maintenance.close().await.unwrap();
+    session.change_password(old(), "a new password", false).await.unwrap();
+    assert!(found.inspect(&link).await.is_err());
+    assert!(matches!(found.sign_in("emil", "correct horse").await, Err(Error::WrongPassword)));
+
+    // Everything that is private still opens, and nobody was signed out.
+    let other = found.sign_in("emil", "a new password").await.unwrap();
+    assert_eq!(other.account_key().as_bytes(), session.account_key().as_bytes());
+    phone.me().await.unwrap();
+    assert_eq!(session.devices().await.unwrap().len(), 3);
+
+    // This time somebody else knows the password.
+    let new = ItIsMe::Password("a new password".into());
+    session.change_password(new, "yet another password", true).await.unwrap();
+    assert_eq!(session.devices().await.unwrap().len(), 1);
+    for gone in [&phone, &other] {
+        assert!(gone.me().await.unwrap_err().is_signed_out());
+    }
+    assert!(matches!(found.sign_in_with_code(&phone.save().locked(), "1234").await, Err(Error::NoCode)));
+    session.lock().await.unwrap();
+    found.sign_in_with_code(&session.save().locked(), "4711").await.unwrap();
     hub.running.stop().await.unwrap();
 }
 

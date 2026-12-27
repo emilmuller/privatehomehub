@@ -6,7 +6,7 @@ use std::{fs, net::SocketAddr, path::Path};
 use hub_pretend_mail::PretendMail;
 
 use crate::{
-    add_ons, connectors, contacts, facts,
+    connectors, contacts, facts,
     family::{Family, sign_in},
     files, groups, house, keepsakes, mail, places, posts, pretend_ai, to_do, wiki,
 };
@@ -27,8 +27,6 @@ const GROUP: &str = "has-a-group";
 const CONNECTORS: &str = "has-connectors";
 /// Only the friends lack one. The family gets it before everything else.
 const ASSISTANT: &str = "has-an-assistant";
-/// The same for the page that they send.
-const ADD_ON: &str = "has-an-add-on";
 
 /// For a new family, which gets all of it while it moves in.
 pub fn has_everything(data: &Path) -> anyhow::Result<()> {
@@ -46,7 +44,6 @@ pub fn has_everything(data: &Path) -> anyhow::Result<()> {
         FACTS,
         GROUP,
         ASSISTANT,
-        ADD_ON,
         CONNECTORS,
     ]
     .into_iter()
@@ -138,13 +135,6 @@ pub async fn bring_friends(friends: SocketAddr, family: SocketAddr, data: &Path)
     if lacks(data, ASSISTANT)? {
         let kari = sign_in(friends, "kari").await?;
         pretend_ai::connect(&kari, family).await?;
-        kari.sign_out().await?;
-    }
-    if lacks(data, ADD_ON)? {
-        let kari = sign_in(friends, "kari").await?;
-        if let Some(home) = kari.homes().await?.homes.first() {
-            add_ons::send_plants(&kari, home.id).await?;
-        }
         kari.sign_out().await?;
     }
     Ok(())

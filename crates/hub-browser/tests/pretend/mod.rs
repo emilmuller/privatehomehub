@@ -16,13 +16,14 @@ use axum::{
 };
 use futures::future::BoxFuture;
 use hub_browser::{
-    Browsers, Held, Helps, Internet, Keep, PasskeyAnswer, Press, Profile, Progress, Reach, Sight, Tab, View, WayIn,
+    Browsers, Held, Helps, Internet, Keep, PasskeyAnswer, Press, Profile, Progress, Reach, Sight, Tab, ThisComputer,
+    View, WayIn,
 };
 use hub_passkey::{Ask, Authenticator, New, Verifies, pretend::Pretend};
 use parking_lot::{Mutex, MutexGuard};
 use uuid::Uuid;
 
-const HERE: Reach = Reach { this_computer: true, internet: Internet::Only(Vec::new()) };
+const HERE: Reach = Reach { this_computer: ThisComputer::Everything, internet: Internet::Only(Vec::new()) };
 
 const STYLE: &str = "<!doctype html><meta charset=utf-8><style>* { margin: 0 } .line { position: absolute; left: 20px; \
                      height: 30px } .line input:not([type=checkbox]), .line select { position: absolute; left: 300px; \

@@ -783,17 +783,6 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/notices/take-back", &["mail/threads"], r#"{"id":"mail:a","with":{"needs_no_answer":"$id"}}"#),
     ("POST", "/notices/take-back", &["mail/drafts"], r#"{"id":"mail:a","with":{"send_again":"$id"}}"#),
     ("POST", "/notices/take-back", &["calendar/events"], r#"{"id":"day:a","with":"$id"}"#),
-    // Sending what somebody else has to another home, and what other homes have sent.
-    ("POST", "/add-ons/send", &["screens"], r#"{"screen":"$id","home":"$id","note":"","mark":""}"#),
-    (
-        "POST",
-        "/add-ons/requests",
-        &["features"],
-        r#"{"home":"$id","request":"$id","title":"mine","missing":"mine","idea":"mine"}"#,
-    ),
-    ("PUT", "/add-ons/requests/{id}", &[], r#"{"is_dismissed":true}"#),
-    ("POST", "/add-ons/{id}/try", &[], r#"{"audience":"home"}"#),
-    ("POST", "/add-ons/{id}/add", &[], r#"{"audience":"home"}"#),
     // What people want the hub to be able to do.
     ("PUT", "/features/{id}", &[], r#"{"title":"mine","missing":"mine","idea":"mine","audience":"home"}"#),
     (
@@ -1509,7 +1498,6 @@ const WITHOUT_IDS: &[&str] = &[
     "/chats/archive",
     "/chats/identity",
     // Other homes ask for these, see `another_hub_asks`.
-    "/add-ons",
     "/card",
     "/changed",
     "/goodbye",

@@ -20,7 +20,7 @@ use crate::{
     BrowserError, Result,
     cdp::{Connection, Event, GONE},
     deed::{Alone, Along, Deed, Plan, Target as Used},
-    gate::{Gate, Internet, Reach, is_this_computer},
+    gate::{Gate, Internet, Reach, ThisComputer, is_this_computer},
     keys::Key,
     passkeys,
     view::{Press, Shown, Sight, Size, View},
@@ -334,7 +334,7 @@ impl Tab {
         self.connection.call(Some(&session), "Page.enable", json!({})).await?;
         let passkeys = self.say_passkeys(&session).await?;
         let page = Page { target: target.into(), session, passkeys };
-        if self.reach().this_computer {
+        if self.reach().this_computer == ThisComputer::Everything {
             // Whoever makes a page wants to know what goes wrong on it.
             self.connection.call(Some(&page.session), "Runtime.enable", json!({})).await?;
             self.connection.call(Some(&page.session), "Log.enable", json!({})).await?;
@@ -568,8 +568,8 @@ impl Tab {
             Step::Type { into, text, enter } => {
                 let (page, number) = self.owner(*into)?;
                 // Whoever makes a page that asks for a password has to try it. Everywhere else they are for people.
-                let is_mine =
-                    self.reach().this_computer && self.address().await?.host_str().is_some_and(is_this_computer);
+                let is_mine = self.reach().this_computer == ThisComputer::Everything
+                    && self.address().await?.host_str().is_some_and(is_this_computer);
                 let is_open = self.ask(&page, &format!("__hub.focus({number}, {}, {is_mine})", json!(text))).await?;
                 if is_open == false {
                     // It says so already.

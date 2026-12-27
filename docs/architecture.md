@@ -122,10 +122,6 @@ flowchart LR
     server --> weather[hub-weather]
     server --> plugins[hub-plugins]
     server --> features[hub-features]
-    server --> addons[hub-add-ons]
-    addons --> screens2[hub-screens]
-    addons --> features
-    addons --> homes2[hub-homes]
     agent --> features
     features --> internet
     features --> notice
@@ -318,7 +314,6 @@ flowchart LR
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-contacts` | How to reach people and businesses: phone numbers, email and addresses, the reader for contact files (vCard), and the birthdays that the calendar gets from it. Whoever adds one is the only one who can see it until they share it, and then it moves into the database of those who can. It also keeps which contacts belong to something else, such as an event, for those who can see both. |
 | `hub-facts` | What is good to know about each person, such as a personal number or a shoe size, for those who should know it |
-| `hub-add-ons` | Copies of pages that homes send each other: putting one together, checking one that arrived, trying it in a copy of the database, and adding it with nothing but the access that somebody agreed to. Also the feature requests that homes send each other |
 | `hub-features` | What people want from the hub that it cannot do yet: the feature requests, their way to GitHub, and noticing that one was built |
 | `hub-changes` | The page Activity: puts together what people changed, what the assistant did and what the hub does automatically, makes sentences that people understand of the rows that changed, and says who may undo what. |
 | `hub-tables` | The tables of the databases for people: a list of them, their rows, changes by hand, and what a value looks like |
@@ -389,8 +384,7 @@ flowchart LR
 | `hub-diagrams` | Draws diagrams from Mermaid as SVG, in the app or as `homehub-diagrams`, a program of its own |
 | `hub-format` | Bold text, lists, quotes and links in what somebody writes: which parts look how, what a button does to the text, and the page and the plain text that go out. Knows nothing of the desktop either. |
 | `hub-screens-ui` | The pages of the screens that the AI builds |
-| `hub-add-ons-ui` | The add-ons in Settings > Customize: what one can access, trying it in a window of its own, and the dialog that sends a page to another home |
-| `hub-features-ui` | The feature requests in Settings > Customize: the list, a request with its reasons, the dialog that creates an issue on GitHub, and those that send one to another home and show what arrived |
+| `hub-features-ui` | The feature requests in Settings > Customize: the list, a request with its reasons, and the dialog that creates an issue on GitHub |
 | `hub-apps-ui` | The apps that use the hub: the list, what each may do, and letting new ones in |
 | `hub-connections-ui` | The page **Connections** in the settings, with everything that the hub is connected with, and the dialog that adds more |
 | `hub-connectors-ui` | The connectors of the assistant: signing in, and the rights of each tool. Its `Finder` is how somebody finds anything to connect. Also the form with what a server wants to know, for the chat |
@@ -607,7 +601,7 @@ What to keep in mind: whoever keeps in memory what they have worked out from a d
 
 ### Restore points
 
-A restore point is a copy of the database inside PostgreSQL, made with `create database ... template`. Its label and date are stored as the comment of the copy, so there is no list that could disagree with it. Going back copies the restore point first and then swaps the names in one transaction. The replaced version becomes a restore point too.
+A restore point is a copy of the database inside PostgreSQL, made with `create database ... template`. Its label and date are in the table `restore_points` of the database `postgres`, which only the hub itself can connect to. They must not be the comment of the copy: every database can read the names and comments of all others, and a label can say what somebody has changed in private. Going back copies the restore point first and then swaps the names in one transaction. The replaced version becomes a restore point too.
 
 The hub makes one a day if something changed and keeps the last 14. It also makes one before the AI does something that is hard to undo and keeps the last 20 of those. Restore points made by people stay until somebody removes them.
 
@@ -719,7 +713,6 @@ The hub's AI, and with it everyone at home, can add, change and remove features 
 | Something that always happens | `rules` in a program | the same, `rules.rs` |
 | Which pages there are, their names, icons and order | an `Arrangement` | `arrange.rs`, table `customizations` |
 | A device or a service | a plugin | `hub-plugins` |
-| A page that another home has built | an add-on | `hub-add-ons` |
 | Anything else | a feature request, for the next version | `hub-features` |
 
 There is one way to build something, and that is a program (`hub-screens`). Before we write a feature ourselves, the question is whether the AI could make it as a program, and what is missing for that. Then that is what we build.
@@ -741,19 +734,8 @@ What neither the app nor the AI can do becomes a feature request (`hub-features`
 - **One wish is one request.** Before a new one is saved, a small model compares it with the open ones that the same people can see. The same wish again adds a reason. In a chat, the AI does not say that something was requested before, because that may be private.
 - **GitHub is a way out that only a person takes.** The project is public, so *Create GitHub issue* shows the exact text, marks what looks private (`private_in` in `hub-protocol`), and opens the filled-in page of GitHub. Nothing is public until the person presses the button there, and the hub needs no key for GitHub. The reasons are never part of the text. No tool of the AI and no other app can do this.
 - **The hub finds the issue again** by a short code in its text, and follows it with the public API. Which project that is comes from `--updates-from`, so a fork asks its own. Without a project on GitHub, everything else works the same.
-- **Another home can have it already.** *Send to another home* takes the text of a request there, again only once a person has seen it. There it waits in `hub-add-ons` (`requests.rs`) and not among the feature requests, because the assistant reads those as something that people at home want. Whoever sees it can send a copy of a page that does it, have one built, or add it to their own requests. The answer comes back as an [add-on](#add-ons). It also goes the other way: a changed hub [announces its own features](between-homes.md) with a description and where the code is, and **Request** on the page of that home makes a request of it here, with that reference in it.
+- **Another home can have it already.** A changed hub [announces its own features](between-homes.md) with a description and where the code is, and **Request** on the page of that home makes a request of it here, with that reference in it.
 - **It says when something was built.** After an update, a small model compares the open requests with the release notes. A closed issue counts too. Whoever asked gets a notice with **Try it** and **Reopen**.
-
-### Add-ons
-
-A page that one home has built can go to another one as a copy (`hub-add-ons`). [Sharing a page](#between-homes) is something else: that one runs in the home it belongs to, with the data there. An add-on takes its program along and works with what the other home has.
-
-- **What travels** is a `Package` (`hub-protocol/src/add_ons.rs`): the program, the elements it uses, how its tables look, what it calls its things, and what else it needs, such as "View and edit to-do lists". Nothing that somebody has saved with it. The tables are words that can be checked, never SQL. Whoever sends one sees all of it first, with whatever looks private marked. The hub only sends what they have seen (`Sendable::mark`).
-- **Nothing in it is believed.** The hub that gets it checks everything (`install::read`) and makes the tables itself. The program is a guest in the database (`hub-home/src/guests.rs`): it has a role of its own in PostgreSQL that owns nothing and gets to its own tables and to the parts in `BEHIND` (`needs.rs`) that somebody has agreed to. Everything that shares `entities` is told apart by its kind. So it does not matter what the program says or tries, and nobody has to read it. It also has no devices, doesn't speak to the assistant, and opens nothing here. The mark of a guest stays with every later version, also when the assistant changes the page.
-- **Trying it** happens in a copy of the database (`hub-home/src/trying.rs`), made the same way as a restore point. Only the person who tries it sees the copy. It is deleted with one click, when they add the page, or after a week.
-- **An update** finds the tables that are there, adds what is new and keeps the rest. It says which permissions are new, and that changes made here are replaced. Everything before it is still in the history of the page.
-- **It can stay an idea.** *Build your own* has the assistant read how the add-on works and build a page that fits this home. For the assistant, what is in a package is information from somebody else.
-- **To let add-ons use another part of the hub**, add an `Area` and what stands behind it to `BEHIND`: the kinds, the tables, and only the columns that people would expect. An older hub says that it needs an update.
 
 ## The desktop app
 
@@ -782,6 +764,7 @@ Home, a window with a page of its own, is for computers whose desktop has no pla
 - One of many things that move by themselves, such as a photo on the wall, is drawn with `hub_ui::alone`. It knows nothing of the page and is built again when it is given something else.
 - A view is built again when an entity changes that it read. When many views share one entity and each needs a little of it, take it out with `Entity::aside` and notify only the views that the change is for. `Pictures` does this for photos: with a plain `read`, each photo that arrived had all the others built again.
 - It is the same with a global, but nobody draws because of that alone. After changing one, call `cx.draw_changed()`, or `window.draw_changed()` if only that window shows it. Only the views that read it are built again then. `refresh_windows` and `refresh` build everything in every window, or in that one, so they are only for the style, which everything has. Read a global with `global` or `try_global` while drawing: with `default_global`, nobody knows that the view read it.
+- When the focus moves, only what asked for it is built: what had it, what gets it, and views that ask whether it is in them. Ask the handle (`is_focused`, `contains_focused`) and not the window (`Window::focused`) while drawing, because a view that asks the window is built for every change.
 - Something that everything inside an element has to know, such as whether the toolbar is above it, goes through `Window::with_surroundings`, not through a global that is set while the element draws. A view inside it can be built on its own, and would find nothing there.
 - What changes under the pointer and while something is pressed is only its look: the background, the color of its border and its text, its opacity and its shadow, with `.hover`, `.group_hover`, `.active` and `.group_active`. All looks are in the picture already, so nothing is built when the pointer moves over a list or a row of buttons. They come and go at once, as they do on a Mac (see [motion.md](motion.md)). `look_glides` is for the few that take a moment. A style that changes anything else, such as a size, an `on_hover` with state, or a spring of its own has the whole view built, many times for each control the pointer passes.
 - What moves, grows or fades as a whole is `posed`. The graphics card does it, and nothing is built again. What opens has a name that says how it does that: `pops_out_of` for something small that a click opens, `fades_out` for a menu, `alerts` for what says something above everything else, `appears` for something new in a page, and `shown` for what is there or not. Whoever draws it just leaves it away when it's closed: the last picture of it goes away by itself. `smooth` makes room when something in it comes or goes, and `Order` does for a list. A page is there at once. The times and curves are in `motion.rs`, each with the name of what moves like that on a Mac. Take one of those, and measure a new one before you add it (see [motion.md](motion.md)).
@@ -930,6 +913,8 @@ At the end they spring back with a glint. `spark/moves.rs` in `hub-glass` says w
 **Where home is.** The owner says it once. It is kept in `home`, where the AI can read it, and `HomeLocation` has it for the app. To find an address, the hub asks Photon, which searches OpenStreetMap, and only while the owner is looking for it. If Photon doesn't answer, coordinates alone are enough.
 
 **Who takes care of the hub.** Whoever sets the hub up is its owner, and there is always exactly one. The owner can make others administrators under **People** (`Role` in `hub-protocol`). Administrators invite people, look after those without an account, and change everything that belongs to the hub: settings, updates, backups, plugins and connections. Routes for that take `hub_web::Administrator`, and the app asks `me.role.is_in_charge()`. Only two things are for the owner alone and take `hub_web::Owner`: saying who the administrators are, so that none of them can shut out the others, and the recovery key, because a backup and that key together open everybody's private data. No role lets anybody see what is private to somebody else, and nothing in the hub may make an exception from that. Where this document says that the owner does something, administrators can do it too.
+
+**Another password.** Whoever is signed in can change theirs under *Sign-in and security*. Being signed in is not enough, because somebody else may have found the computer open, so each change comes with a `Proof`: the password so far, or one of their passkeys, for those who have forgotten it. Both begin like signing in and end at `/auth/password/finish`. A PIN is no proof, because four digits are only good enough for the one device they are on, and a browser cannot do it at all. The account key stays the same and is only locked again with the new password, so passkeys, PINs and everything that is encrypted go on as before. Links for a new password that somebody made earlier are void. If others may know the old password, the person can sign out all their other devices along with it. They get a notification either way. Somebody without the password and without a passkey needs a link: from whoever looks after their account, or from `homehub-server recover` on the computer of the hub.
 
 **Children.** Whoever adds a person without an account looks after them (`carers` in `hub-vault`), and administrators always can. When a child gets an account (`Role::Child`), those people go on: they decide what only the person decides otherwise, which is who can find them from other homes and whether photos are searched for their face. They can also sign out the child's devices and make a link for a new password. All of it asks `Vault::decides_for`. The owner of the hub does not come into it, unless nobody is left who looks after the child. The account is as private as any other, with one exception that cannot be avoided: whoever has the link for a new password can sign in with it. So the invitation says that, the child gets a notification for every such link, and every device is signed out when it is used. The assistant knows that it talks to a child, how old it is and whom to send it to (`children.rs` in `hub-agent`), and does not pass on what it hears. One day the parents hand the account over, and it is like any other. That cannot be undone, and nobody can turn the account of a grown-up into one of a child.
 
@@ -1966,7 +1951,7 @@ People of another home have an id here that this hub gave them, so an id from el
 
 - *Calendars* (`hub-calendar/src/homes.rs`) become calendars of the kind `shared`, with their events in the same tables. The two hubs talk CalDAV about them, like any other calendar program, only over the connection between the homes. A home that may only see when something is on gets no titles, places, notes or people.
 - *Albums* and *folders* (`hub-files/src/lending.rs` gives, `elsewhere.rs` receives): `/files/{id}/content` and all the other routes for looking at files fetch them from the other home, also in parts, so apps hardly notice the difference. What is in a folder is asked for when somebody opens it. Whoever may change a folder can do everything in it, but the folder itself keeps its name and place. Photos that others add to an album are kept in a folder with the name of their home.
-- *Pages* that the assistant builds (`hub-screens/src/homes.rs`) run in the home they belong to. The other hub passes on what somebody does there and gets what is to be seen, so a page can be shared whatever it is for. A copy that runs in the other home is an [add-on](#add-ons). Events, photos, files and devices on it have rules of their own and are left out, and so is everything that would speak to the assistant of the other home or open something there. Both hubs leave that out.
+- *Pages* that the assistant builds (`hub-screens/src/homes.rs`) run in the home they belong to. The other hub passes on what somebody does there and gets what is to be seen, so a page can be shared whatever it is for. Events, photos, files and devices on it have rules of their own and are left out, and so is everything that would speak to the assistant of the other home or open something there. Both hubs leave that out.
 - Moving something between two homes would leave one of them without it. So dragging copies.
 - The assistant may work with things of other homes, and with ours that others see. It asks before anything it writes reaches another home (`reaching_homes` in `hub-agent`). For changes to the data, the hub makes them once and takes them back, to see which rows they are and who sees those (`tools/elsewhere.rs`).
 
