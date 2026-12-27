@@ -212,7 +212,8 @@ pub fn way(thing: &Reference, cx: &App) -> Option<Go> {
     // What the assistant made a table for may have no page at all, and people can still see what there is. The pages for
     // talks know all that this person can read, so there is nothing to see of any other.
     let is_talk = matches!(thing.source.as_str(), "messages" | "conversations");
-    way.or_else(|| (!is_talk).then(|| hub_find_ui::show_entry(thing.clone())))
+    way.or_else(|| hub_find_ui::show_on_page(thing))
+        .or_else(|| (!is_talk).then(|| hub_find_ui::show_entry(thing.clone())))
 }
 
 pub fn settings(section: Option<&'static Section>) -> Thing {
