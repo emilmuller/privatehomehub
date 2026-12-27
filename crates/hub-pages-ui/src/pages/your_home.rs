@@ -167,7 +167,7 @@ impl YourHome {
         };
         let pick = on_off("from-anywhere", "Remote access", on, cx, move |on, window, cx| turn(&on, window, cx));
         row(
-            Icon::Globe.size(px(24.)).text_color(cx.style().colors.text_secondary),
+            Icon::Devices.size(px(24.)).text_color(cx.style().colors.text_secondary),
             "Remote access",
             words,
             vec![pick.into_any_element()],
@@ -210,7 +210,7 @@ impl YourHome {
             })
         });
         row(
-            Icon::Globe.size(px(24.)).text_color(cx.style().colors.text_secondary),
+            Icon::Window.size(px(24.)).text_color(cx.style().colors.text_secondary),
             "Browser access",
             words,
             copy.into_iter().chain(pick.map(IntoElement::into_any_element)).collect(),
