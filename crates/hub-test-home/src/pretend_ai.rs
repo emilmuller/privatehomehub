@@ -699,6 +699,8 @@ fn another_time(question: &str, turn: usize, last: &str) -> Say {
 struct Build {
     thinking: &'static str,
     first: &'static str,
+    /// What the tables are for.
+    keeps: &'static str,
     tables: &'static [&'static str],
     screen: Value,
     last: &'static str,
@@ -716,8 +718,7 @@ impl Build {
                 text: self.first,
                 calls: (!self.tables.is_empty())
                     .then(|| {
-                        let tables =
-                            json!({ "database": "home", "summary": "Create a table", "statements": self.tables });
+                        let tables = json!({ "database": "home", "summary": self.keeps, "statements": self.tables });
                         ("change_data", tables)
                     })
                     .into_iter()
@@ -738,6 +739,7 @@ fn plants() -> Build {
     Build {
         thinking: "They forget to water them. I create a table for the plants and a page that says which ones need water.",
         first: "I'll create a page that shows which plants need water today.",
+        keeps: "Keep track of the plants",
         tables: &[
             "create table if not exists plants (id uuid primary key references entities on delete cascade, spot text, \
              every integer not null default 7, watered date not null default current_date, \
@@ -760,6 +762,7 @@ fn loans() -> Build {
     Build {
         thinking: "No page here does that. I create a table for what is lent out, and a page that says who has it.",
         first: "There's nothing like it yet, so I'll create a page.",
+        keeps: "Keep track of what's lent out",
         tables: &[
             "create table if not exists loans (id uuid primary key references entities on delete cascade, \
              borrower text not null, since date not null default current_date, back date)",
@@ -782,6 +785,7 @@ fn game_nights() -> Build {
         thinking: "They want to see who wins. No page keeps track of that yet, so I create a table for the games, and a \
                    page with a chart.",
         first: "There's nothing for game nights yet, so I'll create a page.",
+        keeps: "Keep track of who wins",
         tables: &[
             "create table if not exists games (id uuid primary key default uuidv7(), name text not null, winner uuid \
              references people on delete set null, played date not null default current_date)",
@@ -906,6 +910,7 @@ fn drivers() -> Build {
     Build {
         thinking: "The calendar has no driver for events, so I add a field to every event.",
         first: "Events don't have a driver yet. I'll add that.",
+        keeps: "Keep track of who drives",
         tables: &[
             "create table if not exists drives (id uuid primary key references entities on delete cascade, who uuid \
              references entities on delete set null, seats int)",
@@ -927,6 +932,7 @@ fn sizes() -> Build {
     Build {
         thinking: "Sizes belong on the page of each person, so they can be edited right there.",
         first: "I'll add sizes to the page of each person.",
+        keeps: "Keep track of sizes",
         tables: &[
             "create table if not exists sizes (id uuid primary key references entities on delete cascade, shoes text, \
              clothes text, note text)",
@@ -949,6 +955,7 @@ fn beside_the_calendar() -> Build {
     Build {
         thinking: "They want to see the shopping list while they plan the week.",
         first: "I'll put the shopping list next to the calendar.",
+        keeps: "",
         tables: &[],
         screen: json!({
             "name": "Shopping next to the calendar", "place": "home", "icon": "basket",
@@ -964,6 +971,7 @@ fn notice_board() -> Build {
     Build {
         thinking: "They want something simpler than posts.",
         first: "I'll make a notice board and show it instead of Posts.",
+        keeps: "Keep notices",
         tables: &[
             "create table if not exists notices (id uuid primary key default uuidv7(), text text not null, pinned \
              boolean not null default false)",

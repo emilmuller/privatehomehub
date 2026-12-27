@@ -222,8 +222,9 @@ impl Home {
 }
 
 impl From<Recorded> for Draft {
-    /// What was recorded while something was tried out. New tables are not a part of it.
-    fn from(changes: Recorded) -> Self {
-        Self { changes: Recorded { tables: Vec::new(), ..changes } }
+    /// What was recorded while something was tried out. New tables are not a part of it, and neither is what is in them.
+    fn from(Recorded { tables, mut rows }: Recorded) -> Self {
+        rows.retain(|row| !tables.contains(&row.table));
+        Self { changes: Recorded { tables: Vec::new(), rows } }
     }
 }
