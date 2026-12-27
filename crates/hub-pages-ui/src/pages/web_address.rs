@@ -215,7 +215,11 @@ impl SettingUp {
                     let day = expires.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%-d %B %Y");
                     words(format!("Tailscale asks you to sign in again by {day}."))
                 });
-                address.into_iter().chain([words("Your home can be reached at this address.".into())]).chain(expires).collect()
+                address
+                    .into_iter()
+                    .chain([words("Your home can be reached at this address.".into())])
+                    .chain(expires)
+                    .collect()
             }
             AddressState::Fails { leads_elsewhere } => {
                 let trouble = if *leads_elsewhere {

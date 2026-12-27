@@ -204,8 +204,9 @@ pub struct Scrolling<E> {
 }
 
 impl<E: StatefulInteractiveElement + Element> Scrolling<E> {
-    fn new(inside: E, axis: ScrollbarAxis) -> Self {
-        Self { inside: Some(inside), handle: None, axis, has_bar: true }
+    fn new(mut inside: E, axis: ScrollbarAxis) -> Self {
+        let handle = inside.interactivity().tracked_scroll().cloned();
+        Self { inside: Some(inside), handle, axis, has_bar: true }
     }
 
     /// Without one, something else has to show where it is, such as the years beside all photos.
@@ -363,5 +364,22 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
 
     fn a11y_synthetic_children(&mut self, (inside, _): &mut Self::PrepaintState, builder: &mut A11ySubtreeBuilder) {
         self.inside_mut().a11y_synthetic_children(inside, builder);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_handle_counts_before_and_after() {
+        let handle = ScrollHandle::new();
+        let before = div().id("before").track_scroll(&handle).scrolls();
+        let after = div().id("after").scrolls().track_scroll(&handle);
+        handle.set_offset(point(px(0.), px(-40.)));
+        for scrolling in [before, after] {
+            assert_eq!(scrolling.handle.map(|its| its.offset().y), Some(px(-40.)));
+        }
+        assert!(div().id("alone").scrolls().handle.is_none());
     }
 }

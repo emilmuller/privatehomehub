@@ -1,0 +1,291 @@
+//! Finds something in the app by what people call it, which often is not what the app calls it.
+//!
+//! Every page, every part of one and everything that can be made has a name. Next to that it can say what else people
+//! type when they look for it, such as `font size, bigger text` for the text size, separated by commas. Those words are
+//! in English and Norwegian, like the ones that the hub reads dates in. Nobody ever sees them.
+
+use hub_words::search_key;
+
+/// How well something fits what somebody typed. The best is the least.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Fit {
+    /// The name begins with that.
+    Begins,
+    /// The name has it somewhere.
+    Has,
+    /// The name has all of the words, in another order.
+    HasWords,
+    /// People call it that.
+    Called,
+    /// The name and what people call it have every word that matters: "how do i make the text bigger".
+    Means,
+    /// Every word that matters is somewhere in what people call it, but not in one of the phrases.
+    Touches,
+    /// The same as in `Means`, but one of the words is spelled wrong.
+    Misspelled,
+}
+
+/// Words that say nothing about what somebody looks for.
+const SMALL: [&str; 82] = [
+    "a",
+    "an",
+    "the",
+    "my",
+    "our",
+    "your",
+    "to",
+    "of",
+    "for",
+    "in",
+    "on",
+    "at",
+    "is",
+    "are",
+    "i",
+    "me",
+    "we",
+    "it",
+    "this",
+    "that",
+    "with",
+    "and",
+    "or",
+    "from",
+    "do",
+    "does",
+    "how",
+    "can",
+    "want",
+    "would",
+    "like",
+    "please",
+    "where",
+    "change",
+    "set",
+    "edit",
+    "open",
+    "show",
+    "see",
+    "find",
+    "turn",
+    "use",
+    "choose",
+    "pick",
+    "get",
+    "go",
+    "some",
+    "all",
+    "too",
+    "much",
+    "many",
+    "have",
+    "has",
+    "be",
+    "en",
+    "et",
+    "ei",
+    "min",
+    "mitt",
+    "mine",
+    "til",
+    "av",
+    "pa",
+    "er",
+    "jeg",
+    "vi",
+    "hvordan",
+    "hvor",
+    "kan",
+    "vil",
+    "og",
+    "det",
+    "setting",
+    "settings",
+    "innstillinger",
+    "endre",
+    "bytt",
+    "bytte",
+    "vis",
+    "finn",
+    "apne",
+    "velg",
+];
+/// All of these are the same to whoever looks for how to make something.
+const NEW: [&str; 11] = ["new", "add", "create", "make", "upload", "start", "legg", "ny", "nytt", "lag", "opprett"];
+/// What can stand behind a word without making it another one.
+const ENDINGS: [&str; 8] = ["s", "es", "ed", "er", "en", "et", "r", "ing"];
+/// Shorter words are too close to each other to guess what somebody meant.
+const LONG: usize = 6;
+
+/// What somebody typed.
+pub struct Typed {
+    whole: String,
+    words: Vec<String>,
+    /// Those that say what it is about.
+    that_matter: Vec<String>,
+}
+
+impl Typed {
+    pub fn new(typed: &str) -> Self {
+        let whole = search_key(typed.trim());
+        let words: Vec<String> = words(&whole).collect();
+        let that_matter = words.iter().filter(|word| *word != NEW[0] && !SMALL.contains(&word.as_str()));
+        Self { that_matter: that_matter.cloned().collect(), words, whole }
+    }
+
+    /// How well something fits that has this name, and that people also call one of these. `None` if somebody looks for
+    /// something else.
+    pub fn fits(&self, name: &str, also: &str) -> Option<Fit> {
+        if self.words.is_empty() {
+            return None;
+        }
+        let name = search_key(name);
+        match name.find(&self.whole) {
+            Some(0) => return Some(Fit::Begins),
+            Some(_) => return Some(Fit::Has),
+            None => {}
+        }
+        // "Todo" is "To-do", and "log in" is "Login".
+        let joined = |text: &str| text.chars().filter(|letter| letter.is_alphanumeric()).collect::<String>();
+        let whole = joined(&self.whole);
+        if whole.len() > 2 && joined(&name).starts_with(&whole) {
+            return Some(Fit::Begins);
+        }
+        let name: Vec<String> = words(&name).collect();
+        if self.words.iter().all(|word| name.iter().any(|known| is_same(word, known))) {
+            return Some(Fit::HasWords);
+        }
+        let also = search_key(also);
+        let phrases: Vec<&str> = also.split(',').map(str::trim).filter(|phrase| !phrase.is_empty()).collect();
+        // One or two letters begin far too much.
+        let is_called =
+            |phrase: &&str| **phrase == *self.whole || self.whole.len() > 2 && phrase.starts_with(&self.whole);
+        if phrases.iter().any(is_called) {
+            return Some(Fit::Called);
+        }
+        let phrases: Vec<Vec<String>> = phrases.iter().map(|phrase| words(phrase).collect()).collect();
+        let means = |is_same: fn(&str, &str) -> bool| match self.that_matter.as_slice() {
+            [] => false,
+            [word] if word.len() < 3 => false,
+            // A single word has to be what it is all about. "Photo" is not for the photo of a person.
+            [word] => {
+                let begins = |phrase: &Vec<String>| {
+                    let first = phrase.iter().find(|word| *word != NEW[0] && !SMALL.contains(&word.as_str()));
+                    first.is_some_and(|known| is_same(word, known))
+                };
+                name.iter().any(|known| is_same(word, known)) || phrases.iter().any(begins)
+            }
+            all => {
+                let has_all = |phrase: &[String]| {
+                    all.iter().all(|word| name.iter().chain(phrase).any(|known| is_same(word, known)))
+                };
+                has_all(&[]) || phrases.iter().any(|phrase| has_all(phrase))
+            }
+        };
+        let known = name.iter().chain(phrases.iter().flatten());
+        let touches = self.that_matter.iter().all(|word| known.clone().any(|known| is_same(word, known)));
+        match () {
+            () if means(is_same) => Some(Fit::Means),
+            () if self.that_matter.len() > 1 && touches => Some(Fit::Touches),
+            () if means(is_nearly_same) => Some(Fit::Misspelled),
+            () => None,
+        }
+    }
+}
+
+fn words(text: &str) -> impl Iterator<Item = String> {
+    let words = text.split(|letter: char| !letter.is_alphanumeric()).filter(|word| !word.is_empty());
+    words.map(|word| if NEW.contains(&word) { NEW[0] } else { word }.to_owned())
+}
+
+/// Whether somebody typed this word, or the beginning of it, or another form of it.
+fn is_same(typed: &str, known: &str) -> bool {
+    let is_other_form = |end: &str| known.chars().count() > 2 && ENDINGS.contains(&end);
+    known.starts_with(typed) || typed.strip_prefix(known).is_some_and(is_other_form)
+}
+
+/// The same with one letter too many, missing or wrong, or two of them the wrong way around.
+fn is_nearly_same(typed: &str, known: &str) -> bool {
+    let (typed_letters, known_letters): (Vec<char>, Vec<char>) = (typed.chars().collect(), known.chars().collect());
+    is_same(typed, known)
+        || typed_letters.len() >= LONG
+            && known_letters.len() >= LONG
+            && typed_letters[0] == known_letters[0]
+            && is_one_off(&typed_letters, &known_letters)
+}
+
+fn is_one_off(one: &[char], other: &[char]) -> bool {
+    let (short, long) = if one.len() <= other.len() { (one, other) } else { (other, one) };
+    let same = short.iter().zip(long).take_while(|(a, b)| a == b).count();
+    let (short, long) = (&short[same..], &long[same..]);
+    match long.len() - short.len() {
+        0 if short.is_empty() => true,
+        0 => {
+            short[1..] == long[1..]
+                || short.len() > 1 && short[0] == long[1] && short[1] == long[0] && short[2..] == long[2..]
+        }
+        1 => *short == long[1..],
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fits(typed: &str, name: &str, also: &str) -> Option<Fit> {
+        Typed::new(typed).fits(name, also)
+    }
+
+    #[test]
+    fn what_begins_with_the_words_comes_first() {
+        let fits =
+            |typed| ["New meeting", "Merge all windows", "Start a new meeting"].map(|name| fits(typed, name, ""));
+        assert_eq!(fits("new meeting"), [Some(Fit::Begins), None, Some(Fit::Has)]);
+        assert_eq!(fits("meeting new"), [Some(Fit::HasWords), None, Some(Fit::HasWords)]);
+        assert_eq!(fits("me"), [Some(Fit::Has), Some(Fit::Begins), Some(Fit::Has)]);
+        assert_eq!(fits("new meetings of today"), [None; 3]);
+        assert_eq!(fits(""), [None; 3]);
+    }
+
+    #[test]
+    fn people_find_it_by_what_they_call_it() {
+        let text_size =
+            |typed| fits(typed, "Text size", "font size, bigger text, letters too small, zoom, skriftstørrelse");
+        assert_eq!(text_size("font"), Some(Fit::Called));
+        assert_eq!(text_size("Skriftstørrelse"), Some(Fit::Called));
+        assert_eq!(text_size("how do i make the text bigger?"), Some(Fit::Means));
+        assert_eq!(text_size("small letters"), Some(Fit::Means));
+        assert_eq!(text_size("letters with a small font"), Some(Fit::Touches));
+        assert_eq!(text_size("text"), Some(Fit::Begins));
+        for other in ["text a friend", "small", "how do i", "fo", "too"] {
+            assert_eq!(text_size(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_word_can_be_two() {
+        for typed in ["todo", "to do", "to-do", "ToDo"] {
+            assert_eq!(fits(typed, "To-do", ""), Some(Fit::Begins), "{typed}");
+        }
+        assert_eq!(fits("address", "Location of your home", "our address, we moved"), Some(Fit::Means));
+    }
+
+    #[test]
+    fn adding_and_making_are_the_same() {
+        assert_eq!(fits("add event", "New event", ""), Some(Fit::HasWords));
+        assert_eq!(fits("add photos", "Upload photos", ""), Some(Fit::HasWords));
+        assert_eq!(fits("add photos", "Photos", ""), Some(Fit::Means));
+        assert_eq!(fits("add", "Text size", "bigger text"), None);
+    }
+
+    #[test]
+    fn a_typo_is_forgiven_in_a_long_word() {
+        for typed in ["passwrod", "pasword", "passwordd", "passvord", "change passwrod"] {
+            assert_eq!(fits(typed, "Password", ""), Some(Fit::Misspelled), "{typed}");
+        }
+        assert_eq!(fits("calender", "Calendar", ""), Some(Fit::Misspelled));
+        assert_eq!(fits("lunch", "Open at startup", "launch"), None);
+        assert_eq!(fits("password", "Passport", ""), None);
+    }
+}

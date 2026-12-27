@@ -58,7 +58,7 @@ pub const MAP_SETTINGS: Section =
     Section::new("map-settings", "Map", Icon::Named("map"), |_, cx| cx.new(|_| MapSettings).into())
         .seen(Seen::App)
         .setting()
-        .parts(&[Part::of(DIRECTIONS, Icon::Named("directions"))]);
+        .parts(&[Part::of(DIRECTIONS, Icon::Named("directions")).also("google maps, apple maps, navigation app")]);
 
 const DIRECTIONS: &str = "Open directions in";
 

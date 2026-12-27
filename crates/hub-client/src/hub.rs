@@ -235,10 +235,11 @@ impl Hub {
         let (login, request) = Login::start(code).map_err(|_| Error::Protocol)?;
         let request = login_start(saved.username(), request, &device_key);
         let CodeLoginStarted { login: started, left } = self.post("/auth/login/code", &request).await?;
-        let (signed_in, export_key) = self.finish(login, started, &device_key, None).await.map_err(|error| match error {
-            Error::WrongPassword => Error::WrongCode { left },
-            other => other,
-        })?;
+        let (signed_in, export_key) =
+            self.finish(login, started, &device_key, None).await.map_err(|error| match error {
+                Error::WrongPassword => Error::WrongCode { left },
+                other => other,
+            })?;
         let account_key = AccountKey::unwrap(&sealed.0, &export_key).map_err(|_| Error::NoCode)?;
         let session = self.come_in(signed_in, device_key, account_key, Some(sealed.clone())).await?;
         session.uses_passkey_of(saved);

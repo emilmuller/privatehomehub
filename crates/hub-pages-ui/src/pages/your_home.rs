@@ -20,13 +20,23 @@ pub const YOUR_HOME: Section =
     Section::new("your-home", "Your home", Icon::Home, |window, cx| cx.new(|cx| YourHome::new(window, cx)).into())
         .seen(Seen::By(Audience::Home, &[(Icon::Edit, "Only administrators can change these settings.")]))
         .setting()
+        .also("family name, house, hjemmet")
         .parts(&[
-            Part::of("Remote access", Icon::Home),
-            Part::of("Web address", Icon::Home),
-            Part::of("Browser access", Icon::Home),
+            Part::of("Name of your home", Icon::Home)
+                .titled("Name")
+                .also("rename home, home name, family name, change what the home is called, navn på hjemmet"),
+            Part::of("Location of your home", Icon::Home)
+                .titled("Name")
+                .also("our address, home address, where we live, we moved, adresse, flyttet"),
+            Part::of("Remote access", Icon::Home)
+                .also("away from home, from outside, on vacation, use anywhere, hjemmefra"),
+            Part::of("Web address", Icon::Home)
+                .also("link to my home, url, domain, tailscale, funnel, cloudflare tunnel, reverse proxy, nettadresse"),
+            Part::of("Browser access", Icon::Home)
+                .also("use on my phone, phone app, iphone, android, ipad, tablet, website, mobil, telefon"),
             Part::of("Relay", Icon::Home),
             Part::of("Weather", Icon::Home),
-            Part::of("Start with the computer", Icon::Home),
+            Part::of("Start with the computer", Icon::Home).also("after a power cut, start the hub by itself"),
         ]);
 
 /// What the home is called, where it is, and what else is the same for everybody in it.

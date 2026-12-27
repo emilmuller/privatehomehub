@@ -17,7 +17,7 @@ use std::{
 use futures::{Stream, StreamExt};
 use hub_client::{
     Error, Hub as FoundHub, Session, SignUp,
-    protocol::{BackupOverview, Changed, HubLink, NewBackup, PlaceConfig, ProblemCode},
+    protocol::{Audience, BackupOverview, Changed, HubLink, NewBackup, PlaceConfig, ProblemCode, tables::SetField},
 };
 use hub_postgres::Engine;
 use hub_server::{Config, Hub};
@@ -274,4 +274,18 @@ pub async fn hears(changes: &mut (impl Stream<Item = Changed> + Unpin), topic: &
         false
     };
     tokio::time::timeout(Duration::from_secs(5), heard).await.unwrap_or(false)
+}
+
+/// Writes into a field of a thing.
+pub async fn set_field(session: &Session, thing: uuid::Uuid, of: Audience, title: &str, is: &str) {
+    let field = SetField { of, title: title.into(), is: Some(is.into()), kind: None, before: None };
+    session.set_field(thing, &field).await.unwrap();
+}
+
+/// What somebody sees of a thing, by title.
+pub async fn fields(session: &Session, thing: uuid::Uuid) -> Vec<(Audience, String, String)> {
+    let all = session.fields(thing).await.unwrap().fields.into_iter();
+    let mut all: Vec<_> = all.map(|one| (one.of, one.column.title.clone(), one.is.reads().to_owned())).collect();
+    all.sort_by(|a, b| a.1.cmp(&b.1));
+    all
 }

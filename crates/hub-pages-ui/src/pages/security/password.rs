@@ -31,7 +31,9 @@ impl Password {
 
     fn row(&self, state: PasswordState, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let words = match state.is_strong {
-            Some(false) => "Easy to guess, so it only works in the app. To sign in with a browser, choose a stronger one.".into(),
+            Some(false) => {
+                "Easy to guess, so it only works in the app. To sign in with a browser, choose a stronger one.".into()
+            }
             None => "To sign in with a browser, change your password first.".into(),
             Some(true) => format!("Last changed {}.", ago(state.changed_at)),
         };
@@ -241,7 +243,8 @@ impl Render for Change {
             .disabled(self.busy)
             .when(self.strength.is_none(), |this| this.hint(format!("At least {MIN_PASSWORD_CHARS} characters.")));
         let strength = self.strength.filter(|_| self.trouble(At::New).is_none());
-        let strength = smooth("strength").in_gap(px(8.)).children(strength.map(|strength| password_meter(strength, cx)));
+        let strength =
+            smooth("strength").in_gap(px(8.)).children(strength.map(|strength| password_meter(strength, cx)));
         let pick = cx.listener(|this, on: &bool, _, cx| {
             this.sign_out_others = *on;
             cx.notify();
@@ -257,7 +260,11 @@ impl Render for Change {
                 cx,
                 move |on, window, cx| pick(&on, window, cx),
             )))
-            .child(div().text_caption(&style).child("Turn this on if someone else may know your password. Browsers are always signed out."));
+            .child(
+                div()
+                    .text_caption(&style)
+                    .child("Turn this on if someone else may know your password. Browsers are always signed out."),
+            );
         let save = Button::new("save", "Change password")
             .primary()
             .busy(self.busy)

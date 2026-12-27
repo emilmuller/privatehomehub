@@ -20,6 +20,17 @@ pub struct Reference {
     pub part: Option<Uuid>,
     pub at: Option<Timestamp>,
     pub audience: Audience,
+    /// Where in a document.
+    pub spot: Option<Spot>,
+}
+
+/// A place in a document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Spot {
+    /// Counted from 1.
+    Page(u32),
+    /// Where these words stand.
+    Words(String),
 }
 
 /// Opens it, from the window that is in front.
@@ -78,6 +89,7 @@ impl From<&Found> for Reference {
             part: found.part_id,
             at: found.at,
             audience: found.audience,
+            spot: found.page.map(Spot::Page),
         }
     }
 }
@@ -112,6 +124,11 @@ pub fn icon_of_kind(kind: &str) -> Icon {
         "skill" => Icon::Idea,
         "place" => Icon::Place,
         "to_dos" => Icon::Named("chores"),
+        "task" => Icon::Named("check"),
+        "contact" => Icon::Named("phone"),
+        "project" => Icon::Named("suitcase"),
+        "device" => Icon::Named("smart-home"),
+        "feature_request" => Icon::Idea,
         // The AI may have made a table for it, and its icon may be called like that.
         kind => Icon::named(kind).unwrap_or(Icon::Table),
     }
