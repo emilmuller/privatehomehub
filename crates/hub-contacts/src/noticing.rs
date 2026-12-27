@@ -1,4 +1,4 @@
-//! Says which contacts everyone at home can see since the time when that was so for every new one.
+//! Says whom everyone at home can see since the time when that was so for everybody whom somebody added.
 
 use hub_home::Asking;
 use hub_notice::{Answer, Asked, Lookout};
@@ -41,15 +41,15 @@ impl Lookout for Contacts {
             let open = self.added_openly(asked.person).await.map_err(|error| error.to_string())?;
             let title = match open.len() {
                 0 => return Ok(vec![]),
-                1 => "Everyone at home can see a contact you added earlier".into(),
-                many => format!("Everyone at home can see {many} contacts you added earlier"),
+                1 => "Everyone at home can see someone you added earlier".into(),
+                many => format!("Everyone at home can see {many} people you added earlier"),
             };
             Ok(vec![Notice {
                 id: "earlier".into(),
                 kind: "earlier".into(),
                 icon: "📇".into(),
                 title,
-                text: "New contacts are only visible to you until you share them.".into(),
+                text: "People you add now are only visible to you until you share them.".into(),
                 weight: Weight::Note,
                 at: None,
                 people: vec![],

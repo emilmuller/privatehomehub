@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 
-use hub_home::{ForPeople, Home, Tables};
+use hub_home::{Home, Someone, Tables, stand_in, turn_into};
 use hub_protocol::{
     Audience,
-    contacts::{Contact, ImportedContacts, KnownAs, PersonWays, Way, Ways},
+    contacts::{Contact, ImportedContacts, Is, KnownAs, PersonWays, Way, Ways},
 };
 use jiff::civil::Date;
 use serde_json::{Value, json};
-use sqlx::{Connection, FromRow, PgConnection, types::Json};
+use sqlx::{AssertSqlSafe, Connection, FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
 use crate::Result;
@@ -16,31 +16,37 @@ static TABLES: Tables = Tables::new(
     || sqlx::migrate!(),
     "_contacts_migrations",
     &[
-        ("contacts", "id", "uuid"),
-        ("contacts", "about", "text"),
-        ("contacts", "birthday", "date"),
-        ("contacts", "phones", "jsonb"),
-        ("contacts", "emails", "jsonb"),
-        ("contacts", "addresses", "jsonb"),
-        ("contacts", "links", "jsonb"),
+        ("people", "about", "text"),
+        ("people", "birthday", "date"),
+        ("people", "phones", "jsonb"),
+        ("people", "emails", "jsonb"),
+        ("people", "addresses", "jsonb"),
+        ("people", "links", "jsonb"),
+        ("organizations", "about", "text"),
+        ("organizations", "hours", "text"),
+        ("organizations", "phones", "jsonb"),
+        ("organizations", "emails", "jsonb"),
+        ("organizations", "addresses", "jsonb"),
+        ("organizations", "links", "jsonb"),
         ("known_people", "id", "uuid"),
         ("known_people", "relation", "text"),
         ("known_people", "emails", "jsonb"),
     ],
-)
-.for_people(&[ForPeople {
-    table: "contacts",
-    title: "Contacts",
-    about: "How to reach people and businesses, such as phone numbers and addresses",
-    kind: "contact",
-}]);
+);
 
-/// Puts the table into a database if it needs it.
+/// Everybody in a database who is not at home, and every organization there. Whoever only stands in for somebody is left out.
+const OTHERS: &str = "
+    select id, false as is_organization, about, birthday::text as birthday, '' as hours, phones, emails, addresses, links
+    from people where not at_home and not stands_in
+    union all
+    select id, true, about, null, hours, phones, emails, addresses, links from organizations where not stands_in";
+
+/// Brings the tables of a database up to date.
 pub async fn furnish(home: &Home) -> Result<()> {
     Ok(TABLES.furnish(home).await?)
 }
 
-/// The contacts in one database.
+/// Everybody whom one database knows.
 pub struct Store {
     home: Home,
     audience: Audience,
@@ -50,8 +56,10 @@ pub struct Store {
 struct Row {
     id: Uuid,
     name: String,
+    is_organization: bool,
     about: String,
     birthday: Option<String>,
+    hours: String,
     added_by: Option<Uuid>,
     phones: Json<Value>,
     emails: Json<Value>,
@@ -75,9 +83,11 @@ impl Row {
             id: self.id,
             audience,
             added_by: self.added_by,
+            is: if self.is_organization { Is::Organization } else { Is::Person },
             name: self.name,
             about: self.about,
             birthday: self.birthday.and_then(|day| day.parse().ok()),
+            hours: self.hours,
         }
     }
 }
@@ -118,36 +128,33 @@ impl Store {
         &self.home
     }
 
-    /// Those outside the home, or those who live here. All of them, or only the ones with these ids.
-    async fn rows(connection: &mut PgConnection, live_here: bool, only: Option<&[Uuid]>) -> Result<Vec<Row>> {
-        Ok(sqlx::query_as(
-            "select c.id, e.name, e.added_by, c.about, c.birthday::text, c.phones, c.emails, c.addresses, c.links
-             from contacts c join entities e on e.id = c.id
-             where exists (select from people p where p.id = c.id) = $1 and ($2::uuid[] is null or c.id = any($2))
-             order by lower(e.name), c.id",
-        )
-        .bind(live_here)
-        .bind(only)
-        .fetch_all(connection)
-        .await?)
+    /// All of the others, or only those with these ids.
+    async fn rows(connection: &mut PgConnection, only: Option<&[Uuid]>) -> Result<Vec<Row>> {
+        let rows = format!(
+            "select k.*, e.name, e.added_by from ({OTHERS}) k join entities e on e.id = k.id
+             where $1::uuid[] is null or k.id = any($1) order by lower(e.name), k.id"
+        );
+        Ok(sqlx::query_as(AssertSqlSafe(rows)).bind(only).fetch_all(connection).await?)
     }
 
     pub async fn contact(&self, id: Uuid) -> Result<Option<Contact>> {
-        let rows = Self::rows(&mut *self.home.connection().await?, false, Some(&[id])).await?;
+        let rows = Self::rows(&mut *self.home.connection().await?, Some(&[id])).await?;
         Ok(rows.into_iter().next().map(|row| row.contact(self.audience)))
     }
 
-    /// What somebody has linked this one with as if it were a person at home, such as the AI with an event.
+    /// What somebody has linked this one with as if they were at home, such as the AI with an event.
     pub async fn attends(&self, id: Uuid) -> Result<Vec<Uuid>> {
         let events = sqlx::query_scalar("select to_id from links where from_id = $1 and relation = 'attends'");
         Ok(events.bind(id).fetch_all(&mut *self.home.connection().await?).await?)
     }
 
-    /// The contacts that `person` added when everyone at home could see every new one.
+    /// Whom `person` added when everyone at home could see every new one.
     pub async fn added_openly(&self, person: Uuid) -> Result<Vec<Uuid>> {
         Ok(sqlx::query_scalar(
-            "select e.id from contacts c join entities e on e.id = c.id
-             where e.added_by = $1 and not exists (select from people p where p.id = c.id)
+            "select e.id from entities e
+             where e.added_by = $1
+               and (exists (select from people p where p.id = e.id and not p.at_home and not p.stands_in)
+                   or exists (select from organizations o where o.id = e.id and not o.stands_in))
                and e.created_at < (select installed_on from _contacts_migrations where version = 3)
              order by lower(e.name), e.id",
         )
@@ -158,13 +165,21 @@ impl Store {
 
     /// All of them, or only those with these ids.
     pub async fn contacts(&self, only: Option<&[Uuid]>) -> Result<Vec<Contact>> {
-        let rows = Self::rows(&mut *self.home.connection().await?, false, only).await?;
+        let rows = Self::rows(&mut *self.home.connection().await?, only).await?;
         Ok(rows.into_iter().map(|row| row.contact(self.audience)).collect())
     }
 
+    /// How to reach those at home.
     pub async fn people(&self) -> Result<Vec<PersonWays>> {
-        let rows = Self::rows(&mut *self.home.connection().await?, true, None).await?;
-        Ok(rows.into_iter().map(|row| PersonWays { person: row.id, ways: row.ways() }).collect())
+        let rows: Vec<Row> = sqlx::query_as(
+            "select p.id, false as is_organization, p.about, null::text as birthday, '' as hours, p.phones, p.emails,
+                 p.addresses, p.links, e.name, e.added_by
+             from people p join entities e on e.id = p.id where p.at_home order by p.id",
+        )
+        .fetch_all(&mut *self.home.connection().await?)
+        .await?;
+        let ways = rows.into_iter().map(|row| PersonWays { person: row.id, ways: row.ways() });
+        Ok(ways.filter(|person| !person.ways.is_empty()).collect())
     }
 
     pub async fn save(&self, contact: &Contact) -> Result<()> {
@@ -175,11 +190,12 @@ impl Store {
         Ok(())
     }
 
-    /// Whether there was one. Somebody who lives here is never removed like this.
+    /// Whether there was one. Somebody at home is never removed like this.
     pub async fn remove(&self, id: Uuid) -> Result<bool> {
         let gone = sqlx::query(
-            "delete from entities where id = $1 and exists (select from contacts c where c.id = $1)
-                 and not exists (select from people p where p.id = $1)",
+            "delete from entities where id = $1
+                 and (exists (select from people p where p.id = $1 and not p.at_home and not p.stands_in)
+                     or exists (select from organizations o where o.id = $1 and not o.stands_in))",
         )
         .bind(id)
         .execute(&mut *self.home.connection().await?)
@@ -187,12 +203,10 @@ impl Store {
         Ok(gone.rows_affected() > 0)
     }
 
-    /// Whether they live here.
+    /// Whether they are at home.
     pub async fn save_person(&self, PersonWays { person, ways }: &PersonWays) -> Result<bool> {
         let saved = sqlx::query(
-            "insert into contacts (id, phones, emails, addresses, links) select id, $2, $3, $4, $5 from people where id = $1
-             on conflict (id) do update set phones = excluded.phones, emails = excluded.emails,
-                 addresses = excluded.addresses, links = excluded.links",
+            "update people set phones = $2, emails = $3, addresses = $4, links = $5 where id = $1 and at_home",
         )
         .bind(person)
         .bind(json(&ways.phones))
@@ -208,7 +222,7 @@ impl Store {
     pub async fn import(&self, cards: Vec<Contact>) -> Result<ImportedContacts> {
         let mut connection = self.home.connection().await?;
         let mut tx = connection.begin().await?;
-        let there = Self::rows(&mut tx, false, None).await?;
+        let there = Self::rows(&mut tx, None).await?;
         let mut there: HashMap<String, Contact> =
             there.into_iter().map(|row| (row.name.to_lowercase(), row.contact(self.audience))).collect();
         let mut counts = ImportedContacts::default();
@@ -225,6 +239,7 @@ impl Store {
             if known.about.is_empty() {
                 known.about = card.about;
             }
+            *known = known.clone().clean();
             if *known == before {
                 counts.known += 1;
             } else {
@@ -238,17 +253,22 @@ impl Store {
 
     /// Everybody in this database, with their addresses.
     pub async fn everybody(&self) -> Result<Vec<Somebody>> {
-        let rows: Vec<(Uuid, String, Option<Json<Value>>, bool)> = sqlx::query_as(
-            "select e.id, e.name, c.emails, p.id is not null
-             from entities e left join contacts c on c.id = e.id left join people p on p.id = e.id
-             where c.id is not null or p.id is not null",
+        let rows: Vec<(Uuid, String, Json<Value>, bool, bool)> = sqlx::query_as(
+            "select e.id, e.name, k.emails, k.at_home, k.is_organization
+             from (select id, emails, at_home, false as is_organization from people where not stands_in
+                   union all select id, emails, false, true from organizations where not stands_in) k
+             join entities e on e.id = k.id",
         )
         .fetch_all(&mut *self.home.connection().await?)
         .await?;
         let audience = self.audience;
-        let one = |(id, name, emails, lives_here): (_, _, Option<Json<Value>>, _)| {
-            let emails = emails.map(|emails| addresses(&emails)).unwrap_or_default();
-            Somebody { id, name, emails, lives_here, audience }
+        let one = |(id, name, emails, lives_here, is_organization): (_, _, Json<Value>, _, bool)| Somebody {
+            id,
+            name,
+            is: if is_organization { Is::Organization } else { Is::Person },
+            emails: addresses(&emails),
+            lives_here,
+            audience,
         };
         Ok(rows.into_iter().map(one).collect())
     }
@@ -263,14 +283,16 @@ impl Store {
     }
 
     /// What somebody is to the person. No words at all take it back.
-    pub async fn relate(&self, id: Uuid, relation: &str) -> Result<()> {
+    pub async fn relate(&self, who: &Someone, relation: &str) -> Result<()> {
         let mut connection = self.home.connection().await?;
         let mut tx = connection.begin().await?;
+        // They may be in the database of others.
+        stand_in(&mut tx, std::slice::from_ref(who)).await?;
         sqlx::query(
             "insert into known_people (id, relation, emails) values ($1, $2, '[]')
              on conflict (id) do update set relation = excluded.relation",
         )
-        .bind(id)
+        .bind(who.id)
         .bind(relation)
         .execute(&mut *tx)
         .await?;
@@ -288,12 +310,12 @@ impl Store {
             None => (None, &none, &none),
             Some(Whose::New(contact)) => (Some(contact.id), &none, &none),
             Some(Whose::Own(id)) => (Some(*id), &more, &none),
-            Some(Whose::Shared(id)) => (Some(*id), &none, &more),
-            Some(Whose::Known(id)) => (Some(*id), &none, &none),
+            Some(Whose::Shared(who)) => (Some(who.id), &none, &more),
+            Some(Whose::Known(who)) => (Some(who.id), &none, &none),
         };
         // It is only ever the address of one.
-        for table in ["contacts", "known_people"] {
-            let rows: Vec<(Uuid, Json<Value>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        for table in ["people", "organizations", "known_people"] {
+            let rows: Vec<(Uuid, Json<Value>)> = sqlx::query_as(AssertSqlSafe(format!(
                 "select id, emails from {table} where emails::text ilike '%' || $1 || '%' for update"
             )))
             .bind(escaped(address))
@@ -302,22 +324,26 @@ impl Store {
             for (other, emails) in rows.into_iter().filter(|(other, _)| Some(*other) != id) {
                 let left: Vec<Way> =
                     ways(&emails).into_iter().filter(|way| !way.value.trim().eq_ignore_ascii_case(address)).collect();
-                sqlx::query(sqlx::AssertSqlSafe(format!("update {table} set emails = $2 where id = $1")))
+                sqlx::query(AssertSqlSafe(format!("update {table} set emails = $2 where id = $1")))
                     .bind(other)
                     .bind(json(&left))
                     .execute(&mut *tx)
                     .await?;
             }
         }
-        if let Some(Whose::New(contact)) = whose {
-            write(&mut tx, contact).await?;
+        match whose {
+            Some(Whose::New(contact)) => write(&mut tx, contact).await?,
+            Some(Whose::Shared(who) | Whose::Known(who)) => stand_in(&mut tx, std::slice::from_ref(who)).await?,
+            _ => {}
         }
         if let Some(id) = id {
-            sqlx::query("update contacts set emails = emails || $2 where id = $1")
-                .bind(id)
-                .bind(Json(theirs))
-                .execute(&mut *tx)
-                .await?;
+            for table in ["people", "organizations"] {
+                sqlx::query(AssertSqlSafe(format!("update {table} set emails = emails || $2 where id = $1")))
+                    .bind(id)
+                    .bind(Json(theirs))
+                    .execute(&mut *tx)
+                    .await?;
+            }
             sqlx::query(
                 "insert into known_people (id, relation, emails) values ($1, coalesce($2, ''), $3)
                  on conflict (id) do update set relation = coalesce($2, known_people.relation),
@@ -338,23 +364,30 @@ impl Store {
 /// Whom somebody means in their own database.
 pub enum Whose {
     New(Contact),
-    /// A contact in this database, so the address goes right to it.
+    /// Somebody in this database, so the address goes right to them.
     Own(Uuid),
     /// Others see this one, and must not learn of the address.
-    Shared(Uuid),
+    Shared(Someone),
     /// The address is with them already.
-    Known(Uuid),
+    Known(Someone),
 }
 
-/// Somebody who can be reached, or who lives here.
+/// Somebody, or an organization, by name and address.
 #[derive(Debug, Clone)]
 pub struct Somebody {
     pub id: Uuid,
     pub name: String,
+    pub is: Is,
     /// In small letters.
     pub emails: Vec<String>,
     pub lives_here: bool,
     pub audience: Audience,
+}
+
+impl Somebody {
+    pub fn someone(&self) -> Someone {
+        Someone { id: self.id, name: self.name.clone(), is: self.is, at_home: self.lives_here }
+    }
 }
 
 fn addresses(list: &Value) -> Vec<String> {
@@ -370,30 +403,41 @@ fn json(ways: &[Way]) -> Json<Value> {
     Json(json!(ways))
 }
 
-/// Never touches somebody who lives here, and nothing that is there for something else.
+/// Never touches somebody at home, and nothing that is there for something else.
 async fn write(tx: &mut PgConnection, contact: &Contact) -> Result<()> {
-    let Contact { id, name, about, birthday, ways, .. } = contact;
+    let Contact { id, is, name, about, birthday, hours, ways, .. } = contact;
+    if let Some(before) = Store::rows(tx, Some(&[*id])).await?.first()
+        && before.is_organization == is.is_person()
+    {
+        turn_into(tx, *id, *is).await?;
+    }
     let written = sqlx::query(
-        "insert into entities (id, kind, name) values ($1, 'contact', $2)
+        "insert into entities (id, kind, name) values ($1, $2, $3)
          on conflict (id) do update set name = excluded.name, updated_at = now()
-             where exists (select from contacts c where c.id = $1) and not exists (select from people p where p.id = $1)",
+             where exists (select from people p where p.id = $1 and not p.at_home and not p.stands_in)
+                 or exists (select from organizations o where o.id = $1 and not o.stands_in)",
     )
     .bind(id)
+    .bind(is.kind())
     .bind(name)
     .execute(&mut *tx)
     .await?;
     if written.rows_affected() == 0 {
         return Err(crate::ContactsError::NotFound);
     }
-    sqlx::query(
-        "insert into contacts (id, about, birthday, phones, emails, addresses, links)
-         values ($1, $2, $3::text::date, $4, $5, $6, $7)
-         on conflict (id) do update set about = excluded.about, birthday = excluded.birthday, phones = excluded.phones,
-             emails = excluded.emails, addresses = excluded.addresses, links = excluded.links",
-    )
+    let (table, own) = match is {
+        Is::Person => ("people", "birthday"),
+        Is::Organization => ("organizations", "hours"),
+    };
+    let value = if is.is_person() { "$3::text::date" } else { "coalesce($3, '')" };
+    sqlx::query(AssertSqlSafe(format!(
+        "insert into {table} (id, about, {own}, phones, emails, addresses, links) values ($1, $2, {value}, $4, $5, $6, $7)
+         on conflict (id) do update set about = excluded.about, {own} = excluded.{own}, phones = excluded.phones,
+             emails = excluded.emails, addresses = excluded.addresses, links = excluded.links"
+    )))
     .bind(id)
     .bind(about)
-    .bind(birthday.as_ref().map(Date::to_string))
+    .bind(if is.is_person() { birthday.as_ref().map(Date::to_string) } else { Some(hours.clone()) })
     .bind(json(&ways.phones))
     .bind(json(&ways.emails))
     .bind(json(&ways.addresses))

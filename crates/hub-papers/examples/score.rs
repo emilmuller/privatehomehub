@@ -258,9 +258,13 @@ async fn read(ask: &Ask, folder: &Path, name: &str, about: &About, known: &Known
         people: known.people.clone(),
         calendars: known.calendars.clone(),
         lists: known.lists.clone(),
+        organizations: vec![],
         is_email: about.shown_as == "mail",
     };
-    Ok(understand(ask, letter, &known).await?.found)
+    let mut found = understand(ask, letter, &known).await?.found;
+    // Whom it is from has no day and no amount, and nothing here says who that should be.
+    found.retain(|found| !matches!(found.what, Suggested::Contact(_)));
+    Ok(found)
 }
 
 /// The family that all letters are for.
@@ -292,6 +296,7 @@ fn known() -> Known {
         lists: [("Tasks", Audience::Private), ("Chores", Audience::Home)]
             .map(|(name, audience)| TaskList { id: Uuid::now_v7(), name: name.into(), kind: ListKind::Tasks, audience })
             .into(),
+        organizations: vec![],
         is_email: false,
     }
 }
@@ -300,13 +305,14 @@ fn kind(found: &Found) -> &'static str {
     match found.what {
         Suggested::Event(_) => "event",
         Suggested::Task(_) => "task",
+        Suggested::Contact(_) => "contact",
     }
 }
 
 fn details(found: &Found) -> Option<&EventDetails> {
     match &found.what {
         Suggested::Event(details) => Some(details),
-        Suggested::Task(_) => None,
+        Suggested::Task(_) | Suggested::Contact(_) => None,
     }
 }
 
@@ -314,6 +320,7 @@ fn day(found: &Found) -> Option<Date> {
     match &found.what {
         Suggested::Event(details) => Some(details.when.start().date()),
         Suggested::Task(task) => task.due,
+        Suggested::Contact(_) => None,
     }
 }
 
@@ -324,6 +331,7 @@ fn seen_by(found: &Found, known: &Known) -> Option<Audience> {
             known.calendars.iter().find(|one| one.id == details.calendar).map(|one| one.audience)
         }
         Suggested::Task(task) => known.lists.iter().find(|one| Some(one.id) == task.list).map(|one| one.audience),
+        Suggested::Contact(contact) => Some(contact.audience),
     }
 }
 
@@ -402,6 +410,7 @@ fn facts(thing: &Expected, found: &Found, known: &Known, score: &mut Score) {
     let notes = match &found.what {
         Suggested::Event(details) => &details.notes,
         Suggested::Task(task) => &task.notes,
+        Suggested::Contact(contact) => &contact.about,
     };
     for (fact, number, place) in [
         ("amount", &thing.amount, found.what.title()),

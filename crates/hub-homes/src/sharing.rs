@@ -133,10 +133,10 @@ pub struct Around {
     pub with: Vec<SharedWith>,
 }
 
-/// What nobody can share with another home, whatever shows it: what was added about people, whether they live here or not.
+/// What nobody can share with another home, whatever shows it: what was added about people and organizations.
 /// Whoever wants to tell somebody there has to do it themselves. Nothing but this is in these tables, see
 /// `hub_home::columns`.
-const STAYS_HERE: &[&str] = &["people_details", "contacts_details"];
+const STAYS_HERE: &[&str] = &["people_details", "organizations_details"];
 
 /// Whether something with these [`Thing::shows`] has to stay in this home.
 pub fn stays_here(shows: &[String]) -> bool {
@@ -148,7 +148,9 @@ impl Thing {
     fn why_not(&self, area: &str) -> Option<&'static str> {
         match self.ways.is_empty() {
             true if [CONTACTS, THINGS, WIKI].contains(&area) => Some("This can only be shared with people at home"),
-            _ if stays_here(&self.shows) => Some("Details about people can't be shared with other homes"),
+            _ if stays_here(&self.shows) => {
+                Some("Details about people and organizations can't be shared with other homes")
+            }
             true => Some("Only the home it belongs to can share this"),
             false => None,
         }

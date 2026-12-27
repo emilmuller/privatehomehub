@@ -34,6 +34,8 @@ or \"Pay the dentist\". No dates, times or amounts in it, because they have fiel
 - Days: copy what the letter says into the fields and leave out what it does not say. Do not work out a year, a weekday \
 or a date yourself. The day a week number stands for is worked out later.
 - quote: the exact words of the letter that say when, or what to do if there is no day.
+- organization: how to reach whoever sent it, if the family deals with them, copied from the letter. Its letterhead or \
+the last lines often say it.
 - Numbers that someone has to type, such as an account or a reference, digit by digit. Leave out what you cannot read, \
 and never guess.
 
@@ -57,7 +59,32 @@ pub struct Form {
     /// from it.
     #[serde(default)]
     pub written: Option<Day>,
+    /// The organization it is from, if this family will have to do with it again, such as a school, a clinic, a club, a
+    /// workshop, an insurance company or an authority. Leave it out for a person, for advertising, and for a shop that
+    /// only sold them something.
+    #[serde(default)]
+    pub organization: Option<Organization>,
     pub things: Vec<Thing>,
+}
+
+/// How to reach an organization, only as far as the letter says it.
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Organization {
+    /// What people call it, without AS, Ltd or GmbH.
+    pub name: String,
+    /// What it is to this family, in two to five words in the language of the letter. Such as "Emma's school".
+    pub about: String,
+    pub phones: Vec<String>,
+    /// Not one that nobody reads, such as no-reply.
+    pub email: String,
+    /// The street and the town where it is, not a post box.
+    pub address: String,
+    pub website: String,
+    /// When it is open or answers the phone, short. Such as "Mon–Fri 08:00–15:30".
+    pub hours: String,
+    /// The number that this family has there, such as a customer or member number.
+    pub customer_number: String,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]

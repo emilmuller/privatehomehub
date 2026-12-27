@@ -9,7 +9,8 @@ use axum::{
 use hub_protocol::{
     Audience,
     contacts::{
-        self, Contact, ContactPicture, ContactsFile, EditContact, ImportContacts, ImportedContacts, Introduce, Known,
+        self, Belongs, Contact, ContactPicture, ContactsFile, EditContact, FoundContact, ImportContacts,
+        ImportedContacts, Introduce, Known, Role,
     },
 };
 use hub_web::{ApiError, Body, Gate, SignedIn};
@@ -42,6 +43,7 @@ pub fn router(gate: Gate, contacts: Contacts) -> Router {
             get(picture).put(choose_picture).delete(remove_picture).layer(DefaultBodyLimit::max(LARGEST_PICTURE)),
         )
         .route("/contacts/{id}/picture/person/{person}", put(is_person))
+        .route("/contacts/{id}/people/{person}", put(belongs).delete(leaves))
         .route("/contacts/{id}/picture/found", put(find_picture))
         .route("/contacts/export/{audience}", get(export))
         .route("/contacts/look", post(look_into).layer(DefaultBodyLimit::max(LARGEST_FILE)))
@@ -79,7 +81,11 @@ struct Find {
     text: String,
 }
 
-async fn find(State(contacts): State<Contacts>, me: SignedIn, Query(find): Query<Find>) -> Reply<Json<Vec<Contact>>> {
+async fn find(
+    State(contacts): State<Contacts>,
+    me: SignedIn,
+    Query(find): Query<Find>,
+) -> Reply<Json<Vec<FoundContact>>> {
     Ok(Json(contacts.search((&me).into(), &find.text).await?))
 }
 
@@ -98,6 +104,25 @@ async fn save(
 
 async fn remove(State(contacts): State<Contacts>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<StatusCode> {
     contacts.remove((&me).into(), id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Somebody belongs to the organization with this id.
+async fn belongs(
+    State(contacts): State<Contacts>,
+    me: SignedIn,
+    Path((id, person)): Path<(Uuid, Uuid)>,
+    Body(Role { role }): Body<Role>,
+) -> Reply<Json<Belongs>> {
+    Ok(Json(contacts.belongs((&me).into(), id, person, &role).await?))
+}
+
+async fn leaves(
+    State(contacts): State<Contacts>,
+    me: SignedIn,
+    Path((id, person)): Path<(Uuid, Uuid)>,
+) -> Reply<StatusCode> {
+    contacts.leaves((&me).into(), id, person).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

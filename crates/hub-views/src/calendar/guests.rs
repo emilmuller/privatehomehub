@@ -231,7 +231,7 @@ impl<'a> Inviting<'a> {
         }
         if !without_address.is_empty() {
             lines.push(format!(
-                "{} {} no email address in your contacts, so they won't get an invitation.",
+                "{} {} no email address in People, so they won't get an invitation.",
                 listed(without_address),
                 one(without_address, "has", "have"),
             ));

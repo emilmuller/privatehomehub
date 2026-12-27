@@ -1,6 +1,6 @@
 use std::{rc::Rc, sync::LazyLock};
 
-use gpui_kit::component::Selectable;
+use gpui_kit::component::{Selectable, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, ElementId, Hsla, ObjectFit, Pixels, Role, SharedString, Window, div, img,
@@ -13,7 +13,7 @@ use crate::{
     ActiveStyle, Icon, Picture, StyledText,
     button::OnClick,
     colors::legible,
-    faces::{CIRCLE, Face, Faces, Wanted, whole_face},
+    faces::{CIRCLE, Face, Faces, LOGO, Wanted, whole_face},
     focus::KeyboardFocus,
     motion::{Lights, hovered},
     progress_ring_on,
@@ -40,6 +40,8 @@ pub const LEAST_FACE: Pixels = px(28.);
 
 /// How round a group is, as a share of its width, which tells it apart from a person at a glance.
 pub const GROUP: f32 = 0.34;
+/// The same for an organization, such as a school. It is as round as a logo.
+pub const ORGANIZATION: f32 = LOGO;
 
 impl Avatar {
     pub fn new(name: impl Into<SharedString>) -> Self {
@@ -77,7 +79,7 @@ impl Avatar {
         travels(id, size(self.size, self.size), |size, _, _| self.size(size.width))
     }
 
-    /// For something other than a person, such as a [`GROUP`].
+    /// For something other than a person, such as a [`GROUP`] or an [`ORGANIZATION`].
     pub fn round(mut self, round: f32) -> Self {
         self.round = round;
         self
@@ -190,11 +192,12 @@ pub fn together(first: Avatar, second: Avatar, size: Pixels, behind: Hsla) -> im
         .child(front.absolute().left(px(-1.)).bottom(px(-1.)))
 }
 
-/// The picture of somebody that can be changed. A pencil appears on it when the pointer comes near.
+/// The picture of somebody that can be changed. The small camera on its edge says so.
 #[derive(IntoElement)]
 pub struct Changeable {
     id: ElementId,
     label: SharedString,
+    icon: Icon,
     face: AnyElement,
     size: Pixels,
     round: f32,
@@ -202,7 +205,7 @@ pub struct Changeable {
 }
 
 impl Changeable {
-    /// `label` says what a click does, for those who cannot see it.
+    /// `label` says what a click does.
     pub fn new(
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
@@ -222,7 +225,13 @@ impl Changeable {
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         let (face, on_click) = (face.into_any_element(), Rc::new(on_click));
-        Self { id: id.into(), label: label.into(), face, size, round: CIRCLE, on_click }
+        Self { id: id.into(), label: label.into(), icon: Icon::Named("camera"), face, size, round: CIRCLE, on_click }
+    }
+
+    /// Instead of the camera, where a click changes more than the picture.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = icon;
+        self
     }
 
     /// As round as what it is around.
@@ -235,20 +244,40 @@ impl Changeable {
 impl RenderOnce for Changeable {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
+        let c = &style.colors;
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let hovered = hovered(&self.id, window, cx);
         let is_hovered = *hovered.read(cx);
         let (size, radius, on_click) = (self.size, self.size * self.round, self.on_click);
-        let pencil = div()
+        let over = div()
             .absolute()
             .inset_0()
             .flex()
             .items_center()
             .justify_center()
             .rounded(radius)
-            .child(Icon::Edit.size(size * 0.42).text_color(gpui_kit::white()))
+            .child(self.icon.size(size * 0.42).text_color(gpui_kit::white()))
             .bg(gpui_kit::black().opacity(0.5))
             .when(!is_hovered, |this| this.opacity(0.));
+        // On a circle, the corner of the square around it is not on the edge of the picture.
+        let small = (size * 0.3).clamp(px(20.), px(30.));
+        let away = size * (self.round * 0.293) - small * 0.5;
+        let sign = div()
+            .absolute()
+            .right(away.max(px(-4.)))
+            .bottom(away.max(px(-4.)))
+            .size(small)
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(c.flyout)
+            .border_1()
+            .border_color(c.edge)
+            .shadow_sm()
+            .child(self.icon.size(small * 0.62).text_color(c.text_secondary))
+            .when(is_hovered, |this| this.opacity(0.));
+        let words = self.label.clone();
         div()
             .id(self.id)
             .role(Role::Button)
@@ -258,6 +287,7 @@ impl RenderOnce for Changeable {
             .size(size)
             .rounded(radius)
             .track_focus(&focus.handle)
+            .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
             .on_hover(move |over, _, cx| {
                 hovered.update(cx, |hovered, cx| {
                     *hovered = *over;
@@ -266,7 +296,8 @@ impl RenderOnce for Changeable {
             })
             .on_click(move |event, window, cx| on_click(event, window, cx))
             .child(self.face)
-            .child(pencil)
+            .child(over)
+            .child(sign)
             .children(focus.ring(radius, &style))
     }
 }
@@ -325,9 +356,13 @@ fn portrait(name: &str) -> usize {
 }
 
 pub(crate) fn initials(name: &str) -> String {
-    let mut words = name.split_whitespace().filter_map(|word| word.chars().next());
+    // What is short for a title, such as Dr., is not part of the name.
+    let is_title = |word: &&str| word.find('.').is_some_and(|dot| dot > 1 && dot == word.len() - 1);
+    let titles = name.split_whitespace().take_while(is_title).count();
+    let titles = if titles < name.split_whitespace().count() { titles } else { 0 };
+    let mut words = name.split_whitespace().skip(titles).filter_map(|word| word.chars().next());
     let first = words.next();
-    let last = words.next_back();
+    let last = words.last();
     first.into_iter().chain(last).flat_map(char::to_uppercase).collect()
 }
 
@@ -615,5 +650,9 @@ mod tests {
         assert_eq!(initials("ada maria lovelace"), "AL");
         assert_eq!(initials("Åse Ødegård"), "ÅØ");
         assert_eq!(initials("  "), "");
+        assert_eq!(
+            (initials("Dr. Ingrid Moe"), initials("J. R. Berg"), initials("Dr.")),
+            ("IM".into(), "JB".into(), "D".into())
+        );
     }
 }

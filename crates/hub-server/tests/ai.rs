@@ -1884,8 +1884,8 @@ async fn whatever_follows_from_a_note_can_be_undone_together() {
                 ),
                 1 => change(
                     "Adding Dr. Lund to the contacts",
-                    "with thing as (insert into entities (kind, name) values ('contact', 'Dr. Lund') returning id)
-                     insert into contacts (id, about, phones)
+                    "with thing as (insert into entities (kind, name) values ('person', 'Dr. Lund') returning id)
+                     insert into people (id, about, phones)
                      select id, 'Dentist', '[{\"label\": \"\", \"value\": \"22 33 44 55\"}]' from thing"
                         .into(),
                 ),
@@ -2779,6 +2779,8 @@ async fn opening_tools_adds_little() {
     const MOST: usize = 14_000;
     /// With all parts, how to design something and how to write a program, which nothing else needs.
     const MOST_FOR_DESIGN: usize = 29_000;
+    /// With the shape of the databases, which saves it from looking first.
+    const MOST_FOR_DATA: usize = 16_000;
     let hub = TestHub::start().await;
     let (emil, _) = family(&hub).await;
     let model = model(&emil, 100_000, |seen| match seen.last() {
@@ -2823,7 +2825,11 @@ async fn opening_tools_adds_little() {
         let added: Vec<_> = parts(&last()).into_iter().filter(|part| !known.contains(part)).collect();
         let all: usize = added.iter().map(|(_, size)| size).sum();
         println!("{all:>6} {group}: {added:?}");
-        let most = if group == "design" { MOST_FOR_DESIGN } else { MOST };
+        let most = match group {
+            "design" => MOST_FOR_DESIGN,
+            "data" => MOST_FOR_DATA,
+            _ => MOST,
+        };
         if all > most {
             too_long.push(format!("{all} characters come with {group}, more than {most}"));
         }
@@ -7561,10 +7567,10 @@ async fn it_looks_up_how_the_app_works() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let model = model(&emil, 100_000, |seen| match seen.last().as_str() {
-        last if last.contains(", from line 300:") => say("Choose who takes turns under Assigned to."),
-        last if last.contains("If it repeats, they take turns") => {
+        last if last.contains(", from line 320:") => say("Choose who takes turns under Assigned to."),
+        last if last.contains("To take turns, choose how often it repeats") => {
             // Without the name of the place, as such a path stands in the code itself.
-            call("open", json!({ "what": ["crates/hub-screens/src/to_do.js"], "line": 300 }))
+            call("open", json!({ "what": ["crates/hub-elements-ui/src/doers.rs"], "line": 320 }))
         }
         _ => call("open", json!({ "what": ["source_code"], "find": "“take turns” task repeat Monday" })),
     })
@@ -7586,7 +7592,8 @@ async fn it_looks_up_how_the_app_works() {
         "{}",
         his[0]
     );
-    assert!(his[1].starts_with("# source_code/crates/hub-screens/src/to_do.js"), "it hears that only once: {}", his[1]);
+    let doers = "# source_code/crates/hub-elements-ui/src/doers.rs";
+    assert!(his[1].starts_with(doers), "it hears that only once: {}", his[1]);
     assert!(!private, "everybody has this app");
 
     // How somebody has arranged the app for themselves is their business.
@@ -8054,7 +8061,7 @@ async fn it_does_what_people_do_in_the_app_and_no_more() {
         assert!(!failed, "{}: {said}", deed.name);
     }
     let (said, failed) = does(&emil, "people.birthday", json!({ "id": "Leo", "body": null })).await;
-    assert!(failed && said.contains("UUID"), "it reads what was wrong: {said}");
+    assert!(failed && said.contains("needs id, which is an id"), "it reads what was wrong: {said}");
     assert!(does(&emil, "people.fly", json!({})).await.1);
 
     // It is the same as if they did it, for everybody else too.
@@ -9447,6 +9454,14 @@ async fn works(session: &Session, mailbox: &Mailbox, level: Autonomy) {
     session.ai().choose_level(mailbox.topic(), Some(level)).await.unwrap();
 }
 
+/// Puts the home on the open sea where it is noon right now, for what waits for the morning.
+async fn live_where_it_is_noon(session: &Session) {
+    let hour = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::UTC).hour();
+    let longitude = f64::from(12 - hour) * 15.0;
+    let sea = Location { address: "At sea".into(), latitude: -60.0, longitude, country: None };
+    session.set_location(&sea).await.unwrap();
+}
+
 /// Waits until so many conversations are in the inbox.
 async fn inbox(session: &Session, count: usize) -> Vec<ThreadLine> {
     let find = FindThreads { place: Place::Inbox(None), ..FindThreads::default() };
@@ -9826,7 +9841,7 @@ async fn it_adds_contacts_to_events_for_those_who_see_them() {
 
     // Who comes to an event that is there already can be undone by itself.
     let (text, failed) = uses(&emil, "save_event", json!({ "id": id, "people": ["Anna", "Kari"] })).await;
-    assert!(!failed && text.contains("Kari Lund is a contact and not in it yet"), "{text}");
+    assert!(!failed && text.contains("Kari Lund doesn't live here and is not in it yet"), "{text}");
     for (action, contact, comes) in [
         ("guests.add", &kari, vec!["Maja Strand", "Kari Lund"]),
         ("guests.remove", &maja, vec!["Kari Lund"]),
@@ -10534,7 +10549,7 @@ async fn it_notices_what_nobody_has_answered() {
             let mails = last.split("<mail number=").skip(1).enumerate().map(|(index, mail)| {
                 // One that it does not mention is not asked for again.
                 let waits = mail.contains("?");
-                let day = if mail.contains("Friday") { "2020-01-01" } else { "in a while" };
+                let day = if mail.contains("Does Friday work") { "2020-01-01" } else { "in a while" };
                 json!({ "number": index + 1, "waits": waits, "what": "You asked whether Friday works", "remind_on": day })
             });
             call("check_sent", json!({ "mails": mails.collect::<Vec<_>>() }))
@@ -10548,6 +10563,7 @@ async fn it_notices_what_nobody_has_answered() {
         let day = day.strftime("%a, %d %b %Y %H:%M:%S +0000");
         format!("{from}\nSubject: {id}\nMessage-ID: <{id}@post.example>\nDate: {day}\n\n{text}\n")
     };
+    live_where_it_is_noon(&emil).await;
     let own = add_mailbox(&service, &emil, "emil@post.example").await;
     let put = |id: &str, days: i64, text: &str| {
         service.put("emil@post.example", "Sent", &sent(id, days, text), &["\\Seen"], jiff::Timestamp::now());
@@ -11034,7 +11050,7 @@ async fn it_invites_guests_once_somebody_has_seen_who_gets_what() {
     assert!(failed && said.contains("has no access to emil@post.example"), "{said}");
     let_in(&emil, &mailbox, true).await;
     let (said, failed) = uses(&emil, "invite_guests", wish(lonely)).await;
-    assert!(failed && said.contains("Nobody from the contacts comes to this event yet"), "{said}");
+    assert!(failed && said.contains("No guests come to this event yet"), "{said}");
     let (ai, id) = want(&emil, "invite_guests", wish(event)).await;
     let waits =
         until(&ai, id, "that it asks", |details| details.conversation.state == ConversationState::Waiting).await;

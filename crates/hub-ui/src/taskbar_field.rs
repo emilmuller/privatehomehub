@@ -130,9 +130,7 @@ const SETTLES: Duration = Duration::from_millis(150);
 const SETTLED: Duration = Duration::from_millis(700);
 /// How long a button may have another name, which can make it wider. Some programs change it all the time.
 const RENAMED: Duration = Duration::from_secs(1);
-/// How often to look for what nobody tells about, such as another icon beside the clock.
-/// UI Automation would tell, but to listen for changes with it in this program makes the program stand still as soon as
-/// Windows shows a dialog for files in it.
+/// How often to look for what neither the windows nor the taskbar tell.
 const LOOK_AGAIN: Duration = Duration::from_secs(4);
 
 /// When to look at the taskbar again. However much changes there, it neither waits forever nor looks all the time.
@@ -148,7 +146,7 @@ impl Looks {
         Self { next: now, after: None }
     }
 
-    /// A window has opened, closed, or come to the front.
+    /// A window has opened, closed, or come to the front, or something on the taskbar has moved.
     fn changed(&mut self, now: Instant) {
         self.next = self.next.min(now + SETTLES);
         self.after = Some(now + SETTLED);

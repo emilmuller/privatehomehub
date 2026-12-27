@@ -513,6 +513,7 @@ fn icon_of(kind: &str) -> Icon {
         "video" => Icon::Video,
         "event" => Icon::Calendar,
         "person" => Icon::Person,
+        "organization" => Icon::Named("building"),
         "mail" => Icon::Named("mail"),
         "conversation" | "message" => Icon::Comment,
         "post" => Icon::Named("posts"),

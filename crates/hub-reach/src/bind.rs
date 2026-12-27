@@ -151,6 +151,7 @@ async fn bind_to(
 
 #[cfg(test)]
 mod tests {
+    use hub_protocol::Place;
     use iroh_relay::server::{RelayConfig, Server, ServerConfig};
     use tokio::time::timeout;
 
@@ -180,8 +181,8 @@ mod tests {
 
     async fn finds(to: &Endpoint, relay: &str) -> bool {
         let (device, _) = endpoint(9, &Relays::Own(vec![relay.into()]).into()).await;
-        let there = Reach::Internet { relays: Relays::Own(vec![relay.into()]).into(), port: 0 };
-        let place = address(&there.place_of(*to.id().as_bytes())).unwrap();
+        let there = Place { endpoint: *to.id().as_bytes(), relays: vec![relay.into()], addresses: Vec::new() };
+        let place = address(&there).unwrap();
         let found = timeout(Duration::from_secs(4), device.connect(place, PROTOCOL)).await.is_ok_and(|way| way.is_ok());
         device.close().await;
         found

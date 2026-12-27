@@ -16,7 +16,7 @@ pub use assistants::{
     called, homes_of, is_there_from_the_start, label, other_homes, readers, requests, who_reads,
 };
 pub use deeds::{Deed, LEAVE, MUTE, Quiet, deeds, has_own_title, muted_until};
-pub use found::{Friend, address_of, direct, find_words, friends, newest, title_of_news};
+pub use found::{address_of, direct, find_words, newest, title_of_news};
 pub use old::{OldRow, old_rows};
 pub use people::{Writer, cut_off, first_name, names_in, others, silence};
 pub use rows::{

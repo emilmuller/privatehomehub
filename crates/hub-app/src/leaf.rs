@@ -10,6 +10,8 @@ use crate::tint::Tint;
 #[derive(IntoElement)]
 pub struct Leaf {
     day: Option<Date>,
+    /// What is on it without a day.
+    sign: Icon,
     band: Option<(Hsla, Hsla)>,
     is_over: bool,
 }
@@ -17,7 +19,12 @@ pub struct Leaf {
 impl Leaf {
     /// Without a day, there is a tick on it.
     pub fn new(day: impl Into<Option<Date>>) -> Self {
-        Self { day: day.into(), band: None, is_over: false }
+        Self { day: day.into(), sign: Icon::Check, band: None, is_over: false }
+    }
+
+    /// With this on it instead of a tick, for something that has nothing to do with a day.
+    pub fn sign(icon: Icon) -> Self {
+        Self { sign: icon, ..Self::new(None) }
     }
 
     /// With the month on this color, such as that of its calendar. It is gray otherwise.
@@ -55,7 +62,7 @@ impl RenderOnce for Leaf {
             .border_color(c.control_border);
         let small = |words: String| -> Div { div().text_fine(&style).font_weight(FontWeight::SEMIBOLD).child(words) };
         let Some(day) = self.day else {
-            return leaf.justify_center().child(Icon::Check.size(px(22.)).text_color(c.text_secondary));
+            return leaf.justify_center().child(self.sign.size(px(22.)).text_color(c.text_secondary));
         };
         let (band, on_band) = self.band.filter(|_| !self.is_over).unwrap_or((c.selected, c.text_secondary));
         let month = small(day.strftime("%b").to_string()).text_color(on_band);

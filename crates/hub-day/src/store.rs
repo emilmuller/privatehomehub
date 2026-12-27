@@ -21,6 +21,7 @@ static NATURES: Tables = Tables::new(
         ("plan_natures", "visit", "boolean"),
         ("plan_natures", "away", "boolean"),
         ("plan_natures", "no_ride", "boolean"),
+        ("plan_natures", "unwell", "boolean"),
     ],
 );
 static WORDS: Tables = Tables::new(
@@ -64,12 +65,11 @@ impl Store {
         if words.is_empty() {
             return Ok(HashMap::new());
         }
-        let rows: Vec<(String, bool, bool, bool, bool)> =
-            sqlx::query_as("select words, outside, visit, away, no_ride from plan_natures where words = any($1)")
-                .bind(words)
-                .fetch_all(&mut *self.connection().await?)
-                .await?;
-        let nature = |(words, outside, visit, away, no_ride)| (words, Nature { outside, visit, away, no_ride });
+        let known = "select words, outside, visit, away, no_ride, unwell from plan_natures where words = any($1)";
+        let rows: Vec<(String, bool, bool, bool, bool, bool)> =
+            sqlx::query_as(known).bind(words).fetch_all(&mut *self.connection().await?).await?;
+        let nature =
+            |(words, outside, visit, away, no_ride, unwell)| (words, Nature { outside, visit, away, no_ride, unwell });
         Ok(rows.into_iter().map(nature).collect())
     }
 
@@ -84,8 +84,8 @@ impl Store {
                 .execute(&mut *connection)
                 .await?;
             sqlx::query(
-                "insert into plan_natures (words, event, outside, visit, away, no_ride)
-                 select $1, e.id, $3, $4, $5, $6 from entities e where e.id = $2
+                "insert into plan_natures (words, event, outside, visit, away, no_ride, unwell)
+                 select $1, e.id, $3, $4, $5, $6, $7 from entities e where e.id = $2
                  on conflict (words) do nothing",
             )
             .bind(words)
@@ -94,6 +94,7 @@ impl Store {
             .bind(nature.visit)
             .bind(nature.away)
             .bind(nature.no_ride)
+            .bind(nature.unwell)
             .execute(&mut *connection)
             .await?;
         }

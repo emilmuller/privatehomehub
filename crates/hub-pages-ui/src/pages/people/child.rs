@@ -145,7 +145,7 @@ impl Child {
             password,
             row(
                 front(Icon::Named("homes")),
-                "Contacts in other homes",
+                "People in other homes",
                 format!("People in other homes can only contact {name} if you allow it there."),
                 vec![homes.into_any_element()],
                 false,

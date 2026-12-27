@@ -9,6 +9,8 @@ use hub_postgres::{quote_name, quote_text};
 use sqlx::{AssertSqlSafe, PgConnection};
 use uuid::Uuid;
 
+use crate::{Result, announce::give_voice, moving::run};
+
 pub(crate) const DETAILS: &str = "_details";
 
 /// The table for what is added to one of the hub, such as `people_details`.
@@ -120,6 +122,49 @@ pub async fn add(tx: &mut PgConnection, table: &str, name: &str, kind: &str, abo
     for statement in adding(table, name, kind, about) {
         sqlx::raw_sql(AssertSqlSafe(statement)).execute(&mut *tx).await?;
     }
+    Ok(())
+}
+
+/// What was added about something stays with it when its row is in another table of the hub from now on, because it turns
+/// out to be something else. Every field keeps its name.
+pub(crate) async fn take_along(tx: &mut PgConnection, from: &str, to: &str, id: Uuid) -> Result<()> {
+    let (before, after) = (details_of(from), details_of(to));
+    let is_there = "select to_regclass(format('public.%I', $1::text)) is not null";
+    if !sqlx::query_scalar(is_there).bind(&before).fetch_one(&mut *tx).await? {
+        return Ok(());
+    }
+    // Its type stays the way it is there if both have such a field, and a text takes everything.
+    let fields = "select a.attname::text, format_type(a.atttypid, a.atttypmod), col_description(a.attrelid, a.attnum)
+        from pg_attribute a where a.attrelid = to_regclass(format('public.%I', $1::text)) and a.attnum > 0
+          and not a.attisdropped and a.attname <> 'id' order by a.attnum";
+    let fields: Vec<(String, String, Option<String>)> =
+        sqlx::query_as(fields).bind(&before).fetch_all(&mut *tx).await?;
+    for (name, kind, about) in fields {
+        let (column, table) = (quote_name(&name), quote_name(&before));
+        let says = format!("select {column}::text from public.{table} where id = $1");
+        let says: Option<Option<String>> =
+            sqlx::query_scalar(AssertSqlSafe(says)).bind(id).fetch_optional(&mut *tx).await?;
+        let Some(says) = says.flatten() else { continue };
+        let making = making_details_of(to).into_iter();
+        for statement in making.chain(adding(&after, &name, &kind, &about.unwrap_or_default())) {
+            run(tx, statement).await?;
+        }
+        give_voice(&mut *tx).await?;
+        let known = "select format_type(a.atttypid, a.atttypmod) from pg_attribute a
+            where a.attrelid = to_regclass(format('public.%I', $1::text)) and a.attname = $2 and not a.attisdropped";
+        let mut known: String = sqlx::query_scalar(known).bind(&after).bind(&name).fetch_one(&mut *tx).await?;
+        if known != kind && known != "text" {
+            run(tx, retyping(&after, &name, "text")).await?;
+            known = "text".into();
+        }
+        let (table, says) = (quote_name(&after), quote_text(&says));
+        let row = format!(
+            "insert into public.{table} (id, {column}) values ('{id}', {says}::{known})
+             on conflict (id) do update set {column} = excluded.{column}"
+        );
+        run(tx, row).await?;
+    }
+    run(tx, format!("delete from public.{} where id = '{id}'", quote_name(&before))).await?;
     Ok(())
 }
 

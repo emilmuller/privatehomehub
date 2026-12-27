@@ -1,5 +1,5 @@
-//! Everybody outside the home that people want to reach. Whoever adds one is the only one who can see them, until they
-//! share them. They are in a list, with the selected one beside it.
+//! Everybody who doesn't live here, or all organizations. Whoever adds one says who can see it. They are in a list, with the
+//! selected one beside it.
 
 use std::{
     cell::Cell,
@@ -24,7 +24,7 @@ use hub_client::{
     Session,
     protocol::{
         Audience,
-        contacts::{Contact, Contacts, ImportContacts, PictureFrom},
+        contacts::{Contact, Contacts, ImportContacts, Is, PictureFrom},
         homes::CONTACTS,
         search::Named,
         wiki::WikiCard,
@@ -35,27 +35,53 @@ use hub_fields_ui::Details;
 use hub_files_ui::{Shown, choose_picture_of_contact, photos_of, show_photo};
 use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, Changeable, Chosen, Edge, Faces, Field, FormGroup, Icon, Kind, Link,
-    ListKey, ListKeys, Notice, Order, PAGE_EDGE, Picked, Scrolls, StyledText, Tone, Toolbar, Tools, chosen_bar,
-    empty_page, form_row, high, list_room, list_title, main_row, menu, motion::Appears, on_page, open_menu, page_width,
-    pt, screen, screen_about, shortcut, side, smooth, with_bar,
+    ListKey, ListKeys, Notice, ORGANIZATION, Order, PAGE_EDGE, Picked, Scrolls, StyledText, Tone, Toolbar, Tools,
+    chosen_bar, empty_page, form_row, high, list_room, list_title, main_row, menu, motion::Appears, on_page, open_menu,
+    page_width, pt, screen, screen_about, shortcut, side, smooth, with_bar,
 };
-use hub_views::people::{imported, relation};
+use hub_views::people::{imported, relation, usually_seen_by};
 use uuid::Uuid;
 
 use super::{
+    belonging::Belonging,
+    moving,
     ways::{self, Whose},
     wiki,
 };
 
 const LIST: f32 = 300.;
 const ROW: f32 = 54.;
+/// How large the pictures in the list are.
+const FACE: f32 = 34.;
 /// How many of those that somebody has chosen are there to see.
 const FACES: usize = 5;
 /// With less room than this, there is either the list or one contact.
 const BOTH: f32 = 620.;
 
+/// What the two lists are called.
+pub const OTHERS: &str = "Other people";
+pub const ORGANIZATIONS: &str = "Organizations";
+
+pub fn called(is: Is) -> &'static str {
+    match is {
+        Is::Person => OTHERS,
+        Is::Organization => ORGANIZATIONS,
+    }
+}
+
+pub const fn icon(is: Is) -> Icon {
+    match is {
+        Is::Person => Icon::Person,
+        Is::Organization => Icon::Named("building"),
+    }
+}
+
 pub struct ContactsPage {
     all: Loaded<Contacts>,
+    /// Which of them the list has.
+    is: Is,
+    /// Somebody wants to see this one, but nobody knows yet what it is.
+    wanted: Option<Uuid>,
     wiki: Loaded<Vec<WikiCard>>,
     search: Entity<InputState>,
     keys: ListKeys,
@@ -70,8 +96,7 @@ pub struct ContactsPage {
     /// Whether that one takes the place of the list, where there is no room for both.
     is_open: bool,
     has_both: bool,
-    /// The events, photos and details of the one that is beside the list.
-    with: Option<(Uuid, Entity<With>, Entity<Shown>, Entity<Details>)>,
+    with: Option<Beside>,
     chosen: Chosen,
     is_importing: bool,
     /// What came of a file.
@@ -84,6 +109,15 @@ pub struct ToPeople;
 
 impl EventEmitter<ToPeople> for ContactsPage {}
 
+/// What belongs to the one that is beside the list.
+struct Beside {
+    id: Uuid,
+    events: Entity<With>,
+    photos: Entity<Shown>,
+    belonging: Entity<Belonging>,
+    details: Entity<Details>,
+}
+
 impl ContactsPage {
     pub fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
         keep_in(window, cx, Self::new)
@@ -91,11 +125,12 @@ impl ContactsPage {
 
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         ways::follow(cx, |this: &mut Self| &mut this.all);
+        cx.observe_self(|this, cx| this.find_wanted(cx)).detach();
         Loaded::follow(cx, &["wiki"], |this: &mut Self| &mut this.wiki, |session| async move { session.wiki().await });
         // What the hub has to say about contacts stands above them.
         let today = Today::of(cx);
         cx.observe(&today, |_, _, cx| cx.notify()).detach();
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search contacts"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.row.set(0);
@@ -107,6 +142,8 @@ impl ContactsPage {
         let scroll = UniformListScrollHandle::new();
         Self {
             all: Loaded::Loading,
+            is: Is::Person,
+            wanted: None,
             wiki: Loaded::Loading,
             search,
             keys: ListKeys::long(&scroll, cx),
@@ -125,8 +162,27 @@ impl ContactsPage {
         }
     }
 
-    pub fn how_many(&self) -> usize {
-        self.all.ready().map_or(0, |all| all.contacts.len())
+    /// Everybody who doesn't live here, and all organizations.
+    pub fn all(&self) -> &[Contact] {
+        self.all.ready().map_or(&[], |all| &all.contacts)
+    }
+
+    /// Which of them the list has.
+    pub fn is(&self) -> Is {
+        self.is
+    }
+
+    /// Has the list show the others.
+    pub fn turn_to(&mut self, is: Is, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is == is {
+            return;
+        }
+        (self.is, self.here, self.is_open, self.wanted) = (is, None, false, None);
+        self.row.set(0);
+        self.chosen.clear();
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.search.update(cx, |search, cx| search.set_value("", window, cx));
+        cx.notify();
     }
 
     /// The keys go to the list from now on.
@@ -137,18 +193,26 @@ impl ContactsPage {
     /// Shows this one, whatever somebody looked for before.
     pub fn show(&mut self, contact: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |search, cx| search.set_value("", window, cx));
-        (self.here, self.is_open) = (Some(contact), true);
+        (self.here, self.is_open, self.wanted) = (Some(contact), true, Some(contact));
         self.chosen.clear();
-        let shown = self.shown(cx);
-        if let Some(index) = shown.iter().position(|one| one.id == contact) {
+        self.find_wanted(cx);
+        cx.notify();
+    }
+
+    /// Goes to the list that has it, once that is known.
+    fn find_wanted(&mut self, cx: &mut Context<Self>) {
+        let Some(wanted) = self.wanted else { return };
+        let Some(is) = self.all().iter().find(|contact| contact.id == wanted).map(|contact| contact.is) else { return };
+        (self.is, self.wanted) = (is, None);
+        if let Some(index) = self.shown(cx).iter().position(|one| one.id == wanted) {
             self.scroll.scroll_to_item(index, ScrollStrategy::Center);
         }
         cx.notify();
     }
 
     fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let offer = Offer("Contacts", &["vcf", "vcard"]);
-        let chosen = ask_files("Import contacts", Some(offer), window);
+        let offer = Offer("Contact files", &["vcf", "vcard"]);
+        let chosen = ask_files("Import from a file", Some(offer), window);
         cx.spawn(async move |this, cx| {
             let paths = chosen.await;
             let _ = this.update(cx, |this, cx| this.read(paths, cx));
@@ -202,6 +266,9 @@ impl ContactsPage {
         let words = self.search.read(cx).value().trim().to_lowercase();
         let Some(all) = self.all.ready() else { return Vec::new() };
         let fits = |contact: &&Contact| {
+            if contact.is != self.is {
+                return false;
+            }
             let relation = relation(contact.id, all).unwrap_or_default();
             relation.to_lowercase().contains(&words) || contact.words().to_lowercase().contains(&words)
         };
@@ -318,7 +385,7 @@ impl ContactsPage {
             .flex()
             .items_center()
             .justify_center()
-            .rounded_full()
+            .rounded(corners(contact.is, FACE))
             .border_2()
             .border_color(c.accent)
             .bg(if is_chosen { c.accent_ground } else { c.flyout })
@@ -336,18 +403,22 @@ impl ContactsPage {
                 cx.stop_propagation();
                 this.choose(id, event.modifiers().shift, cx);
             }))
-            .child(picture(contact, 34.))
+            .child(picture(contact, FACE))
             .child(check)
+    }
+
+    /// What tells most about somebody, as long as it is one line.
+    pub fn words(&self, contact: &Contact) -> String {
+        let words = contact.about.lines().next().filter(|line| !line.is_empty()).map(str::to_owned);
+        let words = words.or_else(|| ways::all(&contact.ways).next().map(|way| way.value.clone()));
+        [self.relation(contact.id), words].into_iter().flatten().collect::<Vec<_>>().join(" · ")
     }
 
     fn row(&self, contact: &Contact, is_selected: bool, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let id = contact.id;
         let about = if self.chosen.contains(&id) { self.meant(cx) } else { vec![contact.clone()] };
-        // What tells most about them, as long as it is one line.
-        let words = contact.about.lines().next().filter(|line| !line.is_empty()).map(str::to_owned);
-        let words = words.or_else(|| ways::all(&contact.ways).next().map(|way| way.value.clone()));
-        let words = [self.relation(id), words].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let words = self.words(contact);
         let sign = seen_sign(("contact-seen", id.as_u64_pair().1), contact.audience, cx);
         let row = div()
             .id(ElementId::Uuid(id))
@@ -377,7 +448,7 @@ impl ContactsPage {
     fn rows(&self, shown: &[Contact], cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         if shown.is_empty() {
-            let none = div().px(px(16.)).pt(px(8.)).text_note(&style).child("No matching contacts");
+            let none = div().px(px(16.)).pt(px(8.)).text_note(&style).child("No results");
             return none.into_any_element();
         }
         let rows = cx.processor(|this: &mut Self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>| {
@@ -395,7 +466,7 @@ impl ContactsPage {
 
     /// Everybody, with what the hub has to say about them above. `is_alone` if there is nothing beside it.
     fn list(&self, shown: &[Contact], is_alone: bool, cx: &mut Context<Self>) -> AnyElement {
-        let this = cx.entity();
+        let (this, is) = (cx.entity(), self.is);
         let options = vec![
             Picked::from("Select all").icon(Icon::Check).keys(shortcut("Ctrl+A")),
             Picked::from("Import from a file").icon(Icon::Named("package")),
@@ -408,11 +479,12 @@ impl ContactsPage {
             });
         });
         let head = match is_alone {
-            true => Toolbar::new("Contacts").inner().right(more).right(add_button().folds()).into_any_element(),
+            true => Toolbar::new(called(is)).inner().right(more).right(add_button(is).folds()).into_any_element(),
             false => {
-                let add = Button::icon_only("add-contact", Icon::PersonAdd, "Add contact")
-                    .on_click(|_, window, cx| add(window, cx));
-                list_title("Contacts", Tools::new().tool(more).tool(add), cx).into_any_element()
+                let sign = if is == Is::Person { Icon::PersonAdd } else { Icon::Add };
+                let add = Button::icon_only("add-contact", sign, ways::add_words(is))
+                    .on_click(move |_, window, cx| add(is, window, cx));
+                list_title(called(is), Tools::new().tool(more).tool(add), cx).into_any_element()
             }
         };
         let rows: Vec<(Uuid, SharedString)> =
@@ -421,11 +493,13 @@ impl ContactsPage {
             this.search.update(cx, |search, cx| search.set_value("", window, cx));
         });
         let clear = move |window: &mut Window, cx: &mut App| clear(&(), window, cx);
-        let search = Field::new(&self.search, "Search contacts").bare().icon(Icon::Search);
+        let search =
+            Field::new(&self.search, format!("Search {}", called(is).to_lowercase())).bare().icon(Icon::Search);
         let search = self.keys.field_over(div().child(search), rows.clone(), Self::keys(cx), clear);
         let noticed = noticed_by(&Today::of(cx), CONTACTS, cx);
         let imported = self.imported.clone().map(|words| {
-            Notice::new(Tone::Success, words).text("Only you can see imported contacts. You can share each of them.")
+            let words = Notice::new(Tone::Success, words);
+            words.text("Only you can see the people and organizations you import. You can share each of them.")
         });
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
         let above = div()
@@ -457,19 +531,18 @@ impl ContactsPage {
     }
 
     /// What is beside the list, or in its place.
-    fn beside(&mut self, shown: &[Contact], cx: &mut Context<Self>) -> AnyElement {
+    fn beside(&mut self, shown: &[Contact], window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let bare = || Toolbar::new("").inner();
         if self.chosen.len() > 1 {
             let chosen = shown.iter().filter(|contact| self.chosen.contains(&contact.id));
             let faces = chosen.take(FACES).enumerate().map(|(index, contact)| {
-                let face = Avatar::new(contact.name.clone()).of(contact.id).size(px(56.));
                 div()
                     .when(index > 0, |this| this.ml(px(-16.)))
-                    .rounded_full()
+                    .rounded(corners(contact.is, 60.))
                     .border_2()
                     .border_color(style.colors.pane)
-                    .child(face)
+                    .child(picture(contact, 56.))
             });
             let faces: Vec<_> = faces.collect();
             let several = div()
@@ -481,18 +554,19 @@ impl ContactsPage {
                 .gap(px(12.))
                 .pb(px(60.))
                 .child(div().flex().children(faces))
-                .child(div().text_title(&style).child(format!("{} contacts", self.chosen.len())));
+                .child(div().text_title(&style).child(how_many(self.chosen.len(), Some(self.is))));
             return screen(bare(), several, cx).into_any_element();
         }
         let Some(contact) = self.selected(shown) else {
             return screen(bare(), div(), cx).into_any_element();
         };
-        if self.with.as_ref().is_none_or(|(id, ..)| *id != contact.id) {
+        if self.with.as_ref().is_none_or(|with| with.id != contact.id || with.belonging.read(cx).is != contact.is) {
             let (events, photos) = (next_with(contact.id, cx), photos_of(contact.id, cx));
             cx.observe(&events, |_, _, cx| cx.notify()).detach();
             cx.observe(&photos, |_, _, cx| cx.notify()).detach();
+            let belonging = cx.new(|cx| Belonging::new(contact.id, contact.is, window, cx));
             let details = cx.new(|cx| Details::new(contact.id, contact.name.clone(), cx));
-            self.with = Some((contact.id, events, photos, details));
+            self.with = Some(Beside { id: contact.id, events, photos, belonging, details });
         }
         let toolbar = match self.has_both {
             true => bare(),
@@ -502,7 +576,7 @@ impl ContactsPage {
                     this.keys.focus(window, cx);
                     cx.notify();
                 });
-                Toolbar::new(contact.name.clone()).inside("Contacts", back).inner()
+                Toolbar::new(contact.name.clone()).inside(called(self.is), back).inner()
             }
         };
         let (shared, changed, left) = (contact.clone(), contact.clone(), contact.clone());
@@ -539,16 +613,16 @@ impl ContactsPage {
     }
 
     /// Everything about one of them.
-    fn details(&self, contact: &Contact, cx: &App) -> impl IntoElement + use<> {
+    fn details(&self, contact: &Contact, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let c = &style.colors;
         let about = (!contact.about.is_empty()).then(|| div().text_note(&style).child(contact.about.clone()));
         let changed = contact.clone();
-        let label = format!("Choose a picture of {}", contact.name);
+        let label = if Faces::knows(contact.id, cx) { ways::CHANGE_PICTURE } else { ways::ADD_PICTURE };
         let face = Changeable::new("picture", label, picture(contact, 76.), move |_, window, cx| {
             choose_picture_of_contact(&changed, window, cx);
         });
-        let face = face.round(Faces::round(contact.id, cx));
+        let face = if contact.is == Is::Person { face.round(Faces::round(contact.id, cx)) } else { face };
         let head = div().flex().items_center().gap(px(18.)).px(px(8.)).pb(px(16.)).child(face).child(
             div()
                 .flex_1()
@@ -576,14 +650,19 @@ impl ContactsPage {
         };
         let born = contact.birthday;
         let born = born.map(|day| known(Icon::Named("birthday"), "Birthday", day.strftime("%-d %B %Y").to_string()));
+        let hours = (!contact.hours.is_empty()).then(|| known(Icon::Clock, "Opening hours", contact.hours.clone()));
         let all = self.all.ready();
         let own = all.map(|all| ways::own_lines(contact.id, &contact.name, all, cx)).unwrap_or_default();
-        let ways = FormGroup::new()
-            .title("Contact details")
-            .children(ways::lines(&contact.name, &contact.ways, cx))
-            .children(own)
-            .children(born);
-        let relation = all.map(|all| ways::relation_link(contact.id, contact.name.clone().into(), all));
+        let mut rows = ways::lines(&contact.name, &contact.ways, cx);
+        rows.extend(own);
+        if rows.is_empty() {
+            rows.push(ways::none_yet(cx));
+        }
+        let ways = FormGroup::new().title("Contact details").children(rows).children(hours).children(born);
+        // An organization is the same to everyone, such as the school, and that is in its description.
+        let has_relation = contact.is == Is::Person || self.relation(contact.id).is_some();
+        let all_known = all.filter(|_| has_relation);
+        let relation = all_known.map(|all| ways::relation_link(contact.id, contact.name.clone().into(), all));
         let ways = relation.into_iter().fold(ways, FormGroup::aside);
         let added_by = contact.added_by.filter(|by| *by != cx.global::<Account>().me.person.id);
         let added_by = added_by.and_then(|by| HomePeople::name(by, cx)).map(|name| format!("Added by {name}."));
@@ -591,10 +670,10 @@ impl ContactsPage {
         let sees = FormGroup::new().child(form_row("Visible to", sees, cx));
         let sees = sees.children(picture_from(contact.id, cx).map(|from| form_row("Picture", from, cx)));
         let sees = if let Some(words) = added_by { sees.note(words) } else { sees };
-        // Most contacts are in neither, so these come only with something in them.
-        let details = self.with.as_ref().map(|(.., details)| details.clone());
+        // Most of them are in neither, so these come only with something in them.
+        let details = self.with.as_ref().map(|with| with.details.clone());
         let (events, photos) = match &self.with {
-            Some((_, events, photos, _)) => {
+            Some(Beside { events, photos, .. }) => {
                 let shown = photos.clone();
                 let photos = (!photos.read(cx).is_empty()).then(|| {
                     let title = div().px(CARD_EDGE).text_strong(&style).child("Photos");
@@ -604,6 +683,8 @@ impl ContactsPage {
             }
             None => (None, None),
         };
+        let belonging = self.with.as_ref().map(|with| with.belonging.clone());
+        let belonging = belonging.zip(all.cloned()).map(|(belonging, all)| Belonging::draw(&belonging, &all, cx));
         const GAP: Pixels = px(20.);
         div()
             .flex()
@@ -611,11 +692,13 @@ impl ContactsPage {
             .gap(GAP)
             .child(head)
             .child(ways)
+            .children(belonging)
             .children(details)
             .children(wiki::pages(&contact.name, self.wiki.ready(), cx))
             .child(sees)
             .child(smooth("upcoming").in_gap(GAP).children(events))
             .child(smooth("photos").in_gap(GAP).children(photos))
+            .children((contact.is == Is::Person).then(|| moving::in_row(contact, cx)))
     }
 
     /// An empty page says what belongs there.
@@ -623,15 +706,36 @@ impl ContactsPage {
         let import = Button::new("import-first", "Import from a file")
             .busy(self.is_importing)
             .on_click(cx.listener(|this, _, window, cx| this.import(window, cx)));
-        let words = "Add colleagues, friends, your doctor or the school. Only you can see them until you share them. Your \
-                     phone can export its contacts as a vCard file (.vcf) that you can import here.";
-        empty_page(Icon::Phone, "No contacts yet", words, cx)
-            .child(div().flex().gap(px(8.)).pt(px(8.)).child(add_button()).child(import))
+        let (title, words) = match self.is {
+            Is::Person => (
+                "No other people yet",
+                "Add friends, relatives, neighbors and colleagues, with their phone number, address and birthday. Only \
+                 you can see them until you share them. Your phone can export its contacts as a vCard file (.vcf) that \
+                 you can import here.",
+            ),
+            Is::Organization => (
+                "No organizations yet",
+                "Add the school, the doctor, a club or a plumber, with their phone number, opening hours and the people \
+                 you know there. Your assistant can look up what you don't have.",
+            ),
+        };
+        empty_page(icon(self.is), title, words, cx)
+            .child(div().flex().gap(px(8.)).pt(px(8.)).child(add_button(self.is)).child(import))
     }
 }
 
-fn picture(contact: &Contact, size: f32) -> Avatar {
-    Avatar::new(contact.name.clone()).of(contact.id).size(px(size))
+/// People are round, and organizations have corners.
+pub fn picture(contact: &Contact, size: f32) -> Avatar {
+    let face = Avatar::new(contact.name.clone()).of(contact.id).size(px(size));
+    if contact.is == Is::Organization { face.round(ORGANIZATION) } else { face }
+}
+
+/// The corners of what lies around a picture of that size.
+fn corners(is: Is, size: f32) -> Pixels {
+    px(match is {
+        Is::Person => size / 2.,
+        Is::Organization => size * ORGANIZATION,
+    })
 }
 
 /// Where the picture of a contact is from, unless somebody at home chose it.
@@ -661,19 +765,33 @@ fn picture_from(contact: Uuid, cx: &App) -> Option<AnyElement> {
     })
 }
 
-fn add_button() -> Button {
-    Button::new("add-contact", "Add contact").primary().icon(Icon::Add).on_click(|_, window, cx| add(window, cx))
+fn add_button(is: Is) -> Button {
+    let add = move |_: &ClickEvent, window: &mut Window, cx: &mut App| add(is, window, cx);
+    Button::new("add-contact", ways::add_words(is)).primary().icon(Icon::Add).on_click(add)
 }
 
-pub fn add(window: &mut Window, cx: &mut App) {
-    ways::edit(Whose::Contact(Contact::new()), window, cx);
+/// Asks about a new one. Who can see it is in the same window.
+pub fn add(is: Is, window: &mut Window, cx: &mut App) {
+    ways::edit(Whose::Contact(Contact { is, audience: usually_seen_by(is), ..Contact::new() }), window, cx);
+}
+
+/// Such as `3 people`. `None` if they can be both.
+pub fn how_many(number: usize, is: Option<Is>) -> String {
+    match is {
+        Some(Is::Person) => format!("{number} people"),
+        Some(Is::Organization) => format!("{number} organizations"),
+        None => format!("{number} people and organizations"),
+    }
 }
 
 /// What they are called together, such as in the title of a dialog.
 fn things(contacts: &[Contact]) -> String {
     match contacts {
         [one] => format!("“{}”", one.name),
-        many => format!("{} contacts", many.len()),
+        many => {
+            let is = many.first().map(|first| first.is).filter(|is| many.iter().all(|one| one.is == *is));
+            how_many(many.len(), is)
+        }
     }
 }
 
@@ -769,13 +887,13 @@ impl Render for ContactsPage {
         let page = match self.all.ready() {
             None => {
                 let waiting = self.all.show(cx, |_| div().into_any_element());
-                screen(Toolbar::new("Contacts").inner(), div().p(px(24.)).child(waiting), cx).into_any_element()
+                screen(Toolbar::new(called(self.is)).inner(), div().p(px(24.)).child(waiting), cx).into_any_element()
             }
-            Some(all) if all.contacts.is_empty() => {
+            Some(all) if !all.contacts.iter().any(|contact| contact.is == self.is) => {
                 let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
                 let page =
                     div().size_full().max_w(px(620.)).mx_auto().p(px(24.)).children(trouble).child(self.none_yet(cx));
-                screen(Toolbar::new("Contacts").inner(), page, cx).into_any_element()
+                screen(Toolbar::new(called(self.is)).inner(), page, cx).into_any_element()
             }
             Some(_) => {
                 let shown = self.shown(cx);
@@ -787,11 +905,11 @@ impl Render for ContactsPage {
                 match self.has_both {
                     true => {
                         let list = self.list(&shown, false, cx);
-                        let beside = self.beside(&shown, cx);
+                        let beside = self.beside(&shown, window, cx);
                         let beside = div().relative().size_full().child(beside).children(choices.take());
                         side("contacts", Edge::Left, LIST, list, cx).is_page().lay(beside, cx).into_any_element()
                     }
-                    false if is_open => self.beside(&shown, cx),
+                    false if is_open => self.beside(&shown, window, cx),
                     false => self.list(&shown, true, cx),
                 }
             }

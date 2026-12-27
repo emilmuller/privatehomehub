@@ -92,7 +92,7 @@ impl Who {
 
 /// Who somebody is, for a model.
 fn in_words(known: &Known) -> String {
-    let who = if known.lives_here { "lives in the home" } else { "in the person's contacts" };
+    let who = if known.lives_here { "lives in the home" } else { "somebody the person knows" };
     match known.relation.is_empty() {
         true => format!("{}, {who}", known.name),
         false => format!("{}, the person's {}, {who}", known.name, known.relation),
