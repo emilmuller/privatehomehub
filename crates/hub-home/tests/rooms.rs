@@ -2,11 +2,11 @@
 
 mod common;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use common::{BOOKS, Hub, all, does, has, hub, run, whole};
 use hub_home::{Doer, Home, rooms::Kept, shared::EVERYBODY};
-use sqlx::{AssertSqlSafe, Connection};
+use sqlx::{AssertSqlSafe, Connection, PgPool};
 use uuid::Uuid;
 
 /// Tables that a feature brings along.
@@ -411,5 +411,51 @@ async fn somebody_can_go_while_an_older_room_of_theirs_is_still_in_use() {
     assert!(his.room().await.is_err() && rooms.seen_by(emil).await.is_err());
     assert!(!rooms.is_known(emil).await.unwrap());
     drop(busy);
+    engine.stop().await.unwrap();
+}
+
+/// Everybody who asks can stop waiting, such as an app that is closed. What the database has still to say about the rows of
+/// the room must not be what the next one hears who gets the same connection.
+#[tokio::test]
+async fn a_room_that_nobody_waits_for_any_more_leaves_no_answers_behind() {
+    const CUTS: u32 = 24;
+    let folder = tempfile::tempdir().unwrap();
+    let Hub { engine, rooms, .. } = hub(&folder.path().join("postgres"), LISTS).await;
+    let rose = Uuid::now_v7();
+    let own = rooms.seen_by(rose).await.unwrap();
+    run(
+        &own,
+        "insert into entities (kind, name) select 'list', repeat('long ', 50) || n from generate_series(1, 30000) n",
+    )
+    .await;
+    let began = Instant::now();
+    drop(own.room().await.unwrap().connection().await.unwrap());
+    let whole = began.elapsed();
+
+    for cut in 1..=CUTS {
+        rooms.close(rose).await.unwrap();
+        let room = async { own.room().await.unwrap().connection().await.map(drop) };
+        let _ = tokio::time::timeout(whole * cut / CUTS, room).await;
+        for asked in 0..8 {
+            let mut connection = own.connection().await.unwrap();
+            let heard: i32 =
+                sqlx::query_scalar("select $1::int").bind(asked).fetch_one(&mut *connection).await.unwrap();
+            assert_eq!(heard, asked, "after {cut} of {CUTS}");
+        }
+    }
+    let room = own.room().await.unwrap();
+    assert_eq!(all(&room, "select count(*) as n from entities").await, [r#"{"n": 30000}"#]);
+    // None of the others is still there.
+    let administrator = PgPool::connect_with(engine.admin().clone()).await.unwrap();
+    let count = "select count(*) from pg_database where datname ~ '^room_[0-9a-f]'";
+    let count = async || sqlx::query_scalar::<_, i64>(count).fetch_one(&administrator).await.unwrap();
+    for _ in 0..100 {
+        if count().await > 1 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+    assert_eq!(count().await, 1);
+    administrator.close().await;
+    drop((own, room, rooms));
     engine.stop().await.unwrap();
 }

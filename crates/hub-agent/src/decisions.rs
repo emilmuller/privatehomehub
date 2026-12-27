@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     chat, children, claims, contradictions, copied, danger,
     few_words::Asks,
-    halfway, impersonal, initiative,
+    halfway, impersonal, initiative, keys,
     minutes::{self, Written},
     stuck,
     to_dos::Trying,
@@ -65,6 +65,8 @@ pub enum Decision<'a> {
     Other(Box<dyn Fn(&[String]) -> Step + Send + Sync + 'a>),
     /// Which two of these statements contradict each other, such as `2, 5`, or `none`.
     Contradiction(&'a [&'a str]),
+    /// Whether a line says a password, a code or the number of a card.
+    Key(&'a str),
     /// Whether an answer claims something that was not done, or only says that something is missing in the app.
     Claim { asked: &'a str, answer: &'a str },
     /// Whether the title of a chat would give away what a child has only told the assistant.
@@ -171,6 +173,7 @@ impl Decision<'_> {
                 let pairs: Vec<String> = pairs.map(|(one, other)| format!("{}, {}", one + 1, other + 1)).collect();
                 return Ok((if pairs.is_empty() { "none".into() } else { pairs.join("; ") }, spent));
             }
+            Self::Key(line) => keys::question(line),
             Self::ChildsChat(said) => children::is_it_private(said),
             Self::Danger { said, answer } => danger::is_in_danger(said, answer),
             Self::Claim { asked, answer } => claims::what_it_says(asked, "", answer),

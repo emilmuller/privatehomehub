@@ -340,7 +340,7 @@ impl Home {
     pub async fn connection(&self) -> Result<HomeConnection> {
         loop {
             let pool = match &self.place {
-                Place::Room(room) => Box::pin(room.refresh()).await?,
+                Place::Room(room) => room.refresh().await?,
                 _ => self.pool.clone(),
             };
             match self.connect(&pool).await {

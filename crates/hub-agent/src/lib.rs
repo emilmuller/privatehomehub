@@ -45,6 +45,7 @@ mod initiative;
 mod instructions;
 mod journal;
 mod judging;
+mod keys;
 mod knowledge;
 mod language;
 mod lending;
@@ -97,7 +98,7 @@ mod writing;
 mod written;
 
 pub use chat::{Kind, Member, OtherAi, Room, RoomWish, Said, Spoken, TouchError, calls};
-pub use children::{Carers, CarersSay, ForAChild};
+pub use children::{Alerted, Carers, CarersSay, ForAChild};
 pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};
 pub use handling::Arrival;
 pub use happenings::Happening;

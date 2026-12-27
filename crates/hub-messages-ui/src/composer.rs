@@ -647,6 +647,6 @@ impl Render for Composer {
                 (!files.is_empty()).then(|| div().flex().flex_wrap().gap(px(8.)).pt(px(8.)).px(px(8.)).children(files)),
             ))
             .child(line);
-        writing_bar(before, field, self.send_button(cx))
+        writing_bar(before, (&self.text, field), self.send_button(cx))
     }
 }

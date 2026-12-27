@@ -1047,7 +1047,6 @@ impl Render for Composer {
         let there = 1. - bare;
         let field = writing_field(there, cx)
             .id("composer")
-            .block_mouse_except_scroll()
             .children(self.light(window, cx))
             .gap(px(10.))
             .cursor_text()
@@ -1091,6 +1090,7 @@ impl Render for Composer {
             })))
             .child(smooth("trouble").in_gap(px(10.)).children(trouble))
             .child(div().flex().items_end().children(icon).child(line));
-        writing_bar(writing_tool(more, there, cx), field, self.button(is_empty, there, cx)).max_w(px(WIDEST))
+        writing_bar(writing_tool(more, there, cx), (&self.text, field), self.button(is_empty, there, cx))
+            .max_w(px(WIDEST))
     }
 }

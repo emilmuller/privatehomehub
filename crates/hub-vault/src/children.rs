@@ -422,13 +422,14 @@ impl Vault {
         Ok(())
     }
 
-    /// Alerts whoever manages a child. False if they had the same alert within the last hour.
+    /// Alerts whoever manages a child. False if they had the same alert a moment ago. They may have calmed the child and
+    /// gone away since, so the moment is short: one alert too many costs less than one that is missing.
     pub async fn alert_about_child(&self, child: Uuid, danger: &str) -> Result<bool> {
         let mut tx = self.pool.begin().await?;
         let sent = sqlx::query(
             "insert into child_alerts (id, user_id, danger)
              select $1, id, $3 from accounts where id = $2 and role = 'child' and not exists (
-                 select from child_alerts where user_id = $2 and danger = $3 and sent_at > now() - interval '1 hour')",
+                 select from child_alerts where user_id = $2 and danger = $3 and sent_at > now() - interval '10 minutes')",
         );
         let sent = sent.bind(Uuid::now_v7()).bind(child).bind(danger).execute(&mut *tx).await?;
         if sent.rows_affected() == 0 {

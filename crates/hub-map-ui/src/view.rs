@@ -122,8 +122,8 @@ fn letters(cx: &mut App) -> Lettering {
 const BUTTON: Pixels = px(36.);
 /// How long it takes until a map that was let go of has come to a stop.
 const SLIDE: f32 = 5.;
-/// A wheel with steps moves this much of a level with each of them.
-const STEP: f64 = 0.55;
+/// A wheel moves this much of a level with each line. A step of it is usually three, and as much as a press on the button.
+const STEP: f64 = 1. / 3.;
 /// How long after a click a second one makes it a double click.
 const DOUBLE: Duration = Duration::from_millis(230);
 /// How close it goes for a single place.

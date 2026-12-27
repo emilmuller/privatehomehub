@@ -23,7 +23,7 @@ use gpui_kit::{
 };
 use web_time::Instant;
 
-use crate::motion::{MOVES, Moves as _, ROOM};
+use crate::motion::{MAKES_WAY, MOVES, Moves as _, ROOM};
 
 /// What a page shows doesn't all come at once. Until so long after it is opened, nothing on it is new.
 const OPENS: Duration = Duration::from_millis(900);
@@ -48,6 +48,7 @@ pub struct Settling {
     along: Glide,
     together: bool,
     in_rows: bool,
+    in_lanes: bool,
 }
 
 fn hash(what: impl Hash) -> u64 {
@@ -60,7 +61,8 @@ fn hash(what: impl Hash) -> u64 {
 pub fn settling(id: impl Into<ElementId>, look: impl Hash, window: &mut Window, cx: &mut App) -> Settling {
     let spots = window.use_keyed_state(id, cx, |_, _| Rc::<RefCell<Spots>>::default()).read(cx).clone();
     let is_open = spots.borrow_mut().next(hash(look), Instant::now());
-    let page = Settling { spots, is_open, dropped: None, along: MOVES, together: false, in_rows: false };
+    let page =
+        Settling { spots, is_open, dropped: None, along: MOVES, together: false, in_rows: false, in_lanes: false };
     page.with_new_ones(true, window)
 }
 
@@ -95,6 +97,13 @@ impl Settling {
     /// out where it was, and in where it is now.
     pub fn in_rows(mut self) -> Self {
         self.in_rows = true;
+        self
+    }
+
+    /// They lie below each other, like lines of text, and what is behind them shows through. What makes room goes ahead of
+    /// what it makes room for, and what was deleted is away before the next one gets there.
+    pub fn in_lanes(mut self) -> Self {
+        self.in_lanes = true;
         self
     }
 
@@ -147,7 +156,7 @@ enum Begins {
 impl Known {
     /// Where it is now, if its place is `to`.
     fn next(before: Option<Self>, item: &Settles, to: Bounds<Pixels>, now: Instant) -> (Self, Begins) {
-        let Settling { is_open, dropped, along, together, in_rows, .. } = item.page;
+        let Settling { is_open, dropped, along, together, in_rows, in_lanes, .. } = item.page;
         let Some(mut known) = before else {
             let begins = if is_open { Begins::ToCome } else { Begins::Nothing };
             return (Self { spot: item.spot, at: to, from: None, turn: 0 }, begins);
@@ -165,6 +174,8 @@ impl Known {
                 None if together => Some(known.at),
                 None => Some(Bounds::new(known.at.origin, to.size)),
             };
+            let is_beside = away.x.abs() < to.size.width / 2. && away.y.abs() < to.size.height * 1.5;
+            let along = if in_lanes && is_beside { ROOM } else { along };
             known.from = from.map(|from| (from, now, along));
             if known.from.is_some() {
                 begins = Begins::ToGlide;
@@ -237,15 +248,17 @@ impl Element for Settles {
         }
         self.page.spots.borrow_mut().now.insert(self.key, known);
         let may_leave = self.page.spots.borrow().may_leave.clone();
-        let item = posed(("item", known.turn), item).comes_into_view().goes_if(&may_leave, Pose::AWAY, ROOM);
+        let along = known.from.map_or(self.page.along, |(_, _, along)| along);
+        let goes = if self.page.in_lanes { MAKES_WAY } else { ROOM };
+        let item = posed(("item", known.turn), item).comes_into_view().goes_if(&may_leave, Pose::AWAY, goes);
         let mut item = match begins {
-            Begins::Nothing => item.at(Pose::REST, self.page.along),
+            Begins::Nothing => item.at(Pose::REST, along),
             Begins::ToCome => item.comes(Pose::AWAY, ROOM).at(Pose::REST, ROOM),
             Begins::ToGlide => {
                 if !self.page.together {
                     back_in_line(window, cx);
                 }
-                item.starts(known.pose(to)).at(Pose::REST, self.page.along)
+                item.starts(known.pose(to)).at(Pose::REST, along)
             }
         }
         .into_any_element();
@@ -298,7 +311,15 @@ mod tests {
     }
 
     fn page(is_open: bool) -> Settling {
-        Settling { spots: Rc::default(), is_open, dropped: None, along: MOVES, together: false, in_rows: false }
+        Settling {
+            spots: Rc::default(),
+            is_open,
+            dropped: None,
+            along: MOVES,
+            together: false,
+            in_rows: false,
+            in_lanes: false,
+        }
     }
 
     #[test]
@@ -316,6 +337,17 @@ mod tests {
         assert_eq!(half.1, Begins::Nothing, "it is on its way already");
         let there = Known::next(Some(half.0), &item(), to, start + MOVES.takes()).0;
         assert_eq!((there.from, there.at), (None, to));
+    }
+
+    #[test]
+    fn what_makes_room_goes_ahead() {
+        let start = Instant::now();
+        let lanes = |spot: i32| page(true).in_lanes().item(7, spot, div());
+        let (first, _) = Known::next(None, &lanes(0), at(0., 0.), start);
+        let takes = |to| Known::next(Some(first), &lanes(1), to, start).0.from.map(|(_, _, along)| along.takes());
+        assert_eq!(takes(at(0., 22.)), Some(ROOM.takes()), "one lane down");
+        assert_eq!(takes(at(104., 0.)), Some(MOVES.takes()), "to the next day");
+        assert_eq!(takes(at(0., 130.)), Some(MOVES.takes()), "to the next week");
     }
 
     #[test]

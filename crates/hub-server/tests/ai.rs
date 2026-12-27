@@ -4493,6 +4493,49 @@ async fn it_hears_once_that_two_things_on_a_page_contradict_each_other() {
     hub.running.stop().await.unwrap();
 }
 
+/// Small models save the password of the Wi-Fi for everyone at home to see, although every tool says that they must not.
+#[tokio::test]
+async fn it_writes_down_no_passwords() {
+    const SECRET: &str = "sunflower-4207";
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        last if seen.all().contains("You sort sentences") => say(if last.contains(SECRET) { "key" } else { "plain" }),
+        _ if seen.last_is_result() || seen.is_title() => say("Done."),
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let said = format!("Guests use Muller-Guest with {SECRET}. The router is from 2024");
+    let memo = NewWikiMemo { of: Audience::Private, text: said.clone() };
+    let source = json!([{ "id": emil.add_wiki_memo(&memo).await.unwrap().id, "quote": "The router is from 2024" }]);
+    let add = |text: &str| json!({ "do": "add", "text": text, "sources": source });
+    let page = |name: &str, lines: &[&str]| {
+        let steps: Vec<Value> = lines.iter().map(|line| add(line)).collect();
+        json!({ "name": name, "folder": "House", "steps": steps, "why": "It was new" })
+    };
+    let field = |value: &str| json!({ "about": "Wi-Fi", "kind": "network", "field": "For guests", "value": value });
+    let written = format!("The password for guests is {SECRET}");
+    let tries = [
+        ("save_field", field(SECRET)),
+        ("remember", json!({ "text": written, "quote": said })),
+        ("write_page", page("Router", &["The router is from 2024", &written])),
+        // This one needs nobody who looks at it.
+        ("save_field", field("4111 1111 1111 1111")),
+    ];
+    for (tool, with) in tries {
+        let (text, failed) = uses(&emil, tool, with).await;
+        assert!(failed && text.contains("these are kept nowhere"), "{tool}: {text}");
+    }
+    assert!(emil.wiki().await.unwrap().iter().all(|card| card.name != "Router"));
+    for (tool, with) in
+        [("save_field", field("Muller-Guest")), ("write_page", page("Router", &["The router is from 2024"]))]
+    {
+        let (text, failed) = uses(&emil, tool, with).await;
+        assert!(!failed, "{tool}: {text}");
+    }
+    hub.running.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn long_conversations_are_shortened() {
     let hub = TestHub::start().await;
@@ -5213,8 +5256,10 @@ async fn the_wiki_of_a_group_has_a_keeper_of_its_own() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     let seen: Vec<Seen> = model.seen.lock().iter().cloned().map(Seen).collect();
     let (theirs, others): (Vec<_>, Vec<_>) = seen.into_iter().partition(|seen| {
-        // This small question also sees what they write.
-        is_theirs(seen) || seen.all().contains("You look for contradictions")
+        // These small questions also see what they write.
+        let is_small =
+            ["You look for contradictions", "You sort sentences"].iter().any(|words| seen.all().contains(words));
+        is_theirs(seen) || is_small
     });
     assert!(theirs.iter().all(|seen| seen.0["model"] == "home"), "Anna is one of them");
     let results: String = theirs.iter().map(Seen::all).collect();

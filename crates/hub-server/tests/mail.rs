@@ -1868,13 +1868,15 @@ async fn companies_that_write_are_shown_with_their_logo() {
         post("The Shop <orders@shop.example>", &format!("Order {number}"), "pass");
         post("Kari Berg <kari@friends.example>", &format!("Photo {number}"), "pass");
         post("Your bank <service@bank.example>", &format!("Letter {number}"), "none");
+        // Without a name.
+        post("parcels@parcel.example", &format!("Parcel {number}"), "pass");
     }
     post("Once <hello@once.example>", "Hello", "pass");
     emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
     let logo = |found: &[ThreadLine], subject: &str| {
         found.iter().find(|line| line.subject == subject).and_then(|line| line.people[0].picture)
     };
-    let shown = threads(&emil, INBOX, move |found| found.len() == 10 && logo(found, "Order 1").is_some()).await;
+    let shown = threads(&emil, INBOX, move |found| found.len() == 13 && logo(found, "Order 1").is_some()).await;
     let shop = logo(&shown, "Order 1").unwrap();
     assert_eq!(logo(&shown, "Order 3"), Some(shop));
     // Somebody has a face and no logo, and nobody can say whether the bank is the bank.
@@ -1892,10 +1894,10 @@ async fn companies_that_write_are_shown_with_their_logo() {
         post("The Shop <orders@sh0p.example>", &format!("Last call {number}"), "pass");
     }
     post("The Shop <orders@shop.example>", "Order 4", "pass");
-    let shown = threads(&emil, INBOX, move |found| found.len() == 15 && logo(found, "Order 4").is_some()).await;
+    let shown = threads(&emil, INBOX, move |found| found.len() == 18 && logo(found, "Order 4").is_some()).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!((logo(&shown, "Pay again"), logo(&shown, "Last call 1")), (None, None));
-    let later = threads(&emil, INBOX, |found| found.len() == 15).await;
+    let later = threads(&emil, INBOX, |found| found.len() == 18).await;
     assert_eq!((logo(&later, "Order 1"), logo(&later, "Last call 3")), (Some(shop), None));
     hub.running.stop().await.unwrap();
 }
