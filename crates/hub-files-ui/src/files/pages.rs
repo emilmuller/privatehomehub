@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, Pixels, RenderImage, ScrollHandle, Size, Window, div, px};
+use gpui_kit::{Context, Entity, Pixels, RenderImage, ScrollHandle, Size, Window, div, point, px};
 use hub_app::{Account, AskHub};
 use hub_client::protocol::{File, WallPhoto};
 use hub_ui::{ActiveStyle, Scrolls, for_screen};
@@ -29,6 +29,10 @@ pub struct Pages {
     asked: HashSet<usize>,
     pictures: Entity<Pictures>,
     scroll: ScrollHandle,
+    /// Whether all shapes are known.
+    is_measured: bool,
+    /// Where to go as soon as it is clear where that is, counted from one.
+    to: Option<u32>,
 }
 
 impl Pages {
@@ -36,7 +40,7 @@ impl Pages {
         let (session, id) = (Account::session(cx), file.id);
         cx.ask(async move { session.file_pages(id).await }, |this, shapes, cx| match shapes {
             Ok(shapes) if !shapes.is_empty() => {
-                this.shapes = shapes;
+                (this.shapes, this.is_measured) = (shapes, true);
                 cx.notify();
             }
             Ok(_) => {}
@@ -53,7 +57,15 @@ impl Pages {
             asked: HashSet::new(),
             pictures: pictures.clone(),
             scroll: ScrollHandle::new(),
+            is_measured: false,
+            to: None,
         }
+    }
+
+    /// Brings a page to the top of the view, counted from one.
+    pub fn go_to(&mut self, page: u32, cx: &mut Context<Self>) {
+        self.to = Some(page.max(1));
+        cx.notify();
     }
 
     /// Which page is in the middle of the view, counted from one, and how many there are.
@@ -124,6 +136,13 @@ impl Render for Pages {
         let view = self.scroll.bounds().size;
         let places = self.places(view.width);
         if view.width > px(0.) {
+            if let Some(page) = self.to.take_if(|_| self.is_measured) {
+                if let Some((top, _)) = places.get(page as usize - 1).or(places.last()) {
+                    self.scroll.set_offset(point(px(0.), -*top));
+                }
+                // Whoever says which page it is asks before this is drawn.
+                window.on_next_frame(|window, _| window.refresh());
+            }
             self.fetch_near(&places, view, cx);
         } else {
             // How wide it is shows only when it was drawn once.

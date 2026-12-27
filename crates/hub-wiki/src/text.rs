@@ -311,16 +311,32 @@ pub fn marker(line: &str) -> &str {
     &line[..after(rest)]
 }
 
-/// A line without any signs, for where it stands alone. A row of a table is its cells beside each other.
+/// A line without any signs, for where it stands alone. A row of a table is its cells beside each other. What comes from a
+/// database is only called that, because few people read queries.
 pub fn plain(line: &str) -> String {
     if let Some(block) = LiveBlock::read(line) {
-        let shows = match block.shows {
-            _ if !block.is_query() => "Live content",
-            Shows::Table => "Live table",
-            Shows::List => "Live list",
-            Shows::Line | Shows::Bar | Shows::Donut => "Live chart",
-        };
-        return format!("{shows}: {}", block.code.split_whitespace().collect::<Vec<_>>().join(" "));
+        return called(&block).to_owned();
+    }
+    let mut words = line.to_owned();
+    for (at, _) in live_values(line).into_iter().rev() {
+        words.replace_range(at, "live value");
+    }
+    with_queries(&words)
+}
+
+fn called(block: &LiveBlock) -> &'static str {
+    match block.shows {
+        _ if !block.is_query() => "Live content",
+        Shows::Table => "Live table",
+        Shows::List => "Live list",
+        Shows::Line | Shows::Bar | Shows::Donut => "Live chart",
+    }
+}
+
+/// The same with the queries, for when nothing else is different.
+pub fn with_queries(line: &str) -> String {
+    if let Some(block) = LiveBlock::read(line) {
+        return format!("{}: {}", called(&block), block.code.split_whitespace().collect::<Vec<_>>().join(" "));
     }
     let line = without_links(line);
     if let Some(row) = line.trim().strip_prefix('|') {
@@ -492,10 +508,14 @@ Below it
             ("| E04 | Too little *water* | 1.5 bar |", "E04, Too little *water*, 1.5 bar"),
             ("|---|:-:|", ""),
             ("Costs 2 * 3 kr", "Costs 2 * 3 kr"),
-            ("```live bar\nselect year,\n  sum(paid) from bills\n```", "Live chart: select year, sum(paid) from bills"),
+            ("```live bar\nselect year,\n  sum(paid) from bills\n```", "Live chart"),
+            ("| Water | `= sum(a || b) from bills` kr |", "Water, live value kr"),
         ] {
             assert_eq!(plain(line), words);
         }
+        let block = "```live bar\nselect year,\n  sum(paid) from bills\n```";
+        assert_eq!(with_queries(block), "Live chart: select year, sum(paid) from bills");
+        assert_eq!(with_queries("Due on `= max(day) from bills`"), "Due on = max(day) from bills");
     }
 
     #[test]

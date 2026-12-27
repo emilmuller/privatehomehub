@@ -13,7 +13,7 @@ use super::{
     loose::{FileId, Found},
     open::{As, Asked, Opened},
 };
-use crate::{account::WorksFor, clock, finds::CONVERSATIONS, groups::Names, secrecy::Secrecy};
+use crate::{account::WorksFor, clock, documents, finds::CONVERSATIONS, groups::Names, secrecy::Secrecy};
 
 /// Of a document that is longer than what fits, so many characters show what it is.
 const BEGINNING: usize = 3_000;
@@ -27,16 +27,10 @@ const MOST_PICTURES: u32 = 6;
 /// Who looks at the files: the person, a group, or a chat, which gets to see what belongs to everybody at home and to the
 /// group whose chat it is.
 pub(super) async fn viewer(work: &Work) -> Result<Viewer, Failure> {
-    let files = &work.account.hub.files;
-    Ok(match &work.account.works_for {
-        WorksFor::Person { user, person } => files.viewer(*user, *person, false).await?,
-        WorksFor::Chat(chat) if chat.has_guests() => return Err(Failure("Someone here is not at home here".into())),
-        WorksFor::Chat(_) | WorksFor::Home => match work.account.groups.all().first() {
-            Some(group) => files.viewer_of_a_chat(group).await?,
-            None => files.viewer_of_the_home().await?,
-        },
-        WorksFor::Group(group) => files.viewer_of_a_circle(group.id()).await?,
-    })
+    match &work.account.works_for {
+        WorksFor::Chat(chat) if chat.has_guests() => Err(Failure("Someone here is not at home here".into())),
+        _ => Ok(documents::viewer(&work.account).await?),
+    }
 }
 
 /// What the AI needs to know to talk about a file and to use it.
@@ -280,47 +274,67 @@ pub(super) async fn thing(
 ) -> Result<Option<Opened>, Failure> {
     let index = &work.account.hub.index;
     let reader = find::reader(work).await?;
-    let found = match index.named(&reader, id).await {
+    let mut found = match index.named(&reader, id).await {
         // Whoever may read it gets it from there, which also says what was removed since.
-        Some(key) if key.source == CONVERSATIONS => None,
-        Some(key) => index.things(&reader, &[key]).await?.pop(),
-        None => None,
+        Some(key) if key.source == CONVERSATIONS => Vec::new(),
+        Some(key) => index.things(&reader, &[key]).await?,
+        None => Vec::new(),
     };
-    let Some((audience, thing)) = found else { return Ok(None) };
+    // A person or a car can have details that only some know. What everyone at home knows comes first.
+    found.sort_by_key(|(shelf, _)| *shelf != Kept::Home);
+    let Some((_, thing)) = found.first() else { return Ok(None) };
+    let title = shortened(&thing.title, 120);
     let mut about = vec![thing.kind.to_string()];
     about.extend(Some(thing.within.clone()).filter(|within| !within.is_empty()));
     about.extend(thing.at.map(|at| clock::written(at, zone)));
-    if thing.labels.iter().any(|label| label == OUTSIDE) {
+    if found.iter().any(|(_, thing)| thing.labels.iter().any(|label| label == OUTSIDE)) {
         about.push("by someone from outside".into());
     }
+    let groups = work.account.groups.names().await?;
+    let mut secrecy = Secrecy::Open;
     let mut pages: Vec<TextPage> = Vec::new();
-    for part in &thing.parts {
-        let line = match &part.name {
-            Some(name) => format!("{name}: {}\n", part.text.trim()),
-            None => format!("{}\n", part.text.trim()),
+    for (shelf, thing) in &found {
+        let seen_by = match shelf {
+            Kept::Own(id) if is_private(thing) => Some(match work.account.groups.get(*id) {
+                Some(group) => Audience::Circle(group.id),
+                None => Audience::Private,
+            }),
+            Kept::Own(_) | Kept::Home => None,
         };
-        let page = part.page.unwrap_or(1);
-        match pages.iter_mut().find(|there| there.page == page) {
-            Some(there) => there.text += &line,
-            None => pages.push(TextPage { page, name: None, text: line, seen: false }),
+        let mut parts = thing.parts.iter().filter(|part| !part.text.trim().is_empty()).peekable();
+        if parts.peek().is_none() {
+            continue;
+        }
+        if let Some(audience) = seen_by {
+            secrecy = secrecy.and(audience.into());
+        }
+        if found.len() > 1 {
+            let who = groups.who(seen_by.unwrap_or(Audience::Home));
+            onto(&mut pages, 1, &format!("[Visible to {who}]\n"));
+        }
+        for part in parts {
+            let line = match &part.name {
+                Some(name) => format!("{name}: {}\n", part.text.trim()),
+                None => format!("{}\n", part.text.trim()),
+            };
+            onto(&mut pages, part.page.unwrap_or(1), &line);
         }
     }
     pages.sort_by_key(|page| page.page);
-    let title = shortened(&thing.title, 120);
     let text = format!(
         "# “{title}” ({}, id {id}), {}\n{}\n[search with this id in with finds what belongs to it.]",
         about.join(", "),
         size(&pages),
         shown(&pages, asked, BEGINNING)
     );
-    let secrecy = match audience {
-        Kept::Own(id) if is_private(&thing) => match work.account.groups.get(id) {
-            Some(group) => Audience::Circle(group.id).into(),
-            None => Secrecy::Own,
-        },
-        Kept::Own(_) | Kept::Home => Secrecy::Open,
-    };
     Ok(Some(Opened::new(text, secrecy).titled("Opening an item", title)))
+}
+
+fn onto(pages: &mut Vec<TextPage>, page: u32, line: &str) {
+    match pages.iter_mut().find(|there| there.page == page) {
+        Some(there) => there.text += line,
+        None => pages.push(TextPage { page, name: None, text: line.to_owned(), seen: false }),
+    }
 }
 
 /// Whether one of these words is written in it.

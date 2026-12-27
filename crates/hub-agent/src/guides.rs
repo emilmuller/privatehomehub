@@ -61,7 +61,8 @@ Every thing is a row in the table entities, whatever its kind, and links connect
 of their own get a table whose id refers to entities. Look for a fitting table before you create one. For \
 something new to keep track of, create what it needs, describe it with COMMENT ON, and give them a screen for it. Look at \
 the data after you changed it. now() and current_date go by the clocks of {person}.
-What is good to know about someone at home goes on their page: facts.add in the group people. Events go into the calendar \
+What someone looks up or copies about a person or any other thing is a field of it: save_field, whatever it is about and \
+whatever it is called. The app shows it wherever it shows the thing, so it needs no screen. Events go into the calendar \
 with save_event in the group events. In home, the entity with the kind assistant is you. If someone wants to call you \
 something else, change its name there.";
 

@@ -545,6 +545,7 @@ impl Source {
             private: false,
             outside: false,
             added_at: Timestamp::now().to_sqlx(),
+            came_with: None,
         }
     }
 }

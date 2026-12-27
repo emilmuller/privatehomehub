@@ -41,6 +41,10 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Browser access: use your hub on a phone or a computer without the app. Turn it on in Settings > Your home, then sign in with a passkey or approve the sign-in on another device. Chats and calls aren't available in a browser yet.
 - Safer installing: if you install another version over your hub, it backs up your data and checks that the version works. If it doesn't, the hub returns to the previous one.
 - One page for your computers: Settings > Computers shows which ones the assistant can work on, which folders it uses there, and what is running. Share a computer with a group or everyone at home, and each person's assistant gets a separate space there. Nobody can get to your files.
+- Fields for anything: add an allergy, a shoe size or a paint color to a contact, an event, a place or a page, or let the assistant do it. Each field shows who can see it.
+- The assistant reads long documents about your home, such as an inspection report, from the first page to the last and adds what matters to the wiki. To add any other file, choose “Add to wiki” in its menu.
+- Tables in the wiki list each table once. The rows show who can see them, and “Show all tables” adds the ones that the hub uses itself.
+- Sources in the wiki open where the information is: a memory, a version of a page, or the right page of a PDF.
 - The start window shows more of your background: your apps are in even rows at the top, and everything you can create is under New.
 
 ## 0.4.0

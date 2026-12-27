@@ -94,7 +94,8 @@ fn line(this: &Entity<Outcomes>, memo: &WikiMemo, cx: &App) -> AnyElement {
     let c = &style.colors;
     let (id, key) = (memo.id, memo.id.as_u64_pair().1);
     let group = SharedString::from(format!("memo-{id}"));
-    let there = Reference { source: "memos".into(), id, kind: "memo".into(), part: None, at: None, audience: OF };
+    let there =
+        Reference { source: "memos".into(), id, kind: "memo".into(), part: None, at: None, audience: OF, spot: None };
     let open = there.way(cx);
     let words = div()
         .id(("memo", key))

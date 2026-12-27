@@ -28,13 +28,14 @@ use hub_client::{
         search::Named,
         skills::INCLUDED,
         wiki::{AppliesTo, SaveWikiPage, WikiEdit, WikiLine, WikiPage, WikiSource},
-        wiki_data::{Shows, live_values},
+        wiki_data::{LiveBlock, Shows, live_values},
     },
 };
 use hub_elements_ui::{
     links::{is_safe, open_link},
     look, ready, with_figures,
 };
+use hub_fields_ui::Details;
 use hub_ui::{
     ActiveStyle, Button, Choice, CopyButton, FileIcon, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high,
     menu, motion::Appears, progress_ring, region, smooth,
@@ -65,7 +66,7 @@ pub enum Leads {
     Memory(Audience, Uuid),
     Tables,
     /// By its name in the database.
-    Table(Audience, String),
+    Table(String),
     /// To a page that somebody has yet to write.
     New(String),
     Edit(Arc<WikiPage>),
@@ -88,6 +89,8 @@ pub struct Reading {
     /// An earlier version, if somebody looks at one.
     then: Option<u32>,
     history: Option<Loaded<Vec<WikiEdit>>>,
+    /// The person or thing with the name of the page, whose fields stand below what is written.
+    about: Option<(String, Entity<Details>)>,
     line: Option<LineEdit>,
     /// The hub is working on a change.
     is_busy: bool,
@@ -97,7 +100,15 @@ pub struct Reading {
     scroll: ScrollHandle,
     /// The source that somebody asked for, in the list of them.
     lit: Option<u32>,
+    /// What somebody wrote here themselves, while the page is shown as it was then.
+    written: Option<Written>,
     lit_at: ScrollAnchor,
+}
+
+/// Lines that came with one version of the page.
+struct Written {
+    source: Uuid,
+    is_in_view: bool,
 }
 
 /// A page, ready to be drawn.
@@ -158,11 +169,13 @@ impl Reading {
             laid: Loaded::Loading,
             then: None,
             history: None,
+            about: None,
             line: None,
             is_busy: false,
             trouble: None,
             is_both: false,
             lit: None,
+            written: None,
             lit_at: ScrollAnchor::for_handle(scroll.clone()),
             scroll: scroll.clone(),
         };
@@ -206,7 +219,10 @@ impl Reading {
 
     fn arrived(&mut self, answer: Result<WikiPage, Error>, cx: &mut Context<Self>) {
         match answer {
-            Ok(page) => self.show(page, cx),
+            Ok(page) => {
+                self.look_for_thing(&page, cx);
+                self.show(page, cx);
+            }
             Err(error) if error.is_not_found() => cx.emit(Leads::Away),
             Err(error) => {
                 let words = failure(&error, cx);
@@ -223,6 +239,41 @@ impl Reading {
         if self.laid.ready().is_none_or(|laid| *laid.page != page) {
             self.laid = Loaded::Ready(Laid::new(page, self.laid.ready(), cx));
         }
+    }
+
+    /// The fields of what the page is about, unless a block on the page shows it already.
+    fn fields(&self, laid: &Laid) -> Option<AnyElement> {
+        let (name, details) = self.about.as_ref()?;
+        let shows_it = |line: &WikiLine| LiveBlock::read(&line.text).is_some() && line.text.contains(name.as_str());
+        let is_there = self.is_current() && !laid.page.lines.iter().any(shows_it);
+        is_there.then(|| div().pt(px(28.)).child(details.clone()).into_any_element())
+    }
+
+    /// Finds what the page is about in the databases. If several things have this name, nobody can tell which one it is.
+    fn look_for_thing(&mut self, page: &WikiPage, cx: &mut Context<Self>) {
+        let name = page.card.name.clone();
+        if !self.is_main || self.about.as_ref().is_some_and(|(known, _)| *known == name) {
+            return;
+        }
+        self.about = None;
+        if page.card.applies_to.is_some() {
+            return;
+        }
+        let (session, wanted) = (Account::session(cx), name.clone());
+        let found = online(cx, async move { session.things_called(&wanted).await });
+        cx.spawn(async move |this, cx| {
+            // Without an answer, the page is what is written on it.
+            let found = found.await.unwrap_or_default();
+            let [thing] = &found[..] else { return };
+            let (id, title) = (thing.id, thing.name.clone());
+            let _ = this.update(cx, |this, cx| {
+                if this.page().is_some_and(|page| page.card.name == name) {
+                    this.about = Some((name, cx.new(|cx| Details::new(id, title, cx))));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn load_history(&mut self, cx: &mut Context<Self>) {
@@ -265,6 +316,7 @@ impl Reading {
     }
 
     fn look_at(&mut self, version: Option<u32>, cx: &mut Context<Self>) {
+        self.written = None;
         if self.then != version {
             self.then = version;
             self.line = None;
@@ -403,7 +455,7 @@ impl Reading {
         match target {
             Target::Page(of, id) => cx.emit(Leads::To(*of, *id)),
             Target::NewPage(name) => cx.emit(Leads::New(name.clone())),
-            Target::Source { number, .. } => self.open_source(*number, window, cx),
+            Target::Source { number, quote, .. } => self.open_source(*number, quote, window, cx),
             Target::Value { asks, .. } => {
                 let has_it = |line: &&WikiLine| live_values(&line.text).iter().any(|(_, other)| other == asks);
                 let line = self.laid.ready().and_then(|laid| laid.page.lines.iter().find(has_it));
@@ -416,17 +468,44 @@ impl Reading {
 
     /// Opens a source where it is. What there is only in the wiki is shown there: a memory among the others, and what
     /// somebody wrote here themselves in the list of sources.
-    fn open_source(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_source(&mut self, number: u32, quote: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(source) = self.laid.ready().and_then(|laid| writing::source(&laid.page, number)) else { return };
-        if let Some(go) = source::way(source, cx) {
-            window.defer(cx, move |window, cx| go(window, cx));
-        } else if source.kind == "memo" {
+        if source.kind == "memo" {
+            // In this window, instead of one of its own.
             cx.emit(Leads::Memory(self.of, source.id));
+        } else if let Some(go) = source::way(source, quote, self.of, cx) {
+            window.defer(cx, move |window, cx| go(window, cx));
+        } else if let Some(version) = source.version {
+            let source = source.id;
+            self.show_written(source, version, cx);
         } else {
             self.lit = Some(number);
             self.lit_at.scroll_to(window, cx);
             cx.notify();
         }
+    }
+
+    /// Shows the page as it was when somebody wrote on it, with what they wrote.
+    fn show_written(&mut self, source: Uuid, version: u32, cx: &mut Context<Self>) {
+        let newest = match self.then {
+            None => self.page().map(|page| page.version),
+            Some(_) => self.history.as_ref().and_then(Loaded::ready).and_then(|all| all.first()).map(|one| one.version),
+        };
+        if !self.has_history() {
+            cx.emit(ShowHistory);
+        }
+        self.look_at(Some(version).filter(|version| newest != Some(*version)), cx);
+        self.written = Some(Written { source, is_in_view: false });
+        cx.notify();
+    }
+
+    /// Whether this is one of the lines that somebody wants to see where they came from.
+    fn is_written(&self, page: &WikiPage, line: &WikiLine) -> bool {
+        let is_it = |written: &Written| {
+            let mut sources = line.sources.iter().filter_map(|cite| writing::source(page, cite.source));
+            sources.any(|source| source.id == written.source)
+        };
+        self.written.as_ref().is_some_and(is_it)
     }
 
     /// Nobody looks at an earlier version.
@@ -503,7 +582,12 @@ impl Reading {
             None if block.gap => 14.,
             None => 5.,
         };
-        let whole = div().pt(px(above));
+        let mut there = block.lines.iter().filter_map(|number| line(&laid.page, *number));
+        let is_written = there.any(|line| self.is_written(&laid.page, line));
+        let whole = div()
+            .id(("block", block.lines.first().copied().unwrap_or_default() as usize))
+            .pt(px(above))
+            .when(is_written, |this| this.anchor_scroll(Some(self.lit_at.clone())));
         if let [line] = block.lines[..]
             && let Some(edit) = self.line.as_ref().filter(|edit| edit.writing.place == Place::Line(line))
         {
@@ -521,6 +605,7 @@ impl Reading {
             .relative()
             .flex()
             .gap(px(8.))
+            .when(is_written, |this| this.mx(px(-8.)).px(px(8.)).rounded(px(6.)).bg(style.colors.selected))
             .child(
                 div()
                     .flex_1()
@@ -779,7 +864,7 @@ impl Reading {
             .filter(|(at, (_, number))| !laid.numbers[..*at].contains(number))
             .map(|(at, (source, shown))| {
                 let number = at as u32 + 1;
-                let leads = source.kind == "memo" || source::way(source, cx).is_some();
+                let leads = source::way(source, "", self.of, cx).is_some();
                 let row = div()
                     .id(("source", at))
                     .when(lit == Some(shown), |this| this.anchor_scroll(Some(self.lit_at.clone())).bg(c.selected))
@@ -809,7 +894,7 @@ impl Reading {
                 row.when(leads, |this| {
                     this.cursor_pointer()
                         .hover(|this| this.bg(c.subtle_hover))
-                        .on_click(cx.listener(move |this, _, window, cx| this.open_source(number, window, cx)))
+                        .on_click(cx.listener(move |this, _, window, cx| this.open_source(number, "", window, cx)))
                         .child(Icon::ChevronRight.size(px(13.)).flex_none().text_color(c.text_tertiary))
                 })
                 .into_any_element()
@@ -1087,6 +1172,7 @@ impl Reading {
             .child(self.head(laid, cx))
             .children(pieces)
             .children(add)
+            .children(self.fields(laid))
             .children(self.files(laid, cx))
             .children(self.sources(laid, cx))
             .children(self.linked_from(laid, cx))
@@ -1181,7 +1267,12 @@ fn section(title: &'static str, content: impl IntoElement, cx: &App) -> AnyEleme
 }
 
 impl Render for Reading {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_there = self.page().is_some_and(|page| self.then.is_none_or(|version| page.version == version));
+        if let Some(written) = self.written.as_mut().filter(|written| is_there && !written.is_in_view) {
+            written.is_in_view = true;
+            self.lit_at.scroll_to(window, cx);
+        }
         let body = self.body(cx);
         if self.is_main {
             return div().w_full().child(body);

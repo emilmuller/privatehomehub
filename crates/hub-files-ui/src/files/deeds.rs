@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, Window};
 use hub_app::{
     Account, AskHub, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, ask_where_to, can_send_files,
-    can_undo, failure, gone, hide_shared, online, send_files, share,
+    can_undo, did_not_work, failure, gone, hide_shared, online, say_here, send_files, share,
 };
 use hub_client::{
     Error, FilesDone, Session,
@@ -49,6 +49,7 @@ pub fn icon(deed: Deed) -> Icon {
         Deed::Background => Icon::Named("wallpaper"),
         Deed::OnDesktop | Deed::OnHome => Icon::Named("computer"),
         Deed::AddToDo => Icon::Named("chores"),
+        Deed::AddToWiki => Icon::Book,
         Deed::IntoPhotos => Icon::Photos,
         Deed::About => Icon::Named("properties"),
         Deed::Trash => Icon::Delete,
@@ -148,6 +149,14 @@ impl Explorer {
                     None => split_name(&file.name, file.kind == FileKind::Folder).0,
                 };
                 add_to_do(source, name, window, cx);
+            }
+            (Deed::AddToWiki, [file, ..]) => {
+                let (session, id, name) = (Account::session(cx), file.id, file.name.clone());
+                cx.ask(async move { session.ai().read_for_the_wiki(id).await }, move |_, asked, cx| match asked {
+                    Ok(()) => say_here(format!("Adding “{name}” to the wiki. This takes a few minutes.").into(), cx),
+                    Err(error) => did_not_work("Couldn't add the file to the wiki.", &error, cx),
+                })
+                .detach();
             }
             (Deed::Pin | Deed::Unpin, [file, ..]) => {
                 let id = file.id;
