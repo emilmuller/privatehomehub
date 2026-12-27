@@ -131,7 +131,11 @@ impl Line {
         // The words are often only the title once more.
         let is_worth_it = !found.text.is_empty() && (found.source != "home" || says_more(found));
         if *title != found.text && is_worth_it {
-            (line.text, line.marks) = plain(&found.text, &found.marks);
+            let (text, marks) = match found.source.as_str() {
+                "home" => noted(&found.text, &found.marks),
+                _ => (found.text.clone(), found.marks.clone()),
+            };
+            (line.text, line.marks) = plain(&text, &marks);
         }
         line
     }
@@ -148,6 +152,43 @@ fn says_more(found: &Found) -> bool {
     let shown = format!("{} {}", found.title, found.within).to_lowercase();
     let word = |(from, to): &(u32, u32)| found.text.get(*from as usize..*to as usize);
     found.marks.iter().filter_map(word).any(|word| !shown.contains(&word.to_lowercase()))
+}
+
+/// What the database says about something, for people: only what has a word that somebody looks for, and `Location: Oslo`
+/// for `location: Oslo`. What says itself what it is does without the name of its column.
+fn noted(text: &str, marks: &[(u32, u32)]) -> (String, Vec<(u32, u32)>) {
+    const BETWEEN: &str = " · ";
+    const CLEAR: [&str; 4] = ["kind", "what", "type", "state"];
+    let (mut shown, mut moved) = (String::new(), Vec::new());
+    let mut start = 0;
+    for part in text.split(BETWEEN) {
+        let inside = |(from, to): &&(u32, u32)| *from as usize >= start && *to as usize <= start + part.len();
+        let marked: Vec<_> = marks.iter().filter(inside).collect();
+        if !marked.is_empty() {
+            let is_name = |name: &str| {
+                name.starts_with(char::is_lowercase)
+                    && name.chars().all(|letter| letter.is_alphabetic() || letter == ' ')
+            };
+            let name = part.split_once(": ").map(|(name, _)| name).filter(|name| is_name(name)).unwrap_or_default();
+            // Where the value begins, before and now.
+            let old = if name.is_empty() { 0 } else { name.len() + 2 };
+            if !shown.is_empty() {
+                shown.push_str(BETWEEN);
+            }
+            if !name.is_empty() && !CLEAR.contains(&name) {
+                shown.extend([&*kind_in_words(name), ": "]);
+            }
+            let to = shown.len();
+            shown.push_str(&part[old..]);
+            let values = marked.iter().filter(|(from, _)| *from as usize >= start + old);
+            moved.extend(values.map(|(from, end)| {
+                let place = |at: u32| (at as usize - start - old + to) as u32;
+                (place(*from), place(*end))
+            }));
+        }
+        start += part.len() + BETWEEN.len();
+    }
+    (shown, moved)
 }
 
 /// The text without the signs of Markdown, and where the marks are in it then.
@@ -278,6 +319,25 @@ mod tests {
         };
         assert!(says_more("Sports"));
         assert!(!says_more("Leo") && !says_more("Kids"));
+    }
+
+    #[test]
+    fn what_the_database_says_is_written_for_people() {
+        let text =
+            "kind: sensor · what: humidity · their name: Bath 2 · room: Bathroom · attends Leo Berg · 18:30: judo";
+        let noted = |word: &str| {
+            let from = text.find(word).unwrap() as u32;
+            let (shown, marks) = super::noted(text, &[(from, from + word.len() as u32)]);
+            let marked: Vec<_> = marks.iter().map(|(from, to)| &shown[*from as usize..*to as usize]).collect();
+            assert!(marked == [word] || marked.is_empty(), "{marked:?}");
+            shown
+        };
+        assert_eq!(noted("humidity"), "humidity");
+        assert_eq!(noted("Bath 2"), "Their name: Bath 2");
+        assert_eq!(noted("Leo"), "attends Leo Berg");
+        assert_eq!(noted("judo"), "18:30: judo");
+        // Somebody typed the name of the column.
+        assert_eq!(noted("room"), "Room: Bathroom");
     }
 
     #[test]

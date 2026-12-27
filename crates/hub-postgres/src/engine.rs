@@ -167,7 +167,6 @@ impl Engine {
         let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port();
         // track_activities would show statements to everyone with the same role. The AIs of all people share the one of
         // the home database, and a statement can contain something private.
-        // wal_keep_size makes sure that the changes made during a snapshot are still there at its end.
         // This replaces what initdb has written for the computer it ran on. After a restore, that may have been another
         // one with another system, and PostgreSQL would not start here.
         let config = format!(
@@ -178,7 +177,6 @@ impl Engine {
              max_connections = 400\n\
              track_activities = off\n\
              shared_buffers = '256MB'\n\
-             wal_keep_size = '256MB'\n\
              lc_messages = 'C'\n\
              default_text_search_config = 'pg_catalog.english'\n\
              default_toast_compression = '{COMPRESSION}'\n\

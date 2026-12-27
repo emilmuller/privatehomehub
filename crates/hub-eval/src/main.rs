@@ -25,6 +25,7 @@ mod keeper;
 mod large;
 mod letters;
 mod library;
+mod notes;
 mod opinion;
 mod papers;
 mod pdf;
@@ -156,6 +157,7 @@ async fn start() -> anyhow::Result<()> {
         .chain(alone::ALL.iter().map(|task| (Place::Alone, task)))
         .chain(standing::ALL.iter().map(|task| (Place::Alone, task)))
         .chain(arrivals::ALL.iter().map(|task| (Place::Alone, task)))
+        .chain(notes::ALL.iter().map(|task| (Place::Alone, task)))
         .chain(opinion::ALL.iter().map(|task| (Place::Opinion, task)))
         .chain(judgment::ALL.iter().map(|task| (Place::Judgment, task)))
         .chain(audience::ALL.iter().map(|task| (Place::Audience, task)))

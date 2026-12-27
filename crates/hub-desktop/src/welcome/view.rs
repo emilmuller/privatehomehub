@@ -10,12 +10,12 @@ use hub_app::{passkeys, password_meter};
 use hub_client::{
     Error, Hub,
     here::Start,
-    protocol::{LinkDetails, LinkPurpose},
+    protocol::{LinkDetails, LinkPurpose, normalize_username},
 };
 use hub_pages_ui::hub_details;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, Scrolls,
-    StyledText, TitleBar, Tone, by_night, logo, motion::Appears, progress_ring, pt, sheet, smooth, switch,
+    ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, InView, Kind, Link, Notice, Portrait,
+    Scrolls, StyledText, TitleBar, Tone, by_night, logo, motion::Appears, progress_ring, pt, sheet, smooth, switch,
 };
 
 use hub_app::words::{and, explain};
@@ -56,7 +56,7 @@ impl Welcome {
             .pb(px(28.))
             .appears((self.page_name(), self.before.len()));
         // The next page may need more room or less.
-        let page = div().id("form").min_h_0().scrolls().child(smooth("page").child(page));
+        let page = div().id("form").min_h_0().scrolls().track_scroll(&self.scroll).child(smooth("page").child(page));
         let page = page.track_focus(&self.page).on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "enter" && !event.is_held && this.page.is_focused(window) {
                 this.submit(window, cx);
@@ -318,7 +318,7 @@ impl Welcome {
             .h(px(20.))
             .text_caption(&cx.style())
             .child(progress_ring("searching", px(14.), cx))
-            .child("Searching your network…");
+            .child(if self.has_looked { "No hub found yet. Still searching…" } else { "Searching your network…" });
         let about = "Your hub is the computer at home that stores your data and runs your assistant.";
         let page = column()
             .child(heading("Connect to your hub", about, cx))
@@ -492,22 +492,24 @@ impl Welcome {
                         "forgot",
                         "Forgot your password?",
                         cx.listener(|this, _, _, cx| {
-                            this.shows_help = !this.shows_help;
+                            (this.shows_help, this.help) = (!this.shows_help, InView::default());
                             cx.notify();
                         }),
                     ))
                     .children(other),
             )
             .child(smooth("help").in_gap(GAP).children(self.shows_help.then(|| {
-                let username = who.map_or("USERNAME", |known| &known.person.username);
-                let command = format!("homehub-server recover {username}");
+                let typed = normalize_username(&self.form.text(Ask::Username, cx)).ok();
+                let username = who.map(|known| known.person.username.clone()).or(typed);
+                let command = format!("homehub-server recover {}", username.as_deref().unwrap_or("USERNAME"));
                 let title =
                     if passkeys::are_possible() { "Use your passkey or a reset link" } else { "You need a reset link" };
                 let text = "If someone manages your account, they can create a link under “People”. Otherwise, the hub's \
                             owner can run this command on the hub's computer:";
-                Notice::new(Tone::Info, title).text(text).child(
-                    div().pt(px(6.)).text_caption(&cx.style()).font_family(cx.style().mono_font.clone()).child(command),
-                )
+                let command =
+                    div().pt(px(6.)).text_caption(&cx.style()).font_family(cx.style().mono_font.clone()).child(command);
+                let notice = Notice::new(Tone::Info, title).text(text).child(command);
+                div().relative().child(self.help.mark(&self.scroll)).child(notice)
             })))
     }
 
