@@ -22,7 +22,7 @@ It is for whoever adds a feature that works between homes, for forks, and for an
 | Information about something that exists | Add an optional field. Say what its absence means. |
 | A new kind of thing that can be shared | Choose an area name, which is also the name of the feature. Older homes see that the thing is there, its name, and that their hub doesn't support it. |
 | A new request | Give it a path that starts with the name of its feature, such as `/v1/posts` or `/v1/io.github.anna.recipes/today`, and announce the feature. |
-| Something inside a message or a post, such as a poll | Add an [extra](#extras). |
+| Something inside a message or a post, such as a route | Add an [extra](#extras). |
 | A new kind of message | Add content with a `text`, see [Messages](#messages). |
 | A new part of a page | Add it. Older hubs leave it out and say that something is missing. |
 | A new rule for who may change a chat | List its name in [`needs`](#chats). |
@@ -174,14 +174,16 @@ Something in a message or a post that isn't on this page is an extra:
 
 ```json
 {
-  "text": "Where do we eat?",
+  "text": "See you at the cabin",
   "extras": [
-    { "name": "io.github.anna.polls", "text": "Poll: pizza or tacos?", "data": { "options": ["Pizza", "Tacos"] } }
+    { "name": "io.github.anna.routes", "text": "Route: 3 h 10 min", "data": { "to": [60.53, 8.21] } }
   ]
 }
 ```
 
 `text` is required and says what it is or contains, with at most 2000 characters. `data` is anything, at most 32 KB. There can be 10 extras in one message or post. A hub that knows the name shows it in its own way, and all others show `text` in a box with a note that their version doesn't support it.
+
+A `poll` has `{ "options": ["Pizza", "Tacos"], "several" }` as its `data`, with 2 to 12 options of at most 100 characters. The question is the text of the message, and `several` says that everybody can choose more than one. `text` contains the options, one per line. A vote is content of its own, `{ "type": "vote", "message", "options": [1], "text": "" }`, with the places of the options that somebody chooses, counted from 0. It replaces their earlier vote, and an empty list takes it away.
 
 ## Pages
 

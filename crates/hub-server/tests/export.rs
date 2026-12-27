@@ -4,20 +4,23 @@ mod common;
 
 use std::{collections::BTreeSet, path::Path};
 
-use common::{TestHub, database, family, owner, people::Person, refusal};
+use common::{TestHub, database, family, fields, owner, people::Person, refusal, set_field};
 use hub_client::{
     Topic,
     messenger::{Attachment, ChatKind, Content, Text},
     protocol::{
-        Audience, NewAlbum, NewFolder, NewNote, NewPost, NoteStays, ProblemCode,
-        ai::{Content as Said, EntryBody},
+        Audience, Bytes, NewAlbum, NewFolder, NewNote, NewPost, NoteStays, ProblemCode,
+        accounts::NewAccount,
+        ai::{Content as Said, EntryBody, ScheduleChange, When as Rhythm},
         calendar::{EventDetails, EventStatus, When},
         contacts::{Contact, Way, Ways},
-        wiki::SaveWikiPage,
+        mail::{Change, Fits, FolderRole, NewLabel, NewRule, RuleDetails, TemplateContent},
+        wiki::{AppliesTo, BringWikiPage, SaveWikiPage, WikiFileCopy},
     },
 };
 use hub_export::{Outcome, Part, Wanted, export};
 use hub_import::{Choices, Hints, Import, look};
+use hub_pretend_mail::{PretendMail, Skills};
 use jiff::civil::date;
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -159,6 +162,7 @@ async fn people_take_their_things_along() {
         "Data/Private/To do lists.csv",
         "For another hub/Data/Private.json",
         "For another hub/Files.json",
+        "For another hub/Messages.json",
         "For another hub/Wiki.json",
     ];
     assert_eq!(tables, known.map(str::to_owned).into());
@@ -197,7 +201,7 @@ async fn people_take_their_things_along() {
     let kinds = &found.data[0].kinds;
     assert_eq!((found.data[0].name.as_str(), kinds["event"], kinds["contact"]), ("Private", 1, 1));
     let chat = &found.chats[0];
-    assert_eq!((chat.title.as_str(), chat.is_group), ("Anna", false));
+    assert_eq!((chat.title.as_str(), chat.is_group, chat.service.as_str()), ("Anna", false, "Private Home Hub"));
     let said: Vec<_> = chat
         .lines
         .iter()
@@ -268,14 +272,11 @@ async fn everything_comes_along_to_another_hub() {
     let plumber = Contact { name: "Plumber".into(), ways: Ways { phones, ..Ways::default() }, ..Contact::new() };
     emil.save_contact(&plumber).await.unwrap();
     let mut private = database(&old, "private", me.user_id).await;
-    let shoes = Uuid::now_v7();
     let made = format!(
-        "insert into entities (id, kind, name)
-             values ('{me}', 'person', 'Emil Müller'), ('{her}', 'person', 'Anna'), ('{shoes}', 'fact', 'Shoe size');
+        "insert into entities (id, kind, name) values ('{me}', 'person', 'Emil Müller'), ('{her}', 'person', 'Anna');
          insert into people (id) values ('{me}'), ('{her}');
          insert into to_dos (list, name, who)
              select id, 'Call the bank', '{me}' from entities where kind = 'list' and name = 'Tasks';
-         insert into facts (id, about, value) values ('{shoes}', '{her}', '39');
          create table plants (id int generated always as identity primary key, name text not null, photo uuid);
          comment on table plants is 'What grows in the garden';
          insert into plants (name, photo) values ('Rose', '{lake}');",
@@ -284,6 +285,7 @@ async fn everything_comes_along_to_another_hub() {
         lake = lake.id,
     );
     sqlx::raw_sql(sqlx::AssertSqlSafe(made)).execute(&mut private).await.unwrap();
+    set_field(&emil, her.person.id, Audience::Private, "Shoe size", "39").await;
     let milk =
         "insert into to_dos (list, name) select id, 'Milk' from entities where kind = 'list' and name = 'Shopping'";
     sqlx::query(milk).execute(&mut old.home().await).await.unwrap();
@@ -316,6 +318,25 @@ async fn everything_comes_along_to_another_hub() {
         sources: vec![],
     };
     emil.save_wiki_page(&page).await.unwrap();
+    let skill = SaveWikiPage {
+        folder: "Skills".into(),
+        name: "Plan a week".into(),
+        applies_to: Some(AppliesTo::WhenItFits),
+        text: "Run `scripts/plan.py`".into(),
+        ..page
+    };
+    let script = WikiFileCopy { path: "scripts/plan.py".into(), content: Bytes(b"print('Fish')".to_vec()) };
+    emil.bring_wiki_page(&BringWikiPage { page: skill, files: vec![script], origin: None }).await.unwrap();
+
+    // What the assistant does by itself, and what it has done once.
+    let talk = Uuid::now_v7();
+    let made = format!(
+        r#"insert into conversations (id, kind, title) values ('{talk}', 'task', 'Morning');
+           insert into schedules (conversation_id, title, instructions, words, rule, time_zone, own, enabled) values
+               ('{talk}', 'Morning', 'Look at the calendar', 'Tell me what is on', '{{"cron": "0 7 * * MON-FRI"}}', 'UTC', true, true),
+               ('{talk}', 'Trip', 'Book it', '', '{{"once": "2026-01-01T00:00:00Z"}}', 'UTC', true, false)"#
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(made)).execute(&mut books).await.unwrap();
     let swim = NewPost { text: "What a day".into(), photos: vec![sea.id], ..NewPost::default() };
     let swim = emil.write_post(&swim).await.unwrap();
     anna.add_comment(Topic::Post(swim.id), "Lovely").await.unwrap();
@@ -332,14 +353,18 @@ async fn everything_comes_along_to_another_hub() {
         |name: &str| std::fs::read_to_string(wanted.folder.join(name)).unwrap_or_else(|_| panic!("{name}: {all:?}"));
     let to_dos = read("Data/Private/To dos.csv");
     assert!(to_dos.contains("Tasks,Call the bank,Emil Müller,"), "{to_dos}");
-    let facts = read("Data/Private/Facts.csv");
-    assert!(facts.ends_with("Name,About,Value,Category\r\nShoe size,Anna,39,\r\n"), "{facts}");
+    assert_eq!(read("Data/Private/People details.csv"), "\u{feff}Name,Shoe size\r\nAnna,39\r\n");
     assert_eq!(read("Data/Private/Plants.csv"), "\u{feff}Name,Photo\r\nRose,lake.jpg\r\n");
     let photos = read("Data/Photos.csv");
     assert!(photos.contains(",Summer,,Emil Müller,Emil Müller: The first swim\r\n"), "{photos}");
     let post = all.iter().find(|name| name.starts_with("Posts/") && name.ends_with("What a day.md")).unwrap();
     let post = read(post);
     assert!(post.contains("\nWhat a day\n") && post.contains("sea.jpg)") && post.contains("\nLovely\n"), "{post}");
+    let tasks = read("Assistant/Scheduled tasks.md");
+    let morning =
+        "# Scheduled tasks\n\n## Morning\n\nEvery weekday at 07:00\n\nTell me what is on\n\nLook at the calendar\n";
+    assert_eq!(tasks, morning);
+    assert_eq!(read("Wiki/Private/Skills/Plan a week/scripts/plan.py"), "print('Fish')");
     let store_is_there =
         all.iter().find(|name| name.starts_with("Posts/") && name.ends_with("At the store.md")).unwrap();
     assert!(read(store_is_there).contains("\nNote, removed from the wall "));
@@ -358,7 +383,8 @@ async fn everything_comes_along_to_another_hub() {
     let choices = Choices { with_posts: true, ..Choices::default() };
     let outcome = bring(&choices).await;
     assert_eq!(outcome.failed, []);
-    assert_eq!((outcome.photos, outcome.files, outcome.pages, outcome.posts, outcome.assistant), (2, 1, 1, 2, 1));
+    assert_eq!((outcome.photos, outcome.files, outcome.pages, outcome.posts, outcome.assistant), (2, 1, 2, 2, 1));
+    assert_eq!(outcome.tasks, 1);
     assert!(outcome.entries > 0);
 
     let me = there.me().await.unwrap();
@@ -369,8 +395,6 @@ async fn everything_comes_along_to_another_hub() {
     assert_eq!(one::<i64>(&mut private, tasks).await, 1, "there was one with this name already");
     let who = "select who from to_dos where name = 'Call the bank'";
     assert_eq!(one::<Uuid>(&mut private, who).await, me.person.id);
-    let about = "select e.kind || ' ' || e.name || ' ' || f.value from facts f join entities e on e.id = f.about";
-    assert_eq!(one::<String>(&mut private, about).await, "contact Anna 39");
     let event = "select c.name || ': ' || e.name || ', ' || v.notes from events v join entities e on e.id = v.id
         join entities c on c.id = v.calendar_id";
     assert_eq!(one::<String>(&mut private, event).await, "Personal: Dentist, Bring the card");
@@ -378,6 +402,9 @@ async fn everything_comes_along_to_another_hub() {
     let mut names: Vec<_> = contacts.iter().map(|contact| contact.name.as_str()).collect();
     names.sort_unstable();
     assert_eq!(names, ["Anna", "Plumber"]);
+    // Whoever does not live here is a contact, with everything that somebody has added about them.
+    let shoes = (Audience::Private, "Shoe size".to_owned(), "39".to_owned());
+    assert_eq!(fields(&there, her.person.id).await, [shoes]);
 
     let tree = there.tree(None).await.unwrap().items;
     let letter = tree.iter().find(|item| item.name == "letter.txt").unwrap();
@@ -391,6 +418,19 @@ async fn everything_comes_along_to_another_hub() {
     assert_eq!(details.talk.comments[0].text, "The first swim");
     let pages = there.wiki().await.unwrap();
     assert!(pages.iter().any(|page| page.folder == "House" && page.name == "Boiler" && page.of == Audience::Private));
+    let skill = pages.iter().find(|page| page.name == "Plan a week").unwrap();
+    assert_eq!(skill.applies_to, Some(AppliesTo::WhenItFits));
+    assert_eq!(there.wiki_file(skill.of, skill.id, "scripts/plan.py").await.unwrap(), b"print('Fish')");
+    // The other hub may still do it, so it does nothing here before somebody turns it on.
+    let tasks = there.ai().schedules().await.unwrap();
+    let [task] = tasks.as_slice() else { panic!("{tasks:?}") };
+    assert_eq!((task.title.as_str(), task.words.as_str(), task.enabled), ("Morning", "Tell me what is on", false));
+    assert_eq!((&task.when, task.next_at), (&Rhythm::Cron("0 7 * * MON-FRI".into()), None));
+    let on = ScheduleChange { enabled: Some(true), ..ScheduleChange::default() };
+    let task = there.ai().change_schedule(task.id, &on).await.unwrap();
+    assert!(task.enabled && task.next_at.is_some());
+    // What somebody has deleted does not come back.
+    there.ai().remove_schedule(task.id).await.unwrap();
     let posts = there.all_posts().await.unwrap();
     assert_eq!((posts.len(), posts[0].text.as_str(), posts[0].at), (1, "What a day", swim.at));
     assert_eq!(posts[0].photos[0].id, sea.id);
@@ -405,6 +445,7 @@ async fn everything_comes_along_to_another_hub() {
     // Once more, and there is nothing new. Whoever wants it can share what others saw in the other home.
     let again = bring(&choices).await;
     assert_eq!((again.entries, again.pages, again.assistant, again.failed.len()), (0, 0, 0, 0), "{again:?}");
+    assert_eq!((again.tasks, there.ai().schedules().await.unwrap().len()), (0, 0));
     assert_eq!((there.all_posts().await.unwrap().len(), there.notes().await.unwrap().notes.len()), (1, 1));
     let shared = Choices { shared_data: ["Everyone at home".to_owned()].into(), ..Choices::default() };
     bring(&shared).await;
@@ -416,4 +457,73 @@ async fn everything_comes_along_to_another_hub() {
     assert_eq!(refusal(there.take_data(circle).await.unwrap_err()), ProblemCode::NotFound);
     let (old, new) = tokio::join!(old.running.stop(), new.running.stop());
     old.and(new).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn labels_rules_and_templates_for_email_come_along() {
+    const EMIL: &str = "emil@post.example";
+    let service = PretendMail::start(Skills::ALL).await.unwrap();
+    service.add_mailbox(EMIL, "abcd efgh");
+    let start = || TestHub::start_with(|config| config.mail_service = Some(service.address().to_owned()));
+    let (old, new) = tokio::join!(start(), start());
+    let (emil, there) = tokio::join!(owner(&old), owner(&new));
+
+    let mailbox = emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let bills = emil.add_mail_label(&NewLabel { name: "Bills".into(), color: Some("#0088FF".into()) }).await.unwrap();
+    let from = |who: &str| Fits { from: vec![who.into()], ..Fits::default() };
+    let label = vec![Change::Label { label: bills.id, on: true }, Change::Move(FolderRole::Archive)];
+    let everywhere = RuleDetails { mailbox: None, fits: from("@power.example"), changes: label, is_on: true };
+    let read = vec![Change::Read(true)];
+    let only_here = RuleDetails { mailbox: Some(mailbox.id), fits: from("@news.example"), changes: read, is_on: false };
+    for details in [everywhere, only_here] {
+        emil.add_mail_rule(&NewRule { details, also_old: false, task: None }).await.unwrap();
+    }
+    let thanks = TemplateContent { name: "Thanks".into(), subject: "Thank you".into(), text: "Dear all".into() };
+    emil.add_mail_template(&thanks).await.unwrap();
+
+    let folder = tempfile::tempdir().unwrap();
+    let wanted = Wanted { folder: folder.path().join("out"), shared: true };
+    export(&emil, &[], &wanted, |_| {}).await.unwrap();
+    let text = std::fs::read_to_string(wanted.folder.join("Mail/Labels, rules and templates.md")).unwrap();
+    let all = "## Labels\n\n- Bills\n\n## Rules\n\n- From @power.example: label “Bills”, archive\n\
+               - From @news.example: mark as read (only in emil@post.example, turned off)\n\n\
+               ## Templates\n\n### Thanks\n\nThank you\n\nDear all\n";
+    assert_eq!(text, all);
+
+    let hints = Hints { names: vec![], today: jiff::ZonedDateTime::now().date(), month_first: false };
+    let bring = async || {
+        let found = look(vec![wanted.folder.clone()], &hints);
+        assert_eq!((found.things.mail[0].count, found.things.left_out.len()), (4, 0));
+        let import = Import::new(there.clone(), found, Choices::default(), &folder.path().join("import")).unwrap();
+        import.run().await.unwrap()
+    };
+    // Without the mailbox, everything comes along that does not need it. The rest says what to do.
+    let first = bring().await;
+    assert_eq!(first.mail, 3);
+    let why = "Connect emil@post.example in Mail, and then import again";
+    assert_eq!(first.failed, [("From @news.example".to_owned(), why.to_owned())]);
+    let mailbox = there.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let second = bring().await;
+    assert_eq!((second.mail, second.failed), (1, vec![]));
+    let labels = there.mail_labels().await.unwrap();
+    let bills = labels.iter().find(|label| label.name == "Bills").unwrap();
+    assert_eq!(bills.color, "#0088FF");
+    let rules = there.mail_rules().await.unwrap();
+    let [everywhere, only_here] = rules.as_slice() else { panic!("{rules:?}") };
+    assert_eq!(everywhere.details.changes[0], Change::Label { label: bills.id, on: true });
+    assert!(everywhere.details.is_on && !only_here.details.is_on);
+    assert_eq!((everywhere.details.mailbox, only_here.details.mailbox), (None, Some(mailbox.id)));
+    let templates = there.mail_templates().await.unwrap();
+    assert_eq!(templates[0].content, thanks);
+
+    // What somebody has changed or deleted here stays that way.
+    let changed = RuleDetails { is_on: true, fits: from("@paper.example"), ..only_here.details.clone() };
+    there.change_mail_rule(only_here.id, &changed).await.unwrap();
+    there.remove_mail_rule(everywhere.id).await.unwrap();
+    there.remove_mail_template(templates[0].id).await.unwrap();
+    let third = bring().await;
+    assert_eq!((third.mail, third.failed), (0, vec![]));
+    let rules = there.mail_rules().await.unwrap();
+    assert_eq!(rules.iter().map(|rule| &rule.details).collect::<Vec<_>>(), [&changed]);
+    assert_eq!(there.mail_templates().await.unwrap(), []);
 }

@@ -36,7 +36,7 @@ pub use center::{Center, Centered, PAIRS, Pair};
 pub use common::is_common;
 pub use fold::{Folded, grams};
 pub use meanings::Model;
-pub use rank::{Weights, search, search_with};
+pub use rank::{Weights, how_good, search, search_with};
 pub use shelf::{Name, Shelf};
 
 #[derive(Debug, thiserror::Error)]

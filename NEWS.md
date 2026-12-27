@@ -4,14 +4,18 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 ## 0.5.0
 
-- Search finds pages, settings and buttons by what you call them, not only by their names. Type “bigger text”, “log out” or “stolen laptop”, in English or Norwegian. A typo in a long word is fine.
+- Search finds pages, settings and buttons by what you call them, not only by their names. Type “bigger text”, “log out” or “stolen laptop”, in English or Norwegian. A typo in a long word is fine. If you put it another way, such as “nobody can hear me”, your hub works out what you mean. Search in Settings does the same.
 - Write a whole event in its title, such as “Swimming with Leo every Tuesday at 17:00 at the pool”. The time, repeat, people and location are filled in below, where you can change them.
 - “Send” for photos and files: right-click them and choose a person, a group or an email. If you have no chat with that person yet, one is started.
+- Polls in chats: choose “Poll” next to the message field, or search for “New poll”. Everyone sees who voted for what and can change their vote. If the assistant is in the chat, it knows the result, too.
+- Search for someone in another home to write to them, also if you have no chat yet.
 - Attach photos that are on your hub to messages, posts, emails and chats with the assistant, without downloading them first. Choose “From Photos” when you attach something.
 - Click a person under New chat to start the chat right away. Check several people for a group.
+- When you make an album, you see who will be able to see it.
 - Photos has its trash in the list on the left, and a photo in a large window shows its details, comments and people from the start.
 - Answers you can use. When there's something left to do, the assistant builds what you need for it right in the chat, such as a list to check off, a calculation you can adjust, or buttons that add things or write to someone. It isn't limited to ready-made parts. What you check, pick or fill in is still there when you come back, also on your other devices, and the assistant takes it into account.
 - Choosing how something repeats is easier: press the days, such as Mon, or type “every other Friday” or “3 months after it was last done”. The date changes to the first day that matches. It's the same for tasks and events.
+- Choose who does a task where you add it, or type it: “Clean the bathroom every Sunday, me and Alice take turns”. People can take turns, keep a fixed order or do it together. You see whose turn it is next, also in the calendar. A task for someone else goes on a list they can see, and groceries go on your shopping list. You see where before you add them.
 - Upload without choosing a folder. The assistant looks at the beginning of each file, puts it in the right folder and gives files like “scan_0042.pdf” a better name. You see where everything is and can undo it. Files stay private, and the assistant asks before it moves one to a shared folder. To choose the folder yourself, use the arrow next to “Upload”.
 - “Organize automatically” does the same for files and folders that are on your hub already. Right-click them in Files.
 - Documents from email, chats, letters and websites are organized the same way when the assistant saves them. If a document is in your files already, it isn't added again.
@@ -29,7 +33,9 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Ask the assistant how to do something in the app, or why your hub did something. It looks it up in the source code of your version instead of guessing, and tells you where to find it. It also checks there whether the app has a feature before it adds a feature request.
 - Word and PowerPoint files from before 2007 and RTF files can be searched, and the assistant can read them.
 - One list of everything you've told the assistant, under Instructions in the wiki. If an instruction needs a scheduled task or a mail rule, it's set up automatically and shown below the instruction. Delete one, and the other is deleted too. You can undo that in Activity.
-- Restore what you deleted: files, photos, albums, and labels, rules and templates in Mail are now in Activity too, with Undo for 30 days. If other homes could see it, they can see it again.
+- Restore what you deleted: files, photos, albums, and labels, rules and templates in Mail are now in Activity too, with Undo for 30 days. If other homes could see it, they can see it again. For something shared, everyone who could see it sees who deleted it.
+- If the assistant wants to make a new table for everyone at home, it says what the table is for and shows what will be in it before you allow it.
+- Export has more: scheduled tasks, the files of skills, and your labels, rules and templates for email are in it now, and another hub can import them. Imported tasks are paused until you turn them on.
 - Your own relay: remote access no longer has to depend on free public relays, which are meant for testing. Settings > Your home shows how to turn a small rented server into a relay that only your home can use.
 - The assistant does more with posts, notes and comments at home. It saves facts in the wiki, and adds tasks to people's to-do lists, events to the calendar, new contacts, and items to the shopping list. Everything it did is shown below the post, and you can undo it there.
 - Signing in to a website again takes fewer steps: your hub repeats them, so you only enter a password or code, approve in your app or use a passkey.

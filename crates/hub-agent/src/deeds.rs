@@ -2111,8 +2111,8 @@ mod tests {
                         continue;
                     }
                     let source = fs::read_to_string(&path).unwrap_or_default();
-                    // What stands in for something else in a test is not the hub.
-                    let source = source.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
+                    // What a test answers by itself, such as in place of a website, is none of it.
+                    let source = source.split("#[cfg(test)]").next().unwrap_or_default();
                     // Everything about the AI is under one path, which the file itself says.
                     let within = if source.contains(".nest(\"/ai\", ") { "/ai" } else { "" };
                     for call in source.split(".route(").skip(1) {

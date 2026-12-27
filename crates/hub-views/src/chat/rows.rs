@@ -275,6 +275,7 @@ pub fn in_short(message: &Message) -> String {
             }
             files => format!("📎 {} files", files.len()),
         },
+        Body::Text { text, poll: Some(_), .. } => format!("📊 {}", in_words(text)),
         Body::Text { text, .. } => in_words(text),
         Body::Location { .. } => "📍 Live location".into(),
         Body::Call { .. } => call_in_words(message).map(|(_, words)| words).unwrap_or_default(),
@@ -360,6 +361,7 @@ mod tests {
             files: vec![],
             answer: None,
             reactions: vec![],
+            poll: None,
             kept: vec![],
             heard: vec![],
             unknown: vec![],

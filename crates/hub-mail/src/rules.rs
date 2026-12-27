@@ -335,7 +335,7 @@ impl Mail {
     }
 
     /// Fails if a rule makes no sense, or if the assistant may not have it.
-    async fn check(&self, reader: Reader, store: &Store, details: &RuleDetails) -> Result<()> {
+    pub(crate) async fn check(&self, reader: Reader, store: &Store, details: &RuleDetails) -> Result<()> {
         if details.fits.is_empty() {
             return invalid("Add at least one condition");
         }

@@ -2,13 +2,15 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, AnyView, App, Context, Entity, KeyBinding, SharedString, Window, actions, div, px};
-use hub_app::{Account, InTab, Part, Section, show};
+use gpui_kit::{
+    Anchor, AnyElement, AnyView, App, Context, Entity, KeyBinding, SharedString, Task, Window, actions, div, px,
+};
+use hub_app::{Account, InTab, Part, Section, all_names, meant, show};
 use hub_ui::{
     ActiveStyle, AppIcon, Avatar, Button, Field, Icon, ListKey, ListKeys, Reachable, Scrolls, StyledText,
     left_of_window, main_row, scroll_to_place, side_heading, turns, wide, window_menu_button,
 };
-use hub_views::called::Typed;
+use hub_views::called::{Fit, Typed};
 
 use crate::{
     account::account_menu,
@@ -20,12 +22,18 @@ use crate::{
 actions!(settings, [FindSetting]);
 
 pub const LIST: f32 = 228.;
+/// How many settings are offered that somebody only may have meant.
+const MEANT: usize = 5;
 
 pub struct Settings {
     section: &'static Section,
     page: AnyView,
     keys: ListKeys,
     search: Entity<InputState>,
+    /// What else somebody can mean who says it in other words than the settings do.
+    meant: Vec<Line>,
+    /// Until the hub has answered.
+    asking: Option<Task<()>>,
     /// The one that somebody searched for and went to.
     part: Option<&'static str>,
     /// How to sign out, and what else there is to do about who is here.
@@ -53,10 +61,23 @@ impl Line {
     fn name(&self) -> &'static str {
         self.part.map_or(self.section.name, |part| part.name)
     }
+
+    fn names(&self) -> Vec<String> {
+        match self.part {
+            Some(part) => all_names(part.name, part.also),
+            None => all_names(self.section.name, &format!("{}, {}", self.section.also, self.section.about)),
+        }
+    }
+}
+
+/// The pages that are for this person.
+fn mine(cx: &App) -> Vec<&'static Section> {
+    let all = settings_for().iter().flat_map(|(_, all)| all.iter().copied());
+    all.filter(|section| section.is_for_me(cx)).collect()
 }
 
 /// The pages and settings that somebody means, the best first. A page comes before what is on it if both fit as well.
-fn found(sections: &[&'static Section], words: &str, is_in_charge: bool) -> Vec<Line> {
+fn found(sections: &[&'static Section], words: &str, is_in_charge: bool) -> Vec<(Fit, Line)> {
     let typed = Typed::new(words);
     let lines = sections.iter().flat_map(|section| {
         let page = typed.fits(section.name, section.also).or_else(|| typed.fits(section.name, section.about));
@@ -68,27 +89,60 @@ fn found(sections: &[&'static Section], words: &str, is_in_charge: bool) -> Vec<
     });
     let mut lines: Vec<_> = lines.collect();
     lines.sort_by_key(|(fit, _)| *fit);
-    lines.into_iter().map(|(_, line)| line).collect()
+    lines
 }
 
 impl Settings {
     pub fn new(section: Option<&'static Section>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let first =
-            || settings_for().iter().flat_map(|(_, all)| all.iter().copied()).find(|section| section.is_for_me(cx));
-        let section = section.or_else(first).expect("everybody has something to set");
+        let section = section.or_else(|| mine(cx).first().copied()).expect("everybody has something to set");
         let keys = ListKeys::new(cx);
         keys.focus(window, cx);
         keys.reveal();
         let find = if cfg!(target_os = "macos") { "cmd-f" } else { "ctrl-f" };
         cx.bind_keys([KeyBinding::new(find, FindSetting, Some("Settings"))]);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
-        cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+        cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                this.ask_what_is_meant(cx);
                 cx.notify();
             }
         })
         .detach();
-        Self { section, page: (section.open)(window, cx), keys, search, part: None, leaves: (device().leaves)() }
+        Self {
+            section,
+            page: (section.open)(window, cx),
+            keys,
+            search,
+            meant: Vec::new(),
+            asking: None,
+            part: None,
+            leaves: (device().leaves)(),
+        }
+    }
+
+    /// Asks the hub, unless something is called like that.
+    fn ask_what_is_meant(&mut self, cx: &mut Context<Self>) {
+        (self.meant, self.asking) = (Vec::new(), None);
+        let words = self.search.read(cx).value().to_string();
+        let (mine, is_in_charge) = (mine(cx), cx.global::<Account>().me.role.is_in_charge());
+        let known = found(&mine, &words, is_in_charge);
+        if known.first().is_some_and(|(fit, _)| *fit <= Fit::Means) {
+            return;
+        }
+        let lines = mine.into_iter().flat_map(|section| {
+            let parts = section.parts_for(is_in_charge).map(move |part| Line { section, part: Some(part) });
+            std::iter::once(Line { section, part: None }).chain(parts)
+        });
+        let lines: Vec<Line> = lines.filter(|line| known.iter().all(|(_, known)| known != line)).collect();
+        let meant = meant(&words, lines.iter().map(Line::names).collect(), cx);
+        self.asking = Some(cx.spawn(async move |this, cx| {
+            let meant = meant.await;
+            let _ = this.update(cx, |this, cx| {
+                this.asking = None;
+                this.meant = meant.iter().take(MEANT).filter_map(|(index, _)| lines.get(*index).copied()).collect();
+                cx.notify();
+            });
+        }));
     }
 
     /// Opens a page from somewhere else in the app.
@@ -194,13 +248,14 @@ impl Settings {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let mine =
-            settings_for().iter().flat_map(|(_, all)| all.iter().copied()).filter(|section| section.is_for_me(cx));
-        let mine: Vec<&'static Section> = mine.collect();
+        let mine = mine(cx);
         let words = self.search.read(cx).value().trim().to_owned();
-        let lines = match words.is_empty() {
+        let lines: Vec<Line> = match words.is_empty() {
             true => mine.iter().map(|section| Line { section, part: None }).collect(),
-            false => found(&mine, &words, cx.global::<Account>().me.role.is_in_charge()),
+            false => {
+                let known = found(&mine, &words, cx.global::<Account>().me.role.is_in_charge());
+                known.into_iter().map(|(_, line)| line).chain(self.meant.iter().copied()).collect()
+            }
         };
         let on_key = || {
             let on_key = cx.listener(|this, key: &ListKey<Line>, window, cx| match key {
@@ -221,8 +276,7 @@ impl Render for Settings {
         let field = self.keys.field_over(div(), rows.clone(), on_key(), clear).child(field);
         let on_key = on_key();
         let content: Vec<AnyElement> = if !words.is_empty() {
-            let nothing = lines
-                .is_empty()
+            let nothing = (lines.is_empty() && self.asking.is_none())
                 .then(|| div().px(px(10.)).py(px(8.)).text_caption(&style).child("No results").into_any_element());
             lines.into_iter().map(|line| self.line(line, cx)).chain(nothing).collect()
         } else {
@@ -305,7 +359,7 @@ mod tests {
     #[test]
     fn a_setting_is_found_by_its_name() {
         let all: Vec<_> = settings_for().iter().flat_map(|(_, all)| all.iter().copied()).collect();
-        let names = |words: &str| found(&all, words, true).iter().map(Line::name).collect::<Vec<_>>();
+        let names = |words: &str| found(&all, words, true).iter().map(|(_, line)| line.name()).collect::<Vec<_>>();
         assert!(names("dark").contains(&"Dark mode"));
         assert!(names("text SIZE").contains(&"Text size"));
         assert_eq!(names("appearance")[0], "Appearance", "the page comes before what is on it");
