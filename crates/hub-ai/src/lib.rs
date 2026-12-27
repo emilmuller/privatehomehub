@@ -12,6 +12,7 @@ mod error;
 mod form;
 mod http;
 mod lookup;
+mod ollama;
 mod price;
 mod rerank;
 mod responses;

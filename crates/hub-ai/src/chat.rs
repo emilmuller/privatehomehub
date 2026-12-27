@@ -11,6 +11,8 @@ use crate::{
     wants::{Wants, begin},
 };
 
+pub const PATH: &str = "/chat/completions";
+
 pub async fn reply(
     http: &Http,
     model: &Model,
@@ -18,7 +20,7 @@ pub async fn reply(
     mut on_piece: impl FnMut(Piece),
 ) -> Result<Reply> {
     let mut answer = Answer::default();
-    let mut events = begin(http, model, "/chat/completions", &|wants| body(model, request, wants)).await?;
+    let mut events = begin(http, model, PATH, &|wants| body(model, request, wants)).await?;
     while let Some(event) = events.next().await {
         answer.hear(&event?, &mut on_piece)?;
     }

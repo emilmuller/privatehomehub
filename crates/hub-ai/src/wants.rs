@@ -1,7 +1,7 @@
 //! What a service wants although most others do without it. Nobody says so beforehand, so it is found out when it refuses a
 //! request, and known from then on.
 
-use futures::Stream;
+use futures::stream::BoxStream;
 use serde_json::Value;
 
 use crate::{Effort, Error, Model, Result, http::Http};
@@ -64,7 +64,7 @@ impl Wants {
                 Some(Self { completion_limit: true, ..self })
             }
             () if thoughts.is_some() && is_about(&["reasoning_content"]) => thoughts,
-            () if is_about(&["effort", "reasoning", "thinking"]) => efforts.or(order),
+            () if is_about(&["effort", "reasoning", "think"]) => efforts.or(order),
             () => order.or(efforts),
         }
     }
@@ -76,11 +76,11 @@ pub async fn begin(
     model: &Model,
     path: &str,
     body: &(dyn Fn(Wants) -> Value + Sync),
-) -> Result<impl Stream<Item = Result<Value>> + Unpin + Send + use<>> {
+) -> Result<BoxStream<'static, Result<Value>>> {
     let known = http.wants(model);
     let (mut wants, mut asked, mut first) = (known, body(known), None);
     loop {
-        let error = match http.events(&model.endpoint, path, &asked).await {
+        let error = match http.events(model, path, &asked).await {
             Ok(events) => {
                 if wants != known {
                     http.wants_from_now_on(model, wants);

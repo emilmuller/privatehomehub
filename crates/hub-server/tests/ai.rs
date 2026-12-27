@@ -3065,6 +3065,102 @@ async fn a_page_shows_a_table_live() {
     hub.running.stop().await.unwrap();
 }
 
+/// Ollama leaves out what it has no room for and says nothing about it, so the hub always says how much room it needs.
+#[tokio::test]
+async fn ollama_reads_everything() {
+    async fn version() -> Json<Value> {
+        Json(json!({ "version": "0.40.26" }))
+    }
+    async fn models() -> Json<Value> {
+        Json(json!({ "object": "list", "data": [{ "id": "qwen3.5:4b", "object": "model" }] }))
+    }
+    async fn show() -> Json<Value> {
+        Json(json!({ "capabilities": ["completion", "tools"], "model_info": { "qwen35.context_length": 262_144 } }))
+    }
+    async fn chat(State(asked): State<Arc<Mutex<Vec<Value>>>>, Json(asks): Json<Value>) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        let last = asks["messages"].as_array().unwrap().last().unwrap().clone();
+        let small = asks["messages"].as_array().unwrap().len() == 2 && asks["tools"].is_null();
+        asked.lock().push(asks);
+        if small {
+            let lines = json!({ "message": { "content": "yes" }, "done": true, "done_reason": "stop" }).to_string();
+            return lines.into_response();
+        }
+        let said = match last["role"] == "tool" {
+            true => vec![json!({ "content": "There is " }), json!({ "content": "one note." })],
+            false => {
+                let function = json!({
+                    "index": 0, "name": "query", "arguments": { "database": "private", "sql": "select count(*) from entities" },
+                });
+                vec![
+                    json!({ "thinking": "I count." }),
+                    json!({ "tool_calls": [{ "id": "call_1", "function": function }] }),
+                ]
+            }
+        };
+        let lines = said.into_iter().map(|message| json!({ "message": message, "done": false }).to_string() + "\n");
+        let end = json!({
+            "message": { "content": "" }, "done": true, "done_reason": "stop", "prompt_eval_count": 5000, "eval_count": 7,
+        });
+        lines.chain([end.to_string()]).collect::<String>().into_response()
+    }
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let app = Router::new()
+        .route("/api/version", axum::routing::get(version))
+        .route("/v1/models", axum::routing::get(models))
+        .route("/api/show", post(show))
+        .route("/api/chat", post(chat))
+        .with_state(asked.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let provider = AiProvider {
+        name: "Ollama".into(),
+        protocol: AiProtocol::OpenAiChat,
+        address: Some(address),
+        key: None,
+        has_key: false,
+        account: None,
+        passes_on: false,
+    };
+    let ai = emil.ai();
+    // Nobody has to know how much it reads.
+    let offer = ai.models(&provider).await.unwrap().remove(0);
+    assert_eq!((offer.model.as_str(), offer.context_window), ("qwen3.5:4b", Some(32_000)));
+    let model = AiModel {
+        name: "Qwen".into(),
+        provider: provider.name.clone(),
+        model: offer.model,
+        context_window: offer.context_window.unwrap(),
+        max_output: 4000,
+        effort: Default::default(),
+        web_search: false,
+        price: None,
+    };
+    let settings = AiSettings { providers: vec![provider], models: vec![model], ..AiSettings::default() };
+    ai.change_settings(&settings).await.unwrap();
+
+    let id = new_chat(&ai).await;
+    ai.say(id, "How many notes do I have?").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(answers(&details), ["There is one note."], "{details:#?}");
+    assert!(results(&details).iter().all(|(_, failed)| !failed), "{details:#?}");
+    let asked = asked.lock().clone();
+    assert!(asked.len() > 2);
+    for asks in &asked {
+        // Another size would make Ollama load the model again.
+        assert_eq!((&asks["options"]["num_ctx"], &asks["truncate"]), (&json!(32_000), &json!(false)));
+    }
+    let last = asked.iter().rfind(|asks| !asks["tools"].is_null()).unwrap();
+    let messages = last["messages"].as_array().unwrap();
+    let [.., said, result] = messages.as_slice() else { panic!("{messages:#?}") };
+    assert_eq!((&said["thinking"], &result["tool_name"]), (&json!("I count."), &json!("query")));
+    assert_eq!(said["tool_calls"][0]["function"]["arguments"]["database"], "private");
+    hub.running.stop().await.unwrap();
+}
+
 /// At home, reading everything often takes longer than the answer, so the model begins with that while someone still writes.
 #[tokio::test]
 async fn a_model_at_home_reads_beforehand() {

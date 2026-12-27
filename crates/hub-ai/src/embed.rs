@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::{Endpoint, Error, OfferedModel, Price, Result, http::Http};
+use crate::{Endpoint, Error, OfferedModel, Price, Result, http::Http, ollama};
 
 pub async fn embed(http: &Http, endpoint: &Endpoint, model: &str, texts: &[String]) -> Result<Vec<Vec<f32>>> {
     #[derive(serde::Deserialize)]
@@ -28,7 +28,7 @@ pub async fn models(http: &Http, endpoint: &Endpoint) -> Result<Vec<OfferedModel
         return Ok(models.iter().filter_map(of_a_plan).collect());
     }
     let models = list["data"].as_array().map(Vec::as_slice).unwrap_or_default();
-    Ok(models
+    let mut offered: Vec<_> = models
         .iter()
         .filter_map(|model| {
             let number = |places: &[&Value]| {
@@ -49,7 +49,17 @@ pub async fn models(http: &Http, endpoint: &Endpoint) -> Result<Vec<OfferedModel
                 price: price(&model["pricing"]),
             })
         })
-        .collect())
+        .collect();
+    if let Some(ollama) = http.ollama(endpoint).await {
+        let ask = offered.iter_mut().map(async |model| {
+            let about = http.post(&ollama, "/api/show", &json!({ "model": model.name })).await?;
+            model.context_window = ollama::window(&about.json().await.map_err(Error::unavailable)?);
+            Ok::<_, Error>(())
+        });
+        // Without an answer, people say how much it is.
+        futures::future::join_all(ask).await;
+    }
+    Ok(offered)
 }
 
 /// ChatGPT has a list of its own for each plan, best first, and says which ones are for people to choose.
