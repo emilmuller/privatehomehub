@@ -68,6 +68,7 @@ pub async fn begin(
     jobs.keep("Storage and backup", app.backups.clone(), Backups::work);
     jobs.keep("Messages", app.messages.clone(), Messages::work);
     jobs.keep("Home", app.days.clone(), Days::work);
+    jobs.keep("Calendar", app.days.clone(), Days::keep_absences);
     jobs.keep("Home", app.fronts.clone(), Fronts::work);
     jobs.keep("Document reading", (app.papers.clone(), readers), |(papers, readers)| papers.work(readers));
     jobs.keep("Mail", app.mail.clone(), Mail::work);

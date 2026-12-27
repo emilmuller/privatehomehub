@@ -7840,6 +7840,7 @@ dependencies = [
  "hub-dates",
  "hub-front",
  "hub-home",
+ "hub-live",
  "hub-notice",
  "hub-protocol",
  "hub-vault",

@@ -235,7 +235,7 @@ pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     };
     home.announce_new_tables(&mut connection).await?;
     drop(connection);
-    let rules = Some(Rules { when: vec!["to_dos".into()], every: Some(Every::Day) });
+    let rules = Some(Rules { when: vec!["to_dos".into(), "absences".into()], every: Some(Every::Day) });
     let brings = Brings { page: true, glance: true, calendar: true, plans: true, notices: true, ..Brings::default() };
     let brings = Brings { widget: true, rules, everything: Some("My tasks".into()), ..brings };
     let change =

@@ -1,6 +1,6 @@
 //! Everything there is to know about the days ahead of one person, collected once and then only looked at.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use hub_notice::Asked;
 use hub_protocol::{
@@ -111,6 +111,11 @@ impl Plan {
         self.audience != Audience::Home
     }
 
+    /// Who can see it. In a calendar for everyone at home there can be something that only one of them knows.
+    pub fn seen_by(&self) -> Audience {
+        self.it.audience.unwrap_or(self.audience)
+    }
+
     pub fn is_timed(&self) -> bool {
         matches!(self.it.when, When::Times { .. })
     }
@@ -161,6 +166,14 @@ impl Known {
     pub fn is_grown_up(&self, person: &Somebody) -> bool {
         let is_child = !person.has_account || !person.carers.is_empty();
         !is_child && person.age(self.asked.today()).is_none_or(|age| age >= GROWN_UP)
+    }
+
+    /// The grown-ups who live here. A grandmother with an account does not. Those who look after somebody do.
+    pub fn at_home(&self) -> Vec<Uuid> {
+        let carers: HashSet<Uuid> = self.people.iter().flat_map(|person| person.carers.iter().copied()).collect();
+        let is_here =
+            |person: &&Somebody| self.is_grown_up(person) && (carers.is_empty() || carers.contains(&person.id));
+        self.people.iter().filter(is_here).map(|person| person.id).collect()
     }
 
     /// Whether somebody has to take them where they are going.

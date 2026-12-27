@@ -892,3 +892,178 @@ async fn what_was_deleted_can_be_put_back() {
     let back = act(&emil, screen, &made.state, "restore", with(delete.undo.as_ref())).await;
     assert_eq!(back.parts, before.parts, "it is where it was, with its day and how often it repeats");
 }
+
+/// A task as the hub has it now: when it is due, who does it, and what being away did to it.
+type Now = (Option<String>, Option<Uuid>, Option<String>);
+
+#[tokio::test(flavor = "multi_thread")]
+async fn being_away_pauses_tasks_and_passes_them_on() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let page = to_do(&emil).await;
+    let (screen, own, her_own) = (page.id, page.mine().unwrap(), to_do(&anna).await.mine().unwrap());
+    let nothing = Map::new();
+    let today = ZonedDateTime::now().date();
+    let on = |days: i32| today.saturating_add(days.days());
+    let (his, hers) = (emil.me().await.unwrap().person.id, anna.me().await.unwrap().person.id);
+    let leo = emil.add_person("Leo").await.unwrap().id;
+    emil.look_after(leo, vec![his, hers]).await.unwrap();
+
+    let after_done = json!({ "type": "rule", "rule": "FREQ=WEEKLY", "after_done": true });
+    for (name, days, repeat, people) in [
+        ("Clean the bathroom", 4, every("WEEKLY"), json!([his, hers])),
+        ("Take out the bins", 5, every("WEEKLY"), json!([])),
+        ("Water the plants", 6, every("WEEKLY"), json!([])),
+        ("Pay the rent", 5, every("MONTHLY"), json!([his])),
+        ("Vacuum", 3, after_done, json!([])),
+        ("Tidy the room", 4, every("WEEKLY"), json!([leo])),
+    ] {
+        let task = json!({ "name": name, "due": on(days), "repeat": repeat, "people": people });
+        act(&emil, screen, &nothing, "add", task).await;
+    }
+    act(&emil, own, &nothing, "add", json!({ "name": "Water my orchid", "due": on(5), "repeat": every("WEEKLY") }))
+        .await;
+
+    let now = async |name: &str| -> Now {
+        let query = "select due::text, who, away->>'did' from to_dos where name = $1 and done_at is null";
+        sqlx::query_as(query).bind(name).fetch_optional(&mut hub.home().await).await.unwrap().unwrap_or_default()
+    };
+    // The hub looks at the calendar by itself, so it takes a moment.
+    let settles = async |name: &str, due: i32, who: Option<Uuid>, did: Option<&str>| {
+        let wanted: Now = (Some(on(due).to_string()), who, did.map(str::to_owned));
+        for _ in 0..100 {
+            if now(name).await == wanted {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let known = "select string_agg(concat_ws(' ', title, starts_on, back_on, counts, person), '; ') from absences";
+        let known: Option<String> = sqlx::query_scalar(known).fetch_one(&mut hub.home().await).await.unwrap();
+        panic!("{name}: {:?} and not {wanted:?}, while away are {known:?}", now(name).await);
+    };
+    let calendars = emil.calendars().await.unwrap();
+    let family = calendars.iter().find(|one| one.details.name == "Family").unwrap().id;
+    let private = calendars.iter().find(|one| one.details.name == "Personal").unwrap().id;
+    let plan = |calendar: Uuid, title: &str, (first, last): (i32, i32), people: &[Uuid]| EventDetails {
+        calendar,
+        title: title.into(),
+        when: When::Days { first: on(first), last: on(last) },
+        repeat: None,
+        location: String::new(),
+        notes: String::new(),
+        color: None,
+        icon: None,
+        busy: true,
+        status: EventStatus::Confirmed,
+        reminders: vec![],
+        people: people
+            .iter()
+            .map(|person| calendar::Participant { person: *person, reply: calendar::Reply::Yes })
+            .collect(),
+        guests: None,
+        about: vec![],
+        meeting: None,
+    };
+
+    // Nobody says anything to the page. The trip is in the calendar, and that is enough.
+    let trip = emil.add_event(&plan(family, "Holiday in Spain", (3, 12), &[his, hers])).await.unwrap();
+    settles("Clean the bathroom", 18, Some(his), Some("waits")).await;
+    settles("Take out the bins", 2, None, Some("before")).await;
+    settles("Water the plants", 2, None, Some("before")).await;
+    settles("Vacuum", 13, None, Some("waits")).await;
+    settles("Tidy the room", 18, Some(leo), Some("waits")).await;
+    settles("Pay the rent", 5, Some(his), None).await;
+    let help = "Find someone for “Water the plants”";
+    settles(help, 0, None, Some("ask")).await;
+    is_in_activity(&hub, "Paused 3 tasks because someone is away: Vacuum, Clean the bathroom, Tidy the room. Moved 2 tasks to before a trip: Take out the bins, Water the plants").await;
+
+    // Everybody sees why, and can have it back.
+    let seen = look(&anna, her_own).await;
+    let find = |look: &Look, name: &str| {
+        items(look).into_iter().find(|item| item.title == name && item.checked == Some(false)).cloned().unwrap()
+    };
+    let text = |look: &Look, name: &str| find(look, name).text.unwrap_or_default();
+    let paused = text(&seen, "Vacuum");
+    assert!(paused.starts_with("Paused until ") && paused.contains(", everyone is away"), "{paused}");
+    assert!(text(&seen, "Take out the bins").starts_with("Do it before you leave on "));
+    let trips = below(&seen, "Away");
+    assert_eq!(names(&trips), ["Holiday in Spain"]);
+    assert!(trips[0].text.as_ref().unwrap().ends_with("3 tasks paused · 2 tasks due before leaving"), "{trips:?}");
+    let vacuum = find(&seen, "Vacuum");
+    let keep = vacuum.buttons.iter().find(|button| button.label == "Keep as planned").unwrap();
+    act(&anna, screen, &nothing, "keep", with(Some(&keep.press))).await;
+    settles("Vacuum", 3, None, None).await;
+    act(&anna, screen, &nothing, "restore", with(keep.undo.as_ref())).await;
+    settles("Vacuum", 13, None, Some("waits")).await;
+
+    // What was done before they leave waits until they are back, and there is no heap of what was missed.
+    let bins = with(find(&seen, "Take out the bins").check.as_ref());
+    act(&anna, screen, &nothing, "tick", bins).await;
+    // It was only today, so it is not needed twice.
+    settles("Take out the bins", 19, None, Some("waits")).await;
+
+    // All of it goes back with one press, and once more.
+    let all = with(Some(&trips[0].buttons[0].press));
+    let planned = act(&anna, screen, &nothing, "during", all.clone()).await;
+    assert_eq!(planned.say.as_deref(), Some("Tasks go on as planned during “Holiday in Spain”"));
+    assert_eq!(now("Clean the bathroom").await, (Some(on(4).to_string()), Some(his), None));
+    assert_eq!(now("Water the plants").await, (Some(on(6).to_string()), None, None));
+    assert_eq!(now(help).await, (None, None, None));
+    let seen = look(&anna, her_own).await;
+    assert!(below(&seen, "Away")[0].text.as_ref().unwrap().ends_with("Tasks go on as planned"));
+    // The hub looks at the calendar again and leaves it like that.
+    let mut details = plan(family, "Two weeks of holiday", (3, 12), &[his, hers]);
+    let edit = |version: i64, details: &EventDetails| calendar::EditEvent {
+        version,
+        scope: calendar::Scope::All,
+        original: None,
+        undo: None,
+        details: details.clone(),
+    };
+    let trip = emil.change_event(trip.id, &edit(trip.version, &details)).await.unwrap();
+    for _ in 0..100 {
+        if below(&look(&anna, her_own).await, "Away")[0].title == details.title {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(now("Clean the bathroom").await, (Some(on(4).to_string()), Some(his), None));
+    let again = with(Some(&below(&look(&anna, her_own).await, "Away")[0].buttons[0].press));
+    act(&anna, screen, &nothing, "during", again).await;
+    settles("Clean the bathroom", 18, Some(his), Some("waits")).await;
+
+    // Only one of them goes after all, so the other one does it, and what is for anybody goes on.
+    details.people.pop();
+    let trip = emil.change_event(trip.id, &edit(trip.version, &details)).await.unwrap();
+    settles("Clean the bathroom", 4, Some(hers), Some("passed")).await;
+    settles("Water the plants", 6, None, None).await;
+    let seen = look(&anna, her_own).await;
+    assert!(text(&seen, "Clean the bathroom").starts_with("You do it this time, Emil is away · "), "{seen:?}");
+    assert_eq!(now(help).await, (None, None, None));
+    // It was his turn, so it is his again once he is back.
+    let bathroom = with(find(&seen, "Clean the bathroom").check.as_ref());
+    act(&anna, screen, &nothing, "tick", bathroom).await;
+    settles("Clean the bathroom", 11, Some(hers), Some("passed")).await;
+    emil.delete_event(trip.id, &calendar::DeleteEvent::default()).await.unwrap();
+    settles("Clean the bathroom", 11, Some(his), None).await;
+
+    // Whoever is ill does nothing either, and nobody else hears of a trip that only one of them knows.
+    emil.add_event(&plan(family, "Emil is ill", (10, 12), &[his])).await.unwrap();
+    settles("Clean the bathroom", 11, Some(hers), Some("passed")).await;
+    assert!(text(&look(&anna, her_own).await, "Clean the bathroom").contains("Emil isn't well"));
+    emil.add_event(&plan(private, "Surprise trip", (1, 8), &[])).await.unwrap();
+    let mut mine = None;
+    for _ in 0..100 {
+        mine = Some(look(&emil, own).await);
+        if text(mine.as_ref().unwrap(), "Water my orchid").starts_with("Do it before you leave") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(text(&mine.unwrap(), "Water my orchid").starts_with("Do it before you leave tomorrow"));
+    assert_eq!(now("Take out the bins").await.2, None);
+    let known = "select exists (select from absences where title like 'Surprise%')";
+    assert!(!sqlx::query_scalar::<_, bool>(known).fetch_one(&mut hub.home().await).await.unwrap());
+    let hers = serde_json::to_string(&look(&anna, her_own).await).unwrap();
+    assert!(!hers.contains("Surprise"), "{hers}");
+}
