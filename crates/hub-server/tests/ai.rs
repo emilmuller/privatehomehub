@@ -48,6 +48,7 @@ use hub_client::{
             record::{self, Did, Record},
         },
         apps::{Access, Allowed},
+        attachments::{Attachable, ChangeAttachments},
         calendar::{
             Calendar, CalendarContent, CalendarDetails, Event, EventDetails, Guest, NewCalendar, Participant, Reply,
         },
@@ -9900,6 +9901,35 @@ async fn it_attaches_what_something_comes_from() {
     assert!(!failed && !text.contains("ticket.txt"), "{text}");
     assert_eq!(attached(&emil, "Flight to Rome").await, ["Check in", "https://travel.example/seats"]);
     assert_eq!(emil.file(file.id).await.unwrap().trashed_at, None);
+
+    // A newer version takes the place of the older one wherever either was attached, until somebody undoes that.
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Seat changed.txt");
+    std::fs::write(&path, "Seat 2C").unwrap();
+    let newer = emil.upload(&path, Audience::Private, None, |_| ()).await.unwrap();
+    for to in [event, maja.id] {
+        let add = ChangeAttachments::add([Attachable::file(newer.id)]);
+        emil.change_attachments(&Named::thing(to), &add).await.unwrap();
+    }
+    let on = async |to: Uuid| {
+        let there = emil.attachments(&Named::thing(to)).await.unwrap().attachments;
+        there.iter().map(|one| one.what.name().to_owned()).collect::<Vec<_>>()
+    };
+    let two = [
+        vec!["Check in", "https://travel.example/seats", "Seat changed.txt"],
+        vec!["ticket.txt", "Your trip", "Seat changed.txt"],
+    ];
+    assert_eq!([on(event).await, on(maja.id).await], two);
+    let update = json!({ "changes": [{ "change": "new_version", "ids": [newer.id], "of": file.id }] });
+    let (text, failed) = uses(&emil, "change_files", update).await;
+    assert!(!failed, "{text}");
+    let one = [vec!["Check in", "https://travel.example/seats", "ticket.txt"], vec!["ticket.txt", "Your trip"]];
+    assert_eq!([on(event).await, on(maja.id).await], one);
+    let changes = emil.changes(None).await.unwrap().changes;
+    let is_it = |change: &&Change| change.things.iter().any(|thing| thing.id == Some(file.id));
+    let updated = changes.iter().find(is_it).unwrap_or_else(|| panic!("{changes:?}"));
+    assert_eq!(emil.undo_change(updated.id).await.unwrap().stayed, 0);
+    assert_eq!([on(event).await, on(maja.id).await], two);
     hub.running.stop().await.unwrap();
 }
 

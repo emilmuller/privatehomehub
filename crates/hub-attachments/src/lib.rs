@@ -235,13 +235,24 @@ impl Attachments {
         Ok(self.store.copy(from, to).await?)
     }
 
-    /// `gone` has become a part of `stays`, such as a file that turned out to be a newer version of another one. All that
-    /// referred to it refers to that from now on.
+    /// `gone` has become a part of `stays`, such as a file that turned out to be a newer version of another one, and is in
+    /// the trash. All that referred to it refers to that from now on.
     pub async fn became(&self, gone: &Key, stays: &Key) -> Result<()> {
         self.store.became(gone, stays).await?;
-        // Who can see them is for the apps to find out.
-        self.live.tell(To::Everyone, ATTACHMENTS);
+        self.tell_everyone();
         Ok(())
+    }
+
+    /// Undoes [`became`](Self::became): `back` is out of the trash again, with everything that referred to it.
+    pub async fn apart(&self, back: &Key, stays: &Key) -> Result<()> {
+        self.store.apart(back, stays).await?;
+        self.tell_everyone();
+        Ok(())
+    }
+
+    /// Who can see it is for the apps to find out.
+    fn tell_everyone(&self) {
+        self.live.tell(To::Everyone, ATTACHMENTS);
     }
 
     /// Forgets what has to do with things that only this account or group could see. Their databases go after this.

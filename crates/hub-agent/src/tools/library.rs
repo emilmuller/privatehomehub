@@ -3,12 +3,14 @@
 
 use std::collections::HashMap;
 
+use hub_attachments::key;
 use hub_files::Viewer;
 use hub_protocol::{
     Audience, ChangeFile, DeedKind, Destination, File, FileKind, FolderPlace, NewAlbum, NewFolder, NewTag, PhotoFacts,
     PhotoSort, Tagged,
     ai::Area,
     changes::{ChangedThing, Field, How, Said},
+    search::Named,
 };
 use hub_words::{shortened, size};
 use jiff::{civil::DateTime, tz::TimeZone};
@@ -780,6 +782,8 @@ impl Files<'_> {
                     files.change(viewer, id, change).await?;
                 }
                 let (updated, version) = files.become_version(viewer, id, older.id).await?;
+                let (new, old) = (Named::file(id), Named::file(older.id));
+                work.account.hub.linked.attachments.became(&key(&new), &key(&old)).await?;
                 let told = told(How::Changed, &updated).with(
                     "Content",
                     Said::from(size(older.size as i64)),

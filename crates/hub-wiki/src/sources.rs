@@ -6,7 +6,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hub_index::Audience;
-use hub_protocol::wiki::{SaidIn, WikiMemo};
+use hub_protocol::wiki::{SaidIn, WikiMemo, private_lines};
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::ToSqlx;
 use sqlx::PgConnection;
@@ -15,7 +15,6 @@ use uuid::Uuid;
 use crate::{
     MEMOS, PAGES, Person, Result, Wiki, Wikis,
     check::{Ground, proven, says},
-    finds::private_part,
     page::{SOURCE, Sight, Source},
     refused,
 };
@@ -268,7 +267,7 @@ impl Wiki {
         }
         tx.commit().await?;
         self.all.changed(self.audience, MEMOS, [source]);
-        self.all.changed(self.audience, PAGES, pages.iter().flat_map(|page| [*page, private_part(*page)]));
+        self.all.changed(self.audience, PAGES, pages.iter().flat_map(|page| [*page, private_lines(*page)]));
         Ok(())
     }
 }

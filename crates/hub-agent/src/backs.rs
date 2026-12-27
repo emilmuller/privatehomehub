@@ -7,6 +7,7 @@
 use std::{collections::HashSet, sync::Arc};
 
 use futures::future::BoxFuture;
+use hub_attachments::key;
 use hub_changes::{Asked, Elsewhere, Turned, Viewer};
 use hub_files::FilesError;
 use hub_home::{
@@ -398,10 +399,14 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
                 return Ok((1, None));
             }
             files.part_again(&viewer, new, old, version).await?;
+            let (back, stays) = (Named::file(new), Named::file(old));
+            account.hub.linked.attachments.apart(&key(&back), &key(&stays)).await?;
             Some(Back::JoinFiles { new, old })
         }
         Back::JoinFiles { new, old } => {
             let (_, version) = files.become_version(&viewer, new, old).await?;
+            let (gone, stays) = (Named::file(new), Named::file(old));
+            account.hub.linked.attachments.became(&key(&gone), &key(&stays)).await?;
             Some(Back::PartFiles { new, old, version })
         }
         Back::RemoveFolder { id } => {
@@ -451,7 +456,7 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
             None
         }
         Back::Attachments { to, change } => {
-            let (attachments, thing) = (&account.hub.linked.attachments, hub_attachments::key(&to));
+            let (attachments, thing) = (&account.hub.linked.attachments, key(&to));
             let done = attachments.change(&account.reader(), account.user(), &thing, &change).await?;
             stayed = usize::from(done.is_empty());
             Some(Back::Attachments { to, change: done.back() })

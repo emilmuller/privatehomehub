@@ -17,11 +17,11 @@ use hub_client::{
     protocol::{
         Audience, Bytes, FileKind, History, NewFolder, NewNote, NewPost, NewUpload, Note, NoteStays, Post, TreeItem,
         UploadState,
-        attachments::{ChangeAttachments, WithAttachments},
+        attachments::{Attachable, ChangeAttachments, WithAttachments},
         data::{ChatCopy, DataCopy},
         safe_name,
         search::Named,
-        wiki::{SaveWikiPage, WikiPage},
+        wiki::{SaveWikiPage, WikiPage, private_lines},
     },
 };
 use hub_words::count;
@@ -138,6 +138,8 @@ pub struct Import {
     photos: Mutex<HashSet<Uuid>>,
     /// What this hub calls the files that another one knew by other ids.
     here: Mutex<HashMap<Uuid, Uuid>>,
+    /// Pages of the wiki by all that can be attached of them: the page of another hub or its private lines.
+    pages: Mutex<HashMap<Uuid, Uuid>>,
 }
 
 /// Does something again while the hub is out of reach.
@@ -184,6 +186,7 @@ impl Import {
             progress: watch::Sender::new(start),
             photos: Mutex::default(),
             here: Mutex::default(),
+            pages: Mutex::default(),
         })
     }
 
@@ -430,6 +433,20 @@ impl Import {
         }
     }
 
+    fn knows_page(&self, theirs: Uuid, ours: Uuid) {
+        self.knows(Some(theirs), Some(ours));
+        self.pages.lock().extend([(ours, ours), (private_lines(theirs), ours)]);
+    }
+
+    /// What something of another hub can go by here. All lines of a page are private at first, and one that was there
+    /// before can have others.
+    fn goes_by(&self, theirs: &Named) -> Vec<Named> {
+        match self.pages.lock().get(&theirs.id) {
+            Some(page) => vec![Named::wiki_page(private_lines(*page)), Named::wiki_page(*page)],
+            None => vec![theirs.clone()],
+        }
+    }
+
     /// Brings one file, unless it is there already. `None` if somebody deleted it here. Something with a history goes among
     /// the photos, and the hub knows it again. Everything else goes into the folder `parent`.
     async fn bring(
@@ -611,7 +628,7 @@ impl Import {
             let card = &page.card;
             let name = (card.folder.to_lowercase(), card.name.to_lowercase());
             if let Some(same) = there.get(&name) {
-                self.knows(Some(card.id), Some(*same));
+                self.knows_page(card.id, *same);
                 continue;
             }
             let new = SaveWikiPage {
@@ -630,7 +647,7 @@ impl Import {
             };
             let saved = patiently!(self, self.session.save_wiki_page(&new).await);
             if let Some(saved) = self.note(&card.name, saved)? {
-                self.knows(Some(card.id), Some(saved.page.card.id));
+                self.knows_page(card.id, saved.page.card.id);
                 there.insert(name, saved.page.card.id);
                 self.tell(|progress| progress.outcome.pages += 1);
             }
@@ -689,13 +706,10 @@ impl Import {
             serde_json::from_str(&self.of_a_hub(all.file).await?).map_err(|_| Error::Protocol)?;
         let mut missing = 0_u64;
         for WithAttachments { thing, attachments } in all {
-            let to = Named { source: thing.source, id: thing.id };
+            let to = self.goes_by(&Named { source: thing.source, id: thing.id });
             for attachment in attachments {
-                let add = ChangeAttachments::add([attachment.what.itself()]);
-                match patiently!(self, self.session.change_attachments(&to, &add).await) {
-                    Err(error) if error.is_not_found() => missing += 1,
-                    attached => drop(self.note(&thing.title, attached)?),
-                }
+                let attached = self.attach_again(&to, &attachment.what.itself()).await;
+                missing += u64::from(self.note(&thing.title, attached)? == Some(false));
             }
         }
         if missing > 0 {
@@ -703,6 +717,22 @@ impl Import {
             self.tell(|progress| progress.outcome.failed.push(("Attachments".into(), words)));
         }
         Ok(())
+    }
+
+    /// Whether both are here.
+    async fn attach_again(&self, to: &[Named], what: &Attachable) -> Result<bool, Error> {
+        let what: Vec<Attachable> = match what {
+            Attachable::Thing(named) => self.goes_by(named).into_iter().map(Attachable::Thing).collect(),
+            Attachable::Web { .. } => vec![what.clone()],
+        };
+        for (to, what) in to.iter().flat_map(|to| what.iter().map(move |what| (to, what))) {
+            let add = ChangeAttachments::add([what.clone()]);
+            match patiently!(self, self.session.change_attachments(to, &add).await) {
+                Err(error) if error.is_not_found() => {}
+                attached => return attached.map(|_| true),
+            }
+        }
+        Ok(false)
     }
 
     /// Unpacks a file if it has to be. With a `key`, it is read as well and its fingerprint noted.

@@ -139,47 +139,52 @@ impl Store {
         Ok(())
     }
 
-    /// Whatever has to do with `gone` has to do with `stays` from now on.
+    /// Whatever has to do with `gone` has to do with `stays` as well from now on. What is there about `gone` itself stays as
+    /// it is: nobody sees it while that is in the trash, and it goes with it.
     pub async fn became(&self, gone: &Key, stays: &Key) -> Result<()> {
         let mut tx = self.0.begin().await?;
-        for (table, deed) in [("attachments", ""), ("changes", " and other.deed = one.deed")] {
-            for (source, id, others) in [
-                ("source", "thing", &["to_source", "to_id"][..]),
-                ("to_source", "to_id", &["source", "thing", "address"]),
-            ] {
-                let others = others.iter().map(|name| format!(" and other.{name} is not distinct from one.{name}"));
-                let moved = format!(
-                    "update {table} one set {source} = $3, {id} = $4 where {source} = $1 and {id} = $2 and not exists (
-                         select from {table} other where other.{source} = $3 and other.{id} = $4{}{deed})",
-                    others.collect::<String>(),
-                );
-                let query = sqlx::query(sqlx::AssertSqlSafe(moved)).bind(&*gone.source).bind(gone.id);
-                query.bind(&*stays.source).bind(stays.id).execute(&mut *tx).await?;
-                // Where both were attached, one of them is enough.
-                let twice = format!("delete from {table} where {source} = $1 and {id} = $2");
-                sqlx::query(sqlx::AssertSqlSafe(twice)).bind(&*gone.source).bind(gone.id).execute(&mut *tx).await?;
-            }
+        for query in [
+            "insert into attachments (to_source, to_id, source, thing, address, title, added_by, by_assistant, added_at,
+                                      instead_of)
+             select to_source, to_id, $3, $4, address, title, added_by, by_assistant, added_at, $2
+             from attachments where (source, thing) = ($1, $2) and (to_source, to_id) <> ($3, $4)
+             on conflict do nothing",
+            "insert into attachments (to_source, to_id, source, thing, address, title, added_by, by_assistant, added_at,
+                                      instead_of)
+             select $3, $4, source, thing, address, title, added_by, by_assistant, added_at, $2
+             from attachments where (to_source, to_id) = ($1, $2) and (source, thing) is distinct from ($3, $4)
+             on conflict do nothing",
+            // Activity shows what is there now.
+            "update changes c set source = $3, thing = $4, instead_of = $2
+             where (source, thing) = ($1, $2) and (to_source, to_id) <> ($3, $4) and not exists (
+                 select from changes o where o.deed = c.deed and (o.to_source, o.to_id) = (c.to_source, c.to_id)
+                     and (o.source, o.thing) = ($3, $4))",
+            "update changes c set to_source = $3, to_id = $4, instead_of = $2
+             where (to_source, to_id) = ($1, $2) and (source, thing) is distinct from ($3, $4) and not exists (
+                 select from changes o where o.deed = c.deed and (o.to_source, o.to_id) = ($3, $4)
+                     and (o.source, o.thing, o.address) is not distinct from (c.source, c.thing, c.address))",
+        ] {
+            let query = sqlx::query(query).bind(&*gone.source).bind(gone.id).bind(&*stays.source).bind(stays.id);
+            query.execute(&mut *tx).await?;
         }
         tx.commit().await
     }
 
-    /// Changes with the newest first. Those of one deed come one after the other.
-    pub async fn changes(&self, which: Which<'_>) -> Result<Vec<Changed>> {
-        let (before, most, deeds) = match which {
-            Which::Before(before, most) => (before, Some(most as i64), None),
-            Which::Deeds(deeds) => (None, None, Some(deeds)),
-        };
-        let query = "with asked as (
-                 select deed, max(at) as last from changes
-                 where ($3::uuid[] is null or deed = any($3)) group by deed
-                 having $1::timestamptz is null or max(at) < $1 order by last desc, deed desc limit $2)
-             select c.* from changes c join asked using (deed) order by asked.last desc, c.deed desc, c.added_at, c.thing";
-        sqlx::query_as(query)
-            .bind(before.map(jiff_sqlx::ToSqlx::to_sqlx))
-            .bind(most)
-            .bind(deeds)
-            .fetch_all(&self.0)
-            .await
+    /// Undoes [`became`](Self::became), and leaves what had to do with `stays` before that.
+    pub async fn apart(&self, back: &Key, stays: &Key) -> Result<()> {
+        let mut tx = self.0.begin().await?;
+        for query in [
+            "delete from attachments
+             where instead_of = $2 and ((source, thing) = ($3, $4) or (to_source, to_id) = ($3, $4))",
+            "update changes set source = $1, thing = $2, instead_of = null
+             where instead_of = $2 and (source, thing) = ($3, $4)",
+            "update changes set to_source = $1, to_id = $2, instead_of = null
+             where instead_of = $2 and (to_source, to_id) = ($3, $4)",
+        ] {
+            let query = sqlx::query(query).bind(&*back.source).bind(back.id).bind(&*stays.source).bind(stays.id);
+            query.execute(&mut *tx).await?;
+        }
+        tx.commit().await
     }
 
     /// Everything that is attached to something, or that something is attached to.

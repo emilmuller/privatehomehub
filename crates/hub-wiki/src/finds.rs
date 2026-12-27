@@ -11,7 +11,10 @@ use std::{
 use anyhow::Context;
 use futures::future::BoxFuture;
 use hub_index::{Audience, Index, Key, OPEN, OUTSIDE, Part, Rooms, Source, Thing, version_from};
-use hub_protocol::{wiki::AppliesTo, wiki_data::LiveBlock};
+use hub_protocol::{
+    wiki::{AppliesTo, private_lines},
+    wiki_data::LiveBlock,
+};
 use parking_lot::Mutex;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -33,13 +36,6 @@ pub fn add_to(index: &Index, wikis: &Wikis) {
     index.keep_in(Arc::new(library.clone()));
     index.add(Arc::new(Pages { library: library.clone(), shown: Mutex::default() }));
     index.add(Arc::new(Memos(library)));
-}
-
-/// What the search calls the private lines of a page.
-pub(crate) fn private_part(page: Uuid) -> Uuid {
-    let hash = blake3::derive_key("Private Home Hub: the private lines of a page of the wiki", page.as_bytes());
-    let bytes = hash.first_chunk().copied().unwrap_or_default();
-    uuid::Builder::from_custom_bytes(bytes).into_uuid()
 }
 
 /// The index belongs to the wikis and not the other way round.
@@ -84,7 +80,7 @@ struct Found {
 
 impl Found {
     fn id(&self) -> Uuid {
-        if self.is_private { private_part(self.row.id) } else { self.row.id }
+        if self.is_private { private_lines(self.row.id) } else { self.row.id }
     }
 
     /// The lines never change, so their names are enough.
@@ -147,7 +143,7 @@ impl Pages {
         let Some(wiki) = self.library.wiki(audience).await? else { return Ok((Vec::new(), None)) };
         let mut rows = wiki.rows().await?;
         if let Some(only) = only {
-            rows.retain(|row| only.contains(&row.id) || only.contains(&private_part(row.id)));
+            rows.retain(|row| only.contains(&row.id) || only.contains(&private_lines(row.id)));
         }
         let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
         let seen = wiki.seen(wiki.lines_on(&ids).await?, Sight::All, false).await?;

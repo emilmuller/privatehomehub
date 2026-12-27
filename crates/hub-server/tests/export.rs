@@ -15,7 +15,7 @@ use hub_client::{
         calendar::{EventDetails, EventStatus, When},
         contacts::{Contact, Way, Ways},
         search::Named,
-        wiki::SaveWikiPage,
+        wiki::{SaveWikiPage, private_lines},
     },
 };
 use hub_export::{Outcome, Part, Wanted, export};
@@ -317,11 +317,13 @@ async fn everything_comes_along_to_another_hub() {
         shown: vec![],
         sources: vec![],
     };
-    emil.save_wiki_page(&page).await.unwrap();
+    let boiler = emil.save_wiki_page(&page).await.unwrap().page.card.id;
+    let boiler = Named::wiki_page(private_lines(boiler));
     let page = |address: &str| Attachable::Web { address: address.into(), title: "How to get there".into() };
     for (to, what) in [
         (Named::thing(dentist), vec![Attachable::file(letter.id), page("https://example.com/map")]),
-        (Named::thing(plumber.id), vec![Attachable::file(lake.id)]),
+        (Named::thing(plumber.id), vec![Attachable::file(lake.id), Attachable::Thing(boiler.clone())]),
+        (boiler, vec![Attachable::file(letter.id)]),
     ] {
         emil.change_attachments(&to, &ChangeAttachments::add(what)).await.unwrap();
     }
@@ -347,11 +349,17 @@ async fn everything_comes_along_to_another_hub() {
     let photos = read("Data/Photos.csv");
     assert!(photos.contains(",Summer,,Emil Müller,Emil Müller: The first swim\r\n"), "{photos}");
     let attached = read("Data/Attachments.csv");
-    let (dentist, plumber) = attached.split_once("Plumber,").unwrap();
-    let wanted = "\u{feff}Attached to,Attachment,Location\r\nDentist,letter.txt,Private/Taxes/letter.txt\r\n\
-                  Dentist,How to get there,https://example.com/map\r\n";
-    assert_eq!(dentist, wanted);
-    assert!(plumber.starts_with("lake.jpg,Photos (Private)/") && plumber.ends_with("/lake.jpg\r\n"), "{plumber}");
+    let lake_is = attached.lines().find_map(|line| line.strip_prefix("Plumber,lake.jpg,")).unwrap();
+    assert!(lake_is.starts_with("Photos (Private)/") && lake_is.ends_with("/lake.jpg"), "{lake_is}");
+    let wanted = [
+        "\u{feff}Attached to,Attachment,Location",
+        "Boiler,letter.txt,Private/Taxes/letter.txt",
+        "Dentist,letter.txt,Private/Taxes/letter.txt",
+        "Dentist,How to get there,https://example.com/map",
+        &format!("Plumber,lake.jpg,{lake_is}"),
+        "Plumber,Boiler,",
+    ];
+    assert_eq!(attached.lines().collect::<Vec<_>>(), wanted);
     let post = all.iter().find(|name| name.starts_with("Posts/") && name.ends_with("What a day.md")).unwrap();
     let post = read(post);
     assert!(post.contains("\nWhat a day\n") && post.contains("sea.jpg)") && post.contains("\nLovely\n"), "{post}");
@@ -408,11 +416,13 @@ async fn everything_comes_along_to_another_hub() {
     assert!(pages.iter().any(|page| page.folder == "House" && page.name == "Boiler" && page.of == Audience::Private));
     let attached = there.all_attachments().await.unwrap();
     let attached =
-        attached.iter().flat_map(|with| with.attachments.iter().map(|it| (&*with.thing.title, it.what.itself())));
+        attached.iter().flat_map(|with| with.attachments.iter().map(|it| (&*with.thing.title, it.what.name())));
     let wanted = [
-        ("Dentist", Attachable::file(letter.id)),
-        ("Dentist", page("https://example.com/map")),
-        ("Plumber", Attachable::file(lake.id)),
+        ("Boiler", "letter.txt"),
+        ("Dentist", "letter.txt"),
+        ("Dentist", "How to get there"),
+        ("Plumber", "lake.jpg"),
+        ("Plumber", "Boiler"),
     ];
     assert_eq!(attached.collect::<Vec<_>>(), wanted);
     let posts = there.all_posts().await.unwrap();

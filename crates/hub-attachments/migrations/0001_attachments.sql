@@ -16,6 +16,9 @@ create table attachments (
     added_at timestamptz not null default clock_timestamp(),
     -- Since when one of the two is nowhere to be found. It may still come back out of the trash.
     missing_since timestamptz,
+    -- A file can become a newer version of another one, which takes its place here. This is the id of the one that is gone,
+    -- so that somebody can still undo it.
+    instead_of uuid,
     check ((source is null) = (thing is null)),
     check ((thing is null) <> (address is null))
 );
@@ -42,7 +45,9 @@ create table changes (
     by_assistant boolean not null,
     added_at timestamptz not null,
     undone_at timestamptz,
-    undone_by uuid
+    undone_by uuid,
+    -- As above.
+    instead_of uuid
 );
 create unique index changes_once on changes (deed, to_source, to_id, source, thing, address) nulls not distinct;
 create index changes_at on changes (at);

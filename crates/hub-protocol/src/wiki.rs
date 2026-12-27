@@ -16,6 +16,14 @@ use crate::{
     wiki_data::{fence, live_values},
 };
 
+/// What the private lines of a page go by in the search and among attachments, because fewer people see them than the rest
+/// of the page. A page without any others only goes by this.
+pub fn private_lines(page: Uuid) -> Uuid {
+    let hash = blake3::derive_key("Private Home Hub: the private lines of a page of the wiki", page.as_bytes());
+    let bytes = hash.first_chunk().copied().unwrap_or_default();
+    uuid::Builder::from_custom_bytes(bytes).into_uuid()
+}
+
 /// A page in a list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WikiCard {
