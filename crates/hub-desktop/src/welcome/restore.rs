@@ -92,6 +92,10 @@ impl Welcome {
         if key.is_empty() {
             return self.complain(Ask::RecoveryKey, "Enter the recovery key.", window, cx);
         }
+        if key.chars().filter(|it| it.is_alphanumeric()).count() == RECOVERY_CODE {
+            let words = "This is a recovery code for an account. The recovery key for your backups has 14 groups.";
+            return self.complain(Ask::RecoveryKey, words, window, cx);
+        }
         let restore = async move { hub.restore(&link, place, Secret::new(key)).await };
         self.wait_for(restore, window, cx, |this, (hub, restored), window, cx| {
             this.form.set(Ask::RecoveryKey, "", window, cx);
@@ -194,7 +198,9 @@ impl Welcome {
             .when(matches!(source, Source::Folder), |this| this.child(folder))
             .children(questions)
             .child(match typed.is_empty() {
-                true => key.hint("14 groups of four letters and digits. You got it when you set up the backup."),
+                true => {
+                    key.hint("14 groups of 4 letters and digits. You printed or saved it when you set up the backup.")
+                }
                 false => key,
             })
             .children((typed.chars().count() > GROUP).then(|| groups(&typed, cx)))
@@ -225,6 +231,8 @@ impl Welcome {
 
 /// Characters in one group of a recovery key.
 const GROUP: usize = 4;
+/// So long is what gets somebody back into their account. Both are on paper, and it is easy to take the wrong one.
+const RECOVERY_CODE: usize = 6 * GROUP;
 
 /// What somebody has typed so far, in rows like the ones they copy it from. The field only has room for the end of it.
 fn groups(typed: &str, cx: &App) -> Div {
