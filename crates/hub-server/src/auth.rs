@@ -262,6 +262,8 @@ async fn register_finish(
         }
         // First the person, then the account: if this is interrupted, using the link again picks up where it stopped.
         app.home.ensure_person(link.person_id, &clean_name(&body.person_name)?).await?;
+        let invited_by = app.vault.who_invited(&link).await?;
+        app.private_homes.circles().account_added(link.person_id, invited_by).await?;
         username
     };
     let account = NewAccount { username: &username, password, hub_name: hub_name.as_deref() };
