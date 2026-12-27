@@ -39,8 +39,8 @@ use hub_talk_ui::Listener;
 use hub_ui::{
     ActiveStyle, AfterClick, AskName, Button, Chosen, Edge, Field, Icon, Kind, Lasso, Lassoed, ListKey, ListKeys,
     Notice, Picked, Reachable, Scrolls, StyledText, Tone, Toolbar, Tools, apart, begin_lasso, chosen_bar, empty_page,
-    give_up_lasso, high, is_searching, lasso, list_room, motion::Appears, offer, on_scrolled, open_menu, page_width,
-    progress_ring, pt, screen, side, side_icon, side_item, side_title, smooth, switch, wide, with_list,
+    give_up_lasso, high, is_searching, lasso, list_room, offer, on_scrolled, open_menu, page_width, progress_ring, pt,
+    screen, side, side_icon, side_item, side_title, smooth, switch, wide, with_list,
 };
 use hub_views::{
     photos::{self, Memory, albums_by_home},
@@ -1643,7 +1643,7 @@ impl Photos {
             div().h(px(MEMORIES)).pl(px(EDGE)).pr(px(self.rail)).flex().gap(px(12.)).pt(px(12.)).children(cards)
         });
         let strips = self.strips(&shown, window, cx);
-        let wall = div().relative().h(px(self.layout.height + 60.)).children(strips).appears(("visit", self.visit));
+        let wall = div().id(("visit", self.visit)).relative().h(px(self.layout.height + 60.)).children(strips);
         div().children(memories.map(IntoElement::into_any_element).or(front)).child(wall).into_any_element()
     }
 

@@ -26,7 +26,7 @@ It goes softly from one look to the next. `App::set_look_glides` says how for th
 
 ## Something can move, grow and fade as a whole, also while it goes
 
-`posed(id, child)` shows an element in a `Pose`: how large, how far from its place and how clear. It gets there with a curve or a spring, comes from another pose (`comes`), and goes to one when it's taken away (`goes`). The element is built, laid out and painted once. `fast/pose.rs` then changes what was painted on its way to the screen, so a popover that comes out of a button costs no view, and whoever closes one has nothing to keep until it's gone: its last picture is painted again.
+`posed(id, child)` shows an element in a `Pose`: how large, how far from its place and how clear. It gets there with a curve or a spring, comes from another pose when it is new (`comes`) or when the page says so (`starts`), and goes to one when it's taken away (`goes`). The element is built, laid out and painted once. `fast/pose.rs` then changes what was painted on its way to the screen, so a popover that comes out of a button costs no view, and whoever closes one has nothing to keep until it's gone: its last picture is painted again.
 
 Something that goes together with a posed element around it doesn't go in its own way, so a menu doesn't fade out of a window that is closing. `goes_from_within` is for the parts of a list, which only do it while the list itself stays. `Window::exchange_all_in` says that an element shows something else now, and nothing that was in it goes in its own way.
 

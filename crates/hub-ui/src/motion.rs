@@ -61,6 +61,12 @@ pub(crate) const PRESS: Glide = Glide::curve(125, EASE_OUT);
 const SWELLS: Pixels = px(2.5);
 const PRESSED: Glide = Glide::spring(0.24, 0.65);
 
+/// A small sign that somebody puts on something, such as an emoji on a message, comes.
+const POPS: Glide = Glide::spring(0.32, 0.65);
+
+/// How long the light behind something stays that somebody was led to.
+pub const SHINES: Duration = Duration::from_millis(1600);
+
 /// The words that say what something is come at once, when the pointer has rested on it for a while. They stay a little
 /// longer than the pointer does, and whoever goes on to something else reads the next ones right away.
 pub(crate) const TOOLTIPS: TooltipTimes = TooltipTimes {
@@ -274,9 +280,22 @@ pub trait Appears: IntoElement + 'static {
         posed(id, self).goes(Pose::AWAY, MENU_GOES)
     }
 
+    /// For a small sign that somebody just put on something: grows from nothing, and a little further than it has to.
+    fn pops(self, id: impl Into<ElementId>) -> Posed {
+        posed(id, self).comes(Pose::AWAY.scaled(0.), POPS)
+    }
+
     /// Gets a little larger while somebody presses it, as everything does that floats on glass of its own.
     fn swells(self, id: impl Into<ElementId>) -> Posed {
         posed(id, self).swells_when_pressed(SWELLS, PRESSED)
+    }
+
+    /// Is there at once and goes slowly by itself, such as the light behind something that somebody was led to. Leave it
+    /// out after [`SHINES`]. Until then it stays as it is for people who want no animations.
+    fn shines(self, id: impl Into<ElementId>, cx: &App) -> Posed {
+        let glide = Glide::Curve(SHINES, EVENLY);
+        let goes = if cx.reduce_motion() { Pose::REST } else { Pose::AWAY };
+        posed(id, self).comes(Pose::REST, glide).at(goes, glide)
     }
 
     /// Is there or not, and goes softly from one to the other. It keeps its place either way.
@@ -306,6 +325,15 @@ pub(crate) trait Late: IntoElement + 'static {
 }
 
 impl<E: IntoElement + 'static> Late for E {}
+
+/// Draws a view once more after this long, for what it leaves out by then.
+pub fn again_after<V: 'static>(long: Duration, cx: &mut Context<V>) {
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(long).await;
+        let _ = this.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
+}
 
 /// Goes beside an SVG with a [`TimedTransformation`](gpui_kit::TimedTransformation), which the graphics card moves without
 /// anything being drawn again. A list that somebody scrolls keeps a picture of its rows, and nothing moves in a picture. It
@@ -349,9 +377,4 @@ pub(crate) fn blend(from: gpui_kit::Hsla, to: gpui_kit::Hsla, t: f32) -> gpui_ki
 
 pub fn mix(from: f32, to: f32, share: f32) -> f32 {
     from + (to - from) * share
-}
-
-/// How large something is that pops up, at any time from 0 to 1: from nearly nothing to larger than it is, and back.
-pub fn pop(t: f32) -> f32 {
-    1. - (-5. * t).exp() * (7. * t).cos() * 0.8 * (1. - t)
 }

@@ -310,7 +310,7 @@ impl Timeline {
                     .relative()
                     .min_w_0()
                     .max_w(bubble::widest(&style))
-                    .child(bubble::background(Side::Ai, bubble::corners(Side::Ai, shape.opens, shape.closes), 0., cx))
+                    .child(bubble::background(Side::Ai, bubble::corners(Side::Ai, shape.opens, shape.closes), cx))
                     .child(
                         div()
                             .relative()

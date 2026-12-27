@@ -614,3 +614,75 @@ fn a_texture_knows_how_large_it_is_shown() {
         assert_eq!(sprite.pad & 0xffff, 7);
     }
 }
+
+/// Something that is laid out in another place from one frame to the next.
+struct Moved {
+    left: f32,
+    /// How far away it was, in the frame in which that changes.
+    from: Option<f32>,
+    builds: Rc<Cell<usize>>,
+}
+
+impl Render for Moved {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.builds.set(self.builds.get() + 1);
+        let item = posed("item", div().size(px(20.)).bg(red())).at(Pose::REST, EVENLY);
+        let item = match self.from.take() {
+            Some(from) => item.starts(Pose::REST.moved(px(from), px(0.))),
+            None => item,
+        };
+        div()
+            .size_full()
+            .child(div().absolute().left(px(self.left)).child(item))
+    }
+}
+
+#[gpui::test]
+fn it_goes_from_where_it_was_to_where_it_is_laid_out(cx: &mut TestAppContext) {
+    let builds = Rc::new(Cell::new(0));
+    let page = Moved {
+        left: 0.,
+        from: None,
+        builds: builds.clone(),
+    };
+    let window = cx.add_window(move |_, _| page);
+    let frame = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.simulate_next_frame(cx);
+            let is_drawn = window.invalidator.is_dirty();
+            if is_drawn {
+                window.draw(cx).clear(cx);
+            }
+            is_drawn
+                .then(|| Seen::of(true, window).card.unwrap().0.origin.x.0 / window.scale_factor())
+        })
+        .unwrap()
+    };
+    while frame(cx).is_some() {}
+    let mut go = |to: f32, from: f32| {
+        window
+            .update(cx, |page, _, cx| {
+                (page.left, page.from) = (to, Some(from - to));
+                cx.notify();
+            })
+            .unwrap();
+        builds.set(0);
+        let places: Vec<f32> = std::iter::from_fn(|| frame(cx)).collect();
+        assert_eq!(builds.get(), 1, "only the graphics card moves it");
+        places
+    };
+    // It was drawn at rest before, and does this as often as it is told to.
+    for (to, from) in [(300., 0.), (100., 300.)] {
+        let places = go(to, from);
+        assert!((places[0] - from).abs() < 60., "{places:?}");
+        assert!(
+            places
+                .windows(2)
+                .all(|two| (two[1] - to).abs() <= (two[0] - to).abs()),
+            "{places:?}"
+        );
+        assert_eq!(places.last(), Some(&to));
+        assert!(places.len() > 8, "{places:?}");
+    }
+}

@@ -42,7 +42,7 @@ use hub_papers_ui::Suggestions;
 use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Reachable, Scrolls, StyledText, Tone, high, in_message,
-    motion::{Moves as _, ROOM},
+    motion::{Appears, Moves as _, ROOM, SHINES, again_after},
     paper, smooth,
 };
 use hub_views::conversation::{
@@ -81,9 +81,6 @@ use crate::{
 
 /// As wide as lines can be and still be easy to read.
 pub const WIDTH: f32 = 744.;
-
-/// How long a place that was found is lit up.
-const SHINING: Duration = Duration::from_millis(1600);
 
 /// An answer of the AI in a chat between people. It is drawn like every other one, and only gets what is behind it from
 /// another place.
@@ -411,6 +408,7 @@ impl Transcript {
         self.shining = Some((row, Instant::now()));
         cx.emit(Moved::Found(row));
         cx.notify();
+        again_after(SHINES, cx);
     }
 
     pub fn show_trouble(&mut self, words: SharedString, cx: &mut Context<Self>) {
@@ -886,21 +884,15 @@ impl Transcript {
             Row::Problem(problem) => div().max_w(px(WIDTH)).child(self.problem(problem.into(), cx)).into_any_element(),
         };
         let born = self.born.get(&index).copied();
-        let lit = match self.shining {
-            Some((row, since)) if row == index && since.elapsed() < SHINING => {
-                window.request_animation_frame();
-                1. - since.elapsed().as_secs_f32() / SHINING.as_secs_f32()
-            }
-            _ => 0.,
-        };
+        let is_shining = self.shining.is_some_and(|(row, since)| row == index && since.elapsed() < SHINES);
         let block = div().relative().w_full();
         let block = block
-            .when(lit > 0., |this| {
-                let glow = cx.style().colors.selected.opacity(lit);
-                this.child(div().absolute().inset(px(-10.)).rounded(px(18.)).bg(glow))
+            .when(is_shining, |this| {
+                let light = div().absolute().inset_0().rounded(px(18.)).bg(cx.style().colors.selected);
+                this.child(div().absolute().inset(px(-10.)).child(light.shines("light", cx)))
             })
             .child(content);
-        appear(block, born, window, cx).into_any_element()
+        appear(index as u64, block, born).into_any_element()
     }
 
     /// Something of an answer that people can use. It runs on the hub from when it comes into view for the first time.
@@ -1200,7 +1192,7 @@ impl Transcript {
                             .relative()
                             .min_w_0()
                             .max_w(bubble::widest(&style))
-                            .child(bubble::background(Side::Ai, corners, 0., cx))
+                            .child(bubble::background(Side::Ai, corners, cx))
                             .child(div().relative().px(bubble::BESIDE).py(px(11.)).child(words)),
                     )
                     // There from the start, so that the text does not get narrower when it is done.
@@ -1811,7 +1803,7 @@ pub fn said_bubble(
         .min_w_0()
         .max_w(bubble::widest(&cx.style()))
         .when(is_faint, |this| this.opacity(0.7))
-        .child(bubble::background(Side::Mine, bubble::corners(Side::Mine, shape.opens, shape.closes), 0., cx))
+        .child(bubble::background(Side::Mine, bubble::corners(Side::Mine, shape.opens, shape.closes), cx))
         .child(div().relative().px(bubble::BESIDE).py(px(8.)).child(says))
 }
 

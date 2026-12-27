@@ -3,9 +3,10 @@
 //! Nothing is written down unless the profiler traces.
 
 use crate::{
-    App, EntityId, GlobalElementId, SharedString, Window, fast::splice::view_entity, profiler::trace_enabled,
+    App, EntityId, GlobalElementId, SharedString, Window, fast::splice::view_entity,
+    profiler::trace_enabled,
 };
-use gpui_util::collections::FxHashMap;
+use gpui_util::collections::{FxHashMap, FxHashSet};
 use std::{any::TypeId, cell::RefCell, mem, panic::Location};
 
 /// So many are kept until somebody takes them.
@@ -40,6 +41,8 @@ struct Log {
     around: FxHashMap<EntityId, String>,
     /// Why what scrolls in a view is drawn again for each step, instead of only moved.
     scrolls: FxHashMap<EntityId, String>,
+    /// The views of which that was only moved with the last picture.
+    moved: FxHashSet<EntityId>,
     built: Vec<Built>,
 }
 
@@ -129,9 +132,14 @@ pub(crate) fn note_row(views: &[EntityId], why: impl FnOnce() -> String) {
 pub(crate) fn note_scroll(view: Option<EntityId>, why: impl FnOnce() -> Option<String>) {
     if trace_enabled()
         && let Some(view) = view
-        && let Some(why) = why()
     {
-        LOG.with_borrow_mut(|log| log.scrolls.insert(view, why));
+        let why = why();
+        LOG.with_borrow_mut(|log| {
+            log.moved.remove(&view);
+            if let Some(why) = why {
+                log.scrolls.insert(view, why);
+            }
+        });
     }
 }
 
@@ -141,7 +149,7 @@ pub(crate) fn note_moved(view: Option<EntityId>) {
     if trace_enabled()
         && let Some(view) = view
     {
-        LOG.with_borrow_mut(|log| log.scrolls.remove(&view));
+        LOG.with_borrow_mut(|log| log.moved.insert(view));
     }
 }
 
@@ -185,7 +193,10 @@ fn reason(entity: EntityId, id: &GlobalElementId, window: &Window, cx: &App) -> 
     };
     let notified = |entity: &EntityId| LOG.with_borrow(|log| log.notified.get(entity).copied());
     if let Some(from) = notified(&entity) {
-        let scrolls = LOG.with_borrow(|log| log.scrolls.get(&entity).cloned());
+        let scrolls = LOG.with_borrow(|log| {
+            let is_drawn = !log.moved.contains(&entity);
+            log.scrolls.get(&entity).filter(|_| is_drawn).cloned()
+        });
         let scrolls = scrolls.map_or(String::new(), |why| {
             format!(", and what scrolls in it is drawn again because {why}")
         });

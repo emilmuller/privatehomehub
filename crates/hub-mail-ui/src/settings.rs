@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, SharedString, Window, div, px};
 use hub_app::{Part, Section, Seen, go_to_and, go_to_part, keep_in};
 use hub_client::protocol::{Audience, mail::MailboxState};
-use hub_ui::{Button, Card, Icon, Segmented, empty_page, intro, leads_to, motion::Appears, page, row};
+use hub_ui::{Button, Card, Icon, Segmented, empty_page, intro, leads_to, page, row};
 
 use crate::{
     ENVELOPE, MAIL,
@@ -161,12 +161,7 @@ impl Render for Settings {
         let topics = Segmented::of("mail-topics", names, here, move |index, _, cx| {
             let _ = this.update(cx, |this, cx| this.show(Topic::ALL[index], cx));
         });
-        let body = div()
-            .flex()
-            .flex_col()
-            .gap(px(20.))
-            .child(div().flex().child(topics))
-            .child(div().child(view).appears(self.topic.name()));
+        let body = div().flex().flex_col().gap(px(20.)).child(div().flex().child(topics)).child(view);
         page("mail-settings", "Mail", "Your mailboxes, and what happens with email automatically.", body, cx)
     }
 }

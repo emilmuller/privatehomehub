@@ -1,13 +1,9 @@
 use std::time::Duration;
 
 use gpui_kit::component::message_scroller::MessageScrollerState;
-use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, Entity, ListOffset, Pixels, Window};
+use gpui_kit::{App, Div, Entity, ListOffset, Pixels, Pose, Posed, Window, posed};
 use hub_tasks::Instant;
-use hub_ui::{
-    height_below,
-    motion::{Moves as _, USUAL},
-};
+use hub_ui::{height_below, motion::USUAL};
 
 /// Longer than anything in a chat takes to open or close, which makes room as in a list, see [`ROOM`](hub_ui::motion::ROOM).
 pub const FOLDING: Duration = Duration::from_millis(220);
@@ -56,11 +52,12 @@ impl Held {
     }
 }
 
-/// Fades in what was made at `born`. A list forgets what is out of view, so this goes by the time instead of by whether it
-/// was drawn before: nothing appears twice because somebody scrolls.
-pub fn appear(element: Div, born: Option<Instant>, window: &Window, cx: &App) -> Div {
-    let age = born.map(|born| born.elapsed()).filter(|age| *age < USUAL.takes() && !cx.reduce_motion());
-    let Some(age) = age else { return element };
-    window.request_animation_frame();
-    element.opacity(USUAL.share(age))
+/// What was made longer ago than this is no longer new.
+const NEW: Duration = Duration::from_millis(300);
+
+/// Fades in a row that was made at `born`. A list forgets what is out of view, so this also goes by the time: nothing
+/// appears twice because somebody scrolls.
+pub fn appear(id: u64, element: Div, born: Option<Instant>) -> Posed {
+    let row = posed(("row", id), element);
+    if born.is_some_and(|born| born.elapsed() < NEW) { row.comes(Pose::AWAY, USUAL) } else { row }
 }

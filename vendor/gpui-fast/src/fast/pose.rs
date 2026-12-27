@@ -120,6 +120,7 @@ pub fn posed(id: impl Into<ElementId>, child: impl IntoElement) -> Posed {
         id: id.into(),
         child: child.into_any_element(),
         at: (Pose::REST, Glide::AtOnce),
+        starts: None,
         comes: None,
         goes: None,
         around: Around::Share(point(0.5, 0.5)),
@@ -132,6 +133,7 @@ pub struct Posed {
     id: ElementId,
     child: AnyElement,
     at: (Pose, Glide),
+    starts: Option<Pose>,
     comes: Option<(Pose, Glide)>,
     goes: Option<Goes>,
     around: Around,
@@ -151,6 +153,13 @@ impl Posed {
     /// The pose it has now, and how it gets there from the one before.
     pub fn at(mut self, pose: Pose, glide: Glide) -> Self {
         self.at = (pose, glide);
+        self
+    }
+
+    /// Is in this pose now, whatever it was before, and goes on from there. For something that is laid out in another
+    /// place from one frame to the next and has to be seen going there. Only say it in the frame in which it begins.
+    pub fn starts(mut self, from: Pose) -> Self {
+        self.starts = Some(from);
         self
     }
 
@@ -395,6 +404,15 @@ impl Element for Posed {
                 }
                 (None, None) => Rc::new(RefCell::new(Going::new(self.at.0))),
             };
+            if let Some(from) = self.starts {
+                let mut going = kept.borrow_mut();
+                let is_down = going.is_down.clone();
+                *going = Going {
+                    is_down,
+                    ..Going::new(from)
+                };
+                going.send(self.at.0, self.at.1);
+            }
             (kept.clone(), kept)
         });
         let hitbox = self

@@ -231,7 +231,7 @@ pub use taskbar_field::{FieldDeed, FieldLook, TaskbarField};
 pub use tick::{CheckBox, Tick};
 pub use tools::Tools;
 pub use travel::{Travels, travels};
-pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
+pub use turn::{Arrival, Coming, PATIENCE, Turn, came_with_page, turns};
 pub use watch::mark;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, WindowMenuArea, app_window_options, before_closing, buttons_without_maximize,

@@ -13,7 +13,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Copyable, Field, FormGroup, Icon, StyledText, close_dialog, come_back_to_front,
-    dialog_buttons, dialog_content, letter_tile, motion::Appears, open_dialog, progress_ring, pt,
+    dialog_buttons, dialog_content, letter_tile, open_dialog, progress_ring, pt,
 };
 use uuid::Uuid;
 
@@ -282,11 +282,12 @@ impl Render for SignIn {
             Step::Waiting { address } => (0, self.waiting(address, cx)),
             Step::Register { site, go_back_to, page } => (1, self.registering(site, go_back_to, page.is_some(), cx)),
         };
+        let content = div().id(("sign-in", turn)).child(content);
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(dialog_content(div().child(content).appears(("sign-in", turn)), window, cx))
+            .child(dialog_content(content, window, cx))
             .children(self.errand.notice())
             .child(self.buttons(cx))
     }

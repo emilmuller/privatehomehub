@@ -9,8 +9,8 @@ mod listen;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, Animation, AnimationExt, AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, Role,
-    SharedString, Subscription, Window, canvas, div, point, px,
+    Anchor, AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, Role, SharedString, Subscription,
+    Window, canvas, div, point, px,
 };
 use hub_app::{
     Account, AskHub, can_restore, failure, half_written, keep_half_written, online,
@@ -24,10 +24,10 @@ use hub_elements_ui::written::Writings;
 use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, Nearby, PickedEmoji, Reachable, StyledText, cheer,
-    flyout, go_on_with, in_order, motion::pop, smooth, well,
+    flyout, go_on_with, in_order, motion::Appears, smooth, well,
 };
 use jiff::Timestamp;
-use std::{collections::HashSet, rc::Rc, time::Duration};
+use std::{collections::HashSet, rc::Rc};
 use uuid::Uuid;
 
 use hub_views::{
@@ -288,7 +288,6 @@ impl Conversation {
 
     /// The heart with who gave one. All of it can be pressed.
     fn heart(&self, cx: &mut Context<Self>) -> AnyElement {
-        const BEAT: Duration = Duration::from_millis(420);
         let style = cx.style();
         let c = &style.colors;
         let hearts = self.hearts(cx);
@@ -301,11 +300,7 @@ impl Conversation {
             }
             0 => icon.child(loved(px(16.))).into_any_element(),
             _ if !is_loved => icon.child(loved(px(16.))).into_any_element(),
-            beats => icon
-                .with_animation(("beat", beats), Animation::new(BEAT), move |this, t| {
-                    this.child(loved(px(16. * pop(t))))
-                })
-                .into_any_element(),
+            beats => icon.child(loved(px(16.))).pops(("beat", beats)).into_any_element(),
         };
         let cheers = cheer(Cheer::Hearts, if is_loved { self.beats } else { 0 }, px(20.));
         let icon = div().relative().flex_none().child(icon).children(cheers);

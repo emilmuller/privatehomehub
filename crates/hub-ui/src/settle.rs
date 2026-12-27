@@ -1,5 +1,6 @@
 //! What has its place on a page that isn't a list, such as an event between the days of a month. When somebody moves it,
-//! here or on another device, it glides from where it was to where it is now, and something new fades in.
+//! here or on another device, it glides from where it was to where it is now, and something new fades in. The page is not
+//! built again for that.
 //!
 //! ```ignore
 //! let spots = settling("month", self.month, window, cx);
@@ -18,7 +19,7 @@ use std::{
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Point,
-    Style, Window, div, point, px, relative, size,
+    Pose, Style, Window, point, posed, px, relative, size,
 };
 use web_time::Instant;
 
@@ -98,24 +99,36 @@ struct Known {
     spot: u64,
     at: Point<Pixels>,
     from: Option<(Point<Pixels>, Instant)>,
-    new: Option<Instant>,
+}
+
+/// What begins with this frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Begins {
+    Nothing,
+    ToCome,
+    ToGlide,
 }
 
 impl Known {
     /// Where it is now, if its place is `to`.
-    fn next(before: Option<Self>, item: &Settles, to: Bounds<Pixels>, now: Instant) -> Self {
+    fn next(before: Option<Self>, item: &Settles, to: Bounds<Pixels>, now: Instant) -> (Self, Begins) {
         let Settling { is_open, dropped, .. } = item.page;
-        let new = Self { spot: item.spot, at: to.origin, from: None, new: is_open.then_some(now) };
-        let mut known = before.unwrap_or(new);
+        let Some(mut known) = before else {
+            let begins = if is_open { Begins::ToCome } else { Begins::Nothing };
+            return (Self { spot: item.spot, at: to.origin, from: None }, begins);
+        };
+        let mut begins = Begins::Nothing;
         if known.spot != item.spot {
             known.from = match dropped.filter(|(key, _)| *key == item.key) {
                 Some((_, pointer)) => pointer.map(|pointer| (under(pointer, to), now)),
                 None => Some((known.at, now)),
             };
             known.spot = item.spot;
+            if known.from.is_some() {
+                begins = Begins::ToGlide;
+            }
         }
         known.from = known.from.filter(|(_, since)| now.duration_since(*since) < MOVES.takes());
-        known.new = known.new.filter(|since| now.duration_since(*since) < ROOM.takes());
         known.at = match known.from {
             Some((from, since)) => {
                 let left = 1. - MOVES.share(now.duration_since(since));
@@ -123,7 +136,7 @@ impl Known {
             }
             None => to.origin,
         };
-        known
+        (known, begins)
     }
 }
 
@@ -164,28 +177,29 @@ impl Element for Settles {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        let (now, item) = (Instant::now(), self.item.take()?);
+        let (now, item) = (window.glide_time(cx), self.item.take()?);
         let before = self.page.spots.borrow_mut().before.remove(&self.key);
-        let mut known = Known::next(before, self, to, now);
+        let (mut known, mut begins) = Known::next(before, self, to, now);
         if cx.reduce_motion() {
-            (known.from, known.new, known.at) = (None, None, to.origin);
+            (known.from, known.at, begins) = (None, to.origin, Begins::Nothing);
         }
         self.page.spots.borrow_mut().now.insert(self.key, known);
-        let mut item = match known.new {
-            Some(since) => {
-                let there = ROOM.share(now.duration_since(since));
-                div().size_full().opacity(there).child(item).into_any_element()
+        let item = posed("item", item);
+        let mut item = match begins {
+            Begins::Nothing => item.at(Pose::REST, MOVES),
+            Begins::ToCome => item.comes(Pose::AWAY, ROOM).at(Pose::REST, ROOM),
+            Begins::ToGlide => {
+                let away = known.at - to.origin;
+                back_in_line(window, cx);
+                item.starts(Pose::REST.moved(away.x, away.y)).at(Pose::REST, MOVES)
             }
-            None => item,
-        };
-        if known.from.is_some() || known.new.is_some() {
-            window.request_animation_frame();
         }
+        .into_any_element();
         item.layout_as_root(to.size.map(AvailableSpace::Definite), window, cx);
         if known.from.is_some() {
             // Above all the others, which it passes over.
             let mask = window.content_mask();
-            window.defer_draw(item, known.at, 0, Some(mask));
+            window.defer_draw(item, to.origin, 0, Some(mask));
             return None;
         }
         item.prepaint_at(to.origin, window, cx);
@@ -208,9 +222,20 @@ impl Element for Settles {
     }
 }
 
+/// Draws the page once more when something has arrived, so that it lies between the others again.
+fn back_in_line(window: &Window, cx: &App) {
+    let page = window.current_view();
+    let arrives = MOVES.takes() + Duration::from_millis(100);
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(arrives).await;
+        cx.update(|cx| cx.notify(page));
+    })
+    .detach();
+}
+
 #[cfg(test)]
 mod tests {
-    use gpui_kit::bounds;
+    use gpui_kit::{bounds, div};
 
     use super::*;
 
@@ -226,42 +251,43 @@ mod tests {
     fn it_glides_when_its_place_changes() {
         let start = Instant::now();
         let first = Known::next(None, &page(false).item(7, 0, div()), at(0., 0.), start);
-        assert!(first.from.is_none() && first.new.is_none(), "it came with the page");
-        let wider = Known::next(Some(first), &page(true).item(7, 0, div()), at(40., 0.), start);
-        assert_eq!((wider.from, wider.at), (None, at(40., 0.).origin), "only the window is wider");
-        let moved = Known::next(Some(wider), &page(true).item(7, 1, div()), at(340., 90.), start);
-        assert_eq!(moved.at, at(40., 0.).origin);
-        let half = Known::next(Some(moved), &page(true).item(7, 1, div()), at(340., 90.), start + MOVES.takes() / 3);
-        assert!(half.at.x > px(140.) && half.at.y > px(20.), "{:?}", half.at);
-        let there = Known::next(Some(half), &page(true).item(7, 1, div()), at(340., 90.), start + MOVES.takes());
-        assert_eq!((there.from, there.at), (None, at(340., 90.).origin));
+        assert!(first.0.from.is_none() && first.1 == Begins::Nothing, "it came with the page");
+        let wider = Known::next(Some(first.0), &page(true).item(7, 0, div()), at(40., 0.), start);
+        assert_eq!((wider.0.from, wider.0.at), (None, at(40., 0.).origin), "only the window is wider");
+        let (to, item) = (at(340., 90.), || page(true).item(7, 1, div()));
+        let moved = Known::next(Some(wider.0), &item(), to, start);
+        assert_eq!((moved.0.at, moved.1), (at(40., 0.).origin, Begins::ToGlide));
+        let half = Known::next(Some(moved.0), &item(), to, start + MOVES.takes() / 3);
+        assert!(half.0.at.x > px(140.) && half.0.at.y > px(20.), "{:?}", half.0.at);
+        assert_eq!(half.1, Begins::Nothing, "it is on its way already");
+        let there = Known::next(Some(half.0), &item(), to, start + MOVES.takes()).0;
+        assert_eq!((there.from, there.at), (None, to.origin));
     }
 
     #[test]
     fn it_comes_from_where_somebody_let_go() {
         let start = Instant::now();
-        let first = Known::next(None, &page(false).item(7, 0, div()), at(0., 0.), start);
+        let (first, _) = Known::next(None, &page(false).item(7, 0, div()), at(0., 0.), start);
         let pointer = point(px(500.), px(100.));
         let let_go = page(true).dropped(7, Some(pointer)).item(7, 1, div());
-        assert_eq!(Known::next(Some(first), &let_go, at(480., 60.), start).at, point(px(476.), px(90.)));
+        assert_eq!(Known::next(Some(first), &let_go, at(480., 60.), start).0.at, point(px(476.), px(90.)));
         let there_already = page(true).dropped(7, None).item(7, 1, div());
-        assert!(Known::next(Some(first), &there_already, at(480., 60.), start).from.is_none());
+        assert_eq!(Known::next(Some(first), &there_already, at(480., 60.), start).1, Begins::Nothing);
     }
 
     #[test]
     fn nothing_is_where_it_was_in_another_month() {
         let (mut spots, start) = (Spots::default(), Instant::now());
         assert!(!spots.next(1, start), "everything on it comes with it");
-        spots.now.insert(7, Known { spot: 0, at: Point::default(), from: None, new: None });
+        spots.now.insert(7, Known { spot: 0, at: Point::default(), from: None });
         assert!(spots.next(1, start + OPENS * 2) && spots.before.contains_key(&7));
-        spots.now.insert(7, Known { spot: 0, at: Point::default(), from: None, new: None });
+        spots.now.insert(7, Known { spot: 0, at: Point::default(), from: None });
         assert!(!spots.next(2, start + OPENS * 3) && spots.before.is_empty());
     }
 
     #[test]
     fn something_new_comes_softly() {
-        let start = Instant::now();
-        let new = Known::next(None, &page(true).item(8, 0, div()), at(0., 0.), start);
-        assert_eq!((new.new, new.from), (Some(start), None));
+        let (new, begins) = Known::next(None, &page(true).item(8, 0, div()), at(0., 0.), Instant::now());
+        assert_eq!((begins, new.from), (Begins::ToCome, None));
     }
 }

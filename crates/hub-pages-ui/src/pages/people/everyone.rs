@@ -13,8 +13,8 @@ use hub_client::protocol::{
 };
 use hub_messages_ui::can_write_to;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, Icon, PAGE_EDGE, Scrolls, StyledText, Tile, Toolbar, heading, high, list_room,
-    motion::Appears, page_width, screen, smooth,
+    ActiveStyle, Avatar, Button, Card, Icon, PAGE_EDGE, Scrolls, StyledText, Tile, Toolbar, apart, heading, high,
+    list_room, motion::Appears, page_width, screen, smooth,
 };
 use hub_views::people::NO_ACCOUNT;
 use jiff::ZonedDateTime;
@@ -33,11 +33,23 @@ const ROWS: usize = 2;
 const GAP: gpui_kit::Pixels = px(22.);
 
 impl People {
-    pub(super) fn everybody(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The whole page. Scrolling only draws the toolbar and moves the rest.
+    pub(super) fn everybody(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let room = f32::from(page_width(window, cx)) - list_room(LIST, LIST_WIDTH, window, cx);
         let columns = |least: f32, most: f32| ((room - 48.) / least).floor().clamp(1., most) as u16;
-        let (columns, small) = (columns(CARD, 4.), columns(SMALL_CARD, 5.));
-        let body = match &self.people {
+        let columns = (columns(CARD, 4.), columns(SMALL_CARD, 5.));
+        let page = apart("everybody", columns, window, cx, |this, columns, window, cx| {
+            let body = apart("cards", *columns, window, cx, Self::cards);
+            let body = div().id("people").size_full().scrolls().px(PAGE_EDGE).pt(px(20.)).pb(px(28.)).child(body);
+            let add = this.somebody_else(cx).into_any_element();
+            screen(Toolbar::new("Everyone").inner().right(add), body, cx).into_any_element()
+        });
+        page.into_any_element()
+    }
+
+    /// Everybody in so many columns, and in how many those of whom little is known.
+    fn cards(&mut self, &(columns, small): &(u16, u16), _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        match &self.people {
             Loaded::Ready(people) => {
                 // Whoever is new comes into view, and the others only make room.
                 let cards = people.iter().map(|person| {
@@ -84,14 +96,7 @@ impl People {
                     .into_any_element()
             }
             waiting => waiting.show(cx, |_| div().into_any_element()),
-        };
-        let add = self.somebody_else(cx).into_any_element();
-        screen(
-            Toolbar::new("Everyone").inner().right(add),
-            div().id("people").size_full().scrolls().px(PAGE_EDGE).pt(px(20.)).pb(px(28.)).child(body),
-            cx,
-        )
-        .into_any_element()
+        }
     }
 
     /// The few words under a name.

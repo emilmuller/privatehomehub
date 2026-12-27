@@ -60,12 +60,13 @@ A curve has four numbers, as in CSS. A spring has its response in seconds and it
 | What | How it moves | Name |
 | --- | --- | --- |
 | Row comes, goes or makes room | 200 ms, curve 0 0 0.58 1. The new one fades in meanwhile | `ROOM` |
-| Row moves to another place | 400 ms, curve 0 0 0.58 1 | `MOVES` |
+| Row moves to another place, and so do an event in Calendar, a note on the wall and a widget on the desktop | 400 ms, curve 0 0 0.58 1 | `MOVES`, `settling` |
 | Group in a sidebar opens or closes | 210 ms, curve 0 0 0.58 1 | `ROOM` |
 | Group in a form opens or closes, and something comes or goes in a page | Spring 0.5 / 1, and the content fades with it | `USUAL`, `appears`, `shown` |
 | Sidebar comes or goes | 250 ms, curve 0.42 0 0.58 1 | `SIDEBAR` |
 | Inspector comes or goes | 220 ms, curve 0.42 0 0.58 1 | `INSPECTOR` |
-| Tab, or page in a window, also in System Settings | At once | |
+| Tab, or page in a window, also in System Settings. A step in a dialog is a page as well | At once | |
+| Tab comes or goes in a window, and with it the bar they are on | At once | |
 | Other days in Calendar, and from the week to the month | At once | |
 | Folder in Finder, up or back, and from the list to the icons | At once | |
 
@@ -84,5 +85,10 @@ A curve has four numbers, as in CSS. A spring has its response in seconds and it
 On Windows the system itself moves the windows of the app.
 
 ## What is only ours
+
+A Mac has nothing like these, so nobody measured them:
+
+- An emoji that somebody puts on a message, and the heart on a photo, grow from nothing on a spring 0.32 / 0.65, which goes a little too far (`pops`).
+- The light behind a message that somebody was led to is there at once and takes 1.6 s to go (`shines`).
 
 The icon of the assistant moves in its own way, because it shows what the assistant does: listen, think, speak or rest. `hub-glass/src/spark/moves.rs` has its springs and paths, and [architecture.md](architecture.md) explains it under "The assistant".
