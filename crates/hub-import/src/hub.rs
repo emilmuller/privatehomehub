@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use hub_client::protocol::{
     Audience, Post,
-    data::{ASSISTANT, DATA, DataCopy, FILES, FOR_ANOTHER_HUB, FilesCopy, POSTS, WIKI},
+    ai::Schedule,
+    data::{ASSISTANT, DATA, DataCopy, FILES, FOR_ANOTHER_HUB, FilesCopy, POSTS, TASKS, WIKI, WIKI_FILES},
     wiki::WikiPage,
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -125,6 +126,16 @@ fn read(bundle: &Bundle, (container, top): &(String, String), taken: &mut Taken,
         && let Some(pages) = parsed::<Vec<WikiPage>>(bundle, id, things)
     {
         things.wiki.push(Several { count: pages.len(), file: id });
+    }
+    let files = format!("{FOR_ANOTHER_HUB}/{WIKI_FILES}/");
+    things.wiki_files.extend(ids.iter().filter_map(|(path, id)| {
+        let page = path.strip_prefix(&files)?.strip_suffix(".json")?.parse().ok()?;
+        Some((page, *id))
+    }));
+    if let Some(id) = exact(TASKS)
+        && let Some(tasks) = parsed::<Vec<Schedule>>(bundle, id, things)
+    {
+        things.tasks.push(Several { count: tasks.len(), file: id });
     }
     if let Some(id) = exact(POSTS)
         && let Some(posts) = parsed::<Vec<Post>>(bundle, id, things)

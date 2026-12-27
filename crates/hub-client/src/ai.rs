@@ -347,6 +347,11 @@ impl Ai {
         self.post("/schedules", task).await
     }
 
+    /// Whether this task from another hub was new here. It is paused at first.
+    pub async fn bring_schedule(&self, task: &Schedule) -> Result<bool, Error> {
+        self.post("/schedules/bring", task).await
+    }
+
     /// Undoes what a task did in this conversation.
     pub async fn undo_run(&self, conversation: Uuid) -> Result<Undone, Error> {
         self.post(&format!("/conversations/{conversation}/undo"), &()).await

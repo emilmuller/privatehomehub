@@ -21,7 +21,10 @@ mod run;
 mod whatsapp;
 mod words;
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
 use hub_client::protocol::{Bytes, History};
 use jiff::{Timestamp, civil::Date, civil::DateTime, tz::TimeZone};
@@ -76,8 +79,12 @@ pub struct Things {
     /// With those around them first.
     pub folders: Vec<Folder>,
     pub wiki: Vec<Several>,
+    /// What belongs to pages of the wiki, by the id of the page.
+    pub wiki_files: HashMap<Uuid, Id>,
     /// Chats with the assistant, one in each file.
     pub assistant: Vec<Id>,
+    /// Scheduled tasks of the assistant.
+    pub tasks: Vec<Several>,
     /// Those that the person wrote.
     pub posts: Vec<Several>,
     /// Photos that were in the trash there. They stay behind.
@@ -100,6 +107,7 @@ impl Things {
             && self.files.is_empty()
             && self.wiki.is_empty()
             && self.assistant.is_empty()
+            && self.tasks.is_empty()
             && self.posts.is_empty()
     }
 

@@ -399,6 +399,7 @@ GET /ai/notifications
 POST /ai/notifications/read
 POST /ai/programs/picture
 DELETE /ai/queued/{id}
+POST /ai/schedules/bring
 POST /ai/sharing/check
 PUT /ai/sharing/check/{id}
 GET /ai/status
@@ -454,6 +455,7 @@ GET /screens/widgets
 POST /uploads
 GET,PATCH,DELETE /uploads/{id}
 POST /uploads/{id}/finish
+POST /wiki/pages/bring
 POST /wiki/{of}/pages/{id}/lines/{line}
 
 # Other homes and other programs ask for these

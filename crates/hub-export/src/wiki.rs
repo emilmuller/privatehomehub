@@ -14,8 +14,8 @@ use std::{
 use hub_client::{
     Error,
     protocol::{
-        Audience,
-        wiki::{AppliesTo, LinePart, WikiCard, WikiPage, WikiSource, WikiValueNow, with_notes},
+        Audience, Bytes,
+        wiki::{AppliesTo, LinePart, WikiCard, WikiFileCopy, WikiPage, WikiSource, WikiValueNow, with_notes},
     },
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -35,8 +35,8 @@ const IN_A_LINK: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(
 
 impl Export<'_> {
     /// Every page as Markdown, with an index. `notes` are files that are there already.
-    /// Returns the pages as the hub knows them.
-    pub async fn wiki(&mut self, to: &Path, notes: &[Place]) -> Result<Vec<WikiPage>, Error> {
+    /// Returns the pages as the hub knows them, with what is in their files.
+    pub async fn wiki(&mut self, to: &Path, notes: &[Place]) -> Result<Vec<(WikiPage, Vec<WikiFileCopy>)>, Error> {
         let mut cards = self.session.wiki().await?;
         cards.retain(|card| card.of != Audience::Home || self.wanted.shared);
         if cards.is_empty() && notes.is_empty() {
@@ -50,13 +50,15 @@ impl Export<'_> {
             let Some(place) = places.of(card.of, card.id) else { continue };
             self.write(to.join(place.path()), markdown(&page, place, &places)).await?;
             // Beside the page, in a folder with its name.
+            let mut files = Vec::new();
             for file in &page.files {
                 let mut path = to.join(place.path()).with_extension("");
                 path.extend(file.path.split('/').map(|step| Names::default().folder(step)));
                 let content = self.session.wiki_file(card.of, card.id, &file.path).await?;
-                self.write(path, content).await?;
+                self.write(path, &content).await?;
+                files.push(WikiFileCopy { path: file.path.clone(), content: Bytes(content) });
             }
-            pages.push(page);
+            pages.push((page, files));
         }
         self.write(to.join(RESERVED[0]), index(&cards, &places, notes)).await?;
         Ok(pages)

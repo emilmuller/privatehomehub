@@ -215,6 +215,16 @@ fn from_a_hub(found: &Found, choices: &Choices, rows: &mut Rows) {
             Some((!choices.without_assistant, Box::new(|choices, on| choices.without_assistant = !on))),
         );
     }
+    let tasks: usize = things.tasks.iter().map(|tasks| tasks.count).sum();
+    if tasks > 0 {
+        rows.add(
+            Icon::Clock,
+            words::many(tasks, "scheduled task", "scheduled tasks"),
+            "They're paused here until you turn them on",
+            None,
+            Some((!choices.without_tasks, Box::new(|choices, on| choices.without_tasks = !on))),
+        );
+    }
     let posts: usize = things.posts.iter().map(|posts| posts.count).sum();
     if posts > 0 {
         rows.add(

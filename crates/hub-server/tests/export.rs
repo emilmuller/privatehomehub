@@ -9,11 +9,11 @@ use hub_client::{
     Topic,
     messenger::{Attachment, ChatKind, Content, Text},
     protocol::{
-        Audience, NewAlbum, NewFolder, NewNote, NewPost, NoteStays, ProblemCode,
-        ai::{Content as Said, EntryBody},
+        Audience, Bytes, NewAlbum, NewFolder, NewNote, NewPost, NoteStays, ProblemCode,
+        ai::{Content as Said, EntryBody, ScheduleChange, When as Rhythm},
         calendar::{EventDetails, EventStatus, When},
         contacts::{Contact, Way, Ways},
-        wiki::SaveWikiPage,
+        wiki::{AppliesTo, BringWikiPage, SaveWikiPage, WikiFileCopy},
     },
 };
 use hub_export::{Outcome, Part, Wanted, export};
@@ -316,6 +316,25 @@ async fn everything_comes_along_to_another_hub() {
         sources: vec![],
     };
     emil.save_wiki_page(&page).await.unwrap();
+    let skill = SaveWikiPage {
+        folder: "Skills".into(),
+        name: "Plan a week".into(),
+        applies_to: Some(AppliesTo::WhenItFits),
+        text: "Run `scripts/plan.py`".into(),
+        ..page
+    };
+    let script = WikiFileCopy { path: "scripts/plan.py".into(), content: Bytes(b"print('Fish')".to_vec()) };
+    emil.bring_wiki_page(&BringWikiPage { page: skill, files: vec![script], origin: None }).await.unwrap();
+
+    // What the assistant does by itself, and what it has done once.
+    let talk = Uuid::now_v7();
+    let made = format!(
+        r#"insert into conversations (id, kind, title) values ('{talk}', 'task', 'Morning');
+           insert into schedules (conversation_id, title, instructions, words, rule, time_zone, own, enabled) values
+               ('{talk}', 'Morning', 'Look at the calendar', 'Tell me what is on', '{{"cron": "0 7 * * MON-FRI"}}', 'UTC', true, true),
+               ('{talk}', 'Trip', 'Book it', '', '{{"once": "2026-01-01T00:00:00Z"}}', 'UTC', true, false)"#
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(made)).execute(&mut books).await.unwrap();
     let swim = NewPost { text: "What a day".into(), photos: vec![sea.id], ..NewPost::default() };
     let swim = emil.write_post(&swim).await.unwrap();
     anna.add_comment(Topic::Post(swim.id), "Lovely").await.unwrap();
@@ -340,6 +359,11 @@ async fn everything_comes_along_to_another_hub() {
     let post = all.iter().find(|name| name.starts_with("Posts/") && name.ends_with("What a day.md")).unwrap();
     let post = read(post);
     assert!(post.contains("\nWhat a day\n") && post.contains("sea.jpg)") && post.contains("\nLovely\n"), "{post}");
+    let tasks = read("Assistant/Scheduled tasks.md");
+    let morning =
+        "# Scheduled tasks\n\n## Morning\n\nEvery weekday at 07:00\n\nTell me what is on\n\nLook at the calendar\n";
+    assert_eq!(tasks, morning);
+    assert_eq!(read("Wiki/Private/Skills/Plan a week/scripts/plan.py"), "print('Fish')");
     let store_is_there =
         all.iter().find(|name| name.starts_with("Posts/") && name.ends_with("At the store.md")).unwrap();
     assert!(read(store_is_there).contains("\nNote, removed from the wall "));
@@ -358,7 +382,8 @@ async fn everything_comes_along_to_another_hub() {
     let choices = Choices { with_posts: true, ..Choices::default() };
     let outcome = bring(&choices).await;
     assert_eq!(outcome.failed, []);
-    assert_eq!((outcome.photos, outcome.files, outcome.pages, outcome.posts, outcome.assistant), (2, 1, 1, 2, 1));
+    assert_eq!((outcome.photos, outcome.files, outcome.pages, outcome.posts, outcome.assistant), (2, 1, 2, 2, 1));
+    assert_eq!(outcome.tasks, 1);
     assert!(outcome.entries > 0);
 
     let me = there.me().await.unwrap();
@@ -391,6 +416,19 @@ async fn everything_comes_along_to_another_hub() {
     assert_eq!(details.talk.comments[0].text, "The first swim");
     let pages = there.wiki().await.unwrap();
     assert!(pages.iter().any(|page| page.folder == "House" && page.name == "Boiler" && page.of == Audience::Private));
+    let skill = pages.iter().find(|page| page.name == "Plan a week").unwrap();
+    assert_eq!(skill.applies_to, Some(AppliesTo::WhenItFits));
+    assert_eq!(there.wiki_file(skill.of, skill.id, "scripts/plan.py").await.unwrap(), b"print('Fish')");
+    // The other hub may still do it, so it does nothing here before somebody turns it on.
+    let tasks = there.ai().schedules().await.unwrap();
+    let [task] = tasks.as_slice() else { panic!("{tasks:?}") };
+    assert_eq!((task.title.as_str(), task.words.as_str(), task.enabled), ("Morning", "Tell me what is on", false));
+    assert_eq!((&task.when, task.next_at), (&Rhythm::Cron("0 7 * * MON-FRI".into()), None));
+    let on = ScheduleChange { enabled: Some(true), ..ScheduleChange::default() };
+    let task = there.ai().change_schedule(task.id, &on).await.unwrap();
+    assert!(task.enabled && task.next_at.is_some());
+    // What somebody has deleted does not come back.
+    there.ai().remove_schedule(task.id).await.unwrap();
     let posts = there.all_posts().await.unwrap();
     assert_eq!((posts.len(), posts[0].text.as_str(), posts[0].at), (1, "What a day", swim.at));
     assert_eq!(posts[0].photos[0].id, sea.id);
@@ -405,6 +443,7 @@ async fn everything_comes_along_to_another_hub() {
     // Once more, and there is nothing new. Whoever wants it can share what others saw in the other home.
     let again = bring(&choices).await;
     assert_eq!((again.entries, again.pages, again.assistant, again.failed.len()), (0, 0, 0, 0), "{again:?}");
+    assert_eq!((again.tasks, there.ai().schedules().await.unwrap().len()), (0, 0));
     assert_eq!((there.all_posts().await.unwrap().len(), there.notes().await.unwrap().notes.len()), (1, 1));
     let shared = Choices { shared_data: ["Everyone at home".to_owned()].into(), ..Choices::default() };
     bring(&shared).await;

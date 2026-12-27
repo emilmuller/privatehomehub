@@ -3,8 +3,8 @@ use hub_protocol::{
     screens::{Look, Touch},
     tables::{RowOrigin, TableCard, TableChange, TableChanged, TableRows, TableView},
     wiki::{
-        AppliesTo, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage, SettleWiki,
-        WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
+        AppliesTo, BringWikiPage, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage,
+        SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
     },
 };
 use reqwest::Method;
@@ -80,6 +80,11 @@ impl Session {
     /// Makes a page, or changes one. What others did at the same time stays.
     pub async fn save_wiki_page(&self, change: &SaveWikiPage) -> Result<SavedWikiPage, Error> {
         self.post(&here("/wiki/pages"), change).await
+    }
+
+    /// Adds a page from another hub, with everything that belongs to it.
+    pub async fn bring_wiki_page(&self, page: &BringWikiPage) -> Result<SavedWikiPage, Error> {
+        self.post(&here("/wiki/pages/bring"), page).await
     }
 
     /// For the next change of a page, which names it by its id. The hub keeps what a page on the web says now.

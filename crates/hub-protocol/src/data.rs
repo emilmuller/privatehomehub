@@ -20,13 +20,16 @@ pub const DATA_FORMAT: u32 = 1;
 pub const FOR_ANOTHER_HUB: &str = "For another hub";
 
 /// What is in that folder: a [`DataCopy`] for each group of people in the folder [`DATA`], a [`ChatCopy`] for each chat
-/// with the assistant in the folder [`ASSISTANT`], [`FilesCopy`], a list of [`WikiPage`](crate::wiki::WikiPage)s, and a
-/// list of [`Post`](crate::Post)s.
+/// with the assistant in the folder [`ASSISTANT`], [`FilesCopy`], a list of [`WikiPage`](crate::wiki::WikiPage)s, what
+/// belongs to a page as a list of [`WikiFileCopy`](crate::wiki::WikiFileCopy)s for each in the folder [`WIKI_FILES`], a
+/// list of [`Post`](crate::Post)s, and a list of [`Schedule`](crate::ai::Schedule)s.
 pub const DATA: &str = "Data";
 pub const ASSISTANT: &str = "Assistant";
 pub const FILES: &str = "Files.json";
 pub const WIKI: &str = "Wiki.json";
+pub const WIKI_FILES: &str = "Wiki files";
 pub const POSTS: &str = "Posts.json";
+pub const TASKS: &str = "Scheduled tasks.json";
 
 /// The files of an export, with what the hub knows about them that they do not say themselves.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
