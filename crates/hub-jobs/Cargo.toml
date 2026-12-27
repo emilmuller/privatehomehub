@@ -1,0 +1,18 @@
+[package]
+name = "hub-jobs"
+description = "What runs in the background for as long as the hub does, and begins again after a crash"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures.workspace = true
+hub-live.workspace = true
+hub-protocol.workspace = true
+parking_lot.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

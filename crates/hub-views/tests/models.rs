@@ -22,6 +22,7 @@ fn provider(name: &str, protocol: AiProtocol, address: Option<&str>) -> AiProvid
         key: None,
         has_key: false,
         account: None,
+        passes_on: false,
     }
 }
 

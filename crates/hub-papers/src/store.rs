@@ -1,6 +1,6 @@
 //! Papers in the private database of one person.
 
-use hub_home::{Home, HomeConnection, Tables};
+use hub_home::{Home, HomeConnection, Tables, keep_all};
 use hub_protocol::{
     notices::Thing,
     papers::{PaperState, ProposalState, Suggested},
@@ -198,15 +198,22 @@ impl Store {
         Ok(query.fetch_all(&mut *connection).await?)
     }
 
+    /// Notes that it is read now. Answers how often that has begun without coming to an end.
+    pub async fn begin(&self, paper: Uuid) -> Result<i16> {
+        let query = sqlx::query_scalar("update papers set starts = starts + 1 where id = $1 returning starts");
+        Ok(query.bind(paper).fetch_optional(&mut *self.connection().await?).await?.unwrap_or_default())
+    }
+
     /// Has it read from the start. What came out of it already stays.
     pub async fn read_again(&self, paper: Uuid) -> Result<bool> {
-        let query =
-            sqlx::query("update papers set state = 'reading', problem = null where id = $1 and state <> 'reading'");
+        let query = sqlx::query(
+            "update papers set state = 'reading', problem = null, starts = 0 where id = $1 and state <> 'reading'",
+        );
         Ok(query.bind(paper).execute(&mut *self.connection().await?).await?.rows_affected() == 1)
     }
 
     pub async fn fail(&self, paper: Uuid, reason: &str) -> Result<()> {
-        sqlx::query("update papers set state = 'failed', problem = $2 where id = $1 and state = 'reading'")
+        sqlx::query("update papers set state = 'failed', problem = $2, starts = 0 where id = $1 and state = 'reading'")
             .bind(paper)
             .bind(reason)
             .execute(&mut *self.connection().await?)
@@ -218,7 +225,8 @@ impl Store {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
         let done = sqlx::query(
-            "update papers set state = 'read', problem = null, sender = $2, summary = $3, content = $4, written = $5
+            "update papers set state = 'read', problem = null, sender = $2, summary = $3, content = $4, written = $5,
+                 starts = 0
              where id = $1 and state = 'reading'",
         )
         .bind(paper)
@@ -302,8 +310,11 @@ impl Store {
         Ok(())
     }
 
-    pub async fn remove(&self, paper: Uuid) -> Result<()> {
-        sqlx::query("delete from papers where id = $1").bind(paper).execute(&mut *self.connection().await?).await?;
-        Ok(())
+    pub async fn delete(&self, paper: Uuid) -> Result<()> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        keep_all(&mut tx).await?;
+        sqlx::query("delete from papers where id = $1").bind(paper).execute(&mut *tx).await?;
+        Ok(tx.commit().await?)
     }
 }

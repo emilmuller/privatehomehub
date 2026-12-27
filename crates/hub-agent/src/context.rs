@@ -4,6 +4,7 @@
 //! for it, and some models only understand their own earlier thoughts if nothing before them changed.
 
 use std::{
+    cmp::Reverse,
     collections::{BTreeSet, HashSet},
     sync::Arc,
 };
@@ -534,7 +535,7 @@ async fn data(account: &Account, secrecy: &Secrecy, open: &Open) -> anyhow::Resu
     }
     if matches!(account.works_for, WorksFor::Home) {
         // It has no others.
-        shared.push(("Tables in home".to_owned(), map(tables(&account.home).await, IN_MIND)));
+        shared.push(("Tables in home".to_owned(), map(&account.home, tables(&account.home).await, IN_MIND)));
         shared.push(("Screens in everyone's app".to_owned(), screens(&account.home).await));
         return Ok((shared, of_the_person));
     }
@@ -542,10 +543,10 @@ async fn data(account: &Account, secrecy: &Secrecy, open: &Open) -> anyhow::Resu
     let (home, own) = tokio::join!(tables(&account.home), tables(&account.private));
     let of_groups = of_groups(account, secrecy, &home).await?;
     let (same, own) = beside(&home, own);
-    shared.push(("Tables in home".to_owned(), map(home, IN_MIND)));
+    shared.push(("Tables in home".to_owned(), map(&account.home, home, IN_MIND)));
     shared.push(("Screens in everyone's app".to_owned(), screens(&account.home).await));
     if private {
-        let tables = format!("The same as in home: {same}. Others:\n\n{}", map(own, IN_MIND));
+        let tables = format!("{same} Others:\n\n{}", map(&account.private, own, IN_MIND));
         of_the_person.push((PRIVATE_TABLES.to_owned(), tables));
         of_the_person.push(("Screens only this person has".to_owned(), screens(&account.private).await));
     } else {
@@ -553,19 +554,28 @@ async fn data(account: &Account, secrecy: &Secrecy, open: &Open) -> anyhow::Resu
             true => "It has no others.",
             false => "It also has others. describe_data shows them, which makes this conversation private.",
         };
-        of_the_person
-            .push(("The private database".to_owned(), format!("It has these tables like home: {same}. {others}")));
+        of_the_person.push(("The private database".to_owned(), format!("{same} {others}")));
     }
     of_the_person.extend(of_groups);
     Ok((shared, of_the_person))
 }
 
-/// The names of the tables that are like those of the family, and the others. Most of them start out the same, and saying so
+/// Which tables are like those of the family, in a sentence, and the others. Most of them start out the same, and saying so
 /// twice would only cost room.
 fn beside(home: &[String], own: Vec<String>) -> (String, Vec<String>) {
+    let names = |tables: Vec<&String>| tables.into_iter().map(|table| name_of(table)).collect::<Vec<_>>().join(", ");
     let (same, own): (Vec<_>, Vec<_>) = own.into_iter().partition(|table| home.contains(table));
-    let names = same.iter().map(|table| name_of(table)).collect::<Vec<_>>().join(", ");
-    (names, own)
+    let missing: Vec<&String> = home.iter().filter(|table| !same.contains(table)).collect();
+    let sentence = if missing.is_empty() {
+        "The same tables as in home.".into()
+    } else if missing.len() < same.len() {
+        format!("The same tables as in home, but not {}.", names(missing))
+    } else if same.is_empty() {
+        "None of the tables in home.".into()
+    } else {
+        format!("Of the tables in home only {}.", names(same.iter().collect()))
+    };
+    (sentence, own)
 }
 
 /// Whether a conversation may know what is in this group.
@@ -583,8 +593,8 @@ async fn of_groups(account: &Account, secrecy: &Secrecy, home: &[String]) -> any
         let (name, space) = (names.of(audience), account.space(audience).await?);
         let (tables, screens) = tokio::join!(tables(&space), screens(&space));
         let (same, own) = beside(home, tables);
-        let others = if own.is_empty() { String::new() } else { format!(" Others:\n\n{}", map(own, IN_MIND)) };
-        topics.push((tables_in(&name), format!("The same as in home: {same}.{others}")));
+        let others = if own.is_empty() { String::new() } else { format!(" Others:\n\n{}", map(&space, own, IN_MIND)) };
+        topics.push((tables_in(&name), format!("{same}{others}")));
         if screens != NONE {
             topics.push((format!("Screens in {name}"), screens));
         }
@@ -609,10 +619,48 @@ pub async fn groups(account: &Account) -> anyhow::Result<String> {
 /// How much of a database the AI has in mind from the moment it can use it.
 const IN_MIND: usize = 4_300;
 
-/// The shape of a database, which saves the AI from looking first. When it gets longer than `most`, the longest tables are
-/// shortened first, so that what people had it make stays in full next to the big tables of the hub. Without the number of
-/// rows, because this is only sent again when it changes.
-pub fn map(mut tables: Vec<String>, most: usize) -> String {
+/// The shape of a database, which saves the AI from looking first. Without the number of rows, because this is only sent
+/// again when it changes.
+pub fn map(space: &Space, tables: Vec<String>, most: usize) -> String {
+    let kind = |table: &str| match table {
+        "entities" => Use::Everywhere,
+        table if DAILY.contains(&table) => Use::Daily,
+        table if space.home.is_from_hub(table) => Use::Rare,
+        _ => Use::Made,
+    };
+    shorten(tables, most, kind)
+}
+
+/// How much a table matters to the AI. When all of them together get too long, those that matter least are shortened first.
+#[derive(Clone, Copy)]
+enum Use {
+    /// Every hub has it, and few conversations are about it.
+    Rare,
+    /// Every hub has it, and most of what people ask is in there.
+    Daily,
+    /// Somebody had it made for something.
+    Made,
+    /// All the others refer to it.
+    Everywhere,
+}
+
+impl Use {
+    /// When it is its turn to lose something more, if it has lost this much already.
+    fn turn(self, lost: usize) -> usize {
+        match (self, lost) {
+            (Self::Rare, 0) => 0,
+            (Self::Daily, 0) => 1,
+            (Self::Rare, _) => 2,
+            (Self::Made, 0) => 3,
+            (Self::Daily | Self::Made, _) => 4,
+            (Self::Everywhere, _) => 5,
+        }
+    }
+}
+
+const DAILY: &[&str] = &["events", "people", "facts", "to_dos"];
+
+fn shorten(mut tables: Vec<String>, most: usize, kind: impl Fn(&str) -> Use) -> String {
     let own = tables.extract_if(.., |table| OWN_BOOKS.contains(&name_of(table))).collect::<Vec<_>>();
     let own = match own.is_empty() {
         true => String::new(),
@@ -629,12 +677,14 @@ pub fn map(mut tables: Vec<String>, most: usize) -> String {
         return tables.join("\n\n") + &own;
     }
     let full = tables.clone();
-    // What is the longest right now is shortened by one step, until it fits.
+    let kinds: Vec<_> = tables.iter().map(|table| kind(name_of(table))).collect();
+    // Of those whose turn it is, the longest loses something, until all of it fits.
     let steps: [fn(&str) -> String; 2] = [names_only, purpose_only];
     let mut taken = vec![0; tables.len()];
     while length > most {
         let left = (0..tables.len()).filter(|at| taken[*at] < steps.len());
-        let Some(at) = left.max_by_key(|at| tables[*at].len()) else { break };
+        let next = left.min_by_key(|at| (kinds[*at].turn(taken[*at]), Reverse(tables[*at].len())));
+        let Some(at) = next else { break };
         let brief = steps[taken[at]](&full[at]);
         taken[at] += 1;
         if brief.len() < tables[at].len() {
@@ -651,6 +701,7 @@ pub fn map(mut tables: Vec<String>, most: usize) -> String {
 const OWN_BOOKS: &[&str] = &[
     "connected_calendars",
     "connected_events",
+    "feature_request_reasons",
     "followed_calendars",
     "imported_events",
     "offered_calendars",
@@ -825,6 +876,54 @@ impl Seen {
         }
     }
 
+    /// Whether the model has said or done something yet.
+    pub fn has_answers(&self) -> bool {
+        self.messages.iter().any(|message| matches!(message, Message::Assistant(_)))
+    }
+
+    /// Writes everything that was said and done into one message. A service that refuses the conversation, for whatever
+    /// reason, may still take that, and then nobody has to begin anew.
+    pub fn put_in_words(&mut self) {
+        let opened: HashSet<String> = self
+            .messages
+            .iter()
+            .flat_map(|message| if let Message::Tool { opens, .. } = message { opens.as_slice() } else { &[] })
+            .cloned()
+            .collect();
+        for tool in self.tools.iter_mut().filter(|tool| opened.contains(&tool.name)) {
+            tool.on_request = false;
+        }
+        let mut images = Vec::new();
+        let mut picture = |media_type, data| {
+            images.push(hub_ai::Content::Image { media_type, data });
+            format!("[Picture {}, see below]", images.len())
+        };
+        let words = self.messages.split_off(self.shared).into_iter().map(|message| match message {
+            Message::User { content } => {
+                let content = content.into_iter().map(|content| match content {
+                    hub_ai::Content::Text { text } => text,
+                    hub_ai::Content::Image { media_type, data } => picture(media_type, data),
+                });
+                content.collect::<Vec<_>>().join("\n")
+            }
+            Message::Assistant(reply) => {
+                let said = Some(reply.text()).filter(|text| !text.is_empty()).map(|text| format!("[You said]\n{text}"));
+                let calls = reply.calls().map(|call| format!("[You called {} with {}]", call.name, call.input));
+                said.into_iter().chain(calls).collect::<Vec<_>>().join("\n")
+            }
+            Message::Tool { name, output, is_error, pictures, .. } => {
+                let how = if is_error { "It failed" } else { "The result" };
+                let pictures = pictures.into_iter().map(|one| picture(one.media_type, one.data));
+                let all = std::iter::once(format!("[{how} of {name}]\n{output}")).chain(pictures);
+                all.collect::<Vec<_>>().join("\n")
+            }
+        });
+        let words = words.collect::<Vec<_>>().join("\n\n");
+        let text = format!("{IN_WORDS}\n\n{words}");
+        let content = std::iter::once(hub_ai::Content::Text { text }).chain(images).collect();
+        self.messages.push(Message::User { content });
+    }
+
     /// How much of the model's room this takes. The model counted everything up to its last answer.
     pub fn size(&self) -> usize {
         let counted = self.messages.iter().rposition(
@@ -845,6 +944,9 @@ impl Seen {
         }
     }
 }
+
+const IN_WORDS: &str = "[This is the conversation so far, written down by the hub, because the AI service refused it as it \
+    was. Go on where it ends. To do something, use your tools as always, not these words.]";
 
 /// Whether the AI still has a result in front of it that has these words.
 pub fn has_in_front(path: &[Entry], words: &str) -> bool {
@@ -1194,10 +1296,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn big_tables_are_shortened_before_small_ones() {
+    fn a_conversation_can_be_put_in_words() {
+        let mut seen = Seen::of(&turn(0, "a long result"));
+        let tool =
+            ToolDefinition { name: "later".into(), description: String::new(), input: json!({}), on_request: true };
+        seen.tools = vec![tool.clone(), ToolDefinition { name: "never".into(), ..tool }];
+        let image = hub_ai::Content::Image { media_type: "image/png".into(), data: "abc".into() };
+        seen.messages.push(Message::User { content: vec![image.clone()] });
+        for message in &mut seen.messages {
+            if let Message::Tool { opens, .. } = message {
+                opens.push("later".into());
+            }
+        }
+        assert!(seen.has_answers());
+        seen.put_in_words();
+        assert!(!seen.has_answers());
+        assert_eq!(seen.tools.iter().map(|tool| tool.on_request).collect::<Vec<_>>(), [false, true]);
+        let [Message::User { content }] = seen.messages.as_slice() else { panic!("{:?}", seen.messages) };
+        let [hub_ai::Content::Text { text }, last] = content.as_slice() else { panic!("{content:?}") };
+        assert_eq!(*last, image);
+        let places = ["[You called show with", "[The result of show]\na long result", "[Picture 1, see below]"]
+            .map(|words| text.find(words).unwrap_or_else(|| panic!("{words} is not in {text}")));
+        assert!(places.is_sorted(), "{text}");
+    }
+
+    #[test]
+    fn tables_that_matter_less_are_shortened_first() {
         let table = |name: &str, columns: usize| {
             let columns: String = (0..columns).map(|at| format!("\n  c{at} text not null -- What it is for")).collect();
             format!("{name}: For {name}. With more to say.{columns}\n  PRIMARY KEY (c0)")
+        };
+        let map = |tables, most| {
+            shorten(tables, most, |table| match table {
+                "entities" => Use::Everywhere,
+                "events" => Use::Daily,
+                "groceries" | "boats" => Use::Made,
+                _ => Use::Rare,
+            })
         };
         let few = map(vec![table("big", 20), table("groceries", 2)], 9000);
         assert!(few.contains("big: For big. With more to say.\n  c0 text"), "{few}");
@@ -1205,6 +1340,13 @@ mod tests {
         assert!(many.contains("huge: For huge. With more to say. [c0, c1, c2,"), "{many}");
         assert!(many.contains("groceries: For groceries. With more to say.\n  c0 text not null"), "{many}");
         assert!(many.len() <= 12_200 && !many.contains("PRIMARY KEY (c0)]"), "{many}");
+        // What people use most stays, however long it is.
+        let used = map(vec![table("boats", 40), table("events", 60), table("rare", 50), table("little", 9)], 2200);
+        assert!(used.contains("boats: For boats. With more to say.\n  c0 text not null"), "{used}");
+        assert!(used.contains("events: For events. With more to say. [c0, c1,"), "{used}");
+        assert!(used.contains("\nrare: For rare.\n") && used.contains("little: For little."), "{used}");
+        let base = map(vec![table("entities", 100), table("people", 90), table("events", 90)], 9000);
+        assert!(base.contains("entities: For entities. With more to say.\n  c0 text not null"), "{base}");
         assert_eq!(map(Vec::new(), 9000), "None yet.");
     }
 

@@ -13,6 +13,7 @@ use axum::{
 use futures::{StreamExt, stream::BoxStream};
 use hub_browser::{Held, Press, Size, View};
 use hub_files::FilesError;
+use hub_home::Asking;
 use hub_live::To;
 use hub_notice::Here;
 use hub_protocol::{
@@ -37,7 +38,7 @@ use hub_protocol::{
     data::{ChatCopy, DATA_FORMAT},
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{self, ShowProgram},
-    wiki::Topic,
+    wiki::{Topic, WikiMemo},
 };
 use hub_web::{Administrator, ApiError, Gate, SignedIn};
 use jiff::Timestamp;
@@ -51,7 +52,7 @@ use crate::{
     Agents, Shared,
     account::{self, Account, Listener, WorksFor},
     answer,
-    books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of, word},
+    books::{Body, Books, CallState, Letter, NewLetter, Origin, StoredCall, Talk, text_of, word},
     computers::NotDone,
     context,
     documents::AddError,
@@ -103,6 +104,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/conversations", get(conversations).post(start))
         .route("/conversations/{id}", get(conversation).patch(change).delete(remove))
         .route("/conversations/all", get(all_conversations))
+        .route("/conversations/{id}/memories", get(memories))
         .route("/conversations/{id}/copy", get(copy_conversation))
         .route("/conversations/{id}/requests", get(model_requests))
         .route("/conversations/{id}/answers/{answer}/request", get(model_request))
@@ -238,6 +240,10 @@ impl AtWork {
 }
 
 impl Mine {
+    fn asking(&self) -> Asking {
+        Asking { user: self.who.user_id, person: self.who.person_id }
+    }
+
     async fn talk(&self, id: Uuid) -> Result<Talk, ApiError> {
         self.account.books.talk(id).await?.ok_or_else(ApiError::not_found)
     }
@@ -518,6 +524,7 @@ async fn at_home(State(agents): State<Agents>, _: Administrator) -> Json<Vec<AiP
             key: None,
             has_key: false,
             account: None,
+            passes_on: false,
         };
         let ai = agents.0.shared.spending.client();
         async move {
@@ -729,8 +736,24 @@ async fn picture_of_program(mine: Mine, wanted: Sent<ShowProgram>) -> Result<Res
     Ok(([(CONTENT_TYPE, "image/png")], picture).into_response())
 }
 
-async fn remove(mine: Mine, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+/// What the wiki keeps from what somebody said there.
+async fn memories(mine: Mine, Path(id): Path<Uuid>) -> Reply<Vec<WikiMemo>> {
+    mine.talk(id).await?;
+    Ok(Json(mine.account.hub.wikis.memos_of_talk(mine.asking(), id).await?))
+}
+
+#[derive(Deserialize)]
+struct Remove {
+    /// Also what the wiki keeps from it.
+    #[serde(default)]
+    with_memories: bool,
+}
+
+async fn remove(mine: Mine, Path(id): Path<Uuid>, Query(remove): Query<Remove>) -> Reply<DeletedBy> {
     let talk = mine.talk(id).await?;
+    if remove.with_memories {
+        mine.account.hub.wikis.delete_talk(mine.asking(), id).await?;
+    }
     let change = mine.account.delete_talk(&talk, mine.who.person_id).await?.ok_or_else(ApiError::not_found)?;
     Ok(Json(DeletedBy { change }))
 }
@@ -823,15 +846,17 @@ async fn touch_piece(
 async fn stop(mine: Mine, Path(id): Path<Uuid>) -> Reply<Vec<Queued>> {
     mine.talk(id).await?;
     let account = &mine.account;
-    let queued = account.queued(id).await?;
-    sqlx::query("delete from inbox where conversation_id = $1 and not notice")
-        .bind(id)
-        .execute(&account.books.pool)
-        .await?;
+    // In one step, so that a message is either here or in the conversation.
+    let mut back: Vec<Letter> =
+        sqlx::query_as("delete from inbox where conversation_id = $1 and not notice returning *")
+            .bind(id)
+            .fetch_all(&account.books.pool)
+            .await?;
+    back.sort_by_key(|letter| letter.id);
     account.books.ask_to_stop(id).await?;
     account.show_queue(id).await?;
     account.nudge(id);
-    Ok(Json(queued))
+    Ok(Json(account::queued(back)))
 }
 
 /// Goes on after a problem or after it was stopped.

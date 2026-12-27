@@ -19,14 +19,14 @@ use gpui_kit::{
     hsla, point, px, size, white,
 };
 use hub_app::{
-    AccessChip, Account, AddWho, AskHub, Asks, DraggedFiles, FindWho, HomeBackground, InTab, Loaded, TasksOf, Thing,
-    ToShare, WhoPicked, add_to_do, add_to_do_button, ask_where_to, can_send_files, did_not_work, failure, on_change,
-    online, online_aside, open_window, send_files, share, show, show_on_desktop_words, words,
+    AccessChip, Account, AddWho, AskHub, Asks, AttachmentsOf, DraggedFiles, FindWho, HomeBackground, InTab, Loaded,
+    TasksOf, Thing, ToShare, WhoPicked, add_to_do, add_to_do_button, ask_where_to, can_send_files, did_not_work,
+    failure, on_change, online, online_aside, open_window, send_files, share, show, show_on_desktop_words, words,
 };
 use hub_client::{
     Error, Session, Topic,
     protocol::{
-        Album, Audience, Destination, Face, File, FileDetails, Location, NewTag, Tag, Tagged, WallPhoto, Within,
+        Album, Audience, Destination, Face, File, FileDetails, Location, NewTag, Tag, WallPhoto, Within,
         contacts::CONTACTS, homes::FILES, search::Named,
     },
 };
@@ -36,7 +36,7 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, LEAST_FACE, Picked, Scrolls, Style, StyledText, Sure, TitleBar,
     details_row, floats, foremost, high, menu_at,
     motion::{INSPECTOR, Moving, USUAL, follow, mix},
-    on_glass, open_menu, over_photo, progress_ring_on, region, smooth,
+    on_glass, open_menu, over_photo, progress_ring_on, region, shortcut, smooth,
 };
 use hub_viewer_ui::{Bar, Fills, NARROW, Screen, Zoom, faint, go_on, strip, tool};
 use hub_views::{files::size_of, photos};
@@ -54,6 +54,7 @@ use crate::{
     pick,
     pictures::{Pictures, open_elsewhere},
     portrait::choose_picture,
+    print::print_photos,
     roll::{Roll, Turned},
     slides::{Slides, can_show, is_ready},
     when_where,
@@ -100,6 +101,8 @@ pub struct Viewer {
     details: Loaded<FileDetails>,
     /// What people have to do because of it.
     tasks: Option<Entity<TasksOf>>,
+    /// What the photo is attached to.
+    attachments: Option<Entity<AttachmentsOf>>,
     /// The details are still those of the photo before.
     stale: bool,
     opened: Instant,
@@ -197,6 +200,7 @@ impl Viewer {
             albums: Loaded::Loading,
             details: Loaded::Loading,
             tasks: None,
+            attachments: None,
             stale: false,
             opened: Instant::now(),
             along: Moving::at_rest(index as f32),
@@ -293,6 +297,7 @@ impl Viewer {
     fn load(&mut self, cx: &mut Context<Self>) {
         let (session, id) = (Account::session(cx), self.current());
         TasksOf::turn_to(&mut self.tasks, about(id), cx);
+        AttachmentsOf::turn_to(&mut self.attachments, Named::file(id), cx);
         cx.ask(async move { session.details(id).await }, move |this, answer, cx| {
             // Somebody may have gone on to the next one by now.
             if this.current() == id {
@@ -1040,6 +1045,10 @@ impl Viewer {
         if can_send_files(cx) {
             all.push((Picked::from("Send").icon(Icon::Send), |this, _, cx| this.send(cx)));
         }
+        if !self.photos[self.index].video && !fixed {
+            let print = Picked::from("Print").icon(Icon::Named("printer")).keys(shortcut("Ctrl+P"));
+            all.push((print, |this, _, cx| this.print(cx)));
+        }
         all.push((Picked::from("Download").icon(Icon::Download), |this, _, cx| this.save(cx)));
         let full = Icon::Named(if window.is_fullscreen() { "fullscreen-exit" } else { "fullscreen" });
         all.push((Picked::from("Full screen").icon(full).keys("F11"), |_, window, _| window.toggle_fullscreen()));
@@ -1052,6 +1061,13 @@ impl Viewer {
             let _ = this.update(cx, |this, cx| does[index](this, window, cx));
         };
         open_menu(at, options, pick, window, cx);
+    }
+
+    fn print(&self, cx: &mut App) {
+        let photo = &self.photos[self.index];
+        if !photo.video && !self.is_fixed() {
+            print_photos("Photo".into(), vec![(photo.id, photo.width > photo.height)], cx);
+        }
     }
 
     /// Asks which chat or email it goes to.
@@ -1396,6 +1412,10 @@ impl Viewer {
             let access = AccessChip::new("photo-access", Named::file(file.id), file.space).plain();
             let source = source_of_photo(&self.photos[self.index]);
             let tasks = self.tasks.as_ref().map(|tasks| TasksOf::lines(tasks, |_| true, cx)).unwrap_or_default();
+            let around = self.attachments.as_ref().map(|around| around.read(cx).attached_to(cx));
+            let attached_to = around
+                .filter(|lines| !lines.is_empty())
+                .map(|lines| div().child(part("Attached to")).child(div().flex().flex_col().children(lines)));
             let to_share = to_share(&self.photos[self.index]);
             let facts = [
                 ("Name", file.name.clone()),
@@ -1454,6 +1474,7 @@ impl Viewer {
                         .child(smooth("tasks").in_gap(px(10.)).children(tasks))
                         .child(div().mt(px(6.)).ml(px(-10.)).flex().child(add_to_do_button(source, ""))),
                 )
+                .children(attached_to)
                 .child(self.said(&style))
                 .child(
                     div()
@@ -1533,10 +1554,6 @@ impl Viewer {
         let style = cx.style();
         let c = &style.colors;
         let id = tag.id;
-        let at_home = match tag.tag.who {
-            Tagged::Person(id) => Some(id),
-            _ => None,
-        };
         let who = Named::thing(tag.tag.who.id());
         let seen_by = tag.seen_by.map(|audience| AccessChip::new("tag-access", who, audience).icon_only());
         div()
@@ -1552,7 +1569,7 @@ impl Viewer {
             .bg(c.control)
             .border_1()
             .border_color(c.control_border)
-            .child(Avatar::new(tag.tag.name.clone()).of(at_home).size(LEAST_FACE))
+            .child(Avatar::new(tag.tag.name.clone()).of(tag.tag.who.id()).size(LEAST_FACE))
             .child(div().text_body(&style).child(match tag.confirmed {
                 true => tag.tag.name.clone(),
                 false => format!("{}?", tag.tag.name),

@@ -66,6 +66,8 @@ const HIDDEN: &[&str] = &[
     "first_due",
     "moved_from",
     "turn_of",
+    "away",
+    "by_hand",
     "repeat_of",
     "copy_of",
     "screen",
@@ -76,10 +78,18 @@ const HIDDEN: &[&str] = &[
 ];
 
 /// What the hub remembers for itself about something. It is undone with the rest, but tells people nothing.
-const UNSAID: &[&str] = &["followed_calendars", "imported_events", "connected_calendars", "connected_events"];
+const UNSAID: &[&str] = &[
+    "followed_calendars",
+    "imported_events",
+    "connected_calendars",
+    "connected_events",
+    "paper_proposals",
+    "to_do_sources",
+    "to_do_trips",
+];
 
-/// The page for documents has its own way to delete them, and does so with what came out of them.
-const ELSEWHERE: &str = "paper";
+/// Nothing is said about a document but that somebody deleted it. What else happens to one is how the hub reads it.
+const DOCUMENT: &str = "paper";
 
 /// What says most about something, in this order. When it is new or gone, nothing else is said about it.
 const TELLING: &[&str] = &["starts", "due", "birthday", "phones", "calendar_id", "list", "who"];
@@ -220,7 +230,7 @@ fn thing(table: &str, about: &About, rows: &[&Row], names: &Names, zone: &TimeZo
             own.or_else(|| known.map(|(kind, _)| kind.clone())).unwrap_or_else(|| singular(table))
         }
     };
-    if kind == ELSEWHERE {
+    if kind == DOCUMENT && main.last().is_none_or(|row| row.became.is_some()) {
         return None;
     }
     let named = |columns: &Columns| NAMES.iter().find_map(|column| text(columns, column));
@@ -565,7 +575,8 @@ mod tests {
             ]
         );
         let phones = |number: &str| json!({ "id": id(8), "phones": [{ "label": "Work", "value": number }] });
-        let names = names(&[(8, "contact", "Dr. Moe")]);
-        assert_eq!(told(&[row("contacts", phones("1"), phones("2"))], &names), ["changed contact Dr. Moe, Phone: 1>2"]);
+        let names = names(&[(8, "organization", "City Clinic")]);
+        let told = told(&[row("organizations", phones("1"), phones("2"))], &names);
+        assert_eq!(told, ["changed organization City Clinic, Phone: 1>2"]);
     }
 }

@@ -10,6 +10,7 @@ use hub_client::protocol::{
         handling::{Handled, Outcome, Reading},
     },
     calendar::{self, AgendaRequest, Occurrence},
+    search::Named,
     wiki::{NewInstruction, Topic},
 };
 use jiff::{ToSpan, civil::Date};
@@ -25,7 +26,7 @@ use crate::{
 const PATIENCE: Duration = Duration::from_secs(300);
 
 tasks! {
-    practice takes_an_itinerary 9,
+    practice takes_an_itinerary 10,
     practice goes_by_what_somebody_wrote 7,
     practice hands_back_what_it_cannot_do 6,
     held_out leaves_what_is_there_already 4,
@@ -125,6 +126,14 @@ async fn takes_an_itinerary(world: &mut World) -> anyhow::Result<()> {
     world.check_saw("shows it to nobody else", is_there(&others, "Lisbon") == 0, format!("{others:?}"));
     let files = world.emil.search(None, "QK7PZT", None).await?.files;
     world.check_saw("keeps the ticket", files.iter().any(|file| file.space == Audience::Private), format!("{files:?}"));
+    let mut attached = Vec::new();
+    for flight in first.iter().chain(&second).filter_map(|one| one.event) {
+        let there = world.emil.attachments(&Named::thing(flight)).await?.attachments;
+        attached.push(there.iter().map(|one| one.what.name().to_owned()).collect::<Vec<_>>());
+    }
+    let has_it = |names: &Vec<String>| names.iter().any(|name| name.contains("QK7PZT"));
+    let is_attached = !attached.is_empty() && attached.iter().all(has_it);
+    world.check_saw("and attaches it to the flights", is_attached, format!("{attached:?}"));
 
     let told = told(world).await?;
     world.check_saw("says so once", told.len() == 1, format!("{told:?}"));

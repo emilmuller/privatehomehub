@@ -59,7 +59,6 @@ async fn plan(session: &Session, calendar: Uuid, title: &str, hours: (i8, i8), p
         reminders: vec![],
         people: people.iter().map(|(person, reply)| Participant { person: *person, reply: *reply }).collect(),
         guests: None,
-        about: vec![],
         meeting: None,
     };
     session.add_event(&details).await.unwrap()
@@ -223,6 +222,7 @@ async fn an_ai_finds_better_words_once() {
         key: None,
         has_key: false,
         account: None,
+        passes_on: false,
     };
     let model = AiModel {
         name: "Fake".into(),

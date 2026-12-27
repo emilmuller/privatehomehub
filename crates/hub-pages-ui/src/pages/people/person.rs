@@ -10,23 +10,30 @@ use hub_app::{
     AccessChip, Account, AskHub, Fact as AccessFact, HomePeople, InTab, Loaded, Sign, Thing, failure,
     words::{capital, until},
 };
+use hub_attachments_ui::AttachmentList;
 use hub_calendar_ui::{With, next_with};
 use hub_client::Birthday;
-use hub_client::protocol::{Audience, InviteCreated, PersonSummary, Role, contacts::Contacts, wiki::WikiCard};
+use hub_client::protocol::{
+    Audience, InviteCreated, PersonSummary, Role,
+    contacts::{Contacts, Is},
+    search::Named,
+    wiki::WikiCard,
+};
 use hub_elements_ui::{Additions, additions};
 use hub_fields_ui::Details;
 use hub_files_ui::{Shown, choose_picture, photos_of};
 use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CARD_EDGE, Changeable, FormGroup, Icon, Link, Notice, PAGE_EDGE, Scrolls, StyledText,
-    Tone, Toolbar, flyout, form_block, page_width, pt, screen_about, smooth, switch, wide,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Changeable, Faces, FormGroup, Icon, Link, Notice, PAGE_EDGE, Scrolls,
+    StyledText, Tone, Toolbar, flyout, page_width, pt, screen_about, smooth, switch, wide,
 };
-use hub_views::people::{Rights, is_young, looked_after_by, relation, role_in_words};
+use hub_views::people::{NO_ACCOUNT, Rights, is_young, looked_after_by, relation, role_in_words};
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
 use super::{
     PEOPLE, TOPICS,
+    belonging::Belonging,
     care::{self, Care, Change},
     child::{self, Child},
     first_name,
@@ -57,12 +64,14 @@ pub struct Person {
     wiki: Loaded<Vec<WikiCard>>,
     next: Entity<With>,
     photos: Entity<Shown>,
+    attachments: Entity<AttachmentList>,
     where_is: Entity<WhereIs>,
     /// What whoever looks may know about them.
     details: Entity<Details>,
     /// What programs of this home add to every person.
     additions: Entity<Additions>,
     share: Entity<ShareWith>,
+    belonging: Entity<Belonging>,
     care: Entity<Care>,
     /// Only for the account of a child that whoever looks manages.
     child: Option<Entity<Child>>,
@@ -99,7 +108,7 @@ impl Person {
             window.defer(cx, say);
             cx.observe_global_in::<HomePeople>(window, move |_, window, cx| say(window, cx)).detach();
         }
-        let care = cx.new(|cx| Care::new(id, window, cx));
+        let care = cx.new(|cx| Care::new(id, is_inner, window, cx));
         cx.observe(&care, |_, _, cx| cx.notify()).detach();
         let birthday = cx.new(|cx| care::birthday(id, window, cx));
         cx.subscribe(&birthday, |this, _, _: &Saved, cx| {
@@ -118,10 +127,12 @@ impl Person {
             wiki: Loaded::Loading,
             next: next_with(id, cx),
             photos: photos_of(id, cx),
+            attachments: AttachmentList::for_group(Named::thing(id), Audience::Home, cx),
             where_is: cx.new(|cx| WhereIs::new(id, cx)),
             details: cx.new(|cx| Details::new(id, "", cx)),
             additions,
             share: cx.new(|cx| ShareWith::new(id, cx)),
+            belonging: cx.new(|cx| Belonging::new(id, Is::Person, window, cx)),
             care,
             child: None,
             birthday,
@@ -201,7 +212,7 @@ impl Person {
         let size = px(112.);
         let avatar = Avatar::new(name.clone()).of(self.id).size(size);
         let avatar = if decides {
-            let label = if is_me { "Choose your picture".to_owned() } else { format!("Choose a picture of {name}") };
+            let label = if Faces::knows(self.id, cx) { ways::CHANGE_PICTURE } else { ways::ADD_PICTURE };
             let person = person.person.clone();
             let choose = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                 choose_picture(person.clone(), None, window, cx);
@@ -222,7 +233,7 @@ impl Person {
                 let day = TimeZone::system().to_datetime(removed.at).strftime("%-d %B %Y");
                 Some(format!("Account removed on {day}"))
             }
-            None => looked_after_by(person, people, me.person.id).or_else(|| Some("No account".to_owned())),
+            None => looked_after_by(person, people, me.person.id).or_else(|| Some(NO_ACCOUNT.to_owned())),
         };
         let relation = self.contacts.ready().and_then(|contacts| relation(self.id, contacts));
         let relation = if is_me { Some("You".to_owned()) } else { relation };
@@ -282,8 +293,7 @@ impl Person {
             })
         });
         if rows.is_empty() {
-            let words = div().text_body(&cx.style()).text_color(cx.style().colors.text_secondary);
-            rows.push(form_block().child(words.child("No phone number or email yet.")));
+            rows.push(ways::none_yet(cx));
         }
         let facts = [AccessFact::new(Icon::Edit, who), AccessFact::in_the_database()];
         let sign = AccessChip::for_all_of("ways-seen", Audience::Home, facts, cx);
@@ -452,6 +462,8 @@ impl Render for Person {
         let child = child.map(|child| part("Child account", child.into_any_element()));
         let there = person.as_ref().and_then(Option::as_ref);
         let ways = there.and_then(|person| self.ways(person, cx));
+        let belonging = there.zip(self.contacts.ready().cloned());
+        let belonging = belonging.map(|(_, contacts)| Belonging::draw(&self.belonging, &contacts, cx));
         if let Some(PersonSummary { person, carers, .. }) = there {
             // Nobody looks after themselves.
             let carers = if person.id == cx.global::<Account>().me.person.id { &[][..] } else { carers };
@@ -468,8 +480,10 @@ impl Render for Person {
                 .child(self.top(&person, people.as_deref().unwrap_or_default(), window, cx))
                 .child(smooth("where").in_gap(px(28.)).child(self.where_is.clone()))
                 .child(smooth("ways").in_gap(px(28.)).children(ways))
+                .child(smooth("belonging").in_gap(px(28.)).children(belonging))
                 .child(smooth("details").in_gap(px(28.)).child(self.details.clone()))
                 .child(smooth("wiki").in_gap(px(28.)).children(wiki))
+                .child(AttachmentList::group(&self.attachments, cx))
                 .child(smooth("additions").in_gap(px(28.)).children(additions))
                 .child(smooth("child").in_gap(px(28.)).children(child))
                 .child(smooth("next").child(self.next.clone()))

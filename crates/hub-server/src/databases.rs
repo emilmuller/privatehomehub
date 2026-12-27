@@ -30,6 +30,7 @@ pub struct Databases {
     pub plugins: PgPool,
     pub wiki: PgPool,
     pub contacts: PgPool,
+    pub attachments: PgPool,
     pub libraries: PgPool,
 }
 
@@ -38,13 +39,13 @@ pub struct Databases {
 fn features(family: &Home) -> Vec<Furnish> {
     let family = family.clone();
     vec![
-        // Somebody may have another name by now.
-        Arc::new(move |home, _| {
-            let family = family.clone();
-            Box::pin(async move { Ok(home.rename_people(&family.people().await?).await?) })
-        }),
         Arc::new(|home, audience| Box::pin(async move { Ok(hub_calendar::furnish(home, audience).await?) })),
         Arc::new(|home, _| Box::pin(async { Ok(hub_contacts::furnish(home).await?) })),
+        // Whoever stands in here for somebody may have another name by now, or have moved in.
+        Arc::new(move |home, _| {
+            let family = family.clone();
+            Box::pin(async move { Ok(home.follow(&family.known(None).await?).await?) })
+        }),
         Arc::new(|home, _| Box::pin(async move { Ok(hub_tables::take_over_facts(&home).await?) })),
         Arc::new(|home, _| Box::pin(async move { Ok(hub_features::furnish(&home).await?) })),
         // The page To-do shows where a task came from, so this is there before it.
@@ -180,6 +181,7 @@ impl Databases {
             plugins: opener.open("plugins", 5).await?,
             wiki: opener.open("wiki", 20).await?,
             contacts: opener.open("contacts", 10).await?,
+            attachments: opener.open("attachments", 5).await?,
             libraries: opener.open("libraries", 5).await?,
         };
         opener.forget_add_ons().await?;
@@ -190,6 +192,11 @@ impl Databases {
     /// `None` if they are in a PostgreSQL that is not the hub's own.
     pub fn snapshots(&self) -> Option<Snapshots> {
         self.engine.as_ref().map(Engine::snapshots)
+    }
+
+    /// `None` in the same case.
+    pub fn engine(&self) -> Option<Engine> {
+        self.engine.clone()
     }
 
     /// Stops PostgreSQL in the end even if it was running already, because the hub before this one ended suddenly.

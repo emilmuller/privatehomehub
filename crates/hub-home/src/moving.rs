@@ -1,9 +1,10 @@
 //! Moves things from the database of some people into that of others: whole tables that the AI made, and single things
 //! with everything that belongs to them.
 //!
-//! What belongs to what is in the database already. Whatever would be deleted together with a thing goes along with it.
-//! What only refers to something that stays is empty afterwards, and people are known everywhere. A table that the others
-//! don't have yet is made there the way it is here. Either all of it arrives, or nothing changes.
+//! What belongs to what is in the database already. Whatever would be deleted together with a thing goes along with it,
+//! unless it should go [alone](Moving::alone). What only refers to something that stays is empty afterwards, and whoever
+//! everyone at home knows is known everywhere, see [`stand_in`]. A table that the others don't have yet is made there the
+//! way it is here. Either all of it arrives, or nothing changes.
 //!
 //! What it was before stays with nobody: whoever cannot see something any more doesn't find it among the last changes
 //! either, and whoever sees it from now on doesn't learn what it said earlier.
@@ -19,11 +20,12 @@ use sqlx::{AssertSqlSafe, Connection, FromRow, PgConnection};
 use uuid::Uuid;
 
 use crate::{
-    Circles, Home, HomeError, Result,
+    Circles, Home, HomeError, Result, Someone,
     activity::forget_requests,
     announce,
     changes::CHANGES,
     reads::{Named, named_in},
+    stand_in,
 };
 
 /// What should be with other people.
@@ -33,6 +35,9 @@ pub struct Moving<'a> {
     pub tables: BTreeSet<String>,
     /// Rows of tables that both have: the table, one of its columns, and what stands there.
     pub rows: Vec<(&'a str, &'a str, Uuid)>,
+    /// Only these rows go, and what belongs to them stays with those who know it, such as what somebody wrote for
+    /// themselves about a person whom they now show to others. If anything stays, somebody stands in for them here.
+    pub alone: bool,
     /// A program that works with it. The views and functions that it names go along.
     pub code: &'a str,
 }
@@ -184,7 +189,7 @@ fn is_overtaken(error: &sqlx::Error) -> bool {
 }
 
 async fn move_once(from: &Home, to: &Home, family: &Home, what: &Moving<'_>) -> Result<()> {
-    let everyone: BTreeSet<Uuid> = family.people().await?.into_iter().map(|person| person.id).collect();
+    let everyone: HashMap<Uuid, Someone> = family.known(None).await?.into_iter().map(|one| (one.id, one)).collect();
     let (mut here, mut there) = (from.connection().await?, to.connection().await?);
     let mut here = here.begin_with("begin isolation level repeatable read").await?;
     let mut there = there.begin().await?;
@@ -229,6 +234,9 @@ async fn move_once(from: &Home, to: &Home, family: &Home, what: &Moving<'_>) -> 
     announce::give_voice(&mut there).await?;
 
     forget(&mut here, what, &tables).await?;
+    if what.alone {
+        leave_behind(&mut here, &ties).await?;
+    }
     take_away(&mut here, what, &helpers, &tables).await?;
     // An interruption between these two leaves it twice, but never loses it.
     there.commit().await.map_err(in_words)?;
@@ -253,8 +261,11 @@ async fn choose(here: &mut PgConnection, what: &Moving<'_>, ties: &[Tie]) -> Res
         sqlx::query(AssertSqlSafe(some)).bind(table).bind(value).execute(&mut *here).await.map_err(in_words)?;
     }
     loop {
+        if what.alone {
+            break;
+        }
         let mut found = 0;
-        for tie in ties.iter().filter(|tie| tie.parent != PEOPLE) {
+        for tie in ties {
             let (child, parent, on) = (quoted(&tie.child), quoted(&tie.parent), tie.on());
             if tie.goes_along {
                 let query = format!(
@@ -264,9 +275,9 @@ async fn choose(here: &mut PgConnection, what: &Moving<'_>, ties: &[Tie]) -> Res
                 let query = sqlx::query(AssertSqlSafe(query)).bind(&tie.child).bind(&tie.parent);
                 found += query.execute(&mut *here).await.map_err(in_words)?.rows_affected();
             }
-            if tie.is_itself {
-                // Somebody's shoe size can go somewhere else, but they can't.
-                let but = if tie.parent == ENTITIES { "where p.kind <> 'person'" } else { "" };
+            // Somebody's shoe size can go somewhere else without them.
+            if tie.is_itself && (tie.parent == ENTITIES || !WHO.contains(&tie.parent.as_str())) {
+                let but = if tie.parent == ENTITIES { "where p.kind not in ('person', 'organization')" } else { "" };
                 let query = format!(
                     "insert into pg_temp.hub_moving select $2, p.ctid from public.{child} c join public.{parent} p on {on}
                      join pg_temp.hub_moving m on m.tab = $1 and m.at = c.ctid {but} on conflict do nothing"
@@ -276,22 +287,24 @@ async fn choose(here: &mut PgConnection, what: &Moving<'_>, ties: &[Tie]) -> Res
             }
         }
         if found == 0 {
-            return Ok(());
+            break;
         }
     }
+    Ok(())
 }
 
 const ENTITIES: &str = "entities";
-const PEOPLE: &str = "people";
+/// The tables that say who somebody is. What refers to these can also refer to somebody who only stands in there.
+const WHO: [&str; 3] = [ENTITIES, "people", "organizations"];
 
-/// Looks at everything that refers to something that stays. People get to know those who live here. What can be empty
-/// will be. What only connects two things ends here, as if one of them were deleted. And everything else has to stay.
+/// Looks at everything that refers to something that stays. Whoever everyone at home knows is known there as well. What
+/// can be empty will be. What only connects two things ends here, as if one of them were deleted. And everything else has to stay.
 async fn cut_loose(
     here: &mut PgConnection,
     there: &mut PgConnection,
     what: &Moving<'_>,
     ties: &[Tie],
-    everyone: &BTreeSet<Uuid>,
+    everyone: &HashMap<Uuid, Someone>,
 ) -> Result<HashMap<String, Vec<Emptied>>> {
     let known = tables_of(there).await?;
     let mut emptied: HashMap<String, Vec<Emptied>> = HashMap::new();
@@ -314,9 +327,10 @@ async fn cut_loose(
             if left.is_empty() {
                 continue;
             }
-            if tie.parent == ENTITIES || tie.parent == PEOPLE {
-                let ids = left.iter().filter_map(|(_, id)| id.as_ref()?.parse().ok());
-                introduce(here, there, ids.filter(|id| everyone.contains(id)).collect()).await?;
+            if WHO.contains(&tie.parent.as_str()) {
+                let ids = left.iter().filter_map(|(_, id)| id.as_ref()?.parse::<Uuid>().ok());
+                let known: Vec<Someone> = ids.filter_map(|id| everyone.get(&id).cloned()).collect();
+                stand_in(there, &known).await?;
             }
             let mut left: Vec<String> = left.into_iter().map(|(key, _)| key).collect();
             if known.contains(&tie.parent) {
@@ -351,19 +365,6 @@ async fn cut_loose(
             return Ok(emptied);
         }
     }
-}
-
-/// Makes sure that a database knows these people.
-async fn introduce(here: &mut PgConnection, there: &mut PgConnection, people: Vec<Uuid>) -> Result<()> {
-    let names = "select id, name from entities where id = any($1)";
-    let known: Vec<(Uuid, String)> = sqlx::query_as(names).bind(people).fetch_all(here).await?;
-    let (ids, names): (Vec<Uuid>, Vec<String>) = known.into_iter().unzip();
-    let entities = "insert into entities (id, kind, name) select id, 'person', name from unnest($1::uuid[], $2::text[]) n (id, name)
-         on conflict (id) do nothing";
-    sqlx::query(entities).bind(&ids).bind(names).execute(&mut *there).await?;
-    let people = "insert into people (id) select unnest($1::uuid[]) on conflict (id) do nothing";
-    sqlx::query(people).bind(ids).execute(there).await?;
-    Ok(())
 }
 
 pub(crate) async fn tables_of(connection: &mut PgConnection) -> Result<BTreeSet<String>> {
@@ -603,16 +604,35 @@ async fn carry(here: &mut PgConnection, there: &mut PgConnection, table: &str, e
         let note = "insert into pg_temp.hub_arriving select it::jsonb from unnest($1::text[]) n (it)";
         sqlx::query(note).bind(some).execute(&mut *there).await?;
     }
-    let written = written.iter().map(|column| quoted(column)).collect::<Vec<_>>().join(", ");
+    let written = written.iter().map(|column| quoted(column)).collect::<Vec<_>>();
+    // Until now, somebody may have stood in there for whoever comes.
+    let takes_over = if WHO.contains(&table) {
+        let same: Vec<String> = written.iter().map(|column| format!("{column} = excluded.{column}")).collect();
+        let stands_in = if table == ENTITIES {
+            "exists (select from public.people p where p.id = entities.id and p.stands_in)
+             or exists (select from public.organizations o where o.id = entities.id and o.stands_in)"
+                .to_owned()
+        } else {
+            format!("{name}.stands_in")
+        };
+        format!("on conflict (id) do update set {} where {stands_in}", same.join(", "))
+    } else {
+        String::new()
+    };
+    let written = written.join(", ");
+    let coming: i64 = sqlx::query_scalar("select count(*) from pg_temp.hub_arriving").fetch_one(&mut *there).await?;
     // All at once, because they can refer to each other.
-    run(
+    let arrived = run(
         there,
         format!(
             "insert into public.{name} ({written}) overriding system value
-             select {written} from pg_temp.hub_arriving a, jsonb_populate_record(null::public.{name}, a.it)"
+             select {written} from pg_temp.hub_arriving a, jsonb_populate_record(null::public.{name}, a.it) {takes_over}"
         ),
     )
     .await?;
+    if arrived != u64::try_from(coming).unwrap_or_default() {
+        return Err(stays(HAS_ONE));
+    }
     run(there, "truncate pg_temp.hub_arriving".into()).await?;
     count_on(there, table).await
 }
@@ -692,6 +712,42 @@ pub async fn forget_about(here: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
     forget_requests(here, ids).await?;
     for topic in [CHANGES, ACTIVITY] {
         sqlx::query("select pg_notify('hub', $1)").bind(topic).execute(&mut *here).await?;
+    }
+    Ok(())
+}
+
+/// Where something stays that is about somebody who goes, only their name stays with it.
+async fn leave_behind(here: &mut PgConnection, ties: &[Tie]) -> Result<()> {
+    let mut needed: BTreeSet<Uuid> = BTreeSet::new();
+    for tie in ties.iter().filter(|tie| WHO.contains(&tie.parent.as_str())) {
+        let query = format!(
+            "select distinct p.id from public.{child} c join public.{parent} p on {on}
+             join pg_temp.hub_moving o on o.tab = $2 and o.at = p.ctid
+             where not exists (select from pg_temp.hub_moving m where m.tab = $1 and m.at = c.ctid)",
+            child = quoted(&tie.child),
+            parent = quoted(&tie.parent),
+            on = tie.on(),
+        );
+        let query = sqlx::query_scalar::<_, Uuid>(AssertSqlSafe(query)).bind(&tie.child).bind(&tie.parent);
+        needed.extend(query.fetch_all(&mut *here).await?);
+    }
+    let needed: Vec<Uuid> = needed.into_iter().collect();
+    for table in WHO {
+        let stay = format!(
+            "delete from pg_temp.hub_moving m using public.{table} t where m.tab = $1 and m.at = t.ctid and t.id = any($2)"
+        );
+        sqlx::query(AssertSqlSafe(stay)).bind(table).bind(&needed).execute(&mut *here).await?;
+        let known = "select a.attname::text from pg_attribute a
+            where a.attrelid = to_regclass(format('public.%I', $1::text)) and a.attnum > 0 and not a.attisdropped
+              and a.attgenerated = '' and a.attname not in ('id', 'kind', 'name', 'stands_in')
+              and (not a.attnotnull or a.atthasdef) order by a.attnum";
+        let known: Vec<String> = sqlx::query_scalar(known).bind(table).fetch_all(&mut *here).await?;
+        let mut empty: Vec<String> = known.iter().map(|column| format!("{} = default", quoted(column))).collect();
+        if table != ENTITIES {
+            empty.push("stands_in = true".into());
+        }
+        let only_the_name = format!("update public.{table} set {} where id = any($1)", empty.join(", "));
+        sqlx::query(AssertSqlSafe(only_the_name)).bind(&needed).execute(&mut *here).await.map_err(in_words)?;
     }
     Ok(())
 }

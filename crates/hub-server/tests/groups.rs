@@ -60,7 +60,6 @@ fn event(calendar: Uuid, title: &str) -> EventDetails {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     }
 }
@@ -190,7 +189,7 @@ async fn nobody_else_notices_a_surprise() {
         refusal(leo.album(album.id, 0).await.unwrap_err()),
         refusal(leo.files(of, None, 0).await.unwrap_err()),
         refusal(leo.wiki_page(of, page).await.unwrap_err()),
-        refusal(leo.forget_wiki_memo(of, memo.id).await.unwrap_err()),
+        refusal(leo.delete_wiki_memo(of, memo.id).await.unwrap_err()),
         refusal(leo.add_calendar(&calendar("Mine", of)).await.unwrap_err()),
         refusal(leo.create_folder(&folder).await.unwrap_err()),
         refusal(leo.change_circle(circle.id, "Us".into(), vec![anna_id]).await.unwrap_err()),

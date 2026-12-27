@@ -2,7 +2,9 @@ use bytes::Bytes;
 use futures::{Stream, TryStreamExt, stream};
 use hub_blobs::BlobId;
 use hub_index::Touch;
-use hub_protocol::{Audience, Destination, File, FileKind, Kept, NewUpload, Replaces, UploadState};
+use hub_protocol::{
+    Audience, Destination, File, FileKind, Kept, NewUpload, Replaces, SameName, UploadState, free_name,
+};
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
@@ -42,6 +44,7 @@ impl Files {
         if new.history.is_some() && new.replaces.is_some() {
             return Err(FilesError::BadRequest("Imported files can't replace existing ones".into()));
         }
+        self.settle_name(viewer, &mut new).await?;
         if let Some(replaces) = &new.replaces {
             let mut tx = self.0.pool.begin().await?;
             unchanged(&mut tx, viewer.audience(new.space)?, replaces).await?;
@@ -69,6 +72,34 @@ impl Files {
 
         let (id, _) = self.open_upload(viewer, new).await?;
         Ok(UploadState::Send { upload: id, offset: 0 })
+    }
+
+    /// Works out what [`SameName`] means for what is in the folder now.
+    pub(crate) async fn settle_name(&self, viewer: &Viewer, new: &mut NewUpload) -> Result<()> {
+        if new.same_name == SameName::Both || new.replaces.is_some() || new.history.is_some() {
+            return Ok(());
+        }
+        let audience = viewer.audience(new.space)?;
+        if new.same_name == SameName::Replace {
+            let there: Option<(Uuid, Vec<u8>)> = sqlx::query_as(
+                "select i.id, b.content from items i join blobs b on b.id = i.blob
+                 where i.audience = $1 and i.parent is not distinct from $2 and lower(i.name) = $3
+                   and i.trashed_at is null and i.kind in ('file', 'photo', 'video')
+                 order by i.added_at desc, i.id desc limit 1",
+            )
+            .bind(audience)
+            .bind(new.parent)
+            .bind(new.name.to_lowercase())
+            .fetch_optional(&self.0.pool)
+            .await?;
+            if let Some((file, content)) = there {
+                new.replaces = Some(Replaces { file, content: content.into() });
+                return Ok(());
+            }
+        }
+        let taken = self.names_in(audience, new.parent).await?;
+        new.name = free_name(&new.name, false, |name| taken.contains(&name.to_lowercase()));
+        Ok(())
     }
 
     /// Adds a file that the hub has got from somewhere else than an app.
@@ -127,6 +158,7 @@ impl Files {
             replaces: None,
             history: None,
             unsorted,
+            same_name: SameName::Both,
         };
         match self.begin_upload(viewer, new).await? {
             UploadState::Send { upload, offset } => {
@@ -217,7 +249,7 @@ impl Files {
         let mut tx = self.0.pool.begin().await?;
         let now = unchanged(&mut tx, viewer.audience(new.space)?, replaces).await?;
         let (kind, mime) = hub_media::kind(&new.mime, &now.name);
-        keep_version(&mut tx, replaces.file, blob_id(blob)?, Replaced::Saved).await?;
+        keep_version(&mut tx, replaces.file, blob_id(blob)?, why(new)).await?;
         let changed = sqlx::query(
             "update items i set kind = $3, mime = $4, blob = o.blob, width = o.width, height = o.height,
                  seconds = o.seconds,
@@ -384,7 +416,7 @@ impl Files {
                  live_name = $14, motion_at = $15, motion_len = $16, edited_at = coalesce($17, now())
              where id = $12 returning id";
         if let Some(old) = instead_of {
-            keep_version(&mut tx, old, blob, Replaced::Saved).await?;
+            keep_version(&mut tx, old, blob, why(&request)).await?;
         }
         let sent = sqlx::query_scalar(if instead_of.is_some() { REPLACE } else { ADD })
             .bind(audience)
@@ -457,6 +489,13 @@ impl Files {
         self.0.store.cancel_upload(&name).await?;
         sqlx::query("delete from uploads where id = $1").bind(id).execute(&self.0.pool).await?;
         Ok(())
+    }
+}
+
+fn why(new: &NewUpload) -> Replaced {
+    match new.same_name {
+        SameName::Replace => Replaced::For,
+        SameName::Both | SameName::Number => Replaced::Saved,
     }
 }
 

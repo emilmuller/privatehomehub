@@ -14,7 +14,6 @@ use sqlx::{AssertSqlSafe, PgConnection, types::Json};
 use uuid::Uuid;
 
 use super::{Failure, Work};
-use crate::account::WorksFor;
 
 /// What other homes see in one of the databases.
 #[derive(Default)]
@@ -76,10 +75,7 @@ impl Elsewhere {
                 }
             }
         }
-        let user = match work.account.works_for {
-            WorksFor::Person { user, .. } => Some(user),
-            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
-        };
+        let user = work.account.user();
         // A page of one person or of a group shows what is in the home as well, but no other page shows what is theirs.
         let is_here = |page: &SeenPage| match place {
             Audience::Home => true,

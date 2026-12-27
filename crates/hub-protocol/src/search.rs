@@ -100,7 +100,7 @@ pub struct Closest {
 }
 
 /// Asks for one thing, which another part of the hub or a search has named.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Named {
     /// The part of the hub that keeps it, as in [`Found::source`].
     pub source: String,

@@ -200,14 +200,14 @@ pub use parts::{
 pub use passing::passing;
 pub use peek::{Close, Peek};
 pub use people::{
-    Avatar, Changeable, GROUP, LEAST_FACE, Portrait, Profile, colors_of, emoji_face, group_tile, has_room_for_two,
-    home_sign, together,
+    Avatar, Changeable, GROUP, LEAST_FACE, ORGANIZATION, Portrait, Profile, colors_of, emoji_face, group_tile,
+    has_room_for_two, home_sign, together,
 };
 pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene_preview::ScenePreview;
-pub use scroll::{Scrolls, place, scroll_to_place, with_bar};
+pub use scroll::{Scrolls, place, scroll_to_opened, scroll_to_place, with_bar};
 pub use settle::{Settles, Settling, settling};
 pub use shelf::{Shelf, Wide, shelf, stand};
 pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
@@ -226,7 +226,7 @@ pub use taskbar::{
     set_taskbar_group, set_taskbar_marks, set_taskbar_tasks,
 };
 pub use taskbar_field::{FieldDeed, FieldLook, TaskbarField};
-pub use tick::Tick;
+pub use tick::{CheckBox, Tick};
 pub use tools::Tools;
 pub use travel::{Travels, travels};
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};

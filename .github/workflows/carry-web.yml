@@ -18,11 +18,11 @@ jobs:
         with:
           name: web
           path: /tmp/web
-          run-id: 52042808468
+          run-id: 52060924471
           github-token: ${{ github.token }}
       - run: |
           ls -lR /tmp/web
-          mkdir web
+          mkdir -p web
           cp "$(find /tmp/web -name homehub-site.tar | head -1)" web/
           cp "$(find /tmp/web -path '*x86_64-pc-windows-msvc*' -name homehub-funnel.exe | head -1)" web/
           sha256sum web/*

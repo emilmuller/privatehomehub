@@ -36,7 +36,7 @@ use dav_server::{
 };
 use futures::TryStreamExt;
 use hub_blobs::ByteStream;
-use hub_protocol::{Audience, Destination, FileKind, NewFolder, NewUpload, photos_folder};
+use hub_protocol::{Audience, Destination, FileKind, NewFolder, NewUpload, SameName, photos_folder};
 use hub_web::{ApiError, Area, Gate, OutsideApp};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use jiff_sqlx::ToSqlx;
@@ -418,6 +418,7 @@ impl Drive {
         let new = NewUpload {
             history: None,
             unsorted: false,
+            same_name: SameName::Both,
             space: to.space,
             parent: to.parent,
             name: match &old {

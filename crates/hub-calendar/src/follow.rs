@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::{
     CalendarError, Calendars, Result, ics, invalid,
     items::{checked, like},
+    linked::{Linked, with_new},
     outside::host_of,
     store::{Change, Row, Store},
 };
@@ -70,7 +71,7 @@ impl Calendars {
             self.say_synced(&store, calendar, &address, problem, "The hub checks once an hour").await?;
             match looked {
                 Ok(Some(found)) => {
-                    if let Err(error) = take_over(&store, calendar, &address, found).await {
+                    if let Err(error) = take_over(&store, &self.linked, calendar, &address, found).await {
                         tracing::warn!("The followed calendar {calendar} cannot be saved: {error}");
                     }
                 }
@@ -143,11 +144,18 @@ impl Calendars {
 }
 
 /// Makes a calendar say what its file says.
-pub(crate) async fn take_over(store: &Store, calendar: Uuid, address: &str, found: Found) -> Result<()> {
+pub(crate) async fn take_over(
+    store: &Store,
+    linked: &Linked,
+    calendar: Uuid,
+    address: &str,
+    found: Found,
+) -> Result<()> {
     // Whoever keeps it does not decide when people here are reminded.
     let read = found.file.rows.into_iter().map(|row| Row { created_by: None, reminders: vec![], ..row }).collect();
     let changes = changes(calendar, store.events_of(calendar).await?, read);
     if !changes.is_empty() {
+        linked.follow(&with_new(&changes, &found.file.attached)).await?;
         store.apply(changes).await?;
     }
     store.looked(calendar, address, Ok(&found.seen)).await
@@ -244,6 +252,8 @@ pub(crate) fn changes(calendar: Uuid, stored: Vec<Row>, read: Vec<Row>) -> Vec<C
 
 #[cfg(test)]
 mod tests {
+    use hub_protocol::calendar::{Participant, Reply};
+
     use super::*;
 
     fn file(events: &[&str]) -> Vec<Row> {
@@ -273,13 +283,13 @@ mod tests {
 
         // Somebody at home goes to the game.
         let game_id = stored.iter().find(|row| row.title == "Game").unwrap().id;
-        let about = vec![Uuid::now_v7()];
-        stored.iter_mut().find(|row| row.id == game_id).unwrap().about = about.clone();
+        let people = vec![Participant { person: Uuid::now_v7(), reply: Reply::Yes }];
+        stored.iter_mut().find(|row| row.id == game_id).unwrap().people = people.clone();
         let later = "UID:b\r\nSUMMARY:Final\r\nDTSTART;VALUE=DATE:20270509";
         let found = changes(home, stored.clone(), file(&[training, later]));
         let [Change::Delete(gone), Change::Update(game)] = &found[..] else { panic!("{} changes", found.len()) };
         assert_eq!(Some(*gone), stored.iter().find(|row| row.series_id.is_some()).map(|row| row.id));
-        assert_eq!((game.id, game.title.as_str(), &game.about), (game_id, "Final", &about));
+        assert_eq!((game.id, game.title.as_str(), &game.people), (game_id, "Final", &people));
     }
 
     #[test]

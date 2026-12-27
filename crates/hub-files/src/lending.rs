@@ -1,4 +1,5 @@
-//! What other homes may see of the albums, folders and files here, and what they may do with them.
+//! What other homes may see of the albums, folders and files here, and what they may do with them. Somebody with a link
+//! gets to the same, and only looks.
 //!
 //! Nothing leaves this home until somebody over there looks at it, and they never learn where a photo was taken. Who may
 //! see what is in the list of `hub-homes`, which is asked every time.
@@ -8,10 +9,10 @@ use std::ops::Range;
 use bytes::Bytes;
 use futures::{Stream, TryStreamExt, future::BoxFuture};
 use hub_blobs::ByteStream;
-use hub_homes::{Content, FromHome, Gave, HomesError, Result as HomesResult, Shareable, Sharer};
+use hub_homes::{Content, FromHome, Gave, HomesError, Outsider, Result as HomesResult, Shareable, Sharer};
 use hub_media::{Blot, Ink};
 use hub_protocol::{
-    Audience, ChangeFile, Destination, FileKind, List, NewFolder, NewUpload, Replaces,
+    Audience, ChangeFile, Destination, FileKind, List, NewFolder, NewUpload, Replaces, SameName,
     homes::{ALBUMS, Access, FILES},
 };
 use hub_talk::Subject;
@@ -89,6 +90,10 @@ impl Shareable for SharedAlbums {
              union all select s.area, s.id from set_items i join sets s on s.id = i.set_id where i.item = $1",
         );
         Box::pin(async move { Ok(sets.bind(id).bind(ALBUMS).fetch_all(&self.0.0.pool).await?) })
+    }
+
+    fn opens_in_browsers(&self) -> bool {
+        true
     }
 
     fn concerns(&self, topic: &str) -> bool {
@@ -175,6 +180,10 @@ impl Shareable for SharedFiles {
         Box::pin(async move { Ok(folders.bind(id).bind(FILES).fetch_all(&self.0.0.pool).await?) })
     }
 
+    fn opens_in_browsers(&self) -> bool {
+        true
+    }
+
     fn concerns(&self, topic: &str) -> bool {
         topic == "files"
     }
@@ -189,7 +198,7 @@ pub(crate) fn content_of(kind: &str) -> Content {
     }
 }
 
-/// Somebody from another home, and what they came for.
+/// Somebody from another home or with a link, and what they came for.
 pub(crate) struct Guest {
     /// Only sees what belongs to the audience of that one thing.
     pub viewer: Viewer,
@@ -205,7 +214,7 @@ pub(crate) struct Guest {
 pub struct Reach {
     /// Names of the homes that some of them belong to.
     pub owners: Vec<String>,
-    /// Names of the homes that see some of them.
+    /// Names of the homes that see some of them, and “anyone with the link”.
     pub seen_by: Vec<String>,
 }
 
@@ -242,6 +251,9 @@ pub(crate) struct LentUpload {
     /// What that one held when the person began to change it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<hub_protocol::Bytes>,
+    /// What happens if there is one of this name in the folder. An older home adds it beside that one.
+    #[serde(default, skip_serializing_if = "SameName::is_usual")]
+    pub same_name: SameName,
 }
 
 impl Files {
@@ -265,10 +277,25 @@ impl Files {
         seen_by.sort_unstable();
         seen_by.dedup();
         let connected = self.0.homes.connected();
-        let names = |ids: Vec<Uuid>| {
+        let names = |ids: Vec<Uuid>| -> Vec<String> {
             connected.iter().filter(|home| ids.contains(&home.id)).map(|home| home.name.clone()).collect()
         };
-        Ok(Reach { owners: names(owners), seen_by: names(seen_by) })
+        let mut seen_by = names(seen_by);
+        if self.have_links(things).await? {
+            seen_by.push("anyone with the link".into());
+        }
+        Ok(Reach { owners: names(owners), seen_by })
+    }
+
+    /// Whether anybody with a link sees some of these files, folders or albums.
+    async fn have_links(&self, things: &[Uuid]) -> Result<bool> {
+        let linked = self.0.homes.with_links().await?;
+        if linked.is_empty() {
+            return Ok(false);
+        }
+        let places = self.places_of(things).await?.into_iter().map(|(_, place, area)| (area, place));
+        let mut places = places.chain(things.iter().map(|thing| (ALBUMS.to_owned(), *thing)));
+        Ok(places.any(|(area, place)| linked.contains(&(area, place.to_string()))))
     }
 
     /// The albums a home may see.
@@ -285,7 +312,7 @@ impl Files {
         Ok(sqlx::query_as(
             "select a.id, a.name, md5(coalesce(string_agg(
                         concat_ws(' ', i.id, i.blob, i.name, i.kind, i.taken_at, i.motion, p.source is not null),
-                        ',' order by i.id) filter (where i.id is not null), '')) as version
+                        ',' order by i.id) filter (where i.id is not null), '') || coalesce(' ' || a.cover, '')) as version
              from albums a left join album_items ai on ai.album = a.id
              left join items i on i.id = ai.item and i.trashed_at is null and (i.stack is null or i.stack = i.id
                  or not exists (select from album_items best where best.album = a.id and best.item = i.stack))
@@ -297,8 +324,8 @@ impl Files {
         .await?)
     }
 
-    /// Somebody who came for something that their home may see. For everything else, there is nothing here.
-    pub(crate) async fn guest(&self, home: Uuid, thing: Uuid) -> Result<Guest> {
+    /// Somebody who came for something that is shared with them. For everything else, there is nothing here.
+    pub(crate) async fn guest(&self, who: Outsider, thing: Uuid) -> Result<Guest> {
         let found: Option<(Uuid, String)> = sqlx::query_as(
             "select audience, $2 from albums where id = $1
              union all select coalesce(s.audience, a.id), s.area from sets s, audiences a where s.id = $1 and a.owner is null
@@ -313,45 +340,59 @@ impl Files {
         let item = thing.to_string();
         let mut can_edit = false;
         if area == ALBUMS || area == FILES {
-            let given = self.0.homes.given(home, &area, &item).await?.ok_or(FilesError::NotFound)?;
+            let given = self.0.homes.given(who, &area, &item).await?.ok_or(FilesError::NotFound)?;
             // It may have moved to where whoever shared it does not see it, only a moment ago.
             let sharer = self.viewer(given.by.account, given.by.person, false).await?;
             if !sharer.audiences().contains(&audience) {
                 return Err(FilesError::NotFound);
             }
             can_edit = given.access == Access::Edit;
-        } else if !self.0.homes.may(home, &area, &item).await? {
-            return Err(FilesError::NotFound);
+        } else {
+            // What people share with a home in another way, such as a post, has no link.
+            let Outsider::Home(home) = who else { return Err(FilesError::NotFound) };
+            if !self.0.homes.may(home, &area, &item).await? {
+                return Err(FilesError::NotFound);
+            }
         }
         Ok(Guest { viewer: Viewer::guest(audience), can_edit, thing, area })
     }
 
     async fn editing_guest(&self, home: Uuid, thing: Uuid) -> Result<Guest> {
-        let guest = self.guest(home, thing).await?;
+        let guest = self.guest(Outsider::Home(home), thing).await?;
         if guest.can_edit { Ok(guest) } else { Err(ONLY_LOOK) }
     }
 
-    pub(crate) async fn lent_photos(&self, home: Uuid, album: Uuid, after: i64) -> Result<List<LentPhoto>> {
-        let guest = self.guest(home, album).await?;
+    pub(crate) async fn lent_photos(&self, who: Outsider, album: Uuid, after: i64) -> Result<List<LentPhoto>> {
+        let guest = self.guest(who, album).await?;
         let items = self.items_of_album(&guest.viewer, album, after).await?;
-        self.gave(home, &guest, Gave::ItsState);
-        Ok(page(items, after, &guest.viewer))
+        let cover: Option<Uuid> = sqlx::query_scalar(
+            "select coalesce(i.stack, i.id) from albums a join items i on i.id = a.cover where a.id = $1",
+        )
+        .bind(album)
+        .fetch_optional(&self.0.pool)
+        .await?;
+        self.gave(who, &guest, Gave::ItsState);
+        let mut page = page(items, after, &guest.viewer);
+        for photo in &mut page.items {
+            photo.is_cover = Some(photo.id) == cover;
+        }
+        Ok(page)
     }
 
-    fn gave(&self, home: Uuid, guest: &Guest, what: Gave) {
-        self.0.homes.gave(home, &guest.area, &guest.thing.to_string(), what);
+    fn gave(&self, who: Outsider, guest: &Guest, what: Gave) {
+        self.0.homes.gave(who, &guest.area, &guest.thing.to_string(), what);
     }
 
     /// The same as [`Self::lent_file`], for somebody who gets what is in the file or how it looks.
-    pub(crate) async fn lent_content(&self, home: Uuid, thing: Uuid, file: Uuid) -> Result<(Guest, Item)> {
-        let (guest, item) = self.lent_file(home, thing, file).await?;
-        self.gave(home, &guest, Gave::File(file, content_of(&item.kind)));
+    pub(crate) async fn lent_content(&self, who: Outsider, thing: Uuid, file: Uuid) -> Result<(Guest, Item)> {
+        let (guest, item) = self.lent_file(who, thing, file).await?;
+        self.gave(who, &guest, Gave::File(file, content_of(&item.kind)));
         Ok((guest, item))
     }
 
-    /// Something in what a home may see, and who may look at it.
-    pub(crate) async fn lent_file(&self, home: Uuid, thing: Uuid, file: Uuid) -> Result<(Guest, Item)> {
-        let guest = self.guest(home, thing).await?;
+    /// Something in what is shared with somebody, and who may look at it.
+    pub(crate) async fn lent_file(&self, who: Outsider, thing: Uuid, file: Uuid) -> Result<(Guest, Item)> {
+        let guest = self.guest(who, thing).await?;
         let item = self.item_for(&guest, file).await?;
         Ok((guest, item))
     }
@@ -380,20 +421,20 @@ impl Files {
         item.ok_or(FilesError::NotFound)
     }
 
-    /// What is in a folder that a home may see, or in one of the folders in there.
+    /// What is in a folder that is shared with somebody, or in one of the folders in there.
     pub(crate) async fn lent_inside(
         &self,
-        home: Uuid,
+        who: Outsider,
         thing: Uuid,
         folder: Uuid,
         after: i64,
     ) -> Result<List<LentPhoto>> {
-        let (guest, item) = self.lent_file(home, thing, folder).await?;
+        let (guest, item) = self.lent_file(who, thing, folder).await?;
         if item.kind != "folder" {
             return Err(FilesError::NotFound);
         }
         let inside = self.items_in(&guest.viewer, Audience::Home, Some(folder), after).await?;
-        self.gave(home, &guest, Gave::ItsState);
+        self.gave(who, &guest, Gave::ItsState);
         Ok(page(inside, after, &guest.viewer))
     }
 
@@ -492,6 +533,7 @@ impl Files {
             replaces,
             history: None,
             unsorted: false,
+            same_name: new.same_name,
         };
         let file = self.take_in(&viewer, upload, content).await?;
         if guest.area != FILES {
@@ -518,10 +560,11 @@ impl Files {
     pub(crate) async fn take_in<E: std::fmt::Display>(
         &self,
         viewer: &Viewer,
-        new: NewUpload,
+        mut new: NewUpload,
         content: impl Stream<Item = Result<Bytes, E>>,
     ) -> Result<Uuid> {
         let size = new.size;
+        self.settle_name(viewer, &mut new).await?;
         let (upload, _) = self.open_upload(viewer, new).await?;
         let kept = match self.receive(viewer, upload, 0, content).await {
             Ok(arrived) if arrived == size => self.keep_upload(viewer, upload, None).await,

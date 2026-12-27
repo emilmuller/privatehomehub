@@ -33,6 +33,7 @@ use hub_client::{
         Audience, Folder, HubLink, NewBackup, PlaceConfig,
         accounts::NewAccount,
         apps::{Access, Allowed},
+        tables::MOST_TABLE_ROWS,
     },
 };
 use hub_pretend_mail::{PretendMail, Skills};
@@ -139,13 +140,21 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) -> Shareable {
         "notes": format!("Bring {word}"), "reminders": [10], "people": [{ "person": child }],
         "when": { "type": "times", "start": soon(1), "end": soon(2), "time_zone": ZONE },
     });
-    who.does("POST", &format!("/calendar/events?time_zone={ZONE}"), event).await;
+    let event = id(&who.does("POST", &format!("/calendar/events?time_zone={ZONE}"), event).await);
+    let (person, organization) = (Uuid::now_v7(), Uuid::now_v7());
     let contact = json!({
-        "id": Uuid::now_v7(), "audience": of, "name": format!("Contact {word}"), "about": format!("Knows {word}"),
+        "id": person, "audience": of, "name": format!("Contact {word}"), "about": format!("Knows {word}"),
         "phones": [{ "value": format!("+47 {word}") }],
         "emails": [{ "value": format!("{word}@people.example") }], "addresses": [], "links": [],
     });
-    who.does("POST", "/contacts", contact).await;
+    who.does("PUT", &format!("/contacts/{person}"), contact).await;
+    let clinic = json!({
+        "id": organization, "is": "organization", "audience": of, "name": format!("Clinic {word}"),
+        "hours": format!("Monday {word}"), "phones": [], "emails": [], "addresses": [], "links": [],
+    });
+    who.does("PUT", &format!("/contacts/{organization}"), clinic).await;
+    let belongs = format!("/contacts/{organization}/people/{person}");
+    who.does("PUT", &belongs, json!({ "role": format!("Doctor {word}") })).await;
     let field = json!({ "of": of, "title": format!("Field {word}"), "is": format!("It is {word}") });
     who.does("PUT", &format!("/things/{child}/fields"), field).await;
     let place = json!({
@@ -160,6 +169,11 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) -> Shareable {
     let inside = upload(&who.session, space, &format!("Inside {word}.txt"), format!("In it: {word}").as_bytes()).await;
     let there = json!({ "move_to": { "space": of, "parent": folder } });
     who.does("PATCH", &format!("/files/{}", inside.id), there).await;
+    let attached = json!({ "add": [
+        { "type": "thing", "source": "files", "id": inside.id },
+        { "type": "web", "address": format!("https://{word}.example/"), "title": format!("Website {word}") },
+    ] });
+    who.does("POST", &format!("/attachments/home/{event}"), attached).await;
     let diary = format!("The diary says {word}.");
     let diary = upload(&who.session, space, &format!("Diary {word}.txt"), diary.as_bytes()).await;
     let seed = word.bytes().fold(7, |sum: u8, letter| sum.wrapping_mul(31).wrapping_add(letter));
@@ -302,6 +316,19 @@ async fn hands_out_a_task(who: &Somebody, word: &str) {
     who.does("POST", "/to-dos", json!({ "name": "Water the plants", "list": list, "source": source })).await;
 }
 
+/// Everybody at home sees this event, and nobody else that a file of one's own is attached to it.
+async fn attaches_to_what_everybody_sees(who: &Somebody, word: &str) {
+    let ticket = upload(&who.session, Audience::Private, &format!("Ticket {word}.txt"), word.as_bytes()).await;
+    let calendars: Vec<Value> = serde_json::from_slice(&who.ask("GET", "/calendars", None).await.unwrap()).unwrap();
+    let is_it = |one: &&Value| one["audience"] == "home" && one["content"]["type"] == "events";
+    let calendar = calendars.iter().find(is_it).map(id).expect("a calendar for the family");
+    let event = json!({
+        "calendar": calendar, "title": "Holiday", "when": { "type": "days", "first": today(), "last": today() },
+        "attachments": [{ "type": "thing", "source": "files", "id": ticket.id }],
+    });
+    who.does("POST", &format!("/calendar/events?time_zone={ZONE}"), event).await;
+}
+
 /// Emil and Anna talk where Leo is not: in a chat with only the two of them, and in one that the assistant is in as well.
 /// Leo talks with Emil.
 struct Talks {
@@ -427,6 +454,7 @@ const IS_SMALL: &[&str] = &[
     "size",
     "sort",
     "area",
+    "source",
     "part",
     "x",
     "y",
@@ -446,6 +474,7 @@ fn small_words(who: &Somebody, blank: &str) -> Option<Vec<String>> {
         "size" => vec!["small", "large"],
         "sort" => vec!["screenshot", "document", "receipt"],
         "area" => vec!["calendars", "files", "albums", "screens", "things", "contacts", "wiki"],
+        "source" => vec!["home", "files", "mail", "posts", "wiki", "memos", "conversations"],
         "part" => vec!["mail", "calendar"],
         blank if IS_SMALL.contains(&blank) => vec![],
         _ => return None,
@@ -543,8 +572,9 @@ async fn looks_again(who: &Somebody, ways: &[Way], child: &str, before: Option<&
     seen
 }
 
+/// With as many rows as the hub gives at once, because the newest come first and a lot is made here.
 fn table_called(name: &str) -> String {
-    format!("/tables/rows?time_zone={ZONE}&name={name}")
+    format!("/tables/rows?time_zone={ZONE}&most={MOST_TABLE_ROWS}&name={name}")
 }
 
 /// Adds the ids of what somebody can see by now and could not when they looked, such as what the hub has done for everyone.
@@ -688,6 +718,18 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         r#"{"from":"2020-01-01","to":"2030-01-01","time_zone":"UTC","calendars":["$id"]}"#,
     ),
     (
+        "POST",
+        "/attachments/{source}/{id}",
+        &["calendar/events", "files", "contacts", "mail/threads", "posts"],
+        r#"{"add":[{"type":"web","address":"https://mine.example/"}]}"#,
+    ),
+    (
+        "POST",
+        "/attachments/{source}/{id}",
+        &["calendar/events", "files"],
+        r#"{"remove":[{"type":"thing","source":"files","id":"$id"}]}"#,
+    ),
+    (
         "PUT",
         "/contacts/{id}",
         &[],
@@ -699,6 +741,8 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         &["contacts"],
         r#"{"id":"$id","audience":"home","name":"mine","phones":[],"emails":[],"addresses":[],"links":[]}"#,
     ),
+    ("PUT", "/contacts/{id}/people/{person}", &[], r#"{"role":"mine"}"#),
+    ("PUT", "/people/{id}/at-home", &["contacts"], r#"{"at_home":true}"#),
     ("PUT", "/things/{id}/fields", &[], r#"{"of":"home","title":"mine","is":"mine"}"#),
     ("PUT", "/contacts/{id}/picture/found", &[], r#"{"page":"https://quokka.example/team"}"#),
     ("PUT", "/places/{id}/shown", &[], r#"{"clock":true,"weather":true}"#),
@@ -914,8 +958,11 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
 ];
 
 /// People look after others, let them in and out and choose who is in a group, so these change something of somebody
-/// else on purpose. Other tests look at who may.
+/// else on purpose. Other tests look at who may. Only whoever sees somebody can say that they belong to this home.
 fn is_about_people(way: &Way) -> bool {
+    if way.path == "/people/{id}/at-home" {
+        return false;
+    }
     ["/people", "/auth", "/circles", "/setup", "/emergency-access", "/restore-points", "/hub", "/backups", "/devices"]
         .iter()
         .any(|start| way.path.starts_with(start))
@@ -1379,6 +1426,10 @@ impl Lived {
             hands_out_a_task(who, who.words[0]).await;
         }
         nothing_was(found);
+        // The hub looks at new events of the family for a while, which the others hear of.
+        for who in &people {
+            attaches_to_what_everybody_sees(who, who.words[0]).await;
+        }
         keeps(anna, &anna.audiences[2], SHARED, &child).await;
         let talks = Talks::begin(&people, devices.path()).await;
         tokio::time::sleep(Duration::from_secs(3)).await;
@@ -1501,6 +1552,8 @@ const WITHOUT_IDS: &[&str] = &[
     "/papers/place",
     "/photos/order/waiting/{space}",
     "/posts/looked",
+    // It only compares the words that somebody sends.
+    "/search/closest",
     // The notices of somebody else are in `tries_their_notices`.
     "/notices/bring-back",
     "/notices/press",

@@ -4,6 +4,8 @@
 //! type when they look for it, such as `font size, bigger text` for the text size, separated by commas. Those words are
 //! in English and Norwegian, like the ones that the hub reads dates in. Nobody ever sees them.
 
+use std::{borrow::Cow, ops::Range};
+
 use hub_words::search_key;
 
 /// How well something fits what somebody typed. The best is the least.
@@ -141,10 +143,15 @@ pub struct Typed {
 
 impl Typed {
     pub fn new(typed: &str) -> Self {
-        let whole = search_key(typed.trim());
+        let whole = key(typed.trim());
         let words: Vec<String> = words(&whole).collect();
         let that_matter = words.iter().filter(|word| *word != NEW[0] && !SMALL.contains(&word.as_str()));
         Self { that_matter: that_matter.cloned().collect(), words, whole }
+    }
+
+    /// Whether all of it is in the name of something, in any order.
+    pub fn names(&self, name: &str) -> bool {
+        matches!(self.fits(name, ""), Some(Fit::Begins | Fit::Has | Fit::HasWords))
     }
 
     /// How well something fits that has this name, and that people also call one of these. `None` if somebody looks for
@@ -153,7 +160,7 @@ impl Typed {
         if self.words.is_empty() {
             return None;
         }
-        let name = search_key(name);
+        let name = key(name);
         // Where a word begins: "keys" are not the passkeys.
         let mut places = name.match_indices(&self.whole).map(|(at, _)| at);
         match places.find(|at| !name[..*at].ends_with(char::is_alphanumeric)) {
@@ -171,7 +178,7 @@ impl Typed {
         if self.words.iter().all(|word| name.iter().any(|known| is_same(word, known))) {
             return Some(Fit::HasWords);
         }
-        let also = search_key(also);
+        let also = key(also);
         let phrases: Vec<&str> = also.split(',').map(str::trim).filter(|phrase| !phrase.is_empty()).collect();
         if phrases.contains(&&*self.whole) {
             return Some(Fit::Called);
@@ -207,6 +214,90 @@ impl Typed {
             () => None,
         }
     }
+
+    /// Where the words that matter are in a text of somebody, such as a message. `None` if one of them is missing.
+    pub fn found_in(&self, text: &str) -> Option<FoundIn> {
+        // One letter begins far too much.
+        if self.whole.chars().count() < 2 {
+            return None;
+        }
+        let wanted = if self.that_matter.is_empty() { &self.words } else { &self.that_matter };
+        let mut best: Vec<(f32, Range<usize>)> = vec![(0., 0..0); wanted.len()];
+        for (at, word) in words_and_places(text) {
+            for (best, typed) in best.iter_mut().zip(wanted) {
+                let fit = how_same(typed, &word);
+                if fit > best.0 {
+                    *best = (fit, at.clone());
+                }
+            }
+        }
+        if best.is_empty() || best.iter().any(|(fit, _)| *fit == 0.) {
+            return None;
+        }
+        let good = ALL_WORDS * best.iter().map(|(fit, _)| fit).sum::<f32>() / best.len() as f32;
+        let mut places: Vec<Range<usize>> = best.into_iter().map(|(_, at)| at).collect();
+        places.sort_by_key(|at| at.start);
+        places.dedup();
+        Some(FoundIn { places, good })
+    }
+
+    /// The same for the name of something, which is better the less else it says.
+    pub fn found_in_name(&self, name: &str) -> Option<f32> {
+        let found = self.found_in(name)?;
+        let share = found.places.len() as f32 / words_and_places(name).count() as f32;
+        Some(found.good + (1. - ALL_WORDS) * share)
+    }
+
+    /// Whether the first name of somebody is among the words.
+    pub fn has_first_name(&self, name: &str) -> bool {
+        words_and_places(name).next().is_some_and(|(_, first)| self.words.iter().any(|word| *word == first))
+    }
+}
+
+/// What the hub gives a text that has all words, from 0 to 1. A name that says nothing else gets all of it.
+const ALL_WORDS: f32 = 0.81;
+
+/// See [`Typed::found_in`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct FoundIn {
+    /// Where they are, from the first to the last.
+    pub places: Vec<Range<usize>>,
+    /// How good that is, on the same scale as what the hub finds.
+    pub good: f32,
+}
+
+/// The words of a text as they are compared, and where they are in it.
+fn words_and_places(text: &str) -> impl Iterator<Item = (Range<usize>, Cow<'_, str>)> {
+    let is_word = |letter: char| letter.is_alphanumeric() || is_mark(letter);
+    text.split(move |letter| !is_word(letter)).filter(|word| !word.is_empty()).map(move |word| {
+        let at = word.as_ptr() as usize - text.as_ptr() as usize;
+        let is_plain = word.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
+        (at..at + word.len(), if is_plain { Cow::Borrowed(word) } else { Cow::Owned(search_key(word)) })
+    })
+}
+
+/// An accent that is a letter of its own.
+fn is_mark(letter: char) -> bool {
+    ('\u{300}'..='\u{36f}').contains(&letter)
+}
+
+/// How much a word is the one that somebody typed, or begins with it, or has it in it.
+fn how_same(typed: &str, known: &str) -> f32 {
+    /// Shorter words are in many longer ones by chance.
+    const SHORTEST_PART: usize = 4;
+    let share = typed.len() as f32 / known.len().max(1) as f32;
+    match () {
+        () if typed == known => 1.,
+        () if known.starts_with(typed) => 0.9 + 0.1 * share,
+        () if is_same(typed, known) => 0.9,
+        () if typed.len() >= SHORTEST_PART && known.contains(typed) => 0.5 + 0.4 * share,
+        () => 0.,
+    }
+}
+
+/// How words are compared here. Most people type "whats new" for "what's new".
+fn key(text: &str) -> String {
+    search_key(text).replace('\'', "")
 }
 
 fn words(text: &str) -> impl Iterator<Item = String> {
@@ -282,11 +373,26 @@ mod tests {
     }
 
     #[test]
+    fn a_sentence_can_be_the_name_of_something() {
+        for typed in ["fill in the form", "Fill in the school form", "fill in the form for school"] {
+            assert!(Typed::new(typed).names("Fill in the form for school"), "{typed}");
+        }
+        assert!(!Typed::new("remind me to fill in the form").names("Fill in the form for school"));
+    }
+
+    #[test]
     fn a_word_can_be_two() {
         for typed in ["todo", "to do", "to-do", "ToDo"] {
             assert_eq!(fits(typed, "To-do", ""), Some(Fit::Begins), "{typed}");
         }
         assert_eq!(fits("address", "Location of your home", "our address, we moved"), Some(Fit::Means));
+    }
+
+    #[test]
+    fn an_apostrophe_can_be_left_out() {
+        for typed in ["whats new", "what's new", "What’s new"] {
+            assert_eq!(fits(typed, "Updates", "new version, what's new, changelog"), Some(Fit::Called), "{typed}");
+        }
     }
 
     #[test]
@@ -305,5 +411,30 @@ mod tests {
         assert_eq!(fits("calender", "Calendar", ""), Some(Fit::Misspelled));
         assert_eq!(fits("lunch", "Open at startup", "launch"), None);
         assert_eq!(fits("password", "Passport", ""), None);
+    }
+
+    #[test]
+    fn all_words_have_to_be_in_a_text() {
+        let text = "Perfect! I'll order the cake on Tuesday, sjokoladekake på kafé";
+        let found = |typed: &str| {
+            let found = Typed::new(typed).found_in(text)?;
+            Some(found.places.into_iter().map(|at| &text[at]).collect::<Vec<_>>())
+        };
+        assert_eq!(found("order the cake"), Some(vec!["order", "cake"]));
+        assert_eq!(found("cake tues"), Some(vec!["cake", "Tuesday"]));
+        assert_eq!(found("cakes"), Some(vec!["cake"]));
+        assert_eq!(found("kake"), Some(vec!["sjokoladekake"]));
+        assert_eq!(found("KAFE"), Some(vec!["kafé"]));
+        for other in ["order a pizza", "ake", "c", ""] {
+            assert_eq!(found(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_says_nothing_else_is_better() {
+        let good = |typed, name| Typed::new(typed).found_in_name(name).unwrap();
+        assert!(good("family", "Family") > good("rose", "Rose's birthday"));
+        assert!(good("rose", "Rose Hill") > good("ros", "Rose Hill"));
+        assert!(good("summer house", "Summer house") > 0.99);
     }
 }

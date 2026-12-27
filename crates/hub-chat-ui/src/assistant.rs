@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task};
+use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Task, Window};
 use hub_app::{
     Account, AskHub, InTab, Loaded, can_restore, failure, is_somebody_here, keep, on_ai_news, on_change, online,
     set_badges,
@@ -30,7 +30,7 @@ use hub_views::conversations::{self, Conversations};
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::{ASSISTANT, news::old_news, page::window_of};
+use crate::{ASSISTANT, deleting, news::old_news, page::window_of};
 
 pub struct Assistant {
     status: Loaded<AiStatus>,
@@ -373,13 +373,34 @@ impl Assistant {
         cx.notify();
     }
 
-    pub(crate) fn delete(&mut self, id: Uuid, cx: &mut Context<Self>) {
+    /// Deletes a chat, after a question if the assistant remembers something from it.
+    pub(crate) fn ask_to_delete(&self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let ai = Account::session(cx).ai();
+        let memories = self.ask(async move { ai.memories(id).await }, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let memories = memories.await?;
+            this.update_in(cx, |this, window, cx| match memories.is_empty() {
+                true => this.delete(id, false, cx),
+                false => {
+                    let title = this.conversation(id).map(|chat| chat.title.clone()).filter(|title| !title.is_empty());
+                    let title = title.unwrap_or_else(|| "New chat".into());
+                    deleting::ask(id, title.into(), memories, window, cx);
+                }
+            })
+            .ok()
+        })
+        .detach();
+    }
+
+    /// Undo restores the memories as well.
+    pub(crate) fn delete(&mut self, id: Uuid, with_memories: bool, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
         // It leaves the list on all devices when the hub says that it is gone.
-        let deleted = self.ask(async move { ai.delete(id).await }, cx);
+        let deleted = self.ask(async move { ai.delete(id, with_memories).await }, cx);
         cx.spawn(async move |_, cx| {
             let DeletedBy { change } = deleted.await?;
-            cx.update(|cx| can_restore("Chat deleted", change, cx));
+            let words = if with_memories { "Chat deleted with its memories" } else { "Chat deleted" };
+            cx.update(|cx| can_restore(words, change, cx));
             Some(())
         })
         .detach();

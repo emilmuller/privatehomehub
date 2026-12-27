@@ -8,6 +8,7 @@ pub mod activity;
 pub mod ai;
 pub mod apps;
 pub mod arrival;
+pub mod attachments;
 mod audience;
 mod away;
 pub mod background;
@@ -80,7 +81,7 @@ pub use link::{HubLink, LinkError};
 pub use live::Changed;
 pub use messages::*;
 pub use names::{
-    NameError, clean_name, file_name, free_name, is_device, normalize_password, normalize_username, numbered,
+    NameError, clean_name, file_name, free_name, is_device, normalize_password, normalize_username, numbered, renamed,
     safe_name, split_name,
 };
 pub use place::{

@@ -6,11 +6,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Div, EntityId, FontWeight, Pixels, Role, SharedString, Stateful, Window, div, px,
 };
-use hub_app::HomePeople;
-use hub_client::protocol::screens::{Act, Color, Column, Item, Tag};
+use hub_app::{HomePeople, stands};
+use hub_client::protocol::{
+    screens::{Act, Color, Column, Item, Tag},
+    search::Named,
+};
 use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, HomeTile, Icon, LEAST_FACE, LineAbove, Nearby, OnGlass, Reachable, Scrolls,
-    Style, StyledText, Tick, glass, high, in_order, page_width, up_and_down, wide,
+    Style, StyledText, Tick, glass, high, in_order, page_width, region, up_and_down, wide,
 };
 use serde_json::{Map, Value};
 
@@ -83,6 +86,12 @@ fn keys(items: &[Item], path: &str) -> Vec<String> {
     keys.collect()
 }
 
+/// Such as `Tomorrow at 09:00`.
+fn words_of(tag: &Tag) -> String {
+    let time = tag.time.map(|time| region().time(time));
+    time.map_or(tag.text.clone(), |time| format!("{} at {time}", tag.text))
+}
+
 impl Draw<'_, '_, '_> {
     /// The words that stand out in a line. Those that lead somewhere have a light of their own under the pointer. The
     /// others are only words in a list, as due dates on a Mac are, and labels on a board.
@@ -103,7 +112,8 @@ impl Draw<'_, '_, '_> {
             None => (c.subtle_hover, c.selected, c.text_secondary),
         };
         let sign = tag.icon.as_deref().map(|name| icon(name).size(px(13.)).text_color(text));
-        let words = div().min_w_0().truncate().child(tag.text.clone());
+        let said = words_of(tag);
+        let words = div().min_w_0().truncate().child(said.clone());
         let shape = div()
             .id(SharedString::from(id.to_owned()))
             .flex()
@@ -121,7 +131,7 @@ impl Draw<'_, '_, '_> {
         let Some(press) = tag.press.clone() else { return shape.into_any_element() };
         shape
             .role(Role::Link)
-            .aria_label(tag.text.clone())
+            .aria_label(said)
             .cursor_pointer()
             .hover(move |this| this.bg(lit))
             .reachable(self.cx)
@@ -182,7 +192,7 @@ impl Draw<'_, '_, '_> {
         let tags = item.tags.iter().filter(|_| !is_narrow && !done).map(|tag| {
             let color = tag.color.filter(|color| *color != Color::Gray);
             let color = color.map_or(c.text_secondary, |color| ink(color, &style));
-            div().flex_none().max_w(px(120.)).truncate().text_caption(&style).text_color(color).child(tag.text.clone())
+            div().flex_none().max_w(px(120.)).truncate().text_caption(&style).text_color(color).child(words_of(tag))
         });
         let end = item.end.clone().map(|end| {
             div().flex_none().max_w(px(120.)).truncate().text_caption(&style).text_color(c.text_secondary).child(end)
@@ -264,7 +274,8 @@ impl Draw<'_, '_, '_> {
         let (links, tags): (Vec<_>, Vec<_>) =
             is_link.zip(self.tags(item, key, false)).partition(|(is_link, _)| *is_link);
         let end = item.end.clone().map(|end| div().text_body(&style).text_color(c.text_secondary).child(end));
-        let mut ends: Vec<_> = tags.into_iter().map(|(_, tag)| tag).collect();
+        let mut ends: Vec<_> = self.paperclip(item).into_iter().collect();
+        ends.extend(tags.into_iter().map(|(_, tag)| tag));
         ends.extend(end.map(IntoElement::into_any_element));
         // Where there is little room, the buttons take the place of what stands there otherwise, not of the title.
         let is_narrower = |width| self.page.room() != Room::Page || page_width(self.window, self.cx) < wide(width);
@@ -317,6 +328,24 @@ impl Draw<'_, '_, '_> {
             .children(beside.into_iter().map(|(_, link)| link))
             .children(ends.into_iter().map(|end| div().flex_none().child(end)));
         self.pressable(row, &item.title, item.press.as_ref()).into_any_element()
+    }
+
+    /// Says how many things are attached to what it stands for, if there are any.
+    fn paperclip(&mut self, item: &Item) -> Option<AnyElement> {
+        let there = stands(&Named::thing(item.attachments?), self.cx)??;
+        let color = self.style.colors.text_tertiary;
+        (there.attachments > 0).then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(3.))
+                .text_caption(&self.style)
+                .text_color(color)
+                .child(Icon::Attach.size(px(13.)).text_color(color))
+                .child(there.attachments.to_string())
+                .into_any_element()
+        })
     }
 
     /// Lets the whole of it be pressed. `name` is what a screen reader says.
@@ -465,17 +494,20 @@ impl Draw<'_, '_, '_> {
         let group = SharedString::from(format!("{key} card"));
         let buttons = self.small_buttons(item, key, &group, None);
         let tags = self.tags(item, key, true);
-        let foot = (!item.tags.is_empty() || item.end.is_some() || buttons.is_some()).then(|| {
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.))
-                .children(tags)
-                .child(div().flex_1())
-                .children(buttons)
-                .children(item.end.clone().map(|end| div().text_caption(&style).child(end)))
-        });
+        let paperclip = self.paperclip(item);
+        let foot =
+            (!item.tags.is_empty() || paperclip.is_some() || item.end.is_some() || buttons.is_some()).then(|| {
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.))
+                    .children(tags)
+                    .children(paperclip)
+                    .child(div().flex_1())
+                    .children(buttons)
+                    .children(item.end.clone().map(|end| div().text_caption(&style).child(end)))
+            });
         let card = div()
             .id(SharedString::from(key.to_owned()))
             .group(group)

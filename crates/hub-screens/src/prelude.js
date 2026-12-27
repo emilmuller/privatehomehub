@@ -161,6 +161,7 @@
         agenda: (from, until, more = {}) => ({ part: 'agenda', from, until, ...more }),
         photos: (which, more) => ({ part: 'photos', ...found(which), ...more }),
         files: (which, more) => ({ part: 'files', ...found(which), ...more }),
+        attachments: (id, more = {}) => ({ part: 'attachments', id, ...more }),
         devices: (which = {}, more) => ({ part: 'devices', ...(Array.isArray(which) ? { ids: which } : which), ...more }),
         drawing: (svg, about = '') => ({ part: 'drawing', svg, about }),
         on_device,
@@ -183,12 +184,41 @@
             const away = days_until(text), then = date(text);
             if (away >= -1 && away <= 1) return ['Yesterday', 'Today', 'Tomorrow'][away + 1];
             if (away > 1 && away < 7) return WEEKDAYS[then.getUTCDay()];
-            const year = then.getUTCFullYear() === date(today).getUTCFullYear() ? '' : ` ${then.getUTCFullYear()}`;
+            // Nobody needs the year for a day in January when it is December.
+            const is_clear = then.getUTCFullYear() === date(today).getUTCFullYear() || Math.abs(away) < 180, year = is_clear ? '' : ` ${then.getUTCFullYear()}`;
             return `${then.getUTCDate()} ${MONTHS[then.getUTCMonth()]}${year}`;
         },
         next_day: (repeat, first, after = null) => dates(repeat, first, { ask: 'next', after }),
         repeat_days: (repeat, first, from, to) => dates(repeat, first, { ask: 'days', from, to }),
         repeat_text: (repeat, first = today) => dates(repeat, first, { ask: 'text' }),
+        /// A question about many things to which only an AI knows the answer, see guide.md. `of` is what it said about one of
+        /// them so far, and `ask` says in a rule which ones there are.
+        judgment: ({ title, question, answers }) => {
+            const possible = Object.keys(answers), known = new Map();
+            const asked = [question, ...possible.map(answer => `- ${answer}: ${answers[answer]}`)].join('\n');
+            const words = thing => String(thing).trim().slice(0, 300);
+            return {
+                of(thing, place = everywhere[0]) {
+                    if (!known.has(place)) {
+                        const all = place.sql`select thing, answer from judgments where question = ${asked} and answer is not null`;
+                        known.set(place, new Map(all.map(one => [one.thing, one.answer])));
+                    }
+                    const answer = known.get(place).get(words(thing));
+                    return possible.includes(answer) ? answer : undefined;
+                },
+                ask(things) {
+                    const all = [...new Set(things.map(words))].filter(Boolean);
+                    if (all.length) sql`
+                        insert into judgments (question, title, answers, thing)
+                        select ${asked}, ${title}, ${possible}::text[], unnest(${all}::text[])
+                        on conflict (question, thing) do update set wanted_on = current_date where judgments.wanted_on < current_date`;
+                },
+            };
+        },
+        /// What most families buy, with the words before it, such as `buy `.
+        words_to_buy: () => call_hub('things', { text: null, words: [] }),
+        /// Every single thing in a text such as "Buy milk, eggs and bread".
+        things_in: (text, words) => call_hub('things', { text: String(text), words }),
     });
 
     let remembered = {};

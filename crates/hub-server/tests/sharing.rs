@@ -13,7 +13,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         Audience, ChangeFile, Destination, File, FileKind, NewAlbum, NewFolder, NewUpload, PreviewSize, ProblemCode,
-        Replaces, UploadState,
+        Replaces, SameName, UploadState,
         activity::{By, Filter, Item as ActivityItem},
         calendar::*,
         homes::{ALBUMS, Access, FILES, OtherHome, Received, SCREENS},
@@ -74,7 +74,6 @@ fn event(calendar: Uuid, title: &str, day: Date) -> EventDetails {
         reminders: vec![45],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     }
 }
@@ -122,7 +121,14 @@ async fn change(session: &Session, id: Uuid, change: impl FnOnce(&mut EventDetai
     let event = session.event(id).await.unwrap();
     let mut details = event.details;
     change(&mut details);
-    let edit = EditEvent { version: event.version, scope: Scope::All, original: None, undo: None, details };
+    let edit = EditEvent {
+        version: event.version,
+        scope: Scope::All,
+        original: None,
+        undo: None,
+        details,
+        attachments: Default::default(),
+    };
     session.change_event(id, &edit).await.unwrap()
 }
 
@@ -423,6 +429,7 @@ async fn a_folder_of_one_home_is_open_to_another() {
             replaces: Some(Replaces { file: file.id, content: was.into() }),
             history: None,
             unsorted: false,
+            same_name: SameName::Both,
         };
         let mut file = tempfile::tempfile().unwrap();
         std::io::Write::write_all(&mut file, content).unwrap();

@@ -286,9 +286,12 @@ impl Files {
             return Err(FilesError::BadRequest("The face is outside the photo".into()));
         }
         let (person, home, name) = match tag.who {
-            Tagged::Person(id) => (id, None, self.0.home.person(id).await?.ok_or(FilesError::NotFound)?.name),
+            // Whoever tags somebody doesn't have to know whether they are at home.
+            Tagged::Person(id) | Tagged::Contact(id) => match self.0.home.person(id).await? {
+                Some(person) => (id, None, person.name),
+                None => return self.tag_contact(viewer, &photo, id, tag.face).await,
+            },
             Tagged::Elsewhere { home, person } => (person, Some(home), clean_name(&tag.name)?),
-            Tagged::Contact(contact) => return self.tag_contact(viewer, &photo, contact, tag.face).await,
         };
         let row: TagRow = sqlx::query_as(
             "insert into tags (item, person, home, name, face_x, face_y, face_w, face_h, confirmed, tagged_by)

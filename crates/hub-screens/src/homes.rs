@@ -22,7 +22,7 @@ use axum::{
 };
 use futures::future::BoxFuture;
 use hub_home::reads::tables_in;
-use hub_homes::{FromHome, Gave, Got, HomeNews, Homes, HomesError, Parcel, Shareable, Shared, Sharer, Thing};
+use hub_homes::{FromHome, Gave, Got, HomeNews, Homes, HomesError, Outsider, Parcel, Shareable, Shared, Sharer, Thing};
 use hub_live::To;
 use hub_protocol::{
     Audience, HomeOf, ProblemCode, clean_name,
@@ -177,7 +177,8 @@ impl Screens {
     /// Somebody from another home looks at a page of this one, or does something there.
     async fn visited(&self, from: &FromHome, id: Uuid, visit: Visit) -> Result<Look, ScreenError> {
         let Visit { touch: Touch { state, act, on, time_zone, .. }, name } = visit;
-        let given = self.homes.given(from.id, SCREENS, &id.to_string()).await?.ok_or(ScreenError::NotFound)?;
+        let given =
+            self.homes.given(Outsider::Home(from.id), SCREENS, &id.to_string()).await?.ok_or(ScreenError::NotFound)?;
         let can_edit = given.access == Access::Edit;
         if on.is_some() || (act.is_some() && !can_edit) {
             return Err(ScreenError::Forbidden("Only the home this page belongs to can do that".into()));
@@ -218,7 +219,7 @@ impl Screens {
         }
         let mut look = ran.looks.pop().ok_or(ScreenError::NotFound)?;
         bring_libraries(&self.libraries, &mut look).await;
-        self.homes.gave(from.id, SCREENS, &id.to_string(), Gave::ItsState);
+        self.homes.gave(Outsider::Home(from.id), SCREENS, &id.to_string(), Gave::ItsState);
         Ok(outward(look, can_edit))
     }
 
@@ -403,6 +404,7 @@ impl Harmless {
             | Part::Agenda { .. }
             | Part::Photos { .. }
             | Part::Files { .. }
+            | Part::Attachments { .. }
             | Part::Devices { .. }
             | Part::Unknown => return None,
         })
@@ -437,7 +439,7 @@ impl Harmless {
         let mut tags: Vec<Tag> = item.tags.into_iter().map(|tag| Tag { press: self.press(tag.press), ..tag }).collect();
         // Somebody here can have the same name, and this is not their portrait.
         let names = item.person.into_iter().chain(item.people);
-        tags.extend(names.map(|text| Tag { text, color: None, icon: None, press: None }));
+        tags.extend(names.map(|text| Tag { text, time: None, color: None, icon: None, press: None }));
         Item {
             tags,
             person: None,
@@ -453,6 +455,7 @@ impl Harmless {
             color: item.color,
             checked: item.checked,
             end: item.end,
+            attachments: None,
         }
     }
 
@@ -461,7 +464,8 @@ impl Harmless {
     }
 
     fn form(&self, form: Form) -> Option<Form> {
-        Some(Form { done: self.act(form.done)?, ..form })
+        // What is attached to something here is no part of what somebody shares.
+        Some(Form { done: self.act(form.done)?, attachments: None, ..form })
     }
 
     fn press(&self, act: Option<Act>) -> Option<Act> {

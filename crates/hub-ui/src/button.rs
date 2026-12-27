@@ -476,6 +476,8 @@ pub struct Link {
     on_click: OnClick,
     in_text: bool,
     comes_last: bool,
+    /// What it opened is still there.
+    held: bool,
 }
 
 impl Link {
@@ -484,7 +486,19 @@ impl Link {
         label: impl Into<SharedString>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), label: label.into(), on_click: Rc::new(on_click), in_text: false, comes_last: false }
+        Self {
+            id: id.into(),
+            label: label.into(),
+            on_click: Rc::new(on_click),
+            in_text: false,
+            comes_last: false,
+            held: false,
+        }
+    }
+
+    /// One that opens a flyout, which takes care of the click.
+    pub fn opens(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self::new(id, label, |_, _, _| {})
     }
 
     /// Stands for a name among other words, which can be too long for its place and goes on in the next line.
@@ -498,6 +512,17 @@ impl Link {
     pub fn comes_last(mut self) -> Self {
         self.comes_last = true;
         self
+    }
+}
+
+impl Selectable for Link {
+    fn selected(mut self, selected: bool) -> Self {
+        self.held = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.held
     }
 }
 
@@ -522,7 +547,8 @@ impl RenderOnce for Link {
             .text_color(style.colors.accent_text)
             .cursor_pointer()
             .track_focus(&handle)
-            .hover(|this| this.bg(style.colors.subtle_hover))
+            .when(self.held, |this| this.bg(style.colors.subtle_pressed))
+            .when(!self.held, |this| this.hover(|this| this.bg(style.colors.subtle_hover)))
             .active(|this| this.bg(style.colors.subtle_pressed))
             .on_click(move |event, window, cx| on_click(event, window, cx))
             .child(self.label)

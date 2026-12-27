@@ -31,14 +31,13 @@ pub struct SaveFieldInput {
     /// Only the value, the way people write it, and a day like 2026-03-04. Left out, the field is removed.
     #[serde(default)]
     value: Option<String>,
-    /// What it is about, in one word, such as "car", if there is nothing with this name yet. It is made then.
+    /// In one word what it is about, such as "car", if there is nothing with this name yet. It is made then.
     #[serde(default)]
     kind: Option<String>,
     /// Only the people of this conversation when left out.
     #[serde(default)]
     visible_to: Option<Place>,
-    /// What says so, if you have read it somewhere: a memo, a document, an email, a website. People see it beside the
-    /// field. Leave it out for what the person has just told you.
+    /// What says so, if you have read it somewhere. Not for what the person has just told you.
     #[serde(default)]
     sources: Vec<SourceInput>,
 }
@@ -85,8 +84,8 @@ impl Job for SaveField {
     type Input = SaveFieldInput;
     const NAME: &'static str = "save_field";
     const ABOUT: &'static str = "Saves a detail about a person or any other thing at home that someone will look up or \
-        copy, as a field of it. The app shows it on their page, and it needs no table. A field that is there gets the new \
-        value, and a new one is made. One field for each call. Never save passwords, codes or the numbers of cards.";
+        copy, as a field of it. It needs no table. A new value replaces the old one. One field for each call. Never save \
+        passwords, codes or the numbers of cards.";
     const CHANGES: bool = true;
     const UNASKED: Option<Area> = Some(Area::Plans);
 
@@ -183,9 +182,13 @@ async fn thing(account: &Account, there: &hub_home::Home, input: &SaveFieldInput
     }
     match (&found[..], input.kind.as_deref().map(str::trim).filter(|kind| !kind.is_empty())) {
         ([thing], _) => Ok(thing.clone()),
-        ([], Some(kind)) => {
-            Ok(Thing { id: Uuid::now_v7(), kind: kind.to_lowercase(), name: about.to_owned(), table: None })
-        }
+        ([], Some(kind)) => Ok(Thing {
+            id: Uuid::now_v7(),
+            kind: kind.to_lowercase(),
+            name: about.to_owned(),
+            table: None,
+            is_at_home: false,
+        }),
         ([], None) => Err(Failure(format!(
             "There is nothing called “{about}” that the people who would see this field know of. Look for its name with \
              search, or say in kind what it is"

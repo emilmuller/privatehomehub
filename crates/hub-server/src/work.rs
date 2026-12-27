@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use hub_agent::Agents;
+use hub_attachments::Attachments;
 use hub_backup::Backups;
 use hub_calendar::Calendars;
 use hub_chat_ai::ChatAi;
@@ -12,9 +13,11 @@ use hub_files::Files;
 use hub_front::Fronts;
 use hub_home::{Entry, Journal, PrivateHome, PrivateHomes};
 use hub_homes::Homes;
+use hub_jobs::Jobs;
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_papers::Reader;
+use hub_postgres::Engine;
 use hub_posts::Posts;
 use hub_screens::Screens;
 use hub_search_models::Models;
@@ -24,7 +27,7 @@ use hub_weather::WeatherService;
 use hub_wiki::Wikis;
 use jiff::SignedDuration;
 
-use crate::{app::App, circles, databases::Databases, emergency, erase, jobs::Jobs, meetings, relay::Relay, with_ai};
+use crate::{app::App, circles, databases::Databases, emergency, erase, meetings, relay::Relay, with_ai};
 
 /// Begins all of it. The first ones stop first, while the rest can still take what they have.
 pub async fn begin(
@@ -65,9 +68,13 @@ pub async fn begin(
     });
     first_jobs.keep("Assistant", app.chat_ai.clone(), ChatAi::work);
     let mut jobs = Jobs::new(&app.crashes);
+    if let Some(engine) = databases.engine() {
+        jobs.keep("Storage and backup", engine, Engine::keep_running);
+    }
     jobs.keep("Storage and backup", app.backups.clone(), Backups::work);
     jobs.keep("Messages", app.messages.clone(), Messages::work);
     jobs.keep("Home", app.days.clone(), Days::work);
+    jobs.keep("Calendar", app.days.clone(), Days::keep_absences);
     jobs.keep("Home", app.fronts.clone(), Fronts::work);
     jobs.keep("Document reading", (app.papers.clone(), readers), |(papers, readers)| papers.work(readers));
     jobs.keep("Mail", app.mail.clone(), Mail::work);
@@ -80,6 +87,7 @@ pub async fn begin(
         index.work(audiences, live)
     });
     jobs.keep("Search", app.search_models.clone(), Models::work);
+    jobs.keep("Search", app.attachments.clone(), Attachments::work);
     jobs.keep("Wiki", app.wikis.clone(), Wikis::work);
     jobs.keep("Sign-in and security", app.vault.clone(), emergency::count_hours);
     jobs.keep("People", app.clone(), circles::sweep);

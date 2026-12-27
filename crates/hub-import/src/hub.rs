@@ -1,14 +1,15 @@
 //! What another hub exported. Most of it is in files that people read, too, but a folder of its own has all of it the way
 //! the hub knows it, see [`hub_client::protocol::data`]. So this reads only that, and the files.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hub_client::protocol::{
     Audience, Post,
     ai::Schedule,
+    attachments::WithAttachments,
     data::{
-        ASSISTANT, DATA, DataCopy, FILES, FOR_ANOTHER_HUB, FilesCopy, MAIL, MESSAGES, MailCopy, MessagesCopy, POSTS,
-        TASKS, WIKI, WIKI_FILES,
+        ASSISTANT, ATTACHED, DATA, DataCopy, FILES, FOR_ANOTHER_HUB, FilesCopy, MAIL, MESSAGES, MailCopy, MessagesCopy,
+        POSTS, TASKS, WIKI, WIKI_FILES,
     },
     wiki::WikiPage,
 };
@@ -157,6 +158,12 @@ fn read(bundle: &Bundle, (container, top): &(String, String), taken: &mut Taken,
             things.posts.push(Several { count, file: id });
         }
     }
+    if let Some(id) = exact(ATTACHED)
+        && let Some(all) = parsed::<Vec<WithAttachments>>(bundle, id, things)
+    {
+        let count = all.iter().map(|with| with.attachments.len()).sum();
+        things.attachments.push(Several { count, file: id });
+    }
     for (path, id) in &ids {
         if path.starts_with(FOR_ANOTHER_HUB) || TO_READ.iter().any(|folder| path.starts_with(folder)) {
             taken.take(*id);
@@ -182,14 +189,36 @@ fn parsed<T: DeserializeOwned>(bundle: &Bundle, id: Id, things: &mut Things) -> 
     }
 }
 
+/// How many there are of each kind. Whoever is at home in the hub that this is from, or only stands in for somebody else,
+/// does not count.
 fn kinds(copy: &DataCopy) -> BTreeMap<String, usize> {
     #[derive(Deserialize)]
     struct Entity {
+        id: Uuid,
         kind: String,
     }
+    #[derive(Deserialize)]
+    #[serde(default)]
+    struct Who {
+        id: Uuid,
+        at_home: bool,
+        stands_in: bool,
+    }
+    impl Default for Who {
+        fn default() -> Self {
+            // Before there was a difference, everybody was at home.
+            Self { id: Uuid::nil(), at_home: true, stands_in: false }
+        }
+    }
+    let rows =
+        |name: &'static str| copy.tables.iter().filter(move |table| table.name == name).flat_map(|table| &table.rows);
+    let who = rows("people").chain(rows("organizations")).filter_map(|row| serde_json::from_str::<Who>(row.get()).ok());
+    let others: HashSet<Uuid> = who.filter(|who| who.at_home || who.stands_in).map(|who| who.id).collect();
     let mut kinds = BTreeMap::new();
-    for row in copy.tables.iter().filter(|table| table.name == "entities").flat_map(|table| &table.rows) {
-        if let Ok(Entity { kind }) = serde_json::from_str(row.get()) {
+    for row in rows("entities") {
+        if let Ok(Entity { id, kind }) = serde_json::from_str(row.get())
+            && !others.contains(&id)
+        {
             *kinds.entry(kind).or_default() += 1;
         }
     }

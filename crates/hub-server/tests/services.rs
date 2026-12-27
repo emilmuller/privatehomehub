@@ -87,7 +87,6 @@ async fn a_service_cannot_read_what_it_keeps() {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     };
     emil.add_event(&appointment).await.unwrap();
@@ -98,6 +97,7 @@ async fn a_service_cannot_read_what_it_keeps() {
         key: Some("the key for the AI".into()),
         has_key: true,
         account: None,
+        passes_on: false,
     };
     emil.ai().change_settings(&AiSettings { providers: vec![provider], ..AiSettings::default() }).await.unwrap();
 

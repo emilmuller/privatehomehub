@@ -1,7 +1,11 @@
 //! Things of the home that a part only refers to, such as an event or a photo.
 
-use gpui_kit::{AnyView, App, Context, Corners, Global, Pixels, Window};
-use hub_client::protocol::{design::Photo, screens::Part};
+use gpui_kit::{AnyView, App, Context, Corners, Global, Pixels, Task, Window};
+use hub_client::{
+    Error,
+    protocol::{attachments::ChangeAttachments, design::Photo, screens::Part},
+};
+use uuid::Uuid;
 
 use crate::Live;
 
@@ -54,6 +58,31 @@ pub fn draws(part: Draws, cx: &mut App) {
 pub fn view(part: &Part, window: &mut Window, cx: &mut Context<Live>) -> Option<AnyView> {
     let known = cx.default_global::<Known>().0.clone();
     known.into_iter().find_map(|draw| draw(part, window, cx))
+}
+
+/// What is attached to the thing that a form is about.
+pub trait Attached {
+    /// Shows it, with everything to change it. None of that is saved yet.
+    fn view(&self) -> AnyView;
+    /// Uploads what is new. The answer is what to save.
+    fn upload(&self, cx: &mut App) -> Task<Result<ChangeAttachments, Error>>;
+}
+
+/// Makes it for the thing with this id, which the hub may not know yet.
+pub type Attaches = fn(Uuid, &mut App) -> Box<dyn Attached>;
+
+struct AttachesIn(Attaches);
+
+impl Global for AttachesIn {}
+
+/// Lets a crate draw what is attached to something in a form. Called once, when the app starts.
+pub fn attaches(attaches: Attaches, cx: &mut App) {
+    cx.set_global(AttachesIn(attaches));
+}
+
+pub fn attached_to(id: Uuid, cx: &mut App) -> Option<Box<dyn Attached>> {
+    let attaches = cx.try_global::<AttachesIn>()?.0;
+    Some(attaches(id, cx))
 }
 
 /// Draws one photo that fills its place, with these corners. The last one says whether a click on it opens it.

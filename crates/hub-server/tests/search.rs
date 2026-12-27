@@ -47,7 +47,6 @@ fn event(calendar: Uuid, title: &str, notes: &str) -> EventDetails {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     }
 }

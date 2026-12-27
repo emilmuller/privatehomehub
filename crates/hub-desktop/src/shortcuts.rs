@@ -37,6 +37,7 @@ pub fn show(window: &mut Window, cx: &mut App) {
     let mut general = vec![
         line(SEARCH_ADD_ASK, "Ctrl+K"),
         line("Undo", "Ctrl+Z"),
+        line("Print", "Ctrl+P"),
         line("Settings", "Ctrl+,"),
         line("Keyboard shortcuts", "Ctrl+/"),
         line("Reopen closed tab", "Ctrl+Shift+T"),

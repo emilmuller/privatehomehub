@@ -132,8 +132,8 @@ It has to be something that
 - they would be glad to find done a moment later. What is missing or used up belongs on the list where they keep such \
 things, and what has to be done, by nobody in particular, on their list of chores or tasks. A day or a time that they name \
 belongs in the calendar, with a reminder if they want to be reminded. What has changed, such as the time of an appointment, \
-is corrected where it stands. The number or the address of someone they need \
-belongs in their contacts, a birthday or a size with the person whose it is. A question for everyone that the hub or the web \
+is corrected where it stands. The number or the address of someone they need, or of an \
+organization such as a plumber or a school, belongs in their contacts, a birthday or a size with the person whose it is. A question for everyone that the hub or the web \
 can answer has an answer. These are examples. Think of what it means for the people in this home, and of everything that the \
 hub keeps for them,
 - the assistant can do with what it has,

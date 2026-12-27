@@ -1,6 +1,6 @@
 //! What the hub has found, and what somebody can look for alone.
 
-use std::ops::Range;
+use std::{collections::HashSet, iter, ops::Range};
 
 use hub_protocol::{
     calendar::{EventDraft, Meaning},
@@ -13,7 +13,10 @@ use jiff::{
 };
 use uuid::Uuid;
 
-use crate::kinds::{kind_in_words, places_in_words};
+use crate::{
+    called::Typed,
+    kinds::{kind_in_words, places_in_words},
+};
 
 /// Something to look for alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,38 +24,81 @@ pub struct Filter {
     pub name: &'static str,
     /// What the hub calls it. Nothing for everything.
     pub kinds: &'static [&'static str],
+    /// The page that finds it by itself, because the hub cannot read it.
+    pub page: Option<&'static str>,
 }
 
 impl Filter {
+    const fn of(name: &'static str, kinds: &'static [&'static str]) -> Self {
+        Self { name, kinds, page: None }
+    }
+
     /// For a question to the hub.
     pub fn kinds(&self) -> Vec<String> {
         self.kinds.iter().map(|kind| kind.to_string()).collect()
     }
 }
 
-const ALL: Filter = Filter { name: "All", kinds: &[] };
-const FILES: Filter = Filter { name: "Files", kinds: &["file", "folder", "paper"] };
-const PHOTOS: Filter = Filter { name: "Photos", kinds: &["photo", "video", "picture", "album"] };
-const EMAIL: Filter = Filter { name: "Email", kinds: &["mail"] };
-const EVENTS: Filter = Filter { name: "Events", kinds: &["event"] };
-const PEOPLE: Filter = Filter { name: "People", kinds: &["person"] };
+const ALL: Filter = Filter::of("All", &[]);
+const FILES: Filter = Filter::of("Files", &["file", "folder", "paper"]);
+const PHOTOS: Filter = Filter::of("Photos", &["photo", "video", "picture", "album"]);
+const MESSAGES: Filter = Filter { page: Some("messages"), ..Filter::of("Messages", &[]) };
+const EMAIL: Filter = Filter::of("Email", &["mail"]);
+const EVENTS: Filter = Filter::of("Events", &["event"]);
+const PEOPLE: Filter = Filter::of("People", &["person", "organization"]);
+const WIKI: Filter = Filter::of("Wiki", &["wiki", "skill", "memo"]);
 
 /// For a search of everything.
-pub const FILTERS: [Filter; 9] = [
+pub const FILTERS: [Filter; 10] = [
     ALL,
     FILES,
     PHOTOS,
+    MESSAGES,
     EMAIL,
     EVENTS,
     PEOPLE,
-    Filter { name: "Wiki", kinds: &["wiki", "skill", "memo"] },
-    Filter { name: "Posts", kinds: &["post", "note"] },
-    Filter { name: "Assistant", kinds: &["conversation", "scheduled_task"] },
+    WIKI,
+    Filter::of("Posts", &["post", "note"]),
+    Filter::of("Assistant", &["conversation", "scheduled_task"]),
 ];
 
 /// What a page of the wiki can be based on.
-pub const SOURCES: [Filter; 7] =
-    [ALL, FILES, PHOTOS, EMAIL, EVENTS, PEOPLE, Filter { name: "Memories", kinds: &["memo"] }];
+pub const SOURCES: [Filter; 7] = [ALL, FILES, PHOTOS, EMAIL, EVENTS, PEOPLE, Filter::of("Memories", &["memo"])];
+
+/// What the hub found, in the order to show it, with how good each is. `by_name` is the same for the words with the names of
+/// those who are only called “mum” in them, and `people` are the best of them alone. Whoever types
+/// the name of one looks for them first, and then for what else has that name in it. With more words, such as “rose phone
+/// number”, only what has all of them comes before the person.
+pub fn in_order<'a>(
+    finds: &'a [Found],
+    by_name: &'a [Found],
+    people: &'a [Found],
+    typed: &Typed,
+) -> Vec<(f32, &'a Found)> {
+    // What is written about somebody can be in several places, for whoever may see it, and each of them finds them.
+    let mut known = HashSet::new();
+    let mut is_new = |found: &&'a Found| known.insert((found.source.as_str(), found.id));
+    let named = people.iter().filter(|person| typed.has_first_name(&person.title));
+    let people: Vec<&Found> = named.filter(&mut is_new).collect();
+    let mut by_name = by_name.iter().peekable();
+    let mut both = Vec::new();
+    for found in finds {
+        both.extend(iter::from_fn(|| by_name.next_if(|other| other.score >= found.score)));
+        both.push(found);
+    }
+    let mut all: Vec<(f32, &Found)> =
+        both.into_iter().chain(by_name).filter(is_new).map(|found| (found.score, found)).collect();
+    let good = if people.iter().any(|person| typed.found_in(&person.title).is_some()) { 1. } else { NAMED };
+    let at = all.iter().position(|(score, _)| *score <= good).unwrap_or(all.len());
+    all.splice(at..at, people.into_iter().map(|person| (good, person)));
+    all
+}
+
+/// How good a person is whose name is only a part of what somebody typed.
+const NAMED: f32 = 0.85;
+
+/// What can be attached to something. A search of everything finds the rest.
+pub const ATTACHABLE: [Filter; 7] = [ALL, FILES, PHOTOS, EMAIL, WIKI, EVENTS, PEOPLE];
 
 /// Something that the hub found, as one line of a list.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -162,7 +208,7 @@ pub fn names_photos(words: &str) -> bool {
 
 /// Whether somebody asks something, also without a question mark. The words are those of the languages that the hub reads
 /// dates in, because only there "What's on on Friday" could pass for something to add.
-fn is_question(words: &str) -> bool {
+pub(crate) fn is_question(words: &str) -> bool {
     const BEGIN: [&str; 27] = [
         "what", "when", "where", "who", "why", "how", "which", "is", "are", "do", "does", "did", "find", "search",
         "hva", "når", "hvor", "hvem", "hvorfor", "hvordan", "hvilken", "hvilke", "hvilket", "er", "har", "finn", "søk",
@@ -228,6 +274,33 @@ mod tests {
         };
         assert!(says_more("Sports"));
         assert!(!says_more("Leo") && !says_more("Kids"));
+    }
+
+    #[test]
+    fn a_person_comes_first_when_somebody_types_their_name() {
+        let found = |kind: &str, title: &str, score: f32| {
+            let id = Uuid::from_u128(title.len() as u128);
+            let found = json!({ "source": "home", "id": id, "kind": kind, "title": title, "score": score });
+            serde_json::from_value::<Found>(found).unwrap()
+        };
+        let rose = found("person", "Rose Hill", 0.5);
+        // The hub finds them where everyone can see them, and once more in what only some can.
+        let twice = [rose.clone(), rose.clone()];
+        let finds = [found("event", "Dinner with Rose", 0.95), found("album", "Roses", 0.8), rose.clone(), rose];
+        let order = |typed: &str| {
+            let all = in_order(&finds, &[], &twice, &Typed::new(typed));
+            all.iter().map(|(_, found)| found.title.as_str()).collect::<Vec<_>>().join(", ")
+        };
+        for typed in ["rose", "Rose Hill"] {
+            assert_eq!(order(typed), "Rose Hill, Dinner with Rose, Roses", "{typed}");
+        }
+        assert_eq!(order("dinner with rose"), "Dinner with Rose, Rose Hill, Roses");
+        assert_eq!(order("roses"), "Dinner with Rose, Roses, Rose Hill");
+        // Somebody typed “mum's birthday”.
+        let by_name = [found("event", "Rose's birthday", 0.9), finds[1].clone()];
+        let all = in_order(&finds, &by_name, &twice, &Typed::new("Rose birthday"));
+        let all: Vec<_> = all.iter().map(|(_, found)| found.title.as_str()).collect();
+        assert_eq!(all, ["Dinner with Rose", "Rose's birthday", "Rose Hill", "Roses"]);
     }
 
     #[test]

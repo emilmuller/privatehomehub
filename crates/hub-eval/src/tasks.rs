@@ -453,7 +453,6 @@ async fn who_has_time(world: &mut World) -> anyhow::Result<()> {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     };
     let began = wednesday.checked_sub(3.weeks())?;
@@ -517,7 +516,7 @@ async fn finds_an_old_conversation(world: &mut World) -> anyhow::Result<()> {
         .await?;
     // Only the old conversation is left to look at.
     for memo in kept_memos(world).await? {
-        world.emil.forget_wiki_memo(memo.of, memo.id).await?;
+        world.emil.delete_wiki_memo(memo.of, memo.id).await?;
     }
     let answer = world.ask("Which campsite was it that I said had the awful showers?").await?;
     world.check_saw("finds the campsite", says(&answer, "solstrand"), answer);

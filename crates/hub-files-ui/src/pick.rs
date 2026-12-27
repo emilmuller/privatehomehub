@@ -7,7 +7,7 @@ use gpui_kit::{Anchor, App, Context, ElementId, Entity, Pixels, Point, Window, p
 use hub_app::{AddWho, WhoPicked, ask_files, ask_folders, ask_for_whom, ask_hub, for_whom, who_can_see};
 use hub_client::{
     Session,
-    protocol::{Album, Audience, Destination, NewAlbum, Tagged},
+    protocol::{Album, Audience, Destination, NewAlbum, Tagged, contacts::Is},
 };
 use hub_ui::{AskName, Button, Icon, Kind, Picked, Tools, menu};
 use hub_views::people::Known;
@@ -39,8 +39,9 @@ fn arrow() -> Button {
     Button::icon_only("upload-choices", Icon::ChevronDown, "More upload options")
 }
 
-/// The same for files of any kind. `here` is the folder that somebody looks at, if things can be put into that.
-pub fn upload_files(uploads: Entity<Uploads>, here: Option<Destination>, cx: &mut App) -> Tools {
+/// The same for files of any kind. `here` is the folder that somebody looks at, if things can be put into that. Without
+/// room for a button of its own, the choices open from the first one.
+pub fn upload_files(uploads: Entity<Uploads>, here: Option<Destination>, has_room: bool, cx: &mut App) -> Tools {
     let organizer = Organizer::of(cx);
     let (is_there, is_usual) = (organizer.read(cx).is_there(), organizer.read(cx).is_usual());
     let folder = here.unwrap_or(PRIVATE);
@@ -66,13 +67,17 @@ pub fn upload_files(uploads: Entity<Uploads>, here: Option<Destination>, cx: &mu
         true => both("Organize automatically").into_iter().chain([files.divided(), folders]).collect(),
         false => vec![files, folders],
     };
-    let choose = menu("upload-menu", arrow(), Anchor::TopRight, options, move |index, window, cx| {
+    let opens = if has_room { arrow() } else { Button::icon_only("upload", Icon::Upload, "Upload") };
+    let choose = menu("upload-menu", opens, Anchor::TopRight, options, move |index, window, cx| {
         let wanted = if index % 2 == 0 { Wanted::Files } else { Wanted::Folder };
         match is_there && index < 2 {
             true => organize(uploads.clone(), folder, wanted, window, cx),
             false => ask_for(uploads.clone(), folder, wanted, window, cx),
         }
     });
+    if !has_room {
+        return Tools::new().tool(choose);
+    }
     Tools::new().tool(upload).tool(choose)
 }
 
@@ -125,10 +130,11 @@ pub fn ask_for(uploads: Entity<Uploads>, goes: impl Into<Goes>, wanted: Wanted, 
         Wanted::Files => Box::pin(ask_files("Upload files", None, window)),
         Wanted::Folder => Box::pin(ask_folders("Upload folders", window)),
     };
+    let asks_in = window.window_handle();
     cx.spawn(async move |cx| {
         let paths = asked.await;
         if !paths.is_empty() {
-            uploads.update(cx, |uploads, cx| uploads.add(paths, goes, wanted == Wanted::Photos, cx));
+            uploads.update(cx, |uploads, cx| uploads.add(paths, goes, wanted == Wanted::Photos, asks_in, cx));
         }
     })
     .detach();
@@ -205,7 +211,7 @@ pub fn who<V: 'static>(
     cx: &mut Context<V>,
     on_pick: impl Fn(&mut V, Tagged, &mut Context<V>) + 'static,
 ) -> Entity<AddWho> {
-    let add = cx.new(|cx| AddWho::new(button, anchor, without, window, cx));
+    let add = cx.new(|cx| AddWho::new(button, anchor, without, window, cx).only(Is::Person, window, cx));
     cx.subscribe(&add, move |this, _, WhoPicked(known), cx| on_pick(this, tagged(known), cx)).detach();
     add
 }

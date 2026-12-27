@@ -171,6 +171,17 @@ impl Item {
     }
 }
 
+/// How Activity shows that something was deleted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tells {
+    /// As one line with whatever this person deletes at the same moment.
+    ByItself,
+    /// As a part of what is done right now.
+    WithTheRest,
+    /// Something else says it.
+    Nothing,
+}
+
 /// Which folder something gets into when other people see it than before.
 enum Lands {
     In(Option<Uuid>),
@@ -362,17 +373,46 @@ impl Files {
             (Err(FilesError::NotFound), Some(parent)) => return self.create_folder_elsewhere(parent, folder).await,
             (there, _) => there?,
         }
-        let id: Uuid = sqlx::query_scalar(
-            "insert into items (audience, parent, kind, name, uploaded_by, out_of_photos)
-             values ($1, $2, 'folder', $3, $4, $5) returning id",
+        let id = add_folder(&mut *self.0.pool.acquire().await?, viewer, audience, &name, &folder).await?;
+        self.has_new_folder(viewer, id, audience).await
+    }
+
+    /// The folder of that name, which is made if there is none. Upper and lower case don't matter.
+    pub async fn folder_called(&self, viewer: &Viewer, folder: NewFolder) -> Result<File> {
+        let name = clean_file_name(&folder.name)?;
+        let audience = viewer.audience(folder.space)?;
+        match (self.check_folder(audience, folder.parent).await, folder.parent) {
+            (Err(FilesError::NotFound), Some(parent)) => return self.folder_called_elsewhere(parent, folder).await,
+            (there, _) => there?,
+        }
+        let mut tx = self.0.pool.begin().await?;
+        // Several files that go into it can come at the same time.
+        sqlx::query("select pg_advisory_xact_lock(hashtextextended(concat_ws('/', 'folder', $1, $2, $3), 0))")
+            .bind(audience)
+            .bind(folder.parent)
+            .bind(name.to_lowercase())
+            .execute(&mut *tx)
+            .await?;
+        let there: Option<Uuid> = sqlx::query_scalar(
+            "select id from items where audience = $1 and parent is not distinct from $2 and lower(name) = $3
+               and kind = 'folder' and trashed_at is null
+             order by added_at, id limit 1",
         )
         .bind(audience)
         .bind(folder.parent)
-        .bind(name)
-        .bind(viewer.user)
-        .bind(folder.keep_out_of_photos)
-        .fetch_one(&self.0.pool)
+        .bind(name.to_lowercase())
+        .fetch_optional(&mut *tx)
         .await?;
+        if let Some(there) = there {
+            tx.rollback().await?;
+            return self.file(viewer, there).await;
+        }
+        let id = add_folder(&mut tx, viewer, audience, &name, &folder).await?;
+        tx.commit().await?;
+        self.has_new_folder(viewer, id, audience).await
+    }
+
+    async fn has_new_folder(&self, viewer: &Viewer, id: Uuid, audience: Uuid) -> Result<File> {
         viewer.touched(id, audience, Touch::Added);
         self.home_changed();
         self.file(viewer, id).await
@@ -693,18 +733,22 @@ impl Files {
         {
             return self.copy_to_elsewhere(viewer, item, folder).await;
         }
-        let taken: Vec<String> = sqlx::query_scalar(
-            "select lower(name) from items where audience = $1 and parent is not distinct from $2 and trashed_at is \
-             null",
-        )
-        .bind(viewer.audience(to.space)?)
-        .bind(to.parent)
-        .fetch_all(&self.0.pool)
-        .await?;
+        let taken = self.names_in(viewer.audience(to.space)?, to.parent).await?;
         let name = free_name(&name_outside(&item), item.kind == "folder", |name| taken.contains(&name.to_lowercase()));
         let copy = self.copy(viewer, id, to, &name).await?;
         viewer.touched(copy, viewer.audience(to.space)?, Touch::Added);
         self.file(viewer, copy).await
+    }
+
+    /// The names in a folder, in lower case.
+    pub(crate) async fn names_in(&self, audience: Uuid, folder: Option<Uuid>) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "select lower(name) from items where audience = $1 and parent is not distinct from $2 and trashed_at is null",
+        )
+        .bind(audience)
+        .bind(folder)
+        .fetch_all(&self.0.pool)
+        .await?)
     }
 
     /// Says that somebody made these who does not live here, see [`Viewer::handing_on`].
@@ -772,12 +816,17 @@ impl Files {
     ///
     /// With `whole`, a photo that moves takes its video along. Everyone who saw it finds that in Activity.
     pub async fn move_to_trash(&self, viewer: &Viewer, id: Uuid, seen: Option<Seen>, whole: bool) -> Result<()> {
-        self.put_in_trash(viewer, id, seen, whole, true).await
+        self.put_in_trash(viewer, id, seen, whole, Tells::ByItself).await
     }
 
     /// The same, with its video, for what is a part of something that Activity shows already.
     pub async fn move_to_trash_as_part(&self, viewer: &Viewer, id: Uuid) -> Result<()> {
-        self.put_in_trash(viewer, id, None, true, false).await
+        self.put_in_trash(viewer, id, None, true, Tells::Nothing).await
+    }
+
+    /// The same for what goes together with something that is not a file, so that undoing that restores this too.
+    pub async fn move_to_trash_with_it(&self, viewer: &Viewer, id: Uuid) -> Result<()> {
+        self.put_in_trash(viewer, id, None, true, Tells::WithTheRest).await
     }
 
     async fn put_in_trash(
@@ -786,7 +835,7 @@ impl Files {
         id: Uuid,
         seen: Option<Seen>,
         whole: bool,
-        tells: bool,
+        tells: Tells,
     ) -> Result<()> {
         let item = match self.own_item(viewer, id).await {
             Err(FilesError::NotFound) => return self.remove_elsewhere(id).await,
@@ -812,8 +861,11 @@ impl Files {
             return Err(FilesError::Conflict);
         }
         // Nobody here did what somebody in another home does.
-        if tells && !viewer.person.is_nil() && !revisions.is_empty() {
-            let by = who_deletes_for(viewer.person, viewer.space(item.audience)).at_once(&mut tx).await?;
+        if tells != Tells::Nothing && !viewer.person.is_nil() && !revisions.is_empty() {
+            let mut by = who_deletes_for(viewer.person, viewer.space(item.audience));
+            if tells == Tells::ByItself {
+                by = by.at_once(&mut tx).await?;
+            }
             let line = Unwanted { table: None, id, kind: &item.kind, name: &item.name, about: &Value::Null };
             trash::throw_away(&mut tx, by, line).await?;
         }
@@ -938,6 +990,26 @@ impl Files {
             .ok_or(FilesError::NotFound)?;
         Ok(self.0.store.read(&blob_id(&blob)?, &self.key(item.audience).await?, 0..u64::MAX).await?)
     }
+}
+
+async fn add_folder(
+    tx: &mut PgConnection,
+    viewer: &Viewer,
+    audience: Uuid,
+    name: &str,
+    folder: &NewFolder,
+) -> Result<Uuid> {
+    Ok(sqlx::query_scalar(
+        "insert into items (audience, parent, kind, name, uploaded_by, out_of_photos)
+         values ($1, $2, 'folder', $3, $4, $5) returning id",
+    )
+    .bind(audience)
+    .bind(folder.parent)
+    .bind(name)
+    .bind(viewer.user)
+    .bind(folder.keep_out_of_photos)
+    .fetch_one(tx)
+    .await?)
 }
 
 /// Notes a stored file and returns the one to use, which is an older one if two were stored at the same moment.

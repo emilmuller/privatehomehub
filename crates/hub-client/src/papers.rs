@@ -2,6 +2,7 @@ use std::path::Path;
 
 use hub_protocol::{
     ChangeFile, Destination, File,
+    changes::DeletedBy,
     notices::Thing,
     papers::{Accept, NewPaper, Page, Paper},
 };
@@ -74,8 +75,8 @@ impl Session {
         self.post(&format!("/papers/{paper}/{proposal}/take-back"), &()).await
     }
 
-    /// Forgets a paper. What was added because of it stays.
-    pub async fn remove_paper(&self, id: Uuid) -> Result<(), Error> {
-        self.send(Method::DELETE, &format!("/papers/{id}"), |request| request).await.map(drop)
+    /// What was added because of it stays. Undoing the change that comes back restores it.
+    pub async fn delete_paper(&self, id: Uuid) -> Result<DeletedBy, Error> {
+        read(self.send(Method::DELETE, &format!("/papers/{id}"), |request| request).await?).await
     }
 }

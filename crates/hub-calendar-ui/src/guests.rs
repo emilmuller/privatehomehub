@@ -142,9 +142,9 @@ fn say_for(guest: &Guest, event: Uuid, now: Option<&'static str>) -> impl IntoEl
     })
 }
 
-/// Opens the contact, if the app can.
+/// Opens the page about somebody who doesn't live here, if the app can.
 pub fn way_to(guest: &Guest, cx: &App) -> Option<Go> {
-    let (source, kind) = ("home".into(), "contact".into());
+    let (source, kind) = ("home".into(), "person".into());
     Reference { source, id: guest.contact, kind, part: None, at: None, audience: guest.audience, spot: None }.way(cx)
 }
 
@@ -162,7 +162,7 @@ pub fn hints(guests: &[Guest], title: &str, calendar: Option<&Calendar>, cx: &Ap
             audience => seen_by(audience, cx),
         };
         let words = format!("{whom} can read “{name}” in the title.");
-        let more = "Choose a private calendar or change the title to keep this contact private.";
+        let more = "Choose a private calendar or change the title to keep this private.";
         hints.push(Notice::new(Tone::Caution, words).text(more).into_any_element());
     }
     let mut audiences: Vec<Audience> = Vec::new();

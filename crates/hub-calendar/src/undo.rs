@@ -13,7 +13,7 @@ use hub_protocol::Audience;
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-use crate::{CalendarError, Calendars, Result, Viewer, guests::Coming, store::Back};
+use crate::{CalendarError, Calendars, Result, Viewer, guests::Coming, linked::Attached, store::Back};
 
 const KEPT: Duration = Duration::from_secs(10 * 60);
 
@@ -25,6 +25,8 @@ struct Undo {
     id: Uuid,
     steps: Vec<(Audience, Vec<Back>)>,
     guests: Option<Coming>,
+    /// What attaches it again, and the other way around.
+    attached: Attached,
 }
 
 /// By account, so that nobody can bring back what somebody else deleted, or learn about it.
@@ -33,7 +35,13 @@ pub(crate) struct Undos(Arc<Mutex<HashMap<Uuid, Vec<Undo>>>>);
 
 impl Undos {
     /// `steps` are in the order they happened. Without an id, nobody will ask for it.
-    pub fn keep(&self, user: Uuid, id: Option<Uuid>, steps: Vec<(Audience, Vec<Back>)>, guests: Option<Coming>) {
+    pub fn keep(
+        &self,
+        user: Uuid,
+        id: Option<Uuid>,
+        steps: Vec<(Audience, Vec<Back>)>,
+        (guests, attached): (Option<Coming>, Attached),
+    ) {
         let mut all = self.0.lock();
         all.retain(|_, undos| {
             undos.retain(|undo| undo.at.elapsed() < KEPT);
@@ -44,7 +52,7 @@ impl Undos {
         if undos.len() >= MOST {
             undos.remove(0);
         }
-        undos.push(Undo { at: Instant::now(), id, steps, guests });
+        undos.push(Undo { at: Instant::now(), id, steps, guests, attached });
     }
 
     fn take(&self, user: Uuid, id: Uuid) -> Option<Undo> {
@@ -67,6 +75,6 @@ impl Calendars {
         if let Some(guests) = undo.guests {
             self.let_come(&stores, viewer, &guests.back()).await?;
         }
-        Ok(())
+        self.undo_attached(viewer, undo.attached).await
     }
 }

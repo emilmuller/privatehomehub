@@ -5,6 +5,7 @@
 //! AI. With one, a small model reads once what a new plan is like, and finds better words for the day. Both happen in the
 //! background, so nobody ever waits for a model.
 
+mod absences;
 mod brief;
 mod for_home;
 mod known;
@@ -25,6 +26,7 @@ use std::{
 use futures::future::BoxFuture;
 use hub_calendar::{Calendars, Viewer};
 use hub_home::{Home, Preview, PrivateHomes};
+use hub_live::Live;
 use hub_notice::{Answer, Asked, Lookout, NoticeError, Notices};
 use hub_protocol::{
     Audience,
@@ -74,8 +76,10 @@ pub struct Purpose {
     pub reason: &'static str,
 }
 
-const NATURE: Purpose =
-    Purpose { title: "Read new events", reason: "To warn about rain, missing rides and nobody being home" };
+const NATURE: Purpose = Purpose {
+    title: "Read new events",
+    reason: "To notice when someone is away, rain, missing rides and nobody being home",
+};
 const BRIEF: Purpose = Purpose { title: "Summarized a day", reason: "Something on that day changed" };
 
 /// What this needs from the hub.
@@ -86,6 +90,7 @@ pub struct Setup {
     pub calendars: Calendars,
     pub weather: WeatherService,
     pub notices: Notices,
+    pub live: Live,
     pub has_ai: Box<dyn Fn() -> bool + Send + Sync>,
     pub ask: Box<Ask>,
 }
@@ -112,7 +117,10 @@ type Shared = Arc<OnceCell<Arc<Known>>>;
 /// Puts the tables of this feature into a database. Whoever opens one does this before the AI can use it.
 pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
     Store::open(home.clone(), audience).await?;
-    Ok(home.leave_out_of_changes(&["day_words", "plan_natures"]).await?)
+    absences::furnish(&home).await?;
+    // The events say the same.
+    home.leave_out_of_search(&[("absences", &["*"])]).await?;
+    Ok(home.leave_out_of_changes(&["absences", "day_words", "plan_natures"]).await?)
 }
 
 impl Days {
@@ -268,17 +276,19 @@ impl Days {
             }
             // Nothing stays of a preview, so nobody reads what is in it either.
             if !new.is_empty() && (self.0.setup.has_ai)() && Preview::now().is_none() {
-                self.learn_natures(viewer, store, new.into_iter().take(MOST_PLANS).collect());
+                self.learn_natures(viewer, audience, store, new.into_iter().take(MOST_PLANS).collect());
             }
         }
         Ok(())
     }
 
     /// Has the small model read what new plans are like. The table tells the apps when that is done.
-    fn learn_natures(&self, viewer: Viewer, store: Store, new: Vec<(String, Uuid)>) {
+    fn learn_natures(&self, viewer: Viewer, audience: Audience, store: Store, new: Vec<(String, Uuid)>) {
         let words: Vec<String> = new.iter().map(|(words, _)| words.clone()).collect();
         let question = nature::ask(&words);
-        let Some(turn) = self.turn(viewer.user, &question) else { return };
+        // What several people can see is read for all of them.
+        let whose = if audience == Audience::Private { viewer.user } else { Uuid::nil() };
+        let Some(turn) = self.turn(whose, &question) else { return };
         let this = self.clone();
         tokio::spawn(async move {
             let Some(answer) = (this.0.setup.ask)(viewer, NATURE, nature::QUESTION, question).await else {
@@ -395,6 +405,7 @@ impl Days {
         let (event, original, when, reply) = match serde_json::from_value(with.clone())? {
             Deed::Join { event, original, when } => (event, original, when, None),
             Deed::Answer { event, original, when, reply } => (event, original, when, Some(reply)),
+            Deed::Going { event, people } => return self.say_who_goes(asked, event, people).await,
         };
         let known = calendars.event(viewer, event).await?;
         let mut details = known.details;
@@ -408,13 +419,41 @@ impl Days {
         let undo = Uuid::now_v7();
         // An invitation is for all of them, but somebody who takes a child only does so this time.
         let scope = if reply.is_none() { Scope::This } else { Scope::All };
-        let edit = EditEvent { version: known.version, scope, original, undo: Some(undo), details };
+        let edit = EditEvent {
+            version: known.version,
+            scope,
+            original,
+            undo: Some(undo),
+            details,
+            attachments: Default::default(),
+        };
         calendars.change_event(viewer, event, edit, &asked.zone).await?;
         let said = match reply {
             None => format!("You're taking part in {title}"),
             Some(Reply::No) => format!("You're not going to {title}"),
             Some(_) => format!("You're going to {title}"),
         };
+        Ok(Pressed { said: Some(said), back: Some(json!(undo)) })
+    }
+
+    async fn say_who_goes(&self, asked: &Asked, event: Uuid, people: Vec<Uuid>) -> Result<Pressed> {
+        let calendars = &self.0.setup.calendars;
+        let viewer = Viewer { user: asked.user, person: asked.person };
+        let known = calendars.event(viewer, event).await?;
+        let mut details = known.details;
+        details.people = people.into_iter().map(|person| Participant { person, reply: Reply::Yes }).collect();
+        let said = format!("Saved who is going to {}", details.title);
+        let undo = Uuid::now_v7();
+        // Whoever goes on a journey that repeats does so each time.
+        let edit = EditEvent {
+            version: known.version,
+            scope: Scope::All,
+            original: None,
+            undo: Some(undo),
+            details,
+            attachments: Default::default(),
+        };
+        calendars.change_event(viewer, event, edit, &asked.zone).await?;
         Ok(Pressed { said: Some(said), back: Some(json!(undo)) })
     }
 }

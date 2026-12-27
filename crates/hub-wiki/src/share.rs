@@ -20,7 +20,11 @@ use futures::future::BoxFuture;
 use hub_home::Home;
 use hub_homes::{HomesError, Shareable, Sharer, Thing};
 use hub_index::{Audience, Key};
-use hub_protocol::{self as protocol, homes::WIKI, wiki::WikiMemo};
+use hub_protocol::{
+    self as protocol,
+    homes::WIKI,
+    wiki::{WikiMemo, private_lines},
+};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use uuid::Uuid;
@@ -28,7 +32,6 @@ use uuid::Uuid;
 use crate::{
     MEMOS, PAGES, Person, Result, Wiki, WikiError, Wikis,
     edit::{Draft, Kind, NewLine, Why, without_trace},
-    finds::private_part,
     page::{Cited, Line, PageRow, Seen, Sight, Source},
     person::again,
     refused, sources,
@@ -198,14 +201,6 @@ impl Wikis {
         Ok(all.pop().map(|(wiki, memo)| (memo, wiki.of())))
     }
 
-    /// Takes back what this person has said, wherever it is kept. What others have said only goes from this one wiki.
-    pub async fn forget_here(&self, who: Uuid, wiki: &Wiki, id: Uuid) -> Result<()> {
-        match wiki.memo_rows(Some(&[id])).await?.first() {
-            Some(memo) if memo.said_by == Some(who) => self.forget_memo(id).await,
-            _ => wiki.forget(id).await,
-        }
-    }
-
     async fn show_memo_to(&self, who: &Person, person: Uuid, id: Uuid, audience: protocol::Audience) -> Result<()> {
         let from = self.with_memo(id, who.id, person).await?;
         let Some((first, memo)) = from.first() else { return Err(WikiError::NotFound) };
@@ -246,7 +241,7 @@ fn theirs_alone(memo: &Source, who: Uuid) -> Option<&'static str> {
 }
 
 /// For an order in which those that more people read come first.
-fn from_most(audience: protocol::Audience) -> u8 {
+pub(crate) fn from_most(audience: protocol::Audience) -> u8 {
     match audience {
         protocol::Audience::Home => 0,
         protocol::Audience::Circle(_) => 1,
@@ -260,7 +255,9 @@ impl Wiki {
     async fn keep_as_well(&self, memo: &Source, from: &Self) -> Result<()> {
         let whose = |wiki: &Self| if let Audience::Own(whose) = wiki.audience { Some(whose) } else { None };
         sqlx::query(
-            "insert into kept (memo, talk, message, whose)
+            "with there as (
+                 update kept set deleted_at = null where memo = $1 and whose is not distinct from $3)
+             insert into kept (memo, talk, message, whose)
              select memo, talk, message, $3 from kept where memo = $1 and whose is not distinct from $2
              on conflict do nothing",
         )
@@ -273,7 +270,8 @@ impl Wiki {
         sqlx::query(
             "insert into sources (id, kind, text, quote, said_by, said_by_name, said_at, talk, message, said_in, private,
                                   outside)
-             values ($1, 'memo', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) on conflict (id) do nothing",
+             values ($1, 'memo', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             on conflict (id) do update set deleted_at = null",
         )
         .bind(memo.id)
         .bind(&memo.text)
@@ -343,7 +341,7 @@ impl Wiki {
             true => here.leave_nothing().await?,
             false => here.leave_for(to.of()).await?,
         }
-        self.all.changed(self.audience, PAGES, [page, private_part(page)]);
+        self.all.changed(self.audience, PAGES, [page, private_lines(page)]);
         if hides {
             // What somebody said goes with the only page that rests on it.
             for memo in memos {

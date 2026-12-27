@@ -22,6 +22,7 @@ mod pictures;
 #[cfg_attr(target_family = "wasm", path = "player_in_browser.rs")]
 mod player;
 mod portrait;
+mod print;
 mod restore_points;
 mod roll;
 mod shelf;
@@ -36,7 +37,7 @@ mod viewer;
 mod when_where;
 
 pub use backups::BACKUPS;
-pub use bring::{open_by_id, save, upload_into};
+pub use bring::{open_by_id, save, upload_into, upload_one_into};
 pub use choose::{
     Attach, AttachFrom, attach_menu, attach_menu_with, choose_one_photo, choose_photos, choose_to_attach,
 };

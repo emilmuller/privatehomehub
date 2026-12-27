@@ -61,7 +61,7 @@ impl Whole {
     }
 
     /// The pages in it, as far as they are known by now.
-    fn subject(&self, cx: &gpui_kit::App) -> Option<Subject> {
+    pub fn subject(&self, cx: &gpui_kit::App) -> Option<Subject> {
         let pages = self.pages.read(cx);
         self.parts.iter().find_map(|part| {
             let reading = part.reading.read(cx);

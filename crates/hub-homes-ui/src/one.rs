@@ -10,7 +10,10 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, Card, DetailRows, Details, FORM_PICTURE, FormGroup, Icon, Kind, LineAbove, Picked,
     StyledText, Sure, Toolbar, form_block, form_item, home_sign, in_order, menu, pt, region, section,
 };
-use hub_views::homes::{self, SHARED_ANY_WAY, feature, how};
+use hub_views::{
+    homes::{self, SHARED_ANY_WAY, feature, how},
+    people::NO_ACCOUNT,
+};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -148,8 +151,11 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Div>
     let people = home.people.iter().map(|person| {
         let (id, name) = (person.id, SharedString::from(person.name.clone()));
         let write = cx.listener(move |_, _, _, cx| cx.emit(Wish::Write(id)));
-        form_item(Avatar::new(name.clone()).of(id).size(FORM_PICTURE), name, "", cx)
-            .child(Button::new(("write", index_of(id)), "Message").icon(Icon::Comment).on_click(write))
+        // Such as a child. Only somebody with an account can read a message.
+        let words = if person.account.is_none() { NO_ACCOUNT } else { "" };
+        let button = Button::new(("write", index_of(id)), "Message").icon(Icon::Comment).on_click(write);
+        form_item(Avatar::new(name.clone()).of(id).size(FORM_PICTURE), name, words, cx)
+            .children(person.account.map(|_| button))
     });
     let who = match home.people.is_empty() {
         true => quiet("No one is visible yet. They choose this in their own app."),
@@ -172,7 +178,7 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> Vec<Div>
     let others = home.shares.iter().filter(|share| share.area != PEOPLE);
     let lines = others.enumerate().map(|(at, share)| {
         let (icon, kind) = area(&share.area);
-        let by = share.by.and_then(|by| HomePeople::name(by, cx)).map(|name| format!(", shared by {name}"));
+        let by = share.by.and_then(|by| HomePeople::who_did(by, cx)).map(|name| format!(", shared by {name}"));
         let is_general = SHARED_ANY_WAY.contains(&share.area.as_str());
         let how = how(&share.area, share.access);
         let words = format!("{kind}{how}{}, {}", by.unwrap_or_default(), ago(share.since));

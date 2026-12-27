@@ -12,7 +12,9 @@ use axum::{
 };
 use hub_protocol::{
     ProblemCode,
-    homes::{ConnectHome, HomeInvitation, InviteHome, LetFind, OtherHome, ShareWith, Sharing, ShowTo},
+    homes::{
+        ConnectHome, HomeInvitation, InviteHome, LetFind, LinkAddress, MakeLink, OtherHome, ShareWith, Sharing, ShowTo,
+    },
 };
 use hub_vault::SignedInDevice;
 use hub_web::{Administrator, ApiError, Body, Gate, SignedIn};
@@ -40,6 +42,7 @@ pub fn router(gate: Gate, homes: Homes) -> Router {
         .route("/shares/{area}/{item}", get(sharing))
         .route("/shares/{area}/{item}/audience", put(show_to))
         .route("/shares/{area}/{item}/homes/{home}", put(share).delete(unshare))
+        .route("/shares/{area}/{item}/link", get(link).put(make_link).delete(turn_off_link))
         .with_state(RouterState { gate, homes })
 }
 
@@ -164,6 +167,33 @@ async fn unshare(
     Path((area, item, home)): Path<(String, String, Uuid)>,
 ) -> Reply<StatusCode> {
     homes.stop_sharing_thing(me.user_id, home, &area, &item).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The link itself, to pass it on.
+async fn link(
+    State(homes): State<Homes>,
+    me: SignedIn,
+    Path((area, item)): Path<(String, String)>,
+) -> Reply<Json<LinkAddress>> {
+    Ok(Json(homes.link_address(me.user_id, &area, &item).await?))
+}
+
+async fn make_link(
+    State(homes): State<Homes>,
+    me: SignedIn,
+    Path((area, item)): Path<(String, String)>,
+    Body(wish): Body<MakeLink>,
+) -> Reply<Json<LinkAddress>> {
+    Ok(Json(homes.make_link(me.user_id, &area, &item, wish).await?))
+}
+
+async fn turn_off_link(
+    State(homes): State<Homes>,
+    me: SignedIn,
+    Path((area, item)): Path<(String, String)>,
+) -> Reply<StatusCode> {
+    homes.turn_off_link(me.user_id, &area, &item).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

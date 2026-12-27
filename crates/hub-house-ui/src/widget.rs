@@ -15,8 +15,10 @@ use crate::{
     state::{House, act},
 };
 
-/// With this much room, there is what to know, one below the other.
-const ROWS: Pixels = px(200.);
+/// With this much room, there is what to know, one below the other. It has to be enough for a few words and a button.
+const ROWS: Pixels = px(170.);
+/// Between the temperature and that.
+const GAP: Pixels = px(12.);
 
 /// Whether [`widget`] has something to show.
 pub fn has_devices(cx: &mut App) -> bool {
@@ -41,7 +43,8 @@ pub fn widget(room: Size<Pixels>, cx: &mut App) -> Option<AnyElement> {
         Some(warmth) => tile_number("Inside", warmth, cx),
         None => tile_name("Smart home", None, cx),
     };
-    let is_wide = room.width - HomeTile::around().width >= ROWS;
+    let beside = if has_warmth { px(WARMTH) + GAP } else { px(0.) };
+    let is_wide = room.width - HomeTile::around().width - beside >= ROWS;
     let known = notes(&all, region());
     if !is_wide || known.is_empty() {
         let top = div().flex().flex_none().justify_between().child(number).child(picture);
@@ -53,7 +56,7 @@ pub fn widget(room: Size<Pixels>, cx: &mut App) -> Option<AnyElement> {
     let rows = known.into_iter().take(most).enumerate().map(|(index, note)| told(index, note, &all, cx));
     let rows = div().flex().flex_col().flex_1().min_w_0().children(rows.collect::<Vec<_>>());
     let number = has_warmth.then(|| number.w(wide(WARMTH)));
-    Some(tile.child(div().flex().flex_1().min_h_0().gap(px(12.)).children(number).child(rows)).into_any_element())
+    Some(tile.child(div().flex().flex_1().min_h_0().gap(GAP).children(number).child(rows)).into_any_element())
 }
 
 /// One thing to know, and what to do about it right there.

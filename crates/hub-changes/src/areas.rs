@@ -22,9 +22,11 @@ pub fn part_of(area: Area) -> PartOf {
             &["calendar"],
         ),
         Area::ToDo => part(&["task", "list"], &["to_dos"], &[]),
-        Area::People => {
-            part(&["person", "contact"], &["people", "contacts", "people_details", "contacts_details"], &[])
-        }
+        Area::People => part(
+            &["person", "organization"],
+            &["people", "organizations", "people_details", "organizations_details"],
+            &[],
+        ),
         Area::Mail => part(&["mail", "rule", "label", "template"], &[], &["mail"]),
         Area::Files => part(
             &["file", "folder", "album", "photo", "video", "paper"],
@@ -32,7 +34,7 @@ pub fn part_of(area: Area) -> PartOf {
             &["photo", "faces", "check-files", "trash", "letter"],
         ),
         Area::Posts => part(&["post", "comment", "note"], &[], &["wall"]),
-        Area::Wiki => part(&["wiki"], &[], &[]),
+        Area::Wiki => part(&["wiki", "memo"], &[], &[]),
         Area::App => part(&["app menu"], &["screens", "customizations", "elements"], &["home page"]),
     }
 }

@@ -8,7 +8,7 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use futures::future::BoxFuture;
 use hub_agent::{Agents, AskError, Occasion};
 use hub_ai::{Content, Message, ToolDefinition, fill_in};
-use hub_calendar::{Own, Providers, Ties, Viewer};
+use hub_calendar::{Linked, Own, Providers, Viewer};
 use hub_files::{Diary, DiaryDay, Form, Judge, Judging, Look, Shown, Verdict};
 use hub_home::{Home, PrivateHomes};
 use hub_protocol::{
@@ -27,7 +27,7 @@ pub struct HomeDiary {
     pub private_homes: PrivateHomes,
     pub vault: Vault,
     pub providers: Providers,
-    pub ties: Ties,
+    pub linked: Linked,
 }
 
 impl HomeDiary {
@@ -58,7 +58,7 @@ impl HomeDiary {
             calendars: Vec::new(),
         };
         let found = {
-            let filled_by = (self.providers.clone(), self.ties.clone());
+            let filled_by = (self.providers.clone(), self.linked.clone());
             hub_calendar::overview(self.home.clone(), own, filled_by, request, matters).await?
         };
         let mut days: Vec<(u8, DiaryDay)> = Vec::new();

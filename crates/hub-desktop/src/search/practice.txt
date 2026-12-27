@@ -61,7 +61,7 @@ school calendar | Add calendar
 subscribe to calendar | Add calendar
 import calendar | Add calendar
 new appointment | New event
-add birthday | New event, Contacts, People
+add birthday | New event, Other people, People
 add event | New event
 ny avtale | New event
 schedule | Family schedule
@@ -106,8 +106,8 @@ note for everyone | New note
 sticky note | New note
 post a picture | New post
 share something | New post
-phone number | People, Contacts
-address book | Contacts
+phone number | People, Other people, Organizations
+address book | Other people, People
 friends | Other homes
 add friend | Other homes, Invite
 neighbours | Other homes
@@ -159,3 +159,6 @@ default mail app | Default apps
 weather in fahrenheit | Weather
 time zone | World clock
 recipe | New page, Wiki
+new document | New note, Upload files
+write a letter | New note, New email
+new note | New note

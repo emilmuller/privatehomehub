@@ -121,7 +121,6 @@ async fn a_page_is_found_by_where_it_is_from() {
     let kit = Kit::new().await;
     let wiki = kit.wikis.home();
     let id = wiki.bring(&anna(), menu(None, "1", MENU, vec![])).await.unwrap();
-    let from = origin("1").unwrap().from;
     let known = wiki.brought().await.unwrap();
     assert_eq!((known.len(), known[0].page, known[0].origin.clone()), (1, id, origin("1").unwrap()));
     assert_eq!(wiki.free_name("weekly  Menu").await.unwrap(), "weekly  Menu 2");
