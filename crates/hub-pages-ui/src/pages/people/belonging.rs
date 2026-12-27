@@ -5,7 +5,7 @@ use gpui_kit::{Anchor, App, ClickEvent, Context, Entity, SharedString, Window, d
 use hub_app::{Account, AddWho, HomePeople, WhoPicked, ask_hub, did_not_work, gone, online};
 use hub_client::protocol::contacts::{Contact, Contacts, Is};
 use hub_ui::{
-    ActiveStyle, AskName, Avatar, Button, FORM_PICTURE, FormGroup, FormOption, Icon, Kind, ORGANIZATION, Picked,
+    ActiveStyle, AskName, Avatar, Button, FORM_PICTURE, FormGroup, FormOption, Icon, Link, ORGANIZATION, Picked,
     StyledText, form_block, menu,
 };
 use uuid::Uuid;
@@ -37,8 +37,8 @@ impl Belonging {
             Is::Organization => ("Add person", Is::Person),
             Is::Person => ("Add organization", Is::Organization),
         };
-        let button = move || Button::new("add-belonging", words).icon(Icon::Add).kind(Kind::Subtle).small();
-        let add = cx.new(|cx| AddWho::new(button, Anchor::BottomRight, there, window, cx).only(others, window, cx));
+        let button = move || Link::opens("add-belonging", words);
+        let add = cx.new(|cx| AddWho::new(button, Anchor::TopRight, there, window, cx).only(others, window, cx));
         cx.subscribe(&add, |this, _, WhoPicked(known), cx| {
             let (organization, person) = this.pair(known.id);
             say(organization, person, String::new(), cx);

@@ -23,7 +23,7 @@ use hub_files_ui::{Shown, choose_picture, photos_of};
 use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
 use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, Changeable, Faces, FormGroup, Icon, Link, Notice, PAGE_EDGE, Scrolls,
-    StyledText, Tone, Toolbar, flyout, form_block, page_width, pt, screen_about, smooth, switch, wide,
+    StyledText, Tone, Toolbar, flyout, page_width, pt, screen_about, smooth, switch, wide,
 };
 use hub_views::people::{NO_ACCOUNT, Rights, is_young, looked_after_by, relation, role_in_words};
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
@@ -290,8 +290,7 @@ impl Person {
             })
         });
         if rows.is_empty() {
-            let words = div().text_body(&cx.style()).text_color(cx.style().colors.text_secondary);
-            rows.push(form_block().child(words.child("No phone number or email yet.")));
+            rows.push(ways::none_yet(cx));
         }
         let facts = [AccessFact::new(Icon::Edit, who), AccessFact::in_the_database()];
         let sign = AccessChip::for_all_of("ways-seen", Audience::Home, facts, cx);

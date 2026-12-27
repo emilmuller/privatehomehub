@@ -8,6 +8,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Role, ScrollHandle, SharedString,
     Subscription, Window,
     component::{
+        Selectable,
         input::{InputEvent, InputState, MoveDown, MoveUp},
         tooltip::Tooltip,
     },
@@ -17,7 +18,7 @@ use hub_client::protocol::{
     Audience,
     contacts::{CONTACTS, Contacts, Is},
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Field, Icon, Notice, ORGANIZATION, Scrolls, StyledText, Tone, flyout, high};
+use hub_ui::{ActiveStyle, Avatar, Field, Flyout, Icon, Notice, ORGANIZATION, Scrolls, StyledText, Tone, flyout, high};
 use hub_views::people::{Found, Known, find};
 use uuid::Uuid;
 
@@ -261,10 +262,9 @@ impl Render for FindWho {
 
 type Without = Rc<dyn Fn(&App) -> Vec<Uuid>>;
 
-/// A button that opens [`FindWho`], and closes it once somebody is chosen.
+/// A button or a link that opens [`FindWho`], and closes it once somebody is chosen.
 pub struct AddWho {
-    button: Rc<dyn Fn() -> Button>,
-    anchor: Anchor,
+    sheet: Rc<dyn Fn() -> Flyout>,
     without: Without,
     find: Entity<FindWho>,
     is_open: bool,
@@ -274,8 +274,8 @@ impl EventEmitter<WhoPicked> for AddWho {}
 
 impl AddWho {
     /// `without` says who is there already, each time somebody opens it.
-    pub fn new(
-        button: impl Fn() -> Button + 'static,
+    pub fn new<T: Selectable + IntoElement + 'static>(
+        button: impl Fn() -> T + 'static,
         anchor: Anchor,
         without: impl Fn(&App) -> Vec<Uuid> + 'static,
         window: &mut Window,
@@ -289,7 +289,12 @@ impl AddWho {
             cx.notify();
         })
         .detach();
-        Self { button: Rc::new(button), anchor, without: Rc::new(without), find, is_open: false }
+        let shown = find.clone();
+        let sheet = move || {
+            let find = shown.clone();
+            flyout("find-who", button(), anchor, move |_, _| find.clone())
+        };
+        Self { sheet: Rc::new(sheet), without: Rc::new(without), find, is_open: false }
     }
 
     /// Finds and adds nothing but people, or nothing but organizations.
@@ -314,8 +319,7 @@ impl Render for AddWho {
             }
             cx.notify();
         });
-        let find = self.find.clone();
-        flyout("find-who", (self.button)(), self.anchor, move |_, _| find.clone())
+        (self.sheet)()
             .open(self.is_open)
             .track_focus(&self.find.focus_handle(cx))
             .on_open_change(move |open, window, cx| change(open, window, cx))

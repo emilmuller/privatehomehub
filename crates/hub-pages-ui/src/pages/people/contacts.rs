@@ -644,13 +644,16 @@ impl ContactsPage {
         let hours = (!contact.hours.is_empty()).then(|| known(Icon::Clock, "Opening hours", contact.hours.clone()));
         let all = self.all.ready();
         let own = all.map(|all| ways::own_lines(contact.id, &contact.name, all, cx)).unwrap_or_default();
-        let ways = FormGroup::new()
-            .title("Contact details")
-            .children(ways::lines(&contact.name, &contact.ways, cx))
-            .children(own)
-            .children(hours)
-            .children(born);
-        let relation = all.map(|all| ways::relation_link(contact.id, contact.name.clone().into(), all));
+        let mut rows = ways::lines(&contact.name, &contact.ways, cx);
+        rows.extend(own);
+        if rows.is_empty() {
+            rows.push(ways::none_yet(cx));
+        }
+        let ways = FormGroup::new().title("Contact details").children(rows).children(hours).children(born);
+        // An organization is the same to everyone, such as the school, and that is in its description.
+        let has_relation = contact.is == Is::Person || self.relation(contact.id).is_some();
+        let all_known = all.filter(|_| has_relation);
+        let relation = all_known.map(|all| ways::relation_link(contact.id, contact.name.clone().into(), all));
         let ways = relation.into_iter().fold(ways, FormGroup::aside);
         let added_by = contact.added_by.filter(|by| *by != cx.global::<Account>().me.person.id);
         let added_by = added_by.and_then(|by| HomePeople::name(by, cx)).map(|name| format!("Added by {name}."));

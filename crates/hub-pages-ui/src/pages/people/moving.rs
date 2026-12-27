@@ -5,7 +5,6 @@ use gpui_kit::{App, ClickEvent, Window};
 use hub_app::{Account, did_not_work, go_to_and, gone_and, online};
 use hub_client::protocol::contacts::Contact;
 use hub_ui::{FormGroup, FormOption, Icon, Sure};
-use hub_views::chat::first_name;
 use uuid::Uuid;
 
 use super::{Here, PEOPLE, People, show_outside};
@@ -19,7 +18,7 @@ pub fn in_row(contact: &Contact, cx: &App) -> FormGroup {
 }
 
 fn ask_to_move_in(contact: &Contact, window: &mut Window, cx: &mut App) {
-    let name = first_name(&contact.name).to_owned();
+    let name = &contact.name;
     let words = format!(
         "Everyone at home will see {name}, with what you've saved, such as phone numbers and the birthday. Events and \
          photos with {name} stay as they are."
