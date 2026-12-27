@@ -33,6 +33,7 @@ pub use connections::{Answer, Connections, Kept, Knows, PartOfHub, Refused, Who,
 pub use routes::router;
 pub use services::{OTHER, places_for_calendars, servers_for_mail, service_for_mail};
 pub use typed::{typed_name, typed_passwords};
+pub use web::again;
 
 /// What proves to a service who asks, for protocols other than the one of the web.
 pub enum Proof {

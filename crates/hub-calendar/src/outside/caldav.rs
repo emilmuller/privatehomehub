@@ -168,7 +168,7 @@ impl Client<'_> {
         let status = response.status;
         let refused = |what: &str| Err(Trouble::Refused(what.into()));
         match status {
-            StatusCode::UNAUTHORIZED => Err(Trouble::SignIn("The username or password is incorrect".into())),
+            StatusCode::UNAUTHORIZED => Err(self.wrong()),
             StatusCode::NOT_FOUND | StatusCode::GONE => Err(Trouble::Gone),
             // Passed on, because it means something else for every question.
             StatusCode::FORBIDDEN | StatusCode::CONFLICT | StatusCode::PRECONDITION_FAILED => Ok(response),
@@ -185,6 +185,14 @@ impl Client<'_> {
                 Err(Trouble::Refused(format!("The calendar server rejected the change ({status})")))
             }
             _ => Ok(response),
+        }
+    }
+
+    /// Why a service does not let the hub in.
+    fn wrong(&self) -> Trouble {
+        match self {
+            Self::Internet { key, .. } if key.as_bytes().starts_with(b"Bearer ") => hub_accounts::again().into(),
+            _ => Trouble::SignIn("The username or password is incorrect".into()),
         }
     }
 
