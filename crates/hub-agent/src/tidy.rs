@@ -25,6 +25,7 @@ use uuid::Uuid;
 use crate::{
     account::{Account, WorksFor},
     books::{Body, Books, NewLetter, Origin, Talk, text_of},
+    children::NOT_ABOUT_DANGER,
     clock,
     documents::{self, Notes},
     knowledge, lessons,
@@ -306,7 +307,7 @@ async fn is_due(account: &Account) -> anyhow::Result<bool> {
         "select not coalesce(bool_or(e.created_at > now() - interval '{QUIET}'), false),
                 count(*) filter (where c.tidied_entry is null or e.id > c.tidied_entry)
          from entries e join conversations c on c.id = e.conversation_id
-         where e.kind = 'person' and not e.replaced and c.kind in {TALKS}"
+         where e.kind = 'person' and not e.replaced and c.kind in {TALKS} and {NOT_ABOUT_DANGER}"
     )))
     .fetch_one(&account.books.pool)
     .await?;
@@ -632,6 +633,7 @@ impl New {
             "select e.id, c.id, c.title, c.model, e.created_at, e.body
              from entries e join conversations c on c.id = e.conversation_id
              where e.kind in ('person', 'ai') and e.text <> '' and not e.replaced and c.kind in {TALKS} and c.private = $1
+                 and {NOT_ABOUT_DANGER}
                  and (c.tidied_entry is null or e.id > c.tidied_entry)
                  and exists (select from entries said where said.conversation_id = c.id and said.kind = 'person'
                              and not said.replaced and (c.tidied_entry is null or said.id > c.tidied_entry))
