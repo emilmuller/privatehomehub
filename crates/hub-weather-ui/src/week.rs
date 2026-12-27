@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window, div, px};
 use hub_client::protocol::weather::{SunDay, Warning, WeatherDay};
 use hub_dates::sun_on;
-use hub_ui::{ActiveStyle, Icon, Reachable as _, StyledText, high, region};
+use hub_ui::{ActiveStyle, Icon, Reachable, StyledText, high, region};
 use hub_views::weather::short_day;
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 

@@ -11,8 +11,8 @@ use gpui_kit::{
 use hub_app::{Account, Loaded, online, words};
 use hub_client::protocol::WallPhoto;
 use hub_ui::{
-    ActiveStyle, Asked, Button, Field, Icon, StyledText, close_dialog, dialog_buttons, empty_page, high, open_dialog,
-    with_bar,
+    ActiveStyle, Asked, Button, Field, Icon, Reachable, StyledText, close_dialog, dialog_buttons, empty_page, high,
+    open_dialog, with_bar,
 };
 
 use crate::{cover::photo, files::as_photo, pictures::Pictures};
@@ -158,6 +158,7 @@ impl Choose {
             .rounded(px(8.))
             .when(place.is_some(), |this| this.bg(c.selected_border))
             .hover(|this| this.opacity(0.9))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, window, cx| this.turn(&photo_of, window, cx)))
             .child(div().absolute().inset(inset).child(photo(it, false, px(6.), &self.pictures, window, cx)))
             .when(it.video, |this| {

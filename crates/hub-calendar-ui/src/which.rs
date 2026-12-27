@@ -8,7 +8,7 @@ use hub_client::{
     Error,
     protocol::{Audience, accounts::ConnectedAccount, calendar::*},
 };
-use hub_ui::{ActiveStyle, Icon, Notice, Reachable as _, StyledText, Tone, high, motion::Appears};
+use hub_ui::{ActiveStyle, Icon, Notice, Reachable, StyledText, Tone, high, motion::Appears};
 use uuid::Uuid;
 
 use crate::tint::Tint;

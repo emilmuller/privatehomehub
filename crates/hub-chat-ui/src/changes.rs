@@ -14,7 +14,7 @@ use hub_client::protocol::ai::{
     computers::{Ask, Step, StepsThere, Undone},
 };
 use hub_tasks::Instant;
-use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, Reachable as _, StyledText, fold_arrow, high, paper, smooth};
+use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, Reachable, StyledText, fold_arrow, high, paper, smooth};
 use hub_views::conversation::{Changed, ChangedFile, is_for_photos, is_result};
 use uuid::Uuid;
 

@@ -6,7 +6,7 @@ use gpui_kit::{
     linear_gradient, px, rgb, white,
 };
 use hub_client::protocol::accounts::Service;
-use hub_ui::{ActiveStyle, Button, Icon, Reachable as _, StyledText, colors_of, pt};
+use hub_ui::{ActiveStyle, Button, Icon, Reachable, StyledText, colors_of, pt};
 
 use crate::OTHER;
 

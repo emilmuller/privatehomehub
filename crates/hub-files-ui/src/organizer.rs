@@ -25,8 +25,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, FileIcon, Icon, Kind, LineAbove, Reachable as _, Scrolls, StyledText, Sure,
-    glass, motion::Appears, smooth,
+    ActiveStyle, AssistantIcon, Button, FileIcon, Icon, Kind, LineAbove, Reachable, Scrolls, StyledText, Sure, glass,
+    motion::Appears, smooth,
 };
 use hub_views::{
     ai_sees::{asked, question},

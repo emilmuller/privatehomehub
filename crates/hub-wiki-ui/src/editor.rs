@@ -19,7 +19,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AskName, Button, CARD_EDGE, Choice, Field, FormGroup, Icon, Kind, Notice, PAGE_EDGE, Picked,
-    Reachable as _, Scrolls, StyledText, Tone, Toolbar, form_row, form_words, page_column, screen, smooth, switch,
+    Reachable, Scrolls, StyledText, Tone, Toolbar, form_row, form_words, page_column, screen, smooth, switch,
 };
 use hub_views::{
     wiki::{

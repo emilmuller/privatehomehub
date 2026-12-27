@@ -70,6 +70,7 @@ impl Composer {
             .items_center()
             .gap(px(8.))
             .cursor_pointer()
+            .reachable(cx)
             .on_click(cx.listener(|this, _, _, cx| this.show_original(cx)))
             .child(fold_arrow(is_open, px(12.), cx))
             .child(div().flex_none().text_body(&style).child(title))

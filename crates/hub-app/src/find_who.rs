@@ -14,7 +14,7 @@ use gpui_kit::{
     div, px,
 };
 use hub_client::protocol::contacts::{CONTACTS, Contacts};
-use hub_ui::{ActiveStyle, Avatar, Button, Field, Icon, Notice, Scrolls, StyledText, Tone, flyout, high};
+use hub_ui::{ActiveStyle, Avatar, Button, Field, Icon, Notice, Reachable, Scrolls, StyledText, Tone, flyout, high};
 use hub_views::people::{Found, Known, find};
 use uuid::Uuid;
 
@@ -154,8 +154,7 @@ impl FindWho {
         };
         div()
             .id(("who", index))
-            .role(Role::Button)
-            .aria_label(name.clone())
+            .announced(name.clone())
             .flex()
             .flex_none()
             .items_center()

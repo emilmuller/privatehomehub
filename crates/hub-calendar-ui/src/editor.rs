@@ -6,9 +6,9 @@ use hub_app::{Account, AddWho, AskHub, Circles, SavedPicked, SavedPlaces, WhoPic
 use hub_client::protocol::{Audience, calendar::*};
 use hub_repeat_ui::{RepeatChoice, RepeatEvent};
 use hub_ui::{
-    ActiveStyle, Asked, Button, Choice, DateField, Field, FormGroup, Icon, IconChoice, Kind, LongField, Notice, Tone,
-    close_dialog, date_state, dialog_buttons, dialog_content, expect_height, form_block, form_name, form_words, high,
-    open_beside, smooth, switch,
+    ActiveStyle, Asked, Button, Choice, DateField, Field, FormGroup, Icon, IconChoice, Kind, LongField, Notice,
+    Reachable, Tone, close_dialog, date_state, dialog_buttons, dialog_content, expect_height, form_block, form_name,
+    form_words, high, open_beside, smooth, switch,
 };
 use hub_views::calendar::{
     guests::Shape,
@@ -482,6 +482,7 @@ impl Editor {
                 .rounded_full()
                 .p(px(4.))
                 .hover(|this| this.bg(c.subtle_hover))
+                .reachable(cx)
                 .on_click(remove)
                 .child(Icon::Close.size(px(12.)).text_color(c.text_secondary));
             guests::chip(guest, cx)

@@ -6,8 +6,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence, When};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Reachable as _, Scrolls, Settles, Settling, StyledText, daylight::Daylight, high, pt,
-    region,
+    ActiveStyle, Button, Icon, Reachable, Scrolls, Settles, Settling, StyledText, daylight::Daylight, high, pt, region,
 };
 use hub_views::calendar::{
     ahead::done,

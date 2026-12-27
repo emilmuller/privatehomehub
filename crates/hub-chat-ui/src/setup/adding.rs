@@ -6,9 +6,8 @@ use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Subscr
 use hub_app::{Account, Loaded, online};
 use hub_client::protocol::ai::{AiOffer, AiProtocol, AiProvider};
 use hub_ui::{
-    ActiveStyle, Asked, Button, Choice, Field, FormGroup, Icon, Link, Notice, Picked, Reachable as _, Scrolls,
-    StyledText, Tone, close_dialog, dialog_buttons, dialog_content, form_words, motion::Appears, open_dialog,
-    progress_ring,
+    ActiveStyle, Asked, Button, Choice, Field, FormGroup, Icon, Link, Notice, Picked, Reachable, Scrolls, StyledText,
+    Tone, close_dialog, dialog_buttons, dialog_content, form_words, motion::Appears, open_dialog, progress_ring,
 };
 use hub_views::models::{
     self, OWN_PURPOSES, PURPOSES, Purpose,

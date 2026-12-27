@@ -7,7 +7,7 @@ use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, Hsla, Pixels, RenderImage, Role, SharedString, Window, black,
     div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, TitleBar, Tools, motion::mix, window_menu_button};
+use hub_ui::{ActiveStyle, Button, Icon, Reachable, StyledText, TitleBar, Tools, motion::mix, window_menu_button};
 
 use crate::filling;
 
@@ -174,8 +174,7 @@ pub fn strip<V: 'static>(
         let edge = (left.min(width - left - SMALL) / 90.).clamp(0., 1.);
         div()
             .id(("small", n))
-            .role(Role::Button)
-            .aria_label(format!("{} of {count}", n + 1))
+            .announced(format!("{} of {count}", n + 1))
             .absolute()
             .left(px(left - grow / 2.))
             .top(px((STRIP - SMALL - grow) / 2. - 4.))
@@ -202,8 +201,7 @@ pub fn arrows<V: 'static>(
     let all = [before, next].into_iter().flatten().map(|(to, id, icon, name)| {
         let button = div()
             .id(id)
-            .role(Role::Button)
-            .aria_label(name)
+            .announced(name)
             .occlude()
             .flex()
             .items_center()

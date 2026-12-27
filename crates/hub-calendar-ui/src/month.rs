@@ -5,7 +5,7 @@ use gpui_kit::{
     px, relative,
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
-use hub_ui::{ActiveStyle, Reachable as _, Settling, StyledText, high, pt, region, wide};
+use hub_ui::{ActiveStyle, Reachable, Settling, StyledText, high, pt, region, wide};
 use hub_views::calendar::{ahead::done, fit};
 use hub_views::collage::Fill;
 use jiff::civil::Date;
@@ -443,8 +443,7 @@ pub fn event(
     let icon = occurrence.icon.clone().or_else(|| page.calendar(occurrence.calendar)?.details.icon.clone());
     div()
         .id(id)
-        .role(Role::Button)
-        .aria_label(title.clone())
+        .announced(title.clone())
         .when(occurrence.status == EventStatus::Cancelled, |this| this.line_through())
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();

@@ -6,7 +6,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Role, SharedString, Window, div, px};
 use hub_app::{AccessChip, Account, TasksOf, online, seen_by_whom, words};
 use hub_client::protocol::{File, FileKind, PreviewSize, homes::Access, search::Named};
-use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Scrolls, Side, StyledText, high, region, side, side_width};
+use hub_ui::{
+    ActiveStyle, Button, Edge, FileIcon, Kind, Reachable, Scrolls, Side, StyledText, high, region, side, side_width,
+};
 use hub_views::files::{order, places::Where, things};
 use hub_views::sharing::access_words;
 use jiff::{Timestamp, tz::TimeZone};
@@ -113,6 +115,7 @@ impl Explorer {
                 .rounded(px(6.))
                 .cursor_pointer()
                 .hover(|this| this.bg(c.subtle_hover))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_version(version_id, cx)))
                 .text_caption(&style)
                 .child(replaced)
@@ -153,6 +156,7 @@ impl Explorer {
                     .aria_label(words.clone())
                     .w(px(width))
                     .hover(|this| this.opacity(0.88))
+                    .reachable(cx)
                     .on_click(move |_, _, cx| show_photos(all.iter().filter_map(as_photo).collect(), id, cx))
                     .child(
                         div()
@@ -191,6 +195,7 @@ impl Explorer {
                 .rounded(px(6.))
                 .cursor_pointer()
                 .hover(|this| this.bg(c.subtle_hover))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.click(&to_open, window, cx)))
                 .child(FileIcon::of(&file.name).size(px(20.)))
                 .child(div().flex_1().min_w_0().truncate().text_caption(&style).child(file.name.clone()))

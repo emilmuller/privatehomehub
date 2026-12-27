@@ -20,9 +20,9 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Edge, Faces, Field, Icon, Kind, LEAST_FACE, ListKey, ListKeys, Portrait,
-    RightClickMenu, Scrolls, StyledText, Toolbar, Tools, Turn, badge, fold_arrow, high, in_order, list_room, main_row,
-    menu, motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, smooth,
-    wide, with_list,
+    Reachable, RightClickMenu, Scrolls, StyledText, Toolbar, Tools, Turn, badge, fold_arrow, high, in_order, list_room,
+    main_row, menu, motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title,
+    smooth, wide, with_list,
 };
 use hub_views::chat::{self, Friend, all_called, asked, find_words, first_name, label, last_words, others, who_reads};
 use jiff::{Timestamp, ZonedDateTime};
@@ -437,6 +437,7 @@ impl Messages {
             .px(px(9.))
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(c.subtle_hover))
+            .reachable(cx)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.shows_old = !this.shows_old;
                 cx.notify();
@@ -576,6 +577,7 @@ impl Messages {
                 .border_1()
                 .border_color(c.selected_border)
                 .hover(|this| this.border_color(c.accent))
+                .reachable(cx)
                 .on_click(move |_, window, cx| Details::show(id, window, cx))
                 .child(div().flex().items_center().children(faces.collect::<Vec<_>>()))
                 .children(has_words.then(|| {
@@ -651,6 +653,7 @@ impl Messages {
                     .border_1()
                     .border_color(green.opacity(0.4))
                     .hover(|this| this.border_color(green))
+                    .reachable(cx)
                     .on_click(move |_, _, cx| calls::call(id, false, cx))
                     .child(
                         Icon::Named(if going.video { "video-call" } else { "call" })

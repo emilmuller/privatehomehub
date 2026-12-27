@@ -18,7 +18,7 @@ use hub_app::{
     Deed, Front, Line, Live, Shown, all_live, close_live, end_live, has_live, is_test_copy, on_live, reveals, when_live,
 };
 use hub_ui::{
-    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Picture, Reachable as _, Style, StyledText, drag_picture,
+    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Picture, Reachable, Style, StyledText, drag_picture,
     floating_options, floating_sheet, glides, hide_from_captures, high, is_screen_taken, keep_on_top,
     motion::{ALERT_GOES, Appears, Moving, USUAL, follow, mix},
     never_take_keys, progress_ring, remove_system_shadow, screen_in_use, see_through, share_ring, take_clicks_in,

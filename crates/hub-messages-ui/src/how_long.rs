@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, EventEmitter, Role, SharedString, Window, div, px};
 use hub_app::HomeAssistant;
 use hub_client::messenger::{Address, Sharing};
-use hub_ui::{ActiveStyle, Button, FormGroup, Icon, StyledText, high, region, switch};
+use hub_ui::{ActiveStyle, Button, FormGroup, Icon, Reachable, StyledText, high, region, switch};
 use hub_views::locations::{STEPS, USUAL, end, length};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -98,6 +98,7 @@ impl Render for HowLong {
                         .hover(|this| this.bg(c.control_hover))
                         .active(|this| this.bg(c.control_pressed)),
                 })
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.set(step, cx)))
                 .child(name)
         });

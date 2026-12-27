@@ -11,8 +11,8 @@ use hub_client::{
 };
 use hub_elements_ui::{Additions, additions};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, LEAST_FACE, Notice, Picture, StyledText, Sure, Tone, close_dialog,
-    dialog_buttons, open_beside, region, smooth,
+    ActiveStyle, Avatar, Button, Icon, Kind, LEAST_FACE, Notice, Picture, Reachable, StyledText, Sure, Tone,
+    close_dialog, dialog_buttons, open_beside, region, smooth,
 };
 use hub_views::calendar::{
     ahead::{done, screen_of, source_of},
@@ -314,6 +314,7 @@ impl Details {
                     .py(px(2.))
                     .rounded_full()
                     .hover(|this| this.bg(c.subtle_hover))
+                    .reachable(cx)
                     .on_click(move |_, window, cx| {
                         if let Some(thing) = thing(&key, cx) {
                             close_dialog(window, cx);

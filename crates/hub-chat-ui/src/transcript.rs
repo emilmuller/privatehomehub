@@ -41,7 +41,7 @@ use hub_files_ui::open_by_id;
 use hub_papers_ui::Suggestions;
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Reachable as _, Scrolls, StyledText, Tone, high, in_message,
+    ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Reachable, Scrolls, StyledText, Tone, high, in_message,
     motion::{Moves as _, ROOM},
     paper, smooth,
 };
@@ -1860,6 +1860,7 @@ fn what_it_says(id: u64, said: &Said, writings: &mut Writings, cx: &mut App) -> 
             .text_body(&style)
             .child(Icon::File.size(px(16.)).flex_none())
             .child(div().min_w_0().truncate().child(SharedString::from(name.clone())))
+            .reachable(cx)
             .on_click(move |_, _, cx| open_by_id(file, cx))
     });
     let files = (!said.files.is_empty()).then(|| {

@@ -22,8 +22,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CARD_EDGE, Card, Choice, DetailRows, Icon, Kind, LineAbove, Notice, Picked, Segmented,
-    StyledText, Tone, fold_arrow, home_sign, in_order, open_one_beside, page, region, section, smooth,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Card, Choice, DetailRows, Icon, Kind, LineAbove, Notice, Picked, Reachable,
+    Segmented, StyledText, Tone, fold_arrow, home_sign, in_order, open_one_beside, page, region, section, smooth,
 };
 use hub_views::{
     activity::{did, is_done, name_of, sent_somewhere, sentence, status},
@@ -268,6 +268,7 @@ impl Activity {
             .role(gpui_kit::Role::Button)
             .aria_expanded(is_open)
             .hover(|this| this.bg(c.subtle_hover))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.open.remove(&id) {
                     this.open.insert(id);

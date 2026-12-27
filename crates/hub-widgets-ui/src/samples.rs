@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Pixels, Role, Share
 use hub_client::protocol::front::Wish;
 use hub_day_ui::Front;
 use hub_screens_ui::Brought;
-use hub_ui::{ActiveStyle, Button, Kind as Look, StyledText, TILE_RADIUS, high, on_desktop};
+use hub_ui::{ActiveStyle, Button, Kind as Look, Reachable, StyledText, TILE_RADIUS, high, on_desktop};
 
 use crate::{
     face::Face,
@@ -69,8 +69,7 @@ pub fn sample(face: &Entity<Face>, kind: &Kind, extent: Extent, name: SharedStri
     // It only shows how it will look, so all of it does the same as the button.
     let cover = div()
         .id(id("cover"))
-        .role(Role::Button)
-        .aria_label(format!("{name}. {}", if is_there { "Remove" } else { "Add" }))
+        .announced(format!("{name}. {}", if is_there { "Remove" } else { "Add" }))
         .absolute()
         .inset_0()
         .block_mouse_except_scroll()

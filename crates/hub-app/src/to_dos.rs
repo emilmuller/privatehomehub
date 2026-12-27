@@ -21,7 +21,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, Colors, DateField, Field, FormGroup, Icon, Kind, Link, LongField, Notice,
-    Picked, Reachable as _, StyledText, Tick, Tone, close_dialog, date_state, dialog_buttons, form_words, open_dialog,
+    Picked, Reachable, StyledText, Tick, Tone, close_dialog, date_state, dialog_buttons, form_words, open_dialog,
 };
 use hub_views::kinds::source_in_words;
 use hub_words::{Urgency, due};

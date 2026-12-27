@@ -14,7 +14,7 @@ use hub_client::protocol::{
     to_dos::{ListKind, NewTask, TaskList},
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, LEAST_FACE, Picture, Reachable as _, StyledText, fitting_icon, high, region,
+    ActiveStyle, Avatar, Button, Icon, LEAST_FACE, Picture, Reachable, StyledText, fitting_icon, high, region,
 };
 use hub_views::{
     calendar::{changes::empty, guests::in_short},

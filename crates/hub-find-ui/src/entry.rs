@@ -9,7 +9,7 @@ use hub_app::{AccessChip, Account, Go, Loaded, Reference, go_to_screen, online, 
 use hub_client::protocol::search::{Entry, EntryPart, Find, Found, Named};
 use hub_elements_ui::Screens;
 use hub_ui::{
-    ActiveStyle, Button, Icon, Reachable as _, Region, StyledText, close_dialog, dialog_buttons, dialog_content,
+    ActiveStyle, Button, Icon, Reachable, Region, StyledText, close_dialog, dialog_buttons, dialog_content,
     open_one_beside, region,
 };
 use hub_views::kinds::{kind_in_words, places_in_words};

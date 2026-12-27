@@ -36,7 +36,7 @@ use hub_elements_ui::{
     look, ready, with_figures,
 };
 use hub_ui::{
-    ActiveStyle, Button, Choice, CopyButton, FileIcon, Icon, InView, Kind, Notice, Reachable as _, Scrolls, StyledText,
+    ActiveStyle, Button, Choice, CopyButton, FileIcon, Icon, InView, Kind, Notice, Reachable, Scrolls, StyledText,
     Tone, high, menu, motion::Appears, progress_ring, region, smooth,
 };
 use hub_views::{

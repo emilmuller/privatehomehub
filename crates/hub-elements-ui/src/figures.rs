@@ -21,7 +21,7 @@ use hub_client::protocol::screens::Color;
 use hub_extras::{APART, Extra};
 pub use hub_figures::ready;
 use hub_figures::{DRAWER, Figure, Look, Series, Words, drawn_by, formula, is_formula};
-use hub_ui::{ActiveStyle, Button, Icon, Reachable as _, Style, StyledText};
+use hub_ui::{ActiveStyle, Button, Icon, Reachable, Style, StyledText};
 use markdown::mdast;
 
 use crate::{

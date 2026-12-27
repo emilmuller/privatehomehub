@@ -8,7 +8,7 @@ use gpui_kit::{
     AnyElement, App, Entity, HighlightStyle, Hsla, Pixels, Role, StyleRefinement, UnderlineStyle, base::SelectableText,
     div, px,
 };
-use hub_ui::{ActiveStyle, Icon, Style, StyledText, high, on_glass, pt};
+use hub_ui::{ActiveStyle, Icon, Reachable, Style, StyledText, high, on_glass, pt};
 pub use hub_written::in_words;
 use hub_written::{links, markdown};
 
@@ -146,6 +146,7 @@ fn page(index: usize, url: &str, style: &Style) -> AnyElement {
         .hover(|this| this.bg(style.colors.control_hover))
         .cursor_pointer()
         .letters(style.metrics.caption)
+        .reachable(cx)
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             cx.open_url(&url);

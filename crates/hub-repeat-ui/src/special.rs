@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
 use hub_client::protocol::calendar::SpecialDay;
-use hub_ui::{ActiveStyle, Icon, Reachable as _, Scrolls, StyledText};
+use hub_ui::{ActiveStyle, Icon, Reachable, Scrolls, StyledText};
 use hub_views::calendar::repeats::special_days;
 
 type OnPick = Rc<dyn Fn(&SpecialDay, &mut Window, &mut App)>;

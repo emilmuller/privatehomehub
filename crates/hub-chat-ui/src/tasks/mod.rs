@@ -16,8 +16,8 @@ use hub_client::{
     protocol::ai::{AiEvent, AiUse, ConversationState, NewTask, SCHEDULES, Schedule, ScheduleChange, TaskRun, Undone},
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, Icon, Kind, Reachable as _, StyledText, badge, edges, go_on_with, region,
-    row, smooth, switch,
+    ActiveStyle, Button, CARD_EDGE, Card, Icon, Kind, Reachable, StyledText, badge, edges, go_on_with, region, row,
+    smooth, switch,
 };
 use hub_views::{
     models::picker::{Own, Place},

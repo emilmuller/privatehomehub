@@ -17,8 +17,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Field, FormGroup, Icon, Kind, Link, LongField, Notice, StyledText, Tone, close_dialog,
-    dialog_buttons, form_block, form_clickable, form_words, open_one_beside, smooth,
+    ActiveStyle, Button, Field, FormGroup, Icon, Kind, Link, LongField, Notice, Reachable, StyledText, Tone,
+    close_dialog, dialog_buttons, form_block, form_clickable, form_words, open_one_beside, smooth,
 };
 use uuid::Uuid;
 
@@ -87,6 +87,7 @@ fn line(fact: &Fact, cx: &App) -> Div {
                 .rounded(style.metrics.control_radius)
                 .hover(|this| this.bg(c.subtle_hover))
                 .active(|this| this.bg(c.subtle_pressed))
+                .reachable(cx)
                 .on_click(move |_, window, cx| ask(edited.clone(), false, window, cx))
                 .child(div().flex_1().min_w_0().child(name).child(div().text_body(&style).child(value))),
         )

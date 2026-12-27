@@ -44,8 +44,8 @@ use hub_pages_ui::{
 };
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Menu, Profile, Scrolls, Style, StyledText, high,
-    progress_ring, shortcut, smooth,
+    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Menu, Profile, Reachable, Scrolls, Style, StyledText,
+    high, progress_ring, shortcut, smooth,
 };
 use hub_views::search::{FILTERS, fits, is_said_to_somebody, names_photos};
 use hub_widgets_ui::{Offer, show_gallery};
@@ -733,7 +733,7 @@ impl Finder {
         let c = &style.colors;
         div()
             .id("more")
-            .role(Role::Button)
+            .announced("Show more")
             .flex()
             .flex_none()
             .items_center()
@@ -755,8 +755,7 @@ impl Finder {
         let is_on = self.filter == at;
         div()
             .id(("filter", at))
-            .role(Role::Button)
-            .aria_label(name)
+            .announced(name)
             .px(px(9.))
             .py(px(3.))
             .rounded_full()

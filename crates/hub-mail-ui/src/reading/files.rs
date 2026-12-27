@@ -10,7 +10,7 @@ use hub_client::{
         mail::{Mail, MailFile},
     },
 };
-use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, Picked, StyledText, Tone, menu, motion::Appears};
+use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, Picked, Reachable, StyledText, Tone, menu, motion::Appears};
 use uuid::Uuid;
 
 use super::{Busy, Reading};
@@ -215,6 +215,7 @@ impl Reading {
             .border_1()
             .border_color(c.edge)
             .hover(|this| this.border_color(c.accent))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, window, cx| this.look_at(shown, &this_file, window, cx)))
             .child(stage)
             .child(
@@ -272,6 +273,7 @@ impl Reading {
                     .py(px(9.))
                     .rounded(style.metrics.card_radius)
                     .hover(|this| this.bg(c.subtle_hover))
+                    .reachable(cx)
                     .on_click(cx.listener(move |this, _, window, cx| this.open_file(mail, &opens, window, cx)))
                     .child(FileIcon::of(&file.name).size(px(26.)))
                     .child(

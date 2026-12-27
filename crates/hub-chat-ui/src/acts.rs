@@ -13,7 +13,7 @@ use hub_app::{
     words::{dollars, many},
 };
 use hub_client::protocol::ai::record::{Act, Did, Kept, Record, WebPage};
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Reachable as _, StyledText, dialog_content, open_beside};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Reachable, StyledText, dialog_content, open_beside};
 use hub_views::conversation::{
     acts::{address, time, words},
     code::Code,
@@ -255,6 +255,7 @@ pub fn draw_page(id: (SharedString, usize), page: &WebPage, cx: &App) -> AnyElem
                 .px(px(6.))
                 .py(px(2.))
                 .hover(|this| this.bg(c.subtle_hover))
+                .reachable(cx)
                 .on_click(move |event, _, cx| open_link(&link, event, cx))
                 .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
                 .child(div().w_full().text_color(c.accent_text).child(title))
@@ -354,6 +355,7 @@ pub fn draw_sources(key: &str, pages: &[WebPage], cx: &App) -> Option<Div> {
             .text_color(c.text_secondary)
             .cursor_pointer()
             .hover(|this| this.bg(c.subtle_pressed).text_color(c.text))
+            .reachable(cx)
             .on_click(move |event, _, cx| open_link(&link, event, cx))
             .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
             .child(Icon::Globe.size(px(12.)))

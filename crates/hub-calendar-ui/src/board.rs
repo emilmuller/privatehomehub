@@ -16,8 +16,7 @@ use hub_client::protocol::{
     weather::Forecast,
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Icon, LEAST_FACE, Picture, Reachable as _, StyledText, Tick, daylight::Daylight, high, pt,
-    region,
+    ActiveStyle, Avatar, Icon, LEAST_FACE, Picture, Reachable, StyledText, Tick, daylight::Daylight, high, pt, region,
 };
 use hub_views::{
     calendar::{ahead::done, plans::Plan},

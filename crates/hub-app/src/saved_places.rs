@@ -9,7 +9,7 @@ use gpui_kit::{
     anchored, div, px, size,
 };
 use hub_client::protocol::{Location, NewPlace, SavedPlace};
-use hub_ui::{ActiveStyle, Icon, Picture, Reachable as _, StyledText, fitting_icon, floats, in_front, wide};
+use hub_ui::{ActiveStyle, Icon, Picture, Reachable, StyledText, fitting_icon, floats, in_front, wide};
 
 use crate::{HomePeople, Loaded, keep};
 

@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, rc::Rc};
+use std::rc::Rc;
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
@@ -6,24 +6,23 @@ use gpui_kit::{
     AnyElement, App, Context, Div, FontWeight, Role, SharedString, Toggled, Window, div, px, relative,
     transparent_black,
 };
-use hub_app::{
-    OtherHomes, ToShare, app_settings, audiences, group_deeds, hide_shared, named_group, search_field, seen_by_picture,
-    seen_by_whom, share,
-};
+use hub_app::{OtherHomes, ToShare, app_settings, group_deeds, hide_shared, search_field, share};
 use hub_client::protocol::{
-    Circle,
     calendar::{Calendar, CalendarContent},
     homes::CALENDARS,
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, Scrolls, Side, StyledText, Tools, apart, high,
-    in_order, list_folds, open_menu, pt, region, side, side_item, side_title, side_width,
+    ActiveStyle, Button, Edge, Icon, Picked, Picture, Reachable, RightClickMenu, Scrolls, Side, StyledText, Tools,
+    apart, high, in_order, list_folds, open_menu, pt, region, side, side_item, side_title, side_width,
 };
 use hub_views::calendar::page::View;
 use jiff::{ToSpan, civil::Date};
 use uuid::Uuid;
 
-use crate::{layout, manage::CalendarEditor, page::CalendarPage, settings::CALENDAR_SETTINGS, tint::Tint, words};
+use crate::{
+    groups::in_groups, layout, manage::CalendarEditor, page::CalendarPage, settings::CALENDAR_SETTINGS, tint::Tint,
+    words,
+};
 
 /// For [`hub_ui::side_width`].
 pub const NAME: &str = "calendar-panel";
@@ -43,56 +42,20 @@ pub fn draw(window: &mut Window, cx: &mut Context<CalendarPage>) -> Side {
 
 fn content(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
-    let is_theirs = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Shared { .. });
-    let is_combined = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Combined { .. });
-    let sign = |icon: Icon| icon.size(px(14.)).flex_none().into_any_element();
-    let mut groups: Vec<AnyElement> = Vec::new();
-    // What each of them is called, and the menu of a group.
-    let mut kinds: Vec<(SharedString, AnyElement, Option<Circle>, Vec<&Calendar>)> = Vec::new();
-    for audience in audiences(cx) {
-        let seen = page.calendars.iter().filter(|calendar| calendar.audience == audience);
-        let seen = seen.filter(|calendar| !is_combined(calendar) && !is_theirs(calendar)).collect();
-        let group = named_group(audience, cx).cloned();
-        kinds.push((seen_by_whom(audience, cx), seen_by_picture(audience, px(14.), cx), group, seen));
-    }
-    let combined = page.calendars.iter().filter(|calendar| is_combined(calendar)).collect();
-    kinds.push(("Combined".into(), sign(Icon::Eye), None, combined));
-    // After our own, those of each home that shares some.
-    let mut theirs: BTreeMap<(SharedString, Uuid), Vec<&Calendar>> = BTreeMap::new();
-    for calendar in page.calendars.iter() {
-        if let CalendarContent::Shared { home, .. } = calendar.details.content {
-            theirs.entry((OtherHomes::name(home, cx), home)).or_default().push(calendar);
-        }
-    }
-    kinds.extend(theirs.into_iter().map(|((name, _), list)| (name, sign(Icon::Named("homes")), None, list)));
-    for (index, (name, icon, group, list)) in kinds.into_iter().enumerate() {
-        if list.is_empty() {
-            continue;
-        }
-        let rows = list.into_iter().map(|calendar| (calendar.id, row(page, calendar, cx)));
-        let rows = in_order(name.clone(), px(1.), rows.collect::<Vec<_>>());
-        groups.push(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(1.))
-                .child(
-                    div()
-                        .id(("kind", index))
-                        .when_some(group, |this, group| this.right_click_menu(move |_, _| group_deeds(&group, false)))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .px(px(8.))
-                        .pb(px(4.))
-                        .text_caption(&style)
-                        .child(icon)
-                        .child(div().flex_1().min_w_0().truncate().child(name)),
-                )
-                .child(rows)
-                .into_any_element(),
-        );
-    }
+    let groups = in_groups(&page.calendars, cx).into_iter().enumerate().map(|(index, group)| {
+        let rows = group.calendars.iter().map(|calendar| (calendar.id, row(page, calendar, cx)));
+        let rows = in_order(group.name.clone(), px(1.), rows.collect::<Vec<_>>());
+        let heading = div()
+            .id(("group", index))
+            .when_some(group.circle.clone(), |this, circle| {
+                this.right_click_menu(move |_, _| group_deeds(&circle, false))
+            })
+            .px(px(8.))
+            .pb(px(4.))
+            .child(group.heading(&style));
+        div().flex().flex_col().gap(px(1.)).child(heading).child(rows)
+    });
+    let groups: Vec<_> = groups.collect();
     let add = side_item("add-calendar", Icon::Add, "Add calendar", None, false, cx)
         .on_click(cx.listener(|this, _, window, cx| this.add_calendar(window, cx)));
     // Where it hangs under its name, it is never narrower than usual.
@@ -323,6 +286,7 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
         .pr(px(2.))
         .rounded(style.metrics.control_radius)
         .hover(|this| this.bg(c.subtle_hover))
+        .reachable(cx)
         .on_click(cx.listener(move |this, _, _, cx| {
             if combined {
                 this.only = if this.only == Some(id) { None } else { Some(id) };

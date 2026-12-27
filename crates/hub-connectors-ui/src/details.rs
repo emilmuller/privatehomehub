@@ -15,7 +15,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, Choice, Field, FormGroup, Kind, LineAbove, Notice, Picked, Reachable as _,
+    ActiveStyle, Button, CARD_EDGE, Card, Choice, Field, FormGroup, Kind, LineAbove, Notice, Picked, Reachable,
     StyledText, Sure, Tone, close_dialog, dialog_buttons, dialog_content, fold_arrow, form_row, form_words, menu,
     open_one_beside, section, smooth, switch,
 };

@@ -1,14 +1,19 @@
-//! Finds what can be clicked and that no screen reader announces, and that nobody gets to with the keyboard. If this
-//! fails, `as_button` in `hub-ui` is what is missing: it takes the name of what the click does.
+//! Finds what can be clicked and that no screen reader announces, or that nobody gets to with the keyboard. If this
+//! fails, `as_button` in `hub-ui` is what is missing: it takes the name of what the click does. With a role of its own,
+//! such as a box to tick, it is `reachable`.
 
 use std::{fmt::Write, fs, path::Path};
 
 /// What needs no name, although it has a click: the file, the id and why.
-const WITHOUT: [(&str, &str); 11] = [
+const WITHOUT: [(&str, &str); 14] = [
     // A row gets its role from the list that it is in.
     ("hub-atlas-ui/src/list.rs", "(\"found\", number)"),
     ("hub-pages-ui/src/pages/licenses.rs", "at"),
     ("hub-pages-ui/src/pages/people/contacts.rs", "ElementId::Uuid(id)"),
+    // The keys of its list select it.
+    ("hub-mail-ui/src/lines.rs", "\"choose\""),
+    ("hub-pages-ui/src/pages/people/contacts.rs", "\"choose\""),
+    ("hub-ui/src/chosen.rs", "(id, \"choose\")"),
     // What is in it has the role and the name.
     ("hub-repeat-ui/src/lib.rs", "\"repeat\""),
     // A button does the same.
@@ -35,7 +40,10 @@ fn what_can_be_clicked_is_announced() {
         for (at, _) in source.match_indices(".on_click(") {
             let chain = chain(&source, at);
             // What starts from one of the controls has a role already.
-            if !chain.trim_start().starts_with("div()") || is_announced(chain) || only_helps(&source[at..]) {
+            if !chain.trim_start().starts_with("div()") || only_helps(&source[at..]) {
+                continue;
+            }
+            if is_announced(chain) && is_reached(chain) {
                 continue;
             }
             let id = argument(chain, ".id(").unwrap_or_default();
@@ -45,22 +53,33 @@ fn what_can_be_clicked_is_announced() {
             }
         }
     }
-    assert!(report.is_empty(), "Say what these do when they are clicked, with `as_button`:\n\n{report}");
+    assert!(report.is_empty(), "Say what these do when they are clicked, and let people get there with Tab, with `as_button`:\n\n{report}");
 }
 
-/// Whether it has a role itself, and not only something inside of it.
+/// Whether it has a role itself.
 fn is_announced(chain: &str) -> bool {
-    let own = [".role(", ".as_button(", ".announced("];
+    calls_itself(chain, &[".role(", ".as_button(", ".announced("]) || chain.contains("keys.row(this")
+}
+
+/// Whether somebody without a mouse gets there, or the code says with `announced` that something else does the same.
+fn is_reached(chain: &str) -> bool {
+    // The rows of a list and the slots of a player have the arrow keys.
+    let control = ["Role::Button", "Role::Link", "Role::CheckBox"].iter().any(|role| chain.contains(role));
+    let ways = [".reachable(", ".as_button(", ".announced(", ".track_focus(", ".tab_index("];
+    !control || calls_itself(chain, &ways)
+}
+
+/// Whether one of these is called on it, and not only on something inside of it.
+fn calls_itself(chain: &str, calls: &[&str]) -> bool {
     let mut open = 0;
-    let is_own = chain.char_indices().any(|(at, letter)| {
+    chain.char_indices().any(|(at, letter)| {
         match letter {
             '(' | '[' | '{' => open += 1,
             ')' | ']' | '}' => open -= 1,
             _ => {}
         }
-        open == 0 && own.iter().any(|call| chain[at..].starts_with(call))
-    });
-    is_own || chain.contains("keys.row(this")
+        open == 0 && calls.iter().any(|call| chain[at..].starts_with(call))
+    })
 }
 
 /// Whether a click only puts the cursor into a field, or is kept from what is behind.

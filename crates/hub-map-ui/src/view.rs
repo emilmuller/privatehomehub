@@ -10,7 +10,7 @@ use gpui_kit::{
 use hub_map::{Frame, Lettering, Sight, Spot, Tile, World};
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, OnGlass, Reachable as _, StyledText, capsule,
+    ActiveStyle, Button, Icon, Kind, OnGlass, Reachable, StyledText, capsule,
     motion::{Appears, Opener},
     progress_ring, raised, takes_steps, tools_height,
 };

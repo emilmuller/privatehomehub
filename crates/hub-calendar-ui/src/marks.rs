@@ -4,7 +4,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, div, px, white};
 use hub_client::protocol::calendar::{CalendarContent, Occurrence};
-use hub_ui::{ActiveStyle, Reachable as _, StyledText, pt};
+use hub_ui::{ActiveStyle, Reachable, StyledText, pt};
 use jiff::civil::Date;
 
 use crate::page::CalendarPage;

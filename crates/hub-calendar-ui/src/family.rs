@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Pixels, Point, SharedString, Window, div, px};
 use hub_app::Account;
 use hub_client::protocol::{Person, calendar::Occurrence};
-use hub_ui::{ActiveStyle, Picture, Reachable as _, Scrolls, StyledText, high};
+use hub_ui::{ActiveStyle, Picture, Reachable, Scrolls, StyledText, high};
 use hub_views::calendar::plans::{Plan, plans_on};
 use jiff::ZonedDateTime;
 

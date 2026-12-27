@@ -11,8 +11,8 @@ use gpui_kit::{
 use hub_client::protocol::weather::{Soon, Warning, WarningLevel};
 use hub_colors::Hue;
 use hub_ui::{
-    ActiveStyle, Button, Icon, Link, Reachable as _, Style, StyledText, close_dialog, dialog_content, high,
-    open_one_beside, region,
+    ActiveStyle, Button, Icon, Link, Reachable, Style, StyledText, close_dialog, dialog_content, high, open_one_beside,
+    region,
 };
 use hub_views::weather::{from_to, in_force};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};

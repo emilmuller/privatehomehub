@@ -32,7 +32,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, CARD_EDGE, Card, Icon, Notice, Reachable as _, Scrolls, StyledText, Tone,
+    ActiveStyle, AssistantIcon, Button, CARD_EDGE, Card, Icon, Notice, Reachable, Scrolls, StyledText, Tone,
     fold_arrow, motion::Appears, note_width, progress_ring, row, section, smooth,
 };
 use hub_views::models::{sources::Source, uses::Pays};
