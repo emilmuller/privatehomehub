@@ -781,6 +781,19 @@ impl Books {
         self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
     }
 
+    /// What a chat will be like that someone begins next. There is no trace of it.
+    pub async fn next_talk(&self, project: Option<Uuid>) -> Result<Talk> {
+        let mut tx = self.pool.begin().await?;
+        let id = sqlx::query_scalar("insert into conversations (kind, project_id) values ($1, $2) returning id")
+            .bind(word(ConversationKind::Chat))
+            .bind(project)
+            .fetch_one(&mut *tx)
+            .await?;
+        let talk = talk(&mut *tx, id).await?;
+        tx.rollback().await?;
+        talk.ok_or(sqlx::Error::RowNotFound)
+    }
+
     /// A conversation gets to know what was said in another one. If that used a website for which an AI was chosen, it is
     /// this AI that goes on here as well, see [`Account::chosen_for_websites`](crate::account::Account).
     pub async fn knows_from(&self, id: Uuid, other: Uuid) -> Result<()> {

@@ -59,6 +59,7 @@ mod programs;
 mod projects;
 mod put_away;
 mod questions;
+mod ready;
 mod recorder;
 mod routes;
 mod saved;
@@ -258,6 +259,7 @@ pub struct Shared {
     /// The models that people brought for themselves.
     own: own::Shelf,
     standins: Standins,
+    ready: ready::Ready,
     internet: Internet,
     engines: Engines,
     browsers: Browsers,
@@ -307,6 +309,10 @@ impl Shared {
         request: &Request<'_>,
         mut on_piece: impl FnMut(Piece) + Send,
     ) -> hub_ai::Result<Reply> {
+        let _needed = match who.model.is_at_home() {
+            true => Some(self.ready.needs(who, request).await),
+            false => None,
+        };
         // People can see what a step asks a model for, and what that model does.
         let mut recorded = recorder::Request::begin(&who.choice);
         let began = Instant::now();
@@ -541,6 +547,7 @@ impl Agents {
             own: own::Shelf::new(folder, setup.safe.clone(), setup.accounts, !setup.only_public_web)?,
             settings: Settings::open(setup.settings_file.clone(), setup.safe, settings::OF_THE_HOME)?,
             standins: Standins::default(),
+            ready: ready::Ready::default(),
             internet: Internet::new(setup.only_public_web)?,
             engines: Engines::new()?,
             programs: programs::Programs::new(browsers.clone(), setup.libraries),

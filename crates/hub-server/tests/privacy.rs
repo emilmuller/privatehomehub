@@ -816,6 +816,8 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         r#"{"conversation":{"project":"$id"},"message":{"content":[{"type":"text","text":"What is it about?"}]}}"#,
     ),
     ("PUT", "/ai/in-view", &["ai/conversations"], r#"{"conversation":"$id"}"#),
+    ("PUT", "/ai/ready", &["ai/conversations"], r#"{"conversation":"$id"}"#),
+    ("PUT", "/ai/ready", &["ai/projects"], r#"{"project":"$id"}"#),
     ("POST", "/ai/notifications/read", &["ai/notifications"], r#"{"ids":["$id"]}"#),
     ("POST", "/ai/calls/{id}/answer", &[], r#"{"type":"allow_once"}"#),
     ("POST", "/ai/ideas/{id}/answer", &[], r#"{"type":"allow_once"}"#),

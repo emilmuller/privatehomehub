@@ -120,6 +120,7 @@ use uuid::Uuid;
 
 use crate::{
     account::{Account, WorksFor},
+    begun,
     books::{Extras, Origin, Talk},
     context, deeds, hidden, presses,
     previews::Planned,
@@ -660,7 +661,9 @@ impl<J: Job> Tool for Hidden<J> {
     }
 
     fn not_known(&self, input: &Value) -> Option<String> {
-        fit::not_known(input, &schema::<J>(), "")
+        let mut input = input.clone();
+        input.as_object_mut().and_then(|all| all.remove(begun::UNFINISHED));
+        fit::not_known(&input, &schema::<J>(), "")
     }
 
     fn title(&self, input: &Value) -> String {
@@ -1295,7 +1298,7 @@ pub fn cut(text: &str, longest: usize) -> String {
 mod tests {
     use serde_json::json;
 
-    use super::{TOOLS, fit, not_json, own, read, toolbox};
+    use super::{TOOLS, not_json, own, read, toolbox};
 
     /// What a conversation knows can leave it with these, so each of them asks before it does once that is private.
     const REACH_OTHERS: &[&str] = &[
@@ -1441,10 +1444,11 @@ mod tests {
         let tool = own("agenda").unwrap();
         let lost = tool.not_known(&json!({ "database": "home", "from": "2026-12-24", "to": "2026-12-26" }));
         assert!(lost.unwrap().contains("There is no field “to”. The fields are: "));
-        // Every tool takes what its own schema describes.
-        for tool in TOOLS.iter() {
-            let schema = tool.definition().input;
-            assert!(fit::not_known(&json!({ "no_such_field": 1 }), &schema, "").is_some(), "{}", tool.name());
-        }
+        // Those without any field have nothing to say about it.
+        let open = TOOLS.iter().filter(|tool| tool.not_known(&json!({ "no_such_field": 1 })).is_none());
+        let has_fields =
+            |schema: &serde_json::Value| schema["properties"].as_object().is_some_and(|all| !all.is_empty());
+        let open: Vec<_> = open.filter(|tool| has_fields(&tool.definition().input)).map(|tool| tool.name()).collect();
+        assert_eq!(open, Vec::<&str>::new());
     }
 }
