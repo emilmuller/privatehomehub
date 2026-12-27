@@ -74,11 +74,7 @@ struct WantedLists {
     packing: bool,
 }
 
-async fn lists(
-    State(to_dos): State<ToDos>,
-    me: SignedIn,
-    Query(wanted): Query<WantedLists>,
-) -> Reply<Vec<TaskList>> {
+async fn lists(State(to_dos): State<ToDos>, me: SignedIn, Query(wanted): Query<WantedLists>) -> Reply<Vec<TaskList>> {
     let mut lists = to_dos.every_list(asking(&me)).await?;
     lists.retain(|list| wanted.packing || !list.is_for_packing);
     Ok(Json(lists))

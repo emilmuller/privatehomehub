@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window, div, px};
 use hub_client::protocol::weather::{SunDay, Warning, WeatherDay};
 use hub_dates::sun_on;
-use hub_ui::{ActiveStyle, Icon, StyledText, high, region};
+use hub_ui::{ActiveStyle, Icon, Reachable, StyledText, high, region};
 use hub_views::weather::short_day;
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
@@ -65,6 +65,8 @@ pub fn draw(
                 true => this.bg(c.control),
                 false => this.hover(|this| this.bg(c.control_pressed)),
             })
+            .as_button(short_day(date, today), cx)
+            .aria_selected(date == shown)
             .on_click(move |_, window, cx| on_pick(date, window, cx))
             .children(warning)
             .child(div().text_strong(&style).child(short_day(date, today)))

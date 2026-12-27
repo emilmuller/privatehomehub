@@ -12,7 +12,9 @@ use hub_app::{
     words::{length, playback_time},
 };
 use hub_client::messenger::Attachment;
-use hub_ui::{ActiveStyle, Button, Icon, Style, StyledText, high, motion::Appears, progress_ring, progress_ring_on};
+use hub_ui::{
+    ActiveStyle, Button, Icon, Reachable, Style, StyledText, high, motion::Appears, progress_ring, progress_ring_on,
+};
 use hub_words::cut;
 use uuid::Uuid;
 
@@ -159,6 +161,7 @@ impl Files {
                 .cursor_pointer()
                 .pt(px(2.))
                 .font_weight(FontWeight::SEMIBOLD)
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if !this.unfolded.remove(&id) {
@@ -209,6 +212,7 @@ impl Files {
             .bg(c.accent_ground)
             .hover(|this| this.opacity(0.9))
             .active(|this| this.opacity(0.75))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.voices.update(cx, |voices, cx| voices.play_or_pause(chat, &played, cx));
@@ -260,6 +264,7 @@ impl Files {
                 .bg(c.control)
                 .hover(|this| this.bg(c.control_hover))
                 .font_weight(FontWeight::SEMIBOLD)
+                .reachable(cx)
                 .on_click(cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
                     this.voices.update(cx, Voices::faster);
@@ -321,6 +326,7 @@ impl Files {
                 .rounded(round)
                 .overflow_hidden()
                 .hover(|this| this.opacity(0.92))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if file.is_video() {
@@ -427,6 +433,7 @@ impl Files {
             .rounded(px(15.))
             .bg(c.control)
             .hover(|this| this.bg(c.control_hover))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.open(&open, cx);
@@ -457,6 +464,8 @@ impl Files {
             .pb(px(8.))
             .text_caption(&style)
             .text_color(style.colors.critical)
+            .as_button("Dismiss", cx)
+            .aria_description(words.clone())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.trouble = None;
                 cx.notify();

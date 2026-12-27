@@ -69,7 +69,9 @@ impl Messages {
             return Ok(self.0.homes.post(keeper, &path, &By { by: me, what: () }).await?);
         }
         let page = self.0.web_address.of(hub_guests::PATH);
-        let page = page.ok_or(MessagesError::bad("Meeting links need a web address. An administrator can set one up in Settings > Your home."))?;
+        let page = page.ok_or(MessagesError::bad(
+            "Meeting links need a web address. An administrator can set one up in Settings > Your home.",
+        ))?;
         Ok(GuestDoor { page })
     }
 

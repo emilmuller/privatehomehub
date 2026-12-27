@@ -484,7 +484,7 @@ impl Live {
                 } else {
                     // The screen says so itself, and offers to have it fixed.
                     self.broken = Some(problem.title);
-                    Trouble::new("This screen has an error", Tone::Critical)
+                    Trouble::new("This page has an error", Tone::Critical)
                 }
             }
             error if self.is_picture && is_out_of_reach(&error) => {
@@ -918,7 +918,7 @@ impl Live {
             cx.notify();
         });
         let what = match self.program.room {
-            Room::Page => "Part of this screen has an error",
+            Room::Page => "Part of this page has an error",
             Room::Between | Room::Added | Room::Widget => "This has an error",
         };
         let fix = Button::new("repair", "Fix it").icon(Icon::Assistant).on_click(fix);

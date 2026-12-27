@@ -91,7 +91,7 @@ pub const PROGRAMMING: &str = include_str!("programs.md");
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScreenError {
-    #[error("This screen doesn't exist")]
+    #[error("This page doesn't exist")]
     NotFound,
     /// The program does not work. The text says why.
     #[error("{0}")]

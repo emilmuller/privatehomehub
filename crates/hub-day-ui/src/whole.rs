@@ -209,11 +209,11 @@ impl Render for Whole {
                     .gap(px(8.))
                     .when(!self.is_inside, |this| this.pt(px(10.)))
                     .children(list)
-                    .children(covered.map(|covered| div().flex().ml(px(-10.)).child(covered)))
+                    .children(covered.map(|covered| div().flex().ml(-Button::SMALL_EDGE).child(covered)))
                     .children(nothing),
             )
-            .child(div().flex().flex_col().pt(px(8.)).ml(px(-10.)).child(check))
-            .child(smooth("quiet").children(self.quiet(cx).map(|quiet| div().ml(px(-10.)).child(quiet))))
+            .child(div().flex().flex_col().pt(px(8.)).ml(-Button::SMALL_EDGE).child(check))
+            .child(smooth("quiet").children(self.quiet(cx).map(|quiet| div().ml(-Button::SMALL_EDGE).child(quiet))))
     }
 }
 

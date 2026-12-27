@@ -34,12 +34,12 @@ use hub_client::{
         accounts::{NewAccount, Part as MailPart},
         activity::{By, Filter, ModelRequest, State as Happened},
         ai::{
-            AboutToWrite, Absence, AiEffort, AiEvent, AiModel, AiOffer, AiPart, AiPrice, AiProtocol, AiProvider, AiSees,
-            AiSettings, AiStatus, AiUse, AiUseNow, Answer, AnswerPart, Area, Autonomy, AutonomySettings, ChangeWebsite,
-            ChooseForUse, ChosenBy, Computer, Content, ConversationChange, ConversationDetails, ConversationKind,
-            ConversationState, CostOf, Entry, EntryBody, Freedom, Helper, HouseholdAutonomy, Idea, IdeaOutcome,
-            Instead, LetAiSee, NOT_NOW, NewConversation, NewMessage, NewTask, Preview, Schedule, ScheduleChange,
-            SearchEngine, SignIn, TheirPart, WaitsFor, Watch, WebSearch, Website, WebsiteRight, When,
+            AboutToWrite, Absence, AiEffort, AiEvent, AiModel, AiOffer, AiPart, AiPrice, AiProtocol, AiProvider,
+            AiSees, AiSettings, AiStatus, AiUse, AiUseNow, Answer, AnswerPart, Area, Autonomy, AutonomySettings,
+            ChangeWebsite, ChooseForUse, ChosenBy, Computer, Content, ConversationChange, ConversationDetails,
+            ConversationKind, ConversationState, CostOf, Entry, EntryBody, Freedom, Helper, HouseholdAutonomy, Idea,
+            IdeaOutcome, Instead, LetAiSee, NOT_NOW, NewConversation, NewMessage, NewTask, Preview, Schedule,
+            ScheduleChange, SearchEngine, SignIn, TheirPart, WaitsFor, Watch, WebSearch, Website, WebsiteRight, When,
             browser::{BrowserNews, Glimpse, Hand, SignInState},
             computer::{ChangeKind, CommandState, FileChange},
             computers::{
@@ -2371,7 +2371,7 @@ async fn by_itself_it_adds_screens_and_leaves_those_that_people_use() {
     let steps: Vec<_> = steps.collect();
     let is_refused = |step: &String| step.contains("nobody has asked") || step.contains("someone uses");
     assert_eq!(steps.iter().map(is_refused).collect::<Vec<_>>(), [true, true, false, false, true], "{steps:#?}");
-    assert_eq!(done.report.unwrap().did, ["Building the screen “Presents”", "Building the screen “Presents”"]);
+    assert_eq!(done.report.unwrap().did, ["Building the page “Presents”", "Building the page “Presents”"]);
     let screens = emil.screens().await.unwrap();
     // To-do is there for everyone as well, so the apps show the two as one.
     let there = |name: &str| {

@@ -1,8 +1,8 @@
 //! One thing to remember because of a letter: what it is, where it says so, and the buttons to decide.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, px};
-use hub_app::{seen_by, seen_by_icon, task_line};
+use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
+use hub_app::{Leaf, seen_by, seen_by_icon, task_line};
 use hub_calendar_ui::{Tint, day, when};
 use hub_client::protocol::{
     calendar::{Calendar, EventDetails, When},
@@ -10,8 +10,8 @@ use hub_client::protocol::{
     papers::{Proposal, ProposalState, Suggested},
     to_dos::Listed,
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, LEAST_FACE, Picture, Style, StyledText, high, pt, wide};
-use jiff::{ZonedDateTime, civil::Date};
+use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, LEAST_FACE, Picture, Style, StyledText, pt};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::suggestions::Suggestions;
@@ -189,8 +189,8 @@ impl Suggestions {
             Suggested::Task(_) | Suggested::Contact(_) => None,
         };
         let front = match what {
-            Suggested::Contact(_) => sign(ORGANIZATION, &style),
-            _ => leaf(date, color, &style),
+            Suggested::Contact(_) => Leaf::sign(ORGANIZATION),
+            _ => color.iter().fold(Leaf::new(date), Leaf::tint),
         };
         div().flex().gap(px(14.)).child(front).child(
             div()
@@ -293,43 +293,4 @@ fn lower(day: &str) -> String {
         "Today" | "Tomorrow" | "Yesterday" => day.to_lowercase(),
         other => other.to_owned(),
     }
-}
-
-/// What stands in front of every proposal.
-fn front(style: &Style) -> Div {
-    let front = div().flex().flex_col().flex_none().items_center().w(wide(52.)).h(high(60.));
-    front.rounded(px(10.)).overflow_hidden().bg(style.colors.control)
-}
-
-/// One that has nothing to do with a day.
-fn sign(icon: Icon, style: &Style) -> Div {
-    front(style).justify_center().child(icon.size(px(22.)).text_color(style.colors.text_secondary))
-}
-
-/// A page of a calendar that is torn off every day.
-fn leaf(date: Option<Date>, tint: Option<Tint>, style: &Style) -> Div {
-    let c = &style.colors;
-    let (band, on_band) = tint.map_or((c.selected, c.text_secondary), |tint| (tint.solid, tint.on_solid));
-    let small = |words: String| div().text_fine(style).font_weight(FontWeight::SEMIBOLD).child(words);
-    let Some(date) = date else { return sign(Icon::Check, style) };
-    front(style)
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .justify_center()
-                .py(px(1.))
-                .bg(band)
-                .text_color(on_band)
-                .child(small(date.strftime("%b").to_string().to_uppercase())),
-        )
-        .child(
-            div()
-                .pt(px(1.))
-                .text_as_sign(0.84, pt(25.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c.text)
-                .child(date.day().to_string()),
-        )
-        .child(small(date.strftime("%a").to_string()).text_color(c.text_secondary))
 }

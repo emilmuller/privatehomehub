@@ -445,12 +445,10 @@ async fn put(connection: &mut PgConnection, id: Uuid, list: Uuid, new: &NewTask)
         sqlx::query_scalar("select to_regclass('absences') is not null").fetch_one(&mut *connection).await?;
     let is_on_a_trip = match new.due.filter(|_| knows_trips && new.repeat.is_none()) {
         Some(due) => {
-            sqlx::query_scalar(
-                "select exists (select from absences where counts and starts_on <= $1 and back_on > $1)",
-            )
-            .bind(due.to_sqlx())
-            .fetch_one(&mut *connection)
-            .await?
+            sqlx::query_scalar("select exists (select from absences where counts and starts_on <= $1 and back_on > $1)")
+                .bind(due.to_sqlx())
+                .fetch_one(&mut *connection)
+                .await?
         }
         None => false,
     };

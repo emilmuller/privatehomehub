@@ -13,8 +13,8 @@ use hub_call_in::Waiting;
 use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage};
 use hub_colors::Hue;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Faces, Follows, GROUP, Icon, Link, OnGlass, Picked, Sign, Style,
-    StyledText, TitleBar, app_window_options, by_night, colors_of, glass, high, keep_on_top, motion::Appears,
+    ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Faces, Follows, GROUP, Icon, Link, OnGlass, Picked, Reachable, Sign,
+    Style, StyledText, TitleBar, app_window_options, by_night, colors_of, glass, high, keep_on_top, motion::Appears,
     open_menu, pt, set_corner, set_size, set_title, smooth,
 };
 use hub_views::calls::Other;
@@ -299,6 +299,7 @@ impl CallWindow {
             .hover(|this| this.bg(hsla(0., 0., 0.88, 1.)))
             .text_color(hsla(0., 0., 0.12, 1.))
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            .reachable(cx)
             .on_click(move |_, _, _| caller.share(None))
             .child("Stop");
         let sign = div()
@@ -990,6 +991,7 @@ impl CallWindow {
             .size(px(32.))
             .rounded(px(7.))
             .hover(|this| this.bg(hsla(0., 0., 1., 0.14)))
+            .reachable(cx)
             .on_click(cx.listener(|this, _, window, cx| this.change_size(window, cx)))
             .child(Icon::Named(icon).size(px(16.)).plain().text_color(gpui_kit::white()));
         let name = beside_name.into_iter().flat_map(|beside| {

@@ -3,7 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Global, Role, div, px};
-use hub_ui::{ActiveStyle, Icon, OnGlass, StyledText, capsule, shortcut};
+use hub_ui::{ActiveStyle, Icon, OnGlass, Reachable, StyledText, capsule, shortcut};
 
 /// Opens it. The app sets this.
 pub struct OpenSearch(pub fn(&mut App));
@@ -34,6 +34,7 @@ pub fn search_field(cx: &App) -> impl IntoElement + use<> {
         .text_color(c.text_secondary)
         .hover(|this| this.bg(c.subtle_hover))
         .active(|this| this.bg(c.subtle_pressed))
+        .reachable(cx)
         .on_click(|_, _, cx| {
             if let Some(OpenSearch(open)) = cx.try_global::<OpenSearch>() {
                 open(cx);

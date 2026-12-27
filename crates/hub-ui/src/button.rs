@@ -3,8 +3,8 @@ use std::{mem::take, rc::Rc, time::Duration};
 use gpui_kit::component::{Selectable, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, App, ClickEvent, Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful, Task, Window, anchored,
-    div, point, px, relative, transparent_black,
+    Anchor, App, ClickEvent, Div, ElementId, FontWeight, Hsla, Pixels, Role, SharedString, Stateful, Task, Window,
+    anchored, div, point, px, relative, transparent_black,
 };
 
 use crate::{
@@ -68,6 +68,12 @@ pub struct Button {
 }
 
 impl Button {
+    /// What is between the edge of a button and its words. One without a ground goes so far to the left that its icon or
+    /// its words begin exactly where the text above them does.
+    pub const EDGE: Pixels = px(14.);
+    /// The same for a small one.
+    pub const SMALL_EDGE: Pixels = px(11.);
+
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self { label: Some(label.into()), ..Self::empty(id.into()) }
     }
@@ -383,15 +389,15 @@ impl RenderOnce for Button {
             .h(height)
             .when(is_round, |this| this.w(height))
             .when(!is_round, |this| {
-                this.px(px(if self.large {
-                    22.
+                this.px(if self.large {
+                    px(22.)
                 } else if self.small {
-                    11.
+                    Self::SMALL_EDGE
                 } else if is_on_bar {
-                    16.
+                    px(16.)
                 } else {
-                    14.
-                }))
+                    Self::EDGE
+                })
             })
             .when(self.wide, |this| this.w_full())
             .rounded(radius)

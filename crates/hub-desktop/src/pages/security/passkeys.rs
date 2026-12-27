@@ -19,7 +19,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Field, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog, dialog_buttons,
-    heading, in_order, open_dialog, row, smooth,
+    heading, in_order, open_dialog, row, row_icon, smooth,
 };
 use uuid::Uuid;
 
@@ -131,7 +131,7 @@ impl Passkeys {
                 .on_click(cx.listener(move |this, _, window, cx| this.remove(remove.clone(), window, cx)))
                 .into_any_element(),
         ];
-        let front = Icon::Key.size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let front = row_icon(Icon::Key, cx);
         row(front, passkey.name.clone(), words, actions, first, cx)
     }
 }

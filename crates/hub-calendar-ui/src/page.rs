@@ -161,7 +161,8 @@ pub struct CalendarPage {
     pub pressed: Rc<Cell<Point<Pixels>>>,
     wanted: Option<Wanted>,
     focus: FocusHandle,
-    loaded: bool,
+    /// Until then, nobody knows what is on.
+    pub loaded: bool,
     trouble: Option<SharedString>,
     /// Why a calendar is not complete, such as one that comes from the internet.
     pub problems: HashMap<Uuid, SharedString>,

@@ -121,7 +121,8 @@ async fn nobody_overwrites_somebody_else() {
     // Going back to it on purpose works. The version history has the first version of the hour.
     send(&anna, b"one", new("list.txt", b"one", from(b"two!"))).await.unwrap();
     assert_eq!(emil.content(first.id, 0..3).await.unwrap(), "one");
-    let sizes: Vec<_> = emil.details(first.id).await.unwrap().versions.into_iter().map(|version| version.size).collect();
+    let sizes: Vec<_> =
+        emil.details(first.id).await.unwrap().versions.into_iter().map(|version| version.size).collect();
     assert_eq!(sizes, [3]);
 
     // A file is never put together from two versions.

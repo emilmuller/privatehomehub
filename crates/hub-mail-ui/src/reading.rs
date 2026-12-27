@@ -48,8 +48,8 @@ use hub_client::{
 };
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Avatar, Button, Coming, Icon, Kind, Link, Notice, PAGE_EDGE, Peek, Picked, Scrolls,
-    StyledText, Sure, Tick, Tone, high, menu, motion::Appears, progress_ring, pt, smooth,
+    ActiveStyle, AssistantIcon, Avatar, Button, Coming, Icon, Kind, Link, Notice, PAGE_EDGE, Peek, Picked, Reachable,
+    Scrolls, StyledText, Sure, Tick, Tone, high, menu, motion::Appears, progress_ring, pt, smooth,
 };
 use hub_views::{
     conversation::made::name_of,
@@ -820,6 +820,7 @@ impl Reading {
                 .text_caption(&style)
                 .cursor_pointer()
                 .hover(|this| this.underline())
+                .reachable(cx)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::Activity)))
                 .child(format!("Read by {}", name_of(model)))
         });
@@ -1001,6 +1002,7 @@ impl Reading {
             .mx(px(-12.))
             .rounded(style.metrics.card_radius)
             .hover(|this| this.bg(c.subtle_hover))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.folded.insert(id, false);
                 cx.notify();

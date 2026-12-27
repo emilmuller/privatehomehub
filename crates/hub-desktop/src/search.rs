@@ -17,15 +17,19 @@ pub mod start;
 
 use std::{cmp::Ordering, collections::BTreeSet, time::Duration};
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{
+    WindowExt,
+    input::{Input, InputEvent, InputState},
+};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, AnyWindowHandle, App, Context, Div, Entity, KeyBinding, Pixels, Role, ScrollHandle,
-    SharedString, Stateful, Task, Window, actions, div, px, size,
+    Anchor, AnyElement, AnyWindowHandle, App, Context, Div, Entity, EntityInputHandler, FocusHandle, KeyBinding,
+    KeyDownEvent, Pixels, ScrollHandle, SharedString, Stateful, Task, Window, actions, div, px, size,
 };
 use hub_app::{
-    Account, AskHub, Hit, HomePeople, OpenSearch, SEARCH_ADD_ASK, Section, all_names, bring_back, gather, go_to_and,
-    keep_half_written, meant, on_badges, online, open_window_set, show_twice, shown_in, window_count, window_sets,
+    Account, AskHub, Hit, HomePeople, OpenSearch, SEARCH_ADD_ASK, Section, TO_DO, all_names, bring_back, gather,
+    go_to_and, keep_half_written, meant, new_task, on_badges, online, open_window_set, show_twice, shown_in,
+    window_count, window_sets,
 };
 use hub_calendar_ui::ToAdd;
 use hub_client::protocol::{
@@ -45,8 +49,8 @@ use hub_pages_ui::{
 };
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Menu, Profile, Scrolls, Style, StyledText, high,
-    progress_ring, shortcut, smooth,
+    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Menu, Profile, Reachable, Scrolls, Style, StyledText,
+    high, progress_ring, shortcut, smooth,
 };
 use hub_views::{
     called::{Fit, Typed},
@@ -211,6 +215,8 @@ struct Results {
 
 struct Finder {
     words: Entity<InputState>,
+    /// Has the keyboard after a click on nothing.
+    page: FocusHandle,
     /// What is behind it if it is the start window, which stays.
     behind: Option<Entity<Behind>>,
     /// How high the start window is, and how many apps it was made for.
@@ -301,6 +307,7 @@ impl Finder {
         }
         let mut this = Self {
             words,
+            page: cx.focus_handle(),
             behind,
             high: None,
             app_count: 0,
@@ -875,7 +882,7 @@ impl Finder {
         let c = &style.colors;
         div()
             .id("more")
-            .role(Role::Button)
+            .announced("Show more")
             .flex()
             .flex_none()
             .items_center()
@@ -897,8 +904,7 @@ impl Finder {
         let is_on = self.filter == at;
         div()
             .id(("filter", at))
-            .role(Role::Button)
-            .aria_label(name)
+            .announced(name)
             .px(px(9.))
             .py(px(3.))
             .rounded_full()
@@ -947,18 +953,23 @@ fn places(cx: &mut App) -> Group {
 /// Everything new that somebody can make, in the order in which they have the apps.
 fn can_be_made(cx: &mut App) -> Group {
     let apps = apps::all(cx);
-    let mut mine = my_sections(cx);
-    mine.sort_by_key(|section| apps.iter().position(|app| app.key == section.id).unwrap_or(apps.len()));
-    let mut hits = Vec::new();
-    for section in mine {
+    let mut made = Vec::new();
+    for section in my_sections(cx) {
         let Some(first) = creates(section, cx) else { continue };
+        let place = apps.iter().position(|app| app.key == section.id).unwrap_or(apps.len());
         for one in std::iter::once(first).chain(section.more.iter().copied()) {
             let id = section.id;
             let make = move |cx: &mut App| go_to_and(id, move |window, cx| (one.make)(window, cx), cx);
-            hits.push(Hit::apart(section.icon, one.name, section.name_here(cx), make).place().also(one.also));
+            let hit = Hit::apart(section.icon, one.name, section.name_here(cx), make);
+            made.push((place, hit.place().also(one.also)));
         }
     }
-    Group::new("Create", hits)
+    if let Some(place) = apps.iter().position(|app| app.name == TO_DO) {
+        let also = "add a task, chore, reminder, something to do, errand, ny oppgave, huskelapp";
+        made.push((place, Hit::apart(apps[place].icon, "New task", TO_DO, new_task).place().also(also)));
+    }
+    made.sort_by_key(|(place, _)| *place);
+    Group::new("Create", made.into_iter().map(|(_, hit)| hit).collect())
 }
 
 /// What people call a page, and what it is for.
@@ -1112,11 +1123,26 @@ impl Finder {
             )
     }
 
+    /// Whoever types begins to search, also after a click next to the field or with the keyboard on a button.
+    fn type_from_anywhere(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = &event.keystroke;
+        let is_shortcut = keys.modifiers.control != keys.modifiers.alt || keys.modifiers.platform;
+        let typed = keys.key_char.as_deref().filter(|typed| !typed.contains(|c: char| c.is_control() || c == ' '));
+        let Some(typed) = typed.filter(|_| !is_shortcut && !window.has_focused_input(cx)) else { return };
+        self.words.update(cx, |words, cx| {
+            words.focus(window, cx);
+            words.replace_text_in_range(None, typed, window, cx);
+        });
+        cx.stop_propagation();
+    }
+
     /// What the keys do in either window.
     fn with_keys(&self, whole: Div, cx: &mut Context<Self>) -> Div {
         let has_words = self.has_words(cx);
         whole
+            .track_focus(&self.page)
             .key_context(CONTEXT)
+            .on_key_down(cx.listener(Self::type_from_anywhere))
             .on_action(cx.listener(|this, _: &Up, _, cx| this.step(false, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.step(true, cx)))
             .on_action(cx.listener(|this, _: &Left, _, cx| this.step_aside(-1, cx)))

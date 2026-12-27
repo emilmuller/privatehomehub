@@ -14,7 +14,7 @@ use hub_app::{
 };
 use hub_client::protocol::{Destination, File, FileKind, homes::FILES};
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, StyledText as _, begin_lasso,
+    ActiveStyle, Button, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, Reachable, StyledText as _, begin_lasso,
     behind_lines, choose_button, empty_page_with, high, home_sign, lasso, main_row, open_menu, progress_ring,
     pull_edge, pulled, with_bar,
 };
@@ -603,6 +603,7 @@ impl Explorer {
                 })
                 .when(column == Column::Size, |this| this.justify_end())
                 .hover(|this| this.bg(c.subtle_hover))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.sort_by(column, cx)))
                 .child(name)
                 .children(arrow)
@@ -745,7 +746,10 @@ impl Explorer {
                 Picked::from("New folder").icon(Icon::Named("folder-add")).keys(keys("Ctrl+Shift+N")),
                 Box::new(|this, _, cx| this.make_folder(cx)),
             ));
-            all.push((Picked::from("New note").icon(Icon::Notes), Box::new(|this, _, cx| this.make_note(cx))));
+            all.push((
+                Picked::from("New text file").icon(Icon::Notes),
+                Box::new(|this, _, cx| this.make_text_file(cx)),
+            ));
             if self.can_paste(cx) {
                 all.push((
                     Picked::from("Paste").icon(Icon::Named("paste")).keys(keys("Ctrl+V")),

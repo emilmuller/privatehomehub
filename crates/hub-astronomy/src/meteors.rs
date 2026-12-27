@@ -112,18 +112,18 @@ fn best_night(shower: &Shower, peak: Timestamp, place: &Place) -> Option<SkyEven
     let at = |index: usize| night.steps[index].at;
     let moon = |index: usize| rates[index].1 > 0.6;
     let round = if most >= 30. { (most / 10.).round() * 10. } else { (most / 5.).round().max(1.) * 5. };
-    let time = |index: usize| clock(at(index), &place.zone);
+    let time = |index: usize| clock(at(index), place);
     let mut words =
         format!("Up to {round} meteors an hour under a dark sky. Visible {} to {}.", time(first), time(last));
     words += &match (moon(first), moon(last), moon(best)) {
         (true, true, true) => " Moonlight hides the faint ones.".to_owned(),
         (true, false, _) => {
             let gone = (first..=last).find(|index| !moon(*index)).unwrap_or(last);
-            format!(" Best after {}, when the moon has set.", clock(at(gone), &place.zone))
+            format!(" Best after {}, when the moon has set.", clock(at(gone), place))
         }
         (false, true, _) => {
             let up = (first..=last).find(|index| moon(*index)).unwrap_or(last);
-            format!(" The moon rises around {}.", clock(at(up), &place.zone))
+            format!(" The moon rises around {}.", clock(at(up), place))
         }
         _ => String::new(),
     };
@@ -142,7 +142,7 @@ fn best_night(shower: &Shower, peak: Timestamp, place: &Place) -> Option<SkyEven
         until: at(last),
         best: at(best),
         moment: None,
-        hint: format!("Peak around {}", clock(at(best), &place.zone)),
+        hint: format!("Peak around {}", clock(at(best), place)),
         words,
         shows: vec![Target::Radiant(radiant)],
     })

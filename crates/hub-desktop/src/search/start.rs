@@ -461,10 +461,16 @@ impl Finder {
         self.unmarks(self.answers(line, index, cx), cx).appears("attention-comes").into_any_element()
     }
 
-    /// Everything new that somebody can make, in one menu. The icons say which app each of them is for.
+    /// Everything new that somebody can make, in one menu. The icons say which app each of them is for, and so do words
+    /// where two have the same name.
     fn new_one(&self) -> Menu {
         let hits = self.can_be_made.clone();
-        let options = hits.iter().map(|hit| Picked::from(hit.title.clone()).sign(hit.icon.into())).collect();
+        let is_twice = |hit: &Hit| hits.iter().filter(|other| other.title == hit.title).count() > 1;
+        let option = |hit: &Hit| {
+            let option = Picked::from(hit.title.clone()).sign(hit.icon.into());
+            if is_twice(hit) { option.keys(hit.note.clone()) } else { option }
+        };
+        let options = hits.iter().map(option).collect();
         let button = Button::new("new", "New").icon(Icon::Add).opens_menu();
         menu("new-menu", button, Anchor::BottomRight, options, move |index, window, cx| (hits[index].open)(window, cx))
     }

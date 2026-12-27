@@ -1,7 +1,7 @@
 use hub_words::capital;
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::Timestamp;
 
-use crate::Direction;
+use crate::{Direction, Place};
 
 /// Such as `south-west`.
 pub fn compass(azimuth: f64) -> &'static str {
@@ -22,12 +22,12 @@ pub fn where_to_look(direction: Direction) -> String {
 }
 
 /// Such as `Low in the south-west around 18:10`.
-pub fn hint(direction: Direction, at: Timestamp, zone: &TimeZone) -> String {
-    format!("{} around {}", capital(&where_to_look(direction)), clock(at, zone))
+pub fn hint(direction: Direction, at: Timestamp, place: &Place) -> String {
+    format!("{} around {}", capital(&where_to_look(direction)), clock(at, place))
 }
 
-/// The hours on the clocks of a place.
-pub fn clock(at: Timestamp, zone: &TimeZone) -> String {
+/// The hours on the clocks of a place, the way whoever reads it writes them.
+pub fn clock(at: Timestamp, place: &Place) -> String {
     let near = Timestamp::from_second((at.as_second() + 30).div_euclid(60) * 60).unwrap_or(at);
-    zone.to_datetime(near).strftime("%H:%M").to_string()
+    place.region.time(place.zone.to_datetime(near).time())
 }

@@ -941,7 +941,7 @@ impl Page {
         };
         let is_panel = self.place == Place::Panel;
         let make = |cx: &mut Context<ModelPicker>| match ModelPicker::new(place, cx) {
-            picker if is_panel => picker.in_row(),
+            picker if is_panel => picker.alone(),
             picker => picker,
         };
         let picker = self.model.get_or_insert_with(|| cx.new(make)).clone();

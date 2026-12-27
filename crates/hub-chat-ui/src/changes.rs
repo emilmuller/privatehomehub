@@ -14,7 +14,7 @@ use hub_client::protocol::ai::{
     computers::{Ask, Step, StepsThere, Undone},
 };
 use hub_tasks::Instant;
-use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, StyledText, fold_arrow, high, paper, smooth};
+use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, Reachable, StyledText, fold_arrow, high, paper, smooth};
 use hub_views::conversation::{Changed, ChangedFile, is_for_photos, is_result};
 use uuid::Uuid;
 
@@ -419,6 +419,8 @@ impl Card {
             .mx(px(4.))
             .rounded(px(8.))
             .hover(|this| this.bg(c.subtle_hover))
+            .as_button(file.path.clone(), cx)
+            .aria_expanded(is_open)
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(place, cx)))
             .child(FileIcon::of(&file.path))
             .child(path(&file.path, cx).flex_1())

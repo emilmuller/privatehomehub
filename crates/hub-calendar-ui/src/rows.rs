@@ -7,8 +7,8 @@ use gpui_kit::{
 use hub_app::go_to_screen;
 use hub_client::protocol::{Person, calendar::*};
 use hub_ui::{
-    ActiveStyle, Avatar, HomeTile, LEAST_FACE, StyledText, TILE_ROW, Tick, high, region, smooth, tile_faces, tile_more,
-    tile_name, tile_words,
+    ActiveStyle, Avatar, HomeTile, LEAST_FACE, Reachable, StyledText, TILE_ROW, Tick, high, region, smooth, tile_faces,
+    tile_more, tile_name, tile_words,
 };
 use hub_views::calendar::ahead::{Beside, Found, date, details, done, in_view, near, tasks_of};
 use jiff::{ZonedDateTime, civil::Date};
@@ -50,6 +50,7 @@ pub(crate) fn event(
         .rounded(px(10.))
         .hover(|this| this.bg(style.colors.subtle_hover))
         .active(|this| this.bg(style.colors.subtle_pressed))
+        .reachable(cx)
         .on_click(open(&occurrence))
         .child(edge(&color, cx))
         .child(tile_words(title, below, cx))

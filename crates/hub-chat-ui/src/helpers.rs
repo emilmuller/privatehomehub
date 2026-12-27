@@ -12,7 +12,8 @@ use hub_app::{
 use hub_client::protocol::ai::{AiEvent, Conversation, ConversationKind, ConversationState, Helper};
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Icon, Scrolls, StyledText, dialog_content, high, open_one_beside, smooth,
+    ActiveStyle, AssistantIcon, Button, Icon, Reachable, Scrolls, StyledText, dialog_content, high, open_one_beside,
+    smooth,
 };
 use hub_views::{
     conversation::{acts::time, conversation_of},
@@ -216,6 +217,7 @@ impl Helpers {
             .pr(px(4.))
             .rounded(px(12.))
             .hover(|this| this.bg(c.subtle_hover))
+            .reachable(cx)
             .on_click(move |_, _, cx| show(thing_of(id, opens.clone()), cx))
             .child(div().flex_none().w(px(16.)).child(front))
             .child(
@@ -286,6 +288,7 @@ impl Render for Helpers {
                 .px(px(14.))
                 .rounded(px(12.))
                 .hover(|this| this.bg(c.subtle_hover))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.is_folded = !is_folded;
                     cx.notify();

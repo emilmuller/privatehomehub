@@ -7,7 +7,7 @@ use hub_client::{
     Error,
     protocol::ai::{AiEvent, Permission},
 };
-use hub_ui::{ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, page, row, section};
+use hub_ui::{ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, page, row, row_icon, section};
 
 use crate::{assistant::Assistant, autonomy::HowMuch, naming::Naming};
 
@@ -124,7 +124,7 @@ impl Mind {
                 let take = Button::new(("take", index), "Remove")
                     .on_click(cx.listener(move |this, _, _, cx| this.take(key.clone(), cx)));
                 row(
-                    Icon::Shield.size(px(20.)).text_color(style.colors.accent_text),
+                    row_icon(Icon::Shield, cx),
                     permission.about.clone(),
                     format!("Allowed {}", ago(permission.created_at)),
                     vec![take.into_any_element()],

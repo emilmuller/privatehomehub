@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::OnceLock,
@@ -7,8 +8,8 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Point, Role,
-    SharedString, Size, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
+    AnyElement, App, Bounds, Decorations, Div, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Point,
+    Role, SharedString, Size, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
     WindowDecorations, WindowId, WindowKind, WindowOptions, div, point, px, rgb, white,
 };
 
@@ -460,18 +461,7 @@ impl RenderOnce for TitleBar {
                     .items_center()
                     .gap(px(12.))
                     .pl(left_of_window(cx).max(px(16.)))
-                    .window_control_area(WindowControlArea::Drag)
-                    .offers_window_menu()
-                    // Windows moves the window by itself. The others want to be asked.
-                    .when(!cfg!(target_os = "windows"), |this| {
-                        this.on_background_mouse_down(|event, window, _| {
-                            if event.click_count == 2 {
-                                window.titlebar_double_click();
-                            } else {
-                                window.start_window_move();
-                            }
-                        })
-                    })
+                    .moves_window()
                     .text_caption(&style)
                     .when(!window.is_window_active(), |this| this.text_color(style.colors.text_tertiary))
                     .children(self.children),
@@ -482,9 +472,47 @@ impl RenderOnce for TitleBar {
     }
 }
 
+thread_local! {
+    /// The window that somebody holds where it can be moved, until they move it.
+    static HELD: Cell<Option<WindowId>> = const { Cell::new(None) };
+}
+
 /// For what moves a window. A click there with the right button opens the menu that the system has for every window, with
 /// Move, Size and Close.
 pub trait WindowMenuArea: InteractiveElement + Sized {
+    /// Somebody can move the window by this, except where something on it does something with the press.
+    fn moves_window(self) -> Self {
+        let this = self.window_control_area(WindowControlArea::Drag).offers_window_menu();
+        if cfg!(target_os = "windows") {
+            // It moves the window by itself. The others want to be asked.
+            return this;
+        }
+        this.on_background_mouse_down(|event, window, _| {
+            if event.click_count == 2 {
+                match cfg!(target_os = "macos") {
+                    // What it does there is a setting of the system.
+                    true => window.titlebar_double_click(),
+                    false if window.is_resizable() => window.zoom_window(),
+                    false => {}
+                }
+            } else {
+                HELD.set(Some(window.window_handle().window_id()));
+            }
+        })
+        // Not with the press already: after a quick click the system would never hear that the button was let go, and the
+        // window would hang on the mouse, and the keyboard with it.
+        .on_mouse_move(|event, window, _| {
+            let is_held = HELD.get() == Some(window.window_handle().window_id());
+            if is_held {
+                HELD.set(None);
+                if event.pressed_button == Some(MouseButton::Left) {
+                    window.start_window_move();
+                }
+            }
+        })
+        .on_mouse_up(MouseButton::Left, |_, _, _| HELD.set(None))
+    }
+
     fn offers_window_menu(self) -> Self {
         self.on_mouse_up(MouseButton::Right, |event, window, cx| {
             // Something that lies on it has a menu of its own, or none.
@@ -667,7 +695,9 @@ fn offered<'a>(controls: &'a [Control], window: &Window, cx: &App) -> impl Itera
     let offers = window.window_controls();
     // A tab in a browser has none of these, but the windows in it do. On a phone, those fill the page.
     let is_tab = cfg!(target_family = "wasm") && !offers.maximize && !window.is_maximized();
-    let has_any = cx.style().platform != Platform::MacOs && !is_tab;
+    // Some desktops of Linux put a bar with the same buttons above every window.
+    let has_bar = cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Server);
+    let has_any = cx.style().platform != Platform::MacOs && !is_tab && !has_bar;
     controls.iter().filter(move |control| {
         has_any
             && match control {

@@ -142,7 +142,7 @@ impl Did {
             Self::Sorted(kind) => format!("Sorted into {}", kind.name()),
             Self::NeedsReply(true) => "Marked as needs reply".into(),
             Self::NeedsReply(false) => "Marked as doesn't need a reply".into(),
-            Self::ToDo(what) => format!("Added a to-do: {what}"),
+            Self::ToDo(what) => format!("Added a task: {what}"),
             Self::Summarized => "Summarized the conversation".into(),
             Self::Suggested(1) => "Suggested a reply".into(),
             Self::Suggested(count) => format!("Suggested {count} replies"),
