@@ -12939,3 +12939,211 @@ async fn no_mail_gets_lost_because_the_assistant_is_not_there() {
     assert!(is_untouched(&ai.handling(&topic).await.unwrap()));
     hub.running.stop().await.unwrap();
 }
+
+/// Numbers that look random, and are the same again for the same seed.
+#[derive(Clone)]
+struct Dice(Arc<Mutex<u64>>);
+
+impl Dice {
+    fn new(seed: u64) -> Self {
+        Self(Arc::new(Mutex::new(seed)))
+    }
+
+    fn roll(&self, sides: usize) -> usize {
+        let mut state = self.0.lock();
+        *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mixed = (*state ^ (*state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((mixed ^ (mixed >> 31)) % sides as u64) as usize
+    }
+}
+
+/// What providers refuse: a call without a result, a result without a call, a message with nothing in it, and an answer that
+/// begins with something from the assistant.
+fn is_wrong_with(messages: &[Value]) -> Option<String> {
+    let mut open: Vec<&str> = Vec::new();
+    for (number, message) in messages.iter().enumerate() {
+        let role = message["role"].as_str().unwrap();
+        if role == "tool" {
+            let id = message["tool_call_id"].as_str().unwrap();
+            let Some(at) = open.iter().position(|one| *one == id) else {
+                return Some(format!("message {number} is the result of no call"));
+            };
+            open.remove(at);
+            continue;
+        }
+        if !open.is_empty() {
+            return Some(format!("message {number} comes before the results of {open:?}"));
+        }
+        let calls = message["tool_calls"].as_array();
+        open = calls.into_iter().flatten().map(|call| call["id"].as_str().unwrap()).collect();
+        for call in calls.into_iter().flatten() {
+            let input = call["function"]["arguments"].as_str().unwrap();
+            if !serde_json::from_str::<Value>(input).is_ok_and(|input| input.is_object()) {
+                return Some(format!("message {number} has a call with this input: {input}"));
+            }
+        }
+        if open.is_empty() && Seen::text(message).trim().is_empty() {
+            return Some(format!("message {number} from {role} is empty"));
+        }
+    }
+    let is_ours = messages.last().is_some_and(|message| message["role"] != "assistant");
+    (!open.is_empty() || !is_ours).then(|| "it does not end with something to answer".into())
+}
+
+/// Models answer with nonsense, services fail, and people interrupt, change their minds and stop it, all at the same time.
+/// Whatever happens, each conversation comes to an end, every request is one that a provider accepts, nothing is done twice,
+/// and nothing that people say gets lost.
+#[tokio::test]
+async fn it_stays_in_order_whatever_models_and_people_do() {
+    const CHATS: usize = 6;
+    let seed = std::env::var("SEED").ok().and_then(|seed| seed.parse().ok()).unwrap_or(1_u64);
+    // Every second seed has a small model that has to shorten what was said.
+    let window = if seed.is_multiple_of(2) { 24_000 } else { 100_000 };
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let (dice, steps) = (Dice::new(seed), std::sync::atomic::AtomicUsize::new(0));
+    let model = model(&emil, window, move |seen| {
+        let all = seen.all();
+        if !all.contains("This is chat ") || seen.0["tools"].as_array().is_none_or(Vec::is_empty) {
+            return say("none");
+        }
+        let row = || {
+            let step = steps.fetch_add(1, Ordering::SeqCst);
+            let sql = format!("insert into entities (kind, name) values ('thing', 'Row {step}.')");
+            ("change_data", json!({ "database": "home", "summary": "Adding a row", "statements": sql }))
+        };
+        let look =
+            ("query", json!({ "database": "home", "summary": "Looking", "sql": "select name from entities limit 9" }));
+        let one = |call| Say { calls: vec![call], ..Say::default() };
+        match dice.roll(100) {
+            0..30 => one(row()),
+            30..36 => Say { calls: vec![look, row(), row()], ..Say::default() },
+            36..40 => Say { text: "I look around first.".into(), ..one(look) },
+            40..44 => one(("make_coffee", json!({ "cups": 2 }))),
+            44..48 => one(("change_data", json!({ "database": 5, "statements": { "a": [] } }))),
+            48..52 => say(""),
+            52..57 => Say { error: Some((529, "Overloaded")), ..Say::default() },
+            57..60 => Say { error: Some((500, "Internal server error")), ..Say::default() },
+            60..66 => Say { breaks_off: true, text: "Now I add something.".into(), ..one(row()) },
+            66..70 => Say { missing: Some(9), text: "I begin.".into(), ..one(row()) },
+            70..73 => Say { missing: Some(0), ..say("This becomes far too long") },
+            73..77 => one(("open_tools", json!({ "groups": [["files", "people", "wiki", "nothing"][dice.roll(4)]] }))),
+            77..80 => one(("delegate", json!({ "title": "Help", "task": "This is chat 99. Add a few rows." }))),
+            80..83 => one(("ask_person", json!({ "question": "Red or blue?", "choices": ["Red", "Blue"] }))),
+            83..87 => Say { slowly: Some(Duration::from_millis(1500)), ..one(row()) },
+            87..90 => Say { slowly: Some(Duration::from_millis(1500)), ..say("Let me think about this for a while.") },
+            _ => say(&"That is all for now. ".repeat(1 + dice.roll(40))),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let text = |text: String| NewMessage { content: vec![Content::Text { text }], ..NewMessage::default() };
+    let chats = (0..CHATS).map(async |chat| {
+        let dice = Dice::new(seed * 1000 + chat as u64);
+        let id = new_chat(&ai).await;
+        let first = format!("This is chat {chat}. Add a few rows.");
+        let mut said = vec![first.clone()];
+        let mut is_changed = false;
+        ai.send(id, &text(first)).await.unwrap();
+        for number in 0..8 {
+            tokio::time::sleep(Duration::from_millis(50 + 100 * dice.roll(16) as u64)).await;
+            let words = format!("Something else, number {number} for this.");
+            match dice.roll(10) {
+                0..4 => {
+                    ai.send(id, &text(words.clone())).await.unwrap();
+                    said.push(words);
+                }
+                4..6 => {
+                    ai.send(id, &NewMessage { later: true, ..text(words.clone()) }).await.unwrap();
+                    said.push(words);
+                }
+                6 => {
+                    for back in ai.stop(id).await.unwrap() {
+                        said.retain(|said| back.content != [Content::Text { text: said.clone() }]);
+                    }
+                }
+                7 if chat % 2 == 0 => {
+                    let details = ai.conversation(id).await.unwrap();
+                    let own = details.entries.iter().filter(|entry| matches!(entry.body, EntryBody::Person { .. }));
+                    let own: Vec<Uuid> = own.map(|entry| entry.id).collect();
+                    if let Some(replaced) = own.get(dice.roll(own.len().max(1))) {
+                        let words = format!("This is chat {chat}, once more. {words}");
+                        // It can have been replaced a moment ago.
+                        is_changed |=
+                            ai.send(id, &NewMessage { replaces: Some(*replaced), ..text(words) }).await.is_ok();
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut answered = 0;
+        let is_over = async {
+            loop {
+                let details = ai.conversation(id).await.unwrap();
+                match details.conversation.state {
+                    ConversationState::Idle if details.queued.is_empty() => return details,
+                    // Too many bad answers in a row, which people can do something about.
+                    ConversationState::Failed => ai.go_on(id).await.unwrap(),
+                    ConversationState::Waiting => {
+                        for call in details.calls.iter().filter(|call| call.waits_for.is_some()) {
+                            answered += 1;
+                            let _ = ai.answer(call.id, &Answer::Text { text: "Blue".into() }).await;
+                        }
+                    }
+                    _ => {}
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        let Ok(details) = tokio::time::timeout(3 * PATIENCE, is_over).await else {
+            panic!("chat {chat} never ends: {:#?}", ai.conversation(id).await.unwrap());
+        };
+        if !is_changed {
+            let heard = details.entries.iter().filter_map(|entry| match &entry.body {
+                EntryBody::Person { content } => Some(content.clone()),
+                _ => None,
+            });
+            let mut heard: Vec<String> = heard
+                .flatten()
+                .filter_map(|content| if let Content::Text { text } = content { Some(text) } else { None })
+                .collect();
+            heard.sort();
+            said.sort();
+            assert_eq!(heard, said, "chat {chat}: {details:#?}");
+        }
+        (chat, is_changed, details.entries.len(), answered)
+    });
+    let chats = futures::future::join_all(chats).await;
+    println!("seed {seed}: {chats:?}");
+    let seen: Vec<Seen> = model.seen.lock().iter().cloned().map(Seen).collect();
+    for seen in &seen {
+        if let Some(wrong) = is_wrong_with(seen.messages()) {
+            panic!("a request that no provider accepts, {wrong}: {:#?}", seen.messages());
+        }
+    }
+    // What a step says that it did has happened, and only once.
+    let rows: Vec<String> = sqlx::query_scalar("select name from entities where kind = 'thing' order by name")
+        .fetch_all(&mut hub.home().await)
+        .await
+        .unwrap();
+    let mut once = rows.clone();
+    once.dedup();
+    assert_eq!(rows, once);
+    let mut done = HashSet::new();
+    for seen in &seen {
+        let results = seen.messages().iter().filter(|message| message["role"] == "tool");
+        let worked = results.filter(|result| Seen::text(result).contains("1 row"));
+        let worked: HashSet<&str> = worked.map(|result| result["tool_call_id"].as_str().unwrap()).collect();
+        for call in seen.messages().iter().filter_map(|message| message["tool_calls"].as_array()).flatten() {
+            if worked.contains(call["id"].as_str().unwrap()) {
+                let input = call["function"]["arguments"].as_str().unwrap();
+                done.insert(format!("Row {}.", input.split("'Row ").nth(1).unwrap().split('.').next().unwrap()));
+            }
+        }
+    }
+    let there: HashSet<String> = rows.into_iter().collect();
+    println!("{} requests, {} rows, of which {} were reported", seen.len(), there.len(), done.len());
+    assert!(done.is_subset(&there), "{:?}", done.difference(&there));
+    hub.running.stop().await.unwrap();
+}
