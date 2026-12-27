@@ -601,7 +601,7 @@ What to keep in mind: whoever keeps in memory what they have worked out from a d
 
 ### Restore points
 
-A restore point is a copy of the database inside PostgreSQL, made with `create database ... template`. Its label and date are stored as the comment of the copy, so there is no list that could disagree with it. Going back copies the restore point first and then swaps the names in one transaction. The replaced version becomes a restore point too.
+A restore point is a copy of the database inside PostgreSQL, made with `create database ... template`. Its label and date are in the table `restore_points` of the database `postgres`, which only the hub itself can connect to. They must not be the comment of the copy: every database can read the names and comments of all others, and a label can say what somebody has changed in private. Going back copies the restore point first and then swaps the names in one transaction. The replaced version becomes a restore point too.
 
 The hub makes one a day if something changed and keeps the last 14. It also makes one before the AI does something that is hard to undo and keeps the last 20 of those. Restore points made by people stay until somebody removes them.
 
