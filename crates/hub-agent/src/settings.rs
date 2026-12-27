@@ -421,15 +421,16 @@ fn key_of_search(in_safe: &str, search: &WebSearch) -> String {
 fn candidates(settings: &AiSettings, payer: &Payer) -> Vec<Candidate> {
     let candidate = |model: &AiModel| {
         let provider = settings.providers.iter().find(|provider| provider.name == model.provider)?;
+        let resolved = resolve(provider, model);
         let choice = AiChoice {
             name: model.name.clone(),
             model: model.model.clone(),
             provider: model.provider.clone(),
-            at_home: endpoint(provider).is_at_home(),
+            at_home: resolved.is_at_home(),
             own: matches!(payer, Payer::Person(_)),
             plan: provider.account.is_some(),
         };
-        Some(Candidate { model: resolve(provider, model), choice, payer: payer.clone() })
+        Some(Candidate { model: resolved, choice, payer: payer.clone() })
     };
     settings.models.iter().filter_map(candidate).collect()
 }
@@ -511,6 +512,7 @@ pub fn endpoint(provider: &AiProvider) -> Endpoint {
         base_url: provider.address.clone(),
         api_key: provider.key.clone(),
         plan: provider.account.is_some(),
+        passes_on: provider.passes_on,
     }
 }
 
@@ -593,6 +595,7 @@ mod tests {
             key: Some("sk-secret".into()),
             has_key: true,
             account: None,
+            passes_on: false,
         };
         let old = AiSettings { providers: vec![provider], ..AiSettings::default() };
         std::fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
@@ -662,6 +665,7 @@ mod lines {
             key: None,
             has_key: false,
             account: None,
+            passes_on: false,
         };
         let model = |name: &str, provider: &str| AiModel {
             name: name.into(),
@@ -690,6 +694,24 @@ mod lines {
         let safe = Safe::open(place.path().join("safe"), &hub_blobs::Key::generate().unwrap()).unwrap();
         let file = place.path().join("ai.json");
         Settings { file, safe, in_safe: OF_THE_HOME.into(), current: RwLock::new(Arc::new(current)) }
+    }
+
+    #[test]
+    fn a_program_at_home_can_pass_everything_on() {
+        let mut all = (*settings("Haiku", &[]).get()).clone();
+        let at_home = |all: &AiSettings| -> Vec<String> {
+            let all = candidates(all, &Payer::Home(None)).into_iter();
+            all.filter(|one| one.choice.at_home).map(|one| one.choice.name).collect()
+        };
+        all.models[2].model = "cloud-watcher:8b".into();
+        assert_eq!(at_home(&all), ["Big", "Little"]);
+        // Ollama runs these itself.
+        for name in ["kimi-k2.5:cloud", "gpt-oss:120b-cloud"] {
+            all.models[2].model = name.into();
+            assert_eq!(at_home(&all), ["Little"], "{name}");
+        }
+        all.providers[1].passes_on = true;
+        assert!(at_home(&all).is_empty());
     }
 
     /// Without writing it down.

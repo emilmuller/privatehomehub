@@ -200,6 +200,25 @@ impl Attachments {
         Ok(ChangeAttachments { add: all(added), remove: all(removed) })
     }
 
+    /// Pages and files on the web that another service attaches to something and removes from it, such as a calendar that
+    /// somebody connected. Nobody here does it, so there is nothing to undo. Whatever a browser cannot open is left out.
+    pub async fn follow(&self, to: &Key, change: &ChangeAttachments) -> Result<()> {
+        let web = |all: &[Attachable]| -> Vec<Attachable> {
+            all.iter().filter(|what| key_of(what).is_none()).filter_map(|what| tidy(what).ok()).collect()
+        };
+        let mut tx = self.store.begin().await?;
+        let removed = store::remove(&mut tx, to, &web(&change.remove)).await?;
+        let mut add = web(&change.add);
+        add.truncate(MOST_ATTACHMENTS.saturating_sub(store::count(&mut tx, to).await? as usize));
+        let added = store::add(&mut tx, to, &add, None).await?;
+        tx.commit().await?;
+        if !(added.is_empty() && removed.is_empty()) {
+            self.tell_everyone();
+            self.touch(to);
+        }
+        Ok(())
+    }
+
     /// Only those who can see an attachment hear that something about it is new.
     fn tell<'a>(
         &self,

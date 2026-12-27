@@ -1,4 +1,8 @@
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 use eventsource_stream::Eventsource;
 use futures::{Stream, StreamExt};
@@ -6,7 +10,7 @@ use reqwest::{RequestBuilder, Response};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{Endpoint, Error, Result};
+use crate::{Endpoint, Error, Model, Result, wants::Wants};
 
 /// A model at home may need minutes to read a long conversation before it says the first word.
 const LONGEST_SILENCE: Duration = Duration::from_secs(15 * 60);
@@ -28,6 +32,8 @@ pub fn patience(endpoint: &Endpoint) -> Duration {
 pub struct Http {
     patient: reqwest::Client,
     of_a_service: reqwest::Client,
+    /// What the services of some models want, by their address and the name of the model.
+    wants: Arc<Mutex<HashMap<(Option<String>, String), Wants>>>,
 }
 
 impl Default for Http {
@@ -40,7 +46,8 @@ impl Default for Http {
                 .build();
             client.expect("the settings above are valid")
         };
-        Self { patient: client(LONGEST_SILENCE), of_a_service: client(LONGEST_SILENCE_OF_A_SERVICE) }
+        let (patient, of_a_service) = (client(LONGEST_SILENCE), client(LONGEST_SILENCE_OF_A_SERVICE));
+        Self { patient, of_a_service, wants: Arc::default() }
     }
 }
 
@@ -59,6 +66,16 @@ fn authorized(request: RequestBuilder, endpoint: &Endpoint) -> RequestBuilder {
 impl Http {
     fn client(&self, endpoint: &Endpoint) -> &reqwest::Client {
         if patience(endpoint) == LONGEST_SILENCE { &self.patient } else { &self.of_a_service }
+    }
+
+    pub fn wants(&self, model: &Model) -> Wants {
+        let one = (model.endpoint.base_url.clone(), model.name.clone());
+        self.wants.lock().unwrap_or_else(PoisonError::into_inner).get(&one).copied().unwrap_or_default()
+    }
+
+    pub fn wants_from_now_on(&self, model: &Model, wants: Wants) {
+        let one = (model.endpoint.base_url.clone(), model.name.clone());
+        self.wants.lock().unwrap_or_else(PoisonError::into_inner).insert(one, wants);
     }
 
     pub async fn get(&self, endpoint: &Endpoint, path: &str) -> Result<Value> {

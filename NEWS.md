@@ -26,6 +26,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Upload without choosing a folder. The assistant looks at the beginning of each file, puts it in the right folder and gives files like “scan_0042.pdf” a better name. You see where everything is and can undo it. Files stay private, and the assistant asks before it moves one to a shared folder. To choose the folder yourself, use the arrow next to “Upload”.
 - Attachments for events, tasks, people and organizations: add files, photos, emails, wiki pages or web links, or drop files there. A file stays in Files, which shows what it's attached to. Only people who can see both, such as the event and the file, see the attachment. Pages that the assistant makes can have attachments too.
 - When the assistant adds an event from a document, such as a flight from a PDF, it saves the document in Files and attaches it.
+- Links and online files attached to events in connected or imported calendars, such as a document in Google Drive, show up as attachments. What you attach here isn't sent to the other calendar.
 - PDFs open in the app when you click them in an attachment, a chat or the search. “Show in folder” takes you to the file.
 - “Organize automatically” does the same for files and folders that are on your hub already. Right-click them in Files.
 - Documents from email, chats, letters and websites are organized the same way when the assistant saves them, and so are files that you attach to a message to the assistant. If a document is in your files already, it isn't added again.
@@ -37,7 +38,10 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Python on your hub: the assistant can write a script to analyze a file or make a new one, also when you ask from your phone and your PC is off. Scripts have no internet and only see the files of their chat.
 - The assistant knows which device you write on and which others you have, so it can tell you where something opens or runs.
 - The assistant does what's obvious instead of suggesting it, such as moving an appointment when you write that the time has changed. It tells you about it, and you can undo it. It still asks before anything costs money, reaches someone outside your home or is deleted. “Helps out” under Autonomy is now the default for that, except for email and devices. To get suggestions only, choose “Suggests”.
+- If the internet or the AI service goes down, the assistant waits and continues automatically, even hours later. You get a notification if it takes more than a few minutes.
 - If a model that runs at home is removed, chats that used it stay at home: another model at home answers, or you choose a new one.
+- Models that Ollama runs in its cloud no longer count as running at home. If you use a program such as LiteLLM that passes requests on to a cloud service, choose “Sends requests to the internet” for it in the AI settings.
+- DeepSeek, Kimi, Mistral and models on OpenRouter no longer stop in the middle of a job. “Thinking” now applies to them and to models that run at home, too.
 - The assistant can move work between your computers, also changes that aren't in git yet. You can undo it like any other change.
 - Builds and tests that keep a computer busy run one after another there, even if several chats start them. The chat shows what a command is waiting for.
 - Commands can use other folders after you allow a folder once. You can undo what they change there, too.

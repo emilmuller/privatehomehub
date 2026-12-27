@@ -443,6 +443,8 @@ pub struct StoredCall {
     pub extras: Extras,
     /// Since when it runs. None while it waits for a person.
     pub began_at: Option<Timestamp>,
+    /// How often it was started. More than once if the hub stopped in the middle.
+    pub starts: i16,
 }
 
 /// A call that needs the person to sign in to a website.
@@ -471,6 +473,7 @@ struct CallRow {
     failed: bool,
     extras: Option<Json<Extras>>,
     began_at: Option<SqlTimestamp>,
+    starts: i16,
 }
 
 impl From<CallRow> for StoredCall {
@@ -486,6 +489,7 @@ impl From<CallRow> for StoredCall {
             failed: row.failed,
             extras: row.extras.map(|extras| extras.0).unwrap_or_default(),
             began_at: row.began_at.map(|began| began.to_jiff()),
+            starts: row.starts,
         }
     }
 }
@@ -1195,16 +1199,18 @@ impl Books {
     }
 
     pub async fn call_started(&self, id: Uuid) -> Result<()> {
-        sqlx::query("update calls set state = 'started', waits_for = null, began_at = now() where id = $1")
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
+        sqlx::query(
+            "update calls set state = 'started', waits_for = null, began_at = now(), starts = starts + 1 where id = $1",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
     pub async fn call_waits(&self, id: Uuid, waits_for: &WaitsFor) -> Result<()> {
         sqlx::query(
-            "update calls set state = 'waiting', waits_for = $2, answer = null,
+            "update calls set state = 'waiting', waits_for = $2, answer = null, starts = 0,
                  began_at = case when $3 then now() end where id = $1",
         )
         .bind(id)

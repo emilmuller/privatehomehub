@@ -1,4 +1,10 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use futures::future::BoxFuture;
 use hub_live::{Live, To};
@@ -76,6 +82,8 @@ pub struct RestorePoints {
     to: To,
     update: Update,
     pub(crate) in_use: Gate,
+    /// How often another version has taken the place of the database since the hub started.
+    pub(crate) swaps: Arc<AtomicU64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -91,7 +99,8 @@ impl RestorePoints {
     pub fn new(admin: PgConnectOptions, home: &Database<'_>, live: &Live, to: To) -> Self {
         let (database, role, password) = (home.name.into(), home.role.into(), home.password.into());
         let update: Update = Arc::new(|_| Box::pin(async { Ok(()) }));
-        Self { admin, database, role, password, live: live.clone(), to, update, in_use: Arc::default() }
+        let (in_use, swaps) = (Arc::default(), Arc::default());
+        Self { admin, database, role, password, live: live.clone(), to, update, in_use, swaps }
     }
 
     /// `update` gives the database the tables of the features when it is opened, and a restore point before it is restored,
@@ -283,6 +292,7 @@ impl RestorePoints {
         let _quiet = self.quiet().await;
         allow_connections(&mut admin, &self.database, false).await?;
         let swapped = self.swap(&mut admin, &self.copy_name(replaced), &staging, &facts).await;
+        self.swaps.fetch_add(1, Ordering::SeqCst);
         // Whatever happened, the name now belongs to a complete database again, the old or the new one.
         allow_connections(&mut admin, &self.database, true).await?;
         swapped?;
@@ -299,7 +309,7 @@ impl RestorePoints {
         let database = Database { name: copy, role: &self.role, password: &self.password, max_connections: 8 };
         let pool = database.pool(&self.admin);
         // The apps look again once it is in its place.
-        let points = Self { in_use: Arc::default(), live: Live::default(), ..self.clone() };
+        let points = Self { in_use: Arc::default(), swaps: Arc::default(), live: Live::default(), ..self.clone() };
         let updated = points.open(pool.clone()).await.map(drop);
         // Whatever still runs in there is of no use to anybody.
         let _ = tokio::time::timeout(PATIENCE, pool.close()).await;

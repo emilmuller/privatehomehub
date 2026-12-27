@@ -88,6 +88,7 @@ hub-position = { path = "crates/hub-position" }
 hub-atlas = { path = "crates/hub-atlas" }
 hub-atlas-ui = { path = "crates/hub-atlas-ui" }
 hub-live = { path = "crates/hub-live" }
+hub-jobs = { path = "crates/hub-jobs" }
 hub-logos = { path = "crates/hub-logos" }
 hub-looks = { path = "crates/hub-looks" }
 hub-elements-ui = { path = "crates/hub-elements-ui" }

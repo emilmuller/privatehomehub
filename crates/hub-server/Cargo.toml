@@ -54,6 +54,7 @@ hub-index.workspace = true
 hub-search-models.workspace = true
 hub-internet.workspace = true
 hub-libraries.workspace = true
+hub-jobs.workspace = true
 hub-live.workspace = true
 hub-local.workspace = true
 hub-logos.workspace = true

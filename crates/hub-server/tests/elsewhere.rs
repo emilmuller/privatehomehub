@@ -12,6 +12,7 @@ use hub_client::{
         accounts::{NewAccount, Part, Places, SignIn},
         apps::{Access, Allowed},
         calendar::*,
+        search::Named,
     },
 };
 use jiff::civil::{Date, date};
@@ -287,6 +288,7 @@ async fn a_server_that_others_made() {
         )
     };
     let rehearsal = "SUMMARY:Rehearsal\r\nDTSTART;TZID=Europe/Copenhagen:20270504T160000\r\nDTEND;TZID=Europe/Copenhagen:20270504T170000\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\n\
+        ATTACH;FILENAME=Songs.pdf;FMTTYPE=application/pdf:https://drive.example/songs\r\n\
         ORGANIZER:mailto:ida@example.com\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:bo@example.com\r\nX-SEAT:12";
     ask("PUT", "a.ics", file("a", rehearsal)).await;
     ask("PUT", "b.ics", file("b", "SUMMARY:Concert\r\nDTSTART;TZID=Europe/Copenhagen:20270506T160000\r\nDTEND;TZID=Europe/Copenhagen:20270506T170000")).await;
@@ -307,8 +309,15 @@ async fn a_server_that_others_made() {
     let here = emil.connect_calendars(connected, &wanted).await.unwrap()[0].id;
     says(&emil, here, &["Rehearsal 05-04T16", "Concert 05-06T16", "Rehearsal 05-11T16", "Rehearsal 05-18T16"]).await;
 
-    // The invitation survives a change of one occurrence.
+    // What is attached there is attached here.
     let rehearsal = find(&emil, here, "Rehearsal").await;
+    let attached = async |event: Uuid| {
+        let there = emil.attachments(&Named::thing(event)).await.unwrap().attachments;
+        there.iter().map(|one| one.what.name().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(attached(rehearsal.id).await, ["Songs.pdf"]);
+
+    // The invitation survives a change of one occurrence.
     let original = date(2027, 5, 11).at(16, 0, 0, 0);
     let mut details = event(here, "Rehearsal in the church", date(2027, 5, 11), None);
     details.repeat = rehearsal.details.repeat.clone();
@@ -330,6 +339,8 @@ async fn a_server_that_others_made() {
     }
     let after = text().await;
     assert_eq!((after.matches("bo@example.com").count(), after.matches("X-SEAT:12").count()), (2, 2), "{after}");
+    assert_eq!(after.matches("drive.example/songs").count(), 2, "{after}");
+    assert_eq!(attached(find(&emil, here, "church").await.id).await, ["Songs.pdf"]);
 
     // Only what is new is asked for, and what is gone there goes here.
     ask("DELETE", "b.ics", String::new()).await;

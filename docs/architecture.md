@@ -246,7 +246,7 @@ flowchart LR
 | `hub-web-address` | The address that leads to the hub from the internet, and the program in Go that makes one with Tailscale |
 | `hub-web-pages` | The files of the pages that the hub has for browsers, in one file, and handing them out |
 | `hub-homes` | Homes that are connected with this one: invitations, who can be found, and what each may see |
-| `hub-postgres` | Installs, starts and stops PostgreSQL, creates databases |
+| `hub-postgres` | Installs, starts and stops PostgreSQL, starts it again when it ends by itself, creates databases |
 | `hub-migrations` | Brings the tables of every feature to what this version needs, also in a home that comes from a fork |
 | `hub-vault` | Accounts, devices, passkeys, links to set up, join or recover, and the pictures people chose for themselves |
 | `hub-home` | [People](#people-and-organizations), entities, links between them, groups of people at home, restore points, and who changed which row |
@@ -314,6 +314,7 @@ flowchart LR
 | `hub-chat-ai` | The AI as a member of chats: its own keys and device, when it listens, what it says |
 | `hub-position` | Where this device is, as its system knows it |
 | `hub-live` | Tells every open app what has changed, the moment it does |
+| `hub-jobs` | What runs in the background for as long as the hub does, and starts again after a crash |
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-contacts` | How to reach [people outside the home and organizations](#people-and-organizations): phone numbers, email and addresses, the reader for contact files (vCard), and the birthdays that the calendar gets from them. It also keeps what connects them with something else, such as an event or the organization that somebody belongs to, for those who can see both. |
 | `hub-features` | What people want from the hub that it cannot do yet: the feature requests, their way to GitHub, and noticing that one was built |
@@ -1020,7 +1021,7 @@ A hub that cannot start writes the reason into `trouble.txt` in its data folder,
 
 The log is in `logs` in the data folder, and the one of the keeper in `update-hub` next to the programs.
 
-What a part of the hub does in the background, such as fetching mail, is a job (`hub-server/src/jobs.rs`). `work.rs` beside it hands it over with `Jobs::keep`, under the name of the page in the app that it belongs to. After a crash the job starts again, first after a second and then after longer pauses, up to ten minutes. If it crashes three times in a row, the owner and the administrators see a notice on Home. So a job has to be able to start again: it reads what is left to do from its database, and it doesn't take anything out of its struct that it needs the next time. Work on many things, such as mailboxes, letters or photos, catches a crash for each of them, so that one bad photo doesn't stop the others.
+What a part of the hub does in the background, such as fetching mail, is a job (`hub-jobs`). `work.rs` in `hub-server` hands it over with `Jobs::keep`, under the name of the page in the app that it belongs to. After a crash the job starts again, first after a second and then after longer pauses, up to ten minutes. If it crashes three times in a row, the owner and the administrators see a notice on Home. So a job has to be able to start again: it reads what is left to do from its database, and it doesn't take anything out of its struct that it needs the next time. Work on many things, such as mailboxes, letters or photos, catches a crash for each of them, so that one bad photo doesn't stop the others.
 
 Only one hub can use a data folder. If the last one was killed, the next one finds its PostgreSQL still running, stops it and starts its own.
 
@@ -1287,6 +1288,7 @@ A flight has its ticket, a doctor's appointment its letter and an oven its manua
 - **It is in a database of its own** that only the server reads, with ids and nothing about what they stand for. Neither the shared nor the private databases say that the two have to do with each other.
 - **Nothing has to follow** when something is renamed, moved or shared. What is in the trash isn't shown, and it is attached again when somebody restores it. What is gone for good is cleaned up after 30 days (`tidy`). If a newer version of a file takes the place of an older one, `became` lets everything that referred to the newer one refer to the older one as well, and `apart` undoes that.
 - **Events** say with a change which times of a repeating event it is for, so `EditEvent` and `NewEvent` have the attachments with them, and one Undo is for all of it. A time that becomes an event of its own keeps what all of them have.
+- **Calendars from elsewhere** bring what their events have attached on the web (`ATTACH` in the file), such as a document in Google Drive, and take it away again when it is gone there (`follow`). A file that only a calendar program can open is left out. It doesn't go the other way: the service hears nothing of what people attach here, because that can be for fewer people than the event.
 - **Files from this computer** go to "Attachments" in Files, for the people who see what they are attached to. The app says so before.
 - **The assistant** saves a document that it makes something out of, such as the PDF of a flight, and attaches it (`tools/attach.rs`). It saves for the person alone and asks before others see something new. When it opens something, it reads what is attached. A letter is attached to the events and tasks that come out of it.
 - Changes are in [Activity](#activity) for whoever sees both.
@@ -1505,6 +1507,14 @@ The hub gets logos together with the pictures of a mail, and not at all for a ma
 
 **Books.** Each account has a database `chats_…` for conversations, schedules and notifications. Only the harness has access. The AI reads it through tools, because it must not be able to say by itself that something private no longer is.
 
+**When something breaks.** A job has to survive whatever happens to the hub, and nothing in it may happen twice.
+- The model doesn't answer: another one steps in, or the hub tries again (`handle_error`, `next_try`). A job that somebody asked for waits for most of a day, and they get a notification after four minutes. In a chat between people it gives up after that, because the answer would come too late.
+- A tool crashes: only that step fails, and the model hears so (`or_crashed`).
+- The database goes away: `hub-postgres` starts it again, and the loop goes on with what the books say.
+- The hub stops in the middle of a step: a step that only reads runs again. After one that changes something, the model hears that it was interrupted and checks. A step that was started three times and never ended isn't started again, because it may be what stops the hub, for example by using all of its memory.
+
+The tests `no_step_is_lost_or_done_twice_when_…` and `it_gets_a_job_done_however_often_an_answer_fails` let several jobs go through power cuts, a database that ends, and a provider that breaks off every second answer.
+
 **Messages in between.** Everything meant for the AI goes through an inbox, whether from a person, a schedule or a helper. A person interrupts the model while it writes. Tools that are running finish first.
 
 **Helpers** (`helpers.rs`, `tools/delegate.rs`) do parts of a big job at the same time, each in a conversation of its own. The AI decides when to start one. A helper has the model and the effort of the chat that it works for, unless the AI, a person or a skill chooses another. There is no fixed pattern in the code, such as a strong model that leads cheaper ones: that is a skill, so people can use another one or none. A helper starts with nothing but its task and has no helpers itself. It can't ask people anything, so it says what is missing and the chat asks. What it may do is decided in the same way as in the chat, and approvals are shown there. Its report comes in through the inbox and says whether it finished, failed or was stopped. More work under the same title goes to the same helper, which still knows what it did. The chat shows all of them above the message field: what each one does right now, where, with which model and effort, for how long and at what cost, and a button that stops only that one. The set `teams` in `hub-eval` measures when helpers pay off.
@@ -1582,6 +1592,8 @@ For that, the texts of the app are the best documentation there is. A label that
 - **Everybody in the chat hears of it.** The AI sends the letter `ai_models` with its model, who gets to read the messages for that, and who chose it. The chat shows a line that says who switched. If the home changes its models so that somebody else would read a chat, the AI says so before it reads the next message there. Apps believe this only from the AI itself.
 
 **The selected model does the work.** Nothing guesses that a cheaper model would do. The default model answers in chats and does the tasks, and the model for small tasks only does what goes on in the background (`AiUse::is_small`), such as titles, sorting mail and keeping the wiki. Another model only steps in when the selected one does not answer (`standins.rs`), and the answer says so. A chat is cheap because little goes with it: a page of instructions, seven tools, and one line for each group of tools and each skill that the model can open when it needs them (`guides.rs`).
+
+**What counts as at home** (`Model::is_at_home` in `hub-ai`). Nothing that the model reads leaves the house. So it has an address at home, its provider doesn't pass requests on to a service outside (`AiProvider::passes_on`, which people say of a program such as LiteLLM), and it isn't one of the models that Ollama runs in its own cloud, which only their names tell (`:cloud`, `-cloud`). Never look at the address alone.
 
 **Own models, and who pays.** Everyone can bring models of their own, with an account they pay for or a computer of theirs (`own.rs`). They have the same settings as the home, in a file for each person next to `ai.json`, with their keys in the safe under `ai-own/{account}/`, and are only offered to that person: `Settings::all_for` puts them behind the models of the home. A `Candidate` is a model with its `Payer`, the home or a person, so the bill, the limit and the reports of trouble always go to whoever pays. An own model never answers in a group chat for others, never searches for anybody else, and may not use an address on the hub's own computer, which only the owner can. `hub-chat-ui` shows both with the same `Setup`, in a different `Place`.
 

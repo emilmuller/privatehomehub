@@ -864,7 +864,7 @@ const BEFORE: &str = "
 async fn a_newer_hub_moves_the_former_pages_into_one() {
     let hub = TestHub::start().await;
     let emil = common::owner(&hub).await;
-    sqlx::raw_sql(WITHOUT).execute(&mut hub.home().await).await.unwrap();
+    without_tasks(&mut hub.home().await).await;
     sqlx::raw_sql(BEFORE).execute(&mut hub.home().await).await.unwrap();
     // The assistant has added something to them.
     let more = "alter table chores add column room text;

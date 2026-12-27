@@ -403,7 +403,7 @@ impl Calendars {
     async fn fill(&self, store: &Store, calendar: &Calendar, found: Option<follow::Found>) -> Result<()> {
         match (&calendar.details.content, found) {
             (CalendarContent::Followed { address }, Some(found)) => {
-                follow::take_over(store, calendar.id, address, found).await
+                follow::take_over(store, &self.linked, calendar.id, address, found).await
             }
             _ => Ok(()),
         }

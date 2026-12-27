@@ -14,12 +14,9 @@ use uuid::Uuid;
 
 use crate::{
     Cite, Evidence, Result, Sight, Wiki,
-    check::{Ground, says_quote, unknown_number},
+    check::{DAYS_AROUND, Ground, says_quote, unknown_number},
     refused, sources,
 };
-
-/// Whoever says “next Friday” or “last summer” means a day that is not far from when they said it.
-const DAYS_AROUND: i32 = 400;
 
 /// Sources with their words, for whoever is about to write rows that rest on them.
 #[derive(Debug, Default)]
