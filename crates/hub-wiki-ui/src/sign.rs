@@ -1,5 +1,5 @@
-//! What a page is known by at a glance: the face of whoever it is about, or else what fits its name, such as a boiler. Any
-//! other page has a book.
+//! What a page is known by at a glance: the face of whoever it is about, or an icon where there is no room for one, or else
+//! what fits its name, such as a boiler. Any other page has a book.
 
 use std::{cell::RefCell, collections::HashMap};
 
@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, IntoElement, Pixels, Styled, div};
 use hub_app::{HomePeople, icon_of_kind};
 use hub_client::protocol::{tables::TableCard, wiki::WikiCard};
-use hub_ui::{ActiveStyle, AppIcon, Avatar, Icon, Picture, fitting_icon};
+use hub_ui::{ActiveStyle, AppIcon, Avatar, Icon, LEAST_FACE, Picture, fitting_icon};
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -42,7 +42,8 @@ impl Sign {
     fn draw(self, size: Pixels, cx: &App) -> impl IntoElement + use<> {
         let sign = div().flex_none().size(size).flex().items_center().justify_center();
         match self {
-            Self::Face(person, name) => sign.child(Avatar::new(name).of(person).size(size)),
+            Self::Face(person, name) if size >= LEAST_FACE => sign.child(Avatar::new(name).of(person).size(size)),
+            Self::Face(..) => sign.child(Icon::Person.size(size * 0.9).text_color(cx.style().colors.accent_text)),
             Self::Emoji(emoji) => sign.child(Picture::new(&emoji).size(size)),
             Self::App(icon) => sign.child(AppIcon::new(icon, size)),
             // Its lines go up to its edges, which those of the others don't.

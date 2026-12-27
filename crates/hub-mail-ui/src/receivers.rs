@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use hub_app::{Account, online};
 use hub_client::protocol::mail::Party;
-use hub_ui::{ActiveStyle, Icon, OnGlass, StyledText, foremost, glass, high, motion::Appears};
+use hub_ui::{ActiveStyle, Icon, LEAST_FACE, OnGlass, StyledText, foremost, glass, high, motion::Appears};
 use hub_views::mail;
 
 use crate::who;
@@ -155,15 +155,15 @@ impl Receivers {
             .flex_none()
             .max_w(px(280.))
             .items_center()
-            .gap(px(6.))
-            .h(high(26.))
-            .pl(px(3.))
-            .pr(px(4.))
+            .gap(px(7.))
+            .h(high(32.))
+            .pl(px(2.))
+            .pr(px(6.))
             .rounded_full()
             .bg(c.control)
             .border_1()
             .border_color(c.control_border)
-            .child(who::avatar(party, px(20.)))
+            .child(who::avatar(party, LEAST_FACE))
             .child(div().min_w_0().truncate().text_body(&style).child(name))
             .child(remove)
             .into_any_element()

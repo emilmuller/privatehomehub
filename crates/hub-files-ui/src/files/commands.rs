@@ -13,10 +13,8 @@ use super::{
 };
 use crate::pick;
 
-/// With less room than this, the button for uploading is only an icon, so that the name of the folder stays whole.
-const ROOM_FOR_WORDS: f32 = 920.;
-/// With less than this, the menus have what is not needed all the time.
-const ROOM_FOR_ALL: f32 = 640.;
+/// With less room than this, the menus have what is not needed all the time.
+const ROOM_FOR_ALL: f32 = 740.;
 /// With less than this, the last one has the views as well.
 const ROOM_FOR_VIEWS: f32 = 520.;
 
@@ -32,7 +30,6 @@ const SORTS: [(&str, Column); 4] =
 impl Explorer {
     pub fn with_tools(&self, toolbar: Toolbar, room: f32, cx: &mut Context<Self>) -> Toolbar {
         let has_room = room >= wide(ROOM_FOR_ALL).as_f32();
-        let has_words = room >= wide(ROOM_FOR_WORDS).as_f32();
         // Otherwise the name of the folder needs the room.
         let shows_views = self.here == Where::Trash || room >= wide(ROOM_FOR_VIEWS).as_f32();
         let views = shows_views.then(|| Tools::new().tool(self.view_menu(cx)));
@@ -59,7 +56,7 @@ impl Explorer {
         }
         // Nobody uploads anything into what was found, but the assistant has a place for it.
         let target = self.folders.read(cx).target(&self.here);
-        let toolbar = toolbar.right(pick::upload_files(self.uploads.clone(), target, has_words, cx));
+        let toolbar = toolbar.right(pick::upload_files(self.uploads.clone(), target, cx));
         let tools = Tools::new().tool(self.new_menu(cx));
         let tools = if has_room { tools.tool(button(Deed::Share, cx)).tool(button(Deed::Trash, cx)) } else { tools };
         toolbar.right(tools.tool(self.more_menu(!shows_views, cx)))

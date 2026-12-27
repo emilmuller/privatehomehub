@@ -304,7 +304,7 @@ impl Details {
             });
             let words = match connector.is_access_shared {
                 true => "They can see and do everything there that you can.",
-                false => "Everyone signs in with their own account.",
+                false => "Everyone who uses it signs in with their own account.",
             };
             let turn = move |on: bool, window: &mut Window, cx: &mut App| turn(&on, window, cx);
             let shared = switch("access", "Let them use my account", connector.is_access_shared, cx, turn);

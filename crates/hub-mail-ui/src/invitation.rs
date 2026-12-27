@@ -275,7 +275,7 @@ fn guests(all: &[Guest], cx: &App) -> AnyElement {
     let faces = all.iter().take(FACES).enumerate().map(|(index, guest)| {
         let name = guest.party.called().to_owned();
         let said = guest.answer.map_or_else(|| name.clone(), |answer| format!("{name}: {}", answer.name()));
-        face(&guest.party, guest.answer, 26., cx)
+        face(&guest.party, guest.answer, 28., cx)
             .id(index)
             .tooltip(move |window, cx| Tooltip::new(said.clone()).build(window, cx))
     });
