@@ -144,9 +144,11 @@ impl AppearancePage {
             EffectsChoice::Always(Effects::Reduced),
             EffectsChoice::Always(Effects::Off),
         ];
-        let current = effects_choice(cx);
+        let (current, about) = (effects_choice(cx), about_effects(window, cx));
         let words = match current {
-            EffectsChoice::Automatic => why(about_effects(window, cx)),
+            EffectsChoice::Automatic => why(about),
+            // Without a graphics card, this is less than somebody has chosen.
+            EffectsChoice::Always(Effects::Reduced) if about.now == Effects::Off => why(about),
             EffectsChoice::Always(Effects::All) => "Transparency, blur and moving backgrounds.".into(),
             EffectsChoice::Always(Effects::Reduced) => {
                 "Simpler transparency, and moving backgrounds with less detail.".into()

@@ -188,8 +188,10 @@ pub fn about_effects(window: &Window, cx: &App) -> AboutEffects {
 impl Now {
     fn effects(&self, card: &Card) -> Effects {
         match (self.choice, card) {
+            // Without a graphics card, blur alone takes half of the processor, and whoever wants fewer effects wants less of
+            // that.
+            (EffectsChoice::Automatic | EffectsChoice::Always(Effects::Reduced), Card::Processor) => Effects::Off,
             (EffectsChoice::Always(effects), _) => effects,
-            (EffectsChoice::Automatic, Card::Processor) => Effects::Off,
             (EffectsChoice::Automatic, _) => self.learned.effects(card),
         }
     }
