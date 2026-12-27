@@ -241,13 +241,18 @@ h1 {
   list-style: none;
 }
 .files li {
+  position: relative;
   display: flex;
   align-items: center;
   border-radius: 0.8rem;
   transition: background var(--quick);
 }
-.files li + li {
-  box-shadow: 0 -1px var(--line);
+.files li + li::before {
+  content: "";
+  position: absolute;
+  inset: 0 0.75rem auto 4.4rem;
+  height: 1px;
+  background: var(--line);
 }
 .files li:hover {
   background: var(--hover);
@@ -274,6 +279,9 @@ h1 {
 .file .sign svg {
   width: 100%;
   height: 100%;
+}
+.file .sign img {
+  box-shadow: 0 0 0 1px var(--line);
 }
 .names {
   flex: 1;

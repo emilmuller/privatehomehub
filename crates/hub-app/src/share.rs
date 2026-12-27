@@ -351,7 +351,7 @@ impl Share {
         let more = with.filter(|with| with.shows_more && access == Some(with.access)).map(|with| with.access);
         let state = match with.filter(|_| access.is_some()) {
             Some(with) => {
-                let by = with.by.and_then(|by| HomePeople::name(by, cx));
+                let by = with.by.and_then(|by| HomePeople::who_did(by, cx));
                 Some(shared_since(by, &ago(with.since)))
             }
             None => why_not_yet(home, sharing).map(str::to_owned),

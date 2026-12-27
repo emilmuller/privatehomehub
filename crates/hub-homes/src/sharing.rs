@@ -307,7 +307,9 @@ impl Homes {
                 let item = around.to_string();
                 let (with, link) = (self.shared_with(&area, &item).await?, self.link_to(&area, &item).await?);
                 let name = match kinds.get(area.as_str()) {
-                    Some(kind) if !with.is_empty() || link.is_some() => kind.thing(sharer, &item).await?.map(|thing| thing.name),
+                    Some(kind) if !with.is_empty() || link.is_some() => {
+                        kind.thing(sharer, &item).await?.map(|thing| thing.name)
+                    }
                     _ => None,
                 };
                 found.around.push(Around { area, id: around, name: name.unwrap_or_default(), with, link });
@@ -365,7 +367,9 @@ impl Homes {
             return Err(cannot_move());
         }
         kind.show_to(sharer, item, audience).await?;
-        // The list says who can see it, too.
+        // Whoever doesn't see it any more doesn't read its name in the list of what is shared either. What is in it
+        // follows with the next look at everything.
+        self.0.store.show_shared_to(area, item, audience).await?;
         self.changed();
         Ok(())
     }

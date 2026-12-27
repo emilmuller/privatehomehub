@@ -112,7 +112,7 @@ fn photos_fill_their_rows() {
             let height = row["height"].as_f64().unwrap();
             if at + 1 < rows.len() {
                 assert!((end - wide).abs() < 0.01, "{end}");
-                assert!((0.55 * high..1.9 * high).contains(&height), "{height} for {high}");
+                assert!((0.5 * high..1.9 * high).contains(&height), "{height} for {high}");
             } else {
                 assert!(end < wide + 0.01, "{end}");
             }

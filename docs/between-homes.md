@@ -151,7 +151,7 @@ Everything that was shared is a `thing`: an album, a folder or a file. It gives 
 | `POST …/files?about=…` | Adds a file. `about` is JSON with `name`, `mime` and `size`, and the body is the content |
 | `POST …/folders`, `PATCH` and `DELETE …/files/{file}` | For homes with the access `edit` |
 
-A file has at least `id`, `taken_at` and `added_at`. An unknown `kind` is shown as a file that can be downloaded.
+A file has at least `id`, `taken_at` and `added_at`. An unknown `kind` is shown as a file that can be downloaded. `is_cover` is true for the photo that is the cover of the album. Without one, the cover is the newest photo.
 
 ## Posts
 

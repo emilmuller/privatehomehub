@@ -14,6 +14,8 @@ const progress = document.getElementById("progress");
 const ALBUMS = "photos";
 /** With fewer photos than this, one of them on top would only be there twice. */
 const ENOUGH_FOR_A_COVER = 5;
+/** How many pixels a large picture has. On top of the page, one can be wider than that. */
+const LARGE = 1600;
 const AGAIN = [2, 4, 8, 15, 30, 60];
 
 const isMedia = ({ kind }) => kind === "photo" || kind === "video";
@@ -143,11 +145,11 @@ function datesOf(items) {
   return spanOf(from, to);
 }
 
-/** One that is wide enough to fill the page with, and as early as possible. */
+/** The same one as in the app. */
 const coverOf = (photos) =>
   photos.length < ENOUGH_FOR_A_COVER
     ? undefined
-    : photos.find(({ kind, has_preview, width, height }) => kind === "photo" && has_preview && width > 1.2 * height);
+    : (photos.find(({ is_cover, has_preview }) => is_cover && has_preview) ?? photos.findLast(({ has_preview }) => has_preview));
 
 function head({ title, about, cover, act, back }) {
   const words = [make("h1", {}, title), make("p", { class: "about" }, about)];
@@ -155,7 +157,8 @@ function head({ title, about, cover, act, back }) {
   if (!cover) return make("header", { class: "head" }, said);
   const picture = make("div", { class: "cover" });
   picture.style.backgroundImage = pictures.glimpse(cover);
-  pictures.get(cover, "large").then(
+  const size = innerWidth * devicePixelRatio > LARGE ? "screen" : "large";
+  pictures.get(cover, size).then(
     async (src) => {
       const image = make("img", { alt: "", class: "comes", src });
       await image.decode();
@@ -310,7 +313,7 @@ function note(title, words, act) {
 function failed(error, tries = 0) {
   place = undefined;
   if (error?.status === 404) {
-    return note("This link doesn’t work anymore", "It was turned off, or what it led to isn’t there anymore. Ask the person who sent it for a new one.");
+    return note("This link doesn’t work anymore", "It has expired or was turned off, or what it led to isn’t there anymore. Ask the person who sent it for a new one.");
   }
   // The address is known, but nobody answers or somebody on the way does.
   const seconds = AGAIN[Math.min(tries, AGAIN.length - 1)];

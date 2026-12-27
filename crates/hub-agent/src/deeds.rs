@@ -1793,8 +1793,8 @@ pub static DEEDS: &[Deed] = &[
         "/hub/web-address",
         Looks,
         "",
-        "The web address of the home, for signing in with a browser, for meeting links and for connected apps, and \
-         whether it works. Administrators set it up in Settings > Your home. Only for administrators.",
+        "The web address of the home, for links to albums, files and meetings, for signing in with a browser and for \
+         connected apps, and whether it works. Administrators set it up in Settings > Your home. Only for administrators.",
     ),
     deed(
         "hub.start_with_computer",
@@ -1951,7 +1951,7 @@ pub static DEEDS: &[Deed] = &[
         "/shares/{area:word}/{item}",
         Looks,
         "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\", item: string /* the id of a calendar, an album, a folder or file, or a screen */ }",
-        "Which homes see something, what they can be allowed to do with it (`ways`), and whether anybody can open it with a link.",
+        "Which homes see something, what they can be allowed to do with it (`ways`), and whether anyone can open it with a link.",
     ),
     deed(
         "homes.share",
@@ -1967,7 +1967,7 @@ pub static DEEDS: &[Deed] = &[
         "/shares/{area:word}/{item}/link",
         Final,
         "{ area: \"photos\" | \"files\", item: string /* the id of an album, a folder or a file */, until: string | null /* such as 2026-08-01T00:00:00Z */ }",
-        "Makes a link that opens an album, a folder or a file in any browser, for people without an account. Everybody who gets the link can view and download all of it, also what is added later, but not where photos were taken. Says what the link is. If there is one already, it is that one, and only until when it works can be different. Give it to whoever asked for it as it is. homes.shared_with says whether there is a link.",
+        "Makes a link that opens an album, a folder or a file in any browser, for people without an account. Everyone who gets the link can view and download all of it, also what is added later, but not where photos were taken. Says what the link is. If there is one already, it is that one, and only until when it works can be different. Give it to whoever asked for it as it is. homes.shared_with says whether there is a link.",
     ),
     deed(
         "share.turn_off_link",

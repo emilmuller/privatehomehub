@@ -3,7 +3,7 @@
 const language = navigator.language.startsWith("en") ? navigator.language : "en-GB";
 const dates = (how) => new Intl.DateTimeFormat(language, how);
 const day = dates({ day: "numeric", month: "long", year: "numeric" });
-const moment = dates({ day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const moment = dates({ day: "numeric", month: "long", year: "numeric", hour: "numeric", minute: "2-digit" });
 const short = dates({ day: "numeric", month: "short", year: "numeric" });
 
 export const momentOf = (date) => moment.format(new Date(date));

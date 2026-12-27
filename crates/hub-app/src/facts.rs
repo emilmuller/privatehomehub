@@ -1,6 +1,6 @@
 //! What every part of the app may want to know about the home and its user, kept up to date.
 
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, ElementId, Entity, Global, Pixels, SharedString};
@@ -92,6 +92,12 @@ impl HomePeople {
         Self::all(cx).iter().find(|other| other.id == person).map(|person| person.name.as_str())
     }
 
+    /// The same for what somebody did, such as "Shared by you".
+    pub fn who_did(person: Uuid, cx: &App) -> Option<&str> {
+        let is_me = cx.try_global::<Account>().is_some_and(|account| account.me.person.id == person);
+        if is_me { Some("you") } else { Self::name(person, cx) }
+    }
+
     pub fn all(cx: &App) -> &[Person] {
         &cx.global::<Self>().all
     }
@@ -113,15 +119,19 @@ impl HomePeople {
     }
 }
 
-/// The homes that are connected with this one.
-#[derive(Default)]
-pub struct OtherHomes(Vec<OtherHome>);
+/// The homes that are connected with this one, and what is open to anyone with a link.
+#[derive(Default, PartialEq)]
+pub struct OtherHomes {
+    all: Vec<OtherHome>,
+    /// Each thing as its area and what it is there.
+    links: HashSet<(String, String)>,
+}
 
 impl Global for OtherHomes {}
 
 impl OtherHomes {
     pub fn all(cx: &App) -> &[OtherHome] {
-        &cx.global::<Self>().0
+        &cx.global::<Self>().all
     }
 
     /// What it is called. Something of it can be here a moment longer than the connection.
@@ -143,6 +153,12 @@ impl OtherHomes {
     /// The names of those that see something of this home, as far as whoever is signed in may know.
     pub fn who_see(area: &str, item: Uuid, cx: &App) -> Vec<SharedString> {
         who_see(Self::all(cx), area, item).map(|name| name.to_owned().into()).collect()
+    }
+
+    /// Whether anyone can open something of this home with a link.
+    pub fn has_link(area: &str, item: Uuid, cx: &App) -> bool {
+        let links = &cx.global::<Self>().links;
+        !links.is_empty() && links.contains(&(area.to_owned(), item.to_string()))
     }
 }
 
@@ -298,10 +314,11 @@ impl TheFacts {
                 }
             }
             if let Some(homes) = facts.read(cx).homes.ready() {
-                let homes: Vec<_> =
-                    homes.homes.iter().filter(|home| !matches!(home.state, HomeState::Ended { .. })).cloned().collect();
-                if homes != cx.global::<OtherHomes>().0 {
-                    cx.set_global(OtherHomes(homes));
+                let all = homes.homes.iter().filter(|home| !matches!(home.state, HomeState::Ended { .. })).cloned();
+                let links = homes.links.iter().map(|link| (link.area.clone(), link.item.clone()));
+                let homes = OtherHomes { all: all.collect(), links: links.collect() };
+                if homes != *cx.global::<OtherHomes>() {
+                    cx.set_global(homes);
                     cx.draw_changed();
                 }
             }
