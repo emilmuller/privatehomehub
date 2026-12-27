@@ -368,7 +368,8 @@ impl Backups {
         };
         // This makes room for the new one. Until that is there, the newest one stays in any case.
         let today = TimeZone::UTC.to_datetime(name.made).date();
-        for old in superfluous(names, today).iter().filter(|old| names.last() != Some(old)) {
+        let stays = |old: &&Name| names.last() == Some(old) || target.proven == Some(old.made);
+        for old in superfluous(names, today).iter().filter(|old| !stays(old)) {
             catalogue.delete(&old.to_string()).await?;
         }
         catalogue.put(&name.to_string(), file).await?;

@@ -3,11 +3,7 @@ use std::{io, path::Path, pin::pin};
 use hub_keeper::Update;
 use tokio::sync::oneshot;
 
-use crate::{
-    Config, Hub,
-    control::{Asked, Control},
-    programs, trial, write_private,
-};
+use crate::{Config, Hub, control::Control, programs, trial, write_private};
 
 /// Says why the hub is not there, for an app on the same computer. Nobody reads the log of a program without a window.
 pub const TROUBLE_FILE: &str = "trouble.txt";
@@ -42,10 +38,7 @@ pub async fn run(config: &Config, started: impl Fn(&Hub)) -> anyhow::Result<End>
         let updates = hub.app.updates.clone();
         let (end, _waiting) = tokio::select! {
             signal = stop_signal() => { signal?; (Some(End::Stopped), None) }
-            asked = control.asked() => match asked {
-                Asked::Stop(stream) => (Some(End::Stopped), Some(stream)),
-                Asked::StartOver => (None, None),
-            },
+            asked = control.wants_to_stop() => (Some(End::Stopped), Some(asked)),
             () = &mut keeper_is_gone, if config.kept => (Some(End::Stopped), None),
             () = updates.wants_to_leave() => (Some(End::Update), None),
             () = hub.is_replaced() => (None, None),

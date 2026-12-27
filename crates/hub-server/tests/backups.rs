@@ -204,6 +204,52 @@ async fn the_owner_hears_what_a_restore_would_fail_on() {
     assert_eq!(after_a_run().await.problem, None);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn every_backup_is_restored_in_a_test() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let (device, disk) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let photo = device.path().join("photo.jpg");
+    std::fs::write(&photo, "the only one").unwrap();
+    emil.upload(&photo, Audience::Home, None, |_| ()).await.unwrap();
+    back_up(&emil, disk.path()).await;
+    let tested = async |is_well: bool| {
+        for _ in 0..300 {
+            let state = emil.backups().await.unwrap().backups[0].state.clone();
+            if let Some(test) = state.tested.filter(|test| test.problem.is_none() == is_well) {
+                return test;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("nobody tests the backup")
+    };
+    let first = tested(true).await;
+    assert!(first.tables > 20 && first.rows > 20, "{first:?}");
+    assert_eq!(first.files, 1);
+    let left = std::fs::read_dir(hub.folder.path().join("backup")).unwrap().flatten();
+    assert!(!left.into_iter().any(|entry| entry.path().is_dir()), "all that is private is gone again");
+
+    // A week later, the disk has forgotten a bit.
+    let _hub = hub
+        .restart_after(|data| {
+            let file = data.join("secrets/backups.json");
+            let mut settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            settings["targets"][0]["state"]["tested"]["at"] = "2026-01-01T00:00:00Z".into();
+            std::fs::write(&file, settings.to_string()).unwrap();
+            for snapshot in blobs(&disk.path().join("catalogue")) {
+                let mut content = std::fs::read(&snapshot).unwrap();
+                let middle = content.len() / 2;
+                content[middle] ^= 1;
+                std::fs::write(&snapshot, content).unwrap();
+            }
+        })
+        .await;
+    assert_eq!(tested(false).await.problem.unwrap(), "The latest backup is damaged");
+    // The next run makes a new one, although nothing else has changed.
+    emil.run_backups().await.unwrap();
+    assert!(tested(true).await.made > first.made);
+}
+
 async fn moved(owner: &Session) -> BackupOverview {
     for _ in 0..300 {
         let overview = owner.backups().await.unwrap();

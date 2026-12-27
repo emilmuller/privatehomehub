@@ -45,6 +45,12 @@ pub struct Target {
     /// The owner has just chosen this place for this hub. Whoever wrote there before has to stop.
     #[serde(default)]
     pub is_chosen: bool,
+    /// The newest snapshot that came back whole in a test. It stays until another one does.
+    #[serde(default)]
+    pub proven: Option<Timestamp>,
+    /// How many tests in a row have failed.
+    #[serde(default)]
+    pub failed_tests: u32,
 }
 
 impl Settings {
@@ -88,6 +94,8 @@ impl Target {
             revision: String::new(),
             bring_back: false,
             is_chosen: true,
+            proven: None,
+            failed_tests: 0,
         }
     }
 
