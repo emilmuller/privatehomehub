@@ -99,14 +99,19 @@ impl Program {
 
     /// Only the database, as on a small device that has run out of memory.
     pub fn database_goes_off(&self) {
-        let database = std::fs::read_to_string(self.data.path().join("postgres/data-19/postmaster.pid")).unwrap();
-        let database = database.lines().next().unwrap();
+        let database = self.database().unwrap();
         let mut kill = match cfg!(windows) {
             true => std::process::Command::new("taskkill"),
             false => std::process::Command::new("kill"),
         };
         kill.args(if cfg!(windows) { ["/F", "/PID"] } else { ["-s", "KILL"] }).arg(database);
         assert!(kill.status().unwrap().success());
+    }
+
+    /// The number of the program that is the database, which is another one after each start.
+    pub fn database(&self) -> Option<String> {
+        let written = std::fs::read_to_string(self.data.path().join("postgres/data-19/postmaster.pid")).ok()?;
+        written.lines().next().map(str::to_owned)
     }
 
     pub fn data(&self) -> &Path {

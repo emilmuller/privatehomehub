@@ -854,8 +854,13 @@ async fn no_step_is_lost_or_done_twice_when_the_database_goes_away() {
     every_step_happens_once(async |hub, emil| {
         for moment in [900, 1700] {
             tokio::time::sleep(Duration::from_millis(moment)).await;
+            let before = hub.database();
             hub.database_goes_off();
             let is_back = async {
+                // What the old one has begun can still answer for a moment.
+                while hub.database().is_none_or(|now| Some(now) == before) {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
                 while emil.ai().settings().await.is_err() || emil.ai().conversations().await.is_err() {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
