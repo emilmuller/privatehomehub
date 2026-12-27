@@ -268,12 +268,13 @@ pub const APP: usize = 10;
 pub const HUB: usize = 11;
 pub const ASSISTANT: usize = 12;
 pub const TO_DOS: usize = 13;
+pub const GROUPS: usize = 14;
 
-pub const PARTS: [Part; 14] = [
+pub const PARTS: [Part; 15] = [
     Part {
         tool: "use_people",
-        about: "the people at home, everyone else they know, organizations and groups",
-        names: &["people", "contacts", "groups"],
+        about: "the people at home, everyone else they know, and organizations",
+        names: &["people", "contacts"],
     },
     Part {
         tool: "use_calendars",
@@ -318,6 +319,7 @@ pub const PARTS: [Part; 14] = [
         about: "to-dos that lead back to an email, a letter, an event, a file, a message or anything else in the app",
         names: &["to_dos"],
     },
+    Part { tool: "use_groups", about: "groups of people at home", names: &["groups"] },
 ];
 
 impl Part {
@@ -1347,6 +1349,22 @@ pub static DEEDS: &[Deed] = &[
          those who can see it. New documents about them and what is theirs are read automatically. Takes a few minutes.",
     ),
     deed(
+        "files.versions",
+        "GET",
+        "/files/{id}",
+        Looks,
+        "{ id }",
+        "Everything about a file, with what it held before in versions, the latest first.",
+    ),
+    deed(
+        "files.restore_version",
+        "POST",
+        "/files/{id}/versions/{version}/restore",
+        Shared,
+        "{ id, version: id from files.versions }",
+        "Gives a file what it held before. What it holds now becomes an earlier version, so undo it the same way.",
+    ),
+    deed(
         "files.erase",
         "DELETE",
         "/trash/{id}",
@@ -2140,6 +2158,8 @@ mod tests {
                         continue;
                     }
                     let source = fs::read_to_string(&path).unwrap_or_default();
+                    // Some tests have a small server of their own.
+                    let source = source.split("\n#[cfg(test)]\nmod ").next().unwrap_or_default();
                     // Everything about the AI is under one path, which the file itself says.
                     let within = if source.contains(".nest(\"/ai\", ") { "/ai" } else { "" };
                     for call in source.split(".route(").skip(1) {

@@ -47,10 +47,12 @@ const after_skipping = i => following(i, i.repeat.after_done ? later(today, i.du
 const missed = i => i.repeat.after_done || i.due >= today ? i.due
     : repeat_days(i.repeat, i.first_due || i.due, add_days(i.due, 1), today).at(-1) || i.due;
 
-const people = (place = own) => place.people ??= place.audience === "home"
-    ? place.sql`select e.id, e.name from people join entities e using (id) order by e.name` : [];
+// Someone who has moved out may still have something to do.
+const known = (place = own) => place.known ??= place.audience === "home"
+    ? place.sql`select e.id, e.name, p.at_home from people p join entities e using (id) order by e.name` : [];
+const people = place => known(place).filter(p => p.at_home);
 const options = all => all.map(one => ({ value: one.id, label: one.name }));
-const person = (id, place) => people(place).find(p => p.id === id);
+const person = (id, place) => known(place).find(p => p.id === id);
 const named = i => for_whom(i).map(id => person(id, i.place).name);
 const first_names = i => {
     const names = named(i).map(name => name.split(" ")[0]), last = names.pop();
@@ -196,7 +198,7 @@ function overview(all, planned, state) {
     const coming = trips.filter(l => !is_over(l)).sort(soonest);
     const over = trips.filter(is_over).sort((a, b) => soonest(b, a)).slice(0, 50);
     const soon = my_things(place => things({ until: add_days(today, 7) }, place)), several = soon.some(i => i.list !== soon[0].list);
-    const busy = is_everything ? [] : people().filter(p => soon.some(i => whose(i).includes(p.id)));
+    const busy = is_everything ? [] : known().filter(p => soon.some(i => whose(i).includes(p.id)));
     const only = busy.length > 1 && busy.find(p => p.id === state.whose);
     const due = soon.filter(i => !only || whose(i).includes(only.id));
     const [now, next] = [due.filter(i => i.due <= today), due.filter(i => i.due > today)];
@@ -375,7 +377,7 @@ function history(l, state) {
         select i.id, i.name, p.id as who, p.name as person, (i.done_at at time zone ${zone})::date as day
         from to_dos i left join entities p on p.id = coalesce(i.done_by, i.who)
         where i.list = ${l.id}::uuid and i.done_at is not null order by i.done_at desc, i.id limit 300`;
-    const doers = people(l.place).filter(p => all.some(i => i.who === p.id));
+    const doers = known(l.place).filter(p => all.some(i => i.who === p.id));
     const only = doers.length > 1 && doers.find(p => p.id === state.whose);
     const months = Object.groupBy(all.filter(i => !only || i.who === only.id), i => i.day.slice(0, 7));
     return [

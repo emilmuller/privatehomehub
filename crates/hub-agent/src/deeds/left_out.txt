@@ -86,7 +86,6 @@ GET /files
 GET /files/recent
 GET /files/said
 GET /files/tree
-GET /files/{id}
 GET /files/{id}/content
 GET /files/{id}/pages
 GET /files/{id}/pages/{page}

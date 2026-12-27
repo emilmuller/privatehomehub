@@ -144,7 +144,7 @@ const GROUPS: &[Group] = &[
     Group {
         name: "people",
         about: "whoever people know, at home and elsewhere, organizations and groups, with any detail about them",
-        tools: &[of(deeds::PEOPLE), <field::SaveField as Job>::NAME],
+        tools: &[of(deeds::PEOPLE), of(deeds::GROUPS), <field::SaveField as Job>::NAME],
         guides: &[Guide::Audience],
         kinds: &["person", "organization"],
     },
