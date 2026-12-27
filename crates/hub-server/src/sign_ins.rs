@@ -97,6 +97,10 @@ impl Lookout for SignIns {
         "sign-ins"
     }
 
+    fn speaks_in_browsers(&self) -> bool {
+        false
+    }
+
     fn look<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Notice>> {
         Box::pin(async { self.notices(asked).await.map_err(|error| error.to_string()) })
     }

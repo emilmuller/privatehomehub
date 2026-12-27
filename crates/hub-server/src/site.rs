@@ -158,6 +158,8 @@ impl Site {
         Router::new()
             .route(PATH, any(come))
             .with_state(behind)
+            // Programs for calendars ask at the same address, in their own way.
+            .route("/", get(offer).with_state(self.clone()))
             .fallback_service(get(offer).with_state(self.clone()))
             .layer(middleware::from_fn_with_state(self.clone(), if_on))
     }
@@ -212,10 +214,12 @@ async fn offer(State(site): State<Site>, address: Uri, asks: HeaderMap) -> Respo
     response
 }
 
+/// A page with one sentence, in place of the app.
 fn says(what: &str) -> Response {
     let page = format!(
         "<!doctype html><html lang=\"en\"><meta name=\"viewport\" content=\"width=device-width\"><title>Private Home \
-         Hub</title><p>{what}</p></html>"
+         Hub</title><style>:root{{color-scheme:light dark}}body{{display:grid;place-content:center;min-height:90vh;\
+         padding:0 24px;text-align:center;font:17px/1.5 system-ui,sans-serif}}</style><p>{what}</p></html>"
     );
     (StatusCode::NOT_FOUND, Html(page)).into_response()
 }

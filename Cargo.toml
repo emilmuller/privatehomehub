@@ -617,7 +617,8 @@ hub-desktop = { debug-assertions = true }
 [profile.web]
 inherits = "app"
 opt-level = "s"
-lto = "fat"
+# All of it at once would be a little smaller, and takes more memory than most computers have.
+lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"

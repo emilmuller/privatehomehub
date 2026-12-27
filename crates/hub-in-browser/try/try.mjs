@@ -46,8 +46,8 @@ if (process.env.NET) {
 if (process.env.GL) await page.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
 
 /// Where things are in the pictures.
-const AT = { username: [width / 2, 330], device: [width / 2, 540], account: [width - 28, 26], signOut: [width - 40, 102],
-  photos: [224, 710],
+const AT = { username: [width / 2, 354], device: [width / 2, 523], account: [width - 28, 26], signOut: [width - 40, 102],
+  photos: [224, 710], close: [width - 32, 34],
   ...JSON.parse(process.env.AT ?? "{}") };
 const clicks = (what) => page.mouse.click(...AT[what]);
 const shot = (name) => page.screenshot({ path: path.join(out, `${name}.png`) });
@@ -69,6 +69,7 @@ const signIn = async (name, password) => {
 
 const steps = {
   async open() {
+    console.log(await asks("browsers"));
     if (process.env.STEPS?.includes("idle")) await page.clock.install();
     await open();
     await shot("1-sign-in");
@@ -83,7 +84,6 @@ const steps = {
     }
   },
   async password() {
-    console.log(await asks("browsers"));
     await signIn(USER, PASSWORD);
     await pause(1);
     await shot("2-password");
@@ -96,6 +96,8 @@ const steps = {
     for (const at of [1, 3, 6, 10]) await pause(at === 1 ? 1 : 3), await shot(`home-${at}`);
     await clicks("photos");
     for (const at of [2, 5, 10, 20]) await pause(at === 2 ? 2 : at / 2), await shot(`photos-${at}`);
+    await clicks("close");
+    await pause(1);
   },
   async approve() {
     await clicks("device");
@@ -110,7 +112,6 @@ const steps = {
   },
   async alone() {
     // The same without anybody who looks: the code is what the page made of 8 random bytes, see `new_code` in hub-crypto.
-    console.log(await asks("browsers"));
     await page.addInitScript(() => {
       const [fills, made] = [crypto.getRandomValues.bind(crypto), (globalThis.codes = [])];
       Crypto.prototype.getRandomValues = (bytes) => {

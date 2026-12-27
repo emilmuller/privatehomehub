@@ -135,8 +135,14 @@ const NOBODY: FromAnywhere = FromAnywhere { on: false, browsers: false };
 #[tokio::test(flavor = "multi_thread")]
 async fn somebody_gets_in_with_their_password_and_learns_nothing_before() {
     let (hub, emil, anna) = hub().await;
+    let front = async || {
+        let answer = reqwest::get(format!("http://{}/", hub.running.apps_address)).await.unwrap();
+        answer.text().await.unwrap()
+    };
+    assert!(front().await.contains("Browser access is off"));
     assert!(Page::open(&hub).await.is_err(), "nobody has turned this on");
     emil.set_from_anywhere(BROWSERS).await.unwrap();
+    assert!(front().await.contains("without the web app"), "there is no page in the tests");
     let page = Page::open(&hub).await.unwrap();
 
     // Nothing else is there, and nothing says whose hub this is.
@@ -276,10 +282,12 @@ async fn a_browser_gets_in_with_approval_on_another_device_and_not_for_long() {
     let connector = page.look_for_connectors("https://example.com/mcp").await;
     assert_eq!(refusal(connector.unwrap_err()), ProblemCode::NotAllowed);
 
-    // Their other devices hear of it, and can end it.
+    // Their other devices hear of it, and can end it. Whoever is there can't keep that from them.
     let notices = anna.notices().await.unwrap();
     let new = notices.iter().find(|notice| notice.title == "New sign-in: Chrome on Windows").unwrap();
     let Does::Touch(with) = new.presses[0].does.clone() else { panic!("{new:?}") };
+    assert!(page.notices().await.unwrap().iter().all(|notice| notice.id != new.id));
+    assert_eq!(refusal(page.wave_off_notice(&new.id).await.unwrap_err()), ProblemCode::NotFound);
     anna.press_notice(&PressNotice { id: new.id.clone(), with: Some(with) }).await.unwrap();
     assert!(page.me().await.is_err());
     assert!(browsers(&anna).await.is_empty());

@@ -17,7 +17,11 @@ use std::{pin::Pin, sync::Arc, time::Duration};
 use futures::future::join_all;
 use hub_home::{Home, HomeError, PrivateHomes};
 use hub_live::{Live, To};
-use hub_protocol::notices::{Does, NOTICES, Notice, NoticeKind, PressNotice, Pressed, TakeBack, WantNotices};
+use hub_protocol::{
+    DeviceKind,
+    notices::{Does, NOTICES, Notice, NoticeKind, PressNotice, Pressed, TakeBack, WantNotices},
+};
+use hub_web::SignedIn;
 use jiff::civil::Date;
 use parking_lot::RwLock;
 use serde_json::Value;
@@ -41,6 +45,12 @@ pub type Answer<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send +
 pub trait Lookout: Send + Sync + 'static {
     /// Never changes, because people's choices remember it. Such as `letters`.
     fn id(&self) -> &'static str;
+
+    /// Whether people can see what it says in a browser, and do something about it there. Not if it is about who got into
+    /// their account, because that may be whoever sits at the browser.
+    fn speaks_in_browsers(&self) -> bool {
+        true
+    }
 
     /// Everything that is the matter for one person now. It may only use what they can see themselves. It is asked again
     /// at every change, so it should be quick, and it never asks a model.
@@ -222,6 +232,11 @@ impl Notices {
 
     async fn store(&self, user: Uuid) -> Result<Store> {
         Store::open(self.private.open(user).await?.home).await
+    }
+
+    /// Whether this one is for somebody on this device.
+    fn is_for(&self, me: &SignedIn, id: &str) -> bool {
+        me.kind != DeviceKind::Browser || self.lookout_of(id).is_none_or(|lookout| lookout.speaks_in_browsers())
     }
 
     fn lookout_of(&self, id: &str) -> Option<Arc<dyn Lookout>> {
