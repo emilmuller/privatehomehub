@@ -39,7 +39,7 @@ use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
 
 pub use deed::{Alone, Along, Deed, Plan, Target, may_act};
-pub use gate::{Internet, Reach, is_this_computer};
+pub use gate::{Internet, Reach, ThisComputer, is_this_computer};
 pub use hub_protocol::ai::{
     browser::{PasskeyAnswer, PasskeyAsk, Verifies},
     page::{Step, Way},

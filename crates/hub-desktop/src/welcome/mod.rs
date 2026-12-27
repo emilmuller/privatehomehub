@@ -29,9 +29,10 @@ use crate::{
     desktop::Inside,
     drives,
     remember::{self, Known, Person, WayIn},
+    strength::Strength,
     updates,
 };
-use form::{Ask, Form, Strength};
+use form::{Ask, Form};
 pub use make::PACKAGES;
 use make::{Making, STARTS_BY_ITSELF};
 use restore::Source;

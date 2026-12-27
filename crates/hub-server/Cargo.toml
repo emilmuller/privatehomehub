@@ -25,7 +25,6 @@ hub-blobs.workspace = true
 hub-emoji.workspace = true
 hub-calendar.workspace = true
 hub-accounts.workspace = true
-hub-add-ons.workspace = true
 hub-agent.workspace = true
 hub-ai.workspace = true
 hub-apps.workspace = true
@@ -47,6 +46,7 @@ hub-homes.workspace = true
 hub-keeper.workspace = true
 hub-licenses.workspace = true
 hub-release.workspace = true
+hub-source-code.workspace = true
 hub-to-dos.workspace = true
 hub-updates.workspace = true
 hub-index.workspace = true
@@ -106,6 +106,7 @@ webauthn-rs.workspace = true
 rustix.workspace = true
 
 [build-dependencies]
+hub-source-code.workspace = true
 hub-stamp.workspace = true
 
 [dev-dependencies]

@@ -13,8 +13,6 @@ publish = false
 [workspace.dependencies]
 hub-protocol = { path = "crates/hub-protocol" }
 hub-accounts = { path = "crates/hub-accounts" }
-hub-add-ons = { path = "crates/hub-add-ons" }
-hub-add-ons-ui = { path = "crates/hub-add-ons-ui" }
 hub-accounts-ui = { path = "crates/hub-accounts-ui" }
 hub-activity-ui = { path = "crates/hub-activity-ui" }
 hub-agent-files = { path = "crates/hub-agent-files" }
@@ -149,6 +147,7 @@ hub-shell = { path = "crates/hub-shell" }
 hub-sites = { path = "crates/hub-sites" }
 hub-skills = { path = "crates/hub-skills" }
 hub-sound = { path = "crates/hub-sound" }
+hub-source-code = { path = "crates/hub-source-code" }
 hub-sources = { path = "crates/hub-sources" }
 hub-server = { path = "crates/hub-server" }
 hub-service = { path = "crates/hub-service" }
@@ -177,6 +176,7 @@ hub-files-ui = { path = "crates/hub-files-ui" }
 hub-viewer-ui = { path = "crates/hub-viewer-ui" }
 hub-find-ui = { path = "crates/hub-find-ui" }
 
+aho-corasick = "1.1.5"
 ammonia = "4.2.7"
 anthropic = { version = "0.5.0", default-features = false, features = ["rustls", "http2"] }
 anyhow = "1.0.105"
@@ -452,6 +452,10 @@ opt-level = 3
 [profile.dev.package.stylo]
 opt-level = 2
 [profile.dev.package.taffy]
+opt-level = 3
+
+# The assistant waits while it goes through all of the source code.
+[profile.dev.package.hub-source-code]
 opt-level = 3
 
 # The night sky of a whole year.

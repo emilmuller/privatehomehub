@@ -27,6 +27,7 @@ mod shortcuts;
 mod sign_in_photo;
 mod single;
 mod start_by_itself;
+mod strength;
 mod tray;
 mod updates;
 mod welcome;

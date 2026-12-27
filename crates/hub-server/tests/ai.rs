@@ -4270,7 +4270,7 @@ async fn other_ai_apps_use_the_hub_as_far_as_their_person_allows() {
     let small = OtherApp::new(&hub, &emil, Access::Read, false).await;
     assert_eq!(small.tools().await, ["search", "describe_data", "query", "agenda"]);
     let (found, failed) = small.call("search", json!({ "query": "short answers" })).await;
-    assert!(!failed && found == "No results.", "{found}");
+    assert!(!failed && found.starts_with("No results."), "{found}");
     let look = |database: &str, table: &str| json!({ "database": database, "sql": format!("select * from {table}") });
     assert!(small.call("query", look("home", "shopping")).await.0.contains("milk"));
     for (name, input) in [
@@ -4358,7 +4358,7 @@ async fn it_goes_through_what_it_found_page_by_page() {
     let start = "No results of these kinds. This is what others have:\n1. “Swimming trunks” (note, private, id";
     assert!(text.starts_with(start), "{text}");
     let (text, _) = app.call("search", json!({ "query": "submarine", "kinds": ["file"] })).await;
-    assert_eq!(text, "No results.");
+    assert!(text.starts_with("No results."), "{text}");
 
     // It gets as many as it can read at once, and is told where the rest begins.
     let insert = "insert into entities (kind, name, attributes)
@@ -6047,8 +6047,9 @@ async fn the_person_allows_other_folders_when_it_needs_them() {
     let other = home.path().canonicalize().unwrap().join("bills");
     std::fs::create_dir_all(other.join("2026")).unwrap();
     std::fs::write(other.join("may.csv"), "may,12").unwrap();
-    let path = other.to_string_lossy().into_owned();
-    let calls = path.clone();
+    // Nobody writes a path like Windows does it for itself.
+    let shown = |path: &std::path::Path| path.to_str().unwrap().trim_start_matches(r"\\?\").to_owned();
+    let calls = shown(&other);
     model(&owner, 100_000, move |seen| {
         let calls = &calls;
         let write = |name: &str| call("write_file", json!({ "path": format!("{calls}/{name}"), "text": "june,3" }));
@@ -6075,14 +6076,14 @@ async fn the_person_allows_other_folders_when_it_needs_them() {
 
     let (question, about, details) = answered("Read", Answer::Deny { text: String::new() }).await;
     assert!(question.starts_with("Read may.csv in “bills” on"), "{question}");
-    assert_eq!(about, format!("{path}/may.csv"));
+    assert_eq!(about, shown(&other.join("may.csv")));
     assert!(!results(&details).last().unwrap().0.contains("may,12"));
     let (.., details) = answered("Read", Answer::AllowInConversation).await;
     assert!(results(&details).last().unwrap().0.contains("may,12"));
     // What is in it is allowed as well, but only to look.
     ai.say(id, "List").await.unwrap();
     let details = until_idle(&ai, id).await;
-    assert!(results(&details).last().unwrap().0.starts_with(&format!("[In {path}/2026]")));
+    assert!(results(&details).last().unwrap().0.starts_with(&format!("[In {}]", shown(&other.join("2026")))));
     let (question, about, details) = answered("Write", Answer::AllowOnce).await;
     assert!(question.starts_with("Write june.csv in “2026” on") && about.ends_with("june,3"), "{question} {about}");
     let file = other.join("2026/june.csv");
@@ -6093,7 +6094,7 @@ async fn the_person_allows_other_folders_when_it_needs_them() {
         EntryBody::Result { changed_on, .. } => Some(changed_on.clone()),
         _ => None,
     });
-    assert_eq!(changed.flatten().expect("where it was").folder, format!("{path}/2026"));
+    assert_eq!(changed.flatten().expect("where it was").folder, shown(&other.join("2026")));
     app.abort();
 }
 
@@ -7395,21 +7396,72 @@ async fn an_answer_that_claims_what_was_not_done_is_noticed() {
     assert_eq!(remembered("I like cake").await, (vec!["I have saved it.".into(), "I have saved it.".into()], 1));
 }
 
+/// People get an answer in the words of the app, for the way it is for them, and not one that a model made up.
+#[tokio::test]
+async fn it_looks_up_how_the_app_works() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last().as_str() {
+        last if last.contains(", from line 300:") => say("Choose who takes turns under Assigned to."),
+        last if last.contains("If it repeats, they take turns") => {
+            // Without the name of the place, as such a path stands in the code itself.
+            call("open", json!({ "what": ["crates/hub-screens/src/to_do.js"], "line": 300 }))
+        }
+        _ => call("open", json!({ "what": ["source_code"], "find": "“take turns” task repeat Monday" })),
+    })
+    .await;
+    let ask = async |session: &Session| {
+        let ai = session.ai();
+        let id = new_chat(&ai).await;
+        ai.say(id, "How do I add a task every Monday that we take turns with?").await.unwrap();
+        let details = until_idle(&ai, id).await;
+        assert_eq!(answers(&details), ["Choose who takes turns under Assigned to."]);
+        let mut books = common::books(&hub, session.me().await.unwrap().user_id).await;
+        let results: Vec<String> = results(&details).into_iter().map(|(text, _)| text).collect();
+        (results, is_private(&mut books, id).await)
+    };
+    let (his, private) = ask(&emil).await;
+    assert!(his[0].starts_with("[Before you answer from the source code]"), "{}", his[0]);
+    assert!(
+        his[0].contains("Emil Müller is an administrator of this hub.") && !his[0].contains("In their menu"),
+        "{}",
+        his[0]
+    );
+    assert!(his[1].starts_with("# source_code/crates/hub-screens/src/to_do.js"), "it hears that only once: {}", his[1]);
+    assert!(!private, "everybody has this app");
+
+    // How somebody has arranged the app for themselves is their business.
+    let hidden = r#"{ "pages": { "map": { "hidden": true }, "mail": { "name": "Post" } } }"#;
+    anna.customize(&serde_json::from_str(hidden).unwrap()).await.unwrap();
+    let (hers, private) = ask(&anna).await;
+    assert!(hers[0].contains(" is no administrator of this hub."), "{}", hers[0]);
+    assert!(hers[0].contains("In their menu, ") && hers[0].contains("Mail is called “Post”"), "{}", hers[0]);
+    assert!(hers[0].contains("Map is hidden") && private, "{}", hers[0]);
+    drop(model);
+    hub.running.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn it_notes_what_is_missing() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let note = |title: &str, because: &str| {
         let missing = "There is no way to control vacuums.";
-        call("request_feature", json!({ "title": title, "missing": missing, "because": because }))
+        let part = ["source_code/crates/hub-house-ui", "crates/hub-house/nothing.rs"];
+        call("request_feature", json!({ "title": title, "missing": missing, "because": because, "part": part }))
     };
     let model = model(&emil, 100_000, move |seen| match seen.last().as_str() {
+        // What the hub found in its source code is another reason to look first.
+        last if last.contains("Nothing was noted yet") => {
+            assert!(last.contains("# source_code/crates/"), "{last}");
+            note("Water the plants", "I was planning the week")
+        }
         _ if seen.last_is_result() => say("I noted it."),
         // Said once, the hub has to remind it.
         last if last.contains("no feature request was added") => note("Start the robot vacuum", "Start the vacuum"),
         last if last.contains("Start the vacuum") => say("The hub can't do that."),
         last if last.contains("Clean the floor") => note("Clean the floor at night", "Clean the floor"),
-        _ => note("Water the plants", "I was planning the week"),
+        _ => call("request_feature", json!({ "title": "Water the plants", "missing": "Nothing waters plants." })),
     })
     .await;
     let ai = emil.ai();
@@ -7425,6 +7477,10 @@ async fn it_notes_what_is_missing() {
     let requests = emil.features().await.unwrap().requests;
     let short: Vec<_> = requests.iter().map(|request| (request.title.as_str(), request.audience)).collect();
     assert_eq!(short, [("Water the plants", Audience::Private), ("Start the robot vacuum", Audience::Private)]);
+    assert_eq!(
+        requests.iter().map(|one| one.idea.as_str()).collect::<Vec<_>>(),
+        ["In the source code: crates/hub-house-ui"; 2]
+    );
     let me = Some(emil.me().await.unwrap().person.id);
     let reasons: Vec<_> =
         requests[1].reasons.iter().map(|one| (one.words.as_str(), one.person, one.conversation)).collect();
@@ -7465,7 +7521,9 @@ async fn a_text_that_cannot_be_sent(event: &str) -> (TestHub, Session, Conversat
             () if last.contains("no feature request was added") => {
                 let missing = "There is no way to send text messages.";
                 let because = "An event asked for one";
-                let request = json!({ "title": "Send text messages", "missing": missing, "because": because });
+                let part = ["crates/hub-messages"];
+                let title = "Send text messages";
+                let request = json!({ "title": title, "missing": missing, "because": because, "part": part });
                 let tell = json!({ "title": "The text wasn't sent", "text": "Please text them yourself." });
                 let mut calls = vec![("request_feature", request)];
                 calls.extend(last.contains("They do not know about it yet").then_some(("notify", tell)));

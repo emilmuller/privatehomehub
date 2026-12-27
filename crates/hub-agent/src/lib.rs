@@ -108,7 +108,7 @@ use futures::future::BoxFuture;
 use hub_accounts::Accounts;
 use hub_ai::{Effort, Message, Model, Piece, Price, Reply, Request, Stop, ToolDefinition};
 use hub_atlas::Atlas;
-use hub_browser::{Browsers, Reach};
+use hub_browser::{Browsers, Reach, ThisComputer};
 use hub_connectors::Connectors;
 use hub_files::Files;
 use hub_home::{Home, Journal, PrivateHomes, RestorePoints};
@@ -126,6 +126,7 @@ use hub_protocol::{
 };
 use hub_safe::Safe;
 use hub_screens::Screens;
+use hub_source_code::Source;
 use hub_to_dos::ToDos;
 use hub_wiki::Wikis;
 use parking_lot::Mutex;
@@ -164,6 +165,8 @@ pub struct Setup {
     pub journal: Journal,
     /// False lets the AI open web pages on this computer and in the network at home. Only for tests.
     pub only_public_web: bool,
+    /// The port of this computer with made-up websites, which the AI may open in any case.
+    pub pretend_web: Option<u16>,
     /// Where browsers may leave their things while they run. It is emptied.
     pub browser_folder: PathBuf,
     /// The parts of the hub that fill calendars.
@@ -198,6 +201,8 @@ pub struct Setup {
     pub workroom: Option<Arc<dyn Workroom>>,
     /// Everything that can be found.
     pub index: Index,
+    /// How the hub and the app work, for whoever asks.
+    pub source_code: Source,
     /// What everybody knows. The AI writes it, and asks it before every conversation.
     pub wikis: Wikis,
     /// What all parts of the hub noticed for somebody.
@@ -270,6 +275,7 @@ pub struct Shared {
     screens: Screens,
     workroom: Option<Arc<dyn Workroom>>,
     index: Index,
+    source_code: Source,
     wikis: Wikis,
     notices: Notices,
     to_dos: ToDos,
@@ -486,8 +492,12 @@ struct Inner {
 impl Agents {
     pub fn new(setup: Setup) -> anyhow::Result<Self> {
         let folder = setup.settings_file.parent().unwrap_or(Path::new("."));
-        // Tests run their web server on the same computer.
-        let reach = Reach { this_computer: !setup.only_public_web, ..Reach::PUBLIC };
+        let this_computer = match (setup.only_public_web, setup.pretend_web) {
+            (false, _) => ThisComputer::Everything,
+            (true, Some(port)) => ThisComputer::Port(port),
+            (true, None) => ThisComputer::Nothing,
+        };
+        let reach = Reach { this_computer, ..Reach::PUBLIC };
         let browsers = Browsers::new(setup.browser_folder, reach);
         let shared = Shared {
             era: setup.era,
@@ -522,6 +532,7 @@ impl Agents {
             screens: setup.screens,
             workroom: setup.workroom,
             index: setup.index,
+            source_code: setup.source_code,
             wikis: setup.wikis,
             to_dos: setup.to_dos,
             notices: setup.notices,
