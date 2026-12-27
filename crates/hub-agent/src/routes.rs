@@ -290,6 +290,7 @@ async fn uses(mine: Mine) -> Reply<AiUses> {
         hundred: settings::cost_of_a_hundred(&models),
         effort: first.map(|one| settings::effort_of(&one.model)).unwrap_or_default(),
         models: models.into_iter().map(|one| one.choice).collect(),
+        instead: mine.account.instead(),
     }))
 }
 
@@ -403,7 +404,8 @@ async fn own_settings(mine: Mine) -> Reply<AiSettings> {
 async fn change_own_settings(mine: Mine, new: Sent<AiSettings>) -> Reply<AiSettings> {
     let own = mine.own()?;
     let shared = &mine.account.hub;
-    let of_the_home = shared.settings.get().models.iter().map(|model| model.name.clone()).collect();
+    let home = shared.settings.get();
+    let of_the_home = home.models.iter().map(|model| &model.name).chain(&home.were_at_home).cloned().collect();
     own.change(new?.0, &of_the_home).map_err(ApiError::bad_request)?;
     own.sign_out_of_the_rest().await;
     shared.standins.forget(Some(own.person()));
@@ -528,7 +530,7 @@ async fn at_home(State(agents): State<Agents>, _: Administrator) -> Json<Vec<AiP
 type Events = Stream<KeepAliveStream<BoxStream<'static, Result<Sse, Infallible>>>>;
 
 async fn events(State(gate): State<Gate>, mine: Mine) -> Events {
-    let listener = Listener { account: mine.account.clone(), device: mine.who.device_id };
+    let listener = Listener::new(mine.account.clone(), mine.who.device_id);
     let news = tokio_stream::wrappers::BroadcastStream::new(mine.account.listen());
     let news = news.map(move |event| {
         let _listens = &listener;
@@ -779,6 +781,7 @@ async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, Ap
         private: false,
         pressed: message.pressed,
         effects: Effects::default(),
+        written_on: Some(mine.who.device_id),
     };
     let letter_id = Books::post(&mut *books.pool.acquire().await?, id, &letter).await?;
     mine.account.show_queue(id).await?;

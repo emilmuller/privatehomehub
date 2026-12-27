@@ -174,7 +174,7 @@ fn is_lasting(method: &Method, path: &str) -> bool {
             parts[..],
             ["apps" | "connectors" | "packages" | "passkeys" | "plugins", ..]
                 | ["auth", "browser"]
-                | ["auth", "code", ..]
+                | ["auth", "code" | "password", ..]
                 | ["computers", "arriving", _, "allow"]
                 | ["emergency-access", "contacts", _]
                 | ["homes", "invitations" | "received", ..]

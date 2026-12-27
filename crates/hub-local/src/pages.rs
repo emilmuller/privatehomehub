@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use hub_browser::{Browsers, Internet, Reach, Size, Tab, View, is_this_computer};
+use hub_browser::{Browsers, Internet, Reach, Size, Tab, ThisComputer, View, is_this_computer};
 use hub_client::protocol::ai::{
     Freedom,
     computers::ComputerResult,
@@ -64,7 +64,7 @@ pub struct Pages {
 impl Pages {
     /// `folder` is for what the browser needs while it runs, and is emptied.
     pub fn new(folder: PathBuf) -> Self {
-        let here = Reach { this_computer: true, internet: Internet::Only(Vec::new()) };
+        let here = Reach { this_computer: ThisComputer::Everything, internet: Internet::Only(Vec::new()) };
         Self {
             browsers: RwLock::new(Browsers::new(folder, here)),
             sites: Sites::default(),
@@ -259,7 +259,7 @@ impl Pages {
                 Internet::Only(WELL_KNOWN.iter().map(|&host| host.to_owned()).chain(allowed).collect())
             }
         };
-        Reach { this_computer: true, internet }
+        Reach { this_computer: ThisComputer::Everything, internet }
     }
 }
 

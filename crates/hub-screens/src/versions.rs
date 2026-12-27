@@ -41,17 +41,6 @@ impl Row {
         Self { id: Uuid::nil(), screen, name, icon, about, code, broken: None, brings: None }
     }
 
-    pub(crate) fn made_of(id: Uuid, name: &str, code: &str, brings: Brings) -> Self {
-        let (name, code) = (name.to_owned(), code.to_owned());
-        let (icon, about) = Default::default();
-        Self { id, screen: id, name, icon, about, code, broken: None, brings: Some(brings) }
-    }
-
-    /// Which [guest](crate::Guest) it is, if another home has made it.
-    pub fn add_on(&self) -> Option<Uuid> {
-        self.brings.as_ref()?.add_on
-    }
-
     pub fn brings(&self) -> Brings {
         self.brings.clone().unwrap_or_else(|| Brings::guess(&self.code)).known()
     }
@@ -77,7 +66,6 @@ impl Row {
             element: brings.element.map(|element| element.tag),
             adds: adds.collect(),
             replaces: brings.replaces,
-            is_add_on: brings.add_on.is_some(),
             home: None,
         }
     }
@@ -124,17 +112,19 @@ pub async fn furnish(home: &Home) -> Result<(), HomeError> {
     let mut connection = home.connection().await?;
     sqlx::raw_sql(sql[0]).execute(&mut *connection).await?;
     sqlx::raw_sql(sql[1]).execute(&mut *connection).await?;
+    sqlx::raw_sql(include_str!("former_add_ons.sql")).execute(&mut *connection).await?;
     home.announce_new_tables(&mut connection).await?;
     drop(connection);
     // The apps list them all, and what is shown on them has tables of its own.
     home.leave_out_of_search(&[("screens", &["*"]), ("customizations", &["*"])]).await
 }
 
-/// The newest version of each, the ones that were there first in front, so that they keep their places.
+/// The newest version of each, the ones that were there first in front, so that they keep their places. An old restore point
+/// or export can have pages of other homes, which nothing would hold back here, see `former_add_ons.sql`.
 const NEWEST: &str = "select id, screen, name, icon, about, code, broken, brings from (
         select distinct on (screen) *, min(created_at) over (partition by screen) as first from screens
         where screen is not null order by screen, id desc
-    ) newest where not removed order by first, screen";
+    ) newest where not removed and not coalesce(brings ? 'add_on', false) order by first, screen";
 
 /// The screens in one database.
 pub async fn list(home: &Home) -> Result<Vec<Row>, ScreenError> {
@@ -149,12 +139,10 @@ pub(crate) async fn list_in(connection: &mut PgConnection) -> Result<Vec<Row>, S
     }
 }
 
-/// Returns the id of the new version. What came from another home stays that way, whoever changes it.
+/// Returns the id of the new version.
 pub async fn save(home: &Home, change: &Change<'_>) -> Result<Uuid, ScreenError> {
     let insert = "insert into screens (screen, name, icon, about, code, why, brings, made_by, by_assistant, from_hub)
-        values ($1, $2, $3, $4, $5, $6, coalesce($7, '{}') || coalesce((
-            select jsonb_build_object('add_on', brings -> 'add_on') from screens where screen = $1 and brings ? 'add_on' limit 1
-        ), '{}'), $8, $9, $10) returning id";
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id";
     let run = async || -> Result<Uuid, ScreenError> {
         let query = sqlx::query_scalar(insert).bind(change.screen).bind(change.name).bind(change.icon);
         let query = query.bind(change.about).bind(change.code).bind(change.why).bind(change.brings.map(Json));

@@ -848,11 +848,14 @@ fn more(from: Option<AnyWindowHandle>, cx: &mut App) -> Group {
     Group::new("More", more)
 }
 
-/// The parts of pages and what is hidden. They are only for somebody who types a name, so that nobody has to go through
-/// them before that.
+/// The parts of pages, what is hidden, and what the menu of the account has too. They are only for somebody who types a
+/// name, so that nobody has to go through them before that.
 fn settings_and_hidden(cx: &mut App) -> Group {
     let mine = my_sections(cx);
-    let mut parts = Vec::new();
+    let mut parts = vec![Hit::new(Icon::PersonAdd, "Switch user", "", leaves::switch_user)];
+    if leaves::can_lock(cx) {
+        parts.push(Hit::new(Icon::Lock, "Lock", "", |_, cx| desk::lock(cx)));
+    }
     for section in mine.iter().filter(|section| section.setting) {
         let id = section.id;
         let go = move |cx: &mut App| hub_app::go_to(id, cx);

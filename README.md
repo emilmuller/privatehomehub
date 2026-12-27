@@ -66,7 +66,7 @@ This runs a hub with a sample family. Sign in as `bob`, `alice`, `emma` or `rose
 - `--online` lets devices, browsers and other homes connect from the internet, to try remote access. Everyone knows the passwords of a test home, so only use it for a short time.
 - `--friends --fork` lets this second home run a changed version, with features that the first one doesn't have. Use it to see how the app shows them.
 - `--practice-restore` backs up a new home, restores it as a new hub, and lists what is different there.
-- `--allow-local-web` lets the assistant use a sample shop. Ask it to “order the stroller” to see how it signs in and asks before it orders.
+- The assistant can use a sample shop and a sample clinic. Ask it to “order the stroller” to see how it signs in and asks before it orders.
 - With `HOMEHUB_SIGN_IN=bob:123` the app signs in to the test home automatically and leaves the accounts of the real app unchanged.
 
 To add sample data for a feature, add a module to `crates/hub-test-home`.
@@ -123,17 +123,9 @@ To connect Home Assistant, open **Settings**, then **Plugins**, and enter its ad
 
 To connect anything else, describe it on the same page. The AI writes the plugin, and you see what it can access before you add it.
 
-### Add-ons
-
-You can send a page that your assistant built to a friend's home. Open the page, select **Send a copy** in its menu and choose the home. They get the page without anything that you saved on it.
-
-What other homes send you is under **Settings** > **Customize**. Select **Review** to see what an add-on can access and what data it saves. **Try** opens it with a copy of your data, which is deleted when the trial ends. **Add** adds it for you or for everyone at home. An add-on can't access anything that isn't listed. If you like the idea more than the page, select **Build your own**, and your assistant builds a similar page for your home.
-
 ### Feature requests
 
 When the assistant can't do something because the app doesn't support it yet, it adds a feature request under **Settings** > **Customize**. You can add your own, and ask the assistant to try again later. To suggest one to the developers, select **Create GitHub issue**. You see the exact text first, and nothing is public until you create the issue on GitHub. When an update brings the feature, you get a notification.
-
-A friend may have a page that does it already. To ask them, select **Send to another home**. They see your text in the same place and can send you a copy of their page, or have their assistant build one.
 
 ### Groups
 

@@ -274,11 +274,17 @@ impl Thread {
         let in_use = context::in_use(self.path());
         bodies.extend(context::news(&account, talk, &secrecy, &scene, self.path(), &in_use).await?);
         self.told = Some((secrecy.clone(), in_use));
-        let note = context::note(Timestamp::now(), &account.time_zone().await?);
-        bodies.extend(letters.iter().map(|letter| match letter.notice {
-            true => Body::Notice { text: text_of(&letter.content), note: note.clone(), effects: letter.effects() },
-            false => {
-                Body::Person { content: letter.content.clone(), note: note.clone(), pressed: letter.pressed.clone() }
+        let (now, zone) = (Timestamp::now(), account.time_zone().await?);
+        let devices = match letters.iter().any(|letter| letter.written_on.is_some()) {
+            true => account.names_of_devices().await?,
+            false => Default::default(),
+        };
+        bodies.extend(letters.iter().map(|letter| {
+            let written_on = letter.written_on.and_then(|device| devices.get(&device));
+            let (note, content) = (context::note(now, &zone, written_on), &letter.content);
+            match letter.notice {
+                true => Body::Notice { text: text_of(content), note, effects: letter.effects() },
+                false => Body::Person { content: content.clone(), note, pressed: letter.pressed.clone() },
             }
         }));
         // From here on somebody is waiting for the answer.
@@ -352,6 +358,9 @@ impl Thread {
         let line = account.line(&talk.shown).await?;
         let Some(chosen) = line.first() else {
             let problem = match account.chosen_for_websites(id).await? {
+                None if let Some(name) = account.gone_from_home(&talk.shown).await? => format!(
+                    "{name} is no longer available, and no other AI model runs at home. Choose another model above the chat"
+                ),
                 Some(name) => format!(
                     "{name}, the AI that you chose for a website, isn't available any more. Choose another one in Settings \
                      > Assistant > Websites"
