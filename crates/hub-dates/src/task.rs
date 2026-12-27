@@ -737,6 +737,7 @@ mod tests {
             ("Milk", &["Milk"]),
             ("Kjøp melk og brød", &["melk", "brød"]),
             ("mac and cheese", &["mac and cheese"]),
+            ("buy milk, eggs and bread, mac and cheese", &["milk", "eggs", "bread", "mac and cheese"]),
             ("2 l milk, and 3 eggs", &["2 l milk", "3 eggs"]),
             ("a present and a card", &["a present and a card"]),
             ("buy milk, saffron and bread", &["milk", "saffron", "bread"]),

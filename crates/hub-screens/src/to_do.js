@@ -725,7 +725,7 @@ function put_right() {
     const away = absences(own).filter(a => a.counts), is_somebody_away = away.length > 0;
     KIND_OF_TASK.ask(sql`
         select distinct i.name from to_dos i join to_do_lists l on l.id = i.list
-        where i.done_at is null and i.when_away is null and l.kind <> 'packing'
+        where i.done_at is null and i.when_away is null and l.kind <> 'packing' and i.away->>'did' is distinct from 'ask'
           and (i.repeat is not null or i.due < ${away.map(a => a.back_on).sort().at(-1) || null}::date)
         order by i.name`.map(i => i.name));
     const all = sql`

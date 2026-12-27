@@ -5,3 +5,4 @@ chocolate|ice cream|crisps|chips|cookies|biscuits|nuts|soda|water|beer|wine|pizz
 melk|brød|egg|smør|ost|brunost|yoghurt|fløte|rømme|juice|appelsinjuice|kaffe|te|sukker|mel|salt|pepper|ris|nudler|havregryn|syltetøy|honning|olje|olivenolje|eddik|sennep|majones|kylling|kjøttdeig|skinke|pølser|fisk|laks|tunfisk|reker
 epler|bananer|appelsiner|sitroner|druer|jordbær|blåbær|bringebær|pærer|tomater|agurk|salat|løk|hvitløk|poteter|gulrøtter|brokkoli|paprika|sopp|spinat|mais|bønner|erter|linser|sjokolade|is|potetgull|kjeks|nøtter|brus|vann|øl|vin
 dopapir|toalettpapir|tørkerull|servietter|såpe|sjampo|tannkrem|tannbørster|vaskemiddel|oppvasktabletter|søppelposer|bleier|våtservietter|batterier|lyspærer|kattemat|hundemat|stearinlys
+mac and cheese|macaroni and cheese|fish and chips|half and half|sweet and sour sauce|salt and vinegar crisps|salt and vinegar chips|bread and butter pickles|makaroni og ost|makaroni og kjøttboller|salt og pepper potetgull

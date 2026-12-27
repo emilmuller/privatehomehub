@@ -33,7 +33,7 @@ use crate::{
     computers::Computers,
     documents, filing,
     groups::{Group, Groups},
-    handling, happenings, initiative, minutes,
+    handling, happenings, initiative, judging, minutes,
     own::Own,
     put_away,
     recorder::Running,

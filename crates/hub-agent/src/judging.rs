@@ -14,6 +14,7 @@ use futures::{StreamExt, TryStreamExt, stream};
 use hub_home::Home;
 use hub_live::Changed;
 use hub_protocol::ai::AiUse;
+use hub_words::shortened;
 use sqlx::FromRow;
 use uuid::Uuid;
 
@@ -164,7 +165,7 @@ async fn answer(account: &Account, home: &Home) -> anyhow::Result<bool> {
     .await?;
     let Some(Question { question, title, answers, things }) = open else { return Ok(false) };
     let line = tidy::line_for_all(account, AiUse::Small).await?;
-    let occasion = &account.occasion("judging", title).because("A page needs to know this");
+    let occasion = &account.occasion("judging", title).because(format!("New: {}", some_of(&things)));
     let ask = |instructions, question| {
         chat::ask(account, &line, "what a page needs to know", occasion, instructions, question)
     };
@@ -182,9 +183,24 @@ async fn answer(account: &Account, home: &Home) -> anyhow::Result<bool> {
     Ok(true)
 }
 
+/// The first ones by name, for people.
+fn some_of(things: &[String]) -> String {
+    const NAMED: usize = 3;
+    let names: Vec<_> = things.iter().take(NAMED).map(|thing| shortened(thing, 60)).collect();
+    let more = things.len().saturating_sub(NAMED);
+    names.join(", ") + &if more > 0 { format!(" and {more} more") } else { String::new() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn people_read_what_it_was_about() {
+        let things = ["Say hello to Luna", "Clear out the attic", "Bins", "Attic", "Cellar"].map(str::to_owned);
+        assert_eq!(some_of(&things[..1]), "Say hello to Luna");
+        assert_eq!(some_of(&things), "Say hello to Luna, Clear out the attic, Bins and 2 more");
+    }
 
     #[test]
     fn many_things_are_asked_about_in_parts() {

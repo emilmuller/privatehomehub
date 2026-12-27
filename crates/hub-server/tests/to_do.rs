@@ -834,6 +834,15 @@ const WITHOUT: &str = "
     drop table to_dos, to_do_lists;
     delete from screens;";
 
+/// The hub reads these tables at the same moment, and then the database lets one of the two try again.
+async fn without_tasks(home: &mut sqlx::PgConnection) {
+    const DEADLOCK: &str = "40P01";
+    while let Err(error) = sqlx::raw_sql(WITHOUT).execute(&mut *home).await {
+        let code = error.as_database_error().and_then(|error| error.code());
+        assert_eq!(code.as_deref(), Some(DEADLOCK), "{error}");
+    }
+}
+
 /// As if an older hub had made its pages, with something on them.
 const BEFORE: &str = "
     create table chores (id uuid primary key references entities on delete cascade, who uuid, due date, done_at timestamptz);
@@ -916,7 +925,7 @@ async fn what_somebody_changed_stays_as_it_is() {
     let emil = common::owner(&hub).await;
     // The family has changed one of the pages, and the assistant shows the lists of the other one somewhere else.
     let mut home = hub.home().await;
-    sqlx::raw_sql(WITHOUT).execute(&mut home).await.unwrap();
+    without_tasks(&mut home).await;
     sqlx::raw_sql(BEFORE).execute(&mut home).await.unwrap();
     sqlx::raw_sql(
         "insert into screens (screen, name, icon, code, why)
