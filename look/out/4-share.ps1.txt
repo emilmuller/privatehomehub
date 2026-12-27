@@ -1,0 +1,125 @@
+nothing is called Christmas
+nothing is called Share
+nothing is called Set up
+[Photos]
+TitleBar "Photos" at 8,252 1180x23
+MenuBar "System Menu Bar" at 8,252 22x22
+MenuItem "System" at 8,252 22x22
+Button "Menu" at 21,255 30x30
+Button "Hide sidebar" at 172,252 36x36
+ListItem "All photos" at 16,296 192x32
+ListItem "People" at 16,329 192x32
+ListItem "Albums" at 16,362 192x32
+ListItem "Christmas 2026" at 16,395 192x32
+Image "Visible to: Everyone at home" at 185,404 13x13
+ListItem "First snow" at 16,428 192x32
+Image "Visible to: Everyone at home" at 185,437 13x13
+ListItem "Autumn colours" at 16,461 192x32
+Image "Visible to: Everyone at home" at 185,470 13x13
+ListItem "A week by the sea" at 16,494 192x32
+Image "Visible to: Everyone at home" at 185,503 13x13
+ListItem "Road trip to the mountains" at 16,527 192x32
+Image "Visible to: Everyone at home" at 185,536 13x13
+ListItem "Leo's birthday" at 16,560 192x32
+Image "Visible to: Everyone at home" at 185,569 13x13
+ListItem "Our garden" at 16,593 192x32
+Image "Visible to: Everyone at home" at 185,602 13x13
+ListItem "Skiing in the Alps" at 16,626 192x32
+Image "Visible to: Everyone at home" at 185,635 13x13
+ListItem "New Year's Eve" at 16,659 192x32
+Image "Visible to: Everyone at home" at 185,668 13x13
+ListItem "Christmas 2025" at 16,692 192x32
+Image "Visible to: Everyone at home" at 185,701 13x13
+TabItem "Show all 12" at 16,725 192x32
+TabItem "New album" at 16,758 192x32
+ListItem "At the cabin" at 16,822 192x32
+ListItem "Auto-organize" at 16,855 192x32
+TabItem "Trash" at 16,888 192x32
+Button "Christmas 2026" at 232,358 305x168
+Button "First snow" at 549,358 306x168
+Button "Autumn colours" at 867,358 305x168
+Button "A week by the sea" at 232,538 305x168
+Button "Road trip to the mountains" at 549,538 306x168
+Button "Leo's birthday" at 867,538 305x168
+Button "Our garden" at 232,718 305x168
+Button "Skiing in the Alps" at 549,718 306x168
+Button "New Year's Eve" at 867,718 305x168
+Button "Christmas 2025" at 232,946 305x168
+Button "Scotland" at 549,946 306x168
+Button "Sailing" at 232,1174 305x168
+Button "Search all photos" at 808,252 36x36
+Button "Upload photos" at 852,255 149x30
+Button "More upload options" at 1004,252 36x36
+Button "Minimize" at 1050,244 46x52
+Button "Maximize" at 1096,244 46x52
+Button "Close" at 1142,244 46x52
+[Private Home Hub]
+TitleBar "Private Home Hub" at 580,150 760x23
+MenuBar "System Menu Bar" at 580,150 22x22
+MenuItem "System" at 580,150 22x22
+Edit "Search, add or ask" at 802,157 348x22
+Button "Minimize" at 1248,142 46x52
+Button "Close" at 1294,142 46x52
+Button "Messages, 8 new" at 650,200 124x96
+Button "Calendar" at 774,200 124x96
+Button "Photos" at 898,200 124x96
+Button "Files" at 1022,200 124x96
+Button "Posts, 5 new" at 1146,200 124x96
+Button "Mail" at 650,296 124x96
+Button "Game nights" at 774,296 124x96
+Button "To-do" at 898,296 124x96
+Button "People" at 1022,296 124x96
+Button "Map" at 1146,296 124x96
+Button "Weather" at 650,392 124x96
+Button "Wiki" at 774,392 124x96
+Button "Smart home" at 898,392 124x96
+Button "Assistant, 6 new" at 1022,392 124x96
+Button "Settings" at 1146,392 124x96
+Button "Hide" at 1273,513 49x24
+Button "Alice: I'm at the store, back soon. until 6:27 am" at 605,549 164x164
+Button "New note" at 727,675 24x24
+Button "Wall. Add" at 605,549 164x164
+Button "Add" at 723,721 46x24
+Hyperlink "Shopping. 7" at 787,549 164x164
+Button "Add items, separated by commas" at 915,562 24x24
+CheckBox "Milk" at 800,590 27x27
+CheckBox "Eggs" at 800,616 27x27
+CheckBox "Ground coffee" at 800,642 27x27
+CheckBox "Wrapping paper" at 800,668 27x27
+CheckBox "Batteries" at 800,694 27x27
+CheckBox "Oat milk" at 800,720 27x27
+CheckBox "Oat milk" at 800,746 27x27
+Button "Shopping. Add" at 787,549 164x164
+Button "Add" at 905,721 46x24
+Button "Open photo" at 969,549 164x164
+Button "Photos. Add" at 969,549 164x164
+Button "Add" at 1087,721 46x24
+Hyperlink "Smart home. 69.3° inside. Kitchen window is open. Hall lock battery is low" at 1151,549 164x164
+Button "Smart home. Add" at 1151,549 164x164
+Button "Add" at 1269,721 46x24
+Button "Alice Berg" at 592,822 123x36
+Button "Needs attention: 2 items. Who takes Leo?" at 880,822 159x36
+Button "New" at 1091,825 101x30
+Button "Edit widgets" at 1195,825 133x30
+[Needs attention]
+TitleBar "Needs attention" at 1556,390 346x23
+Hyperlink "Needs attention" at 1556,382 346x164
+Hyperlink "Who takes Leo?. Judo tomorrow at 5 pm. You have Call with Boston." at 1566,424 326x43
+Button "Dismiss" at 1784,433 24x24
+Button "Ask Bob" at 1814,433 70x24
+Hyperlink "Yellow warning: Heavy snow. Until today at 9:27 pm. Locally 10 to 20 cm of snow is expecte" at 1566,477 326x43
+Button "Dismiss" at 1868,486 24x24
+[For you]
+TitleBar "For you" at 1556,572 346x23
+Hyperlink "Smart home. 69.3° inside. Kitchen window is open. Hall lock battery is low" at 1556,564 346x164
+Button "Turn off" at 1816,675 68x24
+[Upcoming events]
+TitleBar "Upcoming events" at 1556,26 346x23
+Hyperlink "Upcoming events" at 1556,18 346x164
+Hyperlink "Playdate with Leo. 2 pm. Until 5 pm" at 1662,34 230x43
+Hyperlink "Team meeting. 9:30 am. Tomorrow" at 1662,77 230x43
+Hyperlink "Piano lesson with Emma. 4 pm. Tomorrow" at 1662,120 230x43
+[Weather]
+TitleBar "Weather" at 1556,208 346x23
+Hyperlink "Weather. 26°. Snow starts in 9 min" at 1556,200 346x164
+
