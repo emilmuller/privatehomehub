@@ -1,14 +1,12 @@
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
-use parking_lot::Mutex;
 use sqlx::{
     Connection, PgConnection, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
-use tokio::sync::RwLock;
 use uuid::Uuid;
 
-use crate::Database;
+use crate::{Database, Places};
 
 /// Creates and opens databases that belong to one account each, and can do nothing else.
 ///
@@ -37,7 +35,7 @@ impl AccountDatabases {
     /// The databases for one purpose, of which every account has its own. Ask for them once and pass them on, because
     /// they know which ones are open.
     pub fn each<T>(&self, purpose: &'static str) -> PerAccount<T> {
-        PerAccount { databases: self.clone(), purpose, places: Arc::default() }
+        PerAccount { databases: self.clone(), purpose, places: Places::default() }
     }
 
     async fn exists(&self, purpose: &str, user: Uuid) -> sqlx::Result<bool> {
@@ -104,16 +102,12 @@ impl AccountDatabase<'_> {
 
 /// The databases for one purpose, as the part of the hub that uses them wants to have them. Cheap to clone.
 ///
-/// Each is opened once, when somebody needs it, and stays open. Nobody can open one while it is being deleted. They would
-/// bring it back, or go on with a connection to something that is not there any more.
+/// Each stays open, and nobody can go on with a connection to something that is not there any more.
 pub struct PerAccount<T> {
     databases: AccountDatabases,
     purpose: &'static str,
-    places: Arc<Mutex<HashMap<Uuid, Place<T>>>>,
+    places: Places<T>,
 }
-
-/// Whoever opens or deletes the database has the lock for writing.
-type Place<T> = Arc<RwLock<Option<T>>>;
 
 impl<T> Clone for PerAccount<T> {
     fn clone(&self) -> Self {
@@ -128,15 +122,7 @@ impl<T: Clone> PerAccount<T> {
         user: Uuid,
         make: impl AsyncFnOnce(&AccountDatabase<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
-        let place = self.place(user);
-        if let Some(opened) = &*place.read().await {
-            return Ok(opened.clone());
-        }
-        let mut place = place.write().await;
-        if place.is_none() {
-            *place = Some(self.databases.open(self.purpose, user, make).await?);
-        }
-        Ok(place.clone().expect("it was opened just now"))
+        self.places.open(user, async || self.databases.open(self.purpose, user, make).await).await
     }
 
     /// The same for whoever only wants to look: `None` if this account has never used it.
@@ -145,45 +131,28 @@ impl<T: Clone> PerAccount<T> {
         user: Uuid,
         make: impl AsyncFnOnce(&AccountDatabase<'_>) -> Result<T, E>,
     ) -> Result<Option<T>, E> {
-        let place = self.place(user);
-        if let Some(opened) = &*place.read().await {
-            return Ok(Some(opened.clone()));
-        }
-        let mut place = place.write().await;
-        if place.is_none() && self.databases.exists(self.purpose, user).await? {
-            *place = Some(self.databases.open(self.purpose, user, make).await?);
-        }
-        Ok(place.clone())
+        let is_there = async || Ok(self.databases.exists(self.purpose, user).await?);
+        self.places.open_if(user, is_there, async || self.databases.open(self.purpose, user, make).await).await
     }
 
     /// Only if somebody has used it since the hub started. Otherwise it cannot have changed.
     pub fn if_open(&self, user: Uuid) -> Option<T> {
-        self.place(user).try_read().ok()?.clone()
+        self.places.if_open(user)
     }
 
     /// Whether this account has ever used it.
     pub async fn is_there(&self, user: Uuid) -> sqlx::Result<bool> {
-        let place = self.place(user);
-        let place = place.read().await;
-        Ok(place.is_some() || self.databases.exists(self.purpose, user).await?)
+        self.places.is_there(user, async || self.databases.exists(self.purpose, user).await).await
     }
 
     /// Deletes everything that this account has in it, copies included. This cannot be undone.
     pub async fn remove(&self, user: Uuid) -> sqlx::Result<()> {
-        let place = self.place(user);
-        let mut place = place.write().await;
-        *place = None;
-        self.databases.remove(self.purpose, user).await
+        self.places.remove(user, async || self.databases.remove(self.purpose, user).await).await
     }
 
     /// The ones that were used since the hub started. The others cannot have changed.
     pub fn opened(&self) -> Vec<T> {
-        let places = self.places.lock();
-        places.values().filter_map(|place| place.try_read().ok()?.clone()).collect()
-    }
-
-    fn place(&self, user: Uuid) -> Place<T> {
-        self.places.lock().entry(user).or_default().clone()
+        self.places.opened()
     }
 }
 
