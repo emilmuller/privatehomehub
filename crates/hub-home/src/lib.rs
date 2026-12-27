@@ -191,6 +191,10 @@ impl Home {
         hub_migrations::update(sqlx::migrate!(), &pool).await?;
         let mut connection = pool.acquire().await?;
         announce::give_voice(&mut connection).await?;
+        // It says something about the row, and not about the person.
+        for table in ["people", "organizations"] {
+            announce::leave_out(&mut connection, table, &["stands_in"]).await?;
+        }
         activity::prepare(&mut connection).await?;
         // Where a place is shown is nothing that anybody wants to undo.
         changes::leave_out(&mut connection, &["place_uses"]).await?;
