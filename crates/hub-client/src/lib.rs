@@ -18,7 +18,6 @@ extern crate hub_http as reqwest;
 
 mod access;
 mod accounts;
-mod add_ons;
 mod ai;
 mod approve;
 mod apps;

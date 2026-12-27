@@ -16,6 +16,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Commands can use other folders after you allow a folder once. You can undo what they change there, too.
 - A notification when the assistant has waited five minutes for a computer that is off.
 - Large documents and data files: the assistant reads the beginning and an outline first, then opens the parts it needs.
+- Ask the assistant how to do something in the app, or why your hub did something. It looks it up in the source code of your version instead of guessing, and tells you where to find it. It also checks there whether the app has a feature before it adds a feature request.
 - Word and PowerPoint files from before 2007 and RTF files can be searched, and the assistant can read them.
 - One list of everything you've told the assistant, under Instructions in the wiki. If an instruction needs a scheduled task or a mail rule, it's set up automatically and shown below the instruction. Delete one, and the other is deleted too. You can undo that in Activity.
 - Restore what you deleted: files, photos, albums, and labels, rules and templates in Mail are now in Activity too, with Undo for 30 days. If other homes could see it, they can see it again.
@@ -51,12 +52,11 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Everything shows who can see it. The assistant asks before you share something with more people than it seems meant for, and Settings > Privacy shows what the owner of the hub can and can't see.
 - One place for everything you have to do: what the assistant finds in your email, letters and messages goes on your list in To-do, you can add tasks from photos, files, events and messages, and a checkmark counts everywhere.
 - Photos organized into albums automatically. AI only looks at your photos if you allow it, or if it runs at home.
-- Add-ons: send a copy of a page you built to another home, without your data. Whoever gets it sees what it can access and can try it before adding it.
 - A wiki that the assistant keeps up to date from what you tell it and from your documents. Every line has its source, and numbers such as a registration have a button to copy them.
 - Instructions in one place: tell the assistant what to do in general, for a mailbox, a project or a table. All of them are in the wiki under Instructions, together with its skills, and you can change them there.
 - A page for every table that the assistant makes. Change its rows there, see what each of them is from, and show live values and charts from it on other pages.
 - The assistant learns from its work: it writes down how a website or a table works, and suggests an instruction when you do the same thing again and again.
-- Feature requests: what the assistant can't do yet is added to a list in Settings > Customize. You get a notification when it's available, and you can create a GitHub issue from it or send it to a friend's home.
+- Feature requests: what the assistant can't do yet is added to a list in Settings > Customize. You get a notification when it's available, and you can create a GitHub issue from it.
 - Transcripts of voice messages, below the message in the chat. Recordings and videos in Files can be found by what people say in them. The hub transcribes them itself, so nothing is sent to the cloud.
 - Meeting links, so that people without an account can join a call in their browser.
 - Backgrounds for the start window, Home and the sign-in, such as falling snow around a church, or a photo of your own. Choose one in Settings > Background, or None.

@@ -48,7 +48,11 @@ pub(crate) fn begin_frame(window: &mut Window, cx: &App) {
         window.refreshing = true;
         window.fast_layers.layers.clear();
     }
-    window.retained_state.glides_at = (!cx.reduce_motion()).then(|| cx.background_executor().now());
+    let now = window
+        .retained_state
+        .glide_clock
+        .go(cx.background_executor().now());
+    window.retained_state.glides_at = (!cx.reduce_motion()).then_some(now);
     window.retained_state.looks_glide = false;
     crate::fast::hover_look::restore(window);
     note_dragged(window, cx);
@@ -362,8 +366,12 @@ pub(crate) struct RetainedState {
     pub(crate) next_look: Option<crate::fast::hover_look::NextLook>,
     /// The color that the text of the element that is painted next was laid out in, and the one that it has now.
     pub(crate) other_text: Option<(crate::Hsla, crate::Hsla)>,
-    /// When the frame began, for what glides from one look to the other. Nothing if the person prefers less motion.
+    /// When the frame began on the clock of what glides from one look to the other. Nothing if the person prefers less
+    /// motion.
     pub(crate) glides_at: Option<gpui_scheduler::Instant>,
+    pub(crate) glide_clock: crate::fast::glide_clock::GlideClock,
+    /// What views asked about the focus.
+    pub(crate) focus_reads: crate::fast::focus_reads::FocusReads,
     /// When a tooltip was last there.
     pub(crate) tooltip_seen_at: crate::fast::tooltip::SeenAt,
     /// Whether anything still does, so that there has to be another frame.
@@ -398,6 +406,8 @@ impl RetainedState {
             other_text: None,
             next_look: None,
             glides_at: None,
+            glide_clock: Default::default(),
+            focus_reads: Default::default(),
             tooltip_seen_at: None,
             looks_glide: false,
             #[cfg(test)]
@@ -1692,7 +1702,9 @@ pub(crate) fn finish_deferred(
 /// Ends the retained bookkeeping of the frame being drawn, before it
 /// becomes the rendered frame.
 #[inline]
-pub(crate) fn finish_retained_frame(window: &mut Window) {
+pub(crate) fn finish_retained_frame(window: &mut Window, cx: &App) {
+    let now = cx.background_executor().now();
+    window.retained_state.glide_clock.drawn(now);
     // The sprite atlas may be cleared when the frame is presented.
     window.fast_glyph_bounds.finish_frame();
     window.retained_state.prebuilt.clear();

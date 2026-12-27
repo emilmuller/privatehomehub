@@ -718,8 +718,7 @@ impl MapView {
             Bounds::new(self.origin.get() + point(px(x), px(y - radius)), size(px(0.), px(under - GAP - y + radius)));
         let glass = raised(CARD_RADIUS).points_at(pin);
         let whole = div().min_h_0().flex().flex_col().child(glass).child(sheet.child(inside));
-        let marker = Opener::beside(point((x - left) / width, if has_room { 1. } else { 0. }));
-        Some(place.child(whole.pops_out_of(marker, ("map-card", id.as_u128() as u64))))
+        Some(place.child(whole.pops_out_of(Opener::at(pin), ("map-card", id.as_u128() as u64))))
     }
 
     /// Below the tools of the page, one above the other as in Maps on a Mac.

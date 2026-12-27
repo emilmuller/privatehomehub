@@ -33,6 +33,26 @@ fn main() {
     let mut hasher = DefaultHasher::new();
     files.hash(&mut hasher);
     println!("cargo:rustc-env=HUB_SHAPE_OF_DATA={:016x}", hasher.finish());
+    pack_the_source_code();
+}
+
+/// The assistant looks up in there how something works. While somebody develops, it reads the files themselves, so that not
+/// every change of any of them builds the hub again.
+fn pack_the_source_code() {
+    let var = |name: &str| env::var(name).unwrap_or_else(|_| panic!("cargo sets {name}"));
+    let folder = PathBuf::from(var("CARGO_MANIFEST_DIR"));
+    let root = folder.ancestors().nth(2).expect("this is one of the crates of the hub");
+    let mut packed = Vec::new();
+    if var("PROFILE") == "release" {
+        for place in hub_source_code::places(root).expect("the folder is there") {
+            println!("cargo:rerun-if-changed={}", place.display());
+        }
+        // The smallest takes up to a minute, which is only worth it for what many people download.
+        let level = if env::var_os("HOMEHUB_VERSION").is_some() { 19 } else { 9 };
+        packed = hub_source_code::pack(root, level).expect("the source code is there");
+    }
+    fs::write(Path::new(&var("OUT_DIR")).join("source-code.zst"), packed)
+        .expect("the folder to build in can be written");
 }
 
 /// The number that a migration begins with, and all of its name if there is none.

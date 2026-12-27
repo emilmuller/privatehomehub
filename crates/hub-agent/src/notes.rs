@@ -156,7 +156,8 @@ fn in_words(work: &Work, shelf: &Shelf, told: &Told) -> String {
     text + "[That is all]"
 }
 
-async fn has_heard(work: &Work, mark: &str) -> Result<bool, Failure> {
+/// Whether these words are in front of the AI already.
+pub async fn has_heard(work: &Work, mark: &str) -> Result<bool, Failure> {
     if work.has_heard(mark) {
         return Ok(true);
     }

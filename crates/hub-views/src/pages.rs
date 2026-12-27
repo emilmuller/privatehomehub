@@ -104,7 +104,6 @@ mod tests {
             adds: vec![],
             replaces: None,
             home: None,
-            is_add_on: false,
         }
     }
 

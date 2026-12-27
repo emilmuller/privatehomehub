@@ -10,6 +10,7 @@ mod dispatch;
 mod drag;
 mod dynamic_textures;
 mod em_metrics;
+mod focus_reads;
 mod font_resolution;
 mod front_press;
 mod global_id;

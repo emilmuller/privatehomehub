@@ -5,7 +5,6 @@
 //! next to [`family`] and calls it in [`fill`].
 
 mod access;
-mod add_ons;
 mod apps;
 mod calendar;
 mod chats;
@@ -150,7 +149,7 @@ async fn start() -> anyhow::Result<()> {
     prepare(&data, fresh)?;
     empty(&data.join("phones"), &["emma", "rose"])?;
 
-    pretend_ai::start(config.listen).await?;
+    config.pretend_web = Some(pretend_ai::start(config.listen).await?);
     connectors::start().await;
     if pretend_weather {
         config.weather_service = Some(pretend_yr::start().await?);

@@ -145,6 +145,7 @@ impl World {
             logo_service: Some("http://127.0.0.1:9".into()),
             sign_in_service: None,
             issue_service: None,
+            pretend_web: None,
             mail_service: Some(post.address().into()),
             // No question needs a map, and the real one is large.
             map: Some("http://127.0.0.1:9/no.pmtiles".into()),

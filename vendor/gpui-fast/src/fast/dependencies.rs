@@ -177,6 +177,7 @@ pub(crate) mod ambient {
 #[derive(Clone)]
 pub(crate) struct AmbientReads {
     globals: Rc<RefCell<Vec<TypeId>>>,
+    states: Rc<RefCell<Vec<StateRead>>>,
     recordings: Rc<Cell<usize>>,
 }
 
@@ -187,6 +188,14 @@ impl AmbientReads {
     pub(crate) fn note<T: 'static>(&self) {
         if self.recordings.get() > 0 {
             self.globals.borrow_mut().push(TypeId::of::<T>());
+        }
+    }
+
+    /// The same for a part of the window's state that has a version.
+    #[inline]
+    pub(crate) fn note_state(&self, version: impl FnOnce() -> StateVersion) {
+        if self.recordings.get() > 0 {
+            self.states.borrow_mut().push(version().read());
         }
     }
 }
@@ -252,6 +261,7 @@ impl App {
     pub(crate) fn ambient_reads(&self) -> AmbientReads {
         AmbientReads {
             globals: self.dependencies.global_read_log.clone(),
+            states: self.dependencies.state_read_log.clone(),
             recordings: self.entities.access_log.recordings.clone(),
         }
     }
@@ -1272,6 +1282,11 @@ impl StateVersion {
 
     pub(crate) fn get(&self) -> u64 {
         self.0.get()
+    }
+
+    /// Whether anything that was drawn still holds what it read.
+    pub(crate) fn is_read(&self) -> bool {
+        Rc::strong_count(&self.0) > 1
     }
 
     /// Marks the state as changed.

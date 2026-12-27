@@ -116,10 +116,6 @@ pub enum ThingKind {
     Wiki,
     /// Something that is missing in the hub. The id is the one of a [`FeatureRequest`](crate::features::FeatureRequest).
     FeatureRequest,
-    /// A page that another home has sent. The id is the one of an [`Arrived`](crate::add_ons::Arrived).
-    AddOn,
-    /// Something that another home would like to have, see [`HomeRequest`](crate::add_ons::HomeRequest).
-    HomeRequest,
     /// Something to set up or to put right: `location`, `family`, `password`, `relay` or `web-address`.
     SetUp,
     /// Something that a later hub knows about.
