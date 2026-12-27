@@ -1239,7 +1239,7 @@ pub static DEEDS: &[Deed] = &[
         "/files/{id}/details",
         Looks,
         "{ id }",
-        "Hearts and comments on a photo, and what is known about it.",
+        "Hearts and comments on a photo, and what is known about it. Also the earlier versions of any other file.",
     ),
     // The wall and posts
     deed(
@@ -1299,6 +1299,14 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Puts a note back on the wall. With the id of a post of the person, that post becomes a note, and other homes \
          don't see it any more.",
+    ),
+    deed(
+        "files.restore_version",
+        "POST",
+        "/files/{id}/versions/{version}/restore",
+        Shared,
+        "{ id, version: id from photos.details }",
+        "Gives a file the content that it had before. What it holds now stays in its version history, so the same undoes it.",
     ),
     deed(
         "files.add_to_wiki",
