@@ -5,7 +5,9 @@ mod common;
 use std::time::Duration;
 
 use common::{BOOKS, Hub, all, does, has, hub, must, whole};
-use hub_home::{Doer, HomeError, Moving, Someone, move_between, own_tables, shared::EVERYBODY};
+use hub_home::{
+    Doer, HomeError, Moving, Someone, forget_about, move_between, own_tables, rooms::Crossing, shared::EVERYBODY,
+};
 use hub_protocol::contacts::Is;
 use sqlx::Connection;
 use uuid::Uuid;
@@ -208,6 +210,8 @@ async fn what_somebody_wrote_about_a_person_stays_when_others_get_to_know_that_p
         assert_eq!(all(&others.room().await.unwrap(), "select from entities where kind = 'person'").await.len(), 1);
         assert_eq!(all(others, "select from hub.changes where became::text like '%Kim%'").await.len(), 0);
     }
+    let shoes = "select from hub.changes where tab = 'hub.made_rows' and coalesce(became, was) ->> 'tab' = 'shoes'";
+    assert!(all(&family, shoes).await.is_empty(), "Nobody finds out from the changes what belonged to the teacher");
     assert_eq!(whole(&owner, "select row ->> 'words' as words from hub.made_rows where tab = 'wishes'").await.len(), 1);
 
     // Everyone may know the teacher again, and then they find what they had. So they do after somebody has undone that the
@@ -289,5 +293,43 @@ async fn somebody_whom_a_few_know_can_be_private_again() {
     move_between(&circle, &emil, &one).await.unwrap();
     assert_eq!(all(&room, who).await, there);
     assert!(all(&circle.room().await.unwrap(), who).await.is_empty());
+    engine.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn what_the_ai_noted_about_something_goes_with_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let Hub { engine, rooms, .. } = hub(&folder.path().join("postgres"), "").await;
+    let (family, emil) = (rooms.seen_by(EVERYBODY).await.unwrap(), rooms.seen_by(Uuid::from_u128(3)).await.unwrap());
+    let room = family.room().await.unwrap();
+    let [party, trip] = [Uuid::from_u128(21), Uuid::from_u128(22)];
+    must(
+        &room,
+        &format!(
+            "create table plans (id int primary key, event uuid references entities on delete cascade, words text);
+             insert into entities (id, kind, name) values ('{party}', 'event', 'Party'), ('{trip}', 'event', 'Trip');
+             insert into plans values (1, '{party}', 'A cake'), (2, '{trip}', 'A tent')"
+        ),
+    )
+    .await;
+    must(&room, "update plans set words = words || ' from Oslo'").await;
+
+    // One of them is a surprise from now on, and somebody deletes the other one.
+    let mut tx = Crossing::begin(&family, &emil).await.unwrap();
+    sqlx::query("delete from entities where id = $1").bind(party).execute(&mut *tx).await.unwrap();
+    forget_about(&mut tx, &[party]).await.unwrap();
+    tx.end().await.unwrap();
+    must(&family, &format!("delete from entities where id = '{trip}'")).await;
+    // Not even he has it any more after that, and both can forget it.
+    forget_about(&mut emil.connection().await.unwrap(), &[party]).await.unwrap();
+    for home in [&family, &emil] {
+        assert_eq!(home.forgotten(&[party, trip]).await.unwrap(), [party]);
+    }
+
+    assert!(all(&room, "select from plans").await.is_empty());
+    let known = async |words: &str| {
+        all(&family, &format!("select from hub.changes where concat(was, became) like '%{words}%'")).await.len()
+    };
+    assert_eq!((known("A cake").await, known("A tent").await), (0, 3));
     engine.stop().await.unwrap();
 }

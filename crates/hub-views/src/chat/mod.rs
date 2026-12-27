@@ -51,7 +51,6 @@ pub(crate) mod tests {
             reach: Reach::Here,
             is_me: number == 0,
             read: 0,
-            identity: hub_protocol::chats::PublicIdentity { signing: vec![].into(), sealing: vec![].into() },
         };
         ChatView {
             id: Uuid::nil(),
