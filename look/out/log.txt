@@ -19,3 +19,4 @@
 00:21:24 did 15-close.ps1: 0 after 25 s
 00:26:50 did 16-build.sh: 0 after 323 s
 00:27:14 did 17-install.ps1: 0 after 22 s
+00:27:38 did 18-folder.ps1: 0 after 22 s
