@@ -7,8 +7,8 @@ struct View {
     dot: f32,
     // Seconds, for what moves by itself.
     life: f32,
-    // How much of the clouds is painted anew, from 0 to 1. The rest is what was there before.
-    anew: f32,
+    // Counts how often clouds were painted. Each time it is the turn of one dot out of four, see `weave.wgsl`.
+    turn: f32,
     // How far the eye opens in this light.
     eye: f32,
     // 0 by day, 1 when it is as dark as it gets.
@@ -35,6 +35,9 @@ struct View {
     words: vec2f,
     // How strong the northern lights are, from 0 to 1. The rest is empty.
     aurora: vec4f,
+    // How much a dot takes on when it is its turn, and when it is not, from 0 to 1. The rest is what was there before.
+    // First for the clouds, then for the northern lights.
+    weave: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -45,16 +48,37 @@ const HIGHEST = 1.15;
 // How wide the eye sees the clouds.
 const LENS = 1.32;
 
+// Which one of four dots has its turn.
+fn whose_turn() -> vec2f {
+    let turn = u32(view.turn) & 3u;
+    return vec2f(f32((turn ^ (turn >> 1u)) & 1u), f32(turn & 1u));
+}
+
+// The dot of the sheet that one of the fresh dots is for. The sheet has half of the dots of the picture in a line, and
+// four times as many as there are fresh ones.
+fn dot_of(fresh: vec4f) -> vec2f {
+    return floor(fresh.xy) * 2.0 + whose_turn();
+}
+
+fn place_of(dot: vec2f) -> vec2f {
+    return (dot + 0.5) / ceil(view.size * 0.5);
+}
+
 struct Corner {
     @builtin(position) position: vec4f,
     // From 0 to 1, rightwards and down.
     @location(0) at: vec2f,
 }
 
-@vertex
-fn corner(@builtin(vertex_index) index: u32) -> Corner {
+// The corners of a triangle that covers the whole picture.
+fn covers(index: u32) -> Corner {
     let at = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
     return Corner(vec4f(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0), at);
+}
+
+@vertex
+fn corner(@builtin(vertex_index) index: u32) -> Corner {
+    return covers(index);
 }
 
 fn aspect() -> f32 {

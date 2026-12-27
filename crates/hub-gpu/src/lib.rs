@@ -159,6 +159,16 @@ impl Gpu {
             .get_or_init(|| self.painter(&self.shader(include_str!("halve.wgsl")), ["corner", "picture"], format, None))
     }
 
+    /// Paints on every one of these sheets in this order, for a picture that comes later. What is painted here in one go
+    /// holds up other programs that need the graphics card, so do little at a time.
+    pub fn prepare(&self, sheets: &[(&wgpu::TextureView, &[Step<'_>])]) {
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        for (sheet, steps) in sheets {
+            paint(self, &mut encoder, sheet, steps);
+        }
+        self.queue.submit([encoder.finish()]);
+    }
+
     /// Paints on every sheet of `before` in this order, and then the picture. The graphics card works on it from then on.
     pub fn paint(&self, before: &[(&wgpu::TextureView, &[Step<'_>])], onto: &Paper, last: &[Step<'_>]) {
         let mut encoder = self.device.create_command_encoder(&Default::default());
