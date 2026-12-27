@@ -36,7 +36,7 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, LEAST_FACE, Picked, Scrolls, Style, StyledText, Sure, TitleBar,
     details_row, floats, foremost, high, menu_at,
     motion::{INSPECTOR, Moving, USUAL, follow, mix},
-    on_glass, open_menu, over_photo, progress_ring_on, region, smooth,
+    on_glass, open_menu, over_photo, progress_ring_on, region, shortcut, smooth,
 };
 use hub_viewer_ui::{Bar, Fills, NARROW, Screen, Zoom, faint, go_on, strip, tool};
 use hub_views::{files::size_of, photos};
@@ -54,6 +54,7 @@ use crate::{
     pick,
     pictures::{Pictures, open_elsewhere},
     portrait::choose_picture,
+    print::print_photos,
     roll::{Roll, Turned},
     slides::{Slides, can_show, is_ready},
     when_where,
@@ -1044,6 +1045,10 @@ impl Viewer {
         if can_send_files(cx) {
             all.push((Picked::from("Send").icon(Icon::Send), |this, _, cx| this.send(cx)));
         }
+        if !self.photos[self.index].video && !fixed {
+            let print = Picked::from("Print").icon(Icon::Named("printer")).keys(shortcut("Ctrl+P"));
+            all.push((print, |this, _, cx| this.print(cx)));
+        }
         all.push((Picked::from("Download").icon(Icon::Download), |this, _, cx| this.save(cx)));
         let full = Icon::Named(if window.is_fullscreen() { "fullscreen-exit" } else { "fullscreen" });
         all.push((Picked::from("Full screen").icon(full).keys("F11"), |_, window, _| window.toggle_fullscreen()));
@@ -1056,6 +1061,13 @@ impl Viewer {
             let _ = this.update(cx, |this, cx| does[index](this, window, cx));
         };
         open_menu(at, options, pick, window, cx);
+    }
+
+    fn print(&self, cx: &mut App) {
+        let photo = &self.photos[self.index];
+        if !photo.video && !self.is_fixed() {
+            print_photos("Photo".into(), vec![(photo.id, photo.width > photo.height)], cx);
+        }
     }
 
     /// Asks which chat or email it goes to.

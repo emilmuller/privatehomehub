@@ -13,7 +13,9 @@ use gpui_kit::{
     AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, FocusHandle, KeyBinding, Pixels, Point, SharedString,
     Stateful, Subscription, Task, Window, actions, div, px,
 };
-use hub_app::{Account, AskHub, InTab, audiences, failure, keep_in, online, seen_by, seen_by_icon, seen_by_whom};
+use hub_app::{
+    Account, AskHub, InTab, Print, audiences, failure, keep_in, online, seen_by, seen_by_icon, seen_by_whom,
+};
 use hub_client::protocol::{
     Audience,
     search::{Find, Found},
@@ -32,7 +34,7 @@ use uuid::Uuid;
 
 use crate::{
     INSTRUCTIONS, LIST, WIKI,
-    deeds::{can_undo_all, deeds, folder_deeds, move_to, remove, rename, rename_folder, thing},
+    deeds::{can_undo_all, deeds, folder_deeds, move_to, print_page, remove, rename, rename_folder, thing},
     editor::{Editor, EditorEvent, NEW_PAGE},
     instructions::AllInstructions,
     memories::Memories,
@@ -782,6 +784,13 @@ impl Render for WikiPages {
             .key_context("Wiki")
             .track_focus(&self.focus)
             .size_full()
+            .on_action(cx.listener(|this, _: &Print, _, cx| {
+                if let Shown::Page(page) = &this.shown
+                    && let Some(subject) = page.read(cx).subject(cx)
+                {
+                    print_page(&subject, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &FindInWiki, window, cx| {
                 this.search.update(cx, |search, cx| search.focus(window, cx));
             }))

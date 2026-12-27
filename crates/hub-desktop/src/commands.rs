@@ -2,7 +2,7 @@
 
 use gpui_kit::{Action, App, KeyBinding, Window, actions};
 use hub_app::{
-    Account, bring_back, close_tab, close_window, new_tab, next_tab, save_windows, show_twice, stay_on_top,
+    Account, Print, bring_back, close_tab, close_window, new_tab, next_tab, save_windows, show_twice, stay_on_top,
     tab_to_window, undo,
 };
 use hub_pages_ui::{dock, leads, sections::creates};
@@ -70,6 +70,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(main_key!("shift-d"), TabToWindow, None),
         KeyBinding::new(main_key!("shift-p"), StayOnTop, None),
         KeyBinding::new(main_key!("n"), Create, None),
+        KeyBinding::new(main_key!("p"), Print, None),
         KeyBinding::new("f11", FullScreen, None),
         KeyBinding::new(main_key!("shift-s"), ShowSidebar, None),
         KeyBinding::new(main_key!("q"), Quit, None),

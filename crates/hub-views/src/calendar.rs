@@ -24,6 +24,7 @@ pub mod changes;
 pub mod guests;
 pub mod moving;
 pub mod page;
+pub mod paper;
 pub mod plans;
 pub mod reminders;
 pub mod repeats;

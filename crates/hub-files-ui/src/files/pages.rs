@@ -16,6 +16,8 @@ use super::picture_of;
 use crate::{cover::photo, pictures::Pictures};
 
 const BETWEEN: f32 = 10.;
+/// How far an arrow key moves.
+const LINE: f32 = 60.;
 /// So many around the ones in view are kept. A page takes about ten megabytes.
 const AROUND: usize = 3;
 
@@ -66,6 +68,24 @@ impl Pages {
     pub fn go_to(&mut self, page: u32, cx: &mut Context<Self>) {
         self.to = Some(page.max(1));
         cx.notify();
+    }
+
+    /// Moves as this key does everywhere. False if it is none of those.
+    pub fn on_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let page = self.scroll.bounds().size.height * 0.9;
+        let by = match key {
+            "down" => px(LINE),
+            "up" => px(-LINE),
+            "pagedown" | "space" => page,
+            "pageup" => -page,
+            "home" => -self.scroll.max_offset().y,
+            "end" => self.scroll.max_offset().y,
+            _ => return false,
+        };
+        let (at, lowest) = (self.scroll.offset(), (-self.scroll.max_offset().y).min(px(0.)));
+        self.scroll.set_offset(point(at.x, (at.y - by).clamp(lowest, px(0.))));
+        cx.notify();
+        true
     }
 
     /// Which page is in the middle of the view, counted from one, and how many there are.
