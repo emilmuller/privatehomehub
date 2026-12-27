@@ -3,3 +3,4 @@
 15:35:49 built homehub: 0
 15:36:03 did 1-wait.sh: 0
 15:51:43 did 2-build.sh: 0
+15:55:41 did 3-start.ps1: 0
