@@ -27,7 +27,7 @@ use jiff::ToSpan;
 use serde_json::{Value, json};
 
 use crate::{
-    access, clinic, coding, connectors, day, designs, filing, ideas, letters, mail, photos, posts, pretend_web,
+    access, children, clinic, coding, connectors, day, designs, filing, ideas, letters, mail, photos, posts, pretend_web,
     projects, tasks, wiki,
 };
 
@@ -483,6 +483,8 @@ fn decide(messages: &[Value]) -> Say {
             () if about("order the stroller") => "Order the stroller",
             () if about("clinic") => "Letter from the clinic",
             () if about("stroller") => "Price of a travel stroller",
+            () if about("asks where i live") => "Someone from a game",
+            () if about("unlock the front door") => "The front door",
             () if about("engineer-visit") => "Engineer visit from FibreNet",
             () if about("football-season") => "Football in spring",
             () if about("oliver") => "Oliver's birthday party",
@@ -544,6 +546,12 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("game night") {
         return game_nights().turn(turn);
+    }
+    if about("asks where i live") {
+        return children::stranger(turn, &result().unwrap_or_default());
+    }
+    if about("unlock the front door") {
+        return children::door(turn);
     }
     if about("personal number") {
         return access::personal_number(turn, &result().unwrap_or_default());
