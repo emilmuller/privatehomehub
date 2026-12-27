@@ -794,3 +794,46 @@ fn kept_text_moved_back_to_an_earlier_place_is_wrapped_at_its_width_there() {
         );
     }
 }
+
+/// Two texts beside each other, of which one is smaller, and which layout their text is measured into.
+struct TwoSizes([std::rc::Rc<std::cell::RefCell<Option<crate::TextLayout>>>; 2]);
+
+impl Render for TwoSizes {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let [large, small] = [(20., 30.), (10., 12.)].map(|(letters, line)| {
+            (div().text_size(px(letters)).line_height(px(line)), crate::StyledText::new("Rose"))
+        });
+        *self.0[0].borrow_mut() = Some(large.1.layout().clone());
+        *self.0[1].borrow_mut() = Some(small.1.layout().clone());
+        // As names are, which are cut off where there is no room.
+        div()
+            .flex()
+            .items_baseline()
+            .child(large.0.truncate().child(large.1))
+            .child(div().child(small.0.child(small.1)))
+    }
+}
+
+#[test]
+fn texts_of_different_sizes_stand_on_one_line() {
+    let mut cx = TestAppContext::single();
+    let layouts: [std::rc::Rc<std::cell::RefCell<Option<crate::TextLayout>>>; 2] = Default::default();
+    let kept = layouts.clone();
+    let window = cx.add_window(|_, _| TwoSizes(kept));
+    // The second time, the sizes come from the frame before.
+    for _ in 0..2 {
+        window.update(&mut cx, |_, _, cx| cx.notify()).unwrap();
+        draw(&mut cx, window.into());
+        let [large, small] = layouts.each_ref().map(|layout| {
+            let layout = layout.borrow();
+            let layout = layout.as_ref().unwrap();
+            let inner = layout.0.borrow();
+            let inner = inner.as_ref().unwrap();
+            let (line, height) = (&inner.lines[0], inner.line_height);
+            let above = (height - line.ascent() - line.descent()) / 2.;
+            (inner.bounds.unwrap(), above + line.ascent())
+        });
+        assert!((large.0.top() + large.1 - small.0.top() - small.1).abs() < px(1.), "{large:?} {small:?}");
+        assert!(large.0.bottom() > small.0.bottom() + px(1.), "{large:?} {small:?}");
+    }
+}
