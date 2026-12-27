@@ -408,7 +408,8 @@ impl Wiki {
 
     async fn known_source(&self, id: Uuid, sight: Sight) -> Result<Known> {
         let source = sources_by_id(&[id], &self.pool).await?.remove(&id);
-        let source = source.filter(|source| sight == Sight::All || !source.private).ok_or_else(no_source)?;
+        let is_there = |source: &Source| !source.is_deleted && (sight == Sight::All || !source.private);
+        let source = source.filter(is_there).ok_or_else(no_source)?;
         if let Some(key) = source.key() {
             let now = self.thing(&key, sight).await?;
             return Ok(Known { source, is_there: true, ..now });

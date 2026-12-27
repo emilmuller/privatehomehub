@@ -1,6 +1,6 @@
 //! The tasks in one database, and where they came from.
 
-use hub_home::{Home, HomeConnection, Tables};
+use hub_home::{Home, HomeConnection, Tables, keep_all};
 use hub_protocol::{
     notices::{Thing, ThingKind},
     to_dos::{ListKind, NewTask, Task},
@@ -342,7 +342,12 @@ impl Store {
     /// Nobody can open this any more. What came from it stays on its list.
     pub async fn lose(&self, thing: &Thing) -> Result<()> {
         let ids: Vec<Uuid> = self.from(thing).await?.into_iter().map(|(id, ..)| id).collect();
-        self.forget(&ids).await
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        // Whoever brings it back wants to get there from the tasks again.
+        keep_all(&mut tx).await?;
+        sqlx::query("delete from to_do_sources where id = any($1)").bind(ids).execute(&mut *tx).await?;
+        Ok(tx.commit().await?)
     }
 
     pub async fn mistakes(&self) -> Result<Vec<String>> {

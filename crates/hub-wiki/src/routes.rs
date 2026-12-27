@@ -5,9 +5,10 @@ use axum::{
     response::IntoResponse,
     routing::{delete, get, post},
 };
-use hub_home::Home;
+use hub_home::{Asking, Doer, Home};
 use hub_protocol::{
     Audience,
+    changes::DeletedBy,
     screens::{Look, Touch},
     tables::{RowOrigin, TableChange, TableChanged},
     wiki::{
@@ -375,10 +376,10 @@ async fn forget(
     State(wikis): State<Wikis>,
     me: SignedIn,
     Path((of, id)): Path<(Audience, Uuid)>,
-) -> Result<StatusCode> {
+) -> Result<Json<DeletedBy>> {
     let wiki = wikis.of(of, me.user_id, me.person_id).await?;
-    wikis.forget_here(me.user_id, &wiki, id).await?;
-    Ok(StatusCode::NO_CONTENT)
+    wikis.delete_here(Asking { user: me.user_id, person: me.person_id }, &wiki, id).await?;
+    Ok(Json(DeletedBy { change: Doer::change() }))
 }
 
 async fn questions(State(wikis): State<Wikis>, me: SignedIn) -> Result<Json<Vec<WikiQuestion>>> {

@@ -8,6 +8,7 @@ pub fn kind_in_words(kind: &str) -> String {
     match kind {
         "mail" => "Email".into(),
         "memo" => "Memory".into(),
+        "paper" => "Document".into(),
         "wiki" => "Wiki page".into(),
         "to_dos" => "To-do".into(),
         kind => capital(&kind.replace('_', " ")),

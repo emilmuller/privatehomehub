@@ -38,6 +38,11 @@ pub fn add_to(index: &Index, wikis: &Wikis) {
     index.add(Arc::new(Memos(library)));
 }
 
+/// These pages, as the search knows them.
+pub(crate) fn with_private_lines(pages: &[Uuid]) -> impl Iterator<Item = Uuid> {
+    pages.iter().flat_map(|page| [*page, private_lines(*page)])
+}
+
 /// The index belongs to the wikis and not the other way round.
 #[derive(Clone)]
 struct Library(Weak<Inner>);

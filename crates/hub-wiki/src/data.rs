@@ -184,7 +184,16 @@ impl Wiki {
         }
     }
 
-    /// Takes what only this source has said out of the tables as well.
+    /// Deletes what only this source has said in the tables as well. That is a part of what somebody does right now, so it
+    /// is back when they undo that.
+    pub(crate) async fn delete_in_tables(&self, source: Uuid) -> Result<()> {
+        match self.database().await? {
+            Some(home) => Ok(home.delete_known_from(source).await?),
+            None => Ok(()),
+        }
+    }
+
+    /// Takes what only this source has said out of the tables as well, for good.
     pub(crate) async fn let_go_in_tables(&self, source: Uuid) -> Result<()> {
         match self.database().await? {
             Some(home) => Ok(home.let_go_of(source).await?),

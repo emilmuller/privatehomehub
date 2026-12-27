@@ -545,7 +545,7 @@ async fn data(account: &Account, secrecy: &Secrecy, open: &Open) -> anyhow::Resu
     shared.push(("Tables in home".to_owned(), map(home, IN_MIND)));
     shared.push(("Screens in everyone's app".to_owned(), screens(&account.home).await));
     if private {
-        let tables = format!("The same as in home: {same}. Others:\n\n{}", map(own, IN_MIND));
+        let tables = format!("{same} Others:\n\n{}", map(own, IN_MIND));
         of_the_person.push((PRIVATE_TABLES.to_owned(), tables));
         of_the_person.push(("Screens only this person has".to_owned(), screens(&account.private).await));
     } else {
@@ -553,19 +553,28 @@ async fn data(account: &Account, secrecy: &Secrecy, open: &Open) -> anyhow::Resu
             true => "It has no others.",
             false => "It also has others. describe_data shows them, which makes this conversation private.",
         };
-        of_the_person
-            .push(("The private database".to_owned(), format!("It has these tables like home: {same}. {others}")));
+        of_the_person.push(("The private database".to_owned(), format!("{same} {others}")));
     }
     of_the_person.extend(of_groups);
     Ok((shared, of_the_person))
 }
 
-/// The names of the tables that are like those of the family, and the others. Most of them start out the same, and saying so
+/// Which tables are like those of the family, in a sentence, and the others. Most of them start out the same, and saying so
 /// twice would only cost room.
 fn beside(home: &[String], own: Vec<String>) -> (String, Vec<String>) {
+    let names = |tables: Vec<&String>| tables.into_iter().map(|table| name_of(table)).collect::<Vec<_>>().join(", ");
     let (same, own): (Vec<_>, Vec<_>) = own.into_iter().partition(|table| home.contains(table));
-    let names = same.iter().map(|table| name_of(table)).collect::<Vec<_>>().join(", ");
-    (names, own)
+    let missing: Vec<&String> = home.iter().filter(|table| !same.contains(table)).collect();
+    let sentence = if missing.is_empty() {
+        "The same tables as in home.".into()
+    } else if missing.len() < same.len() {
+        format!("The same tables as in home, but not {}.", names(missing))
+    } else if same.is_empty() {
+        "None of the tables in home.".into()
+    } else {
+        format!("Of the tables in home only {}.", names(same.iter().collect()))
+    };
+    (sentence, own)
 }
 
 /// Whether a conversation may know what is in this group.
@@ -584,7 +593,7 @@ async fn of_groups(account: &Account, secrecy: &Secrecy, home: &[String]) -> any
         let (tables, screens) = tokio::join!(tables(&space), screens(&space));
         let (same, own) = beside(home, tables);
         let others = if own.is_empty() { String::new() } else { format!(" Others:\n\n{}", map(own, IN_MIND)) };
-        topics.push((tables_in(&name), format!("The same as in home: {same}.{others}")));
+        topics.push((tables_in(&name), format!("{same}{others}")));
         if screens != NONE {
             topics.push((format!("Screens in {name}"), screens));
         }

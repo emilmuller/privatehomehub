@@ -27,7 +27,7 @@ use hub_chat_ui::{
     written::Writings,
 };
 use hub_client::{
-    Source,
+    Session, Source,
     messenger::{Body, ChatKind, ChatView, Content, Delivery, Kept, Message, PollView, Quote},
     protocol::{
         Audience,
@@ -1279,7 +1279,8 @@ fn add_to_memories(text: String, cx: &mut App) {
         let memo = memo.await;
         cx.update(|cx| match memo {
             Ok(memo) => {
-                gone("Added to your memories", async move |session| session.forget_wiki_memo(OF, memo.id).await, cx)
+                let back = async move |session: Session| session.delete_wiki_memo(OF, memo.id).await.map(drop);
+                gone("Added to your memories", back, cx)
             }
             Err(error) => did_not_work("Couldn't add this to your memories.", &error, cx),
         });
