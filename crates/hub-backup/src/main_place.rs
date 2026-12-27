@@ -186,7 +186,7 @@ impl Backups {
     }
 
     pub(crate) fn ensure_main_connected(&self) -> anyhow::Result<()> {
-        ensure!(self.0.main.places.lock().now.is_connected(), "the disk with the files is not connected");
+        ensure!(self.0.main.places.lock().now.is_connected(), "The disk with your files isn't connected");
         Ok(())
     }
 

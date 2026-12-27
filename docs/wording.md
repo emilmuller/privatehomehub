@@ -53,6 +53,7 @@ One thing has one name, everywhere.
 | Backup | A copy, a copy somewhere else |
 | Remote access | Away from home |
 | Restore point | (as it is) |
+| Recovery key (opens the backups of a hub) | Backup password, Recovery code |
 | Memory | What it knows, What I know about you |
 | Skills | How it does things |
 | Permissions | What it may do |

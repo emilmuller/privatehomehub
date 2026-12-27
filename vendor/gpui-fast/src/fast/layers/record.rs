@@ -61,10 +61,14 @@ pub(crate) struct LayerRecord {
     /// as of the last frame that composited the layer, which either found it
     /// unchanged or rendered the rows shown again for it.
     pub(crate) handing: RenderDependencies,
-    /// Whether the content's overlay cannot be drawn over its tiles: a
-    /// list row drew over the overlay of a row before it. Such content is
-    /// drawn into the frame instead.
-    pub(crate) has_paths: bool,
+    /// Whether the content is drawn again into the frame, moved, instead of
+    /// being composited from tiles: there is no one color under the viewport
+    /// that they could be cleared with, as over a picture, a gradient or a
+    /// page that lets the wallpaper through. Nor can tiles hold paths inside
+    /// a rounded clip, which the overlay cannot take over either. That is all
+    /// such content costs, without prepainting and painting it for each step
+    /// of a scroll.
+    pub(crate) replayed: bool,
     /// The paths the content painted, and what it drew over them, in
     /// content space, in drawing order: left out of `content`, and drawn
     /// into the frame over the layer's tiles wherever it is composited

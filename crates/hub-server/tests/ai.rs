@@ -10880,6 +10880,10 @@ async fn a_model_that_agrees_to_anything_shares_nothing() {
     let title = "Tested if “Fake” can tell what someone wants to share";
     let tested = activity.iter().find(|item| item.title == title).unwrap_or_else(|| panic!("{activity:#?}"));
     assert_eq!(tested.state, Happened::Failed);
+    // It is on the page with the models, too.
+    let too_small_for =
+        async || emil.ai().uses().await.unwrap().too_small_for.into_values().flatten().collect::<Vec<_>>();
+    assert_eq!(too_small_for().await, ["what someone wants to share"]);
 
     // Another one gets its own chance.
     *model.is_too_small.lock() = false;
@@ -10891,6 +10895,7 @@ async fn a_model_that_agrees_to_anything_shares_nothing() {
         next(&emil, chat, "save_field", size.clone()).await.unwrap();
         assert_eq!(trials(), 1 + 9);
     }
+    assert_eq!(too_small_for().await, [""; 0]);
     hub.running.stop().await.unwrap();
 }
 

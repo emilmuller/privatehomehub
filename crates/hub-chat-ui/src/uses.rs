@@ -9,7 +9,7 @@ use hub_client::protocol::ai::{AiEvent, AiUse, AiUseNow, AiUses, ChooseForUse, C
 use hub_ui::{Card, Choice, Icon, Notice, Picked, Tone, row, row_icon};
 use hub_views::models::{
     picker::{cost, why},
-    uses::{Pays, about, name},
+    uses::{Pays, about, name, too_small},
 };
 
 use crate::assistant::Assistant;
@@ -48,7 +48,7 @@ pub struct Shown<'a> {
 
 pub fn list(shown: Shown, cx: &App) -> Card {
     let Shown { uses, now, by, models, spent, on_pick } = shown;
-    let rows = now.iter().enumerate().map(|(index, AiUseNow { what, model, chosen_by })| {
+    let rows = now.iter().enumerate().map(|(index, one @ AiUseNow { what, model, chosen_by })| {
         let what = *what;
         let is_chosen = *chosen_by == by;
         // What it would be without a choice of their own.
@@ -82,6 +82,7 @@ pub fn list(shown: Shown, cx: &App) -> Card {
             Some(dollars) => format!("{}. ${dollars:.2} this month", about(what)),
             None => about(what).into(),
         };
+        let words = too_small(uses, one).map_or(words.clone(), |too_small| format!("{words}. {too_small}"));
         row(row_icon(icon(what), cx), name(what), words, vec![choice.into_any_element()], index == 0, cx)
     });
     Card::new().flush().children(rows.collect::<Vec<_>>())

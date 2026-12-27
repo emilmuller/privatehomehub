@@ -13,6 +13,8 @@ const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const WRAPPED: Purpose = "key";
 const CHECK: usize = 3;
 const BYTES: usize = 32 + CHECK;
+/// So many characters stand together on paper.
+const GROUP: usize = 4;
 
 /// A secret that opens sealed files.
 ///
@@ -51,13 +53,19 @@ impl Key {
         for (i, chunk) in bytes.chunks(5).enumerate() {
             let n = chunk.iter().fold(0u64, |n, b| n << 8 | u64::from(*b));
             for j in 0..8 {
-                if j % 4 == 0 && i + j > 0 {
+                if j % GROUP == 0 && i + j > 0 {
                     out.push('-');
                 }
                 out.push(ALPHABET[(n >> (35 - 5 * j)) as usize & 31] as char);
             }
         }
         out
+    }
+
+    /// Whether somebody has this key in front of them. The last group is enough for that.
+    pub fn ends_with(&self, typed: &str) -> bool {
+        let (Ok(own), Ok(typed)) = (digits(&self.reveal()), digits(typed)) else { return false };
+        typed.len() >= GROUP && own.ends_with(&typed)
     }
 
     fn checksum(&self) -> [u8; CHECK] {
@@ -94,20 +102,26 @@ impl Key {
     }
 }
 
+/// What the characters stand for. Those that somebody mistook for others count as what they look like.
+fn digits(typed: &str) -> Result<Zeroizing<Vec<u64>>> {
+    let mut digits = Zeroizing::new(Vec::with_capacity(BYTES / 5 * 8));
+    for c in typed.chars().filter(|c| !c.is_whitespace() && *c != '-') {
+        let c = match c.to_ascii_uppercase() {
+            'I' | 'L' => '1',
+            'O' => '0',
+            c => c,
+        };
+        let digit = ALPHABET.iter().position(|a| *a as char == c);
+        digits.push(digit.ok_or(Error::BadKey("it contains a character that is never used"))? as u64);
+    }
+    Ok(digits)
+}
+
 impl FromStr for Key {
     type Err = Error;
 
     fn from_str(s: &str) -> Result<Self> {
-        let mut digits = Zeroizing::new(Vec::with_capacity(BYTES / 5 * 8));
-        for c in s.chars().filter(|c| !c.is_whitespace() && *c != '-') {
-            let c = match c.to_ascii_uppercase() {
-                'I' | 'L' => '1',
-                'O' => '0',
-                c => c,
-            };
-            let digit = ALPHABET.iter().position(|a| *a as char == c);
-            digits.push(digit.ok_or(Error::BadKey("it contains a character that is never used"))? as u64);
-        }
+        let digits = digits(s)?;
         if digits.len() != BYTES / 5 * 8 {
             return Err(Error::BadKey("it has the wrong length"));
         }

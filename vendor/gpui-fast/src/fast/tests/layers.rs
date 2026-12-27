@@ -1434,7 +1434,7 @@ mod paint {
     }
 
     #[crate::test]
-    fn no_layer_is_painted_over_a_background_it_cannot_bake(cx: &mut crate::TestAppContext) {
+    fn a_layer_over_a_background_it_cannot_bake_is_replayed_without_tiles(cx: &mut crate::TestAppContext) {
         if !crate::fast::layers::COMPILED {
             return;
         }
@@ -1451,13 +1451,10 @@ mod paint {
                 5,
                 "the rows are painted as without layers"
             );
-            assert!(
-                window
-                    .fast_layers
-                    .layers
-                    .values()
-                    .all(|layer| layer.record.is_none())
-            );
+            assert!(tile_quads(&window.rendered_frame.scene).is_empty());
+            let layer = window.fast_layers.layers.values().next().expect("a layer");
+            let record = layer.record.as_ref().expect("its content is kept");
+            assert!(record.replayed && record.tile_hashes.is_empty());
         })
         .unwrap();
     }
@@ -1641,7 +1638,10 @@ mod paint {
             assert!(scene.layers.frames.is_empty());
             assert_eq!(row_quads(scene, 40), direct, "the rows as without a layer");
             let layer = window.fast_layers.layers.values().next().expect("a layer");
-            assert!(layer.record.is_none(), "painted afresh next time");
+            assert!(
+                layer.record.as_ref().is_none_or(|record| record.replayed),
+                "painted afresh to be replayed"
+            );
         })
         .unwrap();
     }
@@ -1759,7 +1759,7 @@ mod paint {
             assert_eq!(stats.layer_frames_composited, 1);
             let layer = window.fast_layers.layers.values().next().expect("a layer");
             let record = layer.record.as_ref().expect("painted");
-            assert!(!record.has_paths);
+            assert!(!record.replayed);
             assert!(
                 record.content.scene().unwrap().paths.is_empty(),
                 "the tiles hold no path"
@@ -2439,26 +2439,42 @@ mod decisions {
         assert_eq!(scroll(cx, window, -20.), Some(Decision::Repaint));
     }
 
-    /// A background no tile can be cleared with keeps the container on
-    /// today's path for a while, rather than painting a layer every
-    /// scrolled frame that it can never composite.
+    /// A page over a background that no tile can be cleared with keeps its
+    /// layer: its content is replayed over what is under it, moved, as drawn
+    /// without the layer.
     #[crate::test]
-    fn a_background_that_cannot_be_baked_stops_repainting(cx: &mut TestAppContext) {
+    fn a_background_that_cannot_be_baked_is_scrolled_over(cx: &mut TestAppContext) {
         if !crate::fast::layers::COMPILED {
             return;
         }
-        let handle = page(cx, false);
-        let window = handle.into();
-        handle
-            .update(cx, |page, _, cx| {
-                page.translucent = true;
-                cx.notify();
-            })
-            .unwrap();
-        draw(cx, window);
-        promote(cx, window);
-        for _ in 0..20 {
-            assert_eq!(scroll(cx, window, -5.), Some(Decision::Bypass));
+        let (with, without) = (page(cx, false), page(cx, false));
+        for handle in [with, without] {
+            handle
+                .update(cx, |page, _, cx| {
+                    page.translucent = true;
+                    cx.notify();
+                })
+                .unwrap();
+            draw(cx, handle.into());
+        }
+        let (with, without) = (with.into(), without.into());
+        with_window(cx, without, |window, _| window.set_scroll_layers(false));
+        draw(cx, without);
+        promote(cx, with);
+        scroll(cx, without, -20.);
+        scroll(cx, without, -20.);
+        for step in 0..20 {
+            assert_eq!(scroll(cx, with, -5.), Some(Decision::Composite), "step {step}");
+            scroll(cx, without, -5.);
+            let drawn = |window: &mut Window, _: &mut App| {
+                assert!(window.rendered_frame.scene.layers.frames.is_empty());
+                crate::fast::layers::verify::drawn(&window.rendered_frame.scene)
+            };
+            assert_eq!(
+                with_window(cx, with, drawn),
+                with_window(cx, without, drawn),
+                "step {step}"
+            );
         }
     }
 
@@ -3422,7 +3438,7 @@ mod policies {
         crate::AppContext::update_window(cx, window, |_, window, _| {
             let layer = window.fast_layers.layers.values().next().expect("a layer");
             let record = layer.record.as_ref().expect("painted");
-            assert!(!record.has_paths);
+            assert!(!record.replayed);
             let kinds: Vec<_> = record
                 .overlay
                 .iter()
@@ -4355,7 +4371,7 @@ mod input {
     }
 
     #[crate::test]
-    fn content_painted_without_tiles_is_not_rebuilt_for_input(cx: &mut TestAppContext) {
+    fn content_replayed_without_tiles_is_not_rebuilt_for_input(cx: &mut TestAppContext) {
         if !crate::fast::layers::COMPILED {
             return;
         }
@@ -4363,8 +4379,8 @@ mod input {
         let window: AnyWindowHandle = handle.into();
         scroll_five_times(cx, window);
         // The layer's tiles cannot be cleared with a translucent background:
-        // its content is painted straight into the frame, at the offset
-        // shown.
+        // its content is painted afresh once, and replayed over it from then
+        // on.
         let repainted = repaints(cx, window);
         frame_after(cx, window, |cx| {
             handle
@@ -4375,7 +4391,7 @@ mod input {
                 .unwrap();
         });
         assert_eq!(decision(cx, window), Some(Decision::Repaint));
-        assert_eq!(repaints(cx, window), repainted, "painted without tiles");
+        assert_eq!(repaints(cx, window), repainted + 1, "painted once");
         dispatch(cx, window, [mouse_move(point(px(20.), px(50.)), false)]);
         assert_eq!(rebuilds(cx, window), 0);
     }

@@ -23,8 +23,8 @@ use gpui_kit::{
 };
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, IconLook, OnGlass, Picked, Reachable, Sign, Style,
-    StyledText, app_window_options, before_closing, forget_window, glass, glides, ground, high, keep_on_top,
+    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, IconLook, Link, OnGlass, Picked, Reachable, Sign,
+    Style, StyledText, app_window_options, before_closing, forget_window, glass, glides, ground, high, keep_on_top,
     mark_windows, menu_layer, open_menu, progress_ring, set_arranged, set_corner, set_rail, set_tabs, set_title,
     set_window_emoji, set_window_face, set_window_icon, show_window_menu, smooth, turns,
 };
@@ -2118,6 +2118,11 @@ pub fn frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::
     plain_frame(content, window, cx).child(connection_line(cx))
 }
 
+/// Shows what somebody can do while the hub does not answer. The app sets it.
+pub struct OfflineHelp(pub fn(&mut Window, &mut App));
+
+impl Global for OfflineHelp {}
+
 /// Says that the hub does not answer, and from when everything is. Below the page like the status of any other program,
 /// because over it something would be hidden.
 pub fn connection_line(cx: &App) -> impl IntoElement + use<> {
@@ -2137,6 +2142,10 @@ pub fn connection_line(cx: &App) -> impl IntoElement + use<> {
             .child(div().min_w_0().truncate().child(match last_heard(cx) {
                 Some(from) => format!("Can't connect to your hub. Last updated {}. Retrying…", words::at(from)),
                 None => "Can't connect to your hub. Retrying…".into(),
+            }))
+            .children(cx.try_global::<OfflineHelp>().map(|help| {
+                let show = help.0;
+                Link::new("offline-help", "Help", move |_, window, cx| show(window, cx)).in_text()
             }))
     });
     div().flex_none().w_full().child(smooth("hub-is-away").children(looking))

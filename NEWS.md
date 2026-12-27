@@ -76,6 +76,8 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Photos, videos, email attachments and pictures from chats open in a window of their own, with all the others from the same place next to them. Close it, and you're back where you were.
 - Browser access: use your hub on a phone or a computer without the app. Turn it on in Settings > Your home, open your home's web address and sign in with your password. Chats, calls and videos aren't available in a browser yet.
 - Web address: your hub can get a free address on the internet with Tailscale, or use a domain that you own. Meeting links use this address as well. Links you sent before this version no longer work.
+- Recovery key: nobody can restore a backup without it, so your hub asks the owner to save it. Print it together with the steps for the day the hub breaks and the sign-in details of your cloud backups. It's in Settings > Storage and backup.
+- If your hub breaks, choose “Help” next to “Can't connect to your hub” to restore your home from a backup onto another computer. If your web address is from Tailscale, it stays the same, and links that you sent still work.
 - Change your password in Settings > Sign-in and security. A password that is easy to guess only works in the app and not in a browser.
 - Safer installing: if you install another version over your hub, it backs up your data and checks that the version works. If it doesn't, the hub returns to the previous one.
 - One page for your computers: Settings > Computers shows which ones the assistant can work on, which folders it uses there, and what is running. Share a computer with a group or everyone at home, and each person's assistant gets a separate space there. Nobody can get to your files.

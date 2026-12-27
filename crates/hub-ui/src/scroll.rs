@@ -3,7 +3,7 @@
 //!
 //! Everything that scrolls uses [`Scrolls`] or [`with_bar`] and nothing else, so that no place is without its bar.
 
-use std::time::Duration;
+use std::{panic::Location, time::Duration};
 
 use gpui_kit::accesskit::{Node, Role};
 use gpui_kit::base::{
@@ -11,9 +11,9 @@ use gpui_kit::base::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    A11ySubtreeBuilder, AbsoluteLength, AnyElement, App, AsyncApp, Bounds, Div, ElementId, Global, GlobalElementId,
-    InspectorElementId, Interactivity, LayoutId, Pixels, ScrollHandle, SharedString, StyleRefinement, WeakEntity,
-    Window, canvas, div, fill, point, px, size,
+    A11ySubtreeBuilder, AbsoluteLength, AnyElement, App, AsyncApp, Bounds, Context, Div, ElementId, Entity, Global,
+    GlobalElementId, InspectorElementId, Interactivity, LayoutId, Pixels, ScrollHandle, SharedString, Size,
+    StyleRefinement, WeakEntity, Window, canvas, div, fill, point, px, size,
 };
 use web_time::Instant;
 
@@ -73,40 +73,95 @@ pub trait Scrolls: StatefulInteractiveElement + Element {
 impl<E: StatefulInteractiveElement + Element> Scrolls for E {}
 
 /// For a list that only draws the rows in sight and keeps by itself where it is. It fills the box that comes back.
+#[track_caller]
 pub fn with_bar(list: impl IntoElement, handle: &(impl ScrollbarHandle + Clone)) -> Div {
     let (handle, its) = (handle.clone(), handle.clone());
-    let place = move |bounds, window: &mut Window, cx: &mut App| bar(&its, ScrollbarAxis::Vertical, bounds, window, cx);
+    // Several lists of one page each keep a bar of their own.
+    let name = ElementId::CodeLocation(*Location::caller());
+    let same = name.clone();
+    let place = move |at, window: &mut Window, cx: &mut App| {
+        window.with_id(name, |window| bar(&its, ScrollbarAxis::Vertical, at, window, cx))
+    };
+    let paint = move |_, mut bar: AnyElement, window: &mut Window, cx: &mut App| {
+        window.with_id(same, |window| bar.paint(window, cx));
+    };
     // Without a place of its own it would come after the list, where nobody sees it.
-    let bar = canvas(place, |_, mut bar, window, cx| bar.paint(window, cx)).absolute().inset_0();
+    let bar = canvas(place, paint).absolute().inset_0();
     let edge = move |at, (), window: &mut Window, cx: &mut App| scroll_edge(at, -handle.offset().y, window, cx);
     let edge = canvas(|_, _, _| {}, edge).absolute().inset_0();
     div().relative().size_full().child(list).child(edge).child(bar)
 }
 
 /// The bar of a box, laid out and ready to paint. It stays out of the round corners of the window and away from its tools.
-fn bar(
-    handle: &(impl ScrollbarHandle + Clone),
+fn bar<H: ScrollbarHandle + Clone>(
+    handle: &H,
     axis: ScrollbarAxis,
     at: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let since = window.use_state(cx, |_, cx| {
-        let again = async move |this: WeakEntity<Instant>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(GREETING).await;
-            this.update(cx, |_, cx| cx.notify()).ok();
-        };
-        cx.spawn(again).detach();
-        Instant::now()
-    });
-    let mode = if since.read(cx).elapsed() < GREETING { ScrollbarMode::Always } else { ScrollbarMode::Hover };
     let room = clear_of_frame(at, window, cx);
     // It can be shorter than the box, and still gets to its end together with it.
     let whole = room.size + handle.content_size() - handle.viewport_bounds().size;
-    let bar = Scrollbar::new(handle).axis(axis).mode(mode).viewport_bounds(room).scroll_size(whole);
+    let now = Bar { handle: handle.clone(), axis, room, whole, greets: true };
+    let known = |known: Option<Entity<Bar<H>>>, _: &mut Window| {
+        let bar = match known {
+            Some(bar) => {
+                bar.aside(cx, |bar, cx| bar.goes_with(now, cx));
+                bar
+            }
+            None => cx.new(|cx| now.greet(cx)),
+        };
+        (bar.clone(), bar)
+    };
+    let bar = window.with_global_id("bar".into(), |id, window| window.with_element_state(id, known));
+    // The box around it is what lets it be drawn again without the page. The outermost part of something that is laid out
+    // on its own can't be.
+    let bar = div().size_full().child(bar.cached(StyleRefinement::default().size_full()));
     let mut bar = bar.into_any_element();
     bar.prepaint_as_root(room.origin, room.size.into(), window, cx);
     bar
+}
+
+/// The bar is a view of its own. When it fades, gets wider under the pointer or is dragged, only the bar is drawn again,
+/// and not the page that it belongs to.
+struct Bar<H> {
+    handle: H,
+    axis: ScrollbarAxis,
+    room: Bounds<Pixels>,
+    whole: Size<Pixels>,
+    /// Whether its page has just opened.
+    greets: bool,
+}
+
+impl<H: ScrollbarHandle + Clone> Bar<H> {
+    fn greet(self, cx: &mut Context<Self>) -> Self {
+        let done = async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(GREETING).await;
+            let done = |this: &mut Self, cx: &mut Context<Self>| {
+                this.greets = false;
+                cx.notify();
+            };
+            this.update(cx, done).ok();
+        };
+        cx.spawn(done).detach();
+        self
+    }
+
+    /// It can have another box now, or another place.
+    fn goes_with(&mut self, now: Self, cx: &mut Context<Self>) {
+        if (self.axis, self.room, self.whole) != (now.axis, now.room, now.whole) {
+            cx.notify();
+        }
+        *self = Self { greets: self.greets, ..now };
+    }
+}
+
+impl<H: ScrollbarHandle + Clone> Render for Bar<H> {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let mode = if self.greets { ScrollbarMode::Always } else { ScrollbarMode::Hover };
+        Scrollbar::new(&self.handle).axis(self.axis).mode(mode).viewport_bounds(self.room).scroll_size(self.whole)
+    }
 }
 
 /// The part of a page that somebody looks for by its name.
@@ -273,7 +328,7 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
         self.inside().id()
     }
 
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+    fn source_location(&self) -> Option<&'static Location<'static>> {
         self.inside().source_location()
     }
 
@@ -326,7 +381,8 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
         let (above, below) = (clear(corners.top_right), clear(corners.bottom_right));
         let bar = self.has_bar.then(|| {
             let room = size(bounds.size.width, (bounds.size.height - above - below).max(px(0.)));
-            bar(handle, self.axis, Bounds::new(bounds.origin + point(px(0.), above), room), window, cx)
+            let room = Bounds::new(bounds.origin + point(px(0.), above), room);
+            window.with_id_beside("around", |window| bar(handle, self.axis, room, window, cx))
         });
         (inside, bar)
     }
@@ -359,7 +415,7 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
             scroll_edge(bounds, gone, window, cx);
         }
         if let Some(bar) = bar {
-            bar.paint(window, cx);
+            window.with_id_beside("around", |window| bar.paint(window, cx));
         }
     }
 
