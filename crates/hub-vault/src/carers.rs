@@ -36,6 +36,18 @@ impl Vault {
         Ok(people.into_iter().collect())
     }
 
+    /// Whether a user decides for this account, or uses it.
+    pub async fn decides_for_account(&self, user: Uuid, account: Uuid) -> Result<bool> {
+        let person: Option<Uuid> = sqlx::query_scalar("select person_id from accounts where id = $1")
+            .bind(account)
+            .fetch_optional(&self.pool)
+            .await?;
+        match person {
+            Some(person) => Ok(!self.decides_for(user, &[person]).await?.is_empty()),
+            None => Ok(false),
+        }
+    }
+
     /// The people who look after somebody, by whom they look after.
     pub async fn carers(&self) -> Result<HashMap<Uuid, Vec<Uuid>>> {
         let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
@@ -102,6 +114,9 @@ impl Vault {
                 .await?
                 .ok_or(VaultError::NotFound)?;
         sqlx::query("delete from carers where person_id = $1").bind(person).execute(&mut *tx).await?;
+        for forget in ["delete from child_rules where user_id = $1", "delete from child_requests where user_id = $1"] {
+            sqlx::query(forget).bind(user).execute(&mut *tx).await?;
+        }
         event(&mut tx, user, "handed-over", &format!("by {}", by.username)).await?;
         tx.commit().await?;
         self.live.tell(To::Everyone, TOPIC);

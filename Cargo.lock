@@ -6946,6 +6946,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-adult-sites"
+version = "0.1.0"
+dependencies = [
+ "hub-sites",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "hub-agent"
 version = "0.1.0"
 dependencies = [
@@ -6958,6 +6966,7 @@ dependencies = [
  "data-encoding",
  "futures",
  "hub-accounts",
+ "hub-adult-sites",
  "hub-ai",
  "hub-atlas",
  "hub-attachments",
@@ -7370,6 +7379,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "futures",
+ "hub-adult-sites",
  "hub-crypto",
  "hub-internet",
  "hub-passkey",
@@ -8663,6 +8673,7 @@ dependencies = [
  "bytes",
  "htmd",
  "html-escape",
+ "hub-adult-sites",
  "hub-sites",
  "hub-words",
  "regex-lite",

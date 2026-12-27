@@ -4,6 +4,8 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 ## 0.5.0
 
+- Permissions for child accounts: you're asked before a child chats with people outside your home, shares something with them, connects an account, or lets the assistant order something or unlock a door. You allow or deny it in the notification, and on the child's page you choose what's always allowed. The child sees the same page.
+- The assistant opens no adult websites for a child. If it thinks that a child is in danger, it alerts the people who manage the account. The alert says why, and what the child wrote stays private.
 - Search finds pages, settings and buttons by what you call them, not only by their names. Type “bigger text”, “log out” or “stolen laptop”, in English or Norwegian. A typo in a long word is fine. If you put it another way, such as “nobody can hear me”, your hub works out what you mean. Search in Settings does the same.
 - Send a link to an album, a folder or a file to someone without an account: choose “Share” and then “Create link”. They view and download it in a browser, on any phone or computer. Everything is encrypted on its way, and locations of photos aren't shared. You choose when the link expires and can turn it off at any time. Privacy in Settings lists all links and how often they were opened. Your home needs a web address for this.
 - Search finds messages along with everything else, and has a filter for them. Click one to open the chat at that message. Search in Messages does the same. If you type someone's name, that person comes first. “Mum's birthday” works too, once you've added what someone is to you under “Add relation” on their page.

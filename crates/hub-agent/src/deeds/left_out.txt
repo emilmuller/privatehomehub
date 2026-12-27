@@ -344,9 +344,12 @@ PUT,DELETE /people/{id}/carers
 GET /people/{id}/devices
 DELETE /people/{id}/devices/{device}
 POST /people/{id}/password-link
+GET /people/{id}/permissions
+PUT /people/{id}/permissions/{area}
 GET,PUT,DELETE /people/{id}/picture
 GET,PUT /contacts/{id}/picture
 PUT /contacts/{id}/picture/person/{person}
+POST,DELETE /people/{id}/requests/{request}
 PUT /people/{id}/role
 POST /photos/order/waiting/{space}
 PUT /search/models
@@ -359,6 +362,7 @@ POST /wiki/{of}/questions/{id}
 POST /chats
 GET,POST /chats/archive
 GET /chats/calls
+POST /chats/contacts/ask
 GET /chats/guests
 PUT /chats/identity
 GET /chats/signals

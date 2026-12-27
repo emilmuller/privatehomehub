@@ -3,6 +3,7 @@ use futures::{StreamExt, TryStreamExt, future::BoxFuture};
 use hub_blobs::{BlobId, ByteStream, Candidate, Inventory, Key, Ledger, Store};
 use hub_homes::Parcel;
 use hub_protocol::{HubKey, chats::Address};
+use hub_vault::VaultError;
 use uuid::Uuid;
 
 use crate::{Messages, MessagesError, Result, Sender, chats::touch};
@@ -65,6 +66,9 @@ impl Messages {
         .bind(&me.address.home.0[..])
         .fetch_one(&self.0.pool)
         .await?;
+        if !self.locked(me.address, Some(chat)).await?.is_empty() {
+            return Err(VaultError::NeedsPermission.into());
+        }
         if may || self.has_old_chat(me, chat).await? {
             self.open_file(chat, id).await
         } else {

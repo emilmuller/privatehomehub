@@ -9,6 +9,7 @@ mod apps;
 mod attachments;
 mod calendar;
 mod chats;
+mod children;
 mod clinic;
 mod coding;
 mod companies;

@@ -38,6 +38,7 @@ use super::{
     child::{self, Child},
     first_name,
     one_line::{OneLine, Saved},
+    permissions::{self, Permissions},
     ways::{self, Whose},
     wiki,
 };
@@ -75,6 +76,8 @@ pub struct Person {
     care: Entity<Care>,
     /// Only for the account of a child that whoever looks manages.
     child: Option<Entity<Child>>,
+    /// The same, and the child sees it too.
+    permissions: Option<Entity<Permissions>>,
     /// The day they were born, as long as nobody has said it.
     birthday: Entity<OneLine>,
     asks_birthday: bool,
@@ -135,6 +138,7 @@ impl Person {
             belonging: cx.new(|cx| Belonging::new(id, Is::Person, window, cx)),
             care,
             child: None,
+            permissions: None,
             birthday,
             asks_birthday: false,
             is_child: None,
@@ -346,9 +350,9 @@ impl Person {
                 });
                 let after = match is_child {
                     true => format!(
-                        "{managed_by}, also after {name} signs in: name and picture, contacts in other homes, devices \
-                         and a lost password. {name}'s messages, email and files stay private, but whoever resets the \
-                         password can sign in."
+                        "{managed_by}, also after {name} signs in: profile, permissions, devices and a lost password. \
+                         {name} needs permission to chat with people outside your home, for example. {name}'s messages, \
+                         email and files stay private, but whoever resets the password can sign in."
                     ),
                     false => format!(
                         "{name} chooses a password and keeps everything that's here. After that, only {name} can edit \
@@ -459,6 +463,12 @@ impl Render for Person {
             Some(Some(person)) => child::part(&mut self.child, person, people.as_deref().unwrap_or_default(), cx),
             _ => None,
         };
+        let permissions = match &person {
+            Some(Some(person)) => {
+                permissions::part(&mut self.permissions, person, people.as_deref().unwrap_or_default(), cx)
+            }
+            _ => None,
+        };
         let child = child.map(|child| part("Child account", child.into_any_element()));
         let there = person.as_ref().and_then(Option::as_ref);
         let ways = there.and_then(|person| self.ways(person, cx));
@@ -485,6 +495,7 @@ impl Render for Person {
                 .child(smooth("wiki").in_gap(px(28.)).children(wiki))
                 .child(AttachmentList::group(&self.attachments, cx))
                 .child(smooth("additions").in_gap(px(28.)).children(additions))
+                .child(smooth("permissions").in_gap(px(28.)).children(permissions))
                 .child(smooth("child").in_gap(px(28.)).children(child))
                 .child(smooth("next").child(self.next.clone()))
                 .child(part("Photos", smooth("photos").child(self.photos.clone()).into_any_element()))

@@ -33,6 +33,7 @@
 //! - [`activity`] says what people and the hub did. [`search`] makes lines of what the hub has found.
 //! - [`to_add`] says what a sentence is as a task, and on which list it goes.
 //! - [`people`] finds somebody by name or email address.
+//! - [`children`] says what a child has asked for, and what whoever manages it has said.
 //! - [`updates`] says how it stands with new versions of the hub.
 //! - [`kinds`] calls the kind of a thing by its name.
 //! - [`pending`] holds what somebody did until the hub says it too, so that nothing flickers.
@@ -47,6 +48,7 @@ pub mod calendar;
 pub mod called;
 pub mod calls;
 pub mod chat;
+pub mod children;
 pub mod choosing;
 pub mod collage;
 pub mod conversation;

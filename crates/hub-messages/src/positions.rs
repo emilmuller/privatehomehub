@@ -66,8 +66,10 @@ impl Messages {
         .bind(me.address.account)
         .fetch_all(&self.0.pool)
         .await?;
+        let locked = self.locked(me.address, None).await?;
+        let members = members.into_iter().filter(|(chat, ..)| !locked.contains(chat));
         let members: HashSet<(Uuid, Address)> =
-            members.into_iter().map(|(chat, home, account)| (chat, Address { home: hub_key(home), account })).collect();
+            members.map(|(chat, home, account)| (chat, Address { home: hub_key(home), account })).collect();
         self.forget_old_positions();
         let kept = self.kept();
         let there = kept.iter().filter(|((chat, _), kept)| members.contains(&(*chat, kept.from.address)));

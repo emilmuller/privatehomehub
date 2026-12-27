@@ -59,7 +59,7 @@ use crate::{
     arrivals::{self, Arrivals},
     auth,
     away::{self, Away},
-    circles, data, emergency, live, manage, passkeys, place,
+    children, circles, data, emergency, live, manage, passkeys, place,
     relay::{self, Relay},
     restore::{self, Restore},
     sign_ins,
@@ -196,6 +196,7 @@ pub fn router(app: &App) -> Router {
         .merge(access::router())
         .merge(data::router())
         .merge(emergency::router())
+        .merge(children::router())
         .merge(place::router())
         .merge(start_by_itself::router())
         .merge(away::router())

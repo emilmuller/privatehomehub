@@ -529,7 +529,10 @@ impl Agents {
         if self.0.books.is_there(FAMILY).await? {
             accounts.push(self.keeper().await?);
         }
-        let chats = self.0.shared.post.chats().map(|chats| chats.shared_with(viewer.user)).unwrap_or_default();
+        let chats = match self.0.shared.post.chats() {
+            Some(chats) => chats.shared_with(viewer.user).await,
+            None => vec![],
+        };
         let chats: HashSet<Uuid> = chats.into_iter().map(|chat| chat.id).collect();
         let is_theirs = |account: &Arc<Account>| account.chat().is_some_and(|chat| chats.contains(&chat.room().chat));
         accounts.extend(self.opened().into_iter().filter(is_theirs));

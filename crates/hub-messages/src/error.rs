@@ -82,6 +82,7 @@ impl From<MessagesError> for ApiError {
                 Self::new(ProblemCode::NotSupported, "The other home's hub doesn't support this")
             }
             MessagesError::BadRequest(why) => Self::bad_request(why),
+            MessagesError::Vault(error) => error.into(),
             other => Self::internal(other),
         }
     }

@@ -1336,6 +1336,13 @@ impl Books {
         .await
     }
 
+    /// The calls that whoever manages a child has to allow.
+    pub async fn waiting_for_carers(&self) -> Result<Vec<Uuid>> {
+        let calls = "select id from calls where state = 'waiting' and answer is null
+                         and json_array_length(coalesce(waits_for->'decided_by', '[]')) > 0 order by id";
+        sqlx::query_scalar(calls).fetch_all(&self.pool).await
+    }
+
     /// Lets a call begin once more that waits for an answer, because there is something else to ask now, or nothing.
     /// Returns its conversation.
     pub async fn ask_anew(&self, id: Uuid) -> Result<Option<Uuid>> {

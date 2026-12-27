@@ -6,7 +6,7 @@
 //! What the AI remembers of a chat belongs to exactly the people who were in it. When somebody joins, the chat gets a
 //! new [`Room::memory`] and the AI starts afresh, so it cannot tell them what was said before they came.
 
-use std::{borrow::Cow, sync::Arc};
+use std::sync::Arc;
 
 use anyhow::Context;
 use hub_home::Asking;
@@ -687,7 +687,13 @@ fn is_asking(call: &StoredCall) -> bool {
 }
 
 pub fn question(call: &StoredCall) -> Option<String> {
-    call.waits_for.as_ref()?.asks().map(Cow::into_owned)
+    let waits_for = call.waits_for.as_ref()?;
+    let question = waits_for.asks()?;
+    // Nobody waits for the yes of a child then.
+    Some(match waits_for.decided_by() {
+        [] => question.into_owned(),
+        who => format!("{question} (Only {} can allow this)", hub_words::or(who).unwrap_or_default()),
+    })
 }
 
 fn answered(asked: &str, written: &str) -> String {
@@ -712,8 +718,22 @@ static TRIAL: Trial = Trial {
     otherwise: "other",
 };
 
+/// What a child says is no answer to something that somebody else decides for it.
 async fn answer_to(account: &Account, call: &StoredCall, said: &[&Said]) -> anyhow::Result<Option<Answer>> {
-    let written: Vec<_> = said.iter().map(|said| format!("{}: {}", said.name, said.in_full())).collect();
+    let area = tools::find(account, &call.call.name).and_then(|tool| tool.care_area());
+    let mut written = Vec::new();
+    for said in said {
+        let counts = match (area, said.account) {
+            (Some(area), Some(user)) => account.hub.carers.decides(user, area).await?,
+            _ => true,
+        };
+        if counts {
+            written.push(format!("{}: {}", said.name, said.in_full()));
+        }
+    }
+    if written.is_empty() {
+        return Ok(None);
+    }
     let written = written.join("\n");
     let asked = question(call).unwrap_or_default();
     let asks = Asks::among(answered(&asked, &written), &["yes", "no", "other"]).after(&TRIAL);

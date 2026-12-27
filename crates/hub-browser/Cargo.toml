@@ -10,6 +10,7 @@ publish.workspace = true
 base64.workspace = true
 futures.workspace = true
 hub-crypto.workspace = true
+hub-adult-sites.workspace = true
 hub-internet.workspace = true
 hub-protocol.workspace = true
 hub-sealed.workspace = true

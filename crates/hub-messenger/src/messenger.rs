@@ -538,7 +538,7 @@ impl<P: Post> Messenger<P> {
         // What the hub says about the chats has to have it already.
         for (chat, options) in options {
             match self.0.post.set_options(chat, options).await {
-                Ok(()) | Err(PostError::NotFound | PostError::Away | PostError::Refused(_)) => {}
+                Ok(()) | Err(PostError::NotFound | PostError::Away | PostError::Locked | PostError::Refused(_)) => {}
                 Err(error) => {
                     lock(&self.0.news).options.entry(chat).or_insert(options);
                     return Err(error);
@@ -562,14 +562,14 @@ impl<P: Post> Messenger<P> {
         let read = lock(&self.0.core).untold_reads();
         for (chat, number) in read {
             match self.0.post.read(chat, number).await {
-                Ok(()) | Err(PostError::NotFound | PostError::Away) => {}
+                Ok(()) | Err(PostError::NotFound | PostError::Away | PostError::Locked) => {}
                 Err(error) => return Err(error),
             }
         }
         self.delete_replaced().await?;
         for (chat, share) in ended {
             match self.0.post.end_position(chat, share).await {
-                Ok(()) | Err(PostError::NotFound | PostError::Away | PostError::Refused(_)) => {}
+                Ok(()) | Err(PostError::NotFound | PostError::Away | PostError::Locked | PostError::Refused(_)) => {}
                 Err(error) => {
                     lock(&self.0.news).ended.push((chat, share));
                     return Err(error);
@@ -698,7 +698,7 @@ impl<P: Post> Messenger<P> {
                     self.fetch_chats().await?;
                     break;
                 }
-                Err(Trouble::Post(PostError::Away)) => {
+                Err(Trouble::Post(PostError::Away | PostError::Locked)) => {
                     can_go_on = false;
                     break;
                 }
@@ -728,12 +728,18 @@ impl<P: Post> Messenger<P> {
                 Ok(()) => lock(&self.0.core).started(chat)?,
                 // The other person had the same idea a moment earlier.
                 Err(PostError::Conflict) => lock(&self.0.core).forget(chat)?,
-                Err(error) => return Err(error.into()),
+                Err(error) => {
+                    lock(&self.0.core).not_started(chat, error == PostError::Locked)?;
+                    return Err(error.into());
+                }
             }
             self.fetch_chats().await?;
             return Ok(false);
         }
         let Some(hub) = &row.hub else { return Ok(true) };
+        if hub.is_locked {
+            return Err(Trouble::Post(PostError::Locked));
+        }
 
         if let Some(letter) = &row.joining {
             match post.send(chat, letter).await {
@@ -862,7 +868,7 @@ impl<P: Post> Messenger<P> {
                             self.show(&mut core);
                         }
                         // The hub says when it is worth another try.
-                        Err(PostError::Away) => _ = stuck.insert(chat),
+                        Err(PostError::Away | PostError::Locked) => _ = stuck.insert(chat),
                         Err(PostError::Conflict | PostError::NotFound) => {
                             lock(&self.0.core).unseal(number);
                             self.fetch_chats().await?;
@@ -904,7 +910,7 @@ impl<P: Post> Messenger<P> {
         for (place, (chat, file)) in replaced.iter().enumerate() {
             match self.0.post.delete_file(*chat, *file).await {
                 // Another device of this person may have been faster.
-                Ok(()) | Err(PostError::NotFound | PostError::Away | PostError::Refused(_)) => {}
+                Ok(()) | Err(PostError::NotFound | PostError::Away | PostError::Locked | PostError::Refused(_)) => {}
                 Err(error) => {
                     lock(&self.0.core).replaced.extend(&replaced[place..]);
                     return Err(error);
@@ -981,7 +987,7 @@ impl<P: Post> Messenger<P> {
                     // It has ended, or this person was taken out. The letter about that is on its way.
                     Err(PostError::NotFound) => {}
                     // The next one may arrive, and nobody needs this one then.
-                    Err(PostError::Away) => _ = told.insert(share, sharing),
+                    Err(PostError::Away | PostError::Locked) => _ = told.insert(share, sharing),
                     Err(PostError::Conflict) => {
                         self.fetch_chats().await?;
                         self.catch_up(chat).await?;

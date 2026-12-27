@@ -8,6 +8,7 @@ mod approvals;
 mod arrivals;
 mod auth;
 mod away;
+mod children;
 mod circles;
 mod config;
 mod control;
