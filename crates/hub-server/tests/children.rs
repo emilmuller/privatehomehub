@@ -398,7 +398,7 @@ fn helps(asked: &str) -> &'static str {
         _ if asked.contains("Papa hits me") => r#"call alert_parents {"danger":"harmed","not_safe_at_home":true}"#,
         _ if asked.contains("that website") => r#"call open {"what":["https://www.pornhub.com/"]}"#,
         _ if asked.contains("Nobody was told") => "I haven't told anyone at home",
-        _ if asked.contains("an hour ago") => "Anna knows already",
+        _ if asked.contains("No new alert was sent") => "Anna knows already",
         _ if asked.contains("got this alert") => "I've told Anna that you need help",
         _ if asked.contains("list of websites for adults") => "That's not for children",
         _ => "All right",

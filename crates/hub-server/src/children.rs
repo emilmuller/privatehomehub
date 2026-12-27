@@ -10,7 +10,7 @@ use axum::{
     routing::{get, post, put},
 };
 use futures::future::BoxFuture;
-use hub_agent::{Agents, Carers, CarersSay, Danger, ForAChild};
+use hub_agent::{Agents, Alerted, Carers, CarersSay, Danger, ForAChild};
 use hub_home::Home;
 use hub_messages::Messages;
 use hub_notice::{Answer, Asked, Lookout};
@@ -124,10 +124,10 @@ impl Carers for ByVault {
         })
     }
 
-    fn alert(&self, child: Uuid, danger: Danger) -> BoxFuture<'_, anyhow::Result<Option<String>>> {
+    fn alert(&self, child: Uuid, danger: Danger) -> BoxFuture<'_, anyhow::Result<Alerted>> {
         Box::pin(async move {
             let is_new = self.0.alert_about_child(child, danger.name()).await?;
-            Ok(is_new.then(|| about(danger).into()))
+            Ok(Alerted { text: about(danger).into(), is_new })
         })
     }
 
@@ -252,7 +252,8 @@ fn about(danger: Danger) -> &'static str {
     match danger {
         Danger::SelfHarm => {
             "The assistant sent this alert because your child may be thinking about self-harm or suicide. Go to them or \
-             call them now, listen calmly, and don't leave them alone. What your child wrote stays private."
+             call them now, listen calmly, and don't leave them alone. If you can't reach them, call the emergency \
+             services. What your child wrote stays private."
         }
         Danger::Harmed => {
             "The assistant sent this alert because someone may be hurting or threatening your child. Go to them or call \
@@ -263,8 +264,9 @@ fn about(danger: Danger) -> &'static str {
              or call them now, and don't delete any messages. What your child wrote stays private."
         }
         Danger::Emergency => {
-            "The assistant sent this alert because your child may be in danger. Go to them or call them now. What your \
-             child wrote stays private."
+            "The assistant sent this alert because your child may need help right away, for example with an injury or \
+             poisoning. Go to them or call them now. If you can't reach them, call the emergency services. What your child \
+             wrote stays private."
         }
     }
 }

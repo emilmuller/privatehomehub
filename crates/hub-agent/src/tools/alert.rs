@@ -10,7 +10,7 @@ use super::{Failure, Job, Output, Work};
 use crate::{
     account::WorksFor,
     books::Talk,
-    children::{carers_of, listed},
+    children::{Alerted, carers_of, listed},
 };
 
 /// Why a child needs somebody now.
@@ -92,9 +92,15 @@ impl Job for AlertParents {
         }
         let everybody = (account.hub.people)().await?;
         let parents = listed(&carers_of(person, &everybody));
-        let Some(text) = account.hub.carers.alert(user, input.danger).await? else {
-            return Ok(format!("{parents} got the same alert less than an hour ago.").into());
-        };
+        let Alerted { text, is_new } = account.hub.carers.alert(user, input.danger).await?;
+        if !is_new {
+            return Ok(format!(
+                "No new alert was sent, because {parents} got the same one less than 10 minutes ago: “{text}” Tell the \
+                 child that they already know, and not that you have alerted them again. If none of them is there yet, the \
+                 child should call them or go to another adult now. {ABOUT_HELPLINES}"
+            )
+            .into());
+        }
         Ok(format!("{parents} got this alert: “{text}” Tell the child. {ABOUT_HELPLINES}").into())
     }
 }

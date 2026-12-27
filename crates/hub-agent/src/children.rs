@@ -39,6 +39,15 @@ pub enum CarersSay {
     Nothing,
 }
 
+/// What came of an alert.
+#[derive(Debug, Clone)]
+pub struct Alerted {
+    /// What they read.
+    pub text: String,
+    /// They got it now. Otherwise they had the same one a moment ago.
+    pub is_new: bool,
+}
+
 /// Those who manage children. The hub knows who they are and what they have said.
 pub trait Carers: Send + Sync {
     fn is_child(&self, user: Uuid) -> BoxFuture<'_, anyhow::Result<bool>>;
@@ -49,8 +58,8 @@ pub trait Carers: Send + Sync {
     /// What they say to this. Asks them if they have not been asked yet.
     fn ask<'a>(&'a self, child: Uuid, wish: ForAChild<'a>) -> BoxFuture<'a, anyhow::Result<CarersSay>>;
 
-    /// Tells them that a child needs them now, and returns what they read. None if they had the same alert a moment ago.
-    fn alert(&self, child: Uuid, danger: Danger) -> BoxFuture<'_, anyhow::Result<Option<String>>>;
+    /// Tells them that a child needs them now.
+    fn alert(&self, child: Uuid, danger: Danger) -> BoxFuture<'_, anyhow::Result<Alerted>>;
 
     /// It has happened or won't any more, so nobody has to answer, and a yes does not count for another time.
     fn is_over<'a>(&'a self, child: Uuid, area: ChildArea, key: &'a str) -> BoxFuture<'a, anyhow::Result<()>>;
