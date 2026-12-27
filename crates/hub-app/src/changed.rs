@@ -90,7 +90,7 @@ fn changed_thing(at: usize, thing: &ChangedThing, audience: Option<Audience>, no
     });
     let access = audience.zip(thing.id).filter(|_| thing.how != How::Deleted).map(|(audience, id)| {
         let sign = SharedString::from(format!("changed-access-{id}"));
-        div().flex_none().self_center().child(AccessChip::new(sign, Named::thing(id), audience).plain())
+        div().flex_none().child(AccessChip::new(sign, Named::thing(id), audience).plain())
     });
     let there = thing.id.filter(|_| now.is_there(thing));
     let way = there.zip(audience).and_then(|(id, audience)| {
@@ -105,7 +105,7 @@ fn changed_thing(at: usize, thing: &ChangedThing, audience: Option<Audience>, no
     };
     let head = div()
         .flex()
-        .items_baseline()
+        .items_center()
         .gap(px(8.))
         .child(name)
         .child(div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(how))
