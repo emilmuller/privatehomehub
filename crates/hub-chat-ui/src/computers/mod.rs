@@ -186,7 +186,7 @@ fn line(computer: &KnownComputer, is_first: bool, is_last: bool, cx: &App) -> An
         .children(who)
         .children(more)
         .on_click(|_, _, cx: &mut App| cx.stop_propagation());
-    let color = if computer.is_on { c.accent_text } else { c.text_tertiary };
+    let color = if computer.is_on { c.text_secondary } else { c.text_tertiary };
     let radius = style.metrics.card_radius;
     div()
         .id(key("computer"))
