@@ -38,7 +38,7 @@ pub struct ShowInput {
     #[serde(default)]
     #[expect(dead_code, reason = "The conversation takes it from the call while it is still being written")]
     answer: Option<String>,
-    /// What it shows, in a few words for people, such as "What is left to pack".
+    /// What it shows, in a few words for people.
     title: String,
     /// The database that sql works with. Leave it out if it needs none. Every other one can also read home with family_sql.
     #[serde(default)]

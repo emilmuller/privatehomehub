@@ -28,7 +28,7 @@ use hub_pages_ui::{
 use hub_ui::{
     ActiveStyle, Backdrop, Button, Icon, Kind, Menu, OnGlass, Picked, RightClickMenu, Scrolls, StyledText, TILE_RADIUS,
     Tools, app_window_options, buttons_without_maximize, capsule, clear_glass, drag_area, menu, motion::Appears,
-    over_photo, screen_in_use, wide,
+    over_photo, screen_in_use, set_size, wide,
 };
 use hub_widgets_ui::{Offer, has_offers, offer_no_more};
 
@@ -309,7 +309,7 @@ impl Finder {
         let least = if self.has_words(cx) { FOUND } else { px(0.) };
         let wanted = wanted.max(least).min(most(window, cx));
         if self.high.replace(wanted) != Some(wanted) && wanted != window.viewport_size().height {
-            window.defer(cx, move |window, _| window.resize(size(window.viewport_size().width, wanted)));
+            window.defer(cx, move |window, cx| set_size(size(window.viewport_size().width, wanted), window, cx));
         }
     }
 

@@ -19,7 +19,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     draw::Draw,
-    icon,
+    icon, icon_of,
     live::{Live, OnWidget, Room},
     paint::{ink, paint},
 };
@@ -283,7 +283,10 @@ impl Draw<'_, '_, '_> {
         let at_rest = (is_narrow && !item.buttons.is_empty() && !ends.is_empty())
             .then(|| div().flex().items_center().gap(px(14.)).children(ends.drain(..)));
         let buttons = self.small_buttons(item, key, &group, at_rest);
-        let text = item.text.clone().map(|text| div().min_w_0().text_caption(&style).truncate().child(text));
+        // What does not open has no other place where people could read the rest.
+        let is_whole = item.press.is_none();
+        let fit = |words: Div| if is_whole { words.line_clamp(MOST_LINES) } else { words.truncate() };
+        let text = item.text.clone().map(|text| fit(div().min_w_0().text_caption(&style)).child(text));
         // They would leave no room for the title.
         let (below, beside) = if takes_links { (vec![], links) } else { (links, vec![]) };
         let has_more = text.is_some() || !below.is_empty();
@@ -298,32 +301,26 @@ impl Draw<'_, '_, '_> {
             .m(ROOM)
             .px(CARD_EDGE - ROOM)
             .rounded(style.metrics.card_radius - ROOM)
-            .py(px(4.))
+            .py(px(if is_whole { 7. } else { 4. }))
             .children(self.tick(item, checked, key))
             .children(front(item, done, &style, self.cx).or_else(|| (faces > 0).then(|| nobody(&style))).map(|front| {
                 // All titles begin at the same place.
                 div().flex().flex_none().when(faces > 0, |this| this.w(width_of(faces))).child(front)
             }))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(1.))
-                    .child(title(item, done, &style).truncate())
-                    .when(has_more, |this| {
-                        this.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .min_w_0()
-                                .children(text)
-                                .children(below.into_iter().map(|(_, link)| link)),
-                        )
-                    }),
-            )
+            .child(div().flex().flex_col().flex_1().min_w_0().gap(px(1.)).child(fit(title(item, done, &style))).when(
+                has_more,
+                |this| {
+                    this.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .min_w_0()
+                            .children(text)
+                            .children(below.into_iter().map(|(_, link)| link)),
+                    )
+                },
+            ))
             .children(buttons)
             .children(beside.into_iter().map(|(_, link)| link))
             .children(ends.into_iter().map(|end| div().flex_none().child(end)));
@@ -394,8 +391,8 @@ impl Draw<'_, '_, '_> {
                 cx.stop_propagation();
                 page.press_button(&place, &pressed, window, cx);
             });
-            drawn.push(match &button.icon {
-                Some(name) => Button::icon_only(id, icon(name), button.label.clone()).on_click(go),
+            drawn.push(match icon_of(button) {
+                Some(icon) => Button::icon_only(id, icon, button.label.clone()).on_click(go),
                 None => Button::new(id, button.label.clone()).on_click(go),
             });
         }
@@ -562,6 +559,9 @@ fn title(item: &Item, done: bool, style: &Style) -> Div {
     let c = &style.colors;
     div().text_body(style).when(done, |this| this.text_color(c.text_tertiary).line_through()).child(item.title.clone())
 }
+
+/// More than this is not a line of a list any more.
+const MOST_LINES: usize = 8;
 
 const FACE: Pixels = LEAST_FACE;
 /// How far each lies over the one before.
