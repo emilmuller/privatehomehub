@@ -430,6 +430,7 @@ fn measure_text(
         && truncate_width.is_none()
         && text_layout.truncate_width.is_none()
     {
+        crate::fast::baseline::note(&text_layout.lines, line_height);
         return size;
     }
 
@@ -528,6 +529,7 @@ fn measure_text(
         size.height += line_size.height;
         size.width = size.width.max(line_size.width).ceil();
     }
+    crate::fast::baseline::note(&lines, line_height);
     layout.0.borrow_mut().replace(TextLayoutInner {
         lines,
         len,

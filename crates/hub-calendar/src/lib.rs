@@ -271,10 +271,7 @@ pub async fn move_in(home: &Home, audience: Audience) -> Result<()> {
 /// What nobody looks for, or what only this program understands.
 const NOT_FOUND: &[(&str, &[&str])] = &[
     ("calendars", &["color", "icon", "content", "version"]),
-    (
-        "events",
-        &["color", "icon", "repeat", "skipped", "busy", "status", "reminders", "uid", "file", "version", "meeting"],
-    ),
+    ("events", &["color", "icon", "skipped", "busy", "status", "reminders", "uid", "file", "version", "meeting"]),
     ("followed_calendars", &["*"]),
     ("imported_events", &["*"]),
     ("offered_calendars", &["*"]),

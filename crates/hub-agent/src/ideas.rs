@@ -14,8 +14,8 @@ use hub_notice::{Answer as Noticed, Asked, Lookout, Reaction};
 use hub_protocol::{
     access::Saved,
     ai::{
-        AiEvent, Answer, Autonomy, AutonomySettings, ChooseLevel, HouseholdAutonomy, Idea, IdeaOutcome, Ideas, NOT_NOW,
-        Report, Suggestion, Undone,
+        AiEvent, Answer, Autonomy, AutonomySettings, ChooseLevel, Conversation, ConversationKind, HouseholdAutonomy,
+        Idea, IdeaOutcome, Ideas, NOT_NOW, Report, Suggestion, Undone,
     },
     notices::{Does, Notice, Press, Pressed, Thing, ThingKind, Weight},
 };
@@ -31,7 +31,7 @@ use crate::{
     account::{Account, WorksFor},
     backs,
     books::{Body, Books, Entry, NewLetter, Origin, from_word, word},
-    clock, initiative, saved,
+    clock, initiative, saved, sentences, timer,
     tools::{self, ReportInput, SUGGEST, SuggestInput},
 };
 
@@ -203,6 +203,26 @@ pub fn is_wanted(output: &str) -> bool {
     output == THEY_WANT_IT
 }
 
+/// Whether somebody has pressed the button of something that takes no more thought, and it is not done yet. Then whoever made
+/// the plan also carries it out, and not a model that costs ten times as much.
+pub async fn is_simple_to_carry_out(account: &Account, talk: &Conversation) -> sqlx::Result<bool> {
+    if talk.kind != ConversationKind::Task || talk.task.is_some() {
+        return Ok(false);
+    }
+    sqlx::query_scalar(
+        "select exists (
+             select from ideas i join calls c using (conversation_id)
+             where i.conversation_id = $1 and i.outcome = 'wanted' and i.result is null
+                 and c.name = $2 and c.output = $3 and c.input ->> 'is_simple' = 'true'
+         )",
+    )
+    .bind(talk.id)
+    .bind(SUGGEST)
+    .bind(THEY_WANT_IT)
+    .fetch_one(&account.books.pool)
+    .await
+}
+
 /// What the AI has to know when somebody wants what it suggested.
 pub fn plan(path: &[Entry], input: &Value) -> String {
     let lead = path.iter().find_map(|entry| match &entry.body {
@@ -307,8 +327,20 @@ pub async fn forget_old_ones(account: &Arc<Account>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// What these were about is over or gone, so nobody has to answer them any more.
+/// What these were about is over or gone, so nobody has to answer them any more. What it still waited for doesn't matter
+/// either, such as the answer of somebody whom it has asked and who has written a comment instead.
 pub async fn are_over(account: &Arc<Account>, about: &Thing) -> anyhow::Result<()> {
+    let waiting: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "select s.id, i.conversation_id from ideas i join schedules s using (conversation_id)
+         where i.about = $1 and i.outcome is null and i.title = '' and s.enabled and s.source is null",
+    )
+    .bind(Json(about))
+    .fetch_all(&account.books.pool)
+    .await?;
+    for (schedule, talk) in waiting {
+        timer::unplan(account, schedule).await?;
+        finished(account, talk, "").await?;
+    }
     let done = sqlx::query("update ideas set until = now() where about = $1 and outcome is null and title <> ''")
         .bind(Json(about))
         .execute(&account.books.pool)
@@ -600,12 +632,14 @@ impl Latest {
     }
 }
 
-/// The first sentence, and the rest.
+/// The first sentence, and the rest. If the first one is too long for a title, the text has all of it again.
 fn headline(words: &str) -> (String, String) {
-    let end = words.find('\n').into_iter().chain(words.find(". ").map(|end| end + 1)).min().unwrap_or(words.len());
-    let (first, rest) = words.split_at(end);
-    let first = shortened(first.trim().trim_end_matches('.'), 100);
-    (first, rest.trim().to_owned())
+    const LONGEST: usize = 100;
+    let words = words.trim();
+    let (first, rest) = words.split_at(sentences::end_of_first(words));
+    let title = shortened(first.trim().trim_end_matches('.'), LONGEST);
+    let rest = if first.trim().chars().count() > LONGEST { words } else { rest };
+    (title, rest.trim().to_owned())
 }
 
 /// Offers to do such things without asking.
@@ -777,5 +811,16 @@ mod tests {
             parts("Done\n\nThere were two lists. I took the first."),
             "Done|There were two lists. I took the first."
         );
+        assert_eq!(
+            parts("Leo sees Dr. Holm on Monday. The form is in the red folder."),
+            "Leo sees Dr. Holm on Monday|The form is in the red folder."
+        );
+        assert_eq!(parts("Timen er 11. januar kl. 14. Husk skjemaet."), "Timen er 11. januar kl. 14|Husk skjemaet.");
+        let long = format!(
+            "The visit is in the calendar, with a note that {}. Undo it here.",
+            "someone has to be at home ".repeat(4).trim()
+        );
+        let (title, text) = headline(&long);
+        assert!(title.ends_with('…') && text == long, "nothing of it is lost: {title}|{text}");
     }
 }

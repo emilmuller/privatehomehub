@@ -33,6 +33,7 @@ mod programs;
 mod standing;
 mod teams;
 mod useful;
+mod wall;
 mod world;
 
 use std::{
