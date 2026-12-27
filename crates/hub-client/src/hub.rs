@@ -245,10 +245,33 @@ impl Hub {
         started: LoginStarted,
         device_key: &DeviceKey,
     ) -> Result<(SignedIn, ExportKey), Error> {
+        let (finish, export_key) = self.prove(login, started, device_key).await?;
+        Ok((self.post("/auth/login/finish", &finish).await?, export_key))
+    }
+
+    /// Only somebody who knows the password can say this.
+    async fn prove(
+        &self,
+        login: Login,
+        started: LoginStarted,
+        device_key: &DeviceKey,
+    ) -> Result<(LoginFinish, ExportKey), Error> {
         let (hub, device) = (self.key(), device_key.public_key());
         let result = slow(move || login.finish(&started.response.0, &hub, &device)).await?;
         let finish = LoginFinish { login_id: started.login_id, finalization: result.finalization.into() };
-        Ok((self.post("/auth/login/finish", &finish).await?, result.export_key))
+        Ok((finish, result.export_key))
+    }
+
+    /// The same for somebody who is signed in already.
+    pub(crate) async fn prove_password(
+        &self,
+        username: &str,
+        password: &str,
+        device_key: &DeviceKey,
+    ) -> Result<LoginFinish, Error> {
+        let (login, request) = Login::start(password).map_err(|_| Error::Protocol)?;
+        let started: LoginStarted = self.post("/auth/login/start", &login_start(username, request, device_key)).await?;
+        Ok(self.prove(login, started, device_key).await?.0)
     }
 
     pub(crate) async fn come_in(
