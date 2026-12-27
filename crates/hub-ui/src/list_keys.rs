@@ -326,7 +326,10 @@ impl ListKeys {
                 let by = way_to(bounds, scroll.bounds());
                 if by != px(0.) {
                     let offset = scroll.offset();
-                    scroll.set_offset(point(offset.x, offset.y - by));
+                    let y = offset.y - by;
+                    // Above the first rows there may be a heading, which nobody could get to with the keys.
+                    let is_near_top = by < px(0.) && -y < bounds.size.height * 4.;
+                    scroll.set_offset(point(offset.x, if is_near_top { px(0.) } else { y }));
                     window.request_animation_frame();
                 }
             },

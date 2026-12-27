@@ -25,6 +25,8 @@ alter table to_dos drop constraint if exists to_dos_repeat_of_fkey;
 alter table to_dos add column if not exists done_at timestamptz;
 alter table to_dos add column if not exists done_by uuid references people on delete set null;
 alter table to_dos add column if not exists created_at timestamptz not null default now();
+alter table to_dos add column if not exists turns text not null default 'fair';
+alter table to_dos add column if not exists turn_of uuid;
 create index if not exists to_dos_list_idx on to_dos (list);
 create index if not exists to_dos_due_idx on to_dos (due);
 create index if not exists to_dos_repeat_of_idx on to_dos (repeat_of);
@@ -64,7 +66,10 @@ comment on column to_dos.notes is 'What else matters for it, such as the account
 comment on column to_dos.who is
     'Who does it, or whose thing it is. If several people take turns, the one whose turn it is. Null if that is open or it is for everybody.';
 comment on column to_dos.people is
-    'Only if it is for more than one person. If it repeats, they take turns in this order, and the page moves who on to the next one. Otherwise they do it together, and who is null.';
+    'Only if it is for more than one person. If it repeats, they take turns in this order unless turns is together, and the page moves who on to the next one. Otherwise they do it together, and who is null.';
+comment on column to_dos.turns is
+    'How the people share what repeats. fair: whoever did it the longest ago is next, so it evens out after someone has stepped in. fixed: always in the same order, such as exactly every other week, whoever has stepped in. together: all of them each time, and who is null.';
+comment on column to_dos.turn_of is 'Whose turn it really is, while someone else does it this time. The page sets it.';
 comment on column to_dos.due is 'The day it should be done by. For what repeats, the next one.';
 comment on column to_dos.repeat is
     'How it repeats, like events.repeat, such as {"type": "rule", "rule": "FREQ=WEEKLY;BYDAY=SA"} for what has its days, such as the bins. With "after_done": true it is due again some time after it was done, such as {"type": "rule", "rule": "FREQ=WEEKLY;INTERVAL=2", "after_done": true} for cleaning or watering. Needs a day in due. Ticking it off on the page moves due on and leaves a row that is done. If one with its days is missed, due moves to the newest of them, so it is never there twice.';

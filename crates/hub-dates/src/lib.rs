@@ -8,6 +8,7 @@
 //! - [`sun_on`] knows when the sun comes up and goes down, anywhere, and [`sun_stands`] and [`moon_stands`] where they are.
 //! - [`night_lights`] knows when to go outside for the northern lights.
 //! - [`rule`] is a repeat as it stands in the fields of a form.
+//! - [`who`] reads who does a task.
 //! - [`read`] understands events the way people write them, in English and the languages in `languages`.
 
 pub mod catalogue;
@@ -25,6 +26,7 @@ pub mod rule;
 mod sky;
 mod sun;
 mod tasks;
+pub mod who;
 
 pub use days::{RuleDay, check_rule, rule_days};
 pub use describe::{describe, weekday_name};
