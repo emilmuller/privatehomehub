@@ -36,7 +36,8 @@ pub struct Shot {
     /// How far down the horizon is, from 0 to 1.
     pub horizon: f32,
     pub glass: Glass,
-    /// How far words reach from the upper left, from 0 to 1 to the right and down. It gets darker behind them.
+    /// How far words reach from the upper left, from 0 to 1 to the right and down, with as much room again after them. It
+    /// gets darker behind them, and the sun and the moon keep to the right of them.
     pub words: Option<[f32; 2]>,
 }
 
@@ -74,8 +75,13 @@ impl Shot {
     /// From where it comes up on one side to where it goes down on the other, and as high as it really is.
     fn place_of(&self, stand: Stand) -> [f32; 2] {
         let reach = stand.sets.clamp(20., 90.).to_radians().sin();
-        // With words on the left, the sun and the moon keep more to the right.
-        let (middle, wide) = if self.words.is_some() { (0.60, 0.36) } else { (0.5, 0.40) };
+        let (middle, wide) = match self.words {
+            Some([across, _]) => {
+                let from = f64::from(across / 2.).min(0.72);
+                ((from + 1.) / 2., (1. - from) / 2. - 0.04)
+            }
+            None => (0.5, 0.40),
+        };
         let aside = wide * stand.past.to_radians().sin() / reach;
         let x = middle + if self.is_south() { -aside } else { aside };
         let height = stand.height.to_radians();

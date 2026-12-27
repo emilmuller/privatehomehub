@@ -13,7 +13,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, HomeTile, Icon, LEAST_FACE, LineAbove, Nearby, OnGlass, Reachable, Scrolls,
-    Style, StyledText, Tick, glass, high, in_order, page_width, together, up_and_down, wide,
+    Style, StyledText, Tick, glass, high, in_order, page_width, up_and_down, wide,
 };
 use serde_json::{Map, Value};
 
@@ -244,10 +244,10 @@ impl Draw<'_, '_, '_> {
                         .child(count.to_string()),
                 )
         });
-        let has_people = items.iter().any(|item| item.person.is_some() || !item.people.is_empty());
+        let faces = items.iter().map(|item| shown_faces(people_of(item).count())).max().unwrap_or_default();
         let mut rows = Vec::new();
         for (number, (item, key)) in items.iter().zip(keys(items, path)).enumerate() {
-            let row = self.row(item, &key, has_people);
+            let row = self.row(item, &key, faces);
             rows.push((key, div().w_full().when(number > 0, |this| this.line_above(&style)).child(row)));
         }
         let rows = (!rows.is_empty())
@@ -255,7 +255,8 @@ impl Draw<'_, '_, '_> {
         div().flex().flex_col().w_full().gap(px(8.)).children(head).children(rows).into_any_element()
     }
 
-    fn row(&mut self, item: &Item, key: &str, has_people: bool) -> AnyElement {
+    /// `faces` is how many there are in front of the row that has the most of them.
+    fn row(&mut self, item: &Item, key: &str, faces: usize) -> AnyElement {
         let style = self.style.clone();
         let c = &style.colors;
         let checked = item.checked.map(|checked| self.page.ticked.get(key).copied().unwrap_or(checked));
@@ -292,7 +293,10 @@ impl Draw<'_, '_, '_> {
             .rounded(style.metrics.card_radius - ROOM)
             .py(px(4.))
             .children(self.tick(item, checked, key))
-            .children(front(item, done, &style, self.cx).or_else(|| has_people.then(|| nobody(&style))))
+            .children(front(item, done, &style, self.cx).or_else(|| (faces > 0).then(|| nobody(&style))).map(|front| {
+                // All titles begin at the same place.
+                div().flex().flex_none().when(faces > 0, |this| this.w(width_of(faces))).child(front)
+            }))
             .child(
                 div()
                     .flex()
@@ -548,7 +552,26 @@ fn title(item: &Item, done: bool, style: &Style) -> Div {
     div().text_body(style).when(done, |this| this.text_color(c.text_tertiary).line_through()).child(item.title.clone())
 }
 
-const FACE: Pixels = px(28.);
+const FACE: Pixels = LEAST_FACE;
+/// How far each lies over the one before.
+const OVER: Pixels = px(9.);
+/// How many there are at most. A number says how many more there are.
+const MOST: usize = 2;
+
+/// Those whose it is.
+fn people_of(item: &Item) -> impl Iterator<Item = &String> {
+    item.person.iter().chain(&item.people)
+}
+
+/// How many places are taken by the faces of this many people, with the number of the others.
+fn shown_faces(people: usize) -> usize {
+    if people > MOST { MOST + 1 } else { people }
+}
+
+/// How wide that is.
+fn width_of(faces: usize) -> Pixels {
+    FACE + (FACE - OVER) * faces.saturating_sub(1) as f32
+}
 
 /// Stands where the others have a portrait, so that all titles begin at the same place.
 fn nobody(style: &Style) -> AnyElement {
@@ -564,11 +587,22 @@ fn front(item: &Item, done: bool, style: &Style, cx: &App) -> Option<AnyElement>
     let c = &style.colors;
     let tint = item.color.map_or(c.accent_text, |color| ink(color, style));
     let face = |name: &String| Avatar::new(name.clone()).of(HomePeople::called(name, cx));
-    let people: Vec<&String> = item.person.iter().chain(&item.people).collect();
-    let drawn = if let [first, second, ..] = people[..] {
-        together(face(first), face(second), FACE, c.card).into_any_element()
-    } else if let [only] = people[..] {
-        face(only).size(FACE).into_any_element()
+    let people: Vec<&String> = people_of(item).collect();
+    let drawn = if !people.is_empty() {
+        // A line in the color of what is behind them parts each from the one before.
+        let place = |index: usize| {
+            let edge = px(if index > 0 { 2. } else { 0. });
+            div().flex_none().when(index > 0, |this| this.ml(-OVER - edge)).p(edge).rounded_full().bg(c.card)
+        };
+        let faces = people.iter().take(MOST).enumerate();
+        let faces = faces.map(|(index, name)| place(index).child(face(name).size(FACE)));
+        let more = people.len().checked_sub(MOST).filter(|more| *more > 0).map(|more| {
+            let more = div().text_caption(style).child(format!("+{more}"));
+            let more =
+                div().flex().items_center().justify_center().size(FACE).rounded_full().bg(c.subtle_hover).child(more);
+            place(MOST).child(more)
+        });
+        div().flex().items_center().children(faces.collect::<Vec<_>>()).children(more).into_any_element()
     } else if let Some(name) = &item.icon {
         div()
             .flex()

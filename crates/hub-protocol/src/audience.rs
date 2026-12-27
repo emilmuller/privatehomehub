@@ -133,8 +133,8 @@ impl Circle {
         NewChat::id_of(home, &Self::chat_seed(id))
     }
 
-    /// Its name, what it is made of, or who is in it: "Parents", "Football and Emma", "You and Kari", or "Everyone except
-    /// Leo". `circles` are those that `me` is in.
+    /// Its name, what it is made of, or who is in it: "Parents", "Football and Emma", "You and Kari", or "Everyone at
+    /// home except Leo". `circles` are those that `me` is in.
     pub fn label(&self, me: Uuid, home: &[(Uuid, String)], circles: &[Self]) -> String {
         if let Some(name) = &self.name {
             return name.clone();
@@ -152,7 +152,7 @@ impl Circle {
         if self.people.len() >= 3
             && let (Some((_, name)), None) = (without.next(), without.next())
         {
-            return format!("Everyone except {}", first_name(name));
+            return format!("Everyone at home except {}", first_name(name));
         }
         let mut names = in_short(self.people.iter().filter(|id| **id != me), home);
         let is_in = self.people.contains(&me);
@@ -344,7 +344,7 @@ mod tests {
         };
         assert_eq!(label(&[0, 1], &home), "You and Kari");
         assert_eq!(label(&[0, 1, 2], &home), "You, Kari and Leo");
-        assert_eq!(label(&[0, 1, 3, 4, 5], &home), "Everyone except Leo");
+        assert_eq!(label(&[0, 1, 3, 4, 5], &home), "Everyone at home except Leo");
         assert_eq!(label(&[0, 1, 2, 3, 4], &home[..5]), "You, Ida, Kari and 2 others");
         assert_eq!(label(&[0, 1], &home[..3]), "You and Kari", "it says who is in it as long as that is short");
         assert_eq!(label(&[0], &home), "Only you", "the others are gone");
@@ -372,7 +372,7 @@ mod tests {
         assert_eq!(label(&[11, 12], &[4]), "Football, Parents and Ida");
         assert_eq!(label(&[12], &[1]), "Football and you", "nobody mistakes it for the group");
         assert_eq!(label(&[12], &[2, 3, 4, 5]), "Football, Ida, Kari and 2 others");
-        assert_eq!(label(&[13], &[2]), "Everyone except Ola", "this group is not known here any more");
+        assert_eq!(label(&[13], &[2]), "Everyone at home except Ola", "this group is not known here any more");
     }
 
     #[test]

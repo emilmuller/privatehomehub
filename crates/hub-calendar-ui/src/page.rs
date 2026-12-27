@@ -789,19 +789,17 @@ impl CalendarPage {
     }
 
     fn toolbar(&self, shows_list: bool, folds: bool, room: Pixels, cx: &mut Context<Self>) -> Toolbar {
-        let (mut heading, detail) = self.heading();
-        if folds && self.view != View::Agenda {
-            // There is only room for a short name of the month, and which day it is stands below it.
-            heading = self.day.strftime("%b").to_string();
-        }
+        let (heading, detail) = self.heading();
         let view = View::ALL.iter().position(|view| *view == self.view).unwrap_or_default();
         let pick = cx.listener(|this, index: &usize, _, cx| this.show(View::ALL[*index], cx));
         let arrow = |id, icon, name, by| {
             Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.step(by, cx)))
         };
-        let mut toolbar = Toolbar::new(heading).inner();
-        if !folds {
-            toolbar = toolbar.goes_on(detail.trim().to_owned());
+        let mut toolbar = Toolbar::new(heading).goes_on(detail.trim().to_owned()).inner();
+        match self.view {
+            View::Day | View::Family => toolbar = toolbar.or_shorter(self.day.strftime("%-d %b").to_string()),
+            View::Week | View::Month => toolbar = toolbar.or_shorter(self.day.strftime("%b").to_string()),
+            View::Agenda => {}
         }
         let today = Button::new("today", "Today").on_click(cx.listener(|this, _, _, cx| this.go(this.today, cx)));
         let steps = Tools::new().tool(arrow("back", Icon::ChevronLeft, "Previous", -1));

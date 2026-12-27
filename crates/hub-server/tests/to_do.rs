@@ -195,7 +195,8 @@ async fn one_page_has_everything_that_somebody_has_to_do() {
     let seen = look(&emil, own).await;
     assert_eq!(names(&below(&seen, "Today")), ["Fix the fence"], "Anna does the plants herself");
     assert_eq!(names(&below(&seen, "Next 7 days")), ["Buy a present for Anna"]);
-    assert_eq!(below(&seen, "Today")[0].text.as_deref(), Some("Chores · Everyone at home"));
+    let fence = below(&seen, "Today")[0].text.clone();
+    assert_eq!(fence.as_deref(), Some("Chores · Everyone at home · Not assigned to anyone"));
 
     // Presses the way an app does, so everything happens where the task is.
     let press = async |act: &Act| {
@@ -302,7 +303,10 @@ async fn a_task_leads_back_to_what_it_is_about() {
     let tag = later.iter().find(|item| item.title == "Buy a hinge").unwrap().tags.first().unwrap();
     assert_eq!((tag.text.as_str(), tag.press.is_some()), ("Broken gate.jpg", true));
     let gate = later.iter().find(|item| item.title == "Fix the gate").unwrap();
-    assert_eq!(gate.person, Some(me.name), "who it is assigned to");
+    assert_eq!(gate.person, None, "what is there is for whoever looks at it");
+    let paint = later.iter().find(|item| item.title == "Paint the gate").unwrap();
+    let text = paint.text.as_deref().unwrap_or_default();
+    assert!(text.contains("Not assigned to anyone"), "{text}");
 
     // Only those who see a task can change it.
     let secret = emil.tasks_of(&photo).await.unwrap().into_iter().find(|one| one.audience == Audience::Private);

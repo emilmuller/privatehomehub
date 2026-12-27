@@ -179,7 +179,7 @@ pub fn icon(audience: Audience) -> &'static str {
     }
 }
 
-/// Whether the words say already that nobody else sees it: “Everyone except Leo”, “Only you”.
+/// Whether the words say already that nobody else sees it: “Everyone at home except Leo”, “Only you”.
 fn says_who_does_not(people: &str) -> bool {
     ["Everyone", "Only"].iter().any(|word| people.starts_with(word))
 }

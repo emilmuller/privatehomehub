@@ -164,7 +164,7 @@ impl Invite {
 pub fn find_whom(people: FormGroup) -> FormGroup {
     people
         .title("Who can they find?")
-        .note("They only see the name and picture. Everyone can change this for themselves later.")
+        .note("They only see the name and picture. They can change this for themselves later.")
 }
 
 /// Two homes have found each other.

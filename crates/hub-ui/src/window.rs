@@ -12,7 +12,7 @@ use gpui_kit::{
     WindowDecorations, WindowId, WindowKind, WindowOptions, div, point, px, rgb, white,
 };
 
-use crate::{ActiveStyle, Icon, Platform, Style, StyledText, frame::tab_row};
+use crate::{ActiveStyle, Icon, Platform, Style, StyledText, frame::tab_row, tools::text_width};
 
 /// Takes away the shadow that Windows puts around the whole of a window, also where nothing is drawn. For small ones that
 /// float on the screen and draw a shadow of their own.
@@ -600,6 +600,16 @@ pub fn window_buttons(window: &Window, cx: &App) -> Option<impl IntoElement + us
     controls(&[Control::Minimize, middle, Control::Close], window, cx)
 }
 
+/// How much room these take.
+pub(crate) fn width_of_buttons(window: &Window, cx: &App) -> Pixels {
+    let count = offered(&[Control::Minimize, Control::Maximize, Control::Close], window, cx).count();
+    let mark = MARK.get().map(|mark| {
+        let style = cx.style();
+        text_width(mark, style.metrics.caption.size, FontWeight::NORMAL, &style, window) + px(32.)
+    });
+    CONTROL * count as f32 + mark.filter(|_| count > 0).unwrap_or_default()
+}
+
 /// The same for a window that always has the same size.
 pub fn buttons_without_maximize(window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
     controls(&[Control::Minimize, Control::Close], window, cx)
@@ -610,20 +620,30 @@ pub(crate) fn close_button(window: &Window, cx: &App) -> Option<impl IntoElement
     controls(&[Control::Close], window, cx)
 }
 
-/// As Windows draws them, and as high as the row that they are in.
-fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
-    let style = cx.style();
+/// How wide each of them is.
+const CONTROL: Pixels = px(46.);
+
+/// Those of them that a window has here.
+fn offered<'a>(controls: &'a [Control], window: &Window, cx: &App) -> impl Iterator<Item = &'a Control> + use<'a> {
     let offers = window.window_controls();
     // A tab in a browser has none of these, but the windows in it do. On a phone, those fill the page.
     let is_tab = cfg!(target_family = "wasm") && !offers.maximize && !window.is_maximized();
-    if style.platform == Platform::MacOs || is_tab {
-        return None;
-    }
-    let controls = controls.iter().filter(|control| match control {
-        Control::Minimize => offers.minimize,
-        Control::Maximize | Control::Restore => offers.maximize,
-        Control::Close => true,
-    });
+    let has_any = cx.style().platform != Platform::MacOs && !is_tab;
+    controls.iter().filter(move |control| {
+        has_any
+            && match control {
+                Control::Minimize => offers.minimize,
+                Control::Maximize | Control::Restore => offers.maximize,
+                Control::Close => true,
+            }
+    })
+}
+
+/// As Windows draws them, and as high as the row that they are in.
+fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
+    let style = cx.style();
+    let mut controls = offered(controls, window, cx).peekable();
+    controls.peek()?;
     let c = &style.colors;
     let color = if window.is_window_active() { c.text } else { c.text_tertiary };
     let buttons = controls.map(|&control| {
@@ -638,7 +658,7 @@ fn controls(controls: &[Control], window: &Window, cx: &App) -> Option<impl Into
             .flex()
             .items_center()
             .justify_center()
-            .w(px(46.))
+            .w(CONTROL)
             .h_full()
             .text_color(color)
             .hover(|this| this.bg(hover).text_color(over))

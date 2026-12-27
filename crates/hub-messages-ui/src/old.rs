@@ -17,7 +17,7 @@ use hub_chat_ui::{
 };
 use hub_client::{OldAuthor, OldChat, OldMessage, protocol::chats::OLD_CHATS};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_face, emoji_row, in_message,
+    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, emoji_row, group_tile, in_message,
     messages, progress_ring, pt, screen,
 };
 use hub_views::{
@@ -74,7 +74,7 @@ impl OldChats {
 
 pub fn old_face(chat: &OldChat, size: Pixels) -> AnyElement {
     match chat.is_group {
-        true => emoji_face("💬", &chat.title, size),
+        true => group_tile(&chat.title, size),
         false => Avatar::new(chat.title.clone()).size(size).into_any_element(),
     }
 }

@@ -130,12 +130,12 @@ impl FilesHere {
                 .primary()
                 .on_click(|_, _, cx| drives::with_mine(cx, Drive::bring_them_back))
                 .into_any_element(),
-            Button::new("delete", "Delete for everyone")
+            Button::new("delete", "Delete everywhere")
                 .kind(Kind::Danger)
                 .on_click(|_, _, cx| drives::with_mine(cx, Drive::delete_them))
                 .into_any_element(),
         ];
-        let words = "They were deleted from the folder. They stay on the hub until you decide.";
+        let words = "They were deleted from the folder. They stay on the hub, for everyone who can see them, until you decide.";
         let title = format!("{} were deleted", drives::how_much(gone));
         Card::new().flush().child(row(Icon::Delete.size(px(24.)), title, words, actions, true, cx))
     }
