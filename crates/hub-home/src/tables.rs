@@ -1,4 +1,4 @@
-use std::{collections::HashSet, iter::Peekable};
+use std::{collections::HashSet, iter::Peekable, sync::atomic::Ordering};
 
 use sqlx::migrate::Migrator;
 use tokio::sync::{Mutex, MutexGuard};
@@ -39,8 +39,8 @@ impl Tables {
         self
     }
 
-    /// Creates or updates them if a database needs it. Cheap after the first time, so it is done for every request: going
-    /// back to an old restore point can take the tables away while the hub runs.
+    /// Creates or updates them if a database needs it. Costs nothing after the first time, so it is done for every request:
+    /// going back to an old restore point can take the tables away while the hub runs.
     pub async fn furnish(&self, home: &Home) -> Result<()> {
         match self.missing(home).await? {
             Some(missing) => missing.bring().await,
@@ -62,8 +62,37 @@ impl Tables {
     }
 
     async fn are_there(&self, home: &Home) -> Result<bool> {
+        let swaps = home.swaps.load(Ordering::SeqCst);
+        if home.furnished.lock().is_known(swaps, self.list) {
+            return Ok(true);
+        }
         let mut connection = home.connection().await?;
-        Ok(hub_migrations::is_done(&(self.migrations)(), self.list, &mut connection).await?)
+        let are_there = hub_migrations::is_done(&(self.migrations)(), self.list, &mut connection).await?;
+        if are_there {
+            home.furnished.lock().insert(swaps, self.list);
+        }
+        Ok(are_there)
+    }
+}
+
+/// The features whose tables were there when somebody last looked, so that nobody has to look again for every request.
+#[derive(Default)]
+pub(crate) struct Furnished {
+    /// How often another version of the database had taken its place by then. None of it is certain after the next time.
+    swaps: u64,
+    lists: HashSet<&'static str>,
+}
+
+impl Furnished {
+    fn is_known(&self, swaps: u64, list: &str) -> bool {
+        self.swaps == swaps && self.lists.contains(list)
+    }
+
+    fn insert(&mut self, swaps: u64, list: &'static str) {
+        if self.swaps != swaps {
+            *self = Self { swaps, lists: HashSet::new() };
+        }
+        self.lists.insert(list);
     }
 }
 

@@ -40,7 +40,7 @@ pub use taking::{bring, rename, take};
 use std::{
     collections::{HashMap, HashSet},
     ops::{Deref, DerefMut},
-    sync::Arc,
+    sync::{Arc, atomic::AtomicU64},
     time::Duration,
 };
 
@@ -48,7 +48,7 @@ use hub_live::{Live, To};
 use hub_protocol::Person;
 use jiff::civil::Date;
 use jiff_sqlx::Date as SqlDate;
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use sqlx::{Connection, PgConnection, PgPool, Postgres, migrate::Migrator, pool::PoolConnection};
 use tokio::sync::OwnedRwLockReadGuard;
 use uuid::Uuid;
@@ -85,6 +85,8 @@ pub struct Home {
     brought: Arc<RwLock<HashMap<&'static str, HashSet<String>>>>,
     for_people: Arc<RwLock<Vec<&'static [ForPeople]>>>,
     in_use: restore::Gate,
+    swaps: Arc<AtomicU64>,
+    furnished: Arc<Mutex<tables::Furnished>>,
     /// Go on until the last copy of this is gone.
     _tasks: Arc<Tasks>,
 }
@@ -193,6 +195,8 @@ impl Home {
             brought: Arc::default(),
             for_people: Arc::default(),
             in_use,
+            swaps: restore_points.swaps.clone(),
+            furnished: Arc::default(),
             _tasks: Arc::new(Tasks([listening, forgetting])),
         };
         home.shows(FOR_PEOPLE);
