@@ -20,7 +20,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Icon, Notice, Picked, StyledText, Sure, Tone, menu, motion::Appears, progress_ring, smooth,
+    ActiveStyle, Button, Icon, Notice, Picked, StyledText, Sure, Tone, in_order, menu, motion::Appears, progress_ring,
+    smooth,
 };
 use uuid::Uuid;
 
@@ -337,10 +338,9 @@ impl Suggestions {
                     let id = proposal.id;
                     let card = smooth(SharedString::from(format!("card-{id}")));
                     let card = div().child(card.child(self.proposal(proposal, is_only, cx)));
-                    card.appears(SharedString::from(format!("proposal-{id}"))).into_any_element()
+                    (id, card.appears(SharedString::from(format!("proposal-{id}"))))
                 });
-                let cards: Vec<_> = cards.collect();
-                div().flex().flex_col().gap(px(8.)).children(cards).into_any_element()
+                in_order("proposals", px(8.), cards.collect::<Vec<_>>()).into_any_element()
             }
         }
     }

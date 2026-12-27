@@ -10,7 +10,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Field, FormGroup, Icon, Kind, Notice, StyledText, Tone, close_dialog,
-    dialog_buttons, dialog_content, form_words, motion::Appears, open_dialog,
+    dialog_buttons, dialog_content, form_words, open_dialog,
 };
 
 use crate::{
@@ -294,11 +294,12 @@ impl Render for Add {
             Step::SignIn(sign_in) => return div().child(sign_in.clone()).into_any_element(),
             Step::Added(connector) => (1, self.done(connector, cx)),
         };
+        let content = div().id(("add", turn)).child(content);
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(dialog_content(div().child(content).appears(("add", turn)), window, cx))
+            .child(dialog_content(content, window, cx))
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .children(self.buttons(cx))
             .into_any_element()

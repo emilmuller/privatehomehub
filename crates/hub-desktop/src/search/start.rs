@@ -489,6 +489,6 @@ impl Finder {
             .track_scroll(&self.scroll)
             .children(self.list(cx));
         let whole = pane(cx).size_full().overflow_hidden().mx_0().child(self.filters(cx).relative()).child(list);
-        div().flex_1().min_h_0().mt(ABOVE_APPS).mx(px(EDGE)).mb(px(EDGE)).child(whole).appears("found")
+        div().flex_1().min_h_0().mt(ABOVE_APPS).mx(px(EDGE)).mb(px(EDGE)).child(whole)
     }
 }

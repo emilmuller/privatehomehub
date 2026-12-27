@@ -13,6 +13,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - When a program that the assistant started prints something it waits for, such as an error of a server, the assistant reacts to it right away.
 - Calendar: choose the time zone of an event with the globe next to its start, such as for a call with someone in Jaipur or a flight that lands in Lisbon. The event shows your own time and the time there.
 - Memories from chats and posts: the assistant now remembers short answers, such as “On the hook behind the boiler” after “Where is the spare key?”. The question is shown as a source, and memories stay in the language that you write in.
+- Animations are smoother. Chats glide to a new message, photos zoom in and out smoothly, and when you delete something from a list, the rest closes the gap.
 
 ## 0.4.0
 

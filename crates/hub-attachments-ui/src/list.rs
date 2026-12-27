@@ -3,8 +3,8 @@ use std::{path::PathBuf, rc::Rc};
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, Entity, ExternalPaths, SharedString, Stateful, Task, WeakEntity, Window,
-    div, px,
+    Anchor, AnyElement, App, Context, Div, ElementId, Entity, ExternalPaths, SharedString, Stateful, Task, WeakEntity,
+    Window, div, px,
 };
 use hub_app::{
     Account, AttachmentsOf, DraggedFiles, ask_files, can_undo, did_not_work, failure, gone, online, seen_by,
@@ -19,10 +19,7 @@ use hub_client::{
 };
 use hub_files_ui::{Shelf, upload_one_into};
 use hub_find_ui::{Choice, choose};
-use hub_ui::{
-    ActiveStyle, Button, FormGroup, Icon, Kind, Link, Menu, Picked, StyledText, form_block, menu, motion::Appears,
-    smooth,
-};
+use hub_ui::{ActiveStyle, Button, FormGroup, Icon, Kind, Link, Menu, Picked, StyledText, form_block, in_order, menu};
 use hub_views::search::ATTACHABLE;
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -480,15 +477,16 @@ impl Render for AttachmentList {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let there: Vec<Item> = self.on_hub(cx).map(|there| Item::of(there, cx)).collect();
         let items = there.iter().chain(&self.chosen).cloned().collect::<Vec<_>>();
-        let items = items.iter().map(|item| self.item(item, cx).appears(id_of(&item.what)).into_any_element());
-        let mut rows: Vec<AnyElement> = items.collect();
+        let items =
+            items.iter().map(|item| (ElementId::from(id_of(&item.what)), self.item(item, cx).into_any_element()));
+        let mut rows: Vec<_> = items.collect();
         for Upload { number, name, stage, .. } in &self.uploads {
-            rows.push(self.upload_row(*number, name.clone(), stage, cx));
+            rows.push((("upload", *number).into(), self.upload_row(*number, name.clone(), stage, cx)));
         }
         let style = cx.style();
         let list = div().flex().flex_col().text_body(&style);
         if !self.is_in_group {
-            return list.child(smooth("attachments").children(rows)).child(self.add_button(cx));
+            return list.child(in_order("attachments", px(0.), rows)).child(self.add_button(cx));
         }
         if rows.is_empty() {
             let words = "Files, emails and links. You can also drop files here.";
@@ -497,6 +495,6 @@ impl Render for AttachmentList {
             let is_known = self.there.as_ref().is_none_or(|there| there.read(cx).is_known());
             return list.child(words.when(!is_known, |words| words.invisible()));
         }
-        list.child(form_block().py(px(6.)).child(smooth("attachments").children(rows)))
+        list.child(form_block().py(px(6.)).child(in_order("attachments", px(0.), rows)))
     }
 }

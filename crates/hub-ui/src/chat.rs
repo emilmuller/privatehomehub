@@ -225,6 +225,9 @@ impl Element for Messages {
         let above = goes_behind(bounds, window, cx).unwrap_or_default();
         let behind = Behind { above, below: height_below(window) };
         let before = id.and_then(|id| window.with_element_state(id, |known: Option<Behind>, _| (known, behind)));
+        if let Some(before) = before {
+            window.moves_end_of_list(behind.below - before.below);
+        }
         if before != Some(behind) {
             // The first and the last message make room for it, and they were measured without.
             self.scroller.update(cx, |scroller, cx| {

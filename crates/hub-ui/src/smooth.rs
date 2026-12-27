@@ -2,6 +2,8 @@
 //! everything below.
 //!
 //! What is in it has its full size from the first moment, so a click or a key never waits for the movement.
+//!
+//! In a chat, the list follows its end. It hears from here how much higher something is in each frame, and goes along.
 
 use std::{cell::Cell, time::Duration};
 
@@ -42,13 +44,14 @@ pub(crate) fn limit_to_come(room: Pixels) {
 /// these around it that stays: `smooth("trouble").children(self.trouble.map(...))`.
 pub fn smooth(id: impl Into<ElementId>) -> Smooth {
     let id = id.into();
-    Smooth { id, gap: px(0.), glide: USUAL, is_folded: false, from_bottom: false, children: Vec::new() }
+    Smooth { id, gap: px(0.), glide: USUAL, opens: false, is_folded: false, from_bottom: false, children: Vec::new() }
 }
 
 pub struct Smooth {
     id: ElementId,
     gap: Pixels,
     glide: Glide,
+    opens: bool,
     is_folded: bool,
     from_bottom: bool,
     children: Vec<AnyElement>,
@@ -62,8 +65,15 @@ impl Smooth {
     }
 
     /// For lines of a list, which make room faster than the parts of a page.
-    pub(crate) fn as_list(mut self) -> Self {
+    pub fn as_list(mut self) -> Self {
         self.glide = ROOM;
+        self
+    }
+
+    /// For something new, which has one of these to itself. It opens when it is drawn for the first time, and doesn't when
+    /// it came with its page.
+    pub fn opens(mut self, opens: bool) -> Self {
+        self.opens = opens;
         self
     }
 
@@ -115,11 +125,17 @@ struct Height {
     from: Pixels,
     /// Whether it opens or closes, and does not only change.
     folds: bool,
+    /// How high it was in the last frame.
+    drawn: Pixels,
     /// How much room there was. A window or a list that people make wider changes heights at once.
     room: Room,
 }
 
 impl Height {
+    fn at_rest(height: Pixels, room: Room) -> Self {
+        Self { moving: Moving::at_rest(height.into()), from: height, folds: false, drawn: height, room }
+    }
+
     fn now(&self) -> Pixels {
         px(self.moving.now()).max(px(0.))
     }
@@ -174,22 +190,26 @@ impl Element for Smooth {
         cx: &mut App,
     ) -> (LayoutId, Laid) {
         let before = MOVING.get();
+        let grown = window.grown();
+        let room = room(window, cx);
         let height = id.and_then(|id| {
             window.with_element_state(id, |height: Option<Option<Height>>, window| {
-                let height = height.flatten();
+                let height = height.flatten().or_else(|| self.opens.then(|| Height::at_rest(px(0.), room)));
                 height.iter().for_each(|height| height.moving.keeps_time_with(window, cx));
                 (height.clone(), height)
             })
         });
-        let height =
-            height.filter(|height| height.room == room(window, cx) && !cx.reduce_motion() && !came_with_page());
+        let height = height.filter(|height| height.room == room && !cx.reduce_motion() && !came_with_page());
         let moving = height.as_ref().is_some_and(|height| height.moving.moves());
         if self.is_folded && !moving && height.as_ref().is_none_or(|height| height.to() == px(0.)) {
             self.children.clear();
         }
         let is_empty = self.children.is_empty();
-        // What comes or goes also fades.
-        let clear = height.as_ref().filter(|height| moving && height.folds).map_or(1., Height::part);
+        // What comes or goes also fades. In its first frame it has no height yet, and nothing of it is to be seen.
+        let clear = height
+            .as_ref()
+            .filter(|height| if moving { height.folds } else { height.to() == px(0.) })
+            .map_or(1., Height::part);
         let inside = div().flex().flex_col().flex_none().w_full().children(self.children.drain(..));
         let inside = inside.when(clear < 1., |this| this.opacity(clear));
         // What closes stays until it's covered. Everything else is gone already when this gets to know, and still fades.
@@ -204,6 +224,10 @@ impl Element for Smooth {
         if moving {
             MOVING.set(MOVING.get() + 1);
             window.request_animation_frame();
+        }
+        if let (Some(held), Some(height)) = (held, &height) {
+            // This counts, and not what is in it.
+            window.grows(grown - window.grown() + held - height.drawn);
         }
         let part = match height.filter(|_| held.is_some()) {
             Some(height) => height.part(),
@@ -238,7 +262,7 @@ impl Element for Smooth {
         if let Some(id) = id {
             let starts;
             (starts, folds) = window.with_element_state(id, |height: Option<Option<Height>>, _| {
-                let next = match height.flatten() {
+                let mut next = match height.flatten() {
                     Some(mut height) if laid.held && (height.to() - wanted).abs() > THERE => {
                         let from = bounds.size.height;
                         height.folds = from <= THERE || wanted <= THERE || (height.folds && height.moving.moves());
@@ -247,8 +271,9 @@ impl Element for Smooth {
                         height
                     }
                     Some(height) if laid.held => height,
-                    _ => Height { moving: Moving::at_rest(wanted.into()), from: wanted, folds: false, room },
+                    _ => Height::at_rest(wanted, room),
                 };
+                next.drawn = bounds.size.height;
                 ((next.moving.moves(), next.folds), Some(next))
             });
             if starts || laid.moving {

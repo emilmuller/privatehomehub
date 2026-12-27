@@ -36,6 +36,7 @@ mod together;
 mod uploads;
 mod viewer;
 mod when_where;
+mod zoom;
 
 pub use backups::BACKUPS;
 pub use bring::{open_by_id, save, upload_into, upload_one_into};

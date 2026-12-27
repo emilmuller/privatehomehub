@@ -129,9 +129,10 @@ impl Render for Details {
                 // Those of a chat between homes have a list of their own below.
                 let is_here = |member: &&MemberView| member.role != MemberRole::Ai;
                 let members = chat.members.iter().filter(is_here).enumerate();
-                let members: Vec<_> =
-                    members.map(|(index, member)| self.member(index, member, &chat, cx).into_any_element()).collect();
-                FormGroup::new().children(members).into_any_element()
+                let members = members.map(|(index, member)| {
+                    (member.address.mark(), self.member(index, member, &chat, cx).into_any_element())
+                });
+                FormGroup::new().in_order("members", members.collect::<Vec<_>>()).into_any_element()
             }
         };
         let head = is_group.then(|| {

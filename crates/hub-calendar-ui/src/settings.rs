@@ -12,7 +12,7 @@ use hub_client::{
         calendar::{Calendar, CalendarContent},
     },
 };
-use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, Icon, Picture, high, leads_to, page, row, section};
+use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, Icon, Picture, high, in_order, leads_to, page, row, section};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -77,15 +77,10 @@ impl CalendarSettings {
                     let name = calendar.details.name.clone();
                     let line = row(front(calendar, cx), name.clone(), words, vec![], index == 0, cx);
                     let line = line.min_h(high(44.)).py(px(7.));
-                    leads_to(
-                        line,
-                        SharedString::from(format!("edit-{}", calendar.id)),
-                        name,
-                        self.edit(calendar, cx),
-                        cx,
-                    )
+                    let id = SharedString::from(format!("edit-{}", calendar.id));
+                    (calendar.id, leads_to(line, id, name, self.edit(calendar, cx), cx))
                 });
-                let card = Card::new().flush().children(rows.collect::<Vec<_>>());
+                let card = Card::new().flush().child(in_order("calendars", px(0.), rows));
                 let heading = div().px(CARD_EDGE).child(group.heading(&style));
                 div().flex().flex_col().gap(px(8.)).child(heading).child(card)
             });

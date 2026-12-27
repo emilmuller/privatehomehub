@@ -10,7 +10,7 @@ use gpui_kit::{
     px,
 };
 use hub_client::protocol::screens::{Form, Part, Widget};
-use hub_ui::{Button, HomeTile, Icon, Kind, motion::Appears, tile_icon, tile_name};
+use hub_ui::{Button, HomeTile, Icon, Kind, tile_icon, tile_name};
 
 use crate::{
     form::{FormView, Place},
@@ -187,7 +187,6 @@ impl Render for ProgramWidget {
                         this.take_keys(window, cx);
                     }),
                 )
-                .appears("one-more")
         });
         let name = SharedString::from(self.about.name.clone());
         let said = if left > 0 { format!("{name}. {left}") } else { name.to_string() };
