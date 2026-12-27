@@ -44,7 +44,6 @@ use hub_views::people::{imported, relation, usually_seen_by};
 use uuid::Uuid;
 
 use super::{
-    attached,
     belonging::Belonging,
     moving,
     ways::{self, Whose},
@@ -569,7 +568,7 @@ impl ContactsPage {
             cx.observe(&photos, |_, _, cx| cx.notify()).detach();
             let belonging = cx.new(|cx| Belonging::new(contact.id, contact.is, window, cx));
             let details = cx.new(|cx| Details::new(contact.id, contact.name.clone(), cx));
-            let attachments = AttachmentList::new(Named::thing(contact.id), contact.audience, cx);
+            let attachments = AttachmentList::for_group(Named::thing(contact.id), contact.audience, cx);
             self.with = Some(Beside { id: contact.id, events, photos, belonging, details, attachments });
         }
         if let Some(with) = &self.with {
@@ -679,7 +678,7 @@ impl ContactsPage {
         let sees = if let Some(words) = added_by { sees.note(words) } else { sees };
         // Most of them are in neither, so these come only with something in them.
         let details = self.with.as_ref().map(|with| with.details.clone());
-        let attachments = self.with.as_ref().map(|with| attached(&with.attachments, cx));
+        let attachments = self.with.as_ref().map(|with| AttachmentList::group(&with.attachments, cx));
         let (events, photos) = match &self.with {
             Some(Beside { events, photos, .. }) => {
                 let shown = photos.clone();
