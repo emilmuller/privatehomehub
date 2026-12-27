@@ -301,6 +301,12 @@ impl Vault {
         Ok(Link { id, purpose, user_id, person_id, role: role_from(&role), code: None })
     }
 
+    /// The person who made this invitation, if their account is still there.
+    pub async fn who_invited(&self, link: &Link) -> Result<Option<Uuid>> {
+        let by = "select accounts.person_id from links join accounts on accounts.id = created_by where links.id = $1";
+        Ok(sqlx::query_scalar(by).bind(link.id).fetch_optional(&self.pool).await?)
+    }
+
     // Accounts
 
     /// Uses up a recovery code that opened the account key: replaces the password and signs the device in. Everything else
