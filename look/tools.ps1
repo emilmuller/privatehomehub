@@ -203,7 +203,7 @@ function Log($lines = 15) { "--- log"; Get-Content "$env:RUNNER_TEMP\app.txt" -T
 function StartHome($log) {
   $env:RUST_MIN_STACK = '8388608'; $env:HOMEHUB_LOG = 'info'
   $began = Get-Date
-  $all = @('--pretend-weather','--data',"$env:RUNNER_TEMP\home",'--no-photo-search','--no-photo-reading','--no-transcription')
+  $all = @('--pretend-weather','--data',"$env:RUNNER_TEMP\home",'--no-photo-search','--no-photo-reading','--no-transcription','--starts-soon')
   $script:home_process = Start-Process -PassThru -WindowStyle Hidden -FilePath .\programs\homehub-test-home.exe -ArgumentList $all -RedirectStandardOutput "$env:RUNNER_TEMP\$log.txt" -RedirectStandardError "$env:RUNNER_TEMP\$log-errors.txt"
   while (((Get-Date) - $began).TotalSeconds -lt 560) { Start-Sleep -Milliseconds 100; if ((Get-Content "$env:RUNNER_TEMP\$log-errors.txt" -Raw -ErrorAction SilentlyContinue) -match 'is ready') { break } }
   "$log is ready after $(((Get-Date) - $began).TotalSeconds) s, or it says last:"

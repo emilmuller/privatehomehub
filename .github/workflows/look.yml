@@ -27,19 +27,27 @@ jobs:
       - run: .github/get-postgres.sh
 
       - name: Take the programs that an earlier run has built from the same code
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: programs
           # Another name builds them again.
-          key: helpers-3
+          key: helpers-4
 
       - name: Build the app and the test home
+        id: build
         if: hashFiles('programs/homehub.exe') == ''
         run: |
           cargo build --locked -p hub-desktop -p hub-test-home
           mkdir -p programs
           cp target/debug/homehub.exe target/debug/homehub-test-home.exe programs/
           cp target/debug/*.dll programs/ || true
+
+      - name: Keep them, also if something goes wrong after this
+        if: steps.build.conclusion == 'success'
+        uses: actions/cache/save@v5
+        with:
+          path: programs
+          key: helpers-4
 
       - name: Look
         shell: powershell
