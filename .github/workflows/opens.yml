@@ -42,8 +42,15 @@ jobs:
           git checkout -q --detach "${{ inputs.before || '8a037f883' }}"
           git checkout -q "$GITHUB_SHA" -- crates/hub-ui/examples/opens.rs
       - run: cargo build --locked --profile preview -p hub-ui --example opens
-      - run: |
-          for effects in automatic all; do
-            echo "=== $effects"
-            timeout 400 target/preview/examples/opens.exe $effects 2>&1
-          done
+      - name: Measure
+        shell: pwsh
+        run: |
+          foreach ($effects in "automatic", "all") {
+            "=== $effects"
+            & target/preview/examples/opens.exe $effects 2>&1
+            "it ended with 0x{0:X8}" -f $LASTEXITCODE
+          }
+          # What Windows knows about a program that crashed.
+          Get-WinEvent -FilterHashtable @{ LogName = "Application"; ProviderName = "Application Error" } -ErrorAction Ignore |
+            Where-Object Message -Match "opens.exe" | Select-Object -First 4 | ForEach-Object Message
+          exit 0
