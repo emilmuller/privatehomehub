@@ -85,7 +85,7 @@ pub use start_by_itself::StartByItself;
 pub use trial::{Trouble, first_questions};
 
 use app::{About, App};
-use databases::Databases;
+use databases::{Beside, Databases};
 use nearby::Sign;
 use parts::Ground;
 use secrets::Secrets;
@@ -369,7 +369,7 @@ pub enum WayBack {
 
 /// Things to do on the hub's own computer, next to the running server or without it.
 pub struct Maintenance {
-    databases: Databases,
+    databases: Beside,
     about: About,
 }
 
@@ -384,7 +384,7 @@ impl Maintenance {
             setup_link_file: data.join(SETUP_LINK_FILE),
             any_password_in_browsers: config.any_password_in_browsers,
         };
-        Ok(Self { databases: Databases::open(config, &data, &secrets, &Live::default()).await?, about })
+        Ok(Self { databases: Beside::open(config, &data, &secrets).await?, about })
     }
 
     /// A way for someone who forgot their password to choose a new one.

@@ -7,7 +7,7 @@ use axum::{
     http::StatusCode,
     routing::{delete, get, post, put},
 };
-use hub_home::Home;
+use hub_home::{Circles, Home};
 use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::{
     HubLink, Person, ProblemCode,
@@ -103,10 +103,12 @@ async fn deny(State(vault): State<Vault>, me: SignedIn, Path(id): Path<Uuid>) ->
 }
 
 /// Tells somebody that there is a code for their account that they did not make themselves, for as long as it is so, and
-/// that they have no way back in yet.
+/// that they have no way back in yet. Whoever has another account hears what that means, and so do those who shared
+/// something with them before.
 pub struct Recoveries {
     pub vault: Vault,
     pub home: Home,
+    pub circles: Circles,
 }
 
 impl Recoveries {
@@ -124,6 +126,23 @@ impl Recoveries {
                 let text = "They can use it to choose a new password.".into();
                 Some(notice(format!("works-{}", given.id), title, text, Weight::Matters, vec![one.person]))
             }));
+        }
+        let mut waiting: Vec<Uuid> = self.circles.of(asked.person).into_iter().flat_map(|one| one.waiting).collect();
+        if !waiting.is_empty() {
+            waiting.sort();
+            waiting.dedup();
+            let (accounts, people) = (self.vault.owners().await?, self.home.people().await?);
+            waiting.retain(|person| accounts.iter().any(|(_, one)| one == person));
+            all.extend(waiting.into_iter().map(|person| has_new_account(person, name(&people, person))));
+        }
+        // It says the same to everybody, or whoever got in with somebody else's name would learn that there are groups.
+        if self.vault.owners_of_removed().await?.iter().any(|(_, person)| *person == asked.person) {
+            let title = "You have a new account".into();
+            let text =
+                "If you were in a group, you see it again once someone else in it confirms that it's you.".into();
+            let opens = Some(Thing::new(ThingKind::Person, asked.person));
+            let notice = notice("new-account".into(), title, text, Weight::Note, vec![]);
+            all.push(Notice { opens, kind: "recovery".into(), icon: "👤".into(), ..notice });
         }
         if self.vault.has_no_way_back(asked.user).await? {
             let title = "Create a recovery code".into();
@@ -163,6 +182,16 @@ fn requested(one: &RecoveryRequest, people: &[Person], asked: &Asked) -> Notice 
     let state = if one.opens_at.is_some() { "waits" } else { "opens" };
     let id = format!("{state}-{}@{}", one.id, asked.today());
     notice(id, title, text, Weight::Urgent, person.into_iter().collect())
+}
+
+/// Only somebody who knows them can tell whether it is them, see [`Circles::vouch`].
+fn has_new_account(person: Uuid, name: &str) -> Notice {
+    let title = format!("{name} has a new account");
+    let text = format!(
+        "Check with {name} in person or on a call, then confirm it. Until then, {name} can't see what you shared with them."
+    );
+    let notice = notice(format!("new-account-{person}"), title, text, Weight::Matters, vec![person]);
+    Notice { opens: Some(Thing::new(ThingKind::Person, person)), icon: "👤".into(), ..notice }
 }
 
 /// Home only counts what is private until somebody asks for it, and this has to be seen in time.

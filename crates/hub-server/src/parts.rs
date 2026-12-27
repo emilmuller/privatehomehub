@@ -376,7 +376,12 @@ impl App {
             live.clone(),
         );
         // Before anybody begins to work for them.
-        for (user, _) in databases.vault.owners_of_removed().await? {
+        let there = databases.vault.owners().await?;
+        for (user, person) in databases.vault.owners_of_removed().await? {
+            // In case the hub was switched off between the two.
+            if there.iter().all(|(_, one)| *one != person) {
+                databases.private_homes.circles().account_removed(person, user).await?;
+            }
             accounts.set_resting(user, true);
             connectors.set_resting(user, true);
             sources.set_resting(user, true);
@@ -513,7 +518,8 @@ impl App {
         notices.add(sign_ins::SignIns { vault: vault.clone(), logins: self.logins.clone(), live: self.live.clone() });
         notices.add(emergency::EmergencyRequests { vault: vault.clone(), home: self.home.clone() });
         notices.add(self.permissions());
-        notices.add(recovery::Recoveries { vault: vault.clone(), home: self.home.clone() });
+        let circles = self.private_homes.circles().clone();
+        notices.add(recovery::Recoveries { vault: vault.clone(), home: self.home.clone(), circles });
         notices.add(hub_backup::Watch { backups: self.backups.clone(), vault: vault.clone() });
         notices.add(CrashNotices { crashes: self.crashes.clone(), vault: vault.clone() });
         notices.add(self.features.clone());

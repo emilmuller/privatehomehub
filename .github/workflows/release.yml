@@ -43,6 +43,15 @@ jobs:
             exit 1
           fi
 
+      # Homes will have run them, so none of them may change from now on.
+      - name: Check that all migrations are written down
+        run: |
+          scripts/keep-migrations.sh
+          if ! git diff --exit-code --stat -- crates/hub-server/released-migrations.txt; then
+            echo "::error::Run scripts/keep-migrations.sh, commit what it changes, and start again"
+            exit 1
+          fi
+
       - name: Make a draft
         env:
           GH_TOKEN: ${{ github.token }}

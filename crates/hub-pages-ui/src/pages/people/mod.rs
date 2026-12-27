@@ -10,6 +10,7 @@ mod file;
 mod group;
 mod groups;
 mod moving;
+mod new_account;
 mod one_line;
 mod permissions;
 pub mod person;

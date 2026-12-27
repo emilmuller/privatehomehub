@@ -1,6 +1,6 @@
 use std::{path::Path, sync::Arc, time::UNIX_EPOCH};
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use hub_home::{Circles, Home, PrivateHomes, RestorePoints, rooms::Rooms, shared::EVERYBODY};
 use hub_live::Live;
 use hub_postgres::{AccountDatabases, Database, Engine, Snapshots, close_shared_databases};
@@ -176,18 +176,21 @@ impl<'a> Opener<'a> {
     }
 }
 
+/// The PostgreSQL that has the databases, and how its administrator connects. It is started if it does not run yet.
+async fn server(config: &Config, data: &Path, secrets: &Secrets) -> anyhow::Result<(Option<Engine>, PgConnectOptions)> {
+    if let Some(url) = &config.database_url {
+        return Ok((None, url.clone()));
+    }
+    let password = secrets.database_password("admin")?;
+    let programs = config.postgres_programs.as_deref();
+    let engine = Engine::start(&data.join("postgres"), programs, &password).await?;
+    let admin = engine.admin().clone();
+    Ok((Some(engine), admin))
+}
+
 impl Databases {
     pub async fn open(config: &Config, data: &Path, secrets: &Secrets, live: &Live) -> anyhow::Result<Self> {
-        let (engine, admin) = match &config.database_url {
-            Some(url) => (None, url.clone()),
-            None => {
-                let password = secrets.database_password("admin")?;
-                let programs = config.postgres_programs.as_deref();
-                let engine = Engine::start(&data.join("postgres"), programs, &password).await?;
-                let admin = engine.admin().clone();
-                (Some(engine), admin)
-            }
-        };
+        let (engine, admin) = server(config, data, secrets).await?;
         match Self::prepare(&admin, secrets, live).await {
             Ok(this) => Ok(Self { engine, ..this }),
             Err(error) => {
@@ -258,6 +261,53 @@ impl Databases {
         if let Some(engine) = &mut self.engine {
             engine.take_charge();
         }
+    }
+
+    pub async fn close(self) -> anyhow::Result<()> {
+        match self.engine {
+            Some(engine) => engine.stop().await,
+            None => Ok(()),
+        }
+    }
+}
+
+/// What the commands on the hub's own computer need. The hub can be running, and people can be working with it, so these only
+/// connect to what it has set up. See [`Home::beside`].
+pub struct Beside {
+    engine: Option<Engine>,
+    pub vault: Vault,
+    pub restore_points: RestorePoints,
+}
+
+impl Beside {
+    pub async fn open(config: &Config, data: &Path, secrets: &Secrets) -> anyhow::Result<Self> {
+        let (engine, admin) = server(config, data, secrets).await?;
+        match Self::connect(&admin, secrets).await {
+            Ok((vault, restore_points)) => Ok(Self { engine, vault, restore_points }),
+            Err(error) => {
+                if let Some(engine) = engine {
+                    engine.stop().await?;
+                }
+                Err(error)
+            }
+        }
+    }
+
+    async fn connect(admin: &PgConnectOptions, secrets: &Secrets) -> anyhow::Result<(Vault, RestorePoints)> {
+        let administrator = PgPoolOptions::new().max_connections(1).connect_with(admin.clone()).await;
+        let administrator = administrator.context("the database cannot be reached")?;
+        let is_set_up = Home::is_set_up(&administrator).await?;
+        administrator.close().await;
+        ensure!(is_set_up, "the hub isn't set up yet. Start it once, then try again");
+
+        let live = Live::default();
+        let password = secrets.database_password("vault")?;
+        let vault = Database { name: "vault", role: "hub_vault", password: &password, max_connections: 20 };
+        let password =
+            |role: &str| secrets.database_password(role).map_err(|error| sqlx::Error::Configuration(error.into()));
+        let home = Home::beside(admin, password, EVERYBODY)?;
+        let vault = Vault::open(vault.pool(admin), &default_hub_name(), live.clone()).await?;
+        Ok((vault, RestorePoints::new(&home, &live)))
     }
 
     pub async fn close(self) -> anyhow::Result<()> {
