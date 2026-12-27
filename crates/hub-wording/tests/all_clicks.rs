@@ -5,7 +5,7 @@
 use std::{fmt::Write, fs, path::Path};
 
 /// What needs no name, although it has a click: the file, the id and why.
-const WITHOUT: [(&str, &str); 14] = [
+const WITHOUT: [(&str, &str); 15] = [
     // A row gets its role from the list that it is in.
     ("hub-atlas-ui/src/list.rs", "(\"found\", number)"),
     ("hub-pages-ui/src/pages/licenses.rs", "at"),
@@ -21,6 +21,7 @@ const WITHOUT: [(&str, &str); 14] = [
     ("hub-pages-ui/src/home/mod.rs", "\"beside\""),
     ("hub-ui/src/dialog.rs", "\"never-again-words\""),
     ("hub-ui/src/pull.rs", "id.clone()"),
+    ("hub-ui/src/tick.rs", "id"),
     // Around a field, a click puts the cursor into it.
     ("hub-ui/src/code_field.rs", "(\"code\", id)"),
     ("hub-ui/src/field.rs", "id.clone()"),

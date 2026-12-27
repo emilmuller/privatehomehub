@@ -1,7 +1,9 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, Window, div, px};
 use hub_client::protocol::calendar::Occurrence;
-use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, Scrolls, StyledText, empty_page, page_column, pt, region, wide};
+use hub_ui::{
+    ActiveStyle, Icon, PAGE_WIDTH, Scrolls, StyledText, empty_page, page_column, progress_ring, pt, region, wide,
+};
 use hub_views::calendar::ahead::{done, says_where};
 use jiff::civil::Date;
 
@@ -41,6 +43,10 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
         {
             days.insert(place, (day, vec![]));
         }
+    }
+    if days.is_empty() && !page.loaded {
+        let ring = progress_ring("loading", px(28.), cx);
+        return div().flex().justify_center().py(px(32.)).child(ring).into_any_element();
     }
     if days.is_empty() {
         let words = "Nothing is planned in the next six weeks. Type at the top to add an event.";

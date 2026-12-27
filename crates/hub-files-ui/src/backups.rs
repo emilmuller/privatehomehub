@@ -15,7 +15,7 @@ use hub_client::{
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, DetailRows, Details, Field, FormGroup, FormOption, Icon, Kind, LineAbove,
     Notice, Segmented, StyledText, Sure, Tone, close_dialog, dialog_buttons, dialog_content, form_block, heading,
-    in_order, motion::Appears, open_dialog, page, page_width, paper, progress_ring, pt, region, row, smooth,
+    in_order, motion::Appears, open_dialog, page, page_width, paper, progress_ring, pt, region, row, row_icon, smooth,
 };
 use hub_views::backups::{
     self, Sign, Station, Verdict,
@@ -266,9 +266,12 @@ impl BackupsPage {
         let state = &backup.state;
         let text = backups::state(backup, &ZonedDateTime::now(), region());
         let front = match (&state.problem, running) {
-            (Some(_), _) => Icon::Warning.size(px(20.)).text_color(c.critical).into_any_element(),
-            (_, true) => progress_ring(("copying", id.as_u128() as usize), px(20.), cx).into_any_element(),
-            _ => Icon::Success.size(px(20.)).text_color(c.text_secondary).into_any_element(),
+            (Some(_), _) => row_icon(Icon::Warning, cx).text_color(c.critical).into_any_element(),
+            (_, true) => {
+                let ring = progress_ring(("copying", id.as_u128() as usize), px(20.), cx);
+                div().flex_none().w(px(24.)).flex().justify_center().child(ring).into_any_element()
+            }
+            _ => row_icon(Icon::Success, cx).into_any_element(),
         };
         let title = format!("Stop backing up to {}?", backup.name);
         let more = Button::icon_only(("remove", id.as_u128() as usize), Icon::Delete, "Remove backup")
@@ -361,7 +364,7 @@ impl BackupsPage {
                 })))
             }
         };
-        let icon = Icon::Key.size(px(20.)).text_color(c.text_secondary);
+        let icon = row_icon(Icon::Key, cx);
         let actions = button.into_iter().map(|button| button.into_any_element()).collect();
         let head = row(icon, "Recovery key", words, actions, true, cx);
         let key = self.key.clone().map(|key| {
