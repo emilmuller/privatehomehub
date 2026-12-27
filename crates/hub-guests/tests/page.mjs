@@ -9,7 +9,7 @@ import { Keys, clock, putOn, takeOff } from "../page/seal.js";
 const answers = {
   async link(code) {
     const link = await readLink(code);
-    return link && { id: toText(link.id), door: toText(link.door), relay: link.relay };
+    return link && toText(link.id);
   },
   async guest(code, seed, me) {
     const [link, guest] = [await readLink(code), await readGuest(null, toBytes(seed))];

@@ -33,6 +33,7 @@ pub mod front;
 mod home_photos;
 pub mod homes;
 pub mod house;
+pub mod in_browser;
 mod key;
 pub mod known;
 mod known_look;
@@ -62,6 +63,7 @@ mod talk;
 pub mod to_dos;
 pub mod updates;
 pub mod weather;
+pub mod web_address;
 pub mod wiki;
 pub mod wiki_data;
 

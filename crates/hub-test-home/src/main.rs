@@ -96,6 +96,9 @@ struct Arguments {
     /// knows the passwords here, so this is only for a moment.
     #[arg(long)]
     online: bool,
+    /// Lets people sign in with their password in a browser although everybody knows it. For trying that on this computer.
+    #[arg(long, requires = "site")]
+    browsers_here: bool,
     #[command(flatten)]
     ai: real_ai::RealAi,
 }
@@ -158,6 +161,7 @@ async fn start() -> anyhow::Result<()> {
     if let Some(folder) = practice_restore_from {
         return is_same(practice::restore(&config, false, &folder).await?);
     }
+    config.any_password_in_browsers = arguments.browsers_here;
     let hub = Hub::start(&config).await?;
     if let Some(link) = &hub.setup_link {
         tracing::info!("A family moves in");
@@ -188,6 +192,12 @@ async fn start() -> anyhow::Result<()> {
     computers::stay(hub.address, &data).await;
     if hub.setup_link.is_some() || ai.is_wanted() {
         ai.take_over(hub.address).await?;
+    }
+    if arguments.browsers_here {
+        tracing::info!(
+            "In a browser, until the home has a web address: http://localhost:{}",
+            config.apps_listen.port()
+        );
     }
     pretend_ai::be_watched();
     tracing::info!(

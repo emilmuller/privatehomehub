@@ -4,13 +4,11 @@ import { xwing } from "./vendor/noble.js";
 
 const text = new TextEncoder();
 const SALT = text.encode("private home hub, a guest, version 1");
-const VERSION = 1;
+/** The first one led to a relay on the internet. */
+const VERSION = 2;
 const NONCE = 12;
 /** What is in front of something for this guest alone. */
 const WRAPPED = 1120;
-/** The same order as in `hub-meet/src/link.rs`. */
-const RELAYS = ["euc1-1", "use1-1", "usw1-1", "aps1-1"].map((name) => `https://${name}.relay.n0.iroh.link./`);
-const OWN = 255;
 
 export function join(...parts) {
   const all = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
@@ -79,12 +77,10 @@ export async function readLink(code) {
   } catch {
     return null;
   }
-  if (bytes[0] !== VERSION || bytes.length < 66) return null;
-  const relay = bytes[65] === OWN ? new TextDecoder().decode(bytes.subarray(66)) : RELAYS[bytes[65]];
-  if (!relay || !URL.canParse(relay)) return null;
-  const secret = bytes.slice(1, 33);
+  if (bytes[0] !== VERSION || bytes.length !== 33) return null;
+  const secret = bytes.slice(1);
   const keys = await Promise.all([derive(secret, ["door"]).then(Key.new), derive(secret, ["room"]).then(Key.new)]);
-  return { id: await derive(secret, ["id"], 16), door: bytes.slice(33, 65), relay, keys: { door: keys[0], room: keys[1] } };
+  return { id: await derive(secret, ["id"], 16), keys: { door: keys[0], room: keys[1] } };
 }
 
 /** This browser, for as long as the tab is open. Everything comes from one seed, so it is the same after a reload. */

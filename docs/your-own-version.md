@@ -33,7 +33,7 @@ People install it from the releases of your repository, in the same way as the o
 - **Put a new feature into a crate of its own.** [Adding a feature](architecture.md#adding-a-feature) says how. It then has its own tables, and the only lines in common with the official version are the ones that add it.
 - **Name a migration after the time if it belongs to an official feature**, with `fork_` in front, such as `crates/hub-calendar/migrations/20270103120000_fork_garden.sql`. The official version counts from 0001, so the numbers never collide. The migration may add tables, and columns that can be empty or have a default. It must not rename, change or remove anything, because the official version still uses it.
 - **Never edit a migration that a hub has had.** Add another one.
-- **Leave the pages on `emilmuller.github.io` as they are**, unless you need your own. They work with every hub and store nothing. Passkeys belong to that address, so everyone would need new ones after a change.
+- **Leave the file for connectors on `emilmuller.github.io` as it is**, unless you need your own. It tells services such as Notion which app someone connects, works with every hub and says nothing about your home. Passkeys belong to that address, so everyone would need new ones after a change.
 - **Don't change what homes say to each other.** [Between homes](between-homes.md) says how to add something without breaking the connection to homes with other versions.
 
 ## Take over an official version

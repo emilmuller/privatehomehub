@@ -416,6 +416,12 @@ trait Job: Send + Sync + 'static {
         None
     }
 
+    /// Whether it lets somebody in for good, or a program or another home. A browser is no place to say yes to that, see
+    /// [`hub_web::is_lasting`].
+    fn is_lasting(_input: &Self::Input) -> bool {
+        false
+    }
+
     /// Set when the person wants to see what would change before they decide. Then `run` is not called, and exactly these
     /// changes are made once they apply it.
     fn preview(_work: &Work, _input: &Self::Input) -> impl Future<Output = Result<Option<Shown>, Failure>> + Send {
@@ -457,6 +463,11 @@ pub trait Tool: Send + Sync {
     fn preview<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Shown>, Failure>>;
     fn sent<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Vec<Sent>, Failure>>;
     fn run<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Output, Failure>>;
+
+    /// See [`Job::is_lasting`].
+    fn is_lasting(&self, _input: &Value) -> bool {
+        false
+    }
 
     /// Keeps it where the person sees and changes it that they always allow this. `false` if the permissions of the AI are
     /// the place for that.
@@ -631,6 +642,10 @@ impl<J: Job> Tool for Hidden<J> {
 
     fn cannot_undo(&self, work: &Work, input: &Value) -> Result<Option<String>, Failure> {
         Ok(J::cannot_undo(work, &read(input)?))
+    }
+
+    fn is_lasting(&self, input: &Value) -> bool {
+        read(input).is_ok_and(|input| J::is_lasting(&input))
     }
 
     fn waits_for<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<WaitsFor>, Failure>> {

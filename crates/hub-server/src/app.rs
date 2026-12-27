@@ -25,7 +25,7 @@ use hub_front::Fronts;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
-use hub_live::{Live, To};
+use hub_live::Live;
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
@@ -45,7 +45,7 @@ use hub_sources::Sources;
 use hub_tables::Things;
 use hub_to_dos::ToDos;
 use hub_updates::Updates;
-use hub_vault::{DEVICES, SignedInDevice, Vault};
+use hub_vault::{SignedInDevice, Vault};
 use hub_weather::WeatherService;
 use hub_web::{ApiError, Area, Gate, add_nonce, remember_who};
 use hub_wiki::Wikis;
@@ -54,6 +54,7 @@ use uuid::Uuid;
 
 use crate::{
     access, addresses,
+    approvals::{self, Approvals},
     arrivals::{self, Arrivals},
     auth,
     away::{self, Away},
@@ -62,7 +63,10 @@ use crate::{
     live, manage, passkeys, place,
     relay::{self, Relay},
     restore::{self, Restore},
+    sign_ins,
+    site::Site,
     start_by_itself::{self, StartByItself},
+    web_address::{self, AtAddress},
 };
 
 /// Everything a request handler can ask for.
@@ -102,6 +106,8 @@ pub struct App {
     pub away: Away,
     pub relay: Relay,
     pub apps: Apps,
+    pub site: Site,
+    pub web_address: AtAddress,
     pub live: Live,
     pub map: place::Map,
     pub atlas: Atlas,
@@ -115,6 +121,7 @@ pub struct App {
     pub passwords: Arc<PasswordServer>,
     pub logins: Arc<auth::Logins>,
     pub arrivals: Arc<Arrivals>,
+    pub approvals: Arc<Approvals>,
     pub restore: Arc<Restore>,
     pub passkeys: Arc<passkeys::Passkeys>,
     pub about: Arc<About>,
@@ -129,6 +136,8 @@ pub struct About {
     pub listen: SocketAddr,
     /// Holds the link to set up the hub until somebody has.
     pub setup_link_file: PathBuf,
+    /// See [`crate::Config::any_password_in_browsers`].
+    pub any_password_in_browsers: bool,
 }
 
 impl About {
@@ -148,12 +157,9 @@ impl App {
         Ok(HubInfo { name: hub.name, version: hub_release::VERSION.into(), claimed: hub.claimed })
     }
 
-    /// Said after a device of this account was signed in or out. The parents of a child see its devices as well.
+    /// See [`sign_ins::devices_changed`].
     pub async fn devices_changed(&self, user: Uuid) -> Result<(), ApiError> {
-        for user in self.vault.who_sees_devices_of(user).await? {
-            self.live.tell(To::User(user), DEVICES);
-        }
-        Ok(())
+        Ok(sign_ins::devices_changed(&self.vault, &self.live, user).await?)
     }
 
     pub async fn me(&self, device: &SignedInDevice) -> Result<Me, ApiError> {
@@ -184,6 +190,7 @@ pub fn router(app: &App) -> Router {
         .route("/hub", get(hub_info))
         .merge(auth::router())
         .merge(passkeys::router())
+        .merge(approvals::router())
         .merge(arrivals::router())
         .merge(manage::router())
         .merge(circles::router())
@@ -193,6 +200,7 @@ pub fn router(app: &App) -> Router {
         .merge(place::router())
         .merge(start_by_itself::router())
         .merge(away::router())
+        .merge(web_address::router())
         .merge(relay::router())
         .merge(live::router())
         .merge(restore::router())
@@ -251,14 +259,18 @@ pub fn router(app: &App) -> Router {
 /// and its routes below.
 pub const AREAS: &[Area] = &[hub_calendar::AREA, hub_files::AREA, hub_agent::AREA];
 
-/// The web interface for apps that somebody else made, behind a door of its own. None of the routes above are there.
-pub fn outside(app: &App) -> Router {
+/// What the hub has for apps that somebody else made and for browsers, behind a door of its own. `everything` is the router
+/// above, which only a page gets to on which somebody has signed in.
+pub fn outside(app: &App, everything: Router) -> Router {
     let gate = &app.gate;
     let features = Router::new()
         .merge(hub_calendar::outside_router(gate.clone(), app.calendars.clone()))
         .merge(hub_files::outside_router(gate.clone(), app.files.clone()))
         .merge(hub_agent::outside_router(gate.clone(), app.agents.clone()))
-        .layer(middleware::from_fn(remember_who));
+        .layer(middleware::from_fn(remember_who))
+        .merge(app.messages.for_guests())
+        .merge(app.web_address.for_everybody())
+        .merge(app.site.router(app, everything));
     hub_apps::outside(&app.apps, features).layer(TraceLayer::new_for_http())
 }
 

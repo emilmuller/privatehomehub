@@ -63,10 +63,16 @@ jobs:
           gh release create "v$VERSION" --draft --target "$GITHUB_SHA" \
             --title "Private Home Hub $VERSION" --notes "Not signed yet."
 
+  # Without a cache as well, see below.
+  web:
+    uses: ./.github/workflows/web.yml
+    with:
+      cache: false
+
   build:
-    needs: draft
+    needs: [draft, web]
     # A test build has no draft.
-    if: ${{ !cancelled() && needs.draft.result != 'failure' }}
+    if: ${{ !cancelled() && needs.draft.result != 'failure' && needs.web.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -135,6 +141,20 @@ jobs:
           studio="$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath)"
           libraries="$(ls -d "$(cygpath "$studio")"/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT | sort -V | tail -1)"
           cp "$libraries"/{msvcp140,vcruntime140,vcruntime140_1}.dll target/release/
+
+      - name: Get what the hub has for browsers
+        if: matrix.part == 'hub'
+        uses: actions/download-artifact@v7
+        with:
+          name: web
+          path: web
+      - name: Put it beside the hub
+        if: matrix.part == 'hub'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          cp web/homehub-site.tar "web/$TARGET"/homehub-funnel* target/release/
+          chmod +x target/release/homehub-funnel*
 
       # On a computer that never had one.
       - name: Install, start and stop a hub
