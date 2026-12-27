@@ -34,7 +34,7 @@ use hub_app::{
 use hub_client::{
     Error, Session,
     protocol::{
-        Audience, File, FileKind, FileVersion, WallPhoto, Within,
+        Audience, Destination, File, FileKind, FileVersion, WallPhoto, Within,
         notices::{self, ThingKind},
         to_dos::Source,
     },
@@ -776,9 +776,14 @@ async fn fetch(session: Session, place: Where, space: Option<Audience>) -> Resul
         (Where::Folder(id), Some(space)) => (space, Some(id)),
         (Where::Folder(id), None) => (session.file(id).await?.space, Some(id)),
     };
+    everything_in(&session, Destination { space, parent }).await
+}
+
+/// All files and folders in a folder, without what is in those.
+pub(crate) async fn everything_in(session: &Session, at: Destination) -> Result<Vec<File>, Error> {
     let mut files = Vec::new();
     loop {
-        let page = session.files(space, parent, files.len()).await?;
+        let page = session.files(at.space, at.parent, files.len()).await?;
         if page.is_empty() {
             return Ok(files);
         }
@@ -852,8 +857,8 @@ impl Render for Explorer {
                 this.border_2()
                     .border_color(gpui_kit::transparent_black())
                     .drag_over::<ExternalPaths>(move |this, _, _, _| this.border_color(line))
-                    .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
-                        this.bring(paths.paths().to_vec(), target, cx);
+                    .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                        this.bring(paths.paths().to_vec(), target, window, cx);
                     }))
                     .on_drop(cx.listener(move |this, dragged: &DraggedFiles, window, cx| {
                         this.drop_on(dragged, target, window, cx);
