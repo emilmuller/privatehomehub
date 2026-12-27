@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::{Anchor, App, Div, ElementId, Pixels, Point, Window};
 use hub_client::protocol::{Audience, Circle};
-use hub_ui::{Button, Choice, Icon, Menu, Picked, Sign, menu, open_menu, options};
+use hub_ui::{Button, Choice, Icon, Menu, Picked, menu, open_menu, options};
 use uuid::Uuid;
 
 use crate::{
@@ -148,7 +148,7 @@ pub(crate) fn whom_list(
 pub fn seen_by_option(audience: Audience, cx: &App) -> Picked {
     let option = Picked::from(seen_by(audience, cx)).note(seen_by_means(audience, cx));
     match audience {
-        Audience::Circle(id) if let sign @ Sign::Emoji { .. } = group_sign(id, cx) => option.sign(sign),
+        Audience::Circle(id) => option.sign(group_sign(id, cx)),
         _ => option.icon(seen_by_icon(audience)),
     }
 }
