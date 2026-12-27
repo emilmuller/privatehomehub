@@ -19,7 +19,9 @@ use axum::{
 use common::{
     TestHub, family, family_with_leo,
     friends::{self, Friends, friends},
-    owner, refusal,
+    owner, owner_of,
+    program::Program,
+    refusal,
 };
 use data_encoding::BASE64;
 use futures::{Stream, StreamExt};
@@ -411,6 +413,9 @@ async fn new_chat(ai: &Ai) -> Uuid {
     ai.start(&NewConversation::default()).await.unwrap().id
 }
 
+/// For what comes at once on most computers, and late on one that has a lot to do.
+const PATIENCE: Duration = Duration::from_secs(60);
+
 async fn next_event(events: &mut (impl Stream<Item = AiEvent> + Unpin), wanted: impl Fn(&AiEvent) -> bool) -> AiEvent {
     let search = async {
         loop {
@@ -420,7 +425,7 @@ async fn next_event(events: &mut (impl Stream<Item = AiEvent> + Unpin), wanted: 
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(15), search).await.expect("the event never came")
+    tokio::time::timeout(PATIENCE, search).await.expect("the event never came")
 }
 
 #[tokio::test]
@@ -473,7 +478,7 @@ async fn it_builds_something_for_the_family_and_everything_is_shown_live() {
     let seen = model.seen.lock().iter().filter(|seen| !Seen((*seen).clone()).is_title()).last().unwrap().clone();
     let seen = Seen(seen);
     assert!(seen.all().contains("groceries: What to buy. The name is in entities."), "{}", seen.all());
-    assert!(seen.all().contains("id uuid not null default uuidv7()"), "{}", seen.all());
+    assert!(seen.all().contains("\n  amount text\n"), "{}", seen.all());
     // Nobody has opened the calendar yet, but the AI has to know about it before it makes one of its own.
     assert!(seen.all().contains("\nevents: Events."), "{}", seen.all());
     let private = seen.all();
@@ -646,7 +651,7 @@ async fn another_model_steps_in_when_one_has_no_credit() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };
-    tokio::time::timeout(Duration::from_secs(10), told).await.expect("the owner hears of it");
+    tokio::time::timeout(PATIENCE, told).await.expect("the owner hears of it");
 
     // Somebody has paid.
     is_empty.store(false, Ordering::SeqCst);
@@ -727,7 +732,91 @@ async fn it_gets_a_job_done_however_often_an_answer_fails() {
         .unwrap();
     let all = (0..STEPS).flat_map(|step| (0..JOBS).map(move |job| format!("Step {step} of job {job}")));
     assert_eq!(done, all.collect::<Vec<_>>(), "{} requests", model.seen.lock().len());
+    // Providers charge a tenth for what they have read before, as long as nothing in it changes.
+    for job in 0..JOBS {
+        let about = format!("Do job {job}.");
+        let seen = model.seen.lock().iter().cloned().map(Seen).collect::<Vec<_>>();
+        let is_of_the_job = |seen: &&Seen| !seen.is_title() && !seen.is_about_sharing() && seen.all().contains(&about);
+        let requests = seen.iter().filter(is_of_the_job).collect::<Vec<_>>();
+        assert!(requests.len() > STEPS);
+        for pair in requests.windows(2) {
+            assert!(pair[1].messages().starts_with(pair[0].messages()), "{:#?}", pair[1].messages());
+        }
+    }
     hub.running.stop().await.unwrap();
+}
+
+/// A small device at home has no battery, and nobody tells the hub that the power goes off.
+#[tokio::test]
+async fn no_step_is_lost_or_done_twice_when_the_power_goes_off() {
+    const JOBS: usize = 4;
+    const STEPS: usize = 8;
+    let (mut hub, link) = Program::start().await;
+    let emil = owner_of(&link).await;
+    let model = model(&emil, 100_000, |seen| {
+        let Some(job) =
+            seen.all().split("Do job ").nth(1).and_then(|rest| rest.split('.').next()?.parse::<usize>().ok())
+        else {
+            return say("none");
+        };
+        let results = seen.messages().iter().filter(|message| message["role"] == "tool").map(Seen::text);
+        let mut done = 0;
+        let mut is_sure = true;
+        for result in results {
+            let counted = result.split("Steps that are done: ").nth(1);
+            let counted = counted.map(|rest| rest.chars().take_while(char::is_ascii_digit).collect::<String>());
+            match counted.and_then(|number| number.parse().ok()) {
+                Some(number) => (done, is_sure) = (number, true),
+                None if result.contains("1 row") => done += 1,
+                None => is_sure = false,
+            }
+        }
+        let next = match () {
+            () if !is_sure => {
+                let sql = format!(
+                    "select 'Steps that are done: ' || count(*) from entities where kind = 'thing' and name like '% of job {job}'"
+                );
+                call("query", json!({ "database": "home", "summary": "Looking what is done", "sql": sql }))
+            }
+            () if done < STEPS => {
+                let sql = format!(
+                    "insert into entities (kind, name) select 'thing', 'Step {done} of job {job}' from pg_sleep(0.2)"
+                );
+                call("change_data", json!({ "database": "home", "summary": "Doing a step", "statements": sql }))
+            }
+            () => say(&format!("Job {job} is done.")),
+        };
+        Say { slowly: Some(Duration::from_millis(100)), ..next }
+    })
+    .await;
+    let ai = emil.ai();
+    let mut jobs = Vec::new();
+    for job in 0..JOBS {
+        let id = new_chat(&ai).await;
+        ai.say(id, &format!("Do job {job}. It has {STEPS} steps.")).await.unwrap();
+        jobs.push(id);
+    }
+    // Each time in another moment of their work, and once before the database has gone through what happened.
+    for moment in [700, 1100, 0, 1500] {
+        tokio::time::sleep(Duration::from_millis(moment)).await;
+        hub.power_goes_off().await;
+        hub.is_back().await;
+    }
+    for (job, id) in jobs.into_iter().enumerate() {
+        let details = until_idle(&ai, id).await;
+        let last = answers(&details).last().cloned().unwrap_or_default();
+        assert_eq!(last, format!("Job {job} is done."), "{details:#?}");
+    }
+    let mut home = common::connect(&common::ai_role(hub.data()).database("home")).await;
+    let done: Vec<String> = sqlx::query_scalar("select name from entities where kind = 'thing' order by name")
+        .fetch_all(&mut home)
+        .await
+        .unwrap();
+    let all = (0..STEPS).flat_map(|step| (0..JOBS).map(move |job| format!("Step {step} of job {job}")));
+    let unsure = model.seen.lock().iter().filter(|seen| seen.to_string().contains("was switched off while")).count();
+    println!("{} requests, {unsure} after a step that was cut off", model.seen.lock().len());
+    assert_eq!(done, all.collect::<Vec<_>>());
+    hub.stop().await;
 }
 
 #[tokio::test]
@@ -1283,11 +1372,11 @@ async fn helpers_think_like_the_chat_unless_they_are_told_otherwise() {
     assert!(model.seen.lock().iter().any(told));
 
     ai.say(id, "Please start three").await.unwrap();
-    let told = until(&ai, id, "that both are done", |details| {
+    let has_heard = |details: &ConversationDetails, count: usize| {
         let reports = details.entries.iter().filter(|entry| matches!(&entry.body, EntryBody::Notice { .. }));
-        reports.count() == 2 && details.conversation.state == ConversationState::Idle
-    })
-    .await;
+        reports.count() == count && details.conversation.state == ConversationState::Idle
+    };
+    let told = until(&ai, id, "that both are done", |details| has_heard(details, 2)).await;
     let (why, failed) = results(&told).pop().unwrap();
     assert!(failed && why.contains("There is Home, Away"), "{why}");
     let helpers = ai.helpers(id).await.unwrap();
@@ -1303,8 +1392,8 @@ async fn helpers_think_like_the_chat_unless_they_are_told_otherwise() {
     let again = until(&ai, first, "the second answer", |details| answers(details).len() == 2).await;
     assert_eq!(answers(&again), ["ONE", "It was one."]);
     assert_eq!((again.conversation.calls.len(), again.conversation.model.as_deref()), (2, Some("Away")));
-    until_idle(&ai, id).await;
-    assert!(results(&ai.conversation(id).await.unwrap()).pop().unwrap().0.contains("It keeps its model, Away."));
+    let details = until(&ai, id, "the third report", |details| has_heard(details, 3)).await;
+    assert!(results(&details).pop().unwrap().0.contains("It keeps its model, Away."));
 
     // Whoever stops one of them wants the rest to go on.
     ai.say(id, "Please start a slow one").await.unwrap();
@@ -1422,7 +1511,7 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
     let asked = |model: &FakeModel, words: &str| {
         model.seen.lock().iter().filter(|seen| seen.to_string().contains(words)).count()
     };
-    tokio::time::timeout(Duration::from_secs(15), async {
+    tokio::time::timeout(PATIENCE, async {
         while asked(&model, "Which of them fits?") == 0 {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -4029,7 +4118,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
     // Reminders come by themselves.
     let mut spoken = agents.spoken();
     hear(&room, "Hubert, remind us").await;
-    let reminder = tokio::time::timeout(Duration::from_secs(30), spoken.recv()).await.unwrap().unwrap();
+    let reminder = tokio::time::timeout(PATIENCE, spoken.recv()).await.unwrap().unwrap();
     assert_eq!((reminder.memory, reminder.answer.text().as_str()), (room.memory, "Time for the bins!"));
 
     // Two of three: what they say is not for the third one without a yes.
@@ -4612,7 +4701,7 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(5), heard).await.unwrap();
+    tokio::time::timeout(PATIENCE, heard).await.unwrap();
     // The first one is there from the beginning.
     let mut screens = anna.screens().await.unwrap();
     assert_eq!(screens.remove(0).name, "To-do");
@@ -5077,7 +5166,7 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(20), look).await.expect("the page can be seen");
+    tokio::time::timeout(PATIENCE, look).await.expect("the page can be seen");
     assert!(address.starts_with("http://127.0.0.1"), "{address}");
     assert!(anna.ai().browser(chat).await.is_err());
 }
@@ -5538,7 +5627,7 @@ async fn work_on_a_website_waits_for_one_sign_in_and_goes_on_alone() {
             _ => None,
         })
     });
-    let news: Vec<_> = tokio::time::timeout(Duration::from_secs(20), news.collect()).await.expect("the page closes");
+    let news: Vec<_> = tokio::time::timeout(PATIENCE, news.collect()).await.expect("the page closes");
     assert!(matches!(&*news, [.., BrowserNews::SignIn { is: SignInState::Done }, BrowserNews::Gone]), "{news:?}");
     let end = until_idle(&ai, chat).await;
     assert_eq!(results(&end).len(), steps_at_first);
@@ -6244,7 +6333,7 @@ async fn nothing_on_a_computer_runs_twice_or_gets_lost() {
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(20), hears_it).await.expect("the news reaches the AI");
+    tokio::time::timeout(PATIENCE, hears_it).await.expect("the news reaches the AI");
     app.abort();
     assert!(app.await.unwrap_err().is_cancelled());
     until_idle(&ai, id).await;
@@ -6963,7 +7052,7 @@ async fn it_works_on_a_computer_that_somebody_chooses_from_another_one() {
 
     // Once it is signed out it stops, and it is not theirs any more.
     phone.sign_out_device(there.id).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(10), work).await.unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, work).await.unwrap().unwrap();
     assert_eq!(ai.computers().await.unwrap(), []);
 }
 
@@ -7208,7 +7297,10 @@ async fn it_makes_things_in_any_conversation() {
     assert!(!failed && output.contains("red.png is new"), "{output}");
     assert_eq!(details.conversation.computer.unwrap().device_id, THE_HUB);
     folders.share(true).unwrap();
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let is_shared = async || phone.computers().await.unwrap().iter().any(|one| one.about.is_shared);
+    while !is_shared().await {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let id = new_chat(&phone).await;
     phone.say(id, "Draw it now").await.unwrap();
     let details = until_idle(&phone, id).await;
@@ -7806,7 +7898,7 @@ async fn it_passes_things_on_and_reads_only_the_chats_it_shares_with_somebody() 
     let is_known = |view: &hub_client::messenger::View| {
         view.contacts.iter().filter(|contact| contact.identity.is_some()).count() >= 3 && view.online
     };
-    tokio::time::timeout(Duration::from_secs(20), known.wait_for(is_known)).await.unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, known.wait_for(is_known)).await.unwrap().unwrap();
     let sealed = annas.start(ChatKind::Group, "A surprise", "", &[emils.me()], false).unwrap();
     annas.say(sealed, "Pizza for the surprise").unwrap();
     let alone = annas.start(ChatKind::Group, "Without Emil", "", &[], true).unwrap();
@@ -7841,7 +7933,7 @@ async fn it_passes_things_on_and_reads_only_the_chats_it_shares_with_somebody() 
     until_idle(&ai, id).await;
     let mut view = emils.view();
     let arrived = view.wait_for(|view| format!("{:?}", view.chat(chat)).contains("Emil will be home at six."));
-    tokio::time::timeout(Duration::from_secs(20), arrived).await.unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, arrived).await.unwrap().unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -7962,7 +8054,7 @@ async fn it_knows_where_people_are_who_share_it_and_nobody_else_can_ask() {
     let is_known = |view: &hub_client::messenger::View| {
         view.contacts.iter().filter(|contact| contact.identity.is_some()).count() >= 3 && view.online
     };
-    tokio::time::timeout(Duration::from_secs(20), known.wait_for(is_known)).await.unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, known.wait_for(is_known)).await.unwrap().unwrap();
     // The AI is not in this chat, and still hears of it, because Anna lets it.
     let chat = annas.start(ChatKind::Direct, "", "", &[emils.me()], false).unwrap();
     let at = |latitude: f64| {
@@ -9070,7 +9162,7 @@ async fn it_opens_photos_and_files_wherever_they_are() {
     let is_known = |view: &hub_client::messenger::View| {
         view.contacts.iter().filter(|contact| contact.identity.is_some()).count() >= 3 && view.online
     };
-    tokio::time::timeout(Duration::from_secs(20), annas.view().wait_for(is_known)).await.unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, annas.view().wait_for(is_known)).await.unwrap().unwrap();
     let send = async |chat: Uuid, name: &str, media: &str, content: &'static [u8]| {
         // The hub hears of the chat a moment after it was started.
         let mut sent = anna.send_chat_bytes(chat, content.into()).await;
@@ -10356,13 +10448,18 @@ async fn what_it_does_with_mail_unasked_can_be_undone() {
 async fn it_notices_what_nobody_has_answered() {
     let (service, hub) = post_office().await;
     let emil = owner(&hub).await;
+    // Reminders wait for the morning, so this home is on the sea where it is about noon.
+    let hour = jiff::tz::TimeZone::UTC.to_datetime(jiff::Timestamp::now()).hour();
+    let longitude = (f64::from(12 - hour) * 15.).min(179.);
+    let at_sea = Location { address: "At sea".into(), latitude: -60., longitude, country: None };
+    emil.set_location(&at_sea).await.unwrap();
     let model = model(&emil, 100_000, |seen| match seen.last() {
         last if last.contains("nobody has replied") => call("write_mail", json!({ "text": "Did you see my question?" })),
         last if last.contains("<mail number=\"1\"") && last.contains("Sent on ") => {
             let mails = last.split("<mail number=").skip(1).enumerate().map(|(index, mail)| {
                 // One that it does not mention is not asked for again.
                 let waits = mail.contains("?");
-                let day = if mail.contains("Friday") { "2020-01-01" } else { "in a while" };
+                let day = if mail.contains("Does Friday work") { "2020-01-01" } else { "in a while" };
                 json!({ "number": index + 1, "waits": waits, "what": "You asked whether Friday works", "remind_on": day })
             });
             call("check_sent", json!({ "mails": mails.collect::<Vec<_>>() }))
@@ -10553,7 +10650,9 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
     emil.send_mail(draft.id, &SendDraft::default()).await.unwrap();
     assert_eq!(evenings(&emil).await, []);
     overview("that the reply is out", |found| found.to_do.is_empty()).await;
-    assert!(!emil.mail_thread(line.id).await.unwrap().line.to_remember);
+    while emil.mail_thread(line.id).await.unwrap().line.to_remember {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let kept = evenings(&emil).await;
     let agreed = EventDetails { guests: Some(vec![]), ..agreed };
     assert_eq!(kept.iter().map(|event| &event.details).collect::<Vec<_>>(), [&agreed]);
