@@ -7928,7 +7928,6 @@ dependencies = [
  "global-hotkey",
  "gpui-kit",
  "hub-app",
- "hub-attachments-ui",
  "hub-calendar-ui",
  "hub-calls-ui",
  "hub-chat-ui",
@@ -9535,6 +9534,7 @@ dependencies = [
 name = "hub-protocol"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "data-encoding",
  "hub-colors",
  "hub-words",
@@ -10658,7 +10658,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
- "blake3",
  "futures",
  "hub-changes",
  "hub-home",
