@@ -46,6 +46,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - The assistant reads long documents about your home, such as an inspection report, from the first page to the last and adds what matters to the wiki. To add any other file, choose “Add to wiki” in its menu.
 - Tables in the wiki list each table once. The rows show who can see them, and “Show all tables” adds the ones that the hub uses itself.
 - Sources in the wiki open where the information is: a memory, a version of a page, or the right page of a PDF.
+- Change your password in Settings > Sign-in and security. If you forgot it, confirm with a passkey instead. The app offers to create one when you create your account.
 - The start window shows more of your background: your apps are in even rows at the top, and everything you can create is under New.
 
 ## 0.4.0
