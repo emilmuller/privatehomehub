@@ -1196,15 +1196,6 @@ pub static DEEDS: &[Deed] = &[
         "{ id, keep_out_of_photos: boolean }",
         "Keeps what is in a folder out of Photos, such as scans of letters, or shows it there again.",
     ),
-    deed(
-        "photos.restore_version",
-        "POST",
-        "/files/{id}/versions/{version}/restore",
-        Shared,
-        "{ id, version }",
-        "Gives a file or photo the content of an earlier version, which photos.details lists. The content that it has now \
-         stays in its version history.",
-    ),
     deed("photos.heart", "PUT", "/files/{id}/heart", Shared, "{ id }", "Undo it with photos.no_heart."),
     deed("photos.no_heart", "DELETE", "/files/{id}/heart", Shared, "{ id }", "Removes the person's like."),
     deed(
@@ -1254,7 +1245,7 @@ pub static DEEDS: &[Deed] = &[
         "/files/{id}/details",
         Looks,
         "{ id }",
-        "Hearts and comments on a photo or file, what is known about it, and its earlier versions.",
+        "Hearts and comments on a photo, and what is known about it. Also the earlier versions of any other file.",
     ),
     // The wall and posts
     deed(
@@ -1314,6 +1305,14 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Puts a note back on the wall. With the id of a post of the person, that post becomes a note, and other homes \
          don't see it any more.",
+    ),
+    deed(
+        "files.restore_version",
+        "POST",
+        "/files/{id}/versions/{version}/restore",
+        Shared,
+        "{ id, version: id from photos.details }",
+        "Gives a file the content that it had before. What it holds now stays in its version history, so the same undoes it.",
     ),
     deed(
         "files.add_to_wiki",
