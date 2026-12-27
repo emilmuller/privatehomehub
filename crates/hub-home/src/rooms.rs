@@ -579,9 +579,20 @@ type Key = BTreeMap<String, Box<RawValue>>;
 
 impl Room {
     /// Brings what has changed since the last time, and returns the database to use.
-    pub(crate) async fn refresh(&self) -> Result<PgPool> {
-        // It is the hub that does this, and it is real, whatever the one who needs it is doing.
-        Doer::nobody(Preview::none(self.catch_up())).await
+    ///
+    /// It goes on when whoever needs it stops waiting, such as an app that is closed. The next one would only begin again,
+    /// and something half done would be in the way.
+    pub(crate) fn refresh(self: &Arc<Self>) -> BoxFuture<'static, Result<PgPool>> {
+        let room = self.clone();
+        Box::pin(async move {
+            // It is the hub that does this, and it is real, whatever the one who needs it is doing.
+            let done = tokio::spawn(async move { Doer::nobody(Preview::none(room.catch_up())).await }).await;
+            done.unwrap_or_else(|error| match error.try_into_panic() {
+                Ok(panic) => std::panic::resume_unwind(panic),
+                // The hub stops.
+                Err(_) => Err(HomeError::NoRoom),
+            })
+        })
     }
 
     async fn catch_up(&self) -> Result<PgPool> {
@@ -744,10 +755,14 @@ impl Room {
         administrator.close().await;
         let pool = database.pool(&self.admin);
 
+        // sqlx doesn't count what is still to come of a `copy` that ends early, so whoever got the same connection next would
+        // hear the answer to somebody else's question. Nobody gets these two.
         let mut hub = self.hub.connection().await?;
+        hub.close_on_drop();
         let mut there = hub.begin_with("begin isolation level repeatable read read only").await?;
         let snapshot: String = sqlx::query_scalar("select pg_current_snapshot()::text").fetch_one(&mut *there).await?;
         let mut here = pool.acquire().await?;
+        here.close_on_drop();
         let mut here = here.begin().await?;
         let (made, gone) = made::shape(&mut there).await?;
         if !made.is_empty() {
