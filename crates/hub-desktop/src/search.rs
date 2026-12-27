@@ -222,8 +222,8 @@ struct Finder {
     apps: Vec<Entry>,
     /// Where to go and what to make, as far as it fits what is typed.
     known: Vec<Group>,
-    /// Whether the first of them is what somebody means, however they said it.
-    is_known: bool,
+    /// How good the first of them is, next to what the hub finds.
+    good: f32,
     results: Results,
     to_add: Entity<ToAdd>,
     /// Somebody chose the line that adds something, and sees all of that now.
@@ -297,7 +297,7 @@ impl Finder {
             leaves: leaves::all(),
             apps: Vec::new(),
             known: Vec::new(),
-            is_known: false,
+            good: 0.0,
             results: Results::default(),
             to_add,
             opens_to_add: false,
@@ -343,7 +343,7 @@ impl Finder {
             hits.filter_map(|hit| Some((typed.fits(&hit.title, &hit.also)?, hit))).collect();
         known.sort_by_key(|(fit, _)| *fit);
         known.truncate(PLACES);
-        self.is_known = known.first().is_some_and(|(fit, _)| *fit <= Fit::Means);
+        self.good = known.first().map_or(0.0, |(fit, _)| fit.good());
         let known = known.into_iter().map(|(_, hit)| hit).collect();
         self.apps.clear();
         self.known = if self.filter == 0 { vec![Group::new("Go to", known)] } else { Vec::new() };
@@ -529,9 +529,15 @@ impl Finder {
         });
         groups.extend(if photos_first { [photos, results] } else { [results, photos] });
         groups.extend(others);
+        // Most people look for something of their own. A page only comes before that if it fits better.
+        let found = self.results.finds.iter().map(|found| found.score).fold(0.0, f32::max);
+        let is_known = self.good > found && self.filter == 0;
+        if !is_known && self.filter == 0 {
+            groups.rotate_left(1);
+        }
         groups.retain(|group| !group.hits.is_empty());
 
-        let is_first = is_said_to_somebody(&words) && !(self.is_known && self.filter == 0);
+        let is_first = is_said_to_somebody(&words) && !is_known;
         let at = if is_first { 0 } else { groups.len() };
         let mut ask = Hit::new(Icon::Assistant, format!("Ask your assistant: {words}"), "", |_, _| {});
         ask.is_accent = true;
@@ -539,7 +545,7 @@ impl Finder {
         // What it adds stands right beside that. The filters are for whoever looks for something.
         if let Some((add, goes_first)) = self.to_add(cx).filter(|_| self.filter == 0) {
             // The name of something can sound like a time, such as "quiet at night" for the quiet hours.
-            let place = if goes_first { usize::from(self.is_known) } else { at + usize::from(is_first) };
+            let place = if goes_first { usize::from(is_known) } else { at + usize::from(is_first) };
             groups.insert(place.min(groups.len()), add);
         }
         groups
@@ -1103,6 +1109,21 @@ mod tests {
         let right = phrases.iter().filter(is_found).count();
         println!("{name}: {right} of {}\n", phrases.len());
         100 * right / phrases.len()
+    }
+
+    /// What people look for among their own things is not a page, even if one of its words is in what that is called.
+    #[test]
+    fn their_own_things_come_first() {
+        let named = all_named();
+        let own: Vec<_> = include_str!("search/own_things.txt").lines().filter(|line| !line.starts_with('#')).collect();
+        let is_taken = |typed: &&&str| {
+            let query = Typed::new(typed);
+            let page = named.iter().filter_map(|(name, also)| Some((query.fits(name, also)?, *name))).min();
+            let page = page.filter(|(fit, _)| fit.good() > 0.7);
+            page.inspect(|(fit, name)| println!("{typed:?} leads to {name}: {fit:?}")).is_some()
+        };
+        let taken = own.iter().filter(is_taken).count();
+        assert!(taken * 100 <= own.len() * 3, "{taken} of {}", own.len());
     }
 
     /// Prints what is not found: `cargo test -p hub-desktop people_find -- --nocapture`.

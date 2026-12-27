@@ -26,7 +26,7 @@ pub const YOUR_HOME: Section =
                 .titled("Name")
                 .also("our address, home address, where we live, we moved, adresse, flyttet"),
             Part::of("Remote access", Icon::Home)
-                .also("away from home, from outside, on vacation, use anywhere, tailscale, hjemmefra"),
+                .also("away from home, from outside, use anywhere, tailscale, hjemmefra"),
             Part::of("Browser access", Icon::Home)
                 .also("use on my phone, phone app, iphone, android, ipad, tablet, website, mobil, telefon"),
             Part::of("Relay", Icon::Home),
