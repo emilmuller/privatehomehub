@@ -1270,7 +1270,16 @@ pub static DEEDS: &[Deed] = &[
         "/files/{id}/details",
         Looks,
         "{ id }",
-        "Hearts and comments on a photo, and what is known about it.",
+        "Hearts and comments on a photo, what is known about it, and the earlier versions of a file.",
+    ),
+    deed(
+        "files.restore_version",
+        "POST",
+        "/files/{id}/versions/{version}/restore",
+        Shared,
+        "{ id, version }",
+        "Gives a file what an earlier version held. photos.details has the versions, and what the file holds now becomes \
+         one of them, which undoes it.",
     ),
     // The wall and posts
     deed(
@@ -2125,6 +2134,8 @@ mod tests {
                         continue;
                     }
                     let source = fs::read_to_string(&path).unwrap_or_default();
+                    // Tests have websites of their own.
+                    let source = source.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
                     // Everything about the AI is under one path, which the file itself says.
                     let within = if source.contains(".nest(\"/ai\", ") { "/ai" } else { "" };
                     for call in source.split(".route(").skip(1) {
