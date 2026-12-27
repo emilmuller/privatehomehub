@@ -1,0 +1,17 @@
+--- started
+7652 1920x48 at 0,1032 [Shell_TrayWnd] 
+6300 776x640 at 572,181 [GpuiFast::Window] Private Home Hub   <- in front
+7652 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+1336 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+6300 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+6300 362x172 at 1548,200 [GpuiFast::Window] Weather
+6300 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+6300 362x172 at 1548,564 [GpuiFast::Window] For you
+7652 1920x1080 at 0,0 [Progman] Program Manager
+[2m2026-12-27T04:17:34.593831Z[0m [32m INFO[0m [2mgpui_platform_windows::direct_write[0m[2m:[0m Use Segoe UI as UI font.
+[2m2026-12-27T04:17:34.729979Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Using GPU: Microsoft Basic Render Driver
+[2m2026-12-27T04:17:34.878438Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Created device with Direct3D 11.1 feature level.
+[2m2026-12-27T04:17:34.890602Z[0m [33m WARN[0m [2mgpui::fast::text[0m[2m:[0m failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: Failed to select font: Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }
+[2m2026-12-27T04:17:37.178865Z[0m [33m WARN[0m [2mhub_video::windows::gpu[0m[2m:[0m The graphics card cannot work with video, the processor has to: No such interface supported (0x80004002)
+[2m2026-12-27T04:17:37.186629Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
+--- errors
