@@ -504,7 +504,8 @@ impl Thread {
         let just_shortened = context::is_just_shortened(self.path());
         // There is a tool for it. With the provider's own, everything else would have to carry that along.
         let who = Candidate { model: Model { web_search: false, ..model.clone() }, ..who.clone() };
-        let conversation = id.to_string();
+        // The provider finds the beginning of a helper that knows everything where it has that of the other one.
+        let conversation = talk.shown.parent.filter(|_| talk.knows_until.is_some()).unwrap_or(id).to_string();
         if seen.size() > context::most(model, after_a_pause) && !just_shortened {
             let how = if after_a_pause || self.shift.blind.contains(&who.choice.name) {
                 Notes::Told { in_short: after_a_pause }
@@ -1622,7 +1623,7 @@ impl Thread {
             return Ok(Some(Err(Failure(STUCK.into()))));
         }
         let Some(tool) = self.tool(work, call) else {
-            return Ok(Some(Err(Failure(format!("There is no tool called {}", call.call.name)))));
+            return Ok(Some(Err(Failure(tools::missing(&call.call.name, &work.talk)))));
         };
         if let Err(failure) = tools::not_json(input) {
             return Ok(Some(Err(failure)));

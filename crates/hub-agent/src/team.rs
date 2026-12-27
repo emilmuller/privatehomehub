@@ -218,7 +218,7 @@ async fn story(account: &Account, talk: &Talk) -> sqlx::Result<Story> {
     if story.head == talk.head {
         return Ok(story);
     }
-    let (goes_on, added) = account.books.path_after(talk.head, story.head).await?;
+    let (goes_on, added) = account.books.path_after(talk, story.head).await?;
     if !goes_on {
         story = Story::default();
     }

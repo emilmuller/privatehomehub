@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::pretend_ai::Say;
 
-/// Each task begins with it, so that a helper knows its part.
+/// It is in each task, so that a helper knows its part.
 const PART: &str = "For the week in Bergen, find";
 
 const TRAVEL: &str = "Trains and ferries";
@@ -37,8 +37,9 @@ fn tell(to: Option<&str>, text: &str) -> (&'static str, Value) {
 
 /// Something that needs a yes.
 fn save(summary: &str) -> (&'static str, Value) {
-    let table = "create table if not exists places_to_stay (id uuid primary key default uuidv7(), name text not null)";
-    let input = json!({ "database": "home", "summary": summary, "statements": [table], "mode": "preview" });
+    let add = "insert into to_dos (list, name, due)
+               select id, 'Book the red house in Sandviken', current_date + 7 from to_do_lists order by id limit 1";
+    let input = json!({ "database": "home", "summary": summary, "statements": [add], "mode": "preview" });
     ("change_data", input)
 }
 
@@ -48,9 +49,10 @@ fn step(waits: u64, thinking: &'static str, calls: Vec<(&'static str, Value)>) -
 
 /// `asked` is what the person or the hub said last. `turn` counts from there, and `all` from the beginning.
 pub fn turn(first: &str, asked: &str, turn: usize, all: usize, finished: usize) -> Option<Say> {
-    if first.starts_with(&PART.to_lowercase()) {
+    let is_task = |words: &str| words.contains(&PART.to_lowercase());
+    if is_task(first) {
         // The person wrote to it directly.
-        if !asked.starts_with(&PART.to_lowercase()) && turn == 0 {
+        if !is_task(asked) && turn == 0 {
             let text = "OK, I'll take that into account.";
             return Some(Say { waits: 1500, text, calls: vec![search("what the family likes")], ..Say::default() });
         }
@@ -71,7 +73,15 @@ pub fn turn(first: &str, asked: &str, turn: usize, all: usize, finished: usize) 
             ],
             ..Say::default()
         },
-        _ if finished < 4 => Say { text: "The helpers are still working.", ..Say::default() },
+        _ if finished < 4 => {
+            let text = match finished {
+                0 => "All four are at work. I'll put it together when they're done.",
+                1 => "One of the four is done.",
+                2 => "Two of the four are done.",
+                _ => "Only one is still working.",
+            };
+            Say { text, ..Say::default() }
+        }
         _ => Say {
             text: "Take the train at 08:25 on 10 July and stay in the red house in Sandviken, which has a garden. With food \
                    and tickets, the week costs about 31,000 kroner.",
@@ -96,9 +106,7 @@ fn part(task: &str, turn: usize) -> Say {
         },
         _ if is("a place to stay") => match turn {
             0 => step(3000, "Houses with a garden first.", vec![look(14, "Comparing houses with a garden")]),
-            1 => {
-                step(2000, "They should see this before it's saved.", vec![save("Save the three houses for the trip")])
-            }
+            1 => step(2000, "They should see this before it's saved.", vec![save("Add a to-do to book the house")]),
             2 => step(1000, "", vec![tell(Some(COSTS), "The red house in Sandviken is 14,500 kroner for the week.")]),
             3 => step(3500, "Two more to choose from.", vec![look(10, "Comparing hotels")]),
             _ => Say {

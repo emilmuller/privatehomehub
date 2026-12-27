@@ -114,9 +114,8 @@ impl Carers for ByVault {
     fn ask<'a>(&'a self, child: Uuid, wish: ForAChild<'a>) -> BoxFuture<'a, anyhow::Result<CarersSay>> {
         Box::pin(async move {
             let ForAChild { area, key, question, details } = wish;
-            let details = format!("{question}\n{details}");
-            let what = "let the assistant do this";
-            let wish = Wish { area, key, what, details: details.trim_end(), lasts: Lasts::Once };
+            let what = format!("let the assistant do this: {}", question.trim_end_matches('?'));
+            let wish = Wish { area, key, what: &what, details: details.trim_end(), lasts: Lasts::Once };
             Ok(match self.0.may_or_ask(child, wish).await? {
                 May::Yes => CarersSay::Yes,
                 May::No => CarersSay::No,
@@ -284,7 +283,7 @@ fn alarm(child: Uuid, alert: &SentAlert, people: &[Person]) -> Notice {
         kind: "alert".into(),
         icon: "🆘".into(),
         title: format!("{name} needs your help now"),
-        text: format!("The assistant sent this alert. The page of {name} says why."),
+        text: format!("The assistant sent this alert. You can read why on {name}'s page."),
         weight: Weight::Danger,
         ..of(child)
     }

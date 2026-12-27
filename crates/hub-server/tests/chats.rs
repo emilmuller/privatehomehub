@@ -633,8 +633,13 @@ async fn what_matters_in_a_chat_is_kept_until_somebody_takes_it_back() {
         () if last.contains("What is worth keeping") => {
             "2: Anna is allergic to nuts\n1: The cat is 99\n1: The cat is a dog"
         }
-        () if last.contains("The cat is a dog") => "No.",
-        () if last.contains("Do the messages say that?") => "Yes.",
+        // The second look sees both sentences about the cat together, and the hub knows that nobody said 99.
+        () if last.contains("What do the messages say?") => match () {
+            () if last.contains("1: The cat is a dog") => "1: The cat is 99",
+            () if last.contains("4: The key is under the flower pot") => "4: The key is under the flower pot",
+            () if last.contains("3: The car is at Hansen's until Friday") => "3: The car is at Hansen's until Friday",
+            () => "2: Anna is allergic to nuts",
+        },
         () => "[quiet]",
     })
     .await;

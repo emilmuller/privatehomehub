@@ -67,6 +67,23 @@ pub fn nothing_changed() -> String {
 }
 
 /// Goes before what the AI should do about it.
+pub const NOT_OFFERED: &str = "This answer mentions something that could be done, but nothing was suggested.";
+
+/// How the AI hears that it left a suggestion at words, although nobody has asked for one and so nobody looks. `may_act` is
+/// whether it can also do things before somebody says yes.
+pub fn not_offered(may_act: bool) -> String {
+    let then = if may_act {
+        "do it now with your tools and finish with report, or offer it with suggest if it takes a yes"
+    } else {
+        "offer it now with suggest. You get the tools for it with the yes, so it doesn't matter that you lack them now"
+    };
+    format!(
+        "{NOT_OFFERED}\nNobody reads what you say here. If they would want it, {then}. Otherwise say in one short sentence \
+         why there is nothing to do."
+    )
+}
+
+/// Goes before what the AI should do about it.
 pub const NOT_NOTED: &str = "Something can't be done here, but no feature request was added for it.";
 
 /// How the AI hears that it left out to write down what is missing. `was_told` is whether a run has notified the person.
@@ -108,17 +125,36 @@ pub fn halfway(plan: &WorkPlan) -> String {
     )
 }
 
-/// Whether the hub tells the AI something about its last answer there.
+/// What the hub tells the AI about its last answer begins with one of these.
+const REMARKS: [&str; 4] = [NOTHING_CHANGED, NOT_OFFERED, NOT_NOTED, HALFWAY];
+
 pub fn is_remark(text: &str) -> bool {
-    [NOTHING_CHANGED, NOT_NOTED, HALFWAY].iter().any(|remark| text.starts_with(remark))
+    REMARKS.iter().any(|remark| text.starts_with(remark))
 }
 
-const SINCE_THEN: &str = "Changes since the replaced message: ";
+/// What became of the changes since a message that the person has replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Since {
+    Undone,
+    PartlyUndone,
+    Kept,
+}
 
-/// How the AI hears what became of its changes since a message that the person has replaced. `went` is for people, such as
-/// `undone`.
-pub fn since_then(went: &str, about: &str) -> String {
-    format!("{SINCE_THEN}{went}\n\n{about}")
+impl Since {
+    const ALL: [Self; 3] = [Self::Undone, Self::PartlyUndone, Self::Kept];
+
+    fn words(self) -> &'static str {
+        match self {
+            Self::Undone => "Changes undone",
+            Self::PartlyUndone => "Some changes undone",
+            Self::Kept => "Changes kept",
+        }
+    }
+}
+
+/// How the AI hears about that.
+pub fn since_then(went: Since, about: &str) -> String {
+    format!("{}\n\n{about}", went.words())
 }
 
 /// Goes before the task of a helper. It would not know otherwise that nothing else of its work is seen.
@@ -128,6 +164,11 @@ write, so put everything that it asks for into that one answer.]\n\n";
 /// How a helper hears what it should do.
 pub fn helps(task: &str) -> String {
     format!("{HELPS}{task}")
+}
+
+/// Whether this is what a helper should do.
+pub fn is_for_a_helper(text: &str) -> bool {
+    text.starts_with(HELPS)
 }
 
 /// Goes with what a person writes to a helper, which would take it for the word of whoever it works for otherwise.
@@ -272,17 +313,13 @@ fn notice(text: &str, effects: &Effects) -> EntryBody {
         let said = said.split_once("]\n\n").map_or(said, |(_, said)| said);
         return folded(format!("{MESSAGE}{name}”"), said);
     }
-    if let Some(orders) = text.strip_prefix(NOTHING_CHANGED) {
-        return folded(NOTHING_CHANGED.into(), orders.trim_start());
+    if let Some((remark, orders)) = REMARKS.iter().find_map(|remark| Some((*remark, text.strip_prefix(remark)?))) {
+        return folded(remark.into(), orders.trim_start());
     }
-    if let Some(orders) = text.strip_prefix(NOT_NOTED) {
-        return folded(NOT_NOTED.into(), orders.trim_start());
-    }
-    if let Some(open) = text.strip_prefix(HALFWAY) {
-        return folded(HALFWAY.into(), open.trim_start());
-    }
-    if let Some((went, about)) = text.strip_prefix(SINCE_THEN).and_then(|text| text.split_once("\n\n")) {
-        return folded(format!("{SINCE_THEN}{went}"), about);
+    if let Some((went, about)) =
+        text.split_once("\n\n").filter(|(went, _)| Since::ALL.iter().any(|one| one.words() == *went))
+    {
+        return folded(went.into(), about);
     }
     if let Some(news) = text.strip_prefix(COMPUTER) {
         let (headline, rest) = news.split_once('\n').unwrap_or((news, ""));
