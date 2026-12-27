@@ -2489,7 +2489,7 @@ async fn it_offers_what_follows_from_a_note() {
     let (emil, anna) = family(&hub).await;
     const LEAD: &str = "Emil wrote that the oat milk is gone. Put oat milk on the shopping list, unless it is there.";
     let model = model(&emil, 100_000, |seen| match seen.last() {
-        last if last.contains("Does something follow from it for the calendar") => {
+        last if last.contains("Does anything else follow from it for the calendar") => {
             let written = last.split("<written ").nth(1).unwrap();
             say(if written.contains("oat milk is gone") { LEAD } else { "nothing" })
         }
@@ -2517,7 +2517,7 @@ async fn it_offers_what_follows_from_a_note() {
     let asked = || -> Vec<String> {
         let seen = model.seen.lock();
         let all = seen.iter().map(|seen| seen["messages"].to_string());
-        all.filter(|messages| messages.contains("Does something follow from it for the calendar")).collect()
+        all.filter(|messages| messages.contains("Does anything else follow from it for the calendar")).collect()
     };
     let write =
         async |text: &str| emil.write_note(&NewNote { text: text.into(), ..NewNote::default() }).await.unwrap().id;
@@ -2769,7 +2769,7 @@ async fn whatever_follows_from_a_note_can_be_undone_together() {
             call("change_data", json!({ "database": "home", "summary": what, "statements": [sql] }))
         };
         match seen.last() {
-            last if last.contains("Does something follow from it for the calendar") => {
+            last if last.contains("Does anything else follow from it for the calendar") => {
                 let written = last.split("<written ").nth(1).unwrap();
                 say(if written.contains("dentist") { LEAD } else { "nothing" })
             }

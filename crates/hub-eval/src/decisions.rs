@@ -1429,7 +1429,6 @@ fn cases() -> Vec<Case> {
         .chain(keys)
         .chain(dangers)
         .chain(chats)
-        .chain(dangers)
         .chain(wall::cases())
         .collect()
 }

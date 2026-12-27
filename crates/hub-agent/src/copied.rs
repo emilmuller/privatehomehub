@@ -38,7 +38,7 @@ const WHO_WROTE_IT: &str = "\
 Someone has put the text below on the wall at home, for everyone who lives there. Find out who wrote it.
 
 Answer with one word:
-own: They wrote it themselves, for their family.
+own: They wrote it themselves, for their family or for the assistant at home.
 copied: Someone else wrote it, such as a school, a club, a company or a website, and they only copied it.";
 
 /// The sentences of a text that somebody else may have written.

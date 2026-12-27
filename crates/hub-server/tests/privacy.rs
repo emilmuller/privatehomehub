@@ -1797,7 +1797,7 @@ async fn nothing_is_left_with_others_once_something_is_private_again() {
     let people = household(&hub).await;
     let [emil, anna, leo] = &people;
     // The assistant of the household has ideas because of what it reads.
-    model(&emil.session, |last| match last.contains("Does something follow from it for the calendar") {
+    model(&emil.session, |last| match last.contains("Does anything else follow from it for the calendar") {
         true if last.contains(FROM_LEO) => "Plan the quokkaparty, and find out who can come and what they like to eat.",
         true => "Look into the post quokkaonce, and find out what it needs and who can take care of it.",
         false => "Done.",
