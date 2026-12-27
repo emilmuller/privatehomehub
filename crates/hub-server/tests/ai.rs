@@ -3,7 +3,7 @@
 mod common;
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -38,8 +38,9 @@ use hub_client::{
             AiSees, AiSettings, AiStatus, AiUse, AiUseNow, Answer, AnswerPart, Area, Autonomy, AutonomySettings,
             ChangeWebsite, ChooseForUse, ChosenBy, Computer, Content, ConversationChange, ConversationDetails,
             ConversationKind, ConversationState, CostOf, Entry, EntryBody, Freedom, Helper, HouseholdAutonomy, Idea,
-            IdeaOutcome, Instead, LetAiSee, NOT_NOW, NewConversation, NewMessage, NewTask, Preview, Schedule,
-            ScheduleChange, SearchEngine, SignIn, TheirPart, WaitsFor, Watch, WebSearch, Website, WebsiteRight, When,
+            IdeaOutcome, Instead, LetAiSee, NOT_NOW, NewConversation, NewMessage, NewTask, Notification, Preview,
+            Schedule, ScheduleChange, SearchEngine, SignIn, TheirPart, WaitsFor, Watch, WebSearch, Website,
+            WebsiteRight, When,
             browser::{BrowserNews, Glimpse, Hand, SignInState},
             computer::{ChangeKind, CommandState, FileChange},
             computers::{
@@ -13443,6 +13444,18 @@ async fn until_handled(ai: &Ai, topic: &Topic, what: &str, is_so: impl Fn(&Handl
     panic!("it never came to this: {what}\n{:#?}", ai.handling(topic).await.unwrap());
 }
 
+/// What it has told, once all of this is there. It decides something first, and does it after that.
+async fn until_told(ai: &Ai, titles: &[&str]) -> Vec<Notification> {
+    for _ in 0..400 {
+        let told = ai.notifications().await.unwrap();
+        if titles.iter().all(|title| told.iter().any(|one| one.title == *title)) {
+            return told;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("it never told {titles:?}\n{:#?}", ai.notifications().await.unwrap());
+}
+
 fn handled<'a>(handling: &'a Handling, title: &str) -> &'a Handled {
     handling.handled.iter().find(|one| one.title == title).unwrap_or_else(|| panic!("no {title}: {handling:#?}"))
 }
@@ -13552,7 +13565,7 @@ async fn new_mail_is_handled_and_only_what_matters_is_told() {
     assert!(run.can_undo && run.did.iter().any(|did| did.contains("Kari lands")), "{run:?}");
 
     // He hears of each at most once, and in the words of the AI.
-    let told = ai.notifications().await.unwrap();
+    let told = until_told(&ai, &["Kari lands at 18:40", "School is closed"]).await;
     let mut titles: Vec<_> = told.iter().map(|one| (one.title.as_str(), one.about.as_ref().unwrap())).collect();
     titles.sort_by_key(|(title, _)| *title);
     let about = |one: &Handled| CameFrom { thing: one.thing.clone(), from: one.from.clone() };
@@ -13671,7 +13684,9 @@ async fn it_marks_emails_as_read_and_learns_what_to_leave_unread() {
     service.deliver(EMAIL, &letter("Shop <hi@shop.example>", "Offer", "Everything must go."));
     service.deliver(EMAIL, &school);
     service.deliver(EMAIL, &letter(KARI, "Dinner", "On Friday at 18:00, as we said."));
-    let handling = until_handled(&ai, &topic, "that all three are handled", is_through(3)).await;
+    // It decides what to do first, and marks it after that.
+    let is_marked = |handling: &Handling| is_through(3)(handling) && reads(handling, "Offer") == Reading::Marked;
+    let handling = until_handled(&ai, &topic, "that all three are handled", is_marked).await;
     assert_eq!(
         [reads(&handling, "Offer"), reads(&handling, "School"), reads(&handling, "Dinner")],
         [Reading::Marked, Reading::Untouched, Reading::Marked]
@@ -13692,7 +13707,11 @@ async fn it_marks_emails_as_read_and_learns_what_to_leave_unread() {
     let answer = letter("School <office@school.example>", "Re: School", "Offer: buy a school shirt.");
     let answer = answer.replace("\nMessage-ID", &format!("\nIn-Reply-To: {id}\nReferences: {id}\nMessage-ID"));
     service.deliver(EMAIL, &answer);
-    until_handled(&ai, &topic, "that the answer is handled", is_through(4)).await;
+    let is_marked = |handling: &Handling| {
+        let marked = handling.handled.iter().filter(|one| one.reading == Reading::Marked);
+        is_through(4)(handling) && marked.count() == 3
+    };
+    until_handled(&ai, &topic, "that the answer is handled", is_marked).await;
     let thread = emil.mail_thread(line("School").await.id).await.unwrap();
     assert_eq!(thread.mails.iter().map(|mail| mail.unread).collect::<Vec<_>>(), [true, false]);
     assert_eq!(looks("School").await, (true, false));
@@ -14325,9 +14344,8 @@ async fn no_mail_gets_lost_because_the_assistant_is_not_there() {
     let handling = until_handled(&ai, &topic, "that he hears of both", is_told).await;
     let bank = handled(&handling, "Bank");
     assert!(bank.run.is_none() && bank.outcome == Outcome::Told && bank.from == "kari@friends.example", "{bank:?}");
-    let told = ai.notifications().await.unwrap();
-    let titles: BTreeSet<_> = told.iter().map(|one| one.title.as_str()).collect();
-    assert_eq!(titles, BTreeSet::from(["Rhubarb", "Suspicious email"]));
+    let told = until_told(&ai, &["Rhubarb", "Suspicious email"]).await;
+    assert_eq!(told.len(), 2, "{told:?}");
     let trick = told.iter().find(|one| one.title == "Suspicious email").unwrap();
     assert!(trick.text.ends_with("It is “Bank” from kari@friends.example."), "{trick:?}");
     let rhubarb = told.iter().find(|one| one.title == "Rhubarb").unwrap();
@@ -14339,7 +14357,7 @@ async fn no_mail_gets_lost_because_the_assistant_is_not_there() {
     let is_told = |handling: &Handling| handling.handled.iter().any(|one| one.title == "Dinner" && one.is_announced);
     let handling = until_handled(&ai, &topic, "that he hears of it anyway", is_told).await;
     assert_eq!(handled(&handling, "Dinner").outcome, Outcome::Waiting, "it still tries");
-    assert!(ai.notifications().await.unwrap().iter().any(|one| one.title == "Dinner"));
+    until_told(&ai, &["Dinner"]).await;
 
     // With the mailbox, all of it goes.
     emil.turn_off(own.id, MailPart::Mail).await.unwrap();
