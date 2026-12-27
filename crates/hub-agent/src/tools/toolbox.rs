@@ -83,8 +83,8 @@ const fn of(part: usize) -> &'static str {
 const GROUPS: &[Group] = &[
     Group {
         name: PYTHON,
-        about: "run Python: work out what is in a file of any kind or size, calculate with data, and make files such as \
-            pictures, charts, documents, spreadsheets and sounds",
+        about: "run Python: work out what is in any file, calculate with data, and make files such as charts, documents, \
+            spreadsheets and sounds",
         tools: super::ON_THE_HUB,
         guides: &[Guide::Making],
         kinds: &[],
@@ -124,7 +124,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "to_dos",
-        about: "their lists on the page To-do, such as chores and shopping: add, assign, change and tick off",
+        about: "lists on the page To-do, such as chores and shopping: add, assign, change, tick off",
         tools: &[of(deeds::TO_DOS)],
         guides: &[],
         kinds: &["to_dos"],
@@ -138,15 +138,14 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "people",
-        about: "birthdays, numbers, sizes, allergies and other details of people at home, contacts, and groups of people",
+        about: "what to know about people, such as birthdays and sizes, contacts, and groups of people",
         tools: &[of(deeds::PEOPLE)],
         guides: &[Guide::Audience],
         kinds: &["person", "contact"],
     },
     Group {
         name: "posts",
-        about: "notes on the wall at home, such as where someone is, and posts of the family and of friends in other \
-                homes",
+        about: "notes on the wall at home, such as where someone is, and posts, also of friends in other homes",
         tools: &[of(deeds::POSTS)],
         guides: &[],
         kinds: &[],
@@ -196,15 +195,15 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: DESIGN,
-        about: "with show: build whatever no ready-made part does, as a design of your own or as a program that runs right \
-            in the conversation and can do what any app can. Save it to use it again",
+        about: "with show: build what no ready-made part does, as a design or a program that runs in the conversation and \
+            can do what any app can. Save it to use it again",
         tools: &[<element::PreviewDesign as Job>::NAME, <element::SaveElement as Job>::NAME],
         guides: &[Guide::Designing, Guide::Programming],
         kinds: &[],
     },
     Group {
         name: TASKS,
-        about: "do something later, regularly or whenever something happens, also reminders, and change what you do already",
+        about: "do something later, regularly or when something happens, reminders, and change what you do already",
         tools: &[<schedule::CreateSchedule as Job>::NAME, <schedule::ChangeSchedule as Job>::NAME],
         guides: &[Guide::LaterWork],
         kinds: &[],
@@ -218,7 +217,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "letters",
-        about: "a letter, invoice, invitation or school note that they give you: open it at once, it shows the events, \
+        about: "a letter, invoice, invitation or school note that they give you: open it at once for the events, \
             reminders and tasks in it",
         tools: &[<letter::ReadLetter as Job>::NAME, of(deeds::LETTERS)],
         guides: &[],

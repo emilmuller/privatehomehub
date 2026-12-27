@@ -228,9 +228,7 @@ fn foot(note: &Post, ink: Hsla, width: Pixels, Foot { more, adds, offer, came }:
         .h(foot_high(width))
         .text_caption(&style)
         .text_color(ink)
-        .when(has_face, |this| {
-            this.child(Avatar::new(note.author.name.clone()).of(note.author.id).size(LEAST_FACE))
-        })
+        .when(has_face, |this| this.child(Avatar::new(note.author.name.clone()).of(note.author.id).size(LEAST_FACE)))
         .child(match offer {
             None => div().flex_1().min_w_0().truncate().child(words),
             Some(offer) => div().flex().flex_1().min_w_0().justify_end().child(offer),
