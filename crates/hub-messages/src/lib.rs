@@ -136,7 +136,7 @@ impl Messages {
         files: Files,
         for_guests: ForGuests,
     ) -> anyhow::Result<Self> {
-        sqlx::migrate!().run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!(), &pool).await?;
         begin_era(&pool, era.id).await?;
         let (changed, changed_calls) = unbounded_channel();
         let calls = hub_relay::Calls::start(changed, None)?;

@@ -60,7 +60,7 @@ fn word(reply: Reply) -> &'static str {
 
 impl Ties {
     pub async fn open(pool: PgPool) -> anyhow::Result<Self> {
-        sqlx::migrate!("./ties").run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!("./ties"), &pool).await?;
         Ok(Self(pool))
     }
 

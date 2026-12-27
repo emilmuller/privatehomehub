@@ -36,7 +36,7 @@ use hub_notice::Notices;
 use hub_papers::Papers;
 use hub_plugins::Plugins;
 use hub_posts::Posts;
-use hub_protocol::{Audience, Era, POSTS};
+use hub_protocol::{Era, POSTS};
 use hub_safe::Safe;
 use hub_screens::{Screens, Things};
 use hub_search_models::Models;
@@ -451,9 +451,6 @@ impl App {
             about,
         };
         this.introduce();
-        if let Err(error) = hub_screens::move_in(&databases.home, Audience::Home).await {
-            tracing::warn!(%error, "the home begins without the screens every home has");
-        }
         Ok(this)
     }
 

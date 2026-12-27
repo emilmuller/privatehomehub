@@ -37,7 +37,7 @@ struct Arguments {
 enum Command {
     /// Makes the key that signs releases, and writes it into a file that you keep. Never prints the key itself.
     NewKey { file: PathBuf },
-    /// Prints what programs know a key by. This is not a secret, and belongs into `HOMEHUB_RELEASE_KEY` for a build.
+    /// Prints what programs know a key by. This is not a secret, and belongs into `publisher.toml`.
     Fingerprint { key: PathBuf },
     /// Packs the programs of one part, such as the hub, from the folder they were built in.
     Pack {

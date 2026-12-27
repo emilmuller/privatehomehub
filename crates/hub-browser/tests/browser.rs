@@ -343,25 +343,27 @@ async fn a_page_at_rest_is_sharp() {
     let mut tab = tab.lock().await;
     let (view, mut sights) = (tab.view(), tab.view().sights());
     let _film = tokio::spawn(async move { view.film().await });
-    let mut frames = async |millis: u64| {
-        let mut frames = Vec::new();
-        let more = async {
-            while let Ok(sight) = sights.recv().await {
-                if let Sight::Frame(picture) = sight {
-                    frames.push(picture.starts_with(b"\x89PNG"));
-                }
+    // Whether each picture is sharp, until nothing comes any more after a sharp one. A slow computer takes a while.
+    let mut frames = async || {
+        let mut frames: Vec<bool> = Vec::new();
+        let since = std::time::Instant::now();
+        while since.elapsed().as_secs() < 30 {
+            match tokio::time::timeout(std::time::Duration::from_millis(1500), sights.recv()).await {
+                Ok(Ok(Sight::Frame(picture))) => frames.push(picture.starts_with(b"\x89PNG")),
+                Ok(_) => {}
+                Err(_) if frames.last() != Some(&false) => break,
+                Err(_) => {}
             }
-        };
-        let _ = tokio::time::timeout(std::time::Duration::from_millis(millis), more).await;
+        }
         frames
     };
     tab.go_to(&(site().await + "dance")).await.unwrap();
     let go = number(&tab.look().await.unwrap().text, "Go");
-    assert_eq!(frames(1500).await.last(), Some(&true));
+    assert_eq!(frames().await.last(), Some(&true));
     // Nothing has changed since then, so nothing comes any more.
-    assert_eq!(frames(1500).await.len(), 0);
+    assert_eq!(frames().await.len(), 0);
     tab.act(&[Step::Click(go)]).await.unwrap();
-    let moving = frames(2000).await;
+    let moving = frames().await;
     assert!(moving.iter().filter(|is_sharp| !**is_sharp).count() > 5, "{moving:?}");
     assert_eq!(moving.last(), Some(&true));
 }

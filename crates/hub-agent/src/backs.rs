@@ -101,6 +101,18 @@ pub enum Back {
     FromTrash {
         id: Uuid,
     },
+    /// Two files again, where one had become a newer version of the other. `version` is what that one held before.
+    PartFiles {
+        new: Uuid,
+        old: Uuid,
+        #[serde(default)]
+        version: Option<Uuid>,
+    },
+    /// The other way round.
+    JoinFiles {
+        new: Uuid,
+        old: Uuid,
+    },
     /// Into the trash with a new folder, unless somebody has put something into it.
     RemoveFolder {
         id: Uuid,
@@ -143,6 +155,7 @@ impl Back {
             Self::RenameFile { id, .. } | Self::MoveFile { id, .. } => vec![*id],
             Self::DescribeFile { id, .. } | Self::RemoveFolder { id } => vec![*id],
             Self::ToTrash { id } | Self::FromTrash { id } | Self::Device { id, .. } => vec![*id],
+            Self::PartFiles { new, old, .. } | Self::JoinFiles { new, old } => vec![*old, *new],
             Self::RemoveAlbum { id } | Self::RestoreAlbum { id } | Self::RenameAlbum { id, .. } => vec![*id],
             Self::AddToAlbum { album, .. } | Self::RemoveFromAlbum { album, .. } => vec![*album],
             Self::AlbumCover { album, .. } => vec![*album],
@@ -371,6 +384,18 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
         Back::FromTrash { id } => {
             files.bring_back(&viewer, id).await?;
             Some(Back::ToTrash { id })
+        }
+        Back::PartFiles { new, old, version } => {
+            // Somebody may have changed it since. Then it stays as they left it.
+            if !files.are_the_same(&viewer, new, old).await? {
+                return Ok((1, None));
+            }
+            files.part_again(&viewer, new, old, version).await?;
+            Some(Back::JoinFiles { new, old })
+        }
+        Back::JoinFiles { new, old } => {
+            let (_, version) = files.become_version(&viewer, new, old).await?;
+            Some(Back::PartFiles { new, old, version })
         }
         Back::RemoveFolder { id } => {
             let folder = files.file(&viewer, id).await?;

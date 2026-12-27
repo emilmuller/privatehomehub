@@ -3,8 +3,8 @@ use std::{collections::HashSet, time::Duration};
 use gpui_kit::component::input::InputContentType;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, Context, Div, Entity, FontWeight, Pixels, SharedString, Window, div, px,
-    relative,
+    Animation, AnimationExt, AnyElement, Context, Div, Entity, FontWeight, KeyDownEvent, Pixels, SharedString, Window,
+    div, px, relative,
 };
 use hub_app::{passkeys, password_meter};
 use hub_client::{
@@ -57,6 +57,11 @@ impl Welcome {
             .appears((self.page_name(), self.before.len()));
         // The next page may need more room or less.
         let page = div().id("form").min_h_0().scrolls().child(smooth("page").child(page));
+        let page = page.track_focus(&self.page).on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            if event.keystroke.key == "enter" && !event.is_held && this.page.is_focused(window) {
+                this.submit(window, cx);
+            }
+        }));
         // Beside the earth, or below it where there is no room beside it.
         let size = window.viewport_size();
         let has_room = size.width > size.height * 1.05;
@@ -126,7 +131,7 @@ impl Welcome {
             Step::Code { .. } => "code",
             Step::Passkey { .. } => "passkey",
             Step::NewCode { .. } => "new-code",
-            Step::NewPasskey(_) => "new-passkey",
+            Step::NewPasskey { .. } => "new-passkey",
             Step::Assistant(_) => "assistant",
         }
     }
@@ -171,7 +176,7 @@ impl Welcome {
             Step::Code { hub, who } => self.ask_code(&hub.info().name, &who.person, cx),
             Step::Passkey { hub, who } => self.ask_passkey(&hub.info().name, &who.person, cx),
             Step::NewCode { choose, .. } => self.new_code(choose, cx),
-            Step::NewPasskey(_) => self.new_passkey(cx),
+            Step::NewPasskey { new_here, .. } => self.new_passkey(new_here.is_some(), cx),
             Step::Assistant(_) => self.assistant(cx),
         }
     }
@@ -494,19 +499,15 @@ impl Welcome {
                     .children(other),
             )
             .child(smooth("help").in_gap(GAP).children(self.shows_help.then(|| {
-                let command = "homehub-server recover USERNAME";
-                Notice::new(Tone::Info, "You need a reset link")
-                    .text(
-                        "If someone manages your account, they can create one under “People”. Otherwise, the hub's \
-                         owner can run this command on the hub's computer:",
-                    )
-                    .child(
-                        div()
-                            .pt(px(6.))
-                            .text_caption(&cx.style())
-                            .font_family(cx.style().mono_font.clone())
-                            .child(command),
-                    )
+                let username = who.map_or("USERNAME", |known| &known.person.username);
+                let command = format!("homehub-server recover {username}");
+                let title =
+                    if passkeys::are_possible() { "Use your passkey or a reset link" } else { "You need a reset link" };
+                let text = "If someone manages your account, they can create a link under “People”. Otherwise, the hub's \
+                            owner can run this command on the hub's computer:";
+                Notice::new(Tone::Info, title).text(text).child(
+                    div().pt(px(6.)).text_caption(&cx.style()).font_family(cx.style().mono_font.clone()).child(command),
+                )
             })))
     }
 
@@ -545,9 +546,13 @@ impl Welcome {
             )
     }
 
-    fn new_passkey(&self, cx: &mut Context<Self>) -> Div {
-        let text = "Sign in with Windows Hello, your phone or a security key. Your password stays the same.";
-        let not_now = cx.listener(|this, _, _, cx| this.go_inside(WayIn::Password, cx));
+    fn new_passkey(&self, is_new: bool, cx: &mut Context<Self>) -> Div {
+        let text = if is_new {
+            "Sign in with Windows Hello, your phone or a security key, even if you forget your password."
+        } else {
+            "Sign in with Windows Hello, your phone or a security key. Your password stays the same."
+        };
+        let not_now = cx.listener(|this, _, window, cx| this.leave_new_passkey(false, window, cx));
         column()
             .child(heading("Create a passkey", text, cx))
             .child(self.notice(cx))
@@ -557,7 +562,7 @@ impl Welcome {
 
     fn new_code(&self, choose: &Entity<ChooseCode>, cx: &mut Context<Self>) -> Div {
         let text = "Use a 4-digit PIN to sign in on this computer. Your password stays the same.";
-        let not_now = cx.listener(|this, _, _, cx| this.go_inside(WayIn::Password, cx));
+        let not_now = cx.listener(|this, _, _, cx| this.leave_new_code(WayIn::Password, cx));
         column()
             .child(heading("Create a PIN", text, cx))
             .child(choose.clone())

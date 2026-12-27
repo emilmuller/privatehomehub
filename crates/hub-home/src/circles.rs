@@ -98,7 +98,7 @@ type Row = (Uuid, Option<String>, Time, Option<Uuid>, Option<Uuid>, Option<Time>
 
 impl Circles {
     pub async fn open(pool: PgPool, live: Live) -> Result<Self> {
-        sqlx::migrate!("./circles").run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!("./circles"), &pool).await?;
         let rows: Vec<Row> = sqlx::query_as(
             "select id, name, changed_at, changed_by, chat_by, deleted_at, deleted_by,
                     array(select person_id from circle_people where circle_id = id order by person_id)

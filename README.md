@@ -73,7 +73,7 @@ To add sample data for a feature, add a module to `crates/hub-test-home`.
 
 ## Your own version
 
-You can change the hub and stay connected with homes that run another version. [The protocol between homes](docs/between-homes.md) says how to add something so that nothing breaks on either side. To check a running hub, create an invitation in the app under *People > All homes* and run:
+You can change the hub and publish [your own version](docs/your-own-version.md), which updates from your repository and can still take over official versions. You stay connected with homes that run another version. [The protocol between homes](docs/between-homes.md) says how to add something so that nothing breaks on either side. To check a running hub, create an invitation in the app under *People > All homes* and run:
 
 ```
 cargo run -p hub-conformance -- 'homehub://home/…'

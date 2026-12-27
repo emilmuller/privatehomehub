@@ -4,8 +4,11 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 ## 0.5.0
 
+- Choosing how something repeats is easier: press the days, such as Mon, or type “every other Friday” or “3 months after it was last done”. The date changes to the first day that matches. It's the same for tasks and events.
 - Upload without choosing a folder. The assistant looks at the beginning of each file, puts it in the right folder and gives files like “scan_0042.pdf” a better name. You see where everything is and can undo it. Files stay private, and the assistant asks before it moves one to a shared folder. To choose the folder yourself, use the arrow next to “Upload”.
 - “Organize automatically” does the same for files and folders that are on your hub already. Right-click them in Files.
+- Documents from email, chats, letters and websites are organized the same way when the assistant saves them. If a document is in your files already, it isn't added again.
+- Version history: a newer version of a document, such as a changed ticket, takes the place of the older one. Earlier versions are in the details of the file, where you can restore them.
 - Pictures for contacts, and the logos of companies in Mail. A picture that you choose comes first, then the one that someone chose in their own home. The assistant can find missing ones online if you ask it to. A logo is only shown if the email really comes from that company.
 - Python on your hub: the assistant can write a script to analyze a file or make a new one, also when you ask from your phone and your PC is off. Scripts have no internet and only see the files of their chat.
 - The assistant knows which device you write on and which others you have, so it can tell you where something opens or runs.
@@ -31,6 +34,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Browser access: use your hub on a phone or a computer without the app. Turn it on in Settings > Your home, open your home's web address and sign in with your password. Chats and calls aren't available in a browser yet.
 - Web address: your hub can get a free address on the internet with Tailscale, or use a domain that you own. Meeting links use this address as well. Links you sent before this version no longer work.
 - Change your password in Settings > Sign-in and security. A password that is easy to guess only works in the app and not in a browser.
+- Safer installing: if you install another version over your hub, it backs up your data and checks that the version works. If it doesn't, the hub returns to the previous one.
 - One page for your computers: Settings > Computers shows which ones the assistant can work on, which folders it uses there, and what is running. Share a computer with a group or everyone at home, and each person's assistant gets a separate space there. Nobody can get to your files.
 - The start window shows more of your background: your apps are in even rows at the top, and everything you can create is under New.
 

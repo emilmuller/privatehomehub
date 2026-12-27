@@ -62,7 +62,7 @@ pub enum VaultError {
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
-    Migration(#[from] sqlx::migrate::MigrateError),
+    Migration(#[from] hub_migrations::Error),
 }
 
 type Result<T> = std::result::Result<T, VaultError>;
@@ -136,7 +136,7 @@ pub struct NewDevice<'a> {
 impl Vault {
     /// Opens the vault, creating or updating its tables.
     pub async fn open(pool: PgPool, default_hub_name: &str, live: Live) -> Result<Self> {
-        sqlx::migrate!().run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!(), &pool).await?;
         sqlx::query("insert into hub (name) values ($1) on conflict do nothing")
             .bind(default_hub_name)
             .execute(&pool)

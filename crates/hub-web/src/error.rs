@@ -112,7 +112,8 @@ impl From<HomeError> for ApiError {
         match error {
             HomeError::NoSuchRestorePoint | HomeError::NoSuchCircle => Self::not_found(),
             HomeError::Circle(words) | HomeError::Stays(words) => Self::refused(words),
-            HomeError::Database(_) | HomeError::Migration(_) => Self::internal(error),
+            HomeError::OldRestorePoint => Self::refused(error.to_string()),
+            HomeError::Feature(_) | HomeError::Database(_) | HomeError::Migration(_) => Self::internal(error),
         }
     }
 }
