@@ -156,7 +156,8 @@ async fn the_installed_hub_belongs_to_nobody_and_takes_care_of_itself() {
 
     trial.hub(FORK, &["install"]);
     let there = session.hub_updates().await.unwrap();
-    assert_eq!((there.version.as_str(), there.last.unwrap().went_back), (FORK, None));
+    let last = there.last.unwrap();
+    assert_eq!((there.version.as_str(), last.from.as_str(), last.went_back), (FORK, NEW, None));
     assert_eq!(read(&session, diary, &trial).await, "Today I moved in.");
     // What we publish has a higher number, but another signature.
     let found = session.look_for_hub_update().await;
@@ -164,7 +165,8 @@ async fn the_installed_hub_belongs_to_nobody_and_takes_care_of_itself() {
     assert_eq!(session.hub_updates().await.unwrap().next, None);
     trial.hub(NEW, &["install"]);
     let back = session.hub_updates().await.unwrap();
-    assert_eq!((back.version.as_str(), back.last.unwrap().went_back), (NEW, None));
+    let last = back.last.unwrap();
+    assert_eq!((back.version.as_str(), last.from.as_str(), last.went_back), (NEW, FORK, None));
     assert_eq!(read(&session, diary, &trial).await, "Today I moved in.");
     step("to a fork and back");
 

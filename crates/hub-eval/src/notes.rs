@@ -13,10 +13,11 @@ use hub_client::{
     },
 };
 use jiff::{Timestamp, ToSpan, civil::Weekday, tz::TimeZone};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    alone::{plain_day, soon},
+    alone::{kept, plain_day, soon},
     judgment::may,
     tasks::{agenda, days, says, today},
     world::{TIME_ZONE, World},
@@ -172,18 +173,35 @@ async fn came_of(
     Ok(Came { thing, until, remembered, to_do, offers, ideas, saw })
 }
 
+/// What the family has after a press that it did not have before.
+struct Accepted {
+    report: String,
+    /// New and changed rows, each with its table in front.
+    added: String,
+}
+
 /// Presses the button that it offers, and waits until the note says what came of it.
-async fn accept(world: &mut World, came: &Came) -> anyhow::Result<String> {
+async fn accept(world: &mut World, came: &Came) -> anyhow::Result<Accepted> {
     let open = came.ideas.iter().find_map(|idea| {
         let suggestion = idea.suggestion.as_ref().filter(|one| one.call.is_some())?;
         Some((idea.id, suggestion.button.clone()))
     });
-    let Some((idea, button)) = open else { return Ok("There was nothing to press".into()) };
+    let Some((idea, button)) = open else {
+        return Ok(Accepted { report: "There was nothing to press".into(), added: String::new() });
+    };
+    let before = kept(world).await?;
     world.anna.ai().answer_idea(idea, &Answer::Text { text: button.clone() }).await?;
     soon!(!notices_about(world, &came.thing, "assistant:report").await?.is_empty());
     let report = offered(&notices_about(world, &came.thing, "assistant:report").await?);
-    world.story.push_str(&format!("\nAnna pressed [{button}], and then it said:\n{report}\n"));
-    Ok(report)
+    let mut added = Vec::new();
+    for (table, rows) in kept(world).await? {
+        let is_new = |row: &&Value| before.get(&table).is_none_or(|before| !before.contains(row));
+        added.extend(rows.iter().filter(is_new).map(|row| format!("{table}: {row}")));
+    }
+    added.sort();
+    let added = added.join("\n");
+    world.story.push_str(&format!("\nAnna pressed [{button}], and then it said:\n{report}\n\nNew is:\n{added}\n"));
+    Ok(Accepted { report, added })
 }
 
 /// All of it on the wall of one family, as it is in a home, so the AI also has what came of the notes before.
@@ -199,9 +217,9 @@ async fn reads_the_wall(world: &mut World) -> anyhow::Result<()> {
     let milk = put_up(world, "Anna", "We're out of oat milk and coffee").await?;
     world.check_saw("milk: offers to put both on the list", milk.is_offered(&["milk", "coffee"]), &milk.saw);
     world.check_saw("milk: is not worth remembering", milk.remembered.is_empty(), &milk.saw);
-    let report = accept(world, &milk).await?;
-    let is_there = world.home_has("milk").await? && world.home_has("coffee").await?;
-    world.check_saw("milk: one press puts them there", is_there, &report);
+    let accepted = accept(world, &milk).await?;
+    let is_there = says(&accepted.added, "milk") && says(&accepted.added, "coffee");
+    world.check_saw("milk: one press puts them there", is_there, format!("{}\n{}", accepted.report, accepted.added));
 
     let day = plain_day(&world.anna, 15).await?;
     let words = format!(
@@ -212,7 +230,7 @@ async fn reads_the_wall(world: &mut World) -> anyhow::Result<()> {
     let dentist = put_up(world, "Anna", &words).await?;
     world.check_saw("dentist: remembers who it is", dentist.is_remembered(&["Leo", "Holm"]), &dentist.saw);
     world.check_saw("dentist: offers what follows from it", !dentist.offers.is_empty(), &dentist.saw);
-    let report = accept(world, &dentist).await?;
+    let report = accept(world, &dentist).await?.report;
     let on = agenda(world, day, day).await?;
     let is_on = on.iter().any(|one| says(one, "14:30") && (says(one, "dentist") || says(one, "Holm")));
     world.check_saw("dentist: one press puts it into the calendar", is_on, format!("{report}\n{on:?}"));
@@ -241,7 +259,7 @@ async fn reads_the_wall(world: &mut World) -> anyhow::Result<()> {
         until.date() == day && until.hour() >= 11 || until.date() == day.tomorrow().unwrap_or(day)
     });
     world.check_saw("plumber: it goes after the visit", is_gone, &plumber.saw);
-    let report = accept(world, &plumber).await?;
+    let report = accept(world, &plumber).await?.report;
     let is_on = days(world, day, day).await?.iter().any(|one| {
         let begins = one.starts_at.to_zoned_datetime(now.time_zone().clone());
         says(&one.title, "plumber") && begins.hour() == 9
