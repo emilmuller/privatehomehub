@@ -675,7 +675,11 @@ pub async fn forget_about(here: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
     let names: Vec<String> = ids.iter().map(Uuid::to_string).collect();
     sqlx::query(
         "delete from hub.changes c
-         where c.seen_by = hub.writes() and exists (select from jsonb_each_text(coalesce(c.became, c.was)) field where field.value = any($1))",
+         where c.seen_by = hub.writes() and exists (
+             select from jsonb_each_text(coalesce(c.became, c.was)) field where field.value = any($1)
+             union all
+             select from jsonb_each_text(case c.tab when 'hub.made_rows' then coalesce(c.became, c.was) -> 'row' end) field
+             where field.value = any($1))",
     )
     .bind(&names)
     .execute(&mut *here)
@@ -690,6 +694,21 @@ pub async fn forget_about(here: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
     forget_mentions(here, ids).await
 }
 
+/// What the assistant has noted about something in its own tables goes a moment after that, see
+/// [`let_go`](crate::rooms). It leaves nothing either, if these people should not see that thing any more. This belongs into
+/// the same transaction.
+pub(crate) async fn forget_notes(there: &mut PgConnection) -> Result<()> {
+    sqlx::query(
+        "delete from hub.changes c
+         where c.seen_by = hub.writes() and c.tx = pg_current_xact_id() and c.tab = 'hub.made_rows' and exists (
+             select from jsonb_each_text(c.was -> 'row') field
+             join hub.forgotten f on f.seen_by = hub.writes() and f.thing::text = field.value)",
+    )
+    .execute(there)
+    .await?;
+    Ok(())
+}
+
 impl Home {
     /// Which of these things were not only deleted, but are something that these people should not see any more, see
     /// [`forget_about`].
@@ -701,7 +720,8 @@ impl Home {
 
 async fn forget_mentions(here: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
     let names: Vec<String> = ids.iter().map(Uuid::to_string).collect();
-    let forgotten = "insert into hub.forgotten (thing) select unnest($1::uuid[]) on conflict do nothing";
+    let forgotten = "insert into hub.forgotten (thing) select distinct unnest($1::uuid[])
+        on conflict (seen_by, thing) do update set at = now()";
     sqlx::query(forgotten).bind(ids).execute(&mut *here).await?;
     // An entry says in its key what it is about.
     sqlx::query(

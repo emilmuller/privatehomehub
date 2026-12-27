@@ -9,5 +9,8 @@ publish.workspace = true
 [dependencies]
 regex.workspace = true
 
+[dev-dependencies]
+hub-icons.workspace = true
+
 [lints]
 workspace = true

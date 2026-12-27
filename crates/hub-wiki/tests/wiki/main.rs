@@ -810,7 +810,7 @@ async fn what_is_private_stays_there() {
     let found = kit.find(Reader::chat(CHAT, false), "boat").await;
     assert!(found.is_empty(), "{found:?}");
     kit.wikis.remove(CHAT).await.unwrap();
-    assert!(kit.wikis.chat(CHAT, true).await.unwrap().cards(Sight::All).await.unwrap().is_empty());
+    assert!(kit.wikis.chat(CHAT, true).await.is_err(), "somebody who is still busy with it brings nothing back");
 
     // Kept for both, and both lose it when somebody takes it back.
     let both = [own, Audience::Own(ANNA)];

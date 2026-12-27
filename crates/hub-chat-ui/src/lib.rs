@@ -61,6 +61,7 @@ mod news;
 mod own_hands;
 mod page;
 mod places;
+mod plan;
 mod planned;
 mod project;
 mod saved;

@@ -113,13 +113,19 @@ async fn a_database_comes_along_to_another_hub() {
 #[tokio::test]
 async fn what_people_had_before_comes_along() {
     let folder = tempfile::tempdir().unwrap();
-    let Hub { engine, rooms, .. } = hub(&folder.path().join("postgres"), "").await;
+    // What each of them has noted about somebody, in both ways.
+    let noted = "
+        create table opened (kind text, id text, primary key (kind, id));
+        create table known (id uuid, word text, seen_by uuid not null default hub.writes(), primary key (seen_by, id))";
+    let Hub { engine, rooms, .. } = hub(&folder.path().join("postgres"), noted).await;
     let administrator = PgPool::connect_with(engine.admin().clone()).await.unwrap();
     let former = async |name: &'static str, rows: &'static str| {
         const TABLES: &str = "
             create table entities (id uuid primary key, kind text not null, name text not null);
             create table people (id uuid primary key references entities, birthday date, at_home boolean not null default false,
                 stands_in boolean not null default false);
+            create table opened (kind text, id text, primary key (kind, id));
+            create table known (id uuid primary key, word text);
             create table _sqlx_migrations (version bigint primary key);
             create schema hub;
             create table hub.origins (id bigint generated always as identity, tab text, key jsonb, says jsonb, source uuid,
@@ -135,7 +141,9 @@ async fn what_people_had_before_comes_along() {
         "insert into entities values ('00000000-0000-0000-0000-000000000001', 'person', 'Emil Berg'),
              ('00000000-0000-0000-0000-000000000002', 'person', 'Leo');
          insert into people values ('00000000-0000-0000-0000-000000000001', '1990-05-03', true),
-             ('00000000-0000-0000-0000-000000000002', '2019-08-09', true)",
+             ('00000000-0000-0000-0000-000000000002', '2019-08-09', true);
+         insert into opened values ('person', '00000000-0000-0000-0000-000000000002');
+         insert into known values ('00000000-0000-0000-0000-000000000002', 'our son')",
     );
     let own = former(
         "private_1",
@@ -143,6 +151,8 @@ async fn what_people_had_before_comes_along() {
              ('00000000-0000-0000-0000-000000000004', 'person', 'Kim');
          insert into people values ('00000000-0000-0000-0000-000000000002', null, false, true),
              ('00000000-0000-0000-0000-000000000004', '1980-01-02', false, false);
+         insert into opened values ('person', '00000000-0000-0000-0000-000000000002');
+         insert into known values ('00000000-0000-0000-0000-000000000002', 'my brother');
          create table presents (id serial primary key, who uuid references entities, what text);
          insert into presents (who, what) values ('00000000-0000-0000-0000-000000000002', 'A kite');
          create view dear as select what from presents where who is not null;
@@ -165,6 +175,13 @@ async fn what_people_had_before_comes_along() {
         [r#"{"name": "Emil Berg", "birthday": "1990-05-03"}"#, r#"{"name": "Leo", "birthday": "2019-08-09"}"#]
     );
     assert_eq!(all(&own, names).await, [r#"{"name": "Kim", "birthday": "1980-01-02"}"#]);
+    // Both have noted something about Leo, and it is still about him.
+    for (home, word) in [(&home, "our son"), (&own, "my brother")] {
+        let noted = "select k.id::text = o.id as is_same, word from known k, opened o where k.seen_by = hub.writes()";
+        assert_eq!(all(home, noted).await, [format!(r#"{{"word": "{word}", "is_same": true}}"#)]);
+        let known = "select id from known where seen_by = hub.writes()";
+        assert_eq!(all(home, known).await, [format!(r#"{{"id": "{LEO}"}}"#)]);
+    }
     let room = own.room().await.unwrap();
     let presents = "select e.name, p.what, d.what as dear from presents p join entities e on e.id = p.who, dear d";
     assert_eq!(all(&room, presents).await, [r#"{"dear": "A kite", "name": "Leo", "what": "A kite"}"#]);

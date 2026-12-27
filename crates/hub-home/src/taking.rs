@@ -49,9 +49,14 @@ const MADE_WITH: (&str, &str) =
 
 /// Everything in a database, except for the tables in `leave_out` and the things that only those know something about.
 pub async fn take(home: &Home, person: Uuid, audience: Audience, leave_out: &[&str]) -> Result<DataCopy> {
-    let others = sqlx::query_scalar("select id from entities where seen_by <> hub.writes()");
-    let others: Vec<Uuid> = others.fetch_all(&mut *home.connection().await?).await?;
+    let others = async || -> Result<Vec<Uuid>> {
+        let others = sqlx::query_scalar("select id from entities where seen_by <> hub.writes()");
+        Ok(others.fetch_all(&mut *home.connection().await?).await?)
+    };
+    // Somebody may add or delete some meanwhile.
+    let before = others().await?;
     let mut copy = copy(&mut *home.room().await?.connection().await?, leave_out).await?;
+    let others = [before, others().await?].concat();
     leave_others(&mut copy.tables, &others);
     Ok(DataCopy { person, audience, ..copy })
 }

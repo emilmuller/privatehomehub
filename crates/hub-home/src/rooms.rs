@@ -110,6 +110,17 @@ struct Template {
     shape: OnceCell<Arc<HubShape>>,
 }
 
+/// The tables in which each row is something with an id of its own. Elsewhere an `id` can be a text, or say which thing
+/// somebody has noted something about.
+async fn with_ids(hub: &mut PgConnection) -> Result<HashSet<String>> {
+    let with_id =
+        "select c.relname::text from pg_class c join pg_constraint k on k.conrelid = c.oid and k.contype = 'p'
+        join pg_attribute a on a.attrelid = c.oid and a.attname = 'id' and k.conkey = array[a.attnum]
+        where c.relnamespace = 'public'::regnamespace and a.atttypid = 'uuid'::regtype";
+    let with_id: Vec<String> = sqlx::query_scalar(with_id).fetch_all(hub).await?;
+    Ok(with_id.into_iter().collect())
+}
+
 /// How the tables of the hub are made in every room.
 struct HubShape {
     shape: Shape,
@@ -402,6 +413,35 @@ impl Rooms {
     }
 }
 
+impl Home {
+    /// What this audience sees, for a command next to a hub that may be running. It only connects to what the hub has set
+    /// up. Setting it up once more would get in the way of the hub, and end the rooms that somebody is in.
+    pub fn beside(
+        admin: &PgConnectOptions,
+        password: impl Fn(&str) -> sqlx::Result<String>,
+        audience: Uuid,
+    ) -> Result<Self> {
+        let login = login(audience);
+        let secret = password(&login)?;
+        let database = Database { name: HUB, role: &login, password: &secret, max_connections: 20 };
+        Ok(Self {
+            pool: database.pool(admin),
+            needed: Arc::default(),
+            brought: Arc::default(),
+            for_people: Arc::default(),
+            unkept: Arc::default(),
+            place: Place::Seen { by: audience, rooms: None },
+            _tasks: Arc::new(Tasks::none()),
+        })
+    }
+
+    /// Whether a hub has set up its database there.
+    pub async fn is_set_up(administrator: &PgPool) -> Result<bool> {
+        let is_there = "select exists (select from pg_database where datname = $1)";
+        Ok(sqlx::query_scalar(is_there).bind(HUB).fetch_one(administrator).await?)
+    }
+}
+
 impl Template {
     /// How its tables are made. The first one who asks makes it, if it is not there yet.
     async fn shape(&self) -> Result<Arc<HubShape>> {
@@ -513,7 +553,7 @@ const VALUES: &str = "select string_agg(case
       and a.attgenerated = '' and a.attname <> 'seen_by'";
 
 /// The tables where somebody also sees what others have.
-const WITH_OTHERS: [&str; 3] = ["entities", "people", "organizations"];
+pub const WITH_OTHERS: [&str; 3] = ["entities", "people", "organizations"];
 
 /// Every table that some people have, for whoever looks at all of them without knowing any.
 pub struct AllTables {
@@ -593,7 +633,8 @@ impl Room {
             return Ok(false);
         }
         // If somebody was faster, it is done again with what is there then.
-        if let Ok(hub) = self.keep(&mut here, begun, false).await? {
+        if let Ok(mut hub) = self.keep(&mut here, begun, false).await? {
+            moving::forget_notes(&mut hub).await?;
             let _ = Kept::by(hub).await?;
         }
         here.rollback().await?;
@@ -663,7 +704,8 @@ impl Room {
             id: Uuid,
         }
         let mut taken = HashMap::new();
-        for table in copy.tables.iter().filter(|table| self.hub_shape.shape.table(&table.name).is_some()) {
+        let with_id = with_ids(&mut *self.owner.connection().await?).await?;
+        for table in copy.tables.iter().filter(|table| with_id.contains(&table.name)) {
             let ids = table.rows.iter().filter_map(|row| serde_json::from_str(row.get()).ok()).map(|row: Row| row.id);
             let ids: Vec<Uuid> = ids.collect();
             if ids.is_empty() {
@@ -947,42 +989,49 @@ async fn hand_over(
     gone: &mut Vec<Change>,
     new: &mut Vec<Change>,
 ) -> Result<bool> {
-    let with_id =
-        "select c.relname::text from pg_class c join pg_constraint k on k.conrelid = c.oid and k.contype = 'p'
-        join pg_attribute a on a.attrelid = c.oid and a.attname = 'id' and k.conkey = array[a.attnum]
-        where c.relnamespace = 'public'::regnamespace";
-    let with_id: HashSet<String> = sqlx::query_scalar(with_id).fetch_all(&mut *tx).await?.into_iter().collect();
+    let with_id = with_ids(tx).await?;
+    let named = |row: &Change| with_id.contains(&row.table).then(|| Some((row.table.clone(), row.id()?))).flatten();
     let mut left: BTreeMap<String, Vec<Uuid>> = BTreeMap::new();
-    for row in gone.iter().filter(|row| row.became.is_none() && with_id.contains(&row.table)) {
-        left.entry(row.table.clone()).or_default().extend(row.id());
+    for (table, id) in gone.iter().filter(|row| row.became.is_none()).filter_map(named) {
+        left.entry(table).or_default().push(id);
     }
+    let mut arrived: BTreeMap<(String, Uuid), Change> = BTreeMap::new();
     for (table, ids) in left {
         let name = quote_name(&table);
-        let arrived = format!("select id, to_jsonb(t)::text from public.{name} t where id = any($1)");
-        let arrived: Vec<(Uuid, String)> =
-            sqlx::query_as(AssertSqlSafe(arrived)).bind(&ids).fetch_all(&mut *there).await?;
-        for (id, became) in &arrived {
-            let is_it = |row: &Change| row.table == table && row.id() == Some(*id);
-            // The way it was at first.
-            let was = gone.iter().find(|row| is_it(row)).and_then(|row| row.was.clone());
-            gone.retain(|row| !is_it(row));
-            let changed = Change { table: table.clone(), was, became: Some(became.clone()) };
-            let at = new.iter().rposition(is_it).unwrap_or(new.len());
-            new.insert(at, changed);
-            let mut number = 0;
-            new.retain(|row| {
-                number += 1;
-                number - 1 == at || !is_it(row)
-            });
+        let rows = format!("select id, to_jsonb(t)::text from public.{name} t where id = any($1)");
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(AssertSqlSafe(rows)).bind(&ids).fetch_all(&mut *there).await?;
+        let ids: Vec<Uuid> = rows.iter().map(|(id, _)| *id).collect();
+        for (id, became) in rows {
+            let change = Change { table: table.clone(), was: None, became: Some(became) };
+            arrived.insert((table.clone(), id), change);
         }
-        let ids: Vec<Uuid> = arrived.into_iter().map(|(id, _)| id).collect();
         let sees = format!("update public.{name} set seen_by = $1 where seen_by = $2 and id = any($3)");
         let query = sqlx::query(AssertSqlSafe(sees)).bind(to).bind(from).bind(&ids);
         if query.execute(&mut *tx).await.map_err(moving::in_words)?.rows_affected() != ids.len() as u64 {
             return Ok(false);
         }
     }
-    new.retain(|row| row.was != row.became);
+    let mut same = HashSet::new();
+    gone.retain(|row| {
+        let Some(name) = named(row) else { return true };
+        let Some(change) = arrived.get_mut(&name) else { return true };
+        if same.insert(name) {
+            // The way it was at first.
+            change.was.clone_from(&row.was);
+        }
+        false
+    });
+    let mut changed = Vec::new();
+    for row in new.drain(..).rev() {
+        match named(&row).filter(|name| same.contains(name)) {
+            Some(name) => changed.extend(arrived.remove(&name)),
+            None => changed.push(row),
+        }
+    }
+    changed.reverse();
+    changed.extend(arrived.into_values());
+    changed.retain(|row| row.was != row.became);
+    *new = changed;
     Ok(true)
 }
 

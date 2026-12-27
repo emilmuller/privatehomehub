@@ -1511,6 +1511,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/passkeys",
     "/passkeys/finish",
     "/ready",
+    "/recovery/code",
     // What one person has chosen for themselves, or whoever runs the hub for everyone.
     "/ai/autonomy",
     "/ai/autonomy/household",

@@ -155,6 +155,8 @@ trusting what is said about it.
 - Good parts don't wait for each other, and no two helpers change the same things.
 - When a helper should do more or correct something, use its title again. It still knows everything, so that is faster and \
 cheaper than a new one.
+- Helpers know each other by their titles and can write to each other with tell. If one needs something from another, say \
+in both tasks who tells whom what. Write to one yourself with tell when something has changed while it works.
 - It has your model and thinks as hard as you do. That is right for nearly everything, so leave model and effort out. Choose \
 another one when someone or a skill asks for it, or for a part that is long and simple and easy to check, such as \
 finding something in hundreds of texts.";

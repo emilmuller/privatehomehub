@@ -126,9 +126,11 @@ impl Vault {
         Ok(there.bind(user).fetch_one(&self.pool).await?)
     }
 
-    /// The same as [`Vault::owners`], of accounts that were removed.
+    /// The same as [`Vault::owners`], of accounts that were removed, the last one first.
     pub async fn owners_of_removed(&self) -> Result<Vec<(Uuid, Uuid)>> {
-        Ok(sqlx::query_as("select id, person_id from users where removed_at is not null").fetch_all(&self.pool).await?)
+        Ok(sqlx::query_as("select id, person_id from users where removed_at is not null order by removed_at desc")
+            .fetch_all(&self.pool)
+            .await?)
     }
 }
 

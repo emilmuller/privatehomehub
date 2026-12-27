@@ -341,6 +341,11 @@ impl Account {
         }
     }
 
+    /// Tells when there is something new for a conversation that is at work.
+    pub fn news_in(&self, conversation: Uuid) -> Option<watch::Receiver<()>> {
+        self.workers.lock().get(&conversation).map(|worker| worker.news.subscribe())
+    }
+
     async fn work_on(self: Arc<Self>, conversation: Uuid, mut news: watch::Receiver<()>) {
         loop {
             news.mark_unchanged();
