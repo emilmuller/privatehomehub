@@ -11,15 +11,21 @@ pub fn memory() -> Option<u64> {
     Some(whole / 2).filter(|half| *half > 0)
 }
 
+/// What has to stay free.
+const LEAST: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Whether the disk with this folder is nearly full, or would be once this many bytes more have come.
+pub fn is_full(folder: &Path, more: u64) -> bool {
+    free(folder).is_some_and(|free| free < LEAST + more)
+}
+
 /// Returns once the disk with this folder is nearly full.
 pub async fn is_gone(folder: &Path) {
-    const LEAST: u64 = 2 * 1024 * 1024 * 1024;
     const EVERY: Duration = Duration::from_secs(1);
     loop {
         tokio::time::sleep(EVERY).await;
         let folder = folder.to_owned();
-        let free = tokio::task::spawn_blocking(move || free(&folder)).await.ok().flatten();
-        if free.is_some_and(|free| free < LEAST) {
+        if tokio::task::spawn_blocking(move || is_full(&folder, 0)).await.unwrap_or(false) {
             return;
         }
     }

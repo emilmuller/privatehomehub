@@ -195,7 +195,7 @@ impl MailPage {
             }
             ListKey::Delete(here) => {
                 if let Some(label) = label(here, cx) {
-                    labels::remove_label(&label, window, cx);
+                    labels::remove_label(label.id, cx);
                 }
             }
             ListKey::Fold(_) | ListKey::Close => {}
@@ -219,7 +219,7 @@ impl MailPage {
                 let options = vec![Picked::from("Edit").icon(Icon::Edit), Picked::from("Delete").icon(Icon::Delete)];
                 let run = move |index: usize, window: &mut Window, cx: &mut App| match index {
                     0 => labels::change_label(known.clone(), window, cx),
-                    _ => labels::remove_label(&known, window, cx),
+                    _ => labels::remove_label(known.id, cx),
                 };
                 (options, run)
             })

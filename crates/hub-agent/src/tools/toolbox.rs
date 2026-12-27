@@ -14,8 +14,8 @@ use hub_ai::ToolDefinition;
 use hub_protocol::{ai::ConversationKind, wiki::Topic};
 
 use super::{
-    ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, browser, computer, data, delegate, element, event,
-    feature, house, is_offered, kits, letter, library, loose, map, memory, message, offered, own, page, places,
+    ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, browser, computer, copy, data, delegate, element,
+    event, feature, house, is_offered, kits, letter, library, loose, map, memory, message, offered, own, page, places,
     plugin, project, schedule, screen, script, served, visit, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
@@ -103,6 +103,7 @@ const GROUPS: &[Group] = &[
             <computer::StopRunning as Job>::NAME,
             <computer::UsePage as Job>::NAME,
             <computer::UseComputer as Job>::NAME,
+            <copy::CopyFiles as Job>::NAME,
         ],
         guides: &[Guide::Coding],
         kinds: &[],
@@ -116,7 +117,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: EVENTS,
-        about: "add, change, move and delete events in the calendar",
+        about: "add, change, move and delete calendar events",
         tools: &[<event::SaveEvent as Job>::NAME, <event::DeleteEvent as Job>::NAME],
         guides: &[],
         kinds: &["event"],
@@ -130,7 +131,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "calendars",
-        about: "whole calendars: add, follow, combine, holidays. Also adds contacts to events that are there already",
+        about: "whole calendars: add, follow, combine, holidays. Also adds contacts to events that are there",
         tools: &[of(deeds::CALENDARS)],
         guides: &[Guide::Audience],
         kinds: &[],

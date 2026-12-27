@@ -16,6 +16,10 @@ use uuid::Uuid;
 /// In days.
 pub const KEPT: i32 = 30;
 
+/// In seconds. Whoever deletes several things at once does so one after the other, and their app or Windows Explorer needs
+/// a moment for each of them.
+const AT_ONCE: f64 = 3.;
+
 /// Can run as often as somebody likes.
 pub const TABLES: &str = include_str!("trash.sql");
 
@@ -27,6 +31,29 @@ pub struct By {
     pub person: Uuid,
     /// Whether the assistant does it for them.
     pub by_assistant: bool,
+}
+
+impl By {
+    /// Makes this one deed with what they deleted just before, so that many photos are one line in Activity. Call it in
+    /// the transaction that deletes it. What the assistant does stays apart, because each step of it has a deed.
+    pub async fn at_once(self, db: &mut PgConnection) -> sqlx::Result<Self> {
+        if self.by_assistant {
+            return Ok(self);
+        }
+        // Two at the same moment wait for each other, so that the second one finds the first.
+        sqlx::query("select pg_advisory_xact_lock(hashtextextended('trash ' || $1::text, 0))")
+            .bind(self.person)
+            .execute(&mut *db)
+            .await?;
+        let query = "select deed from trash
+            where person = $1 and not by_assistant and restored_at is null
+                and at > clock_timestamp() - make_interval(secs => $3)
+                -- What somebody deletes once more stays the line that it was.
+                and not exists (select from trash where deed = $2)
+            order by at desc, id desc limit 1";
+        let last = sqlx::query_scalar(query).bind(self.person).bind(self.deed).bind(AT_ONCE).fetch_optional(db).await?;
+        Ok(Self { deed: last.unwrap_or(self.deed), ..self })
+    }
 }
 
 /// Something to delete.
@@ -142,16 +169,24 @@ pub async fn throw_away(db: &mut PgConnection, by: By, what: Unwanted<'_>) -> sq
         return Ok(false);
     }
     let ties = ties(db).await?;
+    // Most tables of a feature have nothing to do with what is deleted.
+    let mut places = HashSet::from([table.clone()]);
     loop {
         let mut more = 0;
         for tie in ties.iter().filter(|tie| tie.goes_too) {
-            more += keep(db, what.id, &tie.from_table, &refers_to_the_kept(tie)).await?;
+            if places.contains(&tie.to_table) {
+                let new = keep(db, what.id, &tie.from_table, &refers_to_the_kept(tie)).await?;
+                if new > 0 {
+                    places.insert(tie.from_table.clone());
+                }
+                more += new;
+            }
         }
         if more == 0 {
             break;
         }
     }
-    for tie in ties.iter().filter(|tie| !tie.goes_too) {
+    for tie in ties.iter().filter(|tie| !tie.goes_too && places.contains(&tie.to_table)) {
         // Those stay and forget it, so somebody has to remember what they referred to.
         let mut columns = key_of(db, &tie.from_table).await?;
         if columns.is_empty() {
@@ -292,20 +327,23 @@ async fn put_back(db: &mut PgConnection, thing: Uuid, place: &str, known: &[Stri
 /// Which of the things somebody wants to see.
 #[derive(Debug, Clone, Copy)]
 pub enum Which<'a> {
-    /// The newest, or those before a time, and at most so many.
+    /// Those of the newest deeds, or of the newest before a time, and of at most so many.
     Newest { before: Option<jiff::Timestamp>, most: usize },
     /// All of these deeds.
     Deeds(&'a [Uuid]),
 }
 
-/// What this person deleted, the newest first, also if they restored it.
+/// What this person deleted, the newest deed first, also if they restored it. A deed always comes with all of its things.
 pub async fn thrown(db: impl PgExecutor<'_>, person: Uuid, which: Which<'_>) -> sqlx::Result<Vec<Thrown>> {
     let (deeds, before, most) = match which {
         Which::Newest { before, most } => (None, before, Some(most as i64)),
         Which::Deeds(deeds) => (Some(deeds), None, None),
     };
-    let query = "select * from trash where person = $1 and ($2::uuid[] is null or deed = any($2))
-        and ($3::timestamptz is null or at < $3) order by at desc, id desc limit $4";
+    let query = "select t.* from trash t join (
+            select deed, max(at) as last from trash where person = $1 and ($2::uuid[] is null or deed = any($2))
+            group by deed having $3::timestamptz is null or max(at) < $3 order by last desc, deed desc limit $4
+        ) d on d.deed = t.deed
+        where t.person = $1 order by d.last desc, t.deed desc, t.at desc, t.id desc";
     sqlx::query_as(query)
         .bind(person)
         .bind(deeds)
@@ -319,6 +357,12 @@ pub async fn thrown(db: impl PgExecutor<'_>, person: Uuid, which: Which<'_>) -> 
 pub async fn deed_of(db: impl PgExecutor<'_>, thing: Uuid) -> sqlx::Result<Option<Uuid>> {
     let query = "select deed from trash where id = $1 and restored_at is null";
     sqlx::query_scalar(query).bind(thing).fetch_optional(db).await
+}
+
+/// Leaves out what was deleted for good before its time, so that nobody can try to restore it.
+pub async fn lose(db: impl PgExecutor<'_>, things: &[Uuid]) -> sqlx::Result<()> {
+    sqlx::query("delete from trash where id = any($1)").bind(things).execute(db).await?;
+    Ok(())
 }
 
 /// Deletes for good what was in the trash for too long. Returns what that was, without the things that somebody restored.

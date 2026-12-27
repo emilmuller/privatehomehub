@@ -17,6 +17,7 @@ mod clock;
 mod computers;
 mod consents;
 mod context;
+mod copies;
 mod deeds;
 mod deleted;
 mod doubts;

@@ -22,6 +22,7 @@ mod awaiting;
 mod care;
 mod codes;
 mod content;
+mod deleted;
 mod digest;
 mod doubts;
 mod drafts;

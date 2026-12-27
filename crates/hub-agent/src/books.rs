@@ -1405,6 +1405,16 @@ impl Books {
         sqlx::query_scalar(AssertSqlSafe(query)).bind(talk).bind(key).bind(for_good).fetch_one(&self.pool).await
     }
 
+    /// The keys of everything that is allowed in a conversation, also for good, and begins like this.
+    pub async fn allowed_in(&self, talk: Uuid, start: &str) -> Result<Vec<String>> {
+        let query = format!(
+            "{WHOLE} select distinct key from permissions
+             where starts_with(key, $2) and (conversation_id is null or conversation_id in (select id from whole))
+             order by key"
+        );
+        sqlx::query_scalar(AssertSqlSafe(query)).bind(talk).bind(start).fetch_all(&self.pool).await
+    }
+
     /// The conversation that people mean when they say something about this one: for a helper the one that it works for,
     /// and for each time of a task that of the task. When something from outside is the reason, it is only that one time,
     /// because what comes in next can be from somebody else.
