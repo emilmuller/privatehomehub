@@ -11,6 +11,7 @@ pub const DEFAULT_APPS: Section = Section::new("default-apps", "Default apps", I
 })
 .seen(Seen::App)
 .setting()
+.also("open links with, email links, default mail app, standardapper")
 // Elsewhere there is no way to ask yet.
 .if_possible(cfg!(windows));
 

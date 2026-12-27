@@ -1,0 +1,56 @@
+# The same, but nobody looks at these when they add words, so that the score says how well it works for people.
+enlarge letters | Text size
+glasses | Text size
+eyes hurt | Dark mode
+dimmer | Dark mode
+picture on the front | Background
+pink buttons | Accent color
+reset password | Change password
+password | Change password
+code to unlock | PIN
+face id | Passkeys
+my old phone is still signed in | Your devices
+sold my laptop | Your devices
+if i die | Emergency access
+grandparents | Other homes, Invite
+add my wife | Invite
+new user | Invite
+get my kid an account | Invite
+moved to a new house | Location of your home
+surname of the family | Name of your home, Your home
+open it at the cabin | Remote access
+sign in from work | Remote access, Browser access, Sign in on a browser
+android app | Browser access
+too many notifications | Notifications, Do not disturb
+silent | Notifications, Do not disturb
+yahoo mail | Email accounts, Mailboxes, Add connection
+sync with google | Calendar accounts, Email accounts, Add connection
+football calendar | Add calendar
+dentist appointment | New event, Calendar
+make a poll | New event, New chat, New post
+skype | New meeting
+talk to grandma | New chat, New meeting
+nobody can hear me | Microphone
+i can't see myself | Camera
+upload video | Upload photos
+wedding pictures album | New album
+get back deleted file | Trash
+scan a receipt | Upload files
+junk mail | Rules
+auto reply | Automatic replies
+too much advertising | Subscriptions
+note to the kids | New note
+what have you changed | Activity
+who deleted it | Activity
+clear memory | Memories
+stop the ai from doing things | Autonomy, Permissions
+token usage | Usage and limits
+external hard disk | Storage and backup, Backups
+safety copy | Backups
+is there a newer version | Updates
+wind today | Weather
+way to school | Map, Open directions in
+time in new york | World clock
+switch from icloud | Import
+copy of all my data | Export
+print recipe | Wiki, New page
