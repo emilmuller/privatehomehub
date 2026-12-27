@@ -1218,7 +1218,7 @@ pub fn report(path: &[Entry]) -> String {
     {
         before = &path[..at];
         let earlier = answer(before);
-        if said.last() != Some(&earlier) {
+        if !earlier.trim().is_empty() && said.last() != Some(&earlier) {
             said.push(earlier);
         }
     }

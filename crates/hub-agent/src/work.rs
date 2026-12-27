@@ -48,6 +48,7 @@ use crate::{
     show::{self, Ending},
     spending,
     standins::{self, Candidate, Turn},
+    stuck::{self, Look},
     tasks, tidy,
     tools::{
         self, AnswerFor, AskWhoSees, BrowserTakeOver, Done, Failure, VisitSite, Work,
@@ -69,6 +70,8 @@ const A_FEW_MINUTES: i32 = 7;
 const MOST_STARTS: i16 = 3;
 /// What it is told then. If that does not help either, the work ends, because every further step costs money.
 const STUCK: &str = "You have made exactly this call several times already with the same result. Do something else.";
+/// What people read then.
+const REPEATS_ITSELF: &str = "I got stuck repeating the same step, so I stopped";
 
 const LONGEST_RESULT: usize = 30_000;
 /// And of what a helper has found out, which is the only thing that is left of its work.
@@ -178,6 +181,8 @@ struct Shift {
     in_words: HashSet<String>,
     /// See [`Thread::deed`].
     deed: Option<Uuid>,
+    /// After how many steps somebody last looked whether the work gets further, see [`stuck`].
+    looked_at: Option<usize>,
 }
 
 impl Thread {
@@ -465,7 +470,20 @@ impl Thread {
             return self.fail(talk, run, "This took too many steps, so I stopped").await;
         }
         if self.is_going_in_circles() {
-            return self.fail(talk, run, "I got stuck repeating the same step, so I stopped").await;
+            return self.fail(talk, run, REPEATS_ITSELF).await;
+        }
+        if let Some((steps, is_last_chance)) =
+            stuck::is_due(self.path()).filter(|due| self.shift.looked_at != Some(due.0))
+        {
+            self.shift.looked_at = Some(steps);
+            match stuck::look(&account, &talk.shown, self.path(), is_last_chance).await {
+                Look::Onward => {}
+                Look::InCircles => {
+                    let remark = Body::from_the_hub(show::in_circles(), String::new());
+                    self.append(talk, vec![remark], async |_| Ok(())).await?;
+                }
+                Look::Stuck => return self.fail(talk, run, REPEATS_ITSELF).await,
+            }
         }
         // When nobody is there, the chosen one says what is wrong.
         let Turn { who, instead } = self.turn(run, &line).unwrap_or(Turn { who: chosen, instead: None });

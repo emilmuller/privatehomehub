@@ -125,8 +125,20 @@ pub fn halfway(plan: &WorkPlan) -> String {
     )
 }
 
-/// What the hub tells the AI about its last answer begins with one of these.
-const REMARKS: [&str; 4] = [NOTHING_CHANGED, NOT_OFFERED, NOT_NOTED, HALFWAY];
+/// Goes before what the AI should do about it.
+pub const IN_CIRCLES: &str = "The last steps didn't get the work any further.";
+
+/// How the AI hears that it should come to an end.
+pub fn in_circles() -> String {
+    format!(
+        "{IN_CIRCLES}\nCompare what you have done with what was asked. If it is done, stop now: call no more tools and end \
+         with your answer in a sentence or two. A note that something is done is not needed anywhere. If a part is still \
+         missing, do only that part, in another way than before. If you can't do it, end and say what is in the way."
+    )
+}
+
+/// What the hub tells the AI about its work begins with one of these.
+const REMARKS: [&str; 5] = [NOTHING_CHANGED, NOT_OFFERED, NOT_NOTED, HALFWAY, IN_CIRCLES];
 
 pub fn is_remark(text: &str) -> bool {
     REMARKS.iter().any(|remark| text.starts_with(remark))
