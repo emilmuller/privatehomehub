@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, ClickEvent, Context, Div, FontWeight, Role, SharedString, Window, div, px};
-use hub_app::Loaded;
+use hub_app::{Leaf, Loaded};
 use hub_client::{
     Error, Session,
     protocol::{Person, ProblemCode, calendar::*, colors::GRAY, screens::Part},
@@ -117,18 +117,6 @@ impl Seen {
         let c = &style.colors;
         let tint = self.tint(occurrence, style);
         let (day, _) = layout::days(occurrence, &self.known.zone);
-        let leaf = div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(56.))
-            .rounded(px(12.))
-            .bg(tint.soft)
-            .text_color(tint.text)
-            .child(div().heading(style, pt(22.)).text_color(tint.text).child(day.day().to_string()))
-            .child(div().text_caption(style).text_color(tint.text).child(day.strftime("%b").to_string()));
         let is_off = occurrence.status == EventStatus::Cancelled;
         let when = words::when(&occurrence.when);
         let line = |icon: Icon, words: SharedString| {
@@ -153,7 +141,7 @@ impl Seen {
             .items_center()
             .gap(px(14.))
             .p(px(12.))
-            .child(leaf)
+            .child(Leaf::new(day).tint(&tint))
             .child(
                 div()
                     .flex()

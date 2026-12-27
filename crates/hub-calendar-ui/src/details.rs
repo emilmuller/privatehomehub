@@ -1,10 +1,8 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, Hsla, Role, SharedString, Window, div, px,
-};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, Entity, Role, SharedString, Window, div, px};
 use hub_app::{
-    AccessChip, Account, AskHub, Loaded, OtherHomes, TasksOf, add_to_do_button, failure, go_to_screen, on_change, show,
-    thing, words::listed,
+    AccessChip, Account, AskHub, Leaf, Loaded, OtherHomes, TasksOf, add_to_do_button, failure, go_to_screen, on_change,
+    show, thing, words::listed,
 };
 use hub_astronomy_ui::SkyPicture;
 use hub_client::{
@@ -13,7 +11,7 @@ use hub_client::{
 };
 use hub_elements_ui::{Additions, additions};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, LEAST_FACE, Notice, Picture, Style, StyledText, Sure, Tone, close_dialog,
+    ActiveStyle, Avatar, Button, Icon, Kind, LEAST_FACE, Notice, Picture, StyledText, Sure, Tone, close_dialog,
     dialog_buttons, open_beside, region, smooth,
 };
 use hub_views::calendar::{
@@ -21,7 +19,6 @@ use hub_views::calendar::{
     guests as told,
     reminders::reminder,
 };
-use jiff::civil::Date;
 
 use crate::{
     editor::Editor,
@@ -257,8 +254,9 @@ impl Details {
         let front = match icon {
             Some(icon) => Picture::new(icon).size(px(52.)).into_any_element(),
             None => {
-                let color = calendar.map_or(c.accent_text, |calendar| Tint::of(&calendar.details.color, &style).text);
-                sheet(o.when.start().date(), color, &style).into_any_element()
+                let leaf = Leaf::new(words::here(&o.when).start().date());
+                let tint = calendar.map(|calendar| Tint::of(&calendar.details.color, &style));
+                tint.iter().fold(leaf, Leaf::tint).into_any_element()
             }
         };
         let (day, time) = words::day_and_time(&o.when);
@@ -452,26 +450,6 @@ impl Render for Details {
             )
             .child(buttons)
     }
-}
-
-/// A day as on a calendar on the wall.
-fn sheet(day: Date, color: Hsla, style: &Style) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .size(px(52.))
-        .rounded(px(12.))
-        .bg(style.colors.control)
-        .child(
-            div()
-                .text_fine(style)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(color)
-                .child(day.strftime("%b").to_string()),
-        )
-        .child(div().text_title(style).child(day.day().to_string()))
 }
 
 /// What is about to happen to an event that repeats.
