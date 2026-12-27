@@ -11,11 +11,7 @@ mod bind;
 mod flow;
 mod room;
 
-use std::{
-    fmt,
-    net::{Ipv4Addr, SocketAddr},
-    sync::Arc,
-};
+use std::{fmt, net::SocketAddr, sync::Arc};
 
 pub use bind::{bind, is_relay, tell_moves};
 pub use flow::{Flow, FlowSender, Flows, FlowsWith};
