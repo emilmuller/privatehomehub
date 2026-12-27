@@ -26,9 +26,11 @@ pub(crate) fn begin() {
     OF_TEXT.set(None);
 }
 
-/// Adds what the leaf has said since [`begin`], in device pixels.
+/// Adds what the leaf has said since [`begin`], in device pixels. Both a box and the letters in it are painted on whole
+/// pixels, so only a whole number of them between two boxes brings their letters onto the same line at every scale.
 pub(crate) fn add_to(output: &mut taffy::LayoutOutput, scale_factor: f32) {
     if let Some(baseline) = OF_TEXT.take() {
-        output.baselines = taffy::Baselines::from_first(Some(baseline.0 * scale_factor));
+        let baseline = crate::fast::glyphs::line_of_pixels(baseline.0 * scale_factor);
+        output.baselines = taffy::Baselines::from_first(Some(baseline));
     }
 }
