@@ -35,7 +35,7 @@ const FILES: Filter = Filter { name: "Files", kinds: &["file", "folder", "paper"
 const PHOTOS: Filter = Filter { name: "Photos", kinds: &["photo", "video", "picture", "album"] };
 const EMAIL: Filter = Filter { name: "Email", kinds: &["mail"] };
 const EVENTS: Filter = Filter { name: "Events", kinds: &["event"] };
-const PEOPLE: Filter = Filter { name: "People", kinds: &["person"] };
+const PEOPLE: Filter = Filter { name: "People", kinds: &["person", "organization"] };
 const WIKI: Filter = Filter { name: "Wiki", kinds: &["wiki", "skill", "memo"] };
 
 /// For a search of everything.

@@ -140,17 +140,17 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "calendars",
-        about: "whole calendars: add, follow, combine, holidays. Also adds contacts to events that are there",
+        about: "whole calendars: add, follow, combine, holidays. Also adds guests to events that are there",
         tools: &[of(deeds::CALENDARS)],
         guides: &[Guide::Audience],
         kinds: &[],
     },
     Group {
         name: PEOPLE,
-        about: "the people at home, contacts and groups of people, with any detail about them",
-        tools: &[of(deeds::PEOPLE), <field::SaveField as Job>::NAME],
+        about: "whoever people know, at home and elsewhere, organizations and groups, with any detail about them",
+        tools: &[of(deeds::PEOPLE), of(deeds::GROUPS), <field::SaveField as Job>::NAME],
         guides: &[Guide::Audience],
-        kinds: &["person", "contact"],
+        kinds: &["person", "organization"],
     },
     Group {
         name: "posts",
@@ -393,10 +393,12 @@ impl Open {
     /// `in_use` are the tools that were opened or used in it so far.
     pub fn now(account: &Account, talk: &Talk, in_use: &HashSet<String>) -> Self {
         let closed = closed(account, talk);
+        // A tool that comes with several groups doesn't say which of them was opened.
+        let tells = |tool: &&&str| GROUPS.iter().filter(|group| group.tools.contains(tool)).count() == 1;
         let is_open = |group: &&Group| {
             let is_closed = closed.iter().any(|one| one.name == group.name);
             !in_group(group, account, talk).is_empty()
-                && (!is_closed || group.tools.iter().any(|tool| in_use.contains(*tool)))
+                && (!is_closed || group.tools.iter().filter(tells).any(|tool| in_use.contains(*tool)))
         };
         let groups = GROUPS.iter().filter(is_open).collect();
         let mut connectors = kits(account, talk);

@@ -15,6 +15,7 @@ hayro.workspace = true
 hub-ai.workspace = true
 hub-attachments.workspace = true
 hub-calendar.workspace = true
+hub-contacts.workspace = true
 hub-dates.workspace = true
 hub-emoji.workspace = true
 hub-files.workspace = true

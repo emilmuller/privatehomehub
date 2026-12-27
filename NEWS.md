@@ -24,7 +24,10 @@ Release notes that the app shows for a new version, newest first. Every version 
 - “Organize automatically” does the same for files and folders that are on your hub already. Right-click them in Files.
 - Documents from email, chats, letters and websites are organized the same way when the assistant saves them, and so are files that you attach to a message to the assistant. If a document is in your files already, it isn't added again.
 - Version history: a newer version of a document, such as a changed ticket, takes the place of the older one. Earlier versions are in the details of the file, where you can restore them.
-- Pictures for contacts, and the logos of companies in Mail. A picture that you choose comes first, then the one that someone chose in their own home. The assistant can find missing ones online if you ask it to. A logo is only shown if the email really comes from that company.
+- Everyone you know in one place: there are no separate contacts anymore. People now shows everyone at home, in connected homes and outside your hub, with a note next to those who have no account. Someone you've added as private stays private. If they move in, choose “Add to your home” on their page: they stay the same person, with their photos, events and notes.
+- Organizations in People, such as your dentist, the school or a plumber: phone numbers, opening hours, address, and who you know there. The assistant suggests to add one when you scan a letter from it.
+- Add a picture of anyone with the camera on their page, from your computer or from the photos on your hub.
+- Pictures for everyone you know, and the logos of companies in Mail. A picture that you choose comes first, then the one that someone chose in their own home. The assistant can find missing ones online if you ask it to. A logo is only shown if the email really comes from that company.
 - Python on your hub: the assistant can write a script to analyze a file or make a new one, also when you ask from your phone and your PC is off. Scripts have no internet and only see the files of their chat.
 - The assistant knows which device you write on and which others you have, so it can tell you where something opens or runs.
 - The assistant does what's obvious instead of suggesting it, such as moving an appointment when you write that the time has changed. It tells you about it, and you can undo it. It still asks before anything costs money, reaches someone outside your home or is deleted. “Helps out” under Autonomy is now the default for that, except for email and devices. To get suggestions only, choose “Suggests”.
@@ -41,7 +44,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - If the assistant wants to make a new table for everyone at home, it says what the table is for and shows what will be in it before you allow it.
 - Export has more: scheduled tasks, the files of skills, and your labels, rules and templates for email are in it now, and another hub can import them. Imported tasks are paused until you turn them on.
 - Your own relay: remote access no longer has to depend on free public relays, which are meant for testing. Settings > Your home shows how to turn a small rented server into a relay that only your home can use.
-- The assistant does more with posts, notes and comments at home. It saves facts in the wiki, and adds tasks to people's to-do lists, events to the calendar, new contacts, and items to the shopping list. Everything it did is shown below the post, and you can undo it there.
+- The assistant does more with posts, notes and comments at home. It saves facts in the wiki, and adds tasks to people's to-do lists, events to the calendar, new people and organizations, and items to the shopping list. Everything it did is shown below the post, and you can undo it there.
 - Signing in to a website again takes fewer steps: your hub repeats them, so you only enter a password or code, approve in your app or use a passkey.
 - The assistant notes how a website works after it has used it, so it finds its way faster next time. Your hub checks that these notes contain nothing about you.
 - Helpers use the model of the chat unless you name another one. To let a strong model plan and check while cheaper ones do the reading, add the skill “Orchestrator”.
@@ -53,7 +56,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Change your password in Settings > Sign-in and security. A password that is easy to guess only works in the app and not in a browser.
 - Safer installing: if you install another version over your hub, it backs up your data and checks that the version works. If it doesn't, the hub returns to the previous one.
 - One page for your computers: Settings > Computers shows which ones the assistant can work on, which folders it uses there, and what is running. Share a computer with a group or everyone at home, and each person's assistant gets a separate space there. Nobody can get to your files.
-- Fields for anything: add an allergy, a shoe size or a paint color to a contact, an event, a place or a page, or let the assistant do it. Each field shows who can see it.
+- Fields for anything: add an allergy, a shoe size or a paint color to a person, an organization, an event, a place or a page, or let the assistant do it. Each field shows who can see it.
 - The assistant reads long documents about your home, such as an inspection report, from the first page to the last and adds what matters to the wiki. To add any other file, choose “Add to wiki” in its menu.
 - Tables in the wiki list each table once. The rows show who can see them, and “Show all tables” adds the ones that the hub uses itself.
 - Sources in the wiki open where the information is: a memory, a version of a page, or the right page of a PDF.

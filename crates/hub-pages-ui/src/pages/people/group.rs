@@ -98,7 +98,7 @@ impl Group {
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| edit_group(group.clone(), window, cx)
         };
         let face = group_face(group, size, cx);
-        let face = Changeable::around("picture", "Edit group", face, size, edit.clone());
+        let face = Changeable::around("picture", "Edit group", face, size, edit.clone()).icon(Icon::Edit);
         let face = if GroupPictures::of(self.id, cx).is_some() { face.round(GROUP) } else { face };
         let message = Button::new("message", "Message").primary().icon(Icon::Comment).on_click({
             let group = group.clone();

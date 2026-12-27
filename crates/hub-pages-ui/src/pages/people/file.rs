@@ -7,20 +7,24 @@ use gpui_kit::{App, Context, Window, div, px};
 use hub_app::{Account, Handed, HandedKind, Handles, did_not_work, go_to_and, online};
 use hub_client::protocol::{
     Audience,
-    contacts::{ContactsFile, ImportContacts},
+    contacts::{ContactsFile, ImportContacts, Is},
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CARD_EDGE, FORM_PICTURE, FormGroup, Icon, Scrolls, StyledText, close_dialog,
-    dialog_buttons, dialog_content, form_item, high, open_dialog,
+    ActiveStyle, Button, CARD_EDGE, FORM_PICTURE, FormGroup, Icon, Scrolls, StyledText, close_dialog, dialog_buttons,
+    dialog_content, form_item, high, open_dialog,
 };
 
-use super::{Here, PEOPLE, People, ways};
+use super::{
+    PEOPLE, People,
+    contacts::{how_many, picture},
+    ways,
+};
 
 pub const HANDLES: &[Handles] = &[Handles {
     kinds: &[HandedKind::File("vcf", "Contact file")],
     icon: Icon::People,
     name: "Contact files",
-    about: "Shows who is in the file, and adds them to your contacts",
+    about: "Shows who is in the file, and adds them to People",
     open: |handed, cx| {
         if let Handed::File(path) = handed {
             look_into(path, cx);
@@ -48,17 +52,18 @@ fn look_into(path: PathBuf, cx: &mut App) {
 }
 
 fn ask(mut file: ContactsFile, text: String, window: &mut Window, cx: &mut App) {
-    People::of(window, cx).update(cx, |this, cx| this.go(Here::Contacts, cx));
+    let is = file.contacts.first().map_or(Is::Person, |first| first.is);
+    People::of(window, cx).update(cx, |this, cx| this.go_outside(is, window, cx));
     if file.count == 1
         && let Some(contact) = file.contacts.pop()
     {
         // They can change it before they save it.
         return ways::add_from_card(contact, window, cx);
     }
-    open_dialog("Import contacts", px(420.), |_, cx| cx.new(|_| Import { file, text }), window, cx);
+    open_dialog("Import from a file", px(420.), |_, cx| cx.new(|_| Import { file, text }), window, cx);
 }
 
-/// Shows who is in a file before they become contacts.
+/// Shows who is in a file before the hub keeps them.
 struct Import {
     file: ContactsFile,
     text: String,
@@ -69,8 +74,7 @@ impl Render for Import {
         let style = cx.style();
         let rows = self.file.contacts.iter().map(|contact| {
             let reach = contact.ways.phones.iter().chain(&contact.ways.emails).map(|way| way.value.clone()).next();
-            let face = Avatar::new(contact.name.clone()).size(FORM_PICTURE);
-            form_item(face, contact.name.clone(), reach.unwrap_or_default(), cx)
+            form_item(picture(contact, f32::from(FORM_PICTURE)), contact.name.clone(), reach.unwrap_or_default(), cx)
         });
         let rows: Vec<_> = rows.collect();
         let more = self.file.count - self.file.contacts.len();
@@ -86,7 +90,7 @@ impl Render for Import {
                     div()
                         .px(CARD_EDGE)
                         .text_note(&style)
-                        .child("Only you see them. Contacts you already have are updated."),
+                        .child("Only you can see them. Those you already have are updated."),
                 );
         let import = cx.listener(|this, _, window, cx| {
             let text = std::mem::take(&mut this.text);
@@ -97,7 +101,8 @@ impl Render for Import {
             };
             go_to_and(PEOPLE.id, bring, cx);
         });
-        let main = Button::new("import", format!("Import {} contacts", self.file.count)).primary().on_click(import);
+        let main =
+            Button::new("import", format!("Import {}", how_many(self.file.count, None))).primary().on_click(import);
         let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
         let buttons = dialog_buttons(main, cancel, None, cx);
         div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(buttons)

@@ -29,12 +29,14 @@ use futures::{FutureExt, StreamExt, TryStreamExt, stream::FuturesUnordered};
 use hub_ai::{Message, Reply, ToolDefinition};
 use hub_attachments::{Attachments, AttachmentsError};
 use hub_calendar::{CalendarError, Calendars, Viewer};
+use hub_contacts::{Contacts, ContactsError};
 use hub_files::{Files, FilesError};
 use hub_home::{Asking, Home, HomeError, PrivateHomes};
 use hub_protocol::{
     Audience, ChangeFile, Destination, FileKind, NewFolder,
     attachments::{Attachable, ChangeAttachments},
     calendar::{DeleteEvent, Scope},
+    contacts::Is,
     notices::{Thing, ThingKind},
     papers::{Accept, Original, Page, Paper, PaperState, Proposal, ProposalState, Suggested},
     search::Named,
@@ -80,6 +82,8 @@ pub enum PapersError {
     ToDo(#[from] ToDoError),
     #[error(transparent)]
     Attachments(#[from] AttachmentsError),
+    #[error(transparent)]
+    Contacts(#[from] ContactsError),
     #[error(transparent)]
     Home(#[from] HomeError),
     #[error(transparent)]
@@ -130,6 +134,7 @@ struct Inner {
     calendars: Calendars,
     to_dos: ToDos,
     attachments: Attachments,
+    contacts: Contacts,
     ask: Box<AskFor>,
     jobs: mpsc::UnboundedSender<Job>,
     waiting: Mutex<mpsc::UnboundedReceiver<Job>>,
@@ -147,11 +152,12 @@ impl Papers {
         calendars: Calendars,
         to_dos: ToDos,
         attachments: Attachments,
+        contacts: Contacts,
         ask: Box<AskFor>,
     ) -> Self {
         let (jobs, waiting) = mpsc::unbounded_channel();
         let waiting = Mutex::new(waiting);
-        Self(Arc::new(Inner { home, private, files, calendars, to_dos, attachments, ask, jobs, waiting }))
+        Self(Arc::new(Inner { home, private, files, calendars, to_dos, attachments, contacts, ask, jobs, waiting }))
     }
 
     async fn store(&self, reader: Reader) -> Result<Store> {
@@ -283,12 +289,15 @@ impl Papers {
         let sheets = self.sheets(reader, paper).await?;
         let zone = self.zone().await;
         let calendars = self.0.calendars.calendars(reader.viewer()).await?;
+        let mut organizations = self.0.contacts.all(reader.asking()).await?.contacts;
+        organizations.retain(|contact| contact.is == Is::Organization);
         let known = Known {
             today: zone.to_datetime(Timestamp::now()).date(),
             time_zone: zone.iana_name().unwrap_or("UTC").into(),
             people: self.0.home.people().await?.into_iter().map(|person| (person.id, person.name)).collect(),
             calendars: calendars.into_iter().filter(takes_events).collect(),
             lists: self.0.to_dos.lists(reader.asking()).await?,
+            organizations,
             is_email: sheets.iter().any(Sheet::is_email),
         };
         let this = self.clone();
@@ -362,7 +371,8 @@ impl Papers {
     async fn show(&self, reader: Reader, store: &Store, rows: Vec<PaperRow>) -> Result<Vec<Paper>> {
         let me = self.0.files.viewer(reader.user, reader.person, false).await?;
         let mut proposals = store.proposals(&rows.iter().map(|row| row.id).collect::<Vec<_>>()).await?;
-        let already = Already::look(&self.0.calendars, &self.0.to_dos, reader, &proposals, &self.zone().await).await?;
+        let Inner { calendars, to_dos, contacts, .. } = &*self.0;
+        let already = Already::look(calendars, to_dos, contacts, reader, &proposals, &self.zone().await).await?;
         let added = proposals.iter().filter_map(ProposalRow::task).collect::<Vec<_>>();
         let tasks = self.0.to_dos.tasks(reader.asking(), &added).await?;
         let mut papers = Vec::new();
@@ -456,6 +466,9 @@ impl Papers {
                 Ok(self.0.calendars.add_event(reader.viewer(), details.clone(), &self.zone().await).await?.id)
             }
             Suggested::Task(task) => self.add_task(reader, paper, task).await,
+            Suggested::Contact(contact) => {
+                Ok(self.0.contacts.save(reader.asking(), contact.id, contact.clone().into()).await?.id)
+            }
         }
     }
 
@@ -513,6 +526,10 @@ impl Papers {
                     }
                 }
                 Suggested::Task(_) => drop(self.0.to_dos.take_back(reader.asking(), thing).await?),
+                Suggested::Contact(_) => match self.0.contacts.remove(reader.asking(), thing).await {
+                    Ok(()) | Err(ContactsError::NotFound) => {}
+                    Err(error) => return Err(error.into()),
+                },
             }
         }
         store.set_waiting(proposal).await?;

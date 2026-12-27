@@ -634,7 +634,9 @@ pub fn map(mut tables: Vec<String>, most: usize) -> String {
     let mut taken = vec![0; tables.len()];
     while length > most {
         let left = (0..tables.len()).filter(|at| taken[*at] < steps.len());
-        let Some(at) = left.max_by_key(|at| tables[*at].len()) else { break };
+        // Every other table refers to this one, so it goes last.
+        let is_first = |at: usize| name_of(&tables[at]) == "entities";
+        let Some(at) = left.max_by_key(|at| (!is_first(*at), tables[*at].len())) else { break };
         let brief = steps[taken[at]](&full[at]);
         taken[at] += 1;
         if brief.len() < tables[at].len() {
@@ -1205,6 +1207,8 @@ mod tests {
         assert!(many.contains("huge: For huge. With more to say. [c0, c1, c2,"), "{many}");
         assert!(many.contains("groceries: For groceries. With more to say.\n  c0 text not null"), "{many}");
         assert!(many.len() <= 12_200 && !many.contains("PRIMARY KEY (c0)]"), "{many}");
+        let base = map(vec![table("entities", 100), table("people", 90), table("events", 90)], 9000);
+        assert!(base.contains("entities: For entities. With more to say.\n  c0 text not null"), "{base}");
         assert_eq!(map(Vec::new(), 9000), "None yet.");
     }
 

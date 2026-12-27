@@ -5,7 +5,7 @@ function view() {
     const last = sql`
         select g.id, g.name, g.played::text as played, e.name as winner from games g left join entities e on e.id = g.winner
         order by g.played desc, g.id desc limit 10`;
-    const people = sql`select id as value, name as label from entities join people using (id) order by name`;
+    const people = sql`select id as value, name as label from entities join people using (id) where at_home order by name`;
     return [
         wins.length ? chart("bar", wins.map(w => w.name.split(" ")[0]), [{ name: "Wins", values: wins.map(w => w.wins) }]) : null,
         form([

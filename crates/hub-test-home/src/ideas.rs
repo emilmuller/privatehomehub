@@ -17,7 +17,7 @@ const PLUMBER: &str =
 const MILK: &str = "The oat milk is gone, someone wrote. Put it on the shopping list, unless it is there already.";
 
 const DENTIST: &str = "Someone wrote that Leo has a new dentist, with a first appointment and a phone number. Put the \
-    appointment in the family calendar with a reminder, and add the dentist to the contacts, unless they are there.";
+    appointment in the family calendar with a reminder, and add the dentist to the people outside the home, unless they are there.";
 
 /// What the pretended AI can do because of what it noticed or read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,19 +159,19 @@ fn dentist(turn: usize, may_act: bool) -> Say {
         0 => ("query", json!({ "database": "home", "sql": is_there })),
         1 | 2 if may_act => return add_dentist(turn - 1),
         3 if may_act => {
-            let text = "The first appointment is on 14 January at 10, with a reminder the day before. Dr. Lund is in the \
-                        contacts with the phone number.";
-            ("report", json!({ "title": "Leo's dentist is in the calendar and the contacts", "text": text }))
+            let text = "The first appointment is on 14 January at 10, with a reminder the day before. Dr. Lund is in \
+                        People with the phone number.";
+            ("report", json!({ "title": "Leo's dentist is in the calendar and in People", "text": text }))
         }
         1 => (
             "suggest",
             json!({
                 "title": "Add Leo's appointment and the dentist?",
                 "text": "The appointment on 14 January at 10 goes in the family calendar, with a reminder the day before. \
-                         Dr. Lund goes in the contacts.",
+                         Dr. Lund goes in People.",
                 "button": "Add both",
                 "plan": "Add the new dentist: “Leo at the dentist” to the family calendar on 14 January at 10 with a \
-                         reminder the day before, and Dr. Lund to the contacts of the family.",
+                         reminder the day before, and Dr. Lund to the people whom the family knows.",
             }),
         ),
         _ => return Say { text: "They are there.", ..Say::default() },
@@ -179,7 +179,7 @@ fn dentist(turn: usize, may_act: bool) -> Say {
     Say { calls: vec![(tool, input)], ..Say::default() }
 }
 
-/// First the appointment, then the contact.
+/// First the appointment, then the dentist.
 fn add_dentist(step: usize) -> Say {
     let (tool, input) = match step {
         0 => (
@@ -190,10 +190,10 @@ fn add_dentist(step: usize) -> Say {
             }),
         ),
         _ => {
-            let sql = "with thing as (insert into entities (kind, name) values ('contact', 'Dr. Lund') returning id)
-                insert into contacts (id, about, phones)
+            let sql = "with thing as (insert into entities (kind, name) values ('person', 'Dr. Lund') returning id)
+                insert into people (id, about, phones)
                 select id, 'Leo''s dentist', '[{\"label\": \"\", \"value\": \"22 33 44 55\"}]' from thing";
-            let summary = "Adding Dr. Lund to the contacts";
+            let summary = "Adding Dr. Lund to People";
             ("change_data", json!({ "database": "home", "summary": summary, "statements": [sql] }))
         }
     };
@@ -225,7 +225,7 @@ pub fn wanted(turn: usize, plan: &str) -> Say {
         (Task::Milk, _) => Say { text: "Oat milk is on the shopping list.", ..Say::default() },
         (Task::Dentist, 0 | 1) => add_dentist(turn),
         (Task::Dentist, _) => Say {
-            text: "The appointment is in the family calendar, with a reminder the day before. Dr. Lund is in the contacts.",
+            text: "The appointment is in the family calendar, with a reminder the day before. Dr. Lund is in People.",
             ..Say::default()
         },
         (Task::Boots | Task::Bill, 0) => add(),

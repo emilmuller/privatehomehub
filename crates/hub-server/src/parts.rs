@@ -312,6 +312,7 @@ impl App {
             calendars.clone(),
             to_dos.clone(),
             attachments.clone(),
+            contacts.clone(),
             with_ai::letter_reader(agents.clone()),
         );
         let mail = Mail::new(hub_mail::Setup {

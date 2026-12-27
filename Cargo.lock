@@ -9251,6 +9251,7 @@ dependencies = [
  "hub-ai",
  "hub-attachments",
  "hub-calendar",
+ "hub-contacts",
  "hub-dates",
  "hub-emoji",
  "hub-files",

@@ -20,6 +20,7 @@ use hub_client::{
             AiModel, AiProtocol, AiProvider, AiSettings, Content, ConversationState, EntryBody, NewConversation,
             NewMessage,
         },
+        contacts::Is,
         notices::{Thing, ThingKind},
         papers::{Accept, Page, Paper, PaperState, ProposalState, Suggested},
         search::Named,
@@ -305,6 +306,36 @@ async fn both_parents_can_hand_in_the_same_letter() {
     assert_eq!(back.proposals[2].state, ProposalState::Waiting);
     let calendars = emil.calendars().await.unwrap();
     assert!(calendars.iter().any(|calendar| calendar.audience == Audience::Home));
+    hub.running.stop().await.unwrap();
+}
+
+/// The number of the school is worth keeping, once.
+#[tokio::test]
+async fn whoever_sent_a_letter_can_be_added() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let mut letter = trip_and_bill();
+    letter["organization"] = json!({
+        "name": "Bakken skole", "about": "Emmas skole", "phones": ["22 33 44 55"], "hours": "Man–fre 08:00–15:30",
+    });
+    reader(&emil, letter.clone()).await;
+    let paper = hand_in(&emil, "tur.txt", b"Tur").await;
+    let paper = once_read(&emil, paper.id).await;
+    let proposal = &paper.proposals[3];
+    let Suggested::Contact(school) = &proposal.what else { panic!("{proposal:?}") };
+    // The trip is in the calendar of the family.
+    assert_eq!((school.is, school.audience, &proposal.already), (Is::Organization, Audience::Home, &None));
+    assert!(emil.contacts().await.unwrap().contacts.is_empty(), "nothing is added before somebody says yes");
+    let accept = [Accept { proposal: proposal.id, changed: None }];
+    let paper = emil.accept_proposals(paper.id, &accept).await.unwrap();
+    assert_eq!(thing(&paper, 3), school.id);
+    let there = anna.contacts().await.unwrap().contacts;
+    assert_eq!((there.len(), &*there[0].name, &*there[0].hours), (1, "Bakken skole", "Man–fre 08:00–15:30"));
+
+    let next = hand_in(&anna, "tur.txt", b"Tur").await;
+    assert_eq!(once_read(&anna, next.id).await.proposals.len(), 3, "it is there already");
+    emil.take_back_proposal(paper.id, proposal.id).await.unwrap();
+    assert!(anna.contacts().await.unwrap().contacts.is_empty());
     hub.running.stop().await.unwrap();
 }
 

@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use futures::future::try_join_all;
-use hub_home::{Asking, Home, sql};
+use hub_home::{Asking, Home, SOMEONE, sql};
 use hub_protocol::{
     Audience,
     tables::{MOST_TABLE_ROWS, TABLE_ROWS, TableCard, TableCell, TableColumn, TableRow, TableRows, TableView},
@@ -18,9 +18,7 @@ use sqlx::{AssertSqlSafe, Connection, Postgres, QueryBuilder, Transaction};
 use uuid::Uuid;
 
 use crate::{
-    Cells, LONGEST, Result, Rows, TableError, Things, connect,
-    fields::PEOPLE,
-    only, read,
+    Cells, LONGEST, Result, Rows, TableError, Things, connect, only, read,
     shape::{self, Order, Shape, quoted},
 };
 
@@ -49,17 +47,19 @@ pub async fn tables(homes: &Homes) -> Result<Vec<TableCard>> {
     let lists = homes.iter().map(async |(_, home)| {
         let mut connection = sql::connect(home, LONGEST, "UTC").await?;
         let cards = shape::cards(&mut connection, home).await?;
-        let people: Vec<Uuid> = sqlx::query_scalar("select id from people").fetch_all(&mut *connection).await?;
-        Ok::<_, TableError>((cards, people))
+        let known = SOMEONE.map(|table| format!("select '{table}' as tab, id from {table}")).join(" union all ");
+        let known: Vec<(String, Uuid)> = sqlx::query_as(AssertSqlSafe(known)).fetch_all(&mut *connection).await?;
+        Ok::<_, TableError>((cards, known))
     });
     let mut all: Vec<TableCard> = Vec::new();
     let mut everybody = HashSet::new();
-    for ((of, _), (cards, people)) in homes.iter().zip(try_join_all(lists).await?) {
-        // Everyone may know them already.
-        let new = people.into_iter().filter(|person| everybody.insert(*person)).count();
+    for ((of, _), (cards, known)) in homes.iter().zip(try_join_all(lists).await?) {
+        // Here somebody may only stand in for one in a database that comes before this one.
+        let new: Vec<String> =
+            known.into_iter().filter(|(_, id)| everybody.insert(*id)).map(|(table, _)| table).collect();
         for mut card in cards {
-            if card.name == PEOPLE {
-                card.rows = new as u64;
+            if SOMEONE.contains(&card.name.as_str()) {
+                card.rows = new.iter().filter(|table| **table == card.name).count() as u64;
             }
             // Every database has the tables of the hub, so an empty one says nothing about who uses it.
             if !card.is_from_hub || card.rows > 0 {
@@ -201,13 +201,13 @@ impl Shared {
         if parts.len() < 2 || !shapes[0].has_things() {
             return Ok(shared);
         }
-        // Everybody knows the people at home, and what somebody has added to a thing is where they keep it. Anything else in a
-        // table of the hub is in one database only.
+        // Somebody can stand in for one who is somewhere else, and what somebody has added to a thing is where they keep it.
+        // Anything else in a table of the hub is in one database only.
         let mut ids = BTreeSet::new();
         for part in &mut parts[1..] {
             let card = &part.shape.card;
             let details = part.shape.details.as_ref().filter(|details| details.is_there).map(|details| &details.table);
-            let own = (card.name == PEOPLE || !card.is_from_hub).then_some(&card.name);
+            let own = (SOMEONE.contains(&card.name.as_str()) || !card.is_from_hub).then_some(&card.name);
             let from: Vec<String> =
                 details.into_iter().chain(own).map(|table| format!("select id from {}", quoted(table))).collect();
             if !from.is_empty() {

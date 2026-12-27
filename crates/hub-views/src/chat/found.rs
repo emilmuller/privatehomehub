@@ -1,7 +1,6 @@
 //! Finds chats and people in what the messenger knows.
 
 use hub_messenger::{Address, Body, ChatKind, ChatView, MemberRole, Message, View};
-use hub_protocol::{HubKey, chats::Contact};
 use uuid::Uuid;
 
 use super::{in_short, last_words, others, writer_of};
@@ -63,23 +62,4 @@ pub fn address_of(view: &View, me: Option<Address>, person: Uuid) -> Option<Addr
     let mut contacts = view.contacts.iter();
     let contact = contacts.find(|contact| contact.person == Some(person) && contact.identity.is_some())?;
     (Some(contact.address) != me).then_some(contact.address)
-}
-
-/// Somebody who lives in another home, by what this hub knows them by, and their name.
-pub type Friend = (Uuid, String);
-
-/// Everybody whom one can write to in other homes, by the name of the home.
-pub fn friends(view: &View, me: Address) -> Vec<(String, Vec<Friend>)> {
-    let mut homes: Vec<(HubKey, String, Vec<Friend>)> = Vec::new();
-    let is_elsewhere = |contact: &&Contact| contact.address.home != me.home && contact.identity.is_some();
-    for contact in view.contacts.iter().filter(is_elsewhere) {
-        let Some(person) = contact.person else { continue };
-        let friend = (person, contact.name.clone());
-        match homes.iter_mut().find(|(home, ..)| *home == contact.address.home) {
-            Some((.., people)) => people.push(friend),
-            None => homes.push((contact.address.home, contact.home.clone(), vec![friend])),
-        }
-    }
-    homes.sort_by_key(|(_, name, _)| name.to_lowercase());
-    homes.into_iter().map(|(_, name, people)| (name, people)).collect()
 }

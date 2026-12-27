@@ -200,7 +200,7 @@ async fn people_take_their_things_along() {
     let found = look(vec![mine.folder.clone()], &hints).things;
     assert_eq!(found.unreadable, []);
     let kinds = &found.data[0].kinds;
-    assert_eq!((found.data[0].name.as_str(), kinds["event"], kinds["contact"]), ("Private", 1, 1));
+    assert_eq!((found.data[0].name.as_str(), kinds["event"], kinds["person"]), ("Private", 1, 1));
     let chat = &found.chats[0];
     assert_eq!((chat.title.as_str(), chat.is_group, chat.service.as_str()), ("Anna", false, "Private Home Hub"));
     let said: Vec<_> = chat
@@ -276,7 +276,7 @@ async fn everything_comes_along_to_another_hub() {
     let mut private = database(&old, "private", me.user_id).await;
     let made = format!(
         "insert into entities (id, kind, name) values ('{me}', 'person', 'Emil Müller'), ('{her}', 'person', 'Anna');
-         insert into people (id) values ('{me}'), ('{her}');
+         insert into people (id, at_home) values ('{me}', true), ('{her}', true);
          insert into to_dos (list, name, who)
              select id, 'Call the bank', '{me}' from entities where kind = 'list' and name = 'Tasks';
          create table plants (id int generated always as identity primary key, name text not null, photo uuid);
@@ -425,7 +425,7 @@ async fn everything_comes_along_to_another_hub() {
     let mut names: Vec<_> = contacts.iter().map(|contact| contact.name.as_str()).collect();
     names.sort_unstable();
     assert_eq!(names, ["Anna", "Plumber"]);
-    // Whoever does not live here is a contact, with everything that somebody has added about them.
+    // Whoever does not live here comes along with everything that somebody has added about them.
     let shoes = (Audience::Private, "Shoe size".to_owned(), "39".to_owned());
     assert_eq!(fields(&there, her.person.id).await, [shoes]);
 

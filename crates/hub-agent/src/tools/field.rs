@@ -183,9 +183,13 @@ async fn thing(account: &Account, there: &hub_home::Home, input: &SaveFieldInput
     }
     match (&found[..], input.kind.as_deref().map(str::trim).filter(|kind| !kind.is_empty())) {
         ([thing], _) => Ok(thing.clone()),
-        ([], Some(kind)) => {
-            Ok(Thing { id: Uuid::now_v7(), kind: kind.to_lowercase(), name: about.to_owned(), table: None })
-        }
+        ([], Some(kind)) => Ok(Thing {
+            id: Uuid::now_v7(),
+            kind: kind.to_lowercase(),
+            name: about.to_owned(),
+            table: None,
+            is_at_home: false,
+        }),
         ([], None) => Err(Failure(format!(
             "There is nothing called “{about}” that the people who would see this field know of. Look for its name with \
              search, or say in kind what it is"

@@ -39,13 +39,13 @@ pub struct Databases {
 fn features(family: &Home) -> Vec<Furnish> {
     let family = family.clone();
     vec![
-        // Somebody may have another name by now.
-        Arc::new(move |home, _| {
-            let family = family.clone();
-            Box::pin(async move { Ok(home.rename_people(&family.people().await?).await?) })
-        }),
         Arc::new(|home, audience| Box::pin(async move { Ok(hub_calendar::furnish(home, audience).await?) })),
         Arc::new(|home, _| Box::pin(async { Ok(hub_contacts::furnish(home).await?) })),
+        // Whoever stands in here for somebody may have another name by now, or have moved in.
+        Arc::new(move |home, _| {
+            let family = family.clone();
+            Box::pin(async move { Ok(home.follow(&family.known(None).await?).await?) })
+        }),
         Arc::new(|home, _| Box::pin(async move { Ok(hub_tables::take_over_facts(&home).await?) })),
         Arc::new(|home, _| Box::pin(async move { Ok(hub_features::furnish(&home).await?) })),
         // The page To-do shows where a task came from, so this is there before it.
