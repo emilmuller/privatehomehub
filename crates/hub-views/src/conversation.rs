@@ -377,6 +377,8 @@ pub enum StepKind {
     ToDos,
     /// The steps of a long job.
     Plan,
+    /// What became of earlier changes.
+    Undo,
     #[default]
     Other,
 }
@@ -1152,6 +1154,9 @@ impl Talk {
                         () if text.starts_with("Task “") => StepKind::Time,
                         () if text.starts_with("Helper “") => StepKind::Helper,
                         () if text.starts_with("New email from ") => StepKind::Mail,
+                        () if text.starts_with("Message from “") => StepKind::Chats,
+                        () if text.starts_with("The plan ") => StepKind::Plan,
+                        () if text.ends_with("changes undone") || text.starts_with("Changes ") => StepKind::Undo,
                         () => StepKind::Computer,
                     };
                     // What a helper did belongs to the answer that is based on its report.

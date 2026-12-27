@@ -1685,7 +1685,7 @@ async fn a_message_can_be_written_again() {
     let heard = hears(&model);
     assert!(heard.contains("What you changed there is undone.") && !heard.contains("trains"), "{heard}");
     let is_told = |entry: &Entry| {
-        matches!(&entry.body, EntryBody::Notice { text, .. } if text == "Changes since the replaced message: undone")
+        matches!(&entry.body, EntryBody::Notice { text, .. } if text == "Changes undone")
     };
     assert!(details.entries.iter().any(is_told));
 
@@ -1708,6 +1708,21 @@ async fn a_message_can_be_written_again() {
     let details = until_idle(&ai, id).await;
     assert_eq!(said(&details).iter().map(|(_, words)| words.as_str()).collect::<Vec<_>>(), ["hello"]);
     assert!(notes().await.is_empty());
+
+    // The history of changes ends at some point, and the conversation still knows what was done.
+    ai.say(id, "write about ships").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let ships = said(&details).pop().unwrap().0;
+    sqlx::query("delete from hub.changes").execute(&mut hub.home().await).await.unwrap();
+    again("hello", ships, true).await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(notes().await, ["ships"]);
+    let heard = hears(&model);
+    let heard = heard.split_once("Changes kept").unwrap_or_else(|| panic!("{heard}")).1;
+    let is_known = heard.contains("doesn't have this, so it may still be in place") && heard.contains("Added the note “ships”");
+    assert!(is_known && !heard.contains("is undone"), "{heard}");
+    let is_kept = |entry: &Entry| matches!(&entry.body, EntryBody::Notice { text, .. } if text == "Changes kept");
+    assert!(details.entries.iter().any(is_kept));
 
     let refused = again("hello", trains.0, true).await.unwrap_err();
     assert_eq!(refusal(refused), ProblemCode::NotFound);
