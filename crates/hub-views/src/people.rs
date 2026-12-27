@@ -255,9 +255,61 @@ pub fn relation(id: Uuid, contacts: &Contacts) -> Option<String> {
     your(&known_as(id, contacts)?.relation)
 }
 
+/// The names of those whom somebody has said what they are, with that, such as Rose and `grandmother`.
+pub fn relations<'a>(home: &'a [Person], contacts: &'a Contacts) -> Vec<(&'a str, &'a str)> {
+    let at_home = home.iter().map(|person| (person.id, person.name.as_str()));
+    let others = contacts.contacts.iter().map(|contact| (contact.id, contact.name.as_str()));
+    let relation = |(id, name)| Some((name, known_as(id, contacts)?.relation.as_str()));
+    at_home.chain(others).filter_map(relation).filter(|(_, relation)| !relation.is_empty()).collect()
+}
+
+/// What people call their family, in groups that mean the same. For the rest, the word that they gave as the relation has
+/// to be the one they use.
+const FAMILY: [&[&str]; 8] = [
+    &["mother", "mom", "mum", "mommy", "mummy", "mama"],
+    &["father", "dad", "daddy", "papa"],
+    &["grandmother", "grandma", "granny", "gran", "nan", "nana"],
+    &["grandfather", "grandpa", "granddad", "grandad"],
+    &["partner", "wife", "husband", "spouse", "girlfriend", "boyfriend"],
+    &["child", "children", "kid", "kids", "son", "daughter"],
+    &["brother", "brothers"],
+    &["sister", "sisters"],
+];
+
+/// The same words with the first names of those they are about: `grandma's phone number` becomes `Rose phone number` for
+/// her grandchild. `relations` are those of whoever has written them.
+pub fn by_name(words: &str, relations: &[(&str, &str)]) -> String {
+    let is_same = |word: &str, relation: &str| {
+        let relation = relation.to_lowercase();
+        word == relation || FAMILY.iter().any(|group| group.contains(&word) && group.contains(&&*relation))
+    };
+    let named = |word: &str| {
+        let lower = word.to_lowercase();
+        let plain = lower.trim_matches(|letter: char| !letter.is_alphanumeric());
+        let plain = plain.strip_suffix("'s").or(plain.strip_suffix("’s")).unwrap_or(plain);
+        let of_them = relations.iter().filter(|(_, relation)| is_same(plain, relation));
+        let names: Vec<_> = of_them.filter_map(|(name, _)| name.split_whitespace().next()).collect();
+        if names.is_empty() { word.to_owned() } else { names.join(" ") }
+    };
+    words.split_whitespace().map(named).collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn people_are_called_what_they_are_to_somebody() {
+        let relations =
+            [("Rose Hill", "grandmother"), ("Bob Berg", "Father"), ("Kari", "mormor"), ("Dr. Lie", "doctor")];
+        let by_name = |words| by_name(words, &relations);
+        assert_eq!(by_name("Grandma's phone number"), "Rose phone number");
+        assert_eq!(by_name("dad"), "Bob");
+        assert_eq!(by_name("call mormor, please"), "call Kari please");
+        assert_eq!(by_name("mum birthday"), "mum birthday");
+        let children = [("Emma Berg", "child"), ("Leo Berg", "son")];
+        assert_eq!(super::by_name("photos of the kids", &children), "photos of the Emma Leo");
+    }
 
     #[test]
     fn an_address_is_enough_for_somebody_new() {
