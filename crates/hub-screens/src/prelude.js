@@ -93,6 +93,28 @@
         };
     };
 
+    /// The same for the same text, and short.
+    const mark_of = text => [...text].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)) >>> 0, 7).toString(36);
+    /// A text for somebody, whoever it is, which people can change before it goes out. If what it is made of changes, it
+    /// says something else, so what they had written into the old text stays with that one.
+    const message_to = (who, text, { phone, email, subject, send } = {}) => {
+        text = String(text ?? '');
+        const name = `to ${who} ${mark_of(text)}`;
+        const says = String(state()[name] ?? text);
+        const with_text = Object.entries({ subject: email && subject, body: says }).filter(([, value]) => value);
+        const more = `?${with_text.map(([key, value]) => `${key}=${encodeURIComponent(value.toWellFormed())}`).join('&')}`;
+        const ways = [
+            send && ['Send', send(says), 'send'],
+            email && ['Email', { link: `mailto:${encodeURIComponent(email).replaceAll('%40', '@')}${more}` }, 'mail'],
+            // Without a number they choose there who gets it.
+            (phone || !(send || email)) && ['Text message', { link: `sms:${String(phone ?? '').replace(/[^+\d]/g, '')}${more}` }, 'messages'],
+            ['Copy', { copy: says }, 'copy'],
+        ];
+        const buttons = ways.filter(Boolean).map(([label, act, icon], at) => ({ part: 'button', label, press: press(act), icon, primary: !at }));
+        const written = { ...form([field(name, '', { kind: 'long', value: says })], { set: { to: {}, forget: [] } }), part: 'form', live: true };
+        return { part: 'card', title: `To ${who}`, parts: [written, { part: 'row', parts: buttons }] };
+    };
+
     const found = which => Array.isArray(which) ? { ids: which } : { search: which };
 
     // Dates are texts such as 2026-12-24. The time of day of a longer one does not matter here.
@@ -156,6 +178,7 @@
             ({ part: 'slider', name, least, most, ...more, value: Number(state()[name] ?? value) || 0 }),
         search: (name, placeholder) => ({ part: 'search', name, placeholder, value: state()[name] ?? '' }),
         empty: (title, more = {}) => ({ part: 'empty', title, ...more }),
+        message_to,
         divider: () => ({ part: 'divider' }),
         event: (id, more = {}) => ({ part: 'event', id, ...more }),
         agenda: (from, until, more = {}) => ({ part: 'agenda', from, until, ...more }),

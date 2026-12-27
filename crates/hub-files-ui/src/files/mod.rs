@@ -48,6 +48,7 @@ use hub_views::{
     files::{
         order::{self, Column},
         places::Where,
+        things,
     },
     photos::called,
 };
@@ -332,6 +333,11 @@ impl Explorer {
 
     fn files(&self) -> &[File] {
         self.shown.ready().map_or(&[], |files| files)
+    }
+
+    /// Nothing until it is known: a folder that is still loading isn't empty.
+    fn how_many(&self) -> String {
+        self.shown.ready().map(|files| things(files.len())).unwrap_or_default()
     }
 
     fn ids(&self) -> Vec<Uuid> {
@@ -830,7 +836,7 @@ impl Render for Explorer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.name_what_is_new(window, cx);
         let now = (key_of(&self.here), SharedString::from(self.folders.read(cx).name(&self.here)));
-        if self.told.as_ref() != Some(&now) {
+        if !now.1.is_empty() && self.told.as_ref() != Some(&now) {
             InTab::here(window, cx).shows(now.0.clone(), now.1.clone(), icon(&self.here), window, cx);
             self.told = Some(now);
         }

@@ -75,7 +75,7 @@ pub use message::is_person;
 pub use needs_yes::Counts;
 pub use open::{addresses as opened_addresses, places};
 pub use page::known_things;
-pub use piece::{SHOW, is_end, picked, title as shown_title, touch, words as shown_words};
+pub use piece::{SHOW, has_ended, is_end, picked, title as shown_title, touch, words as shown_words};
 pub use place::{NOTHING_YET, Place, Spot};
 pub use plugin::known as known_plugins;
 pub use stranger::came_in;

@@ -59,7 +59,8 @@ pub const NOTHING_CHANGED: &str = "This answer says that something was done, but
 pub fn nothing_changed() -> String {
     format!(
         "{NOTHING_CHANGED}\nIf you can do it, do it now with your tools and tell them the result. Otherwise say plainly \
-         that it was not done, and why. Leave out everything else that you have already said."
+         that it was not done, and why. Leave out everything else that you have already said. If your answer is right as \
+         it stands, say nothing at all."
     )
 }
 
@@ -79,7 +80,8 @@ pub fn not_noted(is_run: bool, was_told: bool) -> String {
         }
         (false, _) => {
             "Then say in one short sentence that it is noted. If nothing would have to be built for it, say in one sentence \
-             what they can do instead. Leave out everything that you have already said."
+             what they can do instead, or nothing at all if they know that from your answer. Leave out everything that you \
+             have already said."
         }
     };
     format!(

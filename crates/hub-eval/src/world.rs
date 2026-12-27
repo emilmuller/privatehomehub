@@ -531,7 +531,9 @@ impl World {
              ready-made parts of the app, its own designs, and programs that run in the answer. What somebody ticks, picks or \
              fills in there stays, and the assistant knows it when they write again. In the code, `use(…)` does what the \
              assistant can do as soon as somebody presses it, `copy(…)` puts a text on the clipboard, and `link(…)` opens a \
-             text message, a mail, a call or a page with everything filled in. The assistant cannot send text messages by \
+             text message, a mail, a call or a page with everything filled in. `message_to(…)` is a message that they can \
+             still change, with buttons that open it as a text message or a mail, or copy it. Without a number they choose \
+             there who gets it. The assistant cannot send text messages by \
              itself, and asks before it writes to others.\n\n<words>\n{answer}\n</words>\n\n<to_use>\n{}\n\
              </to_use>\n\n<its_code>\n{programs}\n</its_code>\n\nBefore that it did this:\n{}\n\nIf there are pictures, \
              they show its designs and how its programs begin, on the left on a computer in the light theme and on the right \
