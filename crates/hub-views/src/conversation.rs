@@ -1384,7 +1384,7 @@ impl StepKind {
             "browser_open" | "browser_use" | "browser_look" | "browser_confirm" | "browser_take_over"
             | "browser_sites" | "visit_site" => Self::Browser,
             "search" => Self::Search,
-            "write_page" | "leave_out" | "save_detail" | "remember" | "forget" | "use_people" | "use_history" => {
+            "write_page" | "leave_out" | "save_field" | "remember" | "forget" | "use_people" | "use_history" => {
                 Self::Knowledge
             }
             "create_schedule" | "change_schedule" | "notify" => Self::Time,

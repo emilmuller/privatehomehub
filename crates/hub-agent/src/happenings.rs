@@ -225,6 +225,7 @@ async fn note(account: &Account, what: &[Happening], is_own: bool, group: Option
     .await?;
     if done.rows_affected() > 0 {
         account.something_happened.notify_one();
+        account.something_to_read.notify_one();
     }
     Ok(())
 }

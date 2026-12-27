@@ -146,9 +146,8 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) -> Shareable {
         "emails": [{ "value": format!("{word}@people.example") }], "addresses": [], "links": [],
     });
     who.does("POST", "/contacts", contact).await;
-    let fact =
-        json!({ "audience": of, "about": child, "name": format!("Fact {word}"), "value": format!("It is {word}") });
-    who.does("POST", "/facts", fact).await;
+    let field = json!({ "of": of, "title": format!("Field {word}"), "is": format!("It is {word}") });
+    who.does("PUT", &format!("/things/{child}/fields"), field).await;
     let place = json!({
         "audience": of, "name": format!("Place {word}"), "address": format!("Road {word}"),
         "latitude": 59.9, "longitude": 10.7,
@@ -553,7 +552,19 @@ async fn looks_again(who: &Somebody, ways: &[Way], child: &str, before: Option<&
             seen.add(name, area, answer);
         }
     }
+    // These go by name, and a table can have the same name for several people.
+    let tables: Value = serde_json::from_slice(&who.ask("GET", "/tables", None).await.unwrap()).unwrap();
+    let paths = tables.as_array().unwrap().iter().map(|table| table_called(table["name"].as_str().unwrap()));
+    let answers = futures::stream::iter(paths.collect::<Vec<_>>()).map(async |path| {
+        let answer = who.ask("GET", &path, None).await.unwrap();
+        (path, answer)
+    });
+    seen.answers.extend(answers.buffer_unordered(AT_ONCE).collect::<Vec<_>>().await);
     seen
+}
+
+fn table_called(name: &str) -> String {
+    format!("/tables/rows?time_zone={ZONE}&name={name}")
 }
 
 /// Adds the ids of what somebody can see by now and could not when they looked, such as what the hub has done for everyone.
@@ -646,7 +657,8 @@ const WORDS: [&str; 4] = ["quokkaemil", "quokkaanna", "quokkaleo", SHARED];
 const SAID: &str = "quokkasaid";
 
 /// What a request has to say to get anywhere. `$id` is one of the ids of somebody else, from the areas that are named, or a
-/// group that somebody is not in. A request without anything here is tried without a body and with an empty one.
+/// group that somebody is not in. `$child` is somebody whom everyone at home knows. A request without anything here is
+/// tried without a body and with an empty one.
 const TRIES: &[(&str, &str, &[&str], &str)] = &[
     // Making it visible to more people, or taking it over.
     ("PUT", "/ai/autonomy/area", &["mail/mailboxes"], r#"{"topic":"mail/$id","level":"helps_out"}"#),
@@ -719,8 +731,8 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         &["contacts"],
         r#"{"id":"$id","audience":"home","name":"mine","phones":[],"emails":[],"addresses":[],"links":[]}"#,
     ),
+    ("PUT", "/things/{id}/fields", &[], r#"{"of":"home","title":"mine","is":"mine"}"#),
     ("PUT", "/contacts/{id}/picture/found", &[], r#"{"page":"https://quokka.example/team"}"#),
-    ("PUT", "/facts/{id}", &[], r#"{"id":"$id","audience":"home","about":"$child","name":"mine","value":"mine"}"#),
     ("PUT", "/places/{id}/shown", &[], r#"{"clock":true,"weather":true}"#),
     ("POST", "/connectors/{id}", &[], r#"{"name":"mine","audience":"home","rights":{"read":"allow"}}"#),
     ("POST", "/connectors/{id}/begin", &[], r#"{"port":47653}"#),
@@ -857,7 +869,6 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         &["contacts"],
         r#"{"address":"$id@people.example","who":{"known":"$id"},"relation":null}"#,
     ),
-    ("POST", "/facts", &["facts"], r#"{"id":"$id","audience":"home","about":"$child","name":"mine","value":"mine"}"#),
     ("POST", "/wiki/settle", &["wiki", "wiki/pages"], r#"{"of":"private","page":"$id","right":0,"wrong":1}"#),
     ("POST", "/home/page/opened", &["files"], r#"{"thing":{"kind":"photo","id":"$id"}}"#),
     (
@@ -895,7 +906,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         &["circles"],
         r#"{"id":"01a2b377-85a7-7019-b641-6827c3826a79","audience":"$id","name":"in yours","phones":[],"emails":[],"addresses":[],"links":[]}"#,
     ),
-    ("POST", "/facts", &["circles"], r#"{"audience":"$id","about":"$child","name":"in yours","value":"mine"}"#),
+    ("PUT", "/things/$child/fields", &["circles"], r#"{"of":"$id","title":"in yours","is":"mine"}"#),
     (
         "POST",
         "/places",
@@ -965,9 +976,7 @@ async fn tries_everything(
     // The method, the path and the body, with `$id` where an id of somebody else goes, and `$2` for another one.
     let mut tries: BTreeMap<(String, String, Option<String>), Vec<(String, String)>> = BTreeMap::new();
     for way in ways.iter().filter(|way| !is_about_people(way) && !way.path.contains("/map/")) {
-        let with_body = TRIES
-            .iter()
-            .filter(|(method, path, ..)| *method == way.method && path.split('?').next() == Some(way.path.as_str()));
+        let with_body = TRIES.iter().filter(|(method, path, ..)| *method == way.method && is_at(path, way));
         let mut bodies: Vec<(&str, &[&str], Option<&str>)> =
             with_body.map(|(_, path, areas, body)| (*path, *areas, Some(*body))).collect();
         let for_ids = way.blanks().iter().filter(|blank| small_words(who, blank).is_none()).count();
@@ -1018,6 +1027,7 @@ async fn tries_everything(
                     paths = paths.iter().flat_map(filled).collect();
                 }
                 for path in paths {
+                    let path = path.replace("$child", child);
                     let body = body.filter(|body| !body.is_empty()).map(|body| body.replace("$child", child));
                     tries.entry((way.method.into(), path, body)).or_default().extend(ids.iter().cloned());
                 }
@@ -1539,23 +1549,25 @@ const WITHOUT_IDS: &[&str] = &[
     "/meet",
 ];
 
+/// Whether what somebody could send goes to this address of the hub.
+fn is_at(path: &str, way: &Way) -> bool {
+    path.split('?').next().is_some_and(|path| path.replace("$child", "{id}") == way.path)
+}
+
 /// Otherwise something new would look as if nobody could get at it.
 #[test]
 fn all_that_people_can_send_is_tried() {
     let ways = ways();
     let has_id = |way: &Way| way.blanks().iter().any(|blank| !IS_SMALL.contains(blank));
-    let is_tried = |way: &Way| {
-        TRIES.iter().any(|(method, path, ..)| *method == way.method && path.split('?').next() == Some(&way.path))
-    };
+    let is_tried = |way: &Way| TRIES.iter().any(|(method, path, ..)| *method == way.method && is_at(path, way));
     let sent = ways.iter().filter(|way| !["GET", "DELETE"].contains(&way.method) && !is_about_people(way));
     let left: Vec<_> = sent
         .filter(|way| !has_id(way) && !is_tried(way) && !WITHOUT_IDS.contains(&&*way.path))
         .map(|way| format!("{} {}", way.method, way.path))
         .collect();
     assert!(left.is_empty(), "Say in TRIES what somebody could send to get at the things of others: {left:#?}");
-    let gone = TRIES.iter().filter(|(method, path, ..)| {
-        !ways.iter().any(|way| *method == way.method && path.split('?').next() == Some(&way.path))
-    });
+    let gone =
+        TRIES.iter().filter(|(method, path, ..)| !ways.iter().any(|way| *method == way.method && is_at(path, way)));
     let gone: Vec<_> = gone.map(|(method, path, ..)| format!("{method} {path}")).collect();
     assert!(gone.is_empty(), "The hub has another address for these by now: {gone:#?}");
 }
@@ -1803,6 +1815,15 @@ async fn nothing_is_left_with_others_once_something_is_private_again() {
             }
         }
     }
+    // Whoever changes for whom a field is says where it was until now.
+    let fields = format!("/things/{child}/fields");
+    let all: Value = serde_json::from_slice(&anna.ask("GET", &fields, None).await.unwrap()).unwrap();
+    for field in all["fields"].as_array().unwrap().iter().filter(|field| says(&field.to_string(), WORD)) {
+        let (title, is) = (&field["column"]["title"], &field["is"]["is"]);
+        let before = json!({ "of": field["of"], "table": field["table"], "column": field["column"]["name"], "is": is });
+        anna.does("PUT", &fields, json!({ "of": "private", "title": title, "is": is, "before": before })).await;
+        moved.insert(title.as_str().unwrap().to_owned());
+    }
     // A post is always for somebody. It can be for fewer people, or for nobody any more.
     let posts = anna.ask("GET", "/posts", None).await.unwrap();
     let posts: Value = serde_json::from_slice(&posts).unwrap();
@@ -1828,12 +1849,13 @@ async fn nothing_is_left_with_others_once_something_is_private_again() {
             // What their own assistant was asked while they could see it stays in their own activity for a month, and the
             // page about privacy says so. In the activity of everyone, both of them would find the same.
             let is_past = path.starts_with("/activity/") && path.ends_with("/requests");
-            if !is_past || !past.insert(path.to_owned()) {
+            // The words for their own day are thrown away after some days, too.
+            let is_of_their_day = path == table_called("day_words");
+            if !is_of_their_day && (!is_past || !past.insert(path.to_owned())) {
                 found.push(format!("{} still sees it at {path}: {}", who.name, seen.around(path, word)));
             }
         }
         let app = TheirApp::new(&hub, who).await;
-        // The words for their own day are thrown away after some days, too.
         let their_past = ["hub.activity_requests", "public.day_words"];
         found.extend(asks_the_databases(&app, words, &[], &their_past).await);
     }

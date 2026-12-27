@@ -32,6 +32,7 @@ use hub_client::{
     },
 };
 use hub_day_ui::{Today, noticed_by};
+use hub_fields_ui::Details;
 use hub_files_ui::{Shown, choose_picture_of_contact, photos_of, show_photo};
 use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, Changeable, Chosen, Edge, Faces, Field, FormGroup, Icon, Kind, Link,
@@ -71,8 +72,8 @@ pub struct ContactsPage {
     /// Whether that one takes the place of the list, where there is no room for both.
     is_open: bool,
     has_both: bool,
-    /// The events, photos and attachments of the one that is beside the list.
-    with: Option<(Uuid, Entity<With>, Entity<Shown>, Entity<AttachmentList>)>,
+    /// The events, photos, details and attachments of the one that is beside the list.
+    with: Option<(Uuid, Entity<With>, Entity<Shown>, Entity<Details>, Entity<AttachmentList>)>,
     chosen: Chosen,
     is_importing: bool,
     /// What came of a file.
@@ -492,8 +493,9 @@ impl ContactsPage {
             let (events, photos) = (next_with(contact.id, cx), photos_of(contact.id, cx));
             cx.observe(&events, |_, _, cx| cx.notify()).detach();
             cx.observe(&photos, |_, _, cx| cx.notify()).detach();
+            let details = cx.new(|cx| Details::new(contact.id, contact.name.clone(), cx));
             let attachments = AttachmentList::new(Named::thing(contact.id), contact.audience, cx);
-            self.with = Some((contact.id, events, photos, attachments));
+            self.with = Some((contact.id, events, photos, details, attachments));
         }
         if let Some((.., attachments)) = &self.with {
             attachments.update(cx, |attachments, cx| attachments.is_for(contact.audience, cx));
@@ -596,9 +598,10 @@ impl ContactsPage {
         let sees = sees.children(picture_from(contact.id, cx).map(|from| form_row("Picture", from, cx)));
         let sees = if let Some(words) = added_by { sees.note(words) } else { sees };
         // Most contacts are in neither, so these come only with something in them.
+        let details = self.with.as_ref().map(|(.., details, _)| details.clone());
         let attachments = self.with.as_ref().map(|(.., attachments)| attached(attachments, cx));
         let (events, photos) = match &self.with {
-            Some((_, events, photos, _)) => {
+            Some((_, events, photos, ..)) => {
                 let shown = photos.clone();
                 let photos = (!photos.read(cx).is_empty()).then(|| {
                     let title = div().px(CARD_EDGE).text_strong(&style).child("Photos");
@@ -615,6 +618,7 @@ impl ContactsPage {
             .gap(GAP)
             .child(head)
             .child(ways)
+            .children(details)
             .children(wiki::pages(&contact.name, self.wiki.ready(), cx))
             .children(attachments)
             .child(sees)

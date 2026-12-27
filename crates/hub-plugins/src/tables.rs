@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use hub_home::{Home, HomeError, made_by};
+use hub_home::{ForPeople, Home, HomeError, made_by};
 use hub_postgres::{quote_name, quote_text};
 use hub_protocol::house::{COMMANDS, DeviceDetails, DeviceKind};
 use serde::Deserialize;
@@ -606,6 +606,12 @@ const HOUSE: &str = include_str!("house.sql");
 /// Makes the table with the devices, or brings back what is missing of it.
 pub async fn furnish_house(home: &Home, connection: &mut PgConnection) -> Result<(), HomeError> {
     home.brings("house", || made_by([HOUSE]));
+    home.shows(&[ForPeople {
+        table: "house_devices",
+        title: "Devices",
+        about: "Lamps, sensors and everything else in your smart home, as it is right now",
+        kind: "device",
+    }]);
     let mut tx = connection.begin().await?;
     one_at_a_time(&mut tx).await?;
     sqlx::raw_sql(HOUSE).execute(&mut *tx).await?;

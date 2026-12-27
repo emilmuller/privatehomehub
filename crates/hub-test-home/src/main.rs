@@ -17,7 +17,7 @@ mod connectors;
 mod contacts;
 mod day;
 mod designs;
-mod facts;
+mod details;
 mod family;
 mod features;
 mod files;
@@ -242,7 +242,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     contacts::save(family).await?;
     calendar::fill(family).await?;
     places::save(&family.alice).await?;
-    let parents = facts::save(family).await?;
+    let parents = details::save(family).await?;
     features::save(family).await?;
     to_do::for_a_surprise(&family.bob, parents).await?;
     let samples = data.join("samples");

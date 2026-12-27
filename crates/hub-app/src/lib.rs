@@ -154,7 +154,7 @@ pub use online::{
 pub use own::{copies_of, folder_of, forget_account, own_folder};
 pub use people_and_groups::choose_people_and_groups;
 pub use place_search::{PlacePicked, PlaceSearch};
-pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, open_thing, open_thing_from_afar};
+pub use reference::{Go, Opens, Reference, Spot, Ways, icon_of_kind, open_thing, open_thing_from_afar};
 pub use relation::{Entered, Relation, ask_relation};
 pub use saved_places::{PLACE_TOPICS, SavedPicked, SavedPlaces, icon_of, says_nothing};
 pub use search_field::{OpenSearch, SEARCH_ADD_ASK, search_field};

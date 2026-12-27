@@ -6,7 +6,7 @@ use std::{fs, net::SocketAddr, path::Path};
 use hub_pretend_mail::PretendMail;
 
 use crate::{
-    attachments, connectors, contacts, facts,
+    attachments, connectors, contacts, details,
     family::{Family, sign_in},
     files, groups, house, keepsakes, mail, places, posts, pretend_ai, to_do, wiki,
 };
@@ -22,7 +22,7 @@ const WIKI: &str = "has-a-wiki";
 const CHANGES: &str = "has-changes";
 const ONE_SHOPPING_LIST: &str = "has-one-shopping-list";
 const CONTACTS: &str = "has-contacts";
-const FACTS: &str = "has-facts";
+const DETAILS: &str = "has-details";
 const GROUP: &str = "has-a-group";
 const CONNECTORS: &str = "has-connectors";
 const ATTACHMENTS: &str = "has-attachments";
@@ -42,7 +42,7 @@ pub fn has_everything(data: &Path) -> anyhow::Result<()> {
         CHANGES,
         ONE_SHOPPING_LIST,
         CONTACTS,
-        FACTS,
+        DETAILS,
         GROUP,
         ASSISTANT,
         CONNECTORS,
@@ -68,7 +68,7 @@ pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::
     let (mail, keepsakes) = (!data.join(MAIL).exists(), lacks(data, KEEPSAKES)?);
     let (wiki, changes) = (!data.join(WIKI).exists(), !data.join(CHANGES).exists());
     let (shopping, contacts) = (lacks(data, ONE_SHOPPING_LIST)?, lacks(data, CONTACTS)?);
-    let (facts, group) = (lacks(data, FACTS)?, lacks(data, GROUP)?);
+    let (details, group) = (lacks(data, DETAILS)?, lacks(data, GROUP)?);
     let (connectors, attachments) = (lacks(data, CONNECTORS)?, lacks(data, ATTACHMENTS)?);
     let is_new = [
         house,
@@ -81,7 +81,7 @@ pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::
         changes,
         shopping,
         contacts,
-        facts,
+        details,
         group,
         connectors,
         attachments,
@@ -107,8 +107,8 @@ pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::
         if contacts {
             contacts::save(&family).await?;
         }
-        if facts {
-            let parents = facts::save(&family).await?;
+        if details {
+            let parents = details::save(&family).await?;
             to_do::for_a_surprise(&family.bob, parents).await?;
         }
         if connectors {

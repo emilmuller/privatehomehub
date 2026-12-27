@@ -16,6 +16,7 @@ hub-attachments-ui.workspace = true
 hub-client.workspace = true
 hub-disk.workspace = true
 hub-elements-ui.workspace = true
+hub-fields-ui.workspace = true
 hub-files-ui.workspace = true
 hub-repeat-ui.workspace = true
 hub-ui.workspace = true

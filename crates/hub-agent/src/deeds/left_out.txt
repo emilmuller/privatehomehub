@@ -94,6 +94,7 @@ GET /files/{id}
 GET /files/{id}/content
 GET /files/{id}/pages
 GET /files/{id}/pages/{page}
+GET /files/{id}/page-that-says
 GET /files/{id}/tags
 GET /files/{id}/talk
 GET /folders
@@ -134,9 +135,11 @@ GET /wiki/{of}/pages/{id}/file
 GET /wiki/{of}/pages/{id}/history
 
 # With the tool query
-GET /wiki/tables
-GET /wiki/{of}/table
+GET /tables
+GET /tables/rows
 GET /wiki/{of}/table/origins
+GET /things
+GET /things/{id}/fields
 
 # With the tool read_letter
 POST /papers
@@ -155,6 +158,9 @@ PUT /calendar/events/{id}
 POST /calendar/look
 POST /calendar/read
 POST /calendars/{id}/import
+
+# With the tool save_field
+PUT /things/{id}/fields
 
 # With the tool save_mail_rule
 POST /mail/rules
@@ -214,7 +220,6 @@ GET /accounts/{id}
 GET /contacts
 POST /contacts/look
 GET /contacts/{id}
-GET /facts/{id}
 
 # With the tool use_places
 GET /home/weather

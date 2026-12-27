@@ -57,7 +57,6 @@ hub-connectors = { path = "crates/hub-connectors" }
 hub-connections-ui = { path = "crates/hub-connections-ui" }
 hub-connectors-ui = { path = "crates/hub-connectors-ui" }
 hub-contacts = { path = "crates/hub-contacts" }
-hub-facts = { path = "crates/hub-facts" }
 hub-features = { path = "crates/hub-features" }
 hub-features-ui = { path = "crates/hub-features-ui" }
 hub-mail = { path = "crates/hub-mail" }
@@ -176,6 +175,7 @@ hub-chat-ui = { path = "crates/hub-chat-ui" }
 hub-app = { path = "crates/hub-app" }
 hub-approval = { path = "crates/hub-approval" }
 hub-files-ui = { path = "crates/hub-files-ui" }
+hub-fields-ui = { path = "crates/hub-fields-ui" }
 hub-viewer-ui = { path = "crates/hub-viewer-ui" }
 hub-find-ui = { path = "crates/hub-find-ui" }
 
