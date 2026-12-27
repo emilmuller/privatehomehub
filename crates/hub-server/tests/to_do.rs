@@ -196,7 +196,8 @@ async fn one_page_has_everything_that_somebody_has_to_do() {
     let seen = look(&emil, own).await;
     assert_eq!(names(&below(&seen, "Today")), ["Fix the fence"], "Anna does the plants herself");
     assert_eq!(names(&below(&seen, "Next 7 days")), ["Buy a present for Anna"]);
-    assert_eq!(below(&seen, "Today")[0].text.as_deref(), Some("Chores · Everyone at home"));
+    let fence = below(&seen, "Today")[0].text.clone();
+    assert_eq!(fence.as_deref(), Some("Chores · Everyone at home · Not assigned to anyone"));
 
     // Presses the way an app does, so everything happens where the task is.
     let press = async |act: &Act| {
