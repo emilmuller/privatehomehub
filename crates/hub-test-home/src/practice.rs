@@ -56,9 +56,12 @@ pub async fn lose(hub: Hub, data: &Path, friends: bool, folder: &Path) -> anyhow
         let overview = finished(&bob).await?;
         // A new home still has things to do in the background. Only what was the same before and after is in the backup.
         let again = everybody(hub.address, friends, &folder).await?;
-        if look::differences(&before, &again).is_empty() {
+        let differences = look::differences(&before, &again);
+        if differences.is_empty() {
             break overview;
         }
+        differences.iter().for_each(|difference| println!("{difference}"));
+        println!("{} things are still changing", differences.len());
         tries += 1;
         ensure!(tries < TRIES, "The home never holds still");
         before = again;

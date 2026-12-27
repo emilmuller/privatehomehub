@@ -536,7 +536,7 @@ Rules:
 - What the hub can and can't keep from its owner is on the page Privacy in the settings (`pages/privacy.rs` in `hub-pages-ui`). Whoever changes how something is stored or shared changes that page as well.
 - What only some people at home see goes into the database of their group, see [Who sees what](#who-sees-what).
 - `PrivateHomes` can open everyone's database. Pass on the `PrivateHome` of one account, never the whole thing. The administrator's rights stay inside `hub_postgres::AccountDatabases`.
-- A part of the hub that keeps a database for every account asks for them once, with `AccountDatabases::each`. It gets a `PerAccount`, which opens each database once and never while it is being deleted.
+- A part of the hub that keeps a database for every account asks for them once, with `AccountDatabases::each`. It gets a `PerAccount`, which opens each database once, and never while it is being deleted or after that. Something in the background can still be busy with an account that is gone, and must not bring it back (`Places`).
 
 ### Who sees what
 
