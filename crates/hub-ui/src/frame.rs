@@ -376,6 +376,7 @@ pub(crate) fn tool_in_another(tool: impl IntoElement + 'static, cx: &App) -> Div
 
 /// The same without a ground, for a tool that something else gives one.
 pub(crate) fn bare_tool(tool: impl IntoElement + 'static) -> AnyElement {
+    debug_assert!(!(&tool as &dyn Any).is::<AnyElement>(), "Any element could be a button that keeps its own size");
     (Tool::new(tool).draw)(true)
 }
 
