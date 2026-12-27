@@ -21,6 +21,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sqlx::{AssertSqlSafe, Connection, PgConnection, Postgres, pool::PoolConnection};
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use crate::{
@@ -43,8 +44,8 @@ tokio::task_local! {
 #[derive(Debug, Clone)]
 pub struct Preview {
     id: Uuid,
-    /// By the name of the database.
-    drafts: Arc<HashMap<String, Draft>>,
+    /// By the name of the database, each with the views that show it, once somebody needed them.
+    drafts: Arc<HashMap<String, (Draft, OnceCell<String>)>>,
     /// Connections that show it already, and that nobody needs right now. To open one and to put the changes on top takes
     /// far longer than most questions, and every part of the hub asks some.
     kept: Arc<Mutex<HashMap<String, Vec<PoolConnection<Postgres>>>>>,
@@ -55,7 +56,7 @@ const MOST_KEPT: usize = 6;
 
 impl Preview {
     pub fn new<'a>(drafts: impl IntoIterator<Item = (&'a Home, Draft)>) -> Self {
-        let drafts = drafts.into_iter().map(|(home, draft)| (home.database(), draft)).collect();
+        let drafts = drafts.into_iter().map(|(home, draft)| (home.database(), (draft, OnceCell::new()))).collect();
         Self { id: Uuid::now_v7(), drafts: Arc::new(drafts), kept: Arc::default() }
     }
 
@@ -83,11 +84,11 @@ impl Preview {
     /// changes for this database.
     pub(crate) async fn show(&self, database: &str, connection: &mut PoolConnection<Postgres>) -> Result<()> {
         connection.close_on_drop();
-        let mut views = match self.drafts.get(database) {
-            Some(draft) => draft.views(connection).await?,
-            None => String::new(),
+        let views = match self.drafts.get(database) {
+            Some((draft, views)) => views.get_or_try_init(|| draft.views(connection)).await?,
+            None => "",
         };
-        views += "set default_transaction_read_only = on";
+        let views = format!("{views}set default_transaction_read_only = on");
         sqlx::raw_sql(AssertSqlSafe(views)).execute(&mut **connection).await?;
         Ok(())
     }
@@ -210,7 +211,7 @@ pub enum Applied {
 
 impl Home {
     /// The name of the database, which nobody else has.
-    fn database(&self) -> String {
+    pub(crate) fn database(&self) -> String {
         self.pool.connect_options().get_database().unwrap_or_default().to_owned()
     }
 

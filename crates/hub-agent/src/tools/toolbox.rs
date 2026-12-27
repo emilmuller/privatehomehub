@@ -31,6 +31,11 @@ struct Group {
     kinds: &'static [&'static str],
 }
 
+/// The groups that this tool comes with.
+fn with(tool: &str) -> impl Iterator<Item = &'static Group> {
+    GROUPS.iter().filter(move |group| group.tools.contains(&tool))
+}
+
 impl Group {
     /// Everything that is there once it is open. Whoever is told how to choose for whom something is can also ask.
     fn opens(&self) -> impl Iterator<Item = &'static str> + use<> {
@@ -38,13 +43,21 @@ impl Group {
         self.tools.iter().copied().chain(asks)
     }
 
+    /// Whether somebody who uses these tools has it open. A tool that comes with several groups only counts for the first of
+    /// them if none of them has a tool of its own in use, so that opening one does not bring what the others need.
+    fn is_opened_by(&self, is_used: impl Fn(&str) -> bool) -> bool {
+        let has_own = |group: &Group| group.tools.iter().any(|tool| is_used(tool) && with(tool).count() == 1);
+        let is_first = |tool: &str| with(tool).next().is_some_and(|first| first.name == self.name);
+        has_own(self) || self.tools.iter().any(|tool| is_used(tool) && !with(tool).any(has_own) && is_first(tool))
+    }
+
     fn is_open(&self, talk: &Talk) -> bool {
         let is_about = |kind: &&str| talk.about.iter().any(|one| one == kind);
         // Whatever it noticed is somewhere in the data, also once people want what it suggested.
         let is_idea =
             talk.shown.task.is_none() && matches!(talk.shown.kind, ConversationKind::Idea | ConversationKind::Task);
-        let was_used = |tool: &&str| talk.used.iter().any(|one| one == tool);
-        talk.is_run() && (self.kinds.iter().any(is_about) || self.tools.iter().any(was_used))
+        let was_used = |tool: &str| talk.used.iter().any(|one| one == tool);
+        talk.is_run() && (self.kinds.iter().any(is_about) || self.is_opened_by(was_used))
             // Most of what comes in belongs into one of these. What somebody uploads is only put away.
             || talk.source.as_ref().is_some_and(|topic| match *topic == Topic::files() {
                 true => self.name == FILES,
@@ -391,7 +404,7 @@ impl Open {
         let is_open = |group: &&Group| {
             let is_closed = closed.iter().any(|one| one.name == group.name);
             !in_group(group, account, talk).is_empty()
-                && (!is_closed || group.tools.iter().any(|tool| in_use.contains(*tool)))
+                && (!is_closed || group.is_opened_by(|tool| in_use.contains(tool)))
         };
         let groups = GROUPS.iter().filter(is_open).collect();
         let mut connectors = kits(account, talk);

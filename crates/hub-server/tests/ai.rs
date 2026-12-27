@@ -2913,6 +2913,8 @@ async fn a_page_shows_a_table_live() {
 async fn opening_tools_adds_little() {
     /// In characters.
     const MOST: usize = 14_000;
+    /// With the tables that are there.
+    const MOST_FOR_DATA: usize = 16_000;
     /// With all parts, how to design something and how to write a program, which nothing else needs.
     const MOST_FOR_DESIGN: usize = 29_000;
     let hub = TestHub::start().await;
@@ -2959,7 +2961,11 @@ async fn opening_tools_adds_little() {
         let added: Vec<_> = parts(&last()).into_iter().filter(|part| !known.contains(part)).collect();
         let all: usize = added.iter().map(|(_, size)| size).sum();
         println!("{all:>6} {group}: {added:?}");
-        let most = if group == "design" { MOST_FOR_DESIGN } else { MOST };
+        let most = match group {
+            "design" => MOST_FOR_DESIGN,
+            "data" => MOST_FOR_DATA,
+            _ => MOST,
+        };
         if all > most {
             too_long.push(format!("{all} characters come with {group}, more than {most}"));
         }
