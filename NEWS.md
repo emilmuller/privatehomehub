@@ -32,6 +32,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Documents from email, chats, letters and websites are organized the same way when the assistant saves them, and so are files that you attach to a message to the assistant. If a document is in your files already, it isn't added again.
 - Version history: a newer version of a document, such as a changed ticket, takes the place of the older one. Earlier versions are in the details of the file, where you can restore them.
 - When you upload a file with a name that the folder already has, you choose between “Replace” and “Keep both”. If you replace it, you can restore the earlier file from its version history. If you upload a folder again, its files go into the existing folder.
+- Files keep their extension, such as “.pdf”, when you rename them and leave it out.
 - Everyone you know in one place: there are no separate contacts anymore. People now shows everyone at home, in connected homes and outside your hub, with a note next to those who have no account. Someone you've added as private stays private. If they move in, choose “Add to your home” on their page: they stay the same person, with their photos, events and notes.
 - Organizations in People, such as your dentist, the school or a plumber: phone numbers, opening hours, address, and who you know there. The assistant suggests to add one when you scan a letter from it.
 - Add a picture of anyone with the camera on their page, from your computer or from the photos on your hub.

@@ -16,7 +16,7 @@ use crate::{
     shelf::{Card, read_with},
     shown::{LONG, SHORT, Text, Wanted, around},
     suggest::Vocabulary,
-    words::words,
+    words,
 };
 
 /// What counts how much. The numbers come from trying them on questions whose answers are known.
@@ -81,7 +81,7 @@ pub async fn search_with(
     models: &[Arc<dyn Model>],
 ) -> Result<Hits> {
     let mut asked = Vec::new();
-    for word in words(question.text) {
+    for word in words::asked(question.text) {
         if !asked.contains(&word) && asked.len() < MOST_WORDS {
             asked.push(word);
         }
