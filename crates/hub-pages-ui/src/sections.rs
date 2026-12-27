@@ -208,6 +208,9 @@ pub fn way(thing: &Reference, cx: &App) -> Option<Go> {
     if let Some(paper) = thing.is("home", "paper") {
         return Some(Rc::new(move |_, cx| hub_day_ui::open_paper(paper, cx)));
     }
+    if thing.source == "home" && thing.kind == "list" {
+        return Some(hub_find_ui::show_list(thing.clone()));
+    }
     let way = sections().filter(|section| section.is_for_me(cx)).find_map(|section| (section.opens?)(thing, cx));
     // What the assistant made a table for may have no page at all, and people can still see what there is. The pages for
     // talks know all that this person can read, so there is nothing to see of any other.
