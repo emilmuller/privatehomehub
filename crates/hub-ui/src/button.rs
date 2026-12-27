@@ -64,6 +64,7 @@ pub struct Button {
     hint: Option<SharedString>,
     explained: Option<SharedString>,
     count: Option<SharedString>,
+    without_tab: bool,
     on_click: Option<OnClick>,
 }
 
@@ -127,6 +128,7 @@ impl Button {
             hint: None,
             explained: None,
             count: None,
+            without_tab: false,
             on_click: None,
         }
     }
@@ -227,6 +229,13 @@ impl Button {
         self
     }
 
+    /// The Tab key passes over it, because the keyboard gets to the same in another way, such as in a menu. It is for what
+    /// stands beside each of very many things.
+    pub fn without_tab(mut self) -> Self {
+        self.without_tab = true;
+        self
+    }
+
     /// Shows that work is under way, and ignores clicks until it is done.
     pub fn busy(mut self, busy: bool) -> Self {
         self.busy = busy;
@@ -324,7 +333,7 @@ impl RenderOnce for Button {
         }
         let name = self.name.clone().or_else(|| self.label.clone()).unwrap_or_default();
         // An icon alone does not say to everybody what it does.
-        let tip = self.explained.or(self.name.filter(|_| only_icon));
+        let tip = self.explained.clone().or(self.name.filter(|_| only_icon));
         let text = match self.kind {
             _ if self.disabled => c.text_disabled,
             Kind::Primary => c.on_accent,
@@ -366,7 +375,7 @@ impl RenderOnce for Button {
             div().absolute().inset_0().flex().items_center().justify_center().child(ring)
         });
 
-        let needs = self.needs.filter(|_| !self.busy).map(|what| (self.id.clone(), what));
+        let needs = self.needs.clone().filter(|_| !self.busy).map(|what| (self.id.clone(), what));
         let focus = (!self.disabled).then(|| KeyboardFocus::of(&self.id, window, cx));
         let [rest, lit] = surfaces(self.kind, self.disabled, &style.colors);
         let lit = if quiet { rest } else { lit };
@@ -380,6 +389,9 @@ impl RenderOnce for Button {
             .id(self.id)
             .role(Role::Button)
             .aria_label(name)
+            // Who points at it sees the same beside it.
+            .when_some(self.needs.clone().or(self.explained.clone()), |this, words| this.aria_description(words))
+            .aria_disabled(self.disabled)
             .when_some(self.is_open, |this, is_open| this.aria_expanded(is_open))
             .relative()
             .flex()
@@ -405,7 +417,9 @@ impl RenderOnce for Button {
             .when(self.small, |this| this.letters(style.metrics.caption))
             .text_color(text)
             .font_weight(FontWeight::MEDIUM)
-            .when_some(focus.as_ref(), |this, focus| this.track_focus(&focus.handle))
+            .when_some(focus.as_ref(), |this, focus| {
+                this.track_focus(&focus.handle.clone().tab_stop(!self.without_tab))
+            })
             .lights(self.held, [rest, lit])
             .when(!quiet, |this| {
                 this.active(|this| this.bg(pressed)).when_some(self.on_click, |this, on_click| {

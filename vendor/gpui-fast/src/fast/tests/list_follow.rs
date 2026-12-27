@@ -265,6 +265,36 @@ fn a_chat_at_the_top_only_moves_once_it_is_full(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn what_makes_room_in_a_chat_at_the_top_takes_the_free_room_first(cx: &mut TestAppContext) {
+    let test = Test::new(5, ListAlignment::Top, cx);
+    let free = HEIGHT - 5. * ROW;
+    test.change(cx, |chat| {
+        chat.rows.borrow_mut().insert(4, 0.);
+        chat.list.splice(4..4, 1);
+    });
+    for frame in 1..=40 {
+        test.change(cx, |chat| {
+            chat.rows.borrow_mut()[4] += 2.;
+            chat.grows.set(Some(4));
+        });
+        let (top, last) = (test.top(0), test.top(5));
+        let height = 2. * frame as f32;
+        assert!(near(top, (free - height).min(0.)), "{top} in frame {frame}");
+        assert!(
+            near(last, (4. * ROW + height).min(HEIGHT - ROW)),
+            "{last} in frame {frame}"
+        );
+        test.frame(cx);
+    }
+    test.change(cx, |chat| chat.grows.set(None));
+    assert!(near(test.top(0), free - 80.));
+    // The field below the list gets higher, and there is room for that in a chat that is short.
+    let test = Test::new(2, ListAlignment::Top, cx);
+    test.change(cx, |chat| chat.height -= 50.);
+    assert_eq!(test.way(0, cx), [0.]);
+}
+
+#[gpui::test]
 fn what_is_taken_away_lets_the_others_down(cx: &mut TestAppContext) {
     for alignment in [ListAlignment::Top, ListAlignment::Bottom] {
         let test = Test::new(20, alignment, cx);

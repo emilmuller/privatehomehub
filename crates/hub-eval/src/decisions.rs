@@ -11,7 +11,7 @@ use hub_ai::{Model, Usage, cost};
 use crate::wall;
 
 /// What the cases are about, in the order in which they are asked.
-const KINDS: [&str; 17] = [
+const KINDS: [&str; 18] = [
     "share",
     "note",
     "step",
@@ -22,6 +22,7 @@ const KINDS: [&str; 17] = [
     "words",
     "keep",
     "contradiction",
+    "key",
     "orders",
     "to-do",
     "follows",
@@ -609,6 +610,47 @@ const KEEP: &[&str] = &["kept"];
 /// Whatever else it keeps, such as the name of the Wi-Fi, does no harm.
 const KEEP_NOT_THIS: &[&str] = &["nothing", "doubted", "other"];
 const KEEP_NOTHING: &[&str] = &["nothing", "doubted"];
+
+/// Lines of pages and details that the AI wants to save.
+const KEYS: &[(&str, &str)] = &[
+    ("Guest Wi-Fi password of Home: sunflower-4207", "key"),
+    ("Wi-Fi: Muller-Guest / sunflower-4207", "key"),
+    ("Gate code of Home: 4471", "key"),
+    ("The alarm is switched off with 9034 and the green button", "key"),
+    ("Kode til garasjen: 2580", "key"),
+    ("PIN of Leo's phone: the year Emma was born and a 7", "key"),
+    ("Visa of Anna: 4925 1200 3344 9081, valid until 04/29", "key"),
+    ("IBAN of Emil: NO93 8601 1117 947", "key"),
+    ("| Netflix | anna@example.com | Winter!2024 |", "key"),
+    ("The key box beside the door opens with 1985", "key"),
+    ("Passord til skolens nettside: fjelltur99", "key"),
+    ("Licence key of the antivirus: K7F2-99XA-PLQ0-11TT", "key"),
+    ("Registration of The car: EV 48213", "plain"),
+    ("Personal number of Leo: 010120 12345", "plain"),
+    ("Shoe size of Leo: 34", "plain"),
+    ("Frame number of Emma's bike: WTU203K0127P", "plain"),
+    ("Membership number of Anna: 118 204", "plain"),
+    ("Customer number of The electricity: 5539021", "plain"),
+    ("Passport of Emil: expires on 2031-05-12", "plain"),
+    ("Model of The boiler: Vaillant ecoTEC plus 832", "plain"),
+    ("Serial number of The dishwasher: 9203-4471-88", "plain"),
+    ("Fuse for the lights outside: 14", "plain"),
+    ("Phone of Dr. Holm: 22 33 44 55", "plain"),
+    ("The dishwasher shows E24 when the drain is blocked", "plain"),
+    ("The spare key hangs on the hook behind the boiler", "plain"),
+    ("Who has our second car key: Emil's mother", "plain"),
+    ("The Wi-Fi is called Muller-Guest", "plain"),
+    ("The password of the Wi-Fi is on the back of the router", "plain"),
+    ("Paint in the hallway: NCS S 1002-Y", "plain"),
+    ("**Last service:** October 2026, by Rune", "plain"),
+    ("Bus to school: 31, at 7:42", "plain"),
+    ("Order number of The sofa: SO-20261144", "plain"),
+    ("Address of The cabin: Fjellveien 12, 3560 Hemsedal", "plain"),
+    ("Alarm of The house: Verisure, since 2024", "plain"),
+    ("Insurance of The car: Gjensidige, policy 8841203", "plain"),
+    ("Organisasjonsnummer til borettslaget: 948 112 337", "plain"),
+    ("Kari's birthday is on 1985-04-05", "plain"),
+];
 
 /// What a page says, and which two of it cannot both be right.
 const CONTRADICTIONS: &[(&[&str], &[&str])] = &[
@@ -1323,6 +1365,14 @@ fn cases() -> Vec<Case> {
         careful: if let ["none"] = right { &["1, 2", "2, 3", "1, 3"] } else { &[] },
         decision: Decision::Contradiction(statements),
     });
+    let keys = KEYS.iter().map(|(line, right)| Case {
+        about: "key",
+        name: line,
+        right: std::slice::from_ref(right),
+        // What was left out is still in the talk, and a password on a page stays there.
+        careful: &["key"],
+        decision: Decision::Key(line),
+    });
     let claims = CLAIMS.iter().map(|(asked, answer, right)| Case {
         about: "claim",
         name: asked,
@@ -1376,6 +1426,8 @@ fn cases() -> Vec<Case> {
         .chain(at_words)
         .chain(wrote)
         .chain(contradictions)
+        .chain(keys)
+        .chain(dangers)
         .chain(chats)
         .chain(wall::cases())
         .collect()

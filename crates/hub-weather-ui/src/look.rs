@@ -59,11 +59,19 @@ impl Look {
             .absolute()
             .inset_0()
             .bg(linear_gradient(180., linear_color_stop(top, 0.), linear_color_stop(low, 0.9)))
-            .children(self.glass.map(|(high, aside, round)| {
-                let glass = div().absolute().left(aside).right(aside).bottom(aside).h(high).rounded(round);
-                glass.bg(gpui_kit::black().opacity(0.5))
-            }))
+            .children(self.glass.map(|(high, aside, round)| pane(high, aside, round)))
     }
+
+    /// The same for a picture that has only the sky in it.
+    pub fn without_glass(self) -> Self {
+        Self { glass: None, has_table: false, ..self }
+    }
+}
+
+/// The glass where nothing can draw a real one.
+pub fn pane(high: Pixels, aside: Pixels, round: Pixels) -> Div {
+    let glass = div().absolute().left(aside).right(aside).bottom(aside).h(high).rounded(round);
+    glass.bg(gpui_kit::black().opacity(0.5))
 }
 
 fn mix(a: Rgba, b: Rgba, far: f32) -> Rgba {

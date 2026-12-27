@@ -3,14 +3,14 @@
 use std::{collections::HashSet, ops::Deref};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, ElementId, Hsla, Role, Window, div, px, white};
+use gpui_kit::{AnyElement, App, ClickEvent, ElementId, Hsla, Pose, Role, Window, div, px, white};
 use uuid::Uuid;
 
 use crate::{
     ActiveStyle, Button, Icon, StyledText,
     glass::{OnGlass, glass},
     high,
-    motion::Appears,
+    motion::{Appears, MAKES_WAY},
 };
 
 #[derive(Default)]
@@ -119,7 +119,9 @@ pub fn chosen_bar(
         .children(actions)
         .child(Button::icon_only("chosen-none", Icon::Close, "Clear selection").on_click(on_none));
     let place = div().absolute().left_0().right_0().bottom(px(38.));
-    Some(place.flex().justify_center().child(bar.alerts("chosen-comes")).into_any_element())
+    // What it did is often said in the same place.
+    let bar = bar.alerts("chosen-comes").goes(Pose::AWAY, MAKES_WAY);
+    Some(place.flex().justify_center().child(bar).into_any_element())
 }
 
 /// The round button in the corner of something that can be chosen. `ring` and `fill` are its colours before that.

@@ -118,6 +118,8 @@ impl RenderOnce for Avatar {
             .text_as_sign(0.38, self.size)
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .text_color(gpui_kit::white())
+            // The name stands beside it, or is what the whole is called.
+            .aria_hidden()
             .child(initials(&self.name))
     }
 }

@@ -181,7 +181,8 @@ pub fn what_for(job: &str) -> AiUse {
         | "what is worth keeping"
         | "whether it was said"
         | "whether it is worth keeping"
-        | "whether two things contradict" => AiUse::Wiki,
+        | "whether two things contradict"
+        | "whether it is a password" => AiUse::Wiki,
         "whether a document is worth reading"
         | "what a document says"
         | "part of the hub"

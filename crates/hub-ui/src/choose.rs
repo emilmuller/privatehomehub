@@ -310,7 +310,7 @@ pub fn menu(
 /// because it asks something next. The arrow keys work as soon as it is there, unless a field in there has the keyboard.
 pub fn options(options: &[Picked], on_pick: impl Fn(usize, &mut Window, &mut App) + 'static, _: &App) -> Div {
     // The rows have room of their own around their words.
-    div().mx(px(-10.)).child(MenuRows { takes_keys: true, ..MenuRows::new(options.to_vec(), on_pick) })
+    div().mx(px(-10.)).child(MenuRows { takes_keys: Some(Takes::Inside), ..MenuRows::new(options.to_vec(), on_pick) })
 }
 
 /// Only the rows of a [`menu`], for a list on glass that has something else above it. The one under the pointer lights up
@@ -319,7 +319,15 @@ pub fn options(options: &[Picked], on_pick: impl Fn(usize, &mut Window, &mut App
 pub struct MenuRows {
     options: Vec<Picked>,
     on_pick: OnPick,
-    takes_keys: bool,
+    takes_keys: Option<Takes>,
+}
+
+/// When the keys go to the [`MenuRows`] as soon as they are there.
+#[derive(Clone, Copy, PartialEq)]
+enum Takes {
+    /// If they already go to what is around them, such as a dialog.
+    Inside,
+    Always,
 }
 
 /// Which of the [`MenuRows`] lights up, and what gets the keys for them.
@@ -329,14 +337,15 @@ struct Lit {
 }
 
 impl Lit {
-    fn new(options: &[Picked], takes_keys: bool, window: &Window, cx: &mut Context<Self>) -> Self {
+    fn new(options: &[Picked], takes_keys: Option<Takes>, window: &Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle().tab_stop(true).tab_index(0);
-        if takes_keys {
+        if let Some(takes) = takes_keys {
             // Only once it was drawn is it known what is around it.
             let (this, begins) = (cx.entity(), !options.iter().any(|option| option.chosen));
             window.on_next_frame(move |window, cx| {
                 let focus = this.read(cx).focus.clone();
-                if window.focused(cx).is_some_and(|around| around != focus && around.contains(&focus, window)) {
+                let is_inside = |around: FocusHandle| around != focus && around.contains(&focus, window);
+                if takes == Takes::Always || window.focused(cx).is_some_and(is_inside) {
                     window.focus(&focus, cx);
                     // As in every menu that was opened with a key. Of several to choose from, one is chosen already.
                     if begins && window.last_input_was_keyboard() {
@@ -358,7 +367,12 @@ impl Lit {
 
 impl MenuRows {
     pub fn new(options: Vec<Picked>, on_pick: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
-        Self { options, on_pick: Rc::new(on_pick), takes_keys: false }
+        Self { options, on_pick: Rc::new(on_pick), takes_keys: None }
+    }
+
+    /// The keys go to it at once, as somebody opened it with one.
+    pub fn takes_keys(self) -> Self {
+        Self { takes_keys: Some(Takes::Always), ..self }
     }
 }
 
@@ -386,12 +400,14 @@ impl RenderOnce for MenuRows {
                     })
                 })
                 .on_click(move |_, window, cx| on_pick(index, window, cx));
+            let row = row.when(at == Some(index), |this| this.aria_active_descendant_of(&focus));
             div().flex().flex_col().flex_none().children(heading_above(index, option, &style)).child(row)
         });
         let rows = rows.collect::<Vec<_>>();
         let (count, on_pick, rings) = (rows.len(), self.on_pick, rings(&style));
         div()
             .id(id)
+            .role(Role::Menu)
             .track_focus(&focus)
             .rounded(MENU_RADIUS - INSET)
             .when(at.is_none(), |this| this.focus_visible(move |this| this.shadow(rings)))
@@ -822,7 +838,9 @@ fn list_at(
         let is_parted_here = is_parted && !has_heading;
         let row = menu_row(("option", index), option, is_here, fronts, is_picked, is_parted_here, &style)
             .on_hover(move |is_over, window, cx| point_at(index, *is_over, window, cx))
-            .on_click(move |_, window, cx| on_pick(index, window, cx));
+            .on_click(move |_, window, cx| on_pick(index, window, cx))
+            // All keys go to it, though what had the focus before still has it.
+            .when(is_here && stage == Stage::Open, |this| this.aria_focused());
         let heading = heading_above(index, option, &style).filter(|_| is_whole);
         div().flex().flex_col().flex_none().children(heading).child(row)
     });
@@ -1219,7 +1237,10 @@ fn menu_row(
     });
     div()
         .id(id.into())
-        .role(Role::MenuItem)
+        .map(|this| match fronts.checks {
+            true => this.role(Role::MenuItemRadio).aria_toggled(if is_picked { Toggled::True } else { Toggled::False }),
+            false => this.role(Role::MenuItem),
+        })
         .aria_label(option.text.clone())
         // As it lights up at once under the pointer, a press adds nothing.
         .active(|this| this)

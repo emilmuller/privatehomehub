@@ -14,8 +14,8 @@ use gpui_kit::{
     ScrollHandle, SharedString, Task, Window, actions, canvas, div, px,
 };
 use hub_app::{
-    Account, AskHub, Loaded, PLACE_TOPICS, Print, add_to_do, can_undo, did_not_work, failure, go_to_and, gone, keep_in,
-    on_any_change, on_change, online, own_folder, print, search_field,
+    Account, AskHub, Loaded, PLACE_TOPICS, Print, add_to_do, all_kept, can_undo, did_not_work, failure, go_to_and,
+    gone, keep_in, on_any_change, on_change, online, own_folder, print, search_field,
 };
 use hub_client::protocol::{Audience, Person, calendar::*, colors::GRAY, to_dos::Source, weather::Forecast};
 use hub_fields_ui::add_to;
@@ -29,7 +29,7 @@ use hub_views::calendar::{
     ahead::{self, done, source_of},
     changes::{empty, moved_when, place},
     moving::Pull,
-    page::{OnPage, View},
+    page::{OnPage, View, stays},
     paper::{Entry, Shown},
 };
 use jiff::{
@@ -202,6 +202,7 @@ pub fn delete(
     let undo = Uuid::now_v7();
     let delete = DeleteEvent { scope, original: occurrence.original, undo: Some(undo) };
     let (title, guests, day) = (occurrence.title.clone(), occurrence.guests.clone(), occurrence.when.start().date());
+    let occurrence = occurrence.clone();
     let session = Account::session(cx);
     let has_guests = !guests.is_empty();
     let call = online(cx, async move {
@@ -216,6 +217,13 @@ pub fn delete(
             Ok(events) => {
                 let words = format!("Deleted {title}");
                 gone(words, move |session| async move { session.undo_event_change(undo).await }, cx);
+                for page in all_kept::<CalendarPage>(cx) {
+                    page.update(cx, |page, cx| {
+                        if page.take_out(&occurrence, scope, cx) {
+                            page.load(cx);
+                        }
+                    });
+                }
                 done(Ok(()), cx);
                 inviting::ask(events, title, &guests, day, cx);
             }
@@ -695,10 +703,29 @@ impl CalendarPage {
         let done = move |answer: Result<(), SharedString>, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
                 this.not_moved = answer.err();
+                if this.not_moved.is_some() {
+                    // It's still there.
+                    this.load(cx);
+                }
                 cx.notify();
             });
         };
         delete(occurrence, scope, done, cx);
+        self.take_out(occurrence, scope, cx);
+    }
+
+    /// What somebody deletes is gone right away. The hub has the last word. Tells whether it was still there.
+    fn take_out(&mut self, gone: &Occurrence, scope: Scope, cx: &mut Context<Self>) -> bool {
+        let all = self.occurrences.iter();
+        let left: Vec<_> = all.filter(|one| stays(one, gone, scope)).cloned().collect();
+        if left.len() == self.occurrences.len() {
+            return false;
+        }
+        self.occurrences = Arc::new(left);
+        // An answer that is on its way still has it.
+        self.asked += 1;
+        cx.notify();
+        true
     }
 
     /// Moves an event to another day or time, as if it had been edited.

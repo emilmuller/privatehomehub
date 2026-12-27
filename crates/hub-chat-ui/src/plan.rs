@@ -56,15 +56,22 @@ impl Page {
                 this.plan.is_folded = !is_folded;
                 cx.notify();
             }))
-            .child(div().flex_none().text_strong(&style).child(NAME))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_caption(&style)
-                    .text_color(c.text_tertiary)
-                    .child(SharedString::from(words.join(" · "))),
+                    .flex()
+                    .items_baseline()
+                    .gap(px(8.))
+                    .child(div().flex_none().text_strong(&style).child(NAME))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_caption(&style)
+                            .text_color(c.text_tertiary)
+                            .child(SharedString::from(words.join(" · "))),
+                    ),
             )
             .child(
                 if is_folded { Icon::ChevronUp } else { Icon::ChevronDown }.size(px(14.)).text_color(c.text_tertiary),

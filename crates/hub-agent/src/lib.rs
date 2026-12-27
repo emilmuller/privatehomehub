@@ -45,6 +45,7 @@ mod initiative;
 mod instructions;
 mod journal;
 mod judging;
+mod keys;
 mod knowledge;
 mod language;
 mod lending;

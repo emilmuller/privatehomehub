@@ -18,6 +18,7 @@ use super::{
 };
 use crate::{
     account::{Account, WorksFor},
+    keys,
     knowledge::{self, Shelf},
     tidy,
 };
@@ -132,6 +133,9 @@ impl Job for SaveField {
             // Small models save the same thing again and again if nobody tells them that they are done.
             let text = format!("“{field}” of {} says that already, so nothing was changed. This is done.", thing.name);
             return Ok(Output::new(text, audience));
+        }
+        if !is.is_empty() {
+            keys::keep_none(account, &[&format!("{field} of {}: {is}", thing.name)]).await?;
         }
         // Whoever keeps a wiki only comes this far with something that was said later.
         let change = Change { is_newer: work.is_tidying(), ..input.change(audience.into(), planned.statements) };

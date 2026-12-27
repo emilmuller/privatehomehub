@@ -140,7 +140,7 @@ pub use hub_form::{Errand, HubForm};
 pub use hub_release::RELEASES;
 pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, is_somebody_here, keep_screen_on, longest_pause, stay_awake, stay_on};
-pub use kept::{keep, keep_in, kept, kept_in, let_go};
+pub use kept::{all_kept, keep, keep_in, kept, kept_in, let_go};
 pub use leaf::Leaf;
 pub use live::{
     Deed, Front, Live, LiveAbout, Shown, all_live, choose_live, close_live, end_live, front_of, has_live, live_in_pill,

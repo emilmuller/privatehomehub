@@ -304,8 +304,16 @@ impl Together {
             .h(high(HEAD))
             .pl(px(20.))
             .pr(px(8.))
-            .child(div().flex_none().text_strong(&style).child(NAME))
-            .child(div().flex_1().min_w_0().truncate().text_caption(&style).text_color(c.text_secondary).child(words))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(8.))
+                    .child(div().flex_none().text_strong(&style).child(NAME))
+                    .child(div().min_w_0().truncate().text_caption(&style).text_color(c.text_secondary).child(words)),
+            )
             .child(
                 Button::icon_only("close", Icon::Close, "Close")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Told::Close))),
@@ -615,8 +623,15 @@ impl Page {
                 this.helpers.is_folded = !is_folded;
                 cx.notify();
             }))
-            .child(div().text_strong(&style).child(NAME))
-            .child(div().flex_1().text_caption(&style).text_color(c.text_tertiary).child(SharedString::from(words)))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(8.))
+                    .child(div().text_strong(&style).child(NAME))
+                    .child(div().text_caption(&style).text_color(c.text_tertiary).child(SharedString::from(words))),
+            )
             .child(more)
             .child(
                 if is_folded { Icon::ChevronUp } else { Icon::ChevronDown }.size(px(14.)).text_color(c.text_tertiary),

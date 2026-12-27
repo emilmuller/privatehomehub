@@ -148,7 +148,7 @@ impl ContactsPage {
             wanted: None,
             wiki: Loaded::Loading,
             search,
-            keys: ListKeys::long(&scroll, cx),
+            keys: ListKeys::long("Contacts", &scroll, cx),
             page: cx.focus_handle().tab_index(0),
             scroll,
             order: Order::default(),

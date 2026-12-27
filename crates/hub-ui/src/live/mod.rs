@@ -59,6 +59,8 @@ pub struct Beat {
     pub shown_for: f32,
     /// Whether this computer shows movement. Otherwise everything has to be where it goes in the end.
     pub moves: bool,
+    /// Whether there is a graphics card. Without one, a picture can take half a second and all of the processor.
+    pub has_card: bool,
 }
 
 /// How long a picture is good for.
@@ -285,6 +287,11 @@ impl<S: Scene> Live<S> {
         self.picture.is_some() && self.can_move()
     }
 
+    /// Whether a graphics card draws the scene, as far as anybody knows.
+    pub fn has_card(&self) -> bool {
+        !self.effort.is_processor
+    }
+
     /// How smooth it was since somebody asked the last time.
     pub fn smoothness(&mut self) -> Smoothness {
         self.count.take()
@@ -335,7 +342,8 @@ impl<S: Scene> Live<S> {
         let scale = if self.pace > 0.02 { most * detail } else { most };
         let size = ((width * scale).round().max(1.) as u32, (height * scale).round().max(1.) as u32);
         let shown_for = self.began.map_or(0., |then| then.elapsed().as_secs_f32());
-        (Beat { view, size, scale, passed, life: self.life, lean: self.lean, shown_for, moves }, is_shown)
+        let has_card = self.has_card();
+        (Beat { view, size, scale, passed, life: self.life, lean: self.lean, shown_for, moves, has_card }, is_shown)
     }
 
     /// Whether the last pictures were in the window, or something else is in their place.
@@ -543,7 +551,12 @@ impl<S: Scene> Drawing<S> {
                         self.show_instead(cx).await?;
                     }
                     match set_up.await {
-                        Ok(scene) => Desk::new(scene),
+                        Ok(scene) => {
+                            let desk = Desk::new(scene);
+                            let is_processor = !desk.gpu().is_real;
+                            self.this.update(cx, |this, _| this.effort.is_processor = is_processor).ok()?;
+                            desk
+                        }
                         Err(error) => {
                             self.fail(card, error, cx).await?;
                             continue;

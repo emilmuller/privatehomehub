@@ -22,10 +22,15 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Calendar: choose the time zone of an event with the globe next to its start, such as for a call with someone in Jaipur or a flight that lands in Lisbon. The event shows your own time and the time there.
 - Memories from chats and posts: the assistant now remembers short answers, such as “On the hook behind the boiler” after “Where is the spare key?”. The question is shown as a source, and memories stay in the language that you write in. Door codes, passwords and what only matters today are left out more reliably.
 - Wiki: when two sources contradict each other, such as two dates for the same repair, the assistant now notices more often and asks you which one is right.
-- Animations are smoother. Chats glide to a new message, photos zoom in and out smoothly, and when you delete something from a list, the rest closes the gap. Pages also scroll more smoothly, above all Photos.
+- Wiki: the assistant no longer saves passwords, codes and card numbers on pages, in memories or in the details of people and things.
+- Animations are smoother. Chats glide to a new message, photos zoom in and out smoothly, and when you delete something from a list, the rest closes the gap. Pages also scroll more smoothly, above all Photos, and chats glide when you turn the mouse wheel. The map stays sharp while you zoom, and one step of the wheel zooms as much as the + button. Over a long message that you're writing, the wheel scrolls your text and not the chat behind it.
+- Calendar: changes show sooner, and an event that you delete is gone right away.
+- On computers without a graphics card, Weather runs more smoothly, and Settings explains why some effects are off there.
 - Restore tests: once a week, your hub restores the latest backup on a disk next to itself and checks that all databases can be read. For backups in the cloud, it does this once a month. Settings > Storage and backup shows when the last test was and what it found.
 - The countdown to your next event and the progress of uploads no longer cover the message field. While you use the app, they're in a line at the bottom of the window. The small pill is only there while you use other apps.
 - When a child writes about something that could be a serious danger and the assistant doesn't alert the parents, it's now told to check again. The chat then says “Checking that you're safe”.
+- Screen readers such as NVDA and Narrator now read all text in the app, including chat messages, the assistant's answers, emails and posts. New messages and answers are read aloud as they arrive. Lists and menus say which entry you're on.
+- Read and answer messages with the keyboard: press the Up arrow in the empty message field, move between the messages with the arrow keys, and press Enter to reply or react. Esc takes you back to the message field.
 - On Windows, long dialogs such as the settings of a mailbox open at their full height the first time.
 - Search results say things in words, such as “Every Sunday” for a chore that repeats. Before, some showed a code such as “FREQ=WEEKLY;BYDAY=SU”. You can also search for “weekly” or “every Sunday” to find events and to-dos that repeat.
 

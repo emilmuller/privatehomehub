@@ -288,6 +288,8 @@ impl A11y {
     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
     pub(crate) fn end_frame(&mut self, frame: debug::FrameDebugInfo) -> TreeUpdate {
         crate::fast::a11y::A11yLog::end_frame(&mut self.nodes.fast);
+        crate::fast::said::add_announced(&mut self.nodes);
+        crate::fast::a11y::stay_at_row(&mut self.nodes);
         let update = self.nodes.finalize();
         self.debug.capture(
             &update,
@@ -445,6 +447,7 @@ impl A11yNodeBuilder {
         }
         crate::fast::a11y::A11yLog::push(&mut self.fast, id);
         self.ids_stack.push(id);
+        crate::fast::said::opened(&mut self.fast, self.ids_stack.len(), node.role(), None);
         self.nodes_stack.push(node);
         true
     }
@@ -467,6 +470,16 @@ impl A11yNodeBuilder {
         true
     }
 
+    /// The same for the node of a text, which [`crate::fast::said`] logs.
+    pub(crate) fn push_text(&mut self, id: NodeId, node: accesskit::Node) {
+        if self.can_push(id) {
+            if let Some(parent) = self.nodes_stack.last_mut() {
+                parent.push_child(id);
+            }
+            self.all_nodes.push((id, node));
+        }
+    }
+
     pub(crate) fn current_node_mut(&mut self) -> Option<&mut accesskit::Node> {
         self.nodes_stack.last_mut()
     }
@@ -476,6 +489,9 @@ impl A11yNodeBuilder {
     pub(crate) fn pop(&mut self) {
         debug_assert!(self.ids_stack.len() > 1, "pop would remove the root node");
 
+        if let Some(node) = self.nodes_stack.last_mut() {
+            crate::fast::said::closes(&mut self.fast, self.ids_stack.len(), node);
+        }
         if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
             crate::fast::a11y::A11yLog::pop(&mut self.fast, self.all_nodes.len());
             self.all_nodes.push((id, node));

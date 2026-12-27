@@ -30,7 +30,7 @@ use hub_client::protocol::{
 use hub_files_ui::{AttachFrom, choose_to_attach};
 use hub_ui::{
     ActiveStyle, Button, CheckBox, FileIcon, Icon, Kind, Menu, Picked, Reachable, SendButton, Sends, StyledText,
-    go_on_with, halo, high, menu,
+    ToMessages, go_on_with, halo, high, menu,
     motion::{Moves as _, USUAL, ease, mix},
     progress_ring, smooth, writing_bar, writing_field, writing_height, writing_line, writing_tool,
 };
@@ -302,6 +302,14 @@ impl Composer {
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.text.update(cx, |text, cx| text.focus(window, cx));
+    }
+
+    /// Whoever types a letter somewhere else goes on in the field.
+    pub fn type_in(&self, typed: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.text.update(cx, |text, cx| {
+            text.focus(window, cx);
+            text.insert(typed, window, cx);
+        });
     }
 
     /// The folder that the AI works in.
@@ -1039,7 +1047,6 @@ impl Render for Composer {
         let there = 1. - bare;
         let field = writing_field(there, cx)
             .id("composer")
-            .block_mouse_except_scroll()
             .children(self.light(window, cx))
             .gap(px(10.))
             .cursor_text()
@@ -1049,7 +1056,12 @@ impl Render for Composer {
             .drag_over::<DraggedFiles>(move |this, _, _, _| this.bg(dropped))
             .on_drop(cx.listener(|this, files: &DraggedFiles, window, cx| this.add_known(files, window, cx)))
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.step(1, cx)))
-            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.step(-1, cx)))
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                this.step(-1, cx);
+                if this.written(cx) == 0 {
+                    window.dispatch_action(Box::new(ToMessages), cx);
+                }
+            }))
             .capture_action(cx.listener(|this, _: &Enter, window, cx| this.take_offer(window, cx)))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| this.take_offer(window, cx)))
             .capture_action(cx.listener(|this, _: &Escape, _, cx| {
@@ -1078,6 +1090,7 @@ impl Render for Composer {
             })))
             .child(smooth("trouble").in_gap(px(10.)).children(trouble))
             .child(div().flex().items_end().children(icon).child(line));
-        writing_bar(writing_tool(more, there, cx), field, self.button(is_empty, there, cx)).max_w(px(WIDEST))
+        writing_bar(writing_tool(more, there, cx), (&self.text, field), self.button(is_empty, there, cx))
+            .max_w(px(WIDEST))
     }
 }

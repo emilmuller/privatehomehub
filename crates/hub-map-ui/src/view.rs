@@ -122,8 +122,8 @@ fn letters(cx: &mut App) -> Lettering {
 const BUTTON: Pixels = px(36.);
 /// How long it takes until a map that was let go of has come to a stop.
 const SLIDE: f32 = 5.;
-/// A wheel with steps moves this much of a level with each of them.
-const STEP: f64 = 0.55;
+/// A wheel moves this much of a level with each line. A step of it is usually three, and as much as a press on the button.
+const STEP: f64 = 1. / 3.;
 /// How long after a click a second one makes it a double click.
 const DOUBLE: Duration = Duration::from_millis(230);
 /// How close it goes for a single place.
@@ -553,25 +553,20 @@ impl MapView {
             self.cells.want(cell, scale, &map, cx);
             sharp.extend(self.cells.get(cell).map(|image| (*tile, image)));
         }
-        if sharp.len() == tiles.len() && self.flight.is_none() {
-            return vec![(1., sharp)];
-        }
-        let is_sharp = |cell: &Cell| cell.pixels == pixels && tiles.contains(&cell.tile);
-        let others = self.cells.all().into_iter().filter(|(cell, _)| !is_sharp(cell));
-        let sharp = sharp.into_iter().map(|(tile, image)| (Cell { tile, pixels }, image));
-        let fades = self.is_prepared && self.flight.is_some_and(|flight| flight.is_journey());
-        let mut groups: Vec<(f32, Vec<Piece>)> = Vec::new();
-        for (cell, image) in others.chain(sharp) {
-            // Seen from far above, the streets of a single town would be a patch on the map.
-            let level = f64::from(cell.tile.z) + (f64::from(cell.pixels) / 512. / f64::from(scale)).log2();
-            let there = if fades { 1. - ((level - look.zoom - 0.9) / 0.7).clamp(0., 1.) as f32 } else { 1. };
-            match groups.last_mut() {
-                _ if there == 0. => {}
-                Some((same, pieces)) if *same == there => pieces.push((cell.tile, image)),
-                _ => groups.push((there, vec![(cell.tile, image)])),
+        let has_all = sharp.len() == tiles.len();
+        let Some(flight) = &self.flight else {
+            if has_all {
+                return vec![(1., sharp)];
             }
+            let is_sharp = |cell: &Cell| cell.pixels == pixels && tiles.contains(&cell.tile);
+            let others = self.cells.all(scale).into_iter().filter(|(cell, _)| !is_sharp(cell));
+            return vec![(1., others.map(|(cell, image)| (cell.tile, image)).chain(sharp).collect())];
+        };
+        // Until there is something to fade to, whatever there is stays.
+        if has_all || self.is_prepared && flight.is_journey() {
+            return self.cells.on_the_way(look.zoom, goal.zoom, scale);
         }
-        groups
+        vec![(1., self.cells.all(scale).into_iter().map(|(cell, image)| (cell.tile, image)).collect())]
     }
 
     /// The middle and the radius of every marker in the window. Whoever is at the same place stands next to the others.
@@ -816,7 +811,8 @@ impl MapView {
             .text_fine(&style)
             .text_color(style.colors.text_secondary)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .role(Role::Link)
+            // A link would be read with the message that the map is in, before what the message says.
+            .role(Role::Button)
             .aria_label("OpenStreetMap and Overture Maps")
             .reachable(cx)
             .on_click(|_, _, cx| {
