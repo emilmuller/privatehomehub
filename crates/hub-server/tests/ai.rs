@@ -65,6 +65,7 @@ use hub_client::{
             SendDraft, ThreadLine, Told, Wish,
         },
         notices::{Does, Notice, Press, PressNotice, TakeBack, Thing, ThingKind},
+        plan::WorkPlan,
         projects::{NewProject, ProjectChange},
         screens::{Act, Agreed, Doing, Item, Keep, Look, Part, Question, Screen, Subject, Touch},
         search::{Find, Found, Named},
@@ -165,6 +166,11 @@ impl Seen {
             "</note>" => "private",
             _ => return None,
         })
+    }
+
+    /// Whether the hub wants to know why the AI has stopped before the end of its plan.
+    fn is_about_a_plan(&self) -> bool {
+        self.last().contains("</plan>\n\n<answer>")
     }
 
     /// Whether the hub wants to know if an answer after which nothing was changed is true.
@@ -321,6 +327,11 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
                 word => word,
             })
         }
+        () if seen.is_about_a_plan() => say(match seen.last() {
+            last if last.contains("Next, I will write") => "stopped",
+            last if last.contains("?\n</answer>") => "waits",
+            _ => "finished",
+        }),
         () if seen.is_about_a_claim() => say(match seen.last() {
             // It says what it thinks before it says it with the one word that counts.
             last if last.ends_with("nothing else: did, cannot, other") => "did",
@@ -1558,6 +1569,151 @@ async fn helpers_write_to_each_other_and_to_the_chat() {
     hub.running.stop().await.unwrap();
 }
 
+/// People see how far a long job is, and nobody has to tell the assistant to go on with it.
+#[tokio::test]
+async fn a_long_job_has_a_plan_and_goes_on_to_the_end() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let done = |steps: &[usize]| ("plan", json!({ "done": steps }));
+    let steps = json!({ "steps": ["Read the offers", "Compare them", "Write a summary"] });
+    let model = model(&emil, 100_000, move |seen| match seen.last().as_str() {
+        last if last.contains("Compare the offers") => call("plan", steps.clone()),
+        "1. [ ] Read the offers\n2. [ ] Compare them\n3. [ ] Write a summary" => {
+            Say { calls: vec![done(&[1]), done(&[2])], ..Say::default() }
+        }
+        "1. [x] Read the offers\n2. [x] Compare them\n3. [ ] Write a summary" => say("Next, I will write the summary."),
+        last if last.contains("The plan has open steps.\n3. Write a summary\n") => {
+            Say { calls: vec![done(&[3]), done(&[4])], ..Say::default() }
+        }
+        last if last.contains("There is no step 4") => say("The second one is cheaper."),
+        "1. [ ] Ask which day\n2. [ ] Book it" => say("Which day do you want?"),
+        last if last.contains("Book it") => call("plan", json!({ "steps": ["Ask which day", "Book it"] })),
+        _ => say("Fine."),
+    })
+    .await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    let remarks = |details: &ConversationDetails| {
+        let is_remark =
+            |entry: &&Entry| matches!(&entry.body, EntryBody::Notice { text, .. } if text == "The plan has open steps.");
+        details.entries.iter().filter(is_remark).count()
+    };
+    ai.say(id, "Compare the offers").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!((remarks(&details), answers(&details).pop().unwrap().as_str()), (1, "The second one is cheaper."));
+    let plans: Vec<_> = results(&details).iter().filter_map(|(text, _)| WorkPlan::read(text)).collect();
+    // Two calls of the same answer both count.
+    assert_eq!(plans.iter().map(WorkPlan::done).collect::<Vec<_>>(), [0, 1, 2, 3]);
+
+    // It needs an answer first, so nothing tells it to go on without one.
+    ai.say(id, "Book it").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!((remarks(&details), answers(&details).pop().unwrap().as_str()), (1, "Which day do you want?"));
+
+    // A chat only gets the tool when it has something longer to do.
+    let first = model.seen.lock().iter().cloned().map(Seen).find(|seen| !seen.is_title()).unwrap();
+    assert!(!first.0["tools"].as_array().unwrap().iter().any(|tool| tool["function"]["name"] == "plan"));
+    hub.running.stop().await.unwrap();
+}
+
+/// A person writes a message again, or wants another answer to it. What the assistant did since then is undone along with it,
+/// or it hears what is still there.
+#[tokio::test]
+async fn a_message_can_be_written_again() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| {
+        let last = seen.last();
+        match last.split_once("write about ") {
+            _ if seen.last_is_result() => say("DONE"),
+            Some((_, name)) => {
+                let insert = format!("insert into entities (kind, name) values ('note', '{name}')");
+                let input = json!({ "database": "home", "summary": format!("Write about {name}"), "statements": [insert] });
+                call("change_data", input)
+            }
+            None if last.contains("get help") => call("delegate", json!({ "title": "Cars", "task": "write about cars" })),
+            None => say("OK"),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let mut home = hub.home().await;
+    let mut notes = async || -> Vec<String> {
+        let notes = sqlx::query_scalar("select name from entities where kind = 'note' order by name");
+        notes.fetch_all(&mut home).await.unwrap()
+    };
+    let id = new_chat(&ai).await;
+    let said = |details: &ConversationDetails| -> Vec<(Uuid, String)> {
+        let said = details.entries.iter().filter_map(|entry| match &entry.body {
+            EntryBody::Person { content } => match &content[..] {
+                [Content::Text { text }] => Some((entry.id, text.clone())),
+                other => panic!("{other:?}"),
+            },
+            _ => None,
+        });
+        said.collect()
+    };
+    let hears = |model: &FakeModel| {
+        let seen = model.seen.lock();
+        let hears = |request: &&Value| request.to_string().contains("The next message replaces an earlier one");
+        seen.iter().rfind(hears).unwrap()["messages"].to_string()
+    };
+    let again = async |words: &str, replaces: Uuid, undo: bool| {
+        let content = match words {
+            "" => vec![],
+            words => vec![Content::Text { text: words.into() }],
+        };
+        ai.send(id, &NewMessage { content, replaces: Some(replaces), undo, ..NewMessage::default() }).await
+    };
+
+    for (words, there) in [("write about boats", &["boats"][..]), ("write about trains", &["boats", "trains"])] {
+        ai.say(id, words).await.unwrap();
+        until_idle(&ai, id).await;
+        assert_eq!(notes().await, there);
+    }
+    let [boats, trains] = &said(&ai.conversation(id).await.unwrap())[..] else { panic!("two messages") };
+
+    let mut events = Box::pin(ai.events());
+    next_event(&mut events, |event| *event == AiEvent::Reload).await;
+    again("write about planes", trains.0, true).await.unwrap();
+    let is_new = |event: &AiEvent| matches!(event, AiEvent::Replaced { .. } | AiEvent::Entry { .. });
+    assert_eq!(next_event(&mut events, is_new).await, AiEvent::Replaced { conversation: id, entry: trains.0 });
+    let details = until_idle(&ai, id).await;
+    assert_eq!(notes().await, ["boats", "planes"]);
+    let now = said(&details);
+    assert_eq!((now.len(), now[0].0, now[1].1.as_str()), (2, boats.0, "write about planes"));
+    let heard = hears(&model);
+    assert!(heard.contains("What you changed there is undone.") && !heard.contains("trains"), "{heard}");
+    let is_told = |entry: &Entry| {
+        matches!(&entry.body, EntryBody::Notice { text, .. } if text == "Changes since the replaced message: undone")
+    };
+    assert!(details.entries.iter().any(is_told));
+
+    // Another answer to the same message. What the first one did is still there, and the assistant knows.
+    again("", now[1].0, false).await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(notes().await, ["boats", "planes", "planes"]);
+    let now = said(&details);
+    assert_eq!((now.len(), now[1].1.as_str()), (2, "write about planes"));
+    let heard = hears(&model);
+    assert!(heard.contains("Added the note “planes”"), "{heard}");
+
+    // Whatever was done since goes away together, also by helpers and for a message that is not there any more.
+    ai.say(id, "get help").await.unwrap();
+    let is_back = |entry: &Entry| matches!(&entry.body, EntryBody::Notice { text, .. } if text.contains("“Cars” finished"));
+    let has_cars = |details: &ConversationDetails| details.entries.iter().any(is_back);
+    until(&ai, id, "the helper", has_cars).await;
+    assert_eq!(notes().await, ["boats", "cars", "planes", "planes"]);
+    again("hello", boats.0, true).await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(said(&details).iter().map(|(_, words)| words.as_str()).collect::<Vec<_>>(), ["hello"]);
+    assert!(notes().await.is_empty());
+
+    let refused = again("hello", trains.0, true).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::NotFound);
+    hub.running.stop().await.unwrap();
+}
+
 /// In one chat of a person the assistant can write to another one of theirs, and to nobody else.
 #[tokio::test]
 async fn chats_write_to_each_other() {
@@ -1600,7 +1756,7 @@ async fn chats_write_to_each_other() {
     let private = "select private and groups = '{}' from conversations where id = $1";
     assert!(sqlx::query_scalar::<_, bool>(private).bind(catering).fetch_one(&mut books).await.unwrap());
 
-    let mut fails = async |to: &str| {
+    let fails = async |to: &str| {
         ai.say(wedding, &format!("Ask in {to}")).await.unwrap();
         let (why, failed) = results(&until_idle(&ai, wedding).await).pop().unwrap();
         assert!(failed, "{why}");

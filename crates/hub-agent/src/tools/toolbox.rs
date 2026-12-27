@@ -11,7 +11,7 @@
 use std::collections::HashSet;
 
 use hub_ai::ToolDefinition;
-use hub_protocol::{ai::ConversationKind, wiki::Topic};
+use hub_protocol::{ai::ConversationKind, plan::PLAN, wiki::Topic};
 
 use super::{
     ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, attach, browser, computer, copy, data, delegate,
@@ -38,11 +38,12 @@ fn with(tool: &str) -> impl Iterator<Item = &'static Group> {
 
 impl Group {
     /// Everything that is there once it is open. Whoever is told how to choose for whom something is can also ask, and
-    /// whoever changes something that people attach files to can do that as well.
+    /// whoever changes something that people attach files to can do that as well. Work with many steps has a plan.
     fn opens(&self) -> impl Iterator<Item = &'static str> + use<> {
         let asks = self.guides.contains(&Guide::Audience).then_some(ASK_WHO_SEES);
         let attaches = [EVENTS, TO_DOS, PEOPLE, FILES, WIKI].contains(&self.name).then_some(ATTACH);
-        self.tools.iter().copied().chain(asks).chain(attaches)
+        let plans = OF_LONG_WORK.contains(&self.name).then_some(PLAN);
+        self.tools.iter().copied().chain(asks).chain(attaches).chain(plans)
     }
 
     /// Whether somebody who uses these tools has it open. A tool that comes with several groups only counts for the first of
@@ -94,6 +95,9 @@ const TASKS: &str = "tasks";
 const PROJECTS: &str = "projects";
 const PYTHON: &str = "python";
 const COMPUTER: &str = "computer";
+
+/// Whoever opens one of these mostly has several things to do.
+const OF_LONG_WORK: &[&str] = &[PYTHON, COMPUTER, SCREENS, PLUGINS, WIKI, BROWSER, HELPERS, PROJECTS];
 
 /// The tool for one of the [`deeds::PARTS`].
 const fn of(part: usize) -> &'static str {
@@ -505,6 +509,10 @@ impl Job for OpenTools {
             }
             if kits.iter().flat_map(|kit| &kit.tools).any(|tool| tool.name() == wanted) {
                 names.push(wanted.clone());
+                continue;
+            }
+            if is_same(PLAN, wanted) {
+                names.push(PLAN.into());
                 continue;
             }
             // A tool instead of its group is just as clear.

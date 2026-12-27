@@ -506,6 +506,8 @@ pub struct Letter {
     /// The AI hears it when it goes on, but does not begin to work because of it.
     pub quiet: bool,
     pub replaces: Option<Uuid>,
+    /// What the AI has changed since then is undone.
+    pub undo: bool,
     /// It says something that only the person may know.
     pub private: bool,
     pub pressed: Option<String>,
@@ -543,6 +545,8 @@ pub struct NewLetter {
     pub later: bool,
     pub quiet: bool,
     pub replaces: Option<Uuid>,
+    /// See [`hub_protocol::ai::NewMessage::undo`].
+    pub undo: bool,
     pub schedule: Option<Uuid>,
     /// It says something that only the person may know.
     pub private: bool,
@@ -564,6 +568,7 @@ impl NewLetter {
             later: false,
             quiet: false,
             replaces: None,
+            undo: false,
             schedule: None,
             private,
             pressed: None,
@@ -1420,8 +1425,8 @@ impl Books {
         let content = without_nul(&letter.content)?;
         sqlx::query_scalar(
             "insert into inbox (conversation_id, origin, content, later, replaces, schedule_id, private, notice,
-                 quiet, pressed, effects, written_on)
-             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning id",
+                 quiet, pressed, effects, written_on, undo)
+             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id",
         )
         .bind(talk)
         .bind(word(letter.origin))
@@ -1435,6 +1440,7 @@ impl Books {
         .bind(&letter.pressed)
         .bind(Some(&letter.effects).filter(|effects| !effects.is_empty()).map(Json))
         .bind(letter.written_on)
+        .bind(letter.undo)
         .fetch_one(connection)
         .await
     }

@@ -5,6 +5,7 @@ use hub_protocol::ai::{
     AiPart, Call, Content, Conversation, Effects, Entry as Shown, EntryBody, WaitsFor, computer::FileChange,
     record::Record,
 };
+use hub_protocol::plan::WorkPlan;
 use hub_words::shortened;
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -92,9 +93,32 @@ pub fn not_noted(is_run: bool, was_told: bool) -> String {
     )
 }
 
+/// Goes before what is left to do.
+pub const HALFWAY: &str = "The plan has open steps.";
+
+/// How the AI hears that it stopped too early.
+pub fn halfway(plan: &WorkPlan) -> String {
+    let open = plan.steps.iter().enumerate().filter(|(_, step)| !step.is_done);
+    let open: Vec<_> = open.map(|(at, step)| format!("{}. {}", at + 1, step.text)).collect();
+    format!(
+        "{HALFWAY}\n{}\n\nGo on with them now, and mark each one that is done. If a step is not needed or can't be done, \
+         change the plan and say why in one sentence. If you need something from them first, ask for it. Leave out \
+         everything that you have already said.",
+        open.join("\n")
+    )
+}
+
 /// Whether the hub tells the AI something about its last answer there.
 pub fn is_remark(text: &str) -> bool {
-    [NOTHING_CHANGED, NOT_NOTED].iter().any(|remark| text.starts_with(remark))
+    [NOTHING_CHANGED, NOT_NOTED, HALFWAY].iter().any(|remark| text.starts_with(remark))
+}
+
+const SINCE_THEN: &str = "Changes since the replaced message: ";
+
+/// How the AI hears what became of its changes since a message that the person has replaced. `went` is for people, such as
+/// `undone`.
+pub fn since_then(went: &str, about: &str) -> String {
+    format!("{SINCE_THEN}{went}\n\n{about}")
 }
 
 /// Goes before the task of a helper. It would not know otherwise that nothing else of its work is seen.
@@ -214,6 +238,12 @@ fn notice(text: &str, effects: &Effects) -> EntryBody {
     }
     if let Some(orders) = text.strip_prefix(NOT_NOTED) {
         return folded(NOT_NOTED.into(), orders.trim_start());
+    }
+    if let Some(open) = text.strip_prefix(HALFWAY) {
+        return folded(HALFWAY.into(), open.trim_start());
+    }
+    if let Some((went, about)) = text.strip_prefix(SINCE_THEN).and_then(|text| text.split_once("\n\n")) {
+        return folded(format!("{SINCE_THEN}{went}"), about);
     }
     if let Some(news) = text.strip_prefix(COMPUTER) {
         let (headline, rest) = news.split_once('\n').unwrap_or((news, ""));

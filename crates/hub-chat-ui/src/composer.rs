@@ -18,7 +18,7 @@ use gpui_kit::{
 };
 use hub_app::{
     Account, AskHub, DraggedFiles, HomeAssistant, ask_files, failure, half_written, keep_half_written, online,
-    seen_by_icon,
+    seen_by_icon, words::many,
 };
 use hub_client::protocol::{
     Audience, FileKind,
@@ -29,8 +29,8 @@ use hub_client::protocol::{
 };
 use hub_files_ui::{AttachFrom, choose_to_attach};
 use hub_ui::{
-    ActiveStyle, Button, FileIcon, Icon, Kind, Menu, Picked, Reachable, SendButton, Sends, StyledText, go_on_with,
-    halo, high, menu,
+    ActiveStyle, Button, CheckBox, FileIcon, Icon, Kind, Menu, Picked, Reachable, SendButton, Sends, StyledText,
+    go_on_with, halo, high, menu,
     motion::{Moves as _, USUAL, ease, mix},
     progress_ring, smooth, writing_bar, writing_field, writing_height, writing_line, writing_tool,
 };
@@ -89,6 +89,18 @@ pub enum Said {
     Leave(Computer),
     /// How much the AI may do in one of its places without a question.
     Freely(Computer, Freedom),
+    /// The message that is written again stays as it is.
+    LeaveMessage,
+    /// Whether what the assistant changed since that message goes away with the rest.
+    UndoSince(bool),
+}
+
+/// What the field says about a message that somebody writes again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Editing {
+    /// How many things the assistant changed since then that can be undone.
+    pub changes: usize,
+    pub undo: bool,
 }
 
 /// What somebody writes about: a chat, or one that they are about to begin.
@@ -116,6 +128,8 @@ pub struct Now {
     pub invites: SharedString,
     /// It is all that a small window has, which looks like a field then.
     pub is_bare: bool,
+    /// What is written here takes the place of an earlier message.
+    pub editing: Option<Editing>,
 }
 
 impl EventEmitter<Said> for Composer {}
@@ -206,6 +220,48 @@ impl Composer {
             self.text.update(cx, |text, cx| go_on_with(begun, text, window, cx));
         }
         cx.notify();
+    }
+
+    /// Forgets what is written in this place.
+    pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.attached.clear();
+        self.text.update(cx, |text, cx| text.set_value("", window, cx));
+        keep_half_written(&self.now.place.name, "", cx);
+        cx.notify();
+    }
+
+    /// Says that a message is written again, and what happens to the rest.
+    fn editing(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Editing { changes, undo } = self.now.editing?;
+        let style = cx.style();
+        let c = &style.colors;
+        let set_undo = cx.listener(|_, on: &bool, _, cx| cx.emit(Said::UndoSince(*on)));
+        let undo = (changes > 0).then(|| {
+            let words = format!("Undo {}", many(changes, "change", "changes"));
+            CheckBox::new("undo-since", words, undo, move |on, window, cx| set_undo(&on, window, cx))
+        });
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .child(div().text_caption(&style).text_color(c.accent_text).child("Edit message"))
+            .child(div().text_caption(&style).text_color(c.text_secondary).child("Everything after it is replaced"));
+        let strip = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(12.))
+            .pt(px(8.))
+            .pl(px(14.))
+            .pr(px(6.))
+            .child(Icon::Edit.size(px(16.)).flex_none().text_color(c.accent_text))
+            .child(div().flex_none().w(px(2.)).h(px(32.)).rounded_full().bg(c.accent))
+            .child(words)
+            .children(undo)
+            .child(
+                Button::icon_only("leave-message", Icon::Close, "Cancel")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Said::LeaveMessage))),
+            );
+        Some(strip.into_any_element())
     }
 
     /// Puts back what did not get to the hub, so that nobody has to write it again.
@@ -972,9 +1028,13 @@ impl Render for Composer {
                     (this.mention, this.left_alone) = (None, Some(start));
                     // It closes only that, and not the window as well.
                     cx.stop_propagation();
+                } else if this.now.editing.is_some() {
+                    cx.emit(Said::LeaveMessage);
+                    cx.stop_propagation();
                 }
             }))
             .children(self.mention.as_ref().and_then(|mention| mention.list(top, cx)))
+            .child(smooth("editing").in_gap(px(10.)).children(self.editing(cx)))
             .child(smooth("place").in_gap(px(10.)).children(places))
             .child(smooth("attached").in_gap(px(10.)).children((!attached.is_empty()).then(|| {
                 div()

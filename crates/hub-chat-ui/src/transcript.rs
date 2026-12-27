@@ -46,7 +46,7 @@ use hub_ui::{
     paper, smooth,
 };
 use hub_views::conversation::{
-    Built, Changed, Doing, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn,
+    Built, Changed, Doing, Effect, Row, Said, Shown, Since, Step, StepKind, StepState, Talk, Turn,
     acts::{self as did, Headline},
     asks::CONFIRMS,
     awaited,
@@ -228,6 +228,14 @@ pub enum Moved {
 }
 
 impl EventEmitter<Moved> for Transcript {}
+
+/// Somebody wants to write this message of theirs again.
+pub struct Edits {
+    pub entry: Uuid,
+    pub said: Said,
+}
+
+impl EventEmitter<Edits> for Transcript {}
 
 impl Transcript {
     pub fn open(id: Uuid, cx: &mut Context<Self>) -> Self {
@@ -476,8 +484,14 @@ impl Transcript {
             self.since.push(event.clone());
         }
         let Loaded::Ready(talk) = &mut self.talk else { return };
+        let is_replaced = matches!(event, AiEvent::Replaced { .. });
         match talk.apply(event) {
-            Effect::Changed => self.arrange(true, cx),
+            Effect::Changed => {
+                self.arrange(true, cx);
+                if is_replaced {
+                    self.close_what_is_gone();
+                }
+            }
             Effect::Stale if self.loads == 0 => self.load(cx),
             Effect::Nothing | Effect::Stale => {}
         }
@@ -494,6 +508,46 @@ impl Transcript {
             Some(id) => self.post(id, words, cx),
             None => self.later.push(words),
         }
+    }
+
+    /// Writes a message again, or asks for another answer to it if there is no content. Everything after it goes away.
+    pub fn replace(&mut self, entry: Uuid, content: Vec<Content>, undo: bool, cx: &mut Context<Self>) {
+        let (Some(id), Loaded::Ready(talk)) = (self.id, &mut self.talk) else { return };
+        self.trouble = None;
+        talk.replacing(entry, &content);
+        self.arrange(true, cx);
+        self.close_what_is_gone();
+        cx.emit(Moved::End);
+        self.post(id, NewMessage { replaces: Some(entry), undo, ..message(content) }, cx);
+    }
+
+    /// The next rows get the numbers of those that are gone, and begin closed.
+    fn close_what_is_gone(&mut self) {
+        let (mut works, mut turns) = (HashSet::new(), HashSet::new());
+        for row in &self.rows {
+            match row {
+                Row::Work { number, .. } => works.insert(*number),
+                Row::Foot { number, .. } => turns.insert(*number),
+                _ => false,
+            };
+        }
+        self.opened.retain(|fold| match fold {
+            Fold::Work(number) | Fold::Step(number, _) | Fold::Pages((false, number, _), _) => works.contains(number),
+            Fold::Turn(number) | Fold::TurnStep(number, _) | Fold::Pages((true, number, _), _) => {
+                turns.contains(number)
+            }
+            Fold::Asked(_) => true,
+        });
+    }
+
+    /// What the assistant did after this message.
+    pub fn since(&self, entry: Uuid) -> Since {
+        self.talk.ready().map(|talk| talk.since(entry)).unwrap_or_default()
+    }
+
+    /// Whether a message here can be written again. What a helper or a task was asked is not up to the person.
+    fn can_replace(&self) -> bool {
+        self.within.is_none() && self.conversation().is_some_and(|chat| chat.kind == ConversationKind::Chat)
     }
 
     fn post(&self, id: Uuid, words: NewMessage, cx: &mut Context<Self>) {
@@ -524,6 +578,14 @@ impl Transcript {
             talk.sent(None);
         }
         self.arrange(true, cx);
+        self.show_all_again(cx);
+    }
+
+    /// What was about to be replaced is still there if nothing came of it.
+    fn show_all_again(&mut self, cx: &mut Context<Self>) {
+        if self.talk.ready().is_some_and(Talk::is_replacing) {
+            self.load(cx);
+        }
     }
 
     pub fn answer(&mut self, call: Uuid, answer: Answer, cx: &mut Context<Self>) {
@@ -580,7 +642,15 @@ impl Transcript {
 
     fn take_back(&mut self, queued: Uuid, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        self.ask(async move { ai.take_back(queued).await.map(drop) }, cx);
+        cx.ask(async move { ai.take_back(queued).await }, |this, answer, cx| match answer {
+            Ok(_) => this.show_all_again(cx),
+            Err(error) => {
+                this.trouble = Some(failure(&error, cx));
+                this.load(cx);
+                cx.notify();
+            }
+        })
+        .detach();
     }
 
     /// Asks the hub for something whose result comes as an event.
@@ -1128,12 +1198,25 @@ impl Transcript {
             None => time.filter(|_| shape.ends).map(IntoElement::into_any_element),
         };
         let bubble = said_bubble(index as u64, &said, shape, is_faint, &mut self.writings, cx);
+        let group = SharedString::from(format!("said-{}-{index}", cx.entity_id()));
+        let edit = said.entry.filter(|_| self.can_replace()).map(|entry| {
+            let edit = move |_: &mut Self, _: &_, _: &mut Window, cx: &mut Context<Self>| {
+                cx.emit(Edits { entry, said: said.clone() });
+            };
+            div()
+                .flex_none()
+                .text_color(cx.style().colors.text_secondary)
+                .opacity(0.)
+                .group_hover(group.clone(), |this| this.opacity(1.))
+                .child(Button::icon_only(("edit", index), Icon::Edit, "Edit message").on_click(cx.listener(edit)))
+        });
         div()
+            .group(group)
             .w_full()
             .flex()
             .flex_col()
             .items_end()
-            .child(bubble)
+            .child(div().w_full().flex().items_center().justify_end().gap(px(6.)).children(edit).child(bubble))
             .children(note.map(|note| under(note, cx)))
             .into_any_element()
     }
@@ -1274,6 +1357,7 @@ impl Transcript {
         let how = (!turn.deeds.is_empty()).then(|| self.how(number, turn, cx));
         let back = how.as_ref().and_then(|how| how.update(cx, |how, cx| how.way_back(cx)));
         let said = how.as_ref().and_then(|how| how.read(cx).said());
+        let again = self.again(index, how.as_ref(), cx);
         let sources = acts::draw_sources(&format!("turn-{}-{number}", cx.entity_id()), &turn.sources, cx);
         div()
             // Each has a button to undo it, and a click is only for one of them.
@@ -1283,10 +1367,32 @@ impl Transcript {
             .flex_col()
             .items_start()
             .children(sources.map(|sources| div().w_full().max_w(px(WIDTH)).pl(px(8.)).pt(px(6.)).child(sources)))
-            .child(div().ml(px(8.)).flex().flex_wrap().items_center().gap(px(4.)).children(words).children(back))
+            .child(
+                div()
+                    .ml(px(8.))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(4.))
+                    .children(words)
+                    .children(back)
+                    .children(again),
+            )
             .child(smooth(("said", number)).children(said.map(|said| div().pl(px(8.)).py(px(4.)).child(said))))
             .children(more)
             .into_any_element()
+    }
+
+    /// Under the last answer: another one to the same message.
+    fn again(&self, index: usize, how: Option<&Entity<How>>, cx: &mut Context<Self>) -> Option<Button> {
+        let is_last = index + 1 == self.rows.len();
+        let is_idle = self.conversation().is_some_and(|chat| chat.state == ConversationState::Idle);
+        let entry = self.talk.ready()?.last_question().filter(|_| is_last && is_idle && self.can_replace())?;
+        // It would do the same thing twice otherwise.
+        let undoes = how.is_some_and(|how| how.read(cx).can_undo()) || self.since(entry).files > 0;
+        let words = if undoes { "Undo and try again" } else { "Try again" };
+        let again = cx.listener(move |this, _, _, cx| this.replace(entry, Vec::new(), true, cx));
+        Some(Button::new("again", words).icon(Icon::Refresh).kind(Kind::Subtle).small().on_click(again))
     }
 
     fn how(&mut self, number: usize, turn: &Arc<Turn>, cx: &mut Context<Self>) -> Entity<How> {

@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use super::{
     Failure, Job, Request, Tool, Work, ask, attach, browser, consent, data, delegate, event, given::in_words, house,
-    hub, library, loose, mail, memory, message, page, place_of, schedule, script, tell, visit,
+    hub, library, loose, mail, memory, message, page, place_of, plan, schedule, script, tell, visit,
 };
 use crate::{Asks, Trial, account::Account, chat, deeds, handling};
 
@@ -32,6 +32,7 @@ const GO_ON: &[&str] = &[
     <delegate::HandOver as Job>::NAME,
     // Only reaches its own helpers here, and they have the same mark.
     <tell::Tell as Job>::NAME,
+    <plan::Plan as Job>::NAME,
     <schedule::CreateSchedule as Job>::NAME,
     // Where others would see something, these ask by themselves unless the instructions of the person want it.
     <data::ChangeData as Job>::NAME,

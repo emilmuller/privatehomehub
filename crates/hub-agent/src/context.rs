@@ -514,6 +514,12 @@ pub async fn team(account: &Account, talk: &Talk, path: &[Entry]) -> sqlx::Resul
     Ok(Some(Body::Background { topics: vec![(TEAM.into(), text)] }))
 }
 
+/// The plan that the AI works on, for when it can't read its own calls any more.
+pub fn plan(path: &[Entry]) -> Option<Body> {
+    let plan = tools::plan_of(path).filter(|plan| !plan.is_done())?;
+    Some(Body::Background { topics: vec![("Your plan".into(), plan.to_string())] })
+}
+
 /// Whether the AI has answered everything already, and then heard something from another conversation. It may have nothing to
 /// add.
 pub fn is_only_told(path: &[Entry]) -> bool {
@@ -1215,7 +1221,7 @@ pub fn report(path: &[Entry]) -> String {
         }
     }
     said.reverse();
-    said.join("\n\n[The hub asked whether that is right. This is what the helper said then:]\n\n")
+    said.join("\n\n[The hub had a remark about that. This is what the helper said then:]\n\n")
 }
 
 /// The step that decides whether it is the AI's turn. The others only add something for the AI.

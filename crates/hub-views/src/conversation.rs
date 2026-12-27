@@ -28,6 +28,7 @@ use hub_protocol::{
         computer::{ChangeKind, CommandState, FileChange, Picture, RunningCommand},
         record::{Did, Record, WebPage},
     },
+    plan::{PLAN, WorkPlan},
     screens::Look,
 };
 use jiff::Timestamp;
@@ -263,6 +264,8 @@ pub struct Said {
     pub queued: Option<Uuid>,
     /// Still on its way to the hub.
     pub is_sending: bool,
+    /// Where it stands in the conversation, once it is a part of it.
+    pub entry: Option<Uuid>,
 }
 
 /// A picture, with its size, so that it has its place before it is drawn.
@@ -302,6 +305,17 @@ impl Seen {
 }
 
 impl Said {
+    /// What was sent, to write it again.
+    pub fn content(&self) -> Vec<Content> {
+        let pictures = self
+            .pictures
+            .iter()
+            .map(|shot| Content::Image { media_type: shot.media_type.to_string(), data: STANDARD.encode(&shot.bytes) });
+        let files = self.files.iter().map(|(id, name)| Content::File { id: *id, name: name.to_string() });
+        let words = (!self.text.is_empty()).then(|| Content::Text { text: self.text.to_string() });
+        pictures.chain(files).chain(words).collect()
+    }
+
     pub fn is_same(&self, other: &Self) -> bool {
         self.text == other.text && self.pictures.len() == other.pictures.len() && self.files == other.files
     }
@@ -361,6 +375,8 @@ pub enum StepKind {
     Plugins,
     Projects,
     ToDos,
+    /// The steps of a long job.
+    Plan,
     #[default]
     Other,
 }
@@ -421,7 +437,7 @@ pub fn computers_of(steps: &[Step]) -> Vec<&RunsOn> {
 }
 
 /// What the hub and the AI call a step while it runs, and what it is called afterwards.
-const VERBS: [(&str, &str); 99] = [
+const VERBS: [(&str, &str); 100] = [
     ("Adding", "Added"),
     ("Analyzing", "Analyzed"),
     ("Applying", "Applied"),
@@ -442,6 +458,7 @@ const VERBS: [(&str, &str); 99] = [
     ("Committing", "Committed"),
     ("Comparing", "Compared"),
     ("Compiling", "Compiled"),
+    ("Completing", "Completed"),
     ("Confirming", "Confirmed"),
     ("Converting", "Converted"),
     ("Copying", "Copied"),
@@ -585,6 +602,19 @@ pub struct Talk {
     /// Written here, but the hub has not confirmed it.
     sending: Vec<Said>,
     draft: Draft,
+    plan: Option<Arc<WorkPlan>>,
+    /// A message was sent that replaces a part of the conversation, and the hub has not done that yet. What still comes
+    /// belongs to that part.
+    is_replacing: bool,
+}
+
+/// What came after a message, for whoever replaces it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Since {
+    /// Every [`Change`](hub_protocol::changes::Change) that the assistant may have made there.
+    pub deeds: Vec<Uuid>,
+    /// How many files it changed on computers.
+    pub files: usize,
 }
 
 /// What came back from a call.
@@ -639,6 +669,8 @@ impl Talk {
             next: None,
             sending: Vec::new(),
             draft: details.draft.unwrap_or_default(),
+            plan: None,
+            is_replacing: false,
         };
         details.entries.into_iter().for_each(|entry| talk.add(entry));
         details.results.into_iter().for_each(|result| talk.done(result));
@@ -770,6 +802,11 @@ impl Talk {
         all
     }
 
+    /// The steps of the job that it is at, as they are now.
+    pub fn plan(&self) -> Option<&Arc<WorkPlan>> {
+        self.plan.as_ref()
+    }
+
     /// Everything that the AI did to files so far.
     pub fn changed(&self) -> Changed {
         let steps = self.rows().into_iter().flat_map(|row| match row {
@@ -811,6 +848,70 @@ impl Talk {
         self.sending.push(Said { is_sending: true, ..said(content, None) });
     }
 
+    /// Shows the conversation without this message and everything after it, and what replaces them. Without any content, the
+    /// same message gets another answer.
+    pub fn replacing(&mut self, entry: Uuid, content: &[Content]) {
+        let earlier = self.pieces.iter().find_map(|piece| match piece {
+            Piece::Person(said) if said.entry == Some(entry) => Some(said.clone()),
+            _ => None,
+        });
+        self.cut(entry);
+        self.is_replacing = true;
+        match earlier.filter(|_| content.is_empty()) {
+            Some(earlier) => self.sending.push(Said { is_sending: true, entry: None, ..earlier }),
+            None => self.sending(content),
+        }
+    }
+
+    /// Whether a part of what the hub still has is not shown here any more.
+    pub fn is_replacing(&self) -> bool {
+        self.is_replacing
+    }
+
+    /// Takes away this entry and everything after it.
+    fn cut(&mut self, entry: Uuid) {
+        // They have their order from their ids.
+        let Some(at) = self.places.iter().position(|(id, ..)| *id >= entry) else { return };
+        self.pieces.truncate(self.places[at].2);
+        self.places.truncate(at);
+        self.last = self.places.last().map(|(id, ..)| *id);
+        self.draft = Draft::default();
+        self.calls.clear();
+        self.commands.retain(|_, command| command.in_background);
+        let plans = self.pieces.iter().rev().filter_map(|piece| match piece {
+            Piece::Call { id, kind: StepKind::Plan, .. } => self.results.get(id).filter(|came| !came.has_failed),
+            _ => None,
+        });
+        self.plan = plans.filter_map(|came| WorkPlan::read(&came.output)).next().map(Arc::new);
+    }
+
+    /// The last message of the person that a new answer can be given to.
+    pub fn last_question(&self) -> Option<Uuid> {
+        self.pieces.iter().rev().find_map(|piece| match piece {
+            Piece::Person(said) => said.entry,
+            _ => None,
+        })
+    }
+
+    /// What the assistant did after this message.
+    pub fn since(&self, entry: Uuid) -> Since {
+        let start = self.places.iter().find(|(id, ..)| *id == entry).map_or(self.pieces.len(), |(_, _, start)| *start);
+        let (mut deeds, mut files): (Vec<Uuid>, HashSet<_>) = Default::default();
+        for piece in &self.pieces[start..] {
+            let (deed, changes, on) = match piece {
+                Piece::Call { id, .. } => match self.results.get(id) {
+                    Some(came) => (came.deed, &came.changes[..], came.changed_on.as_ref().map(|on| on.device_id)),
+                    None => continue,
+                },
+                Piece::Notice(_, _, effects) => (effects.deed, &[][..], None),
+                _ => continue,
+            };
+            deeds.extend(deed.filter(|deed| !deeds.contains(deed)));
+            files.extend(changes.iter().map(|change| (on, change.path.clone())));
+        }
+        Since { deeds, files: files.len() }
+    }
+
     /// The hub has it, or it did not get there.
     pub fn sent(&mut self, queued: Option<Queued>) {
         if !self.sending.is_empty() {
@@ -847,6 +948,13 @@ impl Talk {
         match event {
             AiEvent::Conversation { conversation } => self.conversation = conversation,
             AiEvent::Queued { queued, .. } => self.wait(queued),
+            AiEvent::Replaced { entry, .. } => {
+                self.cut(entry);
+                self.is_replacing = false;
+            }
+            AiEvent::Entry { .. } | AiEvent::Thinking { .. } | AiEvent::Text { .. } if self.is_replacing => {
+                return Effect::Nothing;
+            }
             AiEvent::Entry { entry, .. } => {
                 if self.last.is_some_and(|last| entry.id <= last) {
                     return Effect::Nothing;
@@ -882,7 +990,7 @@ impl Talk {
         match entry.body {
             EntryBody::Person { content } => {
                 self.queued.retain(|queued| queued.content != content);
-                self.pieces.push(Piece::Person(said(&content, None)));
+                self.pieces.push(Piece::Person(Said { entry: Some(entry.id), ..said(&content, None) }));
             }
             EntryBody::Notice { text, report, effects } => {
                 self.pieces.push(Piece::Notice(text.into(), report.map(Into::into), effects));
@@ -920,6 +1028,10 @@ impl Talk {
             return;
         };
         self.commands.retain(|started_by, command| *started_by != call || command.in_background);
+        let is_plan = |piece: &Piece| matches!(piece, Piece::Call { id, kind: StepKind::Plan, .. } if *id == call);
+        if !failed && self.pieces.iter().rev().any(is_plan) {
+            self.plan = WorkPlan::read(&output).map(Arc::new).or(self.plan.take());
+        }
         let pictures = pictures.into_iter().filter_map(Seen::read).collect();
         let (changes, record) = (changes.into(), Arc::new(record));
         let (output, sent, saved) = (output.into(), sent.into(), saved.into());
@@ -1316,7 +1428,8 @@ pub fn said(content: &[Content], queued: Option<Uuid>) -> Said {
         Content::Image { media_type, data } => Shot::read(media_type, data),
         _ => None,
     });
-    Said { text: texts.join("\n\n").into(), pictures: pictures.collect(), files, queued, is_sending: false }
+    let text = texts.join("\n\n").into();
+    Said { text, pictures: pictures.collect(), files, queued, is_sending: false, entry: None }
 }
 
 fn piece(part: AiPart) -> Option<Piece> {
@@ -1398,6 +1511,7 @@ impl StepKind {
             "use_devices" | "use_house" => Self::Devices,
             "look_at_plugins" | "save_plugin" | "use_plugin" => Self::Plugins,
             "save_project" => Self::Projects,
+            PLAN => Self::Plan,
             "use_to_dos" => Self::ToDos,
             "answer_invitation" | "unsubscribe" | "set_automatic_reply" => Self::Mail,
             _ if tool.contains("mail") => Self::Mail,
@@ -1448,6 +1562,7 @@ pub fn conversation_of(event: &AiEvent) -> Option<Uuid> {
         AiEvent::Conversation { conversation } => Some(conversation.id),
         AiEvent::Queued { conversation, .. }
         | AiEvent::Entry { conversation, .. }
+        | AiEvent::Replaced { conversation, .. }
         | AiEvent::Thinking { conversation, .. }
         | AiEvent::Text { conversation, .. }
         | AiEvent::DraftDropped { conversation }

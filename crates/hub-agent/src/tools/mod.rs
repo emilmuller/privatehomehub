@@ -46,6 +46,7 @@ mod page;
 mod past;
 mod piece;
 mod place;
+mod plan;
 mod plugin;
 mod project;
 mod reading;
@@ -82,6 +83,7 @@ pub use open::{addresses as opened_addresses, places};
 pub use page::known_things;
 pub use piece::{SHOW, has_ended, is_end, picked, title as shown_title, touch, words as shown_words};
 pub use place::{NOTHING_YET, Place, Spot};
+pub use plan::plan_of;
 pub use plugin::known as known_plugins;
 pub use stranger::came_in;
 pub use suggest::{ReportInput, SuggestInput};
@@ -825,6 +827,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<delegate::AskHome>(),
         hidden::<delegate::HandOver>(),
         hidden::<tell::Tell>(),
+        hidden::<plan::Plan>(),
         hidden::<script::RunScript>(),
         hidden::<computer::ListFiles>(),
         hidden::<computer::ReadFile>(),
@@ -901,6 +904,7 @@ const IN_A_FOLDER: &[&str] = &[
     <delegate::Delegate as Job>::NAME,
     <delegate::AskHome as Job>::NAME,
     <tell::Tell as Job>::NAME,
+    <plan::Plan as Job>::NAME,
 ];
 
 /// What the AI may always do for an idea of its own besides reading. Nobody has asked for it, so everything else is up to
@@ -919,6 +923,7 @@ const NO_DEEDS: &[&str] = &[
     <delegate::HandOver as Job>::NAME,
     <delegate::Delegate as Job>::NAME,
     <tell::Tell as Job>::NAME,
+    <plan::Plan as Job>::NAME,
     <schedule::ChangeSchedule as Job>::NAME,
 ];
 
@@ -1433,6 +1438,7 @@ mod tests {
         "notify",
         "open_screen",
         "open_tools",
+        "plan",
         "preview_design",
         "query",
         "read_file",

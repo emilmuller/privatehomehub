@@ -43,6 +43,7 @@ const LONGEST_NOTE: usize = 2_000;
 /// browser that it works with, or make programs. A press can ask it to use them.
 const ONLY_THE_ASSISTANT: &[&str] = &[
     "open_tools",
+    "plan",
     "describe_data",
     "query",
     "change_data",
