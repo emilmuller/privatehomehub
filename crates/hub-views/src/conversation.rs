@@ -804,9 +804,12 @@ impl Talk {
         all
     }
 
-    /// The steps of the job that it is at, as they are now.
+    /// The steps of the job that it is at, as they are now. Once all of them are done, the next message begins something else.
     pub fn plan(&self) -> Option<&Arc<WorkPlan>> {
-        self.plan.as_ref()
+        let is_step = |piece: &&Piece| matches!(piece, Piece::Call { kind: StepKind::Plan, .. });
+        let since = || self.pieces.iter().rev().take_while(move |piece| !is_step(piece));
+        let is_over = || since().any(|piece| matches!(piece, Piece::Person(_)));
+        self.plan.as_ref().filter(|plan| !plan.is_done() || !is_over())
     }
 
     /// Everything that the AI did to files so far.

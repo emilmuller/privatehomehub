@@ -167,7 +167,7 @@ pub(crate) struct Shows {
     model: Model,
     pub is_working: bool,
     /// It waits for an answer from the person.
-    asks: bool,
+    pub asks: bool,
     pub in_background: Vec<Arc<RunningCommand>>,
     /// The steps of what it does now.
     pub plan: Option<Arc<WorkPlan>>,
@@ -204,8 +204,6 @@ impl Model {
 impl Shows {
     fn of(chat: &Transcript) -> Self {
         let conversation = chat.conversation();
-        let is_at_it = chat.is_working() || chat.question().is_some();
-        let plan = chat.talk().ready().and_then(Talk::plan).filter(|_| is_at_it);
         Self {
             id: chat.id,
             title: conversation.map(|it| it.title.trim()).filter(|title| !title.is_empty()).map(SharedString::new),
@@ -216,7 +214,7 @@ impl Shows {
             is_working: chat.is_working(),
             asks: chat.question().is_some(),
             in_background: chat.talk().ready().map(Talk::in_background).unwrap_or_default(),
-            plan: plan.cloned(),
+            plan: chat.talk().ready().and_then(Talk::plan).cloned(),
         }
     }
 }
@@ -1194,7 +1192,7 @@ impl Page {
         });
         let background = self.background(cx);
         let helpers = self.helpers_now(cx);
-        let plan = self.plan_now(cx);
+        let plan = self.plan_now(helpers.is_some() || background.is_some(), cx);
         // A letter can be dropped anywhere, and nobody has to aim for the field.
         let (paths_to, files_to) = (composer.clone(), composer.clone());
         let dropped = cx.style().colors.subtle_hover;

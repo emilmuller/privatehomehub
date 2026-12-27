@@ -1603,8 +1603,10 @@ async fn a_helper_can_begin_with_everything_that_the_chat_knows() {
     ai.say(id, "Get help with it").await.unwrap();
     let is_done = |details: &ConversationDetails| {
         let is_from = |name: &str, said: &str| {
-            details.entries.iter().any(|entry| matches!(&entry.body, EntryBody::Notice { text, report: Some(report), .. }
-                if *text == format!("Helper “{name}” finished") && report.contains(said)))
+            details.entries.iter().any(|entry| {
+                matches!(&entry.body, EntryBody::Notice { text, report: Some(report), .. }
+                if *text == format!("Helper “{name}” finished") && report.contains(said))
+            })
         };
         is_from("Friend", "Zanzibar") && is_from("Stranger", "Nothing")
     };
@@ -1614,7 +1616,10 @@ async fn a_helper_can_begin_with_everything_that_the_chat_knows() {
     let first = |task: &str| {
         let seen = model.seen.lock();
         let at = seen.iter().position(|seen| Seen(seen.clone()).last().contains(task)).unwrap();
-        (seen[at].clone(), seen[..at].iter().rev().find(|seen| seen.to_string().contains("1. [ ] Ask someone")).cloned())
+        (
+            seen[at].clone(),
+            seen[..at].iter().rev().find(|seen| seen.to_string().contains("1. [ ] Ask someone")).cloned(),
+        )
     };
     let (friend, before) = first("say the code word");
     let before = before.unwrap();
@@ -1750,8 +1755,7 @@ async fn a_message_can_be_written_again() {
     assert_eq!((now.len(), now[0].0, now[1].1.as_str()), (2, boats.0, "write about planes"));
     let heard = hears(&model);
     assert!(heard.contains("What you changed there is undone.") && !heard.contains("trains"), "{heard}");
-    let is_told =
-        |entry: &Entry| matches!(&entry.body, EntryBody::Notice { text, .. } if text == "Changes undone");
+    let is_told = |entry: &Entry| matches!(&entry.body, EntryBody::Notice { text, .. } if text == "Changes undone");
     assert!(details.entries.iter().any(is_told));
 
     // Another answer to the same message. What the first one did is still there, and the assistant knows.
@@ -1785,7 +1789,8 @@ async fn a_message_can_be_written_again() {
     assert_eq!(notes().await, ["ships"]);
     let heard = hears(&model);
     let heard = heard.split_once("Changes kept").unwrap_or_else(|| panic!("{heard}")).1;
-    let is_known = heard.contains("doesn't have this, so it may still be in place") && heard.contains("Added the note “ships”");
+    let is_known =
+        heard.contains("doesn't have this, so it may still be in place") && heard.contains("Added the note “ships”");
     assert!(is_known && !heard.contains("is undone"), "{heard}");
     let is_kept = |entry: &Entry| matches!(&entry.body, EntryBody::Notice { text, .. } if text == "Changes kept");
     assert!(details.entries.iter().any(is_kept));
