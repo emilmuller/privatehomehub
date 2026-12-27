@@ -17,7 +17,7 @@ use super::{
     library::{self, Part},
     loose::{self, FileId},
     mail::{self, Where},
-    message, page, past, project, reading, schedule, web,
+    message, page, past, project, reading, schedule, source, web,
 };
 use crate::{
     account::{Account, WorksFor},
@@ -148,8 +148,7 @@ const PLACES: &[Places] = &[
     },
     Places {
         addresses: "files, files/all, files/trash, folders, albums, photos/organized",
-        about: "their files: what is at the top, or all of them with their folders, and what the hub organized \
-            automatically",
+        about: "their files, and what the hub organized automatically",
         is_there: |account, talk| {
             let has_guests = account.chat().is_some_and(|chat| chat.has_guests());
             !has_guests && !talk.is_in_a_folder && talk.shown.kind != ConversationKind::Tidying
@@ -166,6 +165,12 @@ const PLACES: &[Places] = &[
         addresses: "projects",
         about: "what they work on for longer",
         is_there: |account, talk| (is_at_hand(talk) || talk.is_in_a_folder) && account.chat().is_none(),
+    },
+    Places {
+        addresses: "source_code",
+        about: "how this app and you work. Look there with find before you say how or whether something can be done",
+        // Whoever puts something away has no question about the app.
+        is_there: |_, talk| talk.shown.kind != ConversationKind::Tidying && talk.source.is_none(),
     },
 ];
 
@@ -186,6 +191,8 @@ enum Place<'a> {
     Files(Part),
     Tasks,
     Projects,
+    /// The path of a file or folder, empty for all of it.
+    SourceCode(&'a str),
 }
 
 impl<'a> Place<'a> {
@@ -217,6 +224,7 @@ impl<'a> Place<'a> {
             ("photos", Some("organized")) => Self::Files(Part::Order),
             ("tasks", None) => Self::Tasks,
             ("projects", None) => Self::Projects,
+            (source::PLACE, path) => Self::SourceCode(path.unwrap_or_default()),
             _ => return None,
         })
     }
@@ -229,6 +237,7 @@ impl<'a> Place<'a> {
             Self::Files(_) => "files",
             Self::Tasks => "tasks",
             Self::Projects => "projects",
+            Self::SourceCode(_) => source::PLACE,
         };
         PLACES.iter().any(|one| one.addresses.starts_with(area) && (one.is_there)(account, talk))
     }
@@ -246,6 +255,7 @@ impl<'a> Place<'a> {
             Self::Files(Part::Order) => "Checking what was organized".into(),
             Self::Tasks => "Checking the tasks".into(),
             Self::Projects => "Checking the projects".into(),
+            Self::SourceCode(_) => "Checking how the app works".into(),
         }
     }
 }
@@ -420,6 +430,11 @@ async fn by_name(work: &Work, name: &str, asked: &Asked<'_>) -> Result<Opened, F
     {
         return Ok(opened);
     }
+    if Place::SourceCode(name).is_there(&work.account, &work.talk)
+        && let Some(opened) = source::by_path(work, name, asked).await?
+    {
+        return Ok(opened);
+    }
     Err(Failure(format!("There is no page called “{name}”, and no file either. search finds all of them")))
 }
 
@@ -437,6 +452,7 @@ async fn list(work: &Work, place: Place<'_>, asked: &Asked<'_>) -> Result<Opened
         Place::Files(part) => library::list(work, part, asked).await,
         Place::Tasks => schedule::list(work).await,
         Place::Projects => project::list(work).await,
+        Place::SourceCode(path) => source::read(work, path, asked).await,
     }
 }
 
@@ -502,6 +518,8 @@ mod tests {
         assert_eq!(title("mail/emil@post.example"), "Checking the mail of emil@post.example");
         assert_eq!(title("chats/Anna"), "Reading the chat “Anna”");
         assert_eq!(title("chats"), "Checking the chats");
+        assert_eq!(title("source_code"), "Checking how the app works");
+        assert_eq!(title("source_code/crates/hub-ui"), "Checking how the app works");
         assert_eq!(title("House/Boiler"), "Reading “House/Boiler”");
         // Pages can be called like that too.
         assert_eq!(title("mail/Rules"), "Reading “mail/Rules”");

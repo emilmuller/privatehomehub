@@ -1,6 +1,9 @@
 //! Downloads what a link leads to, and nothing before somebody has asked for it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use axum::http::{HeaderMap, StatusCode};
 use data_encoding::HEXLOWER_PERMISSIVE;
@@ -31,6 +34,8 @@ const MOST_REFERRED: usize = 40;
 const MOST_SKILLS: usize = 60;
 const MOST_FILES: usize = 200;
 const AT_ONCE: usize = 6;
+/// Before the hub asks a website again that has a problem of its own.
+const PAUSE: Duration = Duration::from_secs(1);
 /// How many slashes the name of a branch may have.
 const SLASHES: usize = 3;
 /// Where websites say which skills they have, the newest place first. The second one is from before there was a standard.
@@ -49,14 +54,19 @@ pub struct Fetched {
 }
 
 async fn get(internet: &Internet, address: &str, most: usize) -> Result<Option<(HeaderMap, Vec<u8>)>, Error> {
-    let answer = internet.get(address, HeaderMap::new()).await.map_err(unreachable)?;
+    let ask = async || internet.get(address, HeaderMap::new()).await.map_err(unreachable);
+    let mut answer = ask().await?;
+    if is_for_now(answer.status()) {
+        tokio::time::sleep(PAUSE).await;
+        answer = ask().await?;
+    }
     let status = answer.status();
     // Websites say this about pages that only some people may see.
     if matches!(status, StatusCode::NOT_FOUND | StatusCode::GONE | StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED) {
         return Ok(None);
     }
     if !status.is_success() {
-        return Err(Error::Later(format!("The website answered with an error ({})", status.as_u16())));
+        return Err(Error::Later(refusal(status)));
     }
     let headers = answer.headers().clone();
     let bytes = hub_internet::read(answer, most).await.map_err(|error| match error {
@@ -66,6 +76,21 @@ async fn get(internet: &Internet, address: &str, most: usize) -> Result<Option<(
         error => unreachable(error),
     })?;
     Ok(Some((headers, bytes)))
+}
+
+/// It has nothing to do with what somebody asked for, and is mostly over soon.
+fn is_for_now(status: StatusCode) -> bool {
+    status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
+}
+
+fn refusal(status: StatusCode) -> String {
+    let code = status.as_u16();
+    let why = match status {
+        StatusCode::TOO_MANY_REQUESTS => "is getting too many requests",
+        status if status.is_server_error() => "has a problem of its own",
+        _ => return format!("The website answered with an error ({code})"),
+    };
+    format!("The website {why} right now (error {code}). Try again in a few minutes")
 }
 
 fn unreachable(error: hub_internet::Problem) -> Error {
@@ -318,7 +343,36 @@ async fn files_of(internet: &Internet, list: &Url, entry: &Entry) -> Result<Fold
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    use axum::{Router, routing};
+    use tokio::net::TcpListener;
+
     use super::*;
+
+    #[tokio::test]
+    async fn a_website_with_a_short_problem_is_asked_again() {
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        let short = async || match ASKED.fetch_add(1, Relaxed) {
+            0 => (StatusCode::SERVICE_UNAVAILABLE, "Sorry"),
+            _ => (StatusCode::OK, "Be brief."),
+        };
+        let pages = Router::new()
+            .route("/short", routing::get(short))
+            .route("/long", routing::get(async || StatusCode::BAD_GATEWAY))
+            .route("/odd", routing::get(async || StatusCode::IM_A_TEAPOT));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, pages).await });
+        let internet = Internet::new(false).unwrap();
+        let get = async |path: &str| get(&internet, &format!("http://{at}/{path}"), LARGEST_TEXT).await;
+
+        assert_eq!(get("short").await.unwrap().unwrap().1, b"Be brief.");
+        let why = get("long").await.unwrap_err().to_string();
+        assert_eq!(why, "The website has a problem of its own right now (error 502). Try again in a few minutes");
+        assert_eq!(get("odd").await.unwrap_err().to_string(), "The website answered with an error (418)");
+        assert!(get("nothing").await.unwrap().is_none());
+    }
 
     #[test]
     fn a_file_can_stand_for_another_one() {

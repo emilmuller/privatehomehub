@@ -85,7 +85,7 @@ different, move it, and remember how they want such things from then on. If they
 many can see it, tell {person} and offer to move it.";
 
 const BUILDING: &str = "\
-Look first whether a tool, an action of the app or a screen does it already. If not, build it, and then do with it what \
+Look first whether a tool, an action of the app or a screen does it already, or source_code whether the app does. If not, build it, and then do with it what \
 they asked for:
 - something to look at or keep track of: a screen,
 - a detail that is missing on events or people, or something beside a page: an addition,

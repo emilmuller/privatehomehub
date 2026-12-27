@@ -22,7 +22,7 @@ use std::{
     sync::Arc,
 };
 
-use hub_home::{Asking, Home, HomeError, Journal, Moving, PrivateHomes, may_move, move_between};
+use hub_home::{Asking, Home, HomeError, Journal, Moving, PrivateHomes, may_move, move_between, why_stays};
 use hub_homes::{Homes, HomesError};
 use hub_internet::Internet;
 use hub_live::Live;
@@ -74,6 +74,11 @@ pub struct Contacts {
     journal: Journal,
     /// Held by whoever looks for logos.
     looking: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// Who added it. Of the oldest ones nobody knows that, so whoever sees one of those can decide.
+fn adder(contact: &Contact, me: Asking) -> Option<Uuid> {
+    contact.added_by.or(Some(me.person))
 }
 
 /// What the hub needs to have contacts.
@@ -297,8 +302,7 @@ impl Contacts {
         if from.audience() == audience {
             return Ok(());
         }
-        // Of the oldest ones nobody knows who added them. Whoever sees one of those can still decide.
-        may_move(contact.added_by.or(Some(me.person)), me.person, from.audience(), audience)?;
+        may_move(self.private.circles(), adder(&contact, me), me.person, from.audience(), audience)?;
         let to = self.store(me, audience).await?;
         // What it is linked with stays where it is, and a link cannot lead there from another database.
         for thing in from.attends(id).await? {
@@ -306,6 +310,12 @@ impl Contacts {
         }
         let moving = Moving { rows: vec![("entities", "id", id)], ..Moving::default() };
         Ok(move_between(from.home(), to.home(), &self.family, &moving).await?)
+    }
+
+    /// Why this person can't hide it from anyone who sees it now.
+    pub(crate) async fn why_stays(&self, me: Asking, id: Uuid) -> Result<Option<&'static str>> {
+        let found = self.find(me, id).await?;
+        Ok(found.and_then(|(_, contact)| why_stays(adder(&contact, me), me.person)))
     }
 
     pub async fn remove(&self, me: Asking, id: Uuid) -> Result<()> {

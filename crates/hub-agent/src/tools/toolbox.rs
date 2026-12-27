@@ -282,8 +282,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: FEATURES,
-        about: "note what neither you nor this app can do yet, or what someone wants added or changed in it, so that it \
-            gets built",
+        about: "note what neither you nor this app can do yet, or what someone wants added or changed in it",
         tools: &[<feature::RequestFeature as Job>::NAME],
         guides: &[],
         kinds: &[],

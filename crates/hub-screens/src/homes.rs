@@ -38,8 +38,11 @@ use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
 use crate::{
-    Asking, Kept, Reach, Row, ScreenError, Screens, Task, Viewer, bring_libraries, check::drawings, moving::origin,
-    run, run::run_watched,
+    Asking, Kept, Reach, Row, ScreenError, Screens, Task, Viewer, bring_libraries,
+    check::drawings,
+    moving::{fixed, origin},
+    run,
+    run::run_watched,
 };
 
 /// In letters, for what another home says about why something could not be done.
@@ -81,11 +84,18 @@ impl Shareable for Screens {
                 found => found?,
             };
             let shows = shown_by(kept.reach(self), &kept.row.code).await?;
-            let can_move = !origin(&kept).await?.is_included;
+            let can_move = fixed(&origin(&kept).await?).is_none();
             let Kept { audience, row, .. } = kept;
             let ways = if row.brings().page { vec![Access::Read, Access::Edit] } else { vec![] };
             let state = row.id.to_string();
             Ok(Some(Thing { ways, audience, can_move, shows, state, name: row.name, icon: Some(row.icon) }))
+        })
+    }
+
+    fn why_stays<'a>(&'a self, sharer: Sharer, item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+        Box::pin(async move {
+            let Ok(id) = item.parse() else { return Ok(None) };
+            Ok(Screens::why_stays(self, for_sharer(sharer), id).await?.map(str::to_owned))
         })
     }
 
