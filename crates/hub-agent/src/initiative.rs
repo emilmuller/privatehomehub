@@ -155,11 +155,11 @@ If there is nothing, answer with the word nothing. Otherwise answer with one or 
 what, and what to find out or {does_short} because of it. Such as: Anna wrote that the oat milk is gone. Put oat milk on the \
 shopping list, unless it is there already.";
 
-/// At the end, where small models follow it best. Without the first sentence they put what somebody is asked to do on that list
-/// a second time, and when it comes last, they explain that instead of saying that nothing follows.
+/// At the end, where small models follow it best. Without the second sentence they put what somebody is asked to do on that list
+/// a second time. Asked for the word nothing here as well, or with that sentence first, they say it about appointments too.
 const FOLLOWS: &str = "\
-What someone is asked to do is on their own to-do list already. Does anything else follow from it for the calendar, a list, \
-the contacts or anything else that they share? If not, answer: nothing";
+Does something follow from it for the calendar, a list, the contacts or anything else that they share? What someone is asked \
+to do is on their own to-do list already.";
 
 const FOR_ONE: &str = "\
 You work for a person whose home runs a hub with an assistant. The assistant can look things up on the web and in \

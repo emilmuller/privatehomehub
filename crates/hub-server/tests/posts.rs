@@ -358,7 +358,8 @@ fn reads_notes(asked: &str) -> &'static str {
     if asked.contains("Does the note name a time") {
         return "day";
     }
-    let tomorrow = asked.split(" is ").nth(3).unwrap().split([',', '.']).next().unwrap();
+    let (_, days) = asked.split_once("The next days:").unwrap();
+    let tomorrow = &days.split(": ").nth(1).unwrap()[.."2027-03-14".len()];
     format!("{tomorrow} 18:00: Emil will be back by then").leak()
 }
 
