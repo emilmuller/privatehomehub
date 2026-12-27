@@ -35,10 +35,10 @@ impl Session {
         self.post("/papers/place", &()).await
     }
 
-    /// Brings a file for a message to the assistant to the hub, to where the originals of letters are.
+    /// Brings a file for a message to the assistant to the hub. It is where the originals of letters are until the assistant
+    /// has found the folder where it belongs.
     pub async fn attach_file(&self, path: &Path) -> Result<Uuid, Error> {
-        let place = self.papers_place().await?;
-        Ok(self.upload(path, place.space, place.parent, |_| {}).await?.id)
+        Ok(self.upload_unsorted_to(path, self.papers_place().await?).await?.id)
     }
 
     /// Has the hub read files that belong together, such as photos of the pages of one letter.
