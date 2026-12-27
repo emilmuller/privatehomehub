@@ -34,7 +34,7 @@ use hub_app::{
 use hub_client::{
     Error, Session,
     protocol::{
-        Audience, File, FileKind, WallPhoto, Within,
+        Audience, File, FileKind, FileVersion, WallPhoto, Within,
         notices::{self, ThingKind},
         to_dos::Source,
     },
@@ -181,6 +181,8 @@ pub struct Explorer {
     lines: Option<((Uuid, u64, jiff::Timestamp), Option<SharedString>)>,
     /// What is in the document that is shown at the side, and whether all of it is shown.
     enclosed: Option<(Uuid, Arc<Vec<File>>)>,
+    /// What the file at the side held before.
+    versions: Vec<FileVersion>,
     all_enclosed: bool,
     /// What people have to do because of the file that is shown at the side.
     tasks: Option<Entity<TasksOf>>,
@@ -258,6 +260,7 @@ impl Explorer {
             opening: None,
             lines: None,
             enclosed: None,
+            versions: Vec::new(),
             all_enclosed: false,
             tasks: None,
             roll: None,

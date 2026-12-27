@@ -12,6 +12,7 @@ use crate::{
     items::{add_blob, blob_id, clean_file_name, kind_name},
     previews::PDF,
     unsorted,
+    versions::{Replaced, keep_version},
 };
 
 /// Marks an upload as in use until dropped.
@@ -216,7 +217,7 @@ impl Files {
         let mut tx = self.0.pool.begin().await?;
         let now = unchanged(&mut tx, viewer.audience(new.space)?, replaces).await?;
         let (kind, mime) = hub_media::kind(&new.mime, &now.name);
-        keep_version(&mut tx, replaces.file, blob_id(blob)?).await?;
+        keep_version(&mut tx, replaces.file, blob_id(blob)?, Replaced::Saved).await?;
         let changed = sqlx::query(
             "update items i set kind = $3, mime = $4, blob = o.blob, width = o.width, height = o.height,
                  seconds = o.seconds,
@@ -383,7 +384,7 @@ impl Files {
                  live_name = $14, motion_at = $15, motion_len = $16, edited_at = coalesce($17, now())
              where id = $12 returning id";
         if let Some(old) = instead_of {
-            keep_version(&mut tx, old, blob).await?;
+            keep_version(&mut tx, old, blob, Replaced::Saved).await?;
         }
         let sent = sqlx::query_scalar(if instead_of.is_some() { REPLACE } else { ADD })
             .bind(audience)
@@ -469,7 +470,8 @@ struct Now {
 async fn unchanged(tx: &mut PgConnection, audience: Uuid, replaces: &Replaces) -> Result<Now> {
     let now: Option<(String, Option<Uuid>)> = sqlx::query_as(
         "select i.name, i.parent from items i join blobs b on b.id = i.blob
-         where i.id = $1 and i.audience = $2 and i.trashed_at is null and i.kind <> 'enclosed' and b.content = $3
+         where i.id = $1 and i.audience = $2 and i.trashed_at is null
+           and i.kind not in ('enclosed', 'part') and b.content = $3
          for update of i",
     )
     .bind(replaces.file)
@@ -478,24 +480,4 @@ async fn unchanged(tx: &mut PgConnection, audience: Uuid, replaces: &Replaces) -
     .fetch_optional(tx)
     .await?;
     now.map(|(name, parent)| Now { name, parent }).ok_or(FilesError::Conflict)
-}
-
-/// Puts what a file held until now in the trash, so that an app that saves nonsense cannot destroy anything. Programs
-/// that save every minute leave one version an hour.
-pub(crate) async fn keep_version(tx: &mut PgConnection, item: Uuid, new: BlobId) -> Result<()> {
-    sqlx::query(
-        "insert into items (audience, parent, kind, name, mime, blob, width, height, seconds, taken_at, latitude,
-                            longitude, uploaded_by, trashed_at, live_name, motion_at, motion_len)
-         select i.audience, i.parent, i.kind, i.name, i.mime, i.blob, i.width, i.height, i.seconds, i.taken_at, i.latitude,
-                i.longitude, i.uploaded_by, now(), i.live_name, i.motion_at, i.motion_len
-         from items i join blobs b on b.id = i.blob
-         where i.id = $1 and b.len > 0 and i.blob <> $2 and not exists (
-             select from items t where t.audience = i.audience and t.parent is not distinct from i.parent
-               and t.name = i.name and t.trashed_at > now() - interval '1 hour')",
-    )
-    .bind(item)
-    .bind(new.as_bytes())
-    .execute(tx)
-    .await?;
-    Ok(())
 }

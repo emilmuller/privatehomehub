@@ -13,7 +13,7 @@ use gpui_kit::{
 use hub_app::{Account, AskHub, InTab, Thing, failure, on_change, online, online_at_quit, open, show, words::ago};
 use hub_client::{
     Error, Session,
-    protocol::{Bytes, File},
+    protocol::{Bytes, File, FileKind},
 };
 use hub_elements_ui::{look, ready, with_figures};
 use hub_ui::{
@@ -260,7 +260,9 @@ impl Reader {
 
     fn can_edit(&self) -> bool {
         let is_open = |file: &File| file.home.as_ref().is_none_or(|home| home.can_edit);
-        self.file.as_ref().is_some_and(|file| file.within.is_none() && is_open(file))
+        // An earlier version stays as it was.
+        let is_whole = |file: &File| file.within.is_none() && file.kind != FileKind::Part;
+        self.file.as_ref().is_some_and(|file| is_whole(file) && is_open(file))
     }
 
     /// The file, and what the hub holds of it, if there is something else in the window.
@@ -406,6 +408,7 @@ impl Reader {
         let detail = match &self.file {
             _ if self.is_saving || self.unsaved().is_some() => "Saving…".to_owned(),
             Some(_) if self.is_editing => "Saved".to_owned(),
+            Some(file) if file.kind == FileKind::Part => "Earlier version".to_owned(),
             Some(file) => format!("Edited {}", ago(file.taken_at)),
             None => String::new(),
         };

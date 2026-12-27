@@ -2,13 +2,13 @@
 
 mod common;
 
-use std::{path::Path, time::Duration};
+use std::{path::Path, sync::OnceLock, time::Duration};
 
 use common::{TestHub, family, model::model};
 use hub_client::{
     Session,
     protocol::{
-        Audience, ChangeFile, Destination, File,
+        Audience, ChangeFile, Destination, File, NewFolder,
         ai::{
             AiSees, Answer, ConversationState, LetAiSee,
             handling::{Handled, Handling},
@@ -132,7 +132,10 @@ async fn uploads_without_a_place_are_put_away() {
     assert!(first.contains("Sex of respondent") && first.contains("40 rows, 5 columns"), "{first}");
     assert!(first.contains("Nordic Power"), "{first}");
     assert!(
-        first.contains("Exactly the same file is there already: “Dishwasher.txt”, no folder in private"),
+        first.contains(&format!(
+            "Exactly the same file is there already: “Dishwasher.txt” (id {}), no folder in private",
+            manual.id
+        )),
         "{first}"
     );
 
@@ -176,6 +179,111 @@ async fn uploads_without_a_place_are_put_away() {
     assert_eq!(place(&emil, manual.id).await, (Audience::Private, "Dishwasher.txt".into()));
     assert_eq!(place(&emil, bill.id).await.1, "Work/Survey/scan_0001.txt");
     assert!(anna.file(manual.id).await.is_err());
+    hub.running.stop().await.unwrap();
+}
+
+/// The file with the tickets.
+static TICKETS: OnceLock<Uuid> = OnceLock::new();
+
+/// Says of everything new that it is a newer version of the tickets.
+fn updates(last: &str) -> &'static str {
+    if last.contains("to put away.") {
+        let old = TICKETS.get().unwrap();
+        let new: Vec<String> = ["changed.txt", "again.txt"]
+            .into_iter()
+            .filter(|name| last.contains(&format!("“{name}” (")))
+            .map(|name| {
+                let new = id_of(name, last);
+                format!(r#"{{"change": "new_version", "ids": ["{new}"], "of": "{old}"}}"#)
+            })
+            .collect();
+        return leak(format!(r#"call change_files {{"changes": [{}]}}"#, new.join(", ")));
+    }
+    "Your changed tickets to Lisbon."
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newer_version_takes_the_place_of_the_older_one() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let write = |name: &str, content: &str| {
+        let path = device.path().join(name);
+        std::fs::write(&path, content).unwrap();
+        path
+    };
+    let content = async |id| String::from_utf8(emil.content(id, 0..100).await.unwrap().to_vec()).unwrap();
+    let versions = async |id| emil.details(id).await.unwrap().versions;
+    let trips = emil
+        .create_folder(&NewFolder {
+            space: Audience::Private,
+            parent: None,
+            name: "Trips".into(),
+            keep_out_of_photos: false,
+        })
+        .await
+        .unwrap();
+    let tickets = write("Tickets.txt", "Leaves at 7:35");
+    let tickets = emil.upload(&tickets, Audience::Private, Some(trips.id), |_| ()).await.unwrap();
+
+    let old = *TICKETS.get_or_init(|| tickets.id);
+    model(&emil, updates).await;
+    let is_done = |id: Uuid| {
+        move |handling: &Handling| {
+            let one = handling.handled.iter().find(|one| one.id == id);
+            one.is_some_and(|one| state(one) == Some(ConversationState::Idle))
+        }
+    };
+    let changed = upload(&emil, device.path(), "changed.txt", b"Leaves at 9:10").await;
+    let done = until(&emil, "updated", is_done(changed.id)).await;
+
+    // There is one file, where the older one was. Whoever looks for the new one finds it.
+    assert_eq!(content(old).await, "Leaves at 9:10");
+    assert_eq!(place(&emil, changed.id).await, (Audience::Private, "Trips/Tickets.txt".into()));
+    assert_eq!(emil.file(changed.id).await.unwrap().id, old);
+    let before = versions(old).await;
+    assert_eq!((before.len(), content(before[0].id).await), (1, "Leaves at 7:35".into()));
+    let now = |id| done.files.iter().find(|file| file.id == id).unwrap();
+    assert!(
+        now(changed.id).became.is_some_and(|became| became.file == old && !became.was_same)
+            && now(old).became.is_none()
+    );
+    assert!(emil.files(Audience::Private, Some(trips.id), 0).await.unwrap().iter().all(|file| file.id == old));
+
+    // The same once more leaves nothing behind.
+    let again = upload(&emil, device.path(), "again.txt", b"Leaves at 9:10").await;
+    let last = until(&emil, "there already", is_done(again.id)).await;
+    let there = last.files.iter().find(|file| file.id == again.id).unwrap();
+    assert!(there.became.is_some_and(|became| became.file == old && became.was_same), "{there:?}");
+    assert_eq!(versions(old).await.len(), 1);
+
+    // Going back leaves both files as they were.
+    let run = done.handled.iter().find(|one| one.id == changed.id).unwrap().run.clone().unwrap();
+    assert_eq!(emil.ai().undo_run(run.conversation).await.unwrap().stayed, 0);
+    assert_eq!((content(old).await, versions(old).await.len()), ("Leaves at 7:35".into(), 0));
+    assert_eq!(place(&emil, changed.id).await, (Audience::Private, "changed.txt".into()));
+    assert_eq!(content(changed.id).await, "Leaves at 9:10");
+
+    // People go back themselves too, and what the file held in between is a version then.
+    let mark = |content: &str| blake3::hash(content.as_bytes()).as_bytes().to_vec().into();
+    let file = emil.replace_content(&tickets, mark("Leaves at 7:35"), b"Cancelled".to_vec()).await.unwrap();
+    assert_eq!(file.id, old);
+    let before = versions(old).await;
+    emil.restore_version(old, before[0].id).await.unwrap();
+    let after = versions(old).await;
+    assert_eq!((content(old).await, content(after[0].id).await), ("Leaves at 7:35".into(), "Cancelled".into()));
+    assert_eq!(after.len(), 1);
+    assert!(anna.restore_version(old, after[0].id).await.is_err());
+
+    // Others only see what it holds now.
+    let copy = emil.copy_file(old, Destination { space: Audience::Private, parent: None }).await.unwrap();
+    assert!(versions(copy.id).await.is_empty());
+    let shared = Destination { space: Audience::Home, parent: None };
+    emil.change_file(old, &ChangeFile { move_to: Some(shared), ..ChangeFile::default() }).await.unwrap();
+    assert!(anna.details(old).await.unwrap().versions.is_empty() && anna.trash().await.unwrap().is_empty());
+    assert!(anna.content(after[0].id, 0..100).await.is_err());
+    assert_eq!(content(after[0].id).await, "Cancelled");
+    assert!(emil.trash().await.unwrap().iter().any(|file| file.id == after[0].id));
     hub.running.stop().await.unwrap();
 }
 
