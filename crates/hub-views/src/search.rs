@@ -46,7 +46,7 @@ const MESSAGES: Filter = Filter { page: Some("messages"), ..Filter::of("Messages
 const EMAIL: Filter = Filter::of("Email", &["mail"]);
 const EVENTS: Filter = Filter::of("Events", &["event"]);
 const PEOPLE: Filter = Filter::of("People", &["person", "organization"]);
-const WIKI: Filter = Filter::of("Wiki", &["wiki", "skill", "memo"]);
+const WIKI: Filter = Filter::of("Wiki", &["wiki", "memo"]);
 
 /// For a search of everything.
 pub const FILTERS: [Filter; 10] = [
@@ -59,7 +59,7 @@ pub const FILTERS: [Filter; 10] = [
     PEOPLE,
     WIKI,
     Filter::of("Posts", &["post", "note"]),
-    Filter::of("Assistant", &["conversation", "scheduled_task"]),
+    Filter::of("Assistant", &["conversation", "scheduled_task", "skill", "instructions"]),
 ];
 
 /// What a page of the wiki can be based on.

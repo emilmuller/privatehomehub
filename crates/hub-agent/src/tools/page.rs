@@ -120,7 +120,7 @@ async fn find(work: &Work, which: Which<'_>, asked: &Asked<'_>) -> Result<Option
             As::History => history(&shelf, &page, &zone).await?,
             _ => shown(account, &shelf, &page, &zone).await,
         });
-        let doing = if is_skill(&page) { "Reading a skill" } else { "Reading a wiki page" };
+        let doing = if page.card.is_skill() { "Reading a skill" } else { "Reading a wiki page" };
         called.get_or_insert((doing, page.card.name));
         secrecy = secrecy.and(shelf.secrecy());
     }
@@ -138,11 +138,6 @@ async fn find(work: &Work, which: Which<'_>, asked: &Asked<'_>) -> Result<Option
         None => part(&text, asked)?,
     };
     Ok(Some(Opened::new(text, secrecy).titled(doing, name)))
-}
-
-/// Whether the page says how to do something, for when it is needed.
-fn is_skill(page: &WikiPage) -> bool {
-    page.card.applies_to == Some(AppliesTo::WhenItFits)
 }
 
 /// Long pages come in parts.
@@ -179,12 +174,19 @@ const PRIVATE: &str = "private";
 async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZone) -> String {
     let card = &page.card;
     let mut text = format!("“{}” ({}", card.name, shelf.whose());
-    if !card.folder.is_empty() {
+    // People see skills in a list of their own, where nothing has a folder.
+    if !card.folder.is_empty() && !card.is_skill() {
         let _ = write!(text, ", in {}", card.folder);
     }
-    let is_always = card.always || card.applies_to == Some(AppliesTo::Everything);
-    let kind = if is_skill(page) { ", a skill" } else { "" };
-    let _ = writeln!(text, "{kind}{}, id {})", if is_always { ", always in mind" } else { "" }, card.id);
+    let kind = match card.applies_to {
+        Some(AppliesTo::WhenItFits) => ", a skill",
+        Some(AppliesTo::WhenAsked) => ", a skill for when the person asks for it by name",
+        Some(AppliesTo::Never) => ", a skill that somebody turned off. Don't use it, unless they turn it on again",
+        Some(AppliesTo::Everything) => ", always in mind",
+        _ if card.always => ", always in mind",
+        _ => "",
+    };
+    let _ = writeln!(text, "{kind}, id {})", card.id);
     if !card.about.is_empty() {
         let _ = writeln!(text, "{}", card.about);
     }
@@ -227,7 +229,12 @@ async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZon
         }
     }
     if let Some(origin) = &page.origin {
-        let _ = writeln!(text, "\nBrought in from {}, version {}", origin.from, origin.version);
+        if let Some(needs) = origin.needs() {
+            let _ = writeln!(text, "\nIt needs: {needs}");
+        }
+        if !origin.from.is_empty() {
+            let _ = writeln!(text, "\nBrought in from {}, version {}", origin.from, origin.version);
+        }
     }
     if !page.files.is_empty() {
         let files: Vec<&str> = page.files.iter().map(|file| file.path.as_str()).collect();
@@ -522,6 +529,10 @@ impl Job for WritePage {
         };
         let known = page.as_ref().map(|page| page.card.id);
         let now = page.as_ref().and_then(|page| page.card.applies_to.clone());
+        if input.always.is_some() && matches!(now, Some(AppliesTo::WhenAsked | AppliesTo::Never)) {
+            let why = "People chose when this skill is used, so that stays as it is. Leave always out";
+            return Err(Failure(why.into()));
+        }
         let applies_to = match used {
             Some(topic) => Some(AppliesTo::Topic(topic)),
             None => applies_to(now.clone(), page.is_none(), input.how_to.is_some(), input.always),
@@ -669,6 +680,8 @@ fn applies_to(now: Option<AppliesTo>, is_new: bool, is_how_to: bool, always: Opt
     match now {
         // It stays what it is about, and what applies to their mail or a project of theirs is for people to decide.
         Some(AppliesTo::Topic(_)) => None,
+        // Whoever turned it off, or asks for it themselves, has decided that.
+        Some(AppliesTo::WhenAsked | AppliesTo::Never) => None,
         None if !is_how_to || !is_new => None,
         now => match always {
             Some(true) => Some(AppliesTo::Everything),

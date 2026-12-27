@@ -9,6 +9,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - See what the assistant's helpers are doing on a timeline beside the chat: who is thinking, working or waiting, and which messages they send each other. Select a helper to read along and to write to it, while it works or after it's done. The assistant finds out what you agreed.
 - “In progress” in the assistant shows everything it's working on, across all chats, and what it finished in the last hour.
 - You can edit a message that you sent to the assistant, and everything after it is replaced. “Try again” under an answer gives you another one. What the assistant changed since that message can be undone in the same step.
+- Skills and instructions have their own pages in the assistant's sidebar, and the wiki is only about what your family knows. A skill is a SKILL.md with its files. For each skill, choose whether the assistant uses it automatically, only when asked, or not at all. You can write skills yourself, add them from websites and files, and download them for Claude and other apps.
 - During longer jobs, the assistant shows its plan above the message field and marks each step that is done. It keeps going until the plan is finished.
 - When a program that the assistant started prints something it waits for, such as an error of a server, the assistant reacts to it right away.
 - When a letter, post or note names several dates and only some of them are in the calendar, the assistant now notices more often which ones are missing.

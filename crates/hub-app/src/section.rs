@@ -580,6 +580,23 @@ pub const OWN_MODELS_BY_TASK: &str = "Your models by task";
 pub const PEOPLE: &str = "people";
 pub const INVITE: &str = "Invite";
 
+/// The [`Section::id`]s of what the assistant goes by: what people want it to do, and how it does a certain kind of work.
+/// Both are in its window.
+pub const INSTRUCTIONS: &str = "instructions";
+pub const SKILLS: &str = "skills";
+
+/// All sections there are. The app knows them and sets this.
+pub struct Sections(pub fn() -> Vec<&'static Section>);
+
+impl Global for Sections {}
+
+/// What is [within](Section::within) a section, for the list in its window.
+pub fn sections_within(section: &str, cx: &App) -> Vec<&'static Section> {
+    let all = cx.try_global::<Sections>().map(|all| (all.0)()).unwrap_or_default();
+    let is_in_it = |one: &&Section| one.within.is_some_and(|within| within.section == section) && one.is_for_me(cx);
+    all.into_iter().filter(is_in_it).collect()
+}
+
 /// Asks whom to invite. It is the same question wherever somebody begins: someone at home, another home or a guest.
 pub fn invite(cx: &mut App) {
     go_to_part(PEOPLE, INVITE, cx);

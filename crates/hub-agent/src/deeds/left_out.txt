@@ -134,6 +134,8 @@ GET /wiki/topics
 GET /wiki/{of}/pages/{id}
 GET /wiki/{of}/pages/{id}/file
 GET /wiki/{of}/pages/{id}/history
+GET /wiki/{of}/pages/{id}/skill
+GET /wiki/{of}/pages/{id}/skill.zip
 
 # With the tool query
 GET /tables

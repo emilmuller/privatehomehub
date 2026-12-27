@@ -33,6 +33,8 @@ use crate::{
 
 /// Where a new page with instructions goes, if nobody says anything else.
 pub const FOLDER: &str = "Instructions";
+/// The same for what the AI found out about using something. People find that among the pages with what is known.
+const FOLDER_OF_USED: &str = "Websites and tables";
 /// What applies to everything is there, unless somebody makes another page for it.
 const GENERAL: &str = "General";
 
@@ -44,6 +46,14 @@ const LONGEST: usize = 100;
 
 /// Why a page went together with the thing that it was about.
 const NOTHING_LEFT: &str = "There is nothing left that it applies to";
+
+/// The folder of a new page that applies to this.
+pub fn folder_for(applies_to: &AppliesTo) -> &'static str {
+    match applies_to {
+        AppliesTo::Topic(topic) if topic.is_used() => FOLDER_OF_USED,
+        _ => FOLDER,
+    }
+}
 
 /// A part of the hub that people can give instructions for.
 pub trait Topics: Send + Sync {
@@ -159,14 +169,15 @@ impl Wiki {
             return Ok(Vec::new());
         }
         let query = format!(
-            "select {PAGE} from pages where gone_at is null and applies_to <> 'when_it_fits'
+            "select {PAGE} from pages where gone_at is null and applies_to is not null
                  and exists (select from lines where page = pages.id and gone_in is null and by_person = $1)
              order by id"
         );
         let rows: Vec<PageRow> = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(user).fetch_all(&self.pool).await?;
         let rows = rows.into_iter().filter_map(|row| Some((row.cover.applies_to()?, row)));
-        let rows: Vec<(AppliesTo, PageRow)> =
-            rows.filter(|(applies_to, _)| !matches!(applies_to, AppliesTo::Topic(topic) if topic.is_used())).collect();
+        let rows: Vec<(AppliesTo, PageRow)> = rows
+            .filter(|(applies_to, _)| applies_to.is_only_by_people() || *applies_to == AppliesTo::Everything)
+            .collect();
         let ids: Vec<Uuid> = rows.iter().map(|(_, row)| row.id).collect();
         let seen = self.seen(self.lines_on(&ids).await?, Sight::All, false).await?;
         let earlier: Vec<(Uuid, i32, Option<Uuid>)> =
@@ -354,11 +365,13 @@ impl Wiki {
         }
         let name = match applies_to {
             AppliesTo::Everything => GENERAL.to_owned(),
-            AppliesTo::WhenItFits => return Err(refused("Give the page a name first")),
+            AppliesTo::WhenItFits | AppliesTo::WhenAsked | AppliesTo::Never => {
+                return Err(refused("Give the skill a name first"));
+            }
             AppliesTo::Topic(topic) => self.name_of(who.id, topic).await?,
         };
         let name = as_a_name(&name);
-        let cover = |name: &str| Cover::new(FOLDER, name).with(false, Some(applies_to));
+        let cover = |name: &str| Cover::new(folder_for(applies_to), name).with(false, Some(applies_to));
         match Draft::new(&self.pool, &cover(&name), Some(who.id)).await {
             // Another page is called that, and says what is known.
             Err(WikiError::Refused(_)) => {

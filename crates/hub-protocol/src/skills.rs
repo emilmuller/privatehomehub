@@ -1,12 +1,14 @@
 //! Skills and instructions that others wrote, on their way into the hub.
 //!
 //! Somebody pastes a link, a text, or chooses a file ([`LookForSkills`]), looks at everything that is in there
-//! ([`Package`]) and picks what they want ([`AddSkills`]). From then on it is a page of a wiki like every other.
+//! ([`Package`]) and picks what they want ([`AddSkills`]). From then on it is a page of a wiki like every other. For
+//! another program, a skill is a folder again ([`SkillFolder`]).
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::{Audience, connectors::Offer};
+use crate::{Audience, connectors::Offer, wiki::WikiFileCopy};
 
 /// The links of the skills that come with the hub begin like this. People can read them there and see what has changed. The
 /// hub has them itself, so it works without the internet.
@@ -42,6 +44,9 @@ pub struct Lead {
     /// Many skills together, and not one.
     #[serde(default)]
     pub is_collection: bool,
+    /// One of the wikis that this person sees has it.
+    #[serde(default)]
+    pub is_added: bool,
 }
 
 /// What was found. The hub keeps it for a while, so that somebody can read it first.
@@ -90,6 +95,9 @@ pub struct SkillOffer {
     /// The assistant only uses it when somebody asks for it.
     #[serde(default)]
     pub is_only_on_request: bool,
+    /// What else stands at the top of its `SKILL.md`.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub head: Map<String, Value>,
     /// What else is in its folder.
     #[serde(default)]
     pub files: Vec<FileOffer>,
@@ -153,4 +161,13 @@ pub enum Adding {
     Updated,
     /// Nothing is different.
     Same,
+}
+
+/// A skill the way other programs take it: a folder with a `SKILL.md` and everything that belongs to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillFolder {
+    /// What the folder is called. The skill has the same name.
+    pub name: String,
+    /// The `SKILL.md` first.
+    pub files: Vec<WikiFileCopy>,
 }
