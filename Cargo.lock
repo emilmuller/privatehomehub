@@ -6992,6 +6992,7 @@ dependencies = [
  "hub-sealed",
  "hub-sites",
  "hub-snapshot",
+ "hub-source-code",
  "hub-to-dos",
  "hub-web",
  "hub-wiki",
@@ -9889,6 +9890,7 @@ dependencies = [
  "hub-service",
  "hub-setup",
  "hub-skills",
+ "hub-source-code",
  "hub-sources",
  "hub-stamp",
  "hub-sync",
@@ -10098,6 +10100,16 @@ dependencies = [
  "hub-sound",
  "symphonia",
  "tracing",
+]
+
+[[package]]
+name = "hub-source-code"
+version = "0.1.0"
+dependencies = [
+ "aho-corasick",
+ "anyhow",
+ "tempfile",
+ "zstd",
 ]
 
 [[package]]

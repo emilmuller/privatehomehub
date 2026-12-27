@@ -16,6 +16,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Commands can use other folders after you allow a folder once. You can undo what they change there, too.
 - A notification when the assistant has waited five minutes for a computer that is off.
 - Large documents and data files: the assistant reads the beginning and an outline first, then opens the parts it needs.
+- Ask the assistant how to do something in the app, or why your hub did something. It looks it up in the source code of your version instead of guessing, and tells you where to find it. It also checks there whether the app has a feature before it adds a feature request.
 - Word and PowerPoint files from before 2007 and RTF files can be searched, and the assistant can read them.
 - One list of everything you've told the assistant, under Instructions in the wiki. If an instruction needs a scheduled task or a mail rule, it's set up automatically and shown below the instruction. Delete one, and the other is deleted too. You can undo that in Activity.
 - Restore what you deleted: files, photos, albums, and labels, rules and templates in Mail are now in Activity too, with Undo for 30 days. If other homes could see it, they can see it again.
