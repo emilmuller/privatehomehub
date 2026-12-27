@@ -207,6 +207,8 @@ $env:HOMEHUB_SIGN_IN = 'bob:123'
 function Note($what) { "::notice::$what" -replace "`r?`n", ' / ' }
 # Into the field with this name, whatever has the keyboard.
 function Into($name, $words) { $p = [Hub]::At($name, ''); if (!$p) { Fail "no field: $name" }; [Win]::Click($p[0], $p[1]); Wait 0.3; Keys $words }
+# From the first page to a hub, with its address or an invitation.
+function Reach($words) { Shows 'Invitation or address' 60; Wait 1.5; Into 'Invitation or address' $words; Wait 0.5; Note "typed: $([Hub]::Fields())"; Keys '{ENTER}' }
 function Keys($words) { [System.Windows.Forms.SendKeys]::SendWait($words); Wait 0.4 }
 function Page($name) { $env:HOMEHUB_APP_DATA = "$env:RUNNER_TEMP\app"; Start-Process "$PWD\programs\homehub.exe" -ArgumentList "--open $name"; Wait 4 }
 function Log($lines = 15) { "--- log"; Get-Content "$env:RUNNER_TEMP\app.txt" -Tail $lines; "--- errors"; Get-Content "$env:RUNNER_TEMP\app-errors.txt" -Tail 8 }
@@ -247,7 +249,13 @@ function Lacks($words, $seconds = 15) {
 # Presses the first thing whose name begins like this, as soon as it is there.
 function PressLike($words, $seconds = 15) {
   Shows $words $seconds
-  $line = (Says $words) -split "`n" | ? { $_ -match ('"' + [regex]::Escape($words) + '[^"]*" at (-?\d+),(-?\d+) (\d+)x(\d+)') } | Select-Object -First 1
+  # A page slides in, so it has to stand still first.
+  $line = $null
+  foreach ($try in 1..12) {
+    $before = $line; Wait 0.5
+    $line = (Says $words) -split "`n" | ? { $_ -match ('"' + [regex]::Escape($words) + '[^"]*" at (-?\d+),(-?\d+) (\d+)x(\d+)') } | Select-Object -First 1
+    if ($line -and $line -eq $before) { break }
+  }
   if ($line -match '" at (-?\d+),(-?\d+) (\d+)x(\d+)') { [Win]::Click([int]$matches[1] + [int]$matches[3] / 2, [int]$matches[2] + [int]$matches[4] / 2); "press $words"; Wait 1 } else { Fail "cannot press: $words" }
 }
 function App($data, $sign_in, $page) {
