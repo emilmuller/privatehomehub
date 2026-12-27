@@ -9,7 +9,7 @@ use std::{collections::HashSet, net::Ipv4Addr};
 use anyhow::Result;
 use hub_protocol::ai::Conversation;
 
-use crate::{account::Account, chat};
+use crate::{Asks, account::Account, chat};
 
 /// So many digits in a row are more than a step or a year. With spaces, dots and dashes in between they still are a row.
 const LONG_NUMBER: usize = 5;
@@ -33,7 +33,8 @@ pub(crate) async fn in_the_way(account: &Account, talk: &Conversation, note: &st
         return Ok(Some(found));
     }
     let (job, title) = ("whether a note is private", "Checked that a note about a website says nothing private");
-    let answer = chat::ask_beside(account, talk, job, title, IS_IT_PRIVATE, format!("<note>\n{note}\n</note>")).await?;
+    let asks = Asks::among(format!("<note>\n{note}\n</note>"), &["private", "fine"]);
+    let answer = chat::ask_beside(account, talk, job, title, IS_IT_PRIVATE, asks).await?;
     let is_fine = answer.trim_matches(|c: char| !c.is_alphabetic()) == "fine";
     Ok((!is_fine).then(|| "it says something about a person, and not only how the site works".into()))
 }

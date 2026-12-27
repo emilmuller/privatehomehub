@@ -20,7 +20,7 @@ use super::{
     Failure, Job, Request, Tool, Work, ask, attach, browser, consent, data, delegate, event, given::in_words, house,
     hub, library, loose, mail, memory, message, page, place_of, schedule, script, visit,
 };
-use crate::{account::Account, chat, deeds, handling};
+use crate::{Asks, account::Account, chat, deeds, handling};
 
 /// They go on without a question, as long as the tool itself has none and the hub can undo it.
 const GO_ON: &[&str] = &[
@@ -189,7 +189,7 @@ async fn do_they_want_it(tool: &dyn Tool, work: &Work, input: &Value) -> Result<
         consent::plain(&super::cut(&in_words(work, input).await?, 2000)),
     );
     let (job, title) = ("whether a step needs a yes", "Checked whether instructions ask for this");
-    match chat::ask_beside(account, &work.talk.shown, job, title, DO_THEY_WANT_IT, question).await {
+    match chat::ask_beside(account, &work.talk.shown, job, title, DO_THEY_WANT_IT, Asks::yes_or_no(question)).await {
         Ok(answer) => Ok(answer.trim_matches(|c: char| !c.is_alphabetic()).eq_ignore_ascii_case("yes")),
         Err(error) => {
             tracing::info!("Nobody knows whether instructions ask for something, so the person is asked: {error:#}");

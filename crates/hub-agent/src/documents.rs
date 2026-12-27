@@ -18,7 +18,7 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::{
-    Agents,
+    Agents, Asks,
     account::{Account, WorksFor},
     chat,
     minutes::is_yes,
@@ -240,7 +240,8 @@ impl Document {
         let is_wanted = match self.is_wanted {
             Some(is_wanted) => is_wanted,
             None => {
-                is_yes(&self.ask(account, "whether a document is worth reading", IS_IT_WORTH_IT, text.glance()).await?)
+                let asks = Asks::yes_or_no(text.glance());
+                is_yes(&self.ask(account, "whether a document is worth reading", IS_IT_WORTH_IT, asks).await?)
             }
         };
         sqlx::query("update documents set is_wanted = $2 where file = $1")
@@ -268,7 +269,7 @@ impl Document {
         account: &Account,
         job: &'static str,
         instructions: &str,
-        question: String,
+        question: impl Into<Asks>,
     ) -> anyhow::Result<String> {
         let at_home = match &account.works_for {
             WorksFor::Group(group) => tidy::at_home_for(account, &group.people()).await?,

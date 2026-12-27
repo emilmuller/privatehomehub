@@ -293,7 +293,12 @@ pub(super) async fn list(work: &Work) -> Result<Opened, Failure> {
             )
         })
         .collect();
-    let text = if lines.is_empty() { "Nothing is planned.".into() } else { lines.join("\n") };
+    let text = match lines.is_empty() {
+        true => {
+            "Nothing is planned for you to do. What people do themselves is in to_dos, which open_tools loads.".into()
+        }
+        false => lines.join("\n"),
+    };
     let secrecy = schedules.into_iter().fold(Secrecy::Open, |all, (_, secrecy)| all.and(secrecy));
     Ok(Opened::new(text, secrecy))
 }

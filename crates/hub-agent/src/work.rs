@@ -1927,7 +1927,8 @@ async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
         Ok(title) => title,
         Err(error) => return tracing::debug!("No title for a conversation: {error}"),
     };
-    let title = title.lines().last().unwrap_or_default().trim_matches(['"', '“', '”', '*', '#', ' ', '.']).to_owned();
+    let title = title.lines().last().unwrap_or_default().trim_matches(['"', '“', '”', '*', '#', ' ', '.']);
+    let title = title.strip_prefix("Title:").unwrap_or(title).trim_matches(['"', '“', '”', '*', ' ']).to_owned();
     if title.is_empty() || title.chars().count() > 80 {
         return;
     }

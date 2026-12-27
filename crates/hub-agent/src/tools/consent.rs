@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::{ASK_PERSON, ASK_WHO_SEES, Failure, Press, Spot, Work, cut, title};
 use crate::{
+    Asks,
     account::{Account, WorksFor},
     books::{Body, Entry, text_of},
     chat, people,
@@ -127,7 +128,8 @@ async fn ask_whether_wanted(work: &Work, to: &[Spot], plan: &Plan<'_>) -> Result
         },
     );
     let (job, title) = ("whether they want to share it", "Checked whether sharing was requested");
-    let answer = chat::ask_beside(account, &work.talk.shown, job, title, HAVE_THEY_ASKED, question).await;
+    let asks = Asks::among(question, &["yes", "child", "question", "no"]);
+    let answer = chat::ask_beside(account, &work.talk.shown, job, title, HAVE_THEY_ASKED, asks).await;
     let answer = match answer {
         Ok(answer) => answer,
         Err(error) => {

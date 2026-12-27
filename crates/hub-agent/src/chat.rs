@@ -9,7 +9,6 @@
 use std::{borrow::Cow, sync::Arc};
 
 use anyhow::Context;
-use hub_ai::Message;
 use hub_home::Asking;
 use hub_index::Audience;
 use hub_protocol::{
@@ -25,7 +24,7 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use uuid::Uuid;
 
 use crate::{
-    Agents, AskError,
+    Agents, AskError, Asks,
     account::{Account, WorksFor},
     answer::{self, Composer},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk},
@@ -590,8 +589,9 @@ async fn should_speak(account: &Account, chat: &Chat, said: &[Said]) -> anyhow::
     let occasion = account
         .occasion(format!("listen:{}", chat.memory()), format!("Read new messages in {}", chat.called()))
         .because("To see whether to reply");
-    let speaks = match ask_small(account, "whether to speak", &occasion, &instructions, question).await {
-        Ok(decision) => decision.contains("speak"),
+    let asks = Asks::among(question, &["speak", "quiet"]);
+    let speaks = match ask_small(account, "whether to speak", &occasion, &instructions, asks).await {
+        Ok(decision) => decision == "speak",
         // The AI itself would hear the same, and nobody called it.
         Err(error) if is_refused(&error) => {
             tracing::warn!("The AI stays quiet in a chat: {error:#}");
@@ -641,7 +641,7 @@ pub(crate) async fn ask_small(
     job: &'static str,
     occasion: &Occasion,
     instructions: &str,
-    question: String,
+    question: impl Into<Asks>,
 ) -> anyhow::Result<String> {
     let what = Some(what_for(job)).filter(|what| what.is_small()).unwrap_or(AiUse::Small);
     let line = account.line_for(what).await?;
@@ -655,7 +655,7 @@ pub(crate) async fn ask_beside(
     job: &'static str,
     title: &'static str,
     instructions: &str,
-    question: String,
+    question: impl Into<Asks>,
 ) -> anyhow::Result<String> {
     let what = Some(what_for(job)).filter(|what| what.is_small()).unwrap_or(AiUse::Small);
     let line = account.line_in(talk, what).await?;
@@ -670,9 +670,9 @@ pub(crate) async fn ask(
     job: &'static str,
     occasion: &Occasion,
     instructions: &str,
-    question: String,
+    question: impl Into<Asks>,
 ) -> anyhow::Result<String> {
-    Ok(account.hub.few_words(line, job, occasion, instructions, Message::user(question)).await?)
+    Ok(account.hub.few_words(line, job, occasion, instructions, question).await?)
 }
 
 /// The call that waits for a permission from the chat.
@@ -698,7 +698,9 @@ async fn answer_to(account: &Account, call: &StoredCall, said: &[&Said]) -> anyh
     let occasion = account
         .occasion(format!("answer:{}", call.conversation), "Read the answer to a question in a chat")
         .because("The assistant asked something there");
-    let answer = ask_small(account, "whether it is a yes", &occasion, IS_IT_A_YES, ask).await?;
+    let answer =
+        ask_small(account, "whether it is a yes", &occasion, IS_IT_A_YES, Asks::among(ask, &["yes", "no", "other"]))
+            .await?;
     Ok(match answer.trim_matches(|c: char| !c.is_alphabetic()) {
         "yes" => Some(Answer::AllowOnce),
         "no" => Some(Answer::Deny { text: written }),
