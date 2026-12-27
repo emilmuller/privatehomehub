@@ -1,0 +1,11 @@
+--- started
+7592 1920x48 at 0,1032 [Shell_TrayWnd] 
+2812 776x736 at 572,181 [GpuiFast::Window] Private Home Hub   <- in front
+7592 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+9472 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+2812 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+2812 362x172 at 1548,564 [GpuiFast::Window] For you
+2812 362x172 at 1548,200 [GpuiFast::Window] Weather
+2812 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+7592 1920x1080 at 0,0 [Progman] Program Manager
+press Emma Berg at 118 189
