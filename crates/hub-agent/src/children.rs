@@ -195,6 +195,13 @@ pub(crate) fn listed(names: &[String]) -> String {
     if names.is_empty() { "The people who manage this account".into() } else { hub_words::listed(names) }
 }
 
+/// Leaves out the conversations `c`, and their helpers, in which a child has told the AI about a danger, see [`tools::ALERT_PARENTS`]. What the AI
+/// learns from conversations by itself gets onto pages, and somebody who is the danger could see these on the screen. So it
+/// stays where the child has said it, and is gone when the child deletes that. The name is only in an answer of the AI if
+/// it did that.
+pub(crate) const NOT_ABOUT_DANGER: &str = "not exists (select from entries told where told.conversation_id in (c.id, c.parent_id) \
+    and told.kind = 'ai' and told.body::text like '%\"alert_parents\"%')";
+
 const FOR_A_CHILD: &str = "\
 # {person} is a child
 {age}The account is managed by {parents}. Use words and examples that fit the age, and keep to what is suitable for it, also when \
