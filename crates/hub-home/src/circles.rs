@@ -4,7 +4,7 @@ use std::{
 };
 
 use hub_live::Live;
-use hub_protocol::{Chosen, Circle, DeletedCircle, KEEP_DELETED_CIRCLES, clean_name};
+use hub_protocol::{Audience, Chosen, Circle, DeletedCircle, KEEP_DELETED_CIRCLES, clean_name};
 use jiff::{SignedDuration, Timestamp};
 use jiff_sqlx::ToSqlx;
 use parking_lot::RwLock;
@@ -98,7 +98,7 @@ type Row = (Uuid, Option<String>, Time, Option<Uuid>, Option<Uuid>, Option<Time>
 
 impl Circles {
     pub async fn open(pool: PgPool, live: Live) -> Result<Self> {
-        sqlx::migrate!("./circles").run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!("./circles"), &pool).await?;
         let rows: Vec<Row> = sqlx::query_as(
             "select id, name, changed_at, changed_by, chat_by, deleted_at, deleted_by,
                     array(select person_id from circle_people where circle_id = id order by person_id)
@@ -158,6 +158,20 @@ impl Circles {
     /// [`for_person`](Self::for_person), which also says the groups that it is for.
     pub fn get(&self, id: Uuid) -> Option<Circle> {
         self.look(|circle| circle.id == id).pop()
+    }
+
+    /// Whether somebody who sees what is for `now` doesn't see what is for `to`. `me` is the one that is private to.
+    pub fn takes_away(&self, me: Uuid, now: Audience, to: Audience) -> bool {
+        let all = self.all.read();
+        match (now, to) {
+            (_, Audience::Home) | (Audience::Private, _) => false,
+            (Audience::Home, _) => true,
+            (Audience::Circle(now), Audience::Private) => all.people_in(now).iter().any(|person| *person != me),
+            (Audience::Circle(now), Audience::Circle(to)) => {
+                let still = all.people_in(to);
+                all.people_in(now).iter().any(|person| !still.contains(person))
+            }
+        }
     }
 
     /// For parts of the hub that work for everybody, such as the search. It must not get to people.

@@ -255,6 +255,11 @@ impl Uploads {
         }
     }
 
+    /// Whether there is a card to show.
+    pub fn has_card(&self) -> bool {
+        self.looking || !self.items.is_empty()
+    }
+
     /// Lets the rest of the app know, for people who do something else meanwhile.
     fn tell(&self, cx: &mut App) {
         // Somebody else may sit there by now.
@@ -473,8 +478,7 @@ impl Render for Uploads {
         let c = &style.colors;
         let corner = div().absolute().right(px(28.)).bottom(px(28.)).flex().flex_col().items_end().gap(px(12.));
         let corner = corner.child(Organizer::of(cx));
-        let there = self.looking || !self.items.is_empty();
-        if !there {
+        if !self.has_card() {
             return corner;
         }
         let failed = self.failed().next().cloned();

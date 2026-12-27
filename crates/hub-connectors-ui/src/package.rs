@@ -172,6 +172,20 @@ impl Review {
         Some(button.on_click(move |_, _, cx| cx.open_url(&link)).into_any_element())
     }
 
+    /// Whether somebody wants it.
+    fn switch(&self, path: &str, name: &str, cx: &mut Context<Self>) -> AnyElement {
+        let to_pick = path.to_owned();
+        let pick = cx.listener(move |this, wanted: &bool, _, cx| this.pick(&to_pick, *wanted, cx));
+        on_off(
+            SharedString::from(format!("pick-{path}")),
+            format!("Add {name}"),
+            self.picked.contains(path),
+            cx,
+            move |on, window, cx| pick(&on, window, cx),
+        )
+        .into_any_element()
+    }
+
     /// One thing in the list, with a switch for whether somebody wants it.
     fn line(
         &self,
@@ -188,20 +202,11 @@ impl Review {
         } else {
             Icon::Idea.size(px(20.)).text_color(style.colors.accent_text)
         };
-        let is_picked = self.picked.contains(path);
-        let (to_open, to_pick) = (path.to_owned(), path.to_owned());
-        let pick = cx.listener(move |this, wanted: &bool, _, cx| this.pick(&to_pick, *wanted, cx));
-        let switch = on_off(
-            SharedString::from(format!("pick-{path}")),
-            format!("Add {name}"),
-            is_picked,
-            cx,
-            move |on, window, cx| pick(&on, window, cx),
-        );
+        let to_open = path.to_owned();
         // It has clicks of its own.
         let switch = div()
             .id(SharedString::from(format!("switch-{path}")))
-            .child(switch)
+            .child(self.switch(path, name, cx))
             .on_click(|_, _, cx: &mut App| cx.stop_propagation());
         div()
             .id(SharedString::from(format!("open-{path}")))
@@ -323,11 +328,15 @@ impl Review {
             let rows = DetailRows::new().row("License", text(&skill.license)).row("Needs", text(&skill.needs));
             Details::new("details", rows.row("Version", text(&skill.version)))
         });
+        // The same switch as in the list, so that nobody has to go back for it once they have read this.
+        let switch = (!self.is_one()).then(|| self.switch(path, &title, cx));
+        let head = div().min_w_0().flex_1().child(head(&title, title.clone(), self.whose(), cx));
+        let head = div().flex().items_center().gap(px(16.)).pr(CARD_EDGE).child(head).children(switch);
         div()
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(head(&title, title.clone(), self.whose(), cx))
+            .child(head)
             .children(warnings)
             .child(div().text_body(&style).child(applies))
             .child(Card::new().flush().child(words))
@@ -483,7 +492,7 @@ impl Render for Review {
             Shown::File { path, text, .. } => self.file(path, text.as_ref(), cx),
             Shown::Added(added) => self.done(added, cx),
         };
-        let has_audience = matches!(self.shown, Shown::All) || self.is_one() && matches!(self.shown, Shown::One { .. });
+        let has_audience = matches!(self.shown, Shown::All | Shown::One { .. });
         let audience = has_audience.then(|| self.audience(cx));
         div()
             .flex()
