@@ -205,7 +205,7 @@ pub fn work(question: &str, turn: usize) -> Say {
     let flight = |title: &str, start: String, end: String, zones: &str, location: &str| {
         let input = json!({
             "calendar": "Personal", "title": title, "start": start, "end": end, "time_zone": zones, "location": location,
-            "notes": "Booking QK7PZT"
+            "notes": "Booking QK7PZT", "attachments": [file]
         });
         ("save_event", input)
     };
@@ -232,7 +232,6 @@ pub fn work(question: &str, turn: usize) -> Say {
                     "Europe/Lisbon",
                     "Lisbon Airport",
                 ),
-                ("keep_file", json!({ "id": file })),
             ],
             ..Say::default()
         },
@@ -245,8 +244,8 @@ pub fn work(question: &str, turn: usize) -> Say {
                     json!({
                         "title": "Your flights to Lisbon are in your calendar",
                         "text": format!(
-                            "Alice sent the tickets. You leave on {} at 07:35 and are back on {} at 22:25. I saved the PDF \
-                             in your files.",
+                            "Alice sent the tickets. You leave on {} at 07:35 and are back on {} at 22:25. The PDF is \
+                             in your files and attached to both flights.",
                             there.strftime("%A, %-d %B"),
                             back.strftime("%A")
                         )
@@ -255,8 +254,9 @@ pub fn work(question: &str, turn: usize) -> Say {
             ],
             ..Say::default()
         },
-        _ => {
-            Say { text: "I added both flights to your calendar and saved the tickets in your files.", ..Say::default() }
-        }
+        _ => Say {
+            text: "I added both flights to your calendar, saved the tickets in your files and attached them.",
+            ..Say::default()
+        },
     }
 }
