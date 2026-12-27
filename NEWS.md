@@ -17,6 +17,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Memories from chats and posts: the assistant now remembers short answers, such as “On the hook behind the boiler” after “Where is the spare key?”. The question is shown as a source, and memories stay in the language that you write in.
 - Animations are smoother. Chats glide to a new message, photos zoom in and out smoothly, and when you delete something from a list, the rest closes the gap.
 - Restore tests: once a week, your hub restores the latest backup on a disk next to itself and checks that all databases can be read. For backups in the cloud, it does this once a month. Settings > Storage and backup shows when the last test was and what it found.
+- On Windows, long dialogs such as the settings of a mailbox open at their full height the first time.
 
 ## 0.4.0
 
