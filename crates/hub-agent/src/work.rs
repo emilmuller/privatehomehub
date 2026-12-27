@@ -15,7 +15,7 @@ use hub_ai::{Error, Message, Model, Part, Piece, Reply, Request, Stop, Usage};
 use hub_connectors::{Said, Then};
 use hub_home::{Applied, Entry as Happened, HomeError};
 use hub_protocol::ai::{
-    Absence, AiEvent, AiUse, Answer, Computer, Conversation, ConversationKind, ConversationState, Effects, Instead,
+    Absence, AiEvent, AiUse, Answer, Computer, Conversation, ConversationKind, ConversationState, Instead,
     LIMIT_REACHED, Made, RunsOn, STOPPED, WaitsFor,
     computers::{ComputerCall, ComputerEvent, ComputerResult, THE_HUB},
     record::Record,
@@ -236,7 +236,7 @@ impl Thread {
                 None => claims::remark(&self.account, &talk, self.path()).await,
             };
             if let Some(text) = remark {
-                let remark = Body::Notice { text, note: String::new(), effects: Effects::default() };
+                let remark = Body::from_the_hub(text, String::new());
                 self.append(&talk, vec![remark], async |_| Ok(())).await?;
                 return Ok(Next::Again);
             }
@@ -335,16 +335,22 @@ impl Thread {
             true => account.names_of_devices().await?,
             false => Default::default(),
         };
-        bodies.extend(what_it_did.map(|text| {
-            let note = context::note(now, &zone, None);
-            Body::Notice { text, note, effects: Effects::default() }
-        }));
+        bodies.extend(what_it_did.map(|text| Body::from_the_hub(text, context::note(now, &zone, None))));
+        let is_helper = talk.shown.kind == ConversationKind::Helper;
         bodies.extend(letters.iter().map(|letter| {
             let written_on = letter.written_on.and_then(|device| devices.get(&device));
             let (note, content) = (context::note(now, &zone, written_on), &letter.content);
             match letter.notice {
-                true => Body::Notice { text: text_of(content), note, effects: letter.effects() },
-                false => Body::Person { content: content.clone(), note, pressed: letter.pressed.clone() },
+                true => Body::Notice {
+                    text: text_of(content),
+                    note,
+                    effects: letter.effects(),
+                    written_by: letter.written_by,
+                },
+                false => {
+                    let note = if is_helper { format!("{note}\n{}", show::WRITTEN_TO_A_HELPER) } else { note };
+                    Body::Person { content: content.clone(), note, pressed: letter.pressed.clone() }
+                }
             }
         }));
         // From here on somebody is waiting for the answer.
@@ -641,7 +647,7 @@ impl Thread {
             _ => None,
         };
         if let Some(text) = remark {
-            bodies.push(Body::Notice { text: text.into(), note: String::new(), effects: Effects::default() });
+            bodies.push(Body::from_the_hub(text.into(), String::new()));
         }
         let id = talk.shown.id;
         self.append(talk, bodies, async |tx| {
@@ -825,6 +831,7 @@ impl Thread {
             entry.title = format!("Read new messages in {}", chat.called());
         }
         account.note(entry).await;
+        let is_beside = self.is_beside(talk, run).await?;
         // Another helper has told it something, and it stays with the answer that it has given.
         let has_reported = answer.trim().is_empty() && context::is_only_told(self.path());
         if !has_reported {
@@ -856,13 +863,13 @@ impl Thread {
             return Ok(Next::Again);
         }
         // Another chat wanted something here and got its answer. The person waits for that one.
-        let is_awaited = !context::is_only_told(self.path()) || tools::has_told(self.path());
-        if is_chat
-            && is_awaited
-            && run.origin() == Origin::Person
-            && !account.is_in_view(talk.shown.id)
-            && !answer.is_empty()
-        {
+        let is_awaited = match talk.shown.kind {
+            ConversationKind::Chat => !context::is_only_told(self.path()) || tools::has_told(self.path()),
+            // Nobody waits for a helper, unless a person has asked it something.
+            ConversationKind::Helper => is_beside,
+            _ => false,
+        };
+        if is_awaited && run.origin() == Origin::Person && !account.is_in_view(talk.shown.id) && !answer.is_empty() {
             // It gets its name from the first answer.
             let (title, text) = match talk.shown.title.as_str() {
                 _ if self.is_about_danger() => ("New answer", "Open the chat to read it.".into()),
@@ -935,20 +942,41 @@ impl Thread {
         if said.len() != answer.len() {
             said += "\nIf the rest matters, give the same helper the task to say it in parts.";
         }
-        let text = show::report(&talk.shown.title, ending, &said);
+        let words = context::said_since(self.path(), run.started_at);
+        let is_beside = self.is_beside(talk, run).await?;
+        let text = match (is_beside, words.is_empty()) {
+            (true, _) => show::beside(&talk.shown.title, &words, &said),
+            (false, true) => show::report(&talk.shown.title, ending, &said),
+            (false, false) => show::report(&talk.shown.title, ending, &show::with_words(&words, &said)),
+        };
         let secrecy = self.account.books.talk(talk.shown.id).await?.map_or(Secrecy::Own, |talk| talk.secrecy);
         self.account.books.mark(parent, &secrecy).await?;
         let effects = saved::effects(&self.account.books, run.id).await?;
-        let letter = NewLetter { effects, ..NewLetter::notice(run.origin(), text, secrecy == Secrecy::Own) };
+        let letter = NewLetter::notice(run.origin(), text, secrecy == Secrecy::Own).written_by(talk.shown.id);
+        let letter = NewLetter { effects, quiet: is_beside, ..letter };
         Books::post(&mut *self.account.books.pool.acquire().await?, parent, &letter).await?;
         self.account.nudge(parent);
         Ok(())
+    }
+
+    /// Whether this is only between a person and a helper whose task was done already. Whoever it works for doesn't wait for
+    /// this, and hears of it when it goes on.
+    async fn is_beside(&self, talk: &Talk, run: &Run) -> Result<bool> {
+        if talk.shown.kind != ConversationKind::Helper || !context::is_from_people(self.path(), run.started_at) {
+            return Ok(false);
+        }
+        let is_order = |entry: &&Entry| matches!(&entry.body, Body::Notice { written_by: Some(by), .. } if Some(*by) == talk.shown.parent);
+        let order = self.path().iter().rfind(is_order).map_or(talk.shown.created_at, |order| order.created_at);
+        Ok(self.account.books.was_done_since(talk.shown.id, order).await?)
     }
 
     /// Somebody asked to stop.
     async fn stop(&mut self, talk: &Talk, run: &Run) -> Result<Next> {
         let account = self.account.clone();
         let (books, id) = (&account.books, talk.shown.id);
+        if self.path.is_none() {
+            self.path = Some(books.path(talk.head).await?);
+        }
         for call in books.calls(id).await?.iter().filter(|call| call.state != CallState::Done) {
             self.cancel(call);
             books.call_done(call.id, STOPPED, true, &Extras::default()).await?;
@@ -1006,6 +1034,7 @@ impl Thread {
         let plan = wanted.map(|call| ideas::plan(self.path(), &call.call.input));
         let mut rules = Vec::new();
         let results = calls.into_iter().map(|mut call| {
+            call.extras.record.waited = Some(call.waited).filter(|waited| *waited > 0);
             let place = tools::place_of(&talk.shown, &call.call.input);
             rules.extend(call.extras.rules.drain(..).map(|rules| workspace::rules(&talk.shown, place, &rules)));
             Body::Result {
@@ -1290,7 +1319,8 @@ impl Thread {
             None => false,
         };
         if let Some(question) = question.as_deref().filter(|_| !is_seen && !is_asked && is_theirs) {
-            let has_a_name = for_another || talk.shown.task.is_some();
+            let is_helper = talk.shown.kind == ConversationKind::Helper;
+            let has_a_name = for_another || is_helper || talk.shown.task.is_some();
             let title = match sign_in {
                 Some(sign_in) => sign_in.question(),
                 None if has_a_name => talk.shown.title.clone(),

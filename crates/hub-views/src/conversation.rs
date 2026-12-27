@@ -1497,8 +1497,13 @@ fn readable(input: &Value) -> String {
 
 impl StepKind {
     fn of(tool: &str, input: &Value) -> Self {
+        Self::named(tool, input["what"][0].as_str().unwrap_or_default())
+    }
+
+    /// Of a step with this tool, which opened `place` if it opens something.
+    pub fn named(tool: &str, place: &str) -> Self {
         match tool {
-            "open" => Self::of_place(input["what"][0].as_str().unwrap_or_default()),
+            "open" => Self::of_place(place),
             "agenda" | "save_event" | "delete_event" | "use_calendars" => Self::Calendar,
             "describe_data" | "query" | "change_data" | "run_script" => Self::Data,
             "search_web" => Self::Web,

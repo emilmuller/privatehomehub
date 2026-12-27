@@ -76,6 +76,7 @@ mod standing;
 mod standins;
 mod taken_back;
 mod tasks;
+mod team;
 mod tidy;
 mod timer;
 mod to_dos;

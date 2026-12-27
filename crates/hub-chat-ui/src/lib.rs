@@ -13,6 +13,8 @@
 //!   and may do.
 //! - `acts` is all that a step did on the way to its result, `exactly` what went in and came out, and `how` what an answer
 //!   as a whole took.
+//! - `helpers` is who works on something together, beside a chat or as a page of its own, with the chats of the helpers.
+//!   `crew` is what the hub says about them, and `lanes` the line of time that shows it.
 //! - `watch` is the assistant's browser on the hub while it is used.
 //! - `glance` is what Home says about it, and `page/panel.rs` is the small window that opens over whatever
 //!   somebody does.
@@ -37,6 +39,7 @@ mod changes;
 mod code;
 mod composer;
 mod computers;
+mod crew;
 pub mod days;
 mod deleting;
 mod details;
@@ -49,6 +52,7 @@ mod helpers;
 mod how;
 mod jobs;
 mod json;
+mod lanes;
 pub mod levels;
 mod list;
 mod mention;

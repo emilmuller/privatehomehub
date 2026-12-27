@@ -140,7 +140,7 @@ mod tests {
 
     fn remark() -> Body {
         let plan = WorkPlan::read("1. [x] Read\n2. [ ] Compare").unwrap();
-        Body::Notice { text: show::halfway(&plan), note: String::new(), effects: Default::default() }
+        Body::from_the_hub(show::halfway(&plan), String::new())
     }
 
     #[test]
