@@ -101,33 +101,52 @@ impl Drop for Tasks {
 /// A connection to the home database. No restore point is made while somebody holds one, so keep it only for as long
 /// as it takes.
 pub struct HomeConnection {
-    connection: PoolConnection<Postgres>,
+    /// None once it is closed.
+    connection: Option<PoolConnection<Postgres>>,
     _in_use: OwnedRwLockReadGuard<()>,
+    /// The preview that can be seen on it, with the name of the database. It gets the connection back.
+    shows: Option<(Preview, String)>,
 }
 
 impl HomeConnection {
     /// Closes the connection when it is dropped, so that no setting made on it reaches whoever connects next.
     pub fn close_on_drop(&mut self) {
-        self.connection.close_on_drop();
+        self.shows = None;
+        if let Some(connection) = &mut self.connection {
+            connection.close_on_drop();
+        }
     }
 
     /// Closes the connection and waits until the database has let go of it.
-    pub async fn close(self) -> Result<()> {
-        Ok(self.connection.close().await?)
+    pub async fn close(mut self) -> Result<()> {
+        match self.connection.take() {
+            Some(connection) => Ok(connection.close().await?),
+            None => Ok(()),
+        }
     }
 }
+
+impl Drop for HomeConnection {
+    fn drop(&mut self) {
+        if let (Some((preview, database)), Some(connection)) = (self.shows.take(), self.connection.take()) {
+            preview.keep(database, connection);
+        }
+    }
+}
+
+const OPEN: &str = "only `close` takes the connection, and it takes all of it";
 
 impl Deref for HomeConnection {
     type Target = PgConnection;
 
     fn deref(&self) -> &PgConnection {
-        &self.connection
+        self.connection.as_ref().expect(OPEN)
     }
 }
 
 impl DerefMut for HomeConnection {
     fn deref_mut(&mut self) -> &mut PgConnection {
-        &mut self.connection
+        self.connection.as_mut().expect(OPEN)
     }
 }
 
@@ -224,13 +243,21 @@ impl Home {
     /// While a restore point is made or brought back, nobody can connect for a moment. This waits until that is over.
     pub async fn connection(&self) -> Result<HomeConnection> {
         let _in_use = self.in_use.clone().read_owned().await;
-        let mut connection = self.connect().await?;
-        changes::tell_who(&mut connection, Doer::now()).await?;
-        let mut connection = HomeConnection { connection, _in_use };
-        if let Some(preview) = Preview::shown() {
-            preview.show(self, &mut connection).await?;
-        }
-        Ok(connection)
+        let Some(preview) = Preview::shown() else {
+            let mut connection = self.connect().await?;
+            changes::tell_who(&mut connection, Doer::now()).await?;
+            return Ok(HomeConnection { connection: Some(connection), _in_use, shows: None });
+        };
+        let database = self.database();
+        let connection = match preview.kept(&database).await {
+            Some(connection) => connection,
+            None => {
+                let mut connection = self.connect().await?;
+                preview.show(&database, &mut connection).await?;
+                connection
+            }
+        };
+        Ok(HomeConnection { connection: Some(connection), _in_use, shows: Some((preview, database)) })
     }
 
     async fn connect(&self) -> Result<PoolConnection<Postgres>> {

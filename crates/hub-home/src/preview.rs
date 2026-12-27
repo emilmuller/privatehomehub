@@ -17,13 +17,14 @@ use std::{
 };
 
 use hub_postgres::{quote_name, quote_text};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, Postgres, pool::PoolConnection};
 use uuid::Uuid;
 
 use crate::{
-    Home, HomeConnection, Result,
+    Home, Result,
     changes::without_stamps,
     undo::{self, Change, Recorded},
 };
@@ -44,12 +45,18 @@ pub struct Preview {
     id: Uuid,
     /// By the name of the database.
     drafts: Arc<HashMap<String, Draft>>,
+    /// Connections that show it already, and that nobody needs right now. To open one and to put the changes on top takes
+    /// far longer than most questions, and every part of the hub asks some.
+    kept: Arc<Mutex<HashMap<String, Vec<PoolConnection<Postgres>>>>>,
 }
+
+/// For each database. The others are closed, because everybody who wants something from a database shares a few.
+const MOST_KEPT: usize = 6;
 
 impl Preview {
     pub fn new<'a>(drafts: impl IntoIterator<Item = (&'a Home, Draft)>) -> Self {
         let drafts = drafts.into_iter().map(|(home, draft)| (home.database(), draft)).collect();
-        Self { id: Uuid::now_v7(), drafts: Arc::new(drafts) }
+        Self { id: Uuid::now_v7(), drafts: Arc::new(drafts), kept: Arc::default() }
     }
 
     /// Does this work as if the changes had been made.
@@ -74,15 +81,34 @@ impl Preview {
 
     /// Shows the changes on this connection for as long as it is open. Nothing can be written on it, also if there are no
     /// changes for this database.
-    pub(crate) async fn show(&self, home: &Home, connection: &mut HomeConnection) -> Result<()> {
+    pub(crate) async fn show(&self, database: &str, connection: &mut PoolConnection<Postgres>) -> Result<()> {
         connection.close_on_drop();
-        let mut views = match self.drafts.get(&home.database()) {
+        let mut views = match self.drafts.get(database) {
             Some(draft) => draft.views(connection).await?,
             None => String::new(),
         };
         views += "set default_transaction_read_only = on";
         sqlx::raw_sql(AssertSqlSafe(views)).execute(&mut **connection).await?;
         Ok(())
+    }
+
+    /// Takes back a connection that shows it.
+    pub(crate) fn keep(&self, database: String, connection: PoolConnection<Postgres>) {
+        let mut kept = self.kept.lock();
+        let kept = kept.entry(database).or_default();
+        if kept.len() < MOST_KEPT {
+            kept.push(connection);
+        }
+    }
+
+    /// One that was taken back. It may be gone by now, because a restore point disconnects everybody.
+    pub(crate) async fn kept(&self, database: &str) -> Option<PoolConnection<Postgres>> {
+        loop {
+            let mut connection = self.kept.lock().get_mut(database)?.pop()?;
+            if connection.ping().await.is_ok() {
+                return Some(connection);
+            }
+        }
     }
 }
 
