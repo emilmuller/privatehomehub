@@ -422,7 +422,7 @@ impl App {
             start_by_itself: StartByItself::of(config)?.map(Arc::new),
             passwords: Arc::new(secrets.passwords(identity)?),
             passkeys: Arc::new(passkeys::Passkeys::new(&identity.key())?),
-            restore: Arc::new(Restore::new(data.to_owned())),
+            restore: Arc::new(Restore::new(data.to_owned(), config.postgres_programs.clone())),
             crashes,
             logins: Arc::default(),
             arrivals: Arc::default(),

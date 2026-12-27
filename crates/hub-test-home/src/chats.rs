@@ -88,8 +88,9 @@ impl Phone {
     }
 
     async fn sees(&self, look: impl Fn(&View) -> bool) -> anyhow::Result<()> {
+        // Normally this takes a moment, but on GitHub's Windows computers 30 seconds were not always enough.
         let mut view = self.chats.view();
-        let found = tokio::time::timeout(Duration::from_secs(30), view.wait_for(|view| look(view))).await;
+        let found = tokio::time::timeout(Duration::from_secs(120), view.wait_for(|view| look(view))).await;
         found
             .with_context(|| format!("the chats do not get on: {:#?}", self.chats.view().borrow().chats.first()))??;
         Ok(())

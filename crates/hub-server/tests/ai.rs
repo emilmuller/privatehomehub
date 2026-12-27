@@ -48,6 +48,7 @@ use hub_client::{
             },
             handling::{CameFrom, Handled, Handling, Outcome, Reading},
             record::{self, Did, Record},
+            team::{Member, SpanKind, Team},
         },
         apps::{Access, Allowed},
         attachments::{Attachable, ChangeAttachments},
@@ -1570,6 +1571,109 @@ async fn helpers_write_to_each_other_and_to_the_chat() {
     hub.running.stop().await.unwrap();
 }
 
+/// A person can write to a helper themselves. Whoever it works for hears of that with its report. If it had finished already,
+/// nobody waits for it, so the chat only hears of it when it goes on.
+#[tokio::test]
+async fn a_person_writes_to_a_helper() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| {
+        let last = seen.last();
+        match () {
+            // The report repeats what the person has written, so it comes first.
+            () if last.contains("“Ferries” finished") => say("Take one of the two."),
+            () if last.contains("Thanks") => say("Good trip!"),
+            () if last.contains("Compare the ferries") => {
+                call("delegate", json!({ "title": "Ferries", "task": "find the ferries" }))
+            }
+            () if last.contains("Only the fast ones") => say("There are two fast ones."),
+            () if last.contains("find the ferries") => {
+                Say { text: "Let me look at all".into(), slowly: Some(Duration::from_secs(60)), ..Say::default() }
+            }
+            () if last.contains("Which one is cheaper?") => say("The one at nine."),
+            () => say("OK"),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    ai.say(id, "Compare the ferries").await.unwrap();
+    until_idle(&ai, id).await;
+    let helper = ai.helpers(id).await.unwrap().remove(0).conversation.id;
+    let is_writing = |details: &ConversationDetails| details.draft.is_some();
+    until(&ai, helper, "that it works", is_writing).await;
+    let lanes = |team: &Team| -> Vec<(String, Vec<SpanKind>, bool)> {
+        let lane = |member: &Member| {
+            let is_open = member.spans.last().is_some_and(|span| span.until.is_none());
+            (member.is.conversation.title.clone(), member.spans.iter().map(|span| span.what).collect(), is_open)
+        };
+        team.members.iter().map(lane).collect()
+    };
+    let now = ai.team(id).await.unwrap();
+    assert_eq!(lanes(&now)[1], ("Ferries".into(), vec![SpanKind::Writes], true));
+
+    ai.say(helper, "Only the fast ones").await.unwrap();
+    let last = |details: &ConversationDetails, text: &str| answers(details).last().is_some_and(|last| last == text);
+    until(&ai, id, "the report", |details| last(details, "Take one of the two.") && has_stopped(details)).await;
+    let find = |words: &str| {
+        let seen = model.seen.lock();
+        let found = seen.iter().rfind(|seen| Seen((*seen).clone()).last().contains(words));
+        Seen(found.unwrap_or_else(|| panic!("nobody read “{words}”")).clone()).last()
+    };
+    let words = find("They have written this to you directly");
+    assert!(words.contains("Only the fast ones"), "{words}");
+    let report = find("“Ferries” finished");
+    assert!(report.contains("the person has written to it directly: “Only the fast ones”]"), "{report}");
+    assert!(report.contains("There are two fast ones."), "{report}");
+
+    // It was done, so the chat doesn't answer. But it knows when it goes on.
+    ai.say(helper, "Which one is cheaper?").await.unwrap();
+    until(&ai, helper, "the answer", |details| last(details, "The one at nine.") && has_stopped(details)).await;
+    let news = ai.notifications().await.unwrap();
+    assert!(news.iter().any(|news| news.text == "The one at nine." && news.conversation == Some(helper)), "{news:?}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let chat = ai.conversation(id).await.unwrap();
+    assert!(last(&chat, "Take one of the two.") && has_stopped(&chat));
+    ai.say(id, "Thanks").await.unwrap();
+    let chat = until(&ai, id, "the end", |details| last(details, "Good trip!") && has_stopped(details)).await;
+    let heard = chat.entries.iter().find_map(|entry| match &entry.body {
+        EntryBody::Notice { text, report: Some(report), .. } if text == "Your messages with “Ferries”" => {
+            Some(report)
+        }
+        _ => None,
+    });
+    assert_eq!(heard.unwrap(), "They wrote: “Which one is cheaper?”\n\nThe helper answered: The one at nine.");
+
+    // Who wrote to whom, and when each of them did what.
+    let team = ai.team(helper).await.unwrap();
+    let said: Vec<_> = team.messages.iter().map(|one| (one.from, one.to, one.text.as_str())).collect();
+    let (me, chat) = (None, Some(id));
+    assert_eq!(
+        said,
+        [
+            (me, id, "Compare the ferries"),
+            (chat, helper, "find the ferries"),
+            (me, helper, "Only the fast ones"),
+            (Some(helper), id, "There are two fast ones."),
+            (me, helper, "Which one is cheaper?"),
+            (Some(helper), id, "They wrote: “Which one is cheaper?” The helper answered: The one at nine."),
+            (me, id, "Thanks"),
+        ]
+    );
+    use SpanKind::{Thinks, Works, Writes};
+    let [chat, helper] = &lanes(&team)[..] else { panic!("{team:?}") };
+    assert_eq!((&chat.1[..], chat.2), (&[Thinks, Works, Writes, Writes, Writes][..], false));
+    assert_eq!((helper.1.as_slice(), helper.2), (&[Writes, Writes, Writes][..], false));
+    let steps = &team.members[0].spans[1].steps;
+    assert_eq!((steps[0].tool.as_str(), steps.len()), ("delegate", 1));
+    assert!(
+        team.members.iter().flat_map(|one| &one.spans).all(|span| span.until.is_some_and(|until| until >= span.from))
+    );
+    let at_work = ai.at_work().await.unwrap();
+    assert_eq!(at_work.iter().map(|team| team.members[0].is.conversation.id).collect::<Vec<_>>(), [id]);
+    hub.running.stop().await.unwrap();
+}
+
 /// Some work would take long to explain. Then a helper reads what the one that it helps has read, and the provider still
 /// remembers all of that.
 #[tokio::test]
@@ -1635,6 +1739,11 @@ async fn a_helper_can_begin_with_everything_that_the_chat_knows() {
     let friend = ai.conversation(helpers[0].conversation.id).await.unwrap();
     let said: Vec<_> = friend.entries.iter().map(|entry| format!("{:?}", entry.body)).collect();
     assert!(said[0].contains("say the code word") && !said.concat().contains("Ask someone"), "{said:?}");
+    let team = ai.team(id).await.unwrap();
+    let told = |one: Uuid| {
+        team.messages.iter().filter(|said| said.to == one).map(|said| said.text.as_str()).collect::<Vec<_>>()
+    };
+    assert_eq!(told(friend.conversation.id), ["say the code word"]);
 
     // In another hub, it still knows the same.
     let copy = ai.copy_conversation(id).await.unwrap();
@@ -5291,12 +5400,12 @@ async fn it_says_what_is_new_in_a_chat_unless_somebody_has_it_in_front_of_them()
     let told = async || ai.notifications().await.unwrap().into_iter().map(|news| (news.text, news.conversation));
     let asks = |details: &ConversationDetails| details.conversation.state == ConversationState::Waiting;
 
-    ai.looks_at(Some(id)).await.unwrap();
+    ai.looks_at(&[id]).await.unwrap();
     ai.say(id, "Please ask me").await.unwrap();
     until(&ai, id, "a question", asks).await;
     assert_eq!(told().await.count(), 0, "it is in front of them");
 
-    ai.looks_at(None).await.unwrap();
+    ai.looks_at(&[]).await.unwrap();
     ai.say(id, "Blue").await.unwrap();
     until_idle(&ai, id).await;
     next_event(&mut events, |event| matches!(event, AiEvent::Notification { .. })).await;
@@ -5306,7 +5415,7 @@ async fn it_says_what_is_new_in_a_chat_unless_somebody_has_it_in_front_of_them()
     assert_eq!(told().await.next(), Some(("Red or blue?".to_owned(), Some(id))));
 
     // An app that has lost the connection cannot take it back.
-    ai.looks_at(Some(id)).await.unwrap();
+    ai.looks_at(&[id]).await.unwrap();
     drop(events);
     ai.say(id, "Red").await.unwrap();
     for _ in 0..100 {

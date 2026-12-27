@@ -171,6 +171,39 @@ pub fn is_for_a_helper(text: &str) -> bool {
     text.starts_with(HELPS)
 }
 
+/// Goes with what a person writes to a helper, which would take it for the word of whoever it works for otherwise.
+pub const WRITTEN_TO_A_HELPER: &str = "[They have written this to you directly, not to the assistant that you help, and they \
+read what you write here. If you are not done with your task, answer them in a sentence or two and use your next tool in the \
+same step, because your work ends when you write without using one. When your task is done, your last answer still goes to the \
+assistant and needs everything that it asked for.]";
+
+const TOLD: &str = "[While the helper worked, the person has written to it directly: ";
+
+/// A report about work in which a person had a say. Whoever gets it has not heard that before.
+pub fn with_words(words: &[String], answer: &str) -> String {
+    format!("{TOLD}{}]\n\n{answer}", quoted(words))
+}
+
+fn quoted(words: &[String]) -> String {
+    let words: Vec<_> = words.iter().map(|one| format!("“{}”", tools::cut(one, LONGEST_WORDS))).collect();
+    words.join(", ")
+}
+
+const LONGEST_WORDS: usize = 2_000;
+
+const BESIDE: &str = "The person has written to your helper “";
+
+/// How the AI hears of what a person and a helper have said to each other after its task was done. It hears it only when it
+/// goes on, so there is nothing to answer.
+pub fn beside(title: &str, words: &[String], answer: &str) -> String {
+    format!(
+        "{BESIDE}{title}{END_OF_WORDS}[That was after it had finished, directly and not here. They have read its answer \
+         already, so don't repeat it. If it changes a result that you have used, go by the new one.]\n\nThey wrote: \
+         {}\n\nThe helper answered: {answer}",
+        quoted(words)
+    )
+}
+
 const MESSAGE: &str = "Message from “";
 
 /// Who writes a [`message`], for whoever gets it.
@@ -267,7 +300,13 @@ fn notice(text: &str, effects: &Effects) -> EntryBody {
         && let Some((headline, report)) = helper.split_once(".\n\n")
         && Ending::ALL.iter().any(|ending| headline.ends_with(ending.words()))
     {
-        return folded(format!("{HELPER}{headline}"), report);
+        // The person knows what they have written there.
+        let told = report.strip_prefix(TOLD).and_then(|report| report.split_once("]\n\n"));
+        return folded(format!("{HELPER}{headline}"), told.map_or(report, |(_, report)| report));
+    }
+    if let Some((name, said)) = text.strip_prefix(BESIDE).and_then(|text| text.split_once(END_OF_WORDS)) {
+        let said = said.split_once("]\n\n").map_or(said, |(_, said)| said);
+        return folded(format!("Your messages with “{name}”"), said);
     }
     if let Some((name, said)) = text.strip_prefix(MESSAGE).and_then(|text| text.split_once(END_OF_WORDS)) {
         // What the hub says about it is only for the AI.
@@ -288,6 +327,14 @@ fn notice(text: &str, effects: &Effects) -> EntryBody {
         return EntryBody::Notice { text: hidden::text(headline), report, effects: Effects::default() };
     }
     EntryBody::Notice { text: text.to_owned(), report: None, effects: Effects::default() }
+}
+
+/// The words of what one conversation sent to another one, without what is only for the AI.
+pub fn words(text: &str) -> String {
+    match notice(text, &Effects::default()) {
+        EntryBody::Notice { text, report, .. } => report.unwrap_or(text),
+        _ => text.to_owned(),
+    }
 }
 
 /// Why the AI works on something that nobody asked for right now, in one line for people: what it heard from the hub.

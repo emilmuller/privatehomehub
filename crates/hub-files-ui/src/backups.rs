@@ -258,10 +258,9 @@ impl BackupsPage {
         let style = cx.style();
         let c = &style.colors;
         let id = backup.id;
-        let state = &backup.state;
         let text = backups::state(backup, &ZonedDateTime::now(), region());
-        let front = match (&state.problem, running) {
-            (Some(_), _) => row_icon(Icon::Warning, cx).text_color(c.critical).into_any_element(),
+        let front = match (backups::needs_attention(backup), running) {
+            (true, _) => row_icon(Icon::Warning, cx).text_color(c.critical).into_any_element(),
             (_, true) => {
                 let ring = progress_ring(("copying", id.as_u128() as usize), px(20.), cx);
                 div().flex_none().w(px(24.)).flex().justify_center().child(ring).into_any_element()
@@ -311,8 +310,8 @@ impl BackupsPage {
         let rows = overview.backups.iter().enumerate();
         let rows: Vec<_> = rows.map(|(n, it)| (it.id, self.backup(it, n == 0, running, cx))).collect();
         let rows = in_order("backups", px(0.), rows);
-        let about = backups::about_backups(overview).into_iter();
-        let details = about.fold(DetailRows::new(), |rows, (name, words)| rows.lines(name, [words]));
+        let about = backups::about_backups(overview, &ZonedDateTime::now(), region()).into_iter();
+        let details = about.fold(DetailRows::new(), |rows, (name, words)| rows.lines(name, words));
         let card = Card::new().flush().child(rows).child(Details::new("details", details));
         Some(div().flex().flex_col().gap(px(10.)).pt(px(12.)).child(head).child(card).into_any_element())
     }

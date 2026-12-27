@@ -33,7 +33,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, CARD_EDGE, Card, Icon, Notice, Reachable, Scrolls, StyledText, Tone,
-    fold_arrow, motion::Appears, note_width, progress_ring, row, row_icon, section, smooth,
+    fold_arrow, note_width, progress_ring, row, row_icon, section, smooth,
 };
 use hub_views::models::{sources::Source, uses::Pays};
 
@@ -404,13 +404,12 @@ impl Setup {
                     .max_w_full()
                     .child(self.adding(adding, cx))
                     .child(self.trouble())
-                    .appears("adding")
                     .into_any_element(),
             ),
             None if self.settings.ready().is_none() => Some(self.waiting(cx)),
             None => {
                 let sources = div().w_full().max_w(px(620.)).child(self.sources(Vec::new(), cx));
-                Some(sources.appears("sources").into_any_element())
+                Some(sources.into_any_element())
             }
         };
         let is_asking = self.adding.as_ref().is_some_and(Adding::is_asking) || self.is_saving;
@@ -436,8 +435,7 @@ impl Setup {
                             .gap(px(6.))
                             .child(div().pb(px(16.)).child(AssistantIcon::new("setup", px(60.)).working(is_asking)))
                             .child(div().text_title(&style).child(title))
-                            .child(div().text_note(&style).text_center().child(words))
-                            .appears("title"),
+                            .child(div().text_note(&style).text_center().child(words)),
                     )
                     .children(below),
             )

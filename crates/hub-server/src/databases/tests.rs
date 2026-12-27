@@ -1,16 +1,21 @@
 //! Taking things out of a database and bringing them to another one works without knowing what the tables are for. So here is
 //! a row in every one of them, also in those that nobody thought of.
+//!
+//! No hub is running here: it would tidy up rows that mean nothing to it, and add some of its own.
 
-mod common;
+use std::collections::HashMap;
 
-use std::collections::{HashMap, HashSet};
-
-use common::{TestHub, family, owner};
-use hub_client::protocol::{Audience, data::DataCopy};
+use clap::Parser;
 use hub_home::{Home, bring, take};
+use hub_live::Live;
+use hub_protocol::{Audience, data::DataCopy};
 use regex::{Captures, Regex};
 use sqlx::{AssertSqlSafe, FromRow, PgConnection};
+use tempfile::TempDir;
 use uuid::Uuid;
+
+use super::Databases;
+use crate::{Config, secrets::Secrets};
 
 /// What a column needs that doesn't take just anything, as SQL. A new table that fails here needs a line.
 const EXAMPLES: [(&str, &str, &str); 4] = [
@@ -90,8 +95,8 @@ impl Column {
     }
 }
 
-/// Puts a row into every table. Returns their names.
-async fn fill(db: &mut PgConnection) -> HashSet<String> {
+/// Puts a row into every table. Returns the id that each of them has, if it has one.
+async fn fill(db: &mut PgConnection) -> HashMap<String, Uuid> {
     let columns: Vec<Column> = sqlx::query_as(COLUMNS).fetch_all(&mut *db).await.unwrap();
     let ids: HashMap<String, Uuid> = columns.iter().map(|column| (column.table.clone(), Uuid::now_v7())).collect();
     let mut rows = String::from("begin; set constraints all deferred;");
@@ -112,7 +117,7 @@ async fn fill(db: &mut PgConnection) -> HashSet<String> {
     if let Err(error) = sqlx::raw_sql(AssertSqlSafe(rows.clone())).execute(&mut *db).await {
         panic!("{error}. If it is about a new table, say in EXAMPLES what a row of it needs\n{rows}");
     }
-    ids.into_keys().collect()
+    ids
 }
 
 /// The rows of each table. Whoever has something already gets a new one with another id.
@@ -133,33 +138,38 @@ async fn everything(home: &Home) -> DataCopy {
     take(home, Uuid::nil(), Audience::Private, &[]).await.unwrap()
 }
 
-/// A copy of a row of every table. What the hub has put there itself isn't in it, because every hub has that.
+/// A copy of a row of every table, without what every hub begins with.
 async fn filled(home: &Home) -> DataCopy {
-    let before = everything(home).await;
-    let before: HashSet<&str> = before.tables.iter().flat_map(|table| &table.rows).map(|row| row.get()).collect();
-    let tables = fill(&mut *home.connection().await.unwrap()).await;
+    let ids = fill(&mut *home.connection().await.unwrap()).await;
     let mut copy = everything(home).await;
-    copy.tables.iter_mut().for_each(|table| table.rows.retain(|row| !before.contains(row.get())));
+    let is_from_here = |row: &str| row.contains(r#""x""#) || ids.values().any(|id| row.contains(&id.to_string()));
+    copy.tables.iter_mut().for_each(|table| table.rows.retain(|row| is_from_here(row.get())));
     let empty: Vec<_> = copy.tables.iter().filter(|table| table.rows.is_empty()).map(|table| &table.name).collect();
-    assert_eq!((copy.tables.len(), empty), (tables.len(), vec![]), "the assistant sees all of it");
+    assert_eq!((copy.tables.len(), empty), (ids.len(), vec![]), "the assistant sees all of it");
     copy
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_row_of_every_table_comes_along() {
-    let (hub, other) = tokio::join!(TestHub::start(), TestHub::start());
-    let ((emil, anna), there) = tokio::join!(family(&hub), owner(&other));
-    let (emil, anna, there) = tokio::try_join!(emil.me(), anna.me(), there.me()).unwrap();
-    let open = async |hub: &TestHub, user: Uuid| hub.running.private_homes().open(user).await.unwrap().home;
-    let (mine, hers, elsewhere) =
-        tokio::join!(open(&hub, emil.user_id), open(&hub, anna.user_id), open(&other, there.user_id));
-    let family = hub.running.home();
-    let (ours, private) = (filled(family).await, filled(&mine).await);
+/// What the family has, and what two accounts have for themselves.
+struct Homes {
+    family: Home,
+    one: Home,
+    another: Home,
+}
+
+impl Homes {
+    async fn of(databases: &Databases) -> Self {
+        let private = async || databases.private_homes.open(Uuid::now_v7()).await.unwrap().home;
+        Self { family: databases.home.clone(), one: private().await, another: private().await }
+    }
+}
+
+async fn comes_along(here: Homes, there: Homes) {
+    let (family, private) = (filled(&here.family).await, filled(&here.one).await);
     let ways = [
-        (&ours, other.running.home(), true),
-        (&private, &elsewhere, true),
+        (&family, &there.family, true),
+        (&private, &there.one, true),
         // It is still there where it was, so it can't have the same ids.
-        (&private, &hers, false),
+        (&private, &here.another, false),
     ];
     for (copy, to, is_exact) in ways {
         let brought = bring(to, copy).await.unwrap();
@@ -172,6 +182,27 @@ async fn a_row_of_every_table_comes_along() {
             }
         }
     }
-    let (hub, other) = tokio::join!(hub.running.stop(), other.running.stop());
-    hub.and(other).unwrap();
+}
+
+#[derive(Parser)]
+struct Arguments {
+    #[command(flatten)]
+    config: Config,
+}
+
+async fn open() -> (Databases, TempDir) {
+    let folder = tempfile::tempdir().unwrap();
+    let config = Config { database_url: None, ..Arguments::parse_from(["homehub"]).config };
+    let secrets = Secrets::open(folder.path()).unwrap();
+    (Databases::open(&config, folder.path(), &secrets, &Live::default()).await.unwrap(), folder)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_of_every_table_comes_along() {
+    let ((here, _files), (there, _others)) = tokio::join!(open(), open());
+    // By itself, so that the databases are closed even if it fails.
+    let test = tokio::spawn(comes_along(Homes::of(&here).await, Homes::of(&there).await)).await;
+    let (here, there) = tokio::join!(here.close(), there.close());
+    test.unwrap();
+    here.and(there).unwrap();
 }

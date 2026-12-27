@@ -26,9 +26,11 @@ It goes softly from one look to the next. `App::set_look_glides` says how for th
 
 ## Something can move, grow and fade as a whole, also while it goes
 
-`posed(id, child)` shows an element in a `Pose`: how large, how far from its place and how clear. It gets there with a curve or a spring, comes from another pose (`comes`), and goes to one when it's taken away (`goes`). The element is built, laid out and painted once. `fast/pose.rs` then changes what was painted on its way to the screen, so a popover that comes out of a button costs no view, and whoever closes one has nothing to keep until it's gone: its last picture is painted again.
+`posed(id, child)` shows an element in a `Pose`: how large, how far from its place and how clear. It gets there with a curve or a spring, comes from another pose when it is new (`comes`) or when the page says so (`starts`), and goes to one when it's taken away (`goes`). The element is built, laid out and painted once. `fast/pose.rs` then changes what was painted on its way to the screen, so a popover that comes out of a button costs no view, and whoever closes one has nothing to keep until it's gone: its last picture is painted again.
 
-Something that goes together with a posed element around it doesn't go in its own way, so a menu doesn't fade out of a window that is closing. `goes_from_within` is for the parts of a list, which only do it while the list itself stays. `Window::exchange_all_in` says that an element shows something else now, and nothing that was in it goes in its own way.
+Something that goes together with a posed element around it doesn't go in its own way, so a menu doesn't fade out of a window that is closing. `goes_from_within` is for the parts of a list, which only do it while the list itself stays. `goes_if` is for a page that decides in the frame in which something is gone: `MayLeave` says whether it was deleted, or only scrolled out of view. `Window::exchange_all_in` says that an element shows something else now, and nothing that was in it goes in its own way.
+
+What lies at the edge of a list is only painted as far as it is in view. If it comes from far away or changes its size a lot, `comes_into_view` also paints the rest while it moves, so it isn't cut off on the way. It's still never seen outside of the list, and only what is in view can be clicked.
 
 `swells_when_pressed` makes an element a few pixels wider while somebody holds the mouse button on it, as the glass of a button does. It has a hitbox of its own for that, and builds nothing either.
 
@@ -121,6 +123,14 @@ gpui-fast paints what is in a box that scrolls once, into tiles, and only moves 
 - `Window::with_id_beside` is for what an element draws around what it holds, such as the bar of a box that scrolls. If the bar fades, that isn't something that moves in the box, which would have to be painted again.
 - `ListState::is_past` says whether a list is scrolled past one of its items. A view that asks for the offset is built for each step, and one that only asks this is built when the answer changes. It is `Read::Past` in `src/fast/layers/invalidate.rs`.
 - The tests are in `src/fast/tests/layers.rs`, `layers_lists.rs` and `page_parts.rs`.
+
+## A list that follows its end glides there
+
+A `list` in `FollowMode::Tail` jumped to its end as soon as something was added there, so each new message moved the whole chat up at once. With this change it goes there on a spring. What is added meanwhile, such as the next line of an answer, only gives the spring more to do. The list moves as it does with a wheel, so its layer goes there and no row is built. What is still at the end stays where it is. Nothing glides in the list's first half second, when it gets another width, or with reduced motion, and whoever scrolls up stops it. It is in `src/fast/list_follow.rs`.
+
+- `Window::grows` is for a row that makes room by itself, a little more in each frame. The list goes along with that at once.
+- `Window::moves_end_of_list` is for something in front of the end of the list, such as a field in which somebody writes, that gets higher or lower.
+- The tests are in `src/fast/tests/list_follow.rs`.
 
 ## A window that moves isn't built again
 

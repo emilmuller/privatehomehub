@@ -70,10 +70,12 @@ pub async fn look_back(account: &Arc<Account>) -> anyhow::Result<Duration> {
     if is_busy.fetch_one(pool).await? {
         return Ok(BUSY);
     }
+    // What went wrong for a helper is in its report, and so in the chat that it works for.
     let next = format!(
         "select c.id, c.title, c.model, c.private, c.head_id as head, c.seen_back_to, e.created_at as ended_at
          from conversations c join entries e on e.id = c.head_id
-         where c.kind in {TALKS} and c.state = 'idle' and not c.from_outside and c.seen_back_to is distinct from c.head_id
+         where c.kind in {TALKS} and c.kind <> 'helper' and c.state = 'idle' and not c.from_outside
+             and c.seen_back_to is distinct from c.head_id
          order by e.created_at limit 1"
     );
     loop {

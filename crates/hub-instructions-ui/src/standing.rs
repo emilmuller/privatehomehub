@@ -5,7 +5,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Div, Role, Stateful, Window, div, px};
 use hub_app::{AccessChip, Fact, Loaded, Standing, StandingKind, Standings, ThereFor};
 use hub_client::protocol::Audience;
-use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, Reachable, StyledText, heading_with, leads_to, row, smooth};
+use hub_ui::{
+    ActiveStyle, Button, CARD_EDGE, Card, Reachable, StyledText, heading_with, in_order, leads_to, row, smooth,
+};
 
 /// What is there for this, and what is there for that. It has no height if there is nothing.
 pub fn below(why: ThereFor, all: &Standings, cx: &App) -> AnyElement {
@@ -69,9 +71,9 @@ pub fn on_their_own(all: &Standings, cx: &App) -> Vec<AnyElement> {
                 let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| (kind.open)(id, cx);
                 let line = leads_to(line, ("open-standing", number), one.title.clone(), open, cx);
                 let below = below(ThereFor::Standing(id), all, cx);
-                div().child(line).child(div().pl(CARD_EDGE + px(34.)).pr(CARD_EDGE).child(below))
+                (id, div().child(line).child(div().pl(CARD_EDGE + px(34.)).pr(CARD_EDGE).child(below)))
             });
-            Card::new().flush().children(rows.collect::<Vec<_>>()).into_any_element()
+            Card::new().flush().child(in_order(("standing", at), px(0.), rows)).into_any_element()
         });
         let open_all = Button::new(("open-all", at), "Open all").small().on_click(move |_, _, cx| (kind.open_all)(cx));
         let sign = AccessChip::for_all_of(("standing-seen", at), Audience::Private, [Fact::in_the_database()], cx);

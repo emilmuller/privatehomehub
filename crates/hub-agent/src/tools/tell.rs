@@ -88,7 +88,8 @@ impl Job for Tell {
         }
         books.mark(id, &secrecy).await?;
         books.knows_from(id, me.shown.id).await?;
-        let letter = NewLetter::notice(work.origin, show::message(&from, writer, text), secrecy == Secrecy::Own);
+        let text = show::message(&from, writer, text);
+        let letter = NewLetter::notice(work.origin, text, secrecy == Secrecy::Own).written_by(me.shown.id);
         Books::post(&mut *books.pool.acquire().await?, id, &letter).await?;
         account.nudge(id);
         if input.wait {

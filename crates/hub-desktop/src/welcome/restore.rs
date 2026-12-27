@@ -99,7 +99,12 @@ impl Welcome {
         let restore = async move { hub.restore(&link, place, Secret::new(key)).await };
         self.wait_for(restore, window, cx, |this, (hub, restored), window, cx| {
             this.form.set(Ask::RecoveryKey, "", window, cx);
+            // It is the hub that broke, so the app may know who sits here. Their password works in any case, while the
+            // backup can be older than their PIN.
+            let mut known = this.people.iter().filter(|known| known.person.hub.key == hub.key());
+            this.who = known.next().filter(|_| known.next().is_none()).cloned();
             this.show_sign_in(hub, window, cx);
+            this.use_password(window, cx);
             // The hub they were about to set up is gone.
             this.before.clear();
             this.restored = Some(restored);

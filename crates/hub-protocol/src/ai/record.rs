@@ -20,6 +20,9 @@ pub struct Record {
     /// How long the step took, once it is over. Waiting for a person doesn't count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub milliseconds: Option<u64>,
+    /// How long it waited for a person before that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waited: Option<u64>,
     /// The whole output, when it was too long for the AI and only a part went there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub whole: Option<Kept>,

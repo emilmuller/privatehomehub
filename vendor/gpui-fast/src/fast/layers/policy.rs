@@ -383,12 +383,10 @@ pub(crate) fn decide(
                     () if layer.policy.surfaces_without_layer => {
                         Some("something in it is placed by the system".into())
                     }
-                    () if leapt => Some("it moves by more than what is seen of it".into()),
-                    () if streak < PROMOTE_AFTER_SCROLLED_FRAMES => {
-                        Some("it only just began to scroll".into())
-                    }
                     // It was tried before, and that reason stays.
-                    () => None,
+                    () if demoted_until.is_some() || retry_at.is_some_and(|at| frame < at) => None,
+                    () if leapt => Some("it moves by more than what is seen of it".into()),
+                    () => Some("it only just began to scroll".into()),
                 };
             };
             if ineligible {
