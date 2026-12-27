@@ -16,7 +16,7 @@ use std::{
 };
 
 use futures::future::BoxFuture;
-use hub_home::{Draft, Home, HomeError, Preview, PrivateHomes, changes::Deed};
+use hub_home::{Draft, Home, HomeError, Preview, PrivateHomes, changes::Deed, undo::NewTable};
 use hub_homes::Homes;
 use hub_protocol::{
     Audience, Person, Role,
@@ -467,6 +467,17 @@ pub async fn told(homes: &[(Audience, Home)], draft: &Draft, preview: &Preview, 
         days.extend(preview.shows(days_of_events(home, &mentioned)).await?);
     }
     Ok(Told { things, more, days: days.into_iter().collect() })
+}
+
+/// Says what would be in tables that nobody has made yet, and what each of them is for. `homes` as for [`told`].
+pub async fn told_of_new_tables(homes: &[(Audience, Home)], tables: &[NewTable], zone: &TimeZone) -> Result<Told> {
+    let rows: Vec<Vec<Row>> = tables.iter().map(|table| table.rows.iter().map(Row::read).collect()).collect();
+    let names = names(homes, &rows).await?;
+    let mut things: Vec<ChangedThing> =
+        tables.iter().zip(&rows).flat_map(|(table, rows)| words::new_table(table, rows, &names, zone)).collect();
+    let all = tables.iter().map(|table| 1 + table.how_many).sum::<usize>();
+    things.truncate(THINGS);
+    Ok(Told { more: all - things.len(), things, days: Vec::new() })
 }
 
 async fn days_of_events(home: &Home, ids: &[Uuid]) -> Result<Vec<Date>> {

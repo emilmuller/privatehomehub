@@ -52,7 +52,7 @@ use hub_client::{
         calendar::{
             Calendar, CalendarContent, CalendarDetails, Event, EventDetails, Guest, NewCalendar, Participant, Reply,
         },
-        changes::{self, How},
+        changes::{self, ChangedThing, How, Said},
         contacts::{Contact, Way, Ways},
         customize::{CustomizationState, Customize},
         features::FeatureState,
@@ -728,6 +728,18 @@ async fn private_things_stay_private_and_leaving_needs_permission() {
                 let look = json!({ "database": "home", "sql": "select name from entities where kind = 'note'" });
                 Say { calls: vec![("change_data", write("allowed")), ("query", look)], ..Say::default() }
             }
+            () if last.contains("write down sizes") => call(
+                "change_data",
+                json!({
+                    "database": "home", "summary": "Keep track of sizes",
+                    "statements": [
+                        "create table sizes (id uuid primary key references entities, shoes text, note text)",
+                        "comment on table sizes is 'What size people wear'",
+                        "insert into sizes (id, shoes) select id, '43' from people join entities using (id)
+                         where name like 'Emil%'",
+                    ],
+                }),
+            ),
             () if last.contains("open a page") => call("open", json!({ "what": ["http://127.0.0.1:9/?a=surprise"] })),
             () if last.contains("run a script") => call(
                 "run_script",
@@ -778,6 +790,27 @@ async fn private_things_stay_private_and_leaving_needs_permission() {
     ai.answer(waiting.calls[0].id, &Answer::AllowOnce).await.unwrap();
     let last = results(&until_idle(&ai, id).await).pop().unwrap();
     assert!(!last.1 && last.0.contains("allowed"), "{last:?}");
+
+    // Whoever has to allow a new table reads what it is for and what would be in it, and not only its code.
+    ai.say(id, "Please write down sizes").await.unwrap();
+    let waiting =
+        until(&ai, id, "a question", |details| details.conversation.state == ConversationState::Waiting).await;
+    let Some(WaitsFor::Approval { preview, question, .. }) = &waiting.calls[0].waits_for else { panic!("{waiting:?}") };
+    assert!(question.ends_with("Keep track of sizes"), "{question}");
+    let told = |thing: &ChangedThing| {
+        let fields = thing.fields.iter().map(|field| (field.name.clone(), field.became.clone()));
+        (thing.name.clone(), thing.how, fields.collect::<Vec<_>>())
+    };
+    let text = |text: &str| Some(Said::Text(text.into()));
+    assert_eq!(
+        preview.as_ref().unwrap().things.iter().map(told).collect::<Vec<_>>(),
+        [
+            ("Sizes".into(), How::Added, vec![("Contains".into(), text("What size people wear"))]),
+            ("Emil Müller".into(), How::Changed, vec![("Shoes".into(), text("43"))]),
+        ]
+    );
+    ai.answer(waiting.calls[0].id, &Answer::Deny { text: "Not now".into() }).await.unwrap();
+    until_idle(&ai, id).await;
 
     // A web address can carry something out as well, and a script gets no further than a direct call.
     ai.say(id, "Now open a page").await.unwrap();
