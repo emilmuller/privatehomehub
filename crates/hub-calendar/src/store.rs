@@ -457,13 +457,21 @@ impl Store {
         Ok(())
     }
 
-    /// Takes away a calendar that is with other people from now on. Whoever cannot see it any more does not find it or
-    /// what is in it among the last changes either.
-    pub async fn give_away_calendar(&self, id: Uuid) -> Result<()> {
+    /// Takes away a calendar that these people should not see any more, because it is only with others from now on, or
+    /// because another home no longer shares it. They do not find it or what was in it among the last changes either.
+    pub async fn forget_calendar(&self, id: Uuid) -> Result<()> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
-        let mut gone: Vec<Uuid> =
-            sqlx::query_scalar("select id from events where calendar_id = $1").bind(id).fetch_all(&mut *tx).await?;
+        // Some of its events can have been deleted before.
+        let mut gone: Vec<Uuid> = sqlx::query_scalar(
+            "select id from events where calendar_id = $1
+             union
+             select (coalesce(was, became) ->> 'id')::uuid from hub.changes
+             where tab = 'events' and $1::text in (was ->> 'calendar_id', became ->> 'calendar_id')",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
         gone.push(id);
         sqlx::query("delete from calendars where id = $1").bind(id).execute(&mut *tx).await?;
         hub_home::forget_about(&mut tx, &gone).await?;

@@ -368,8 +368,9 @@ pub(crate) async fn forget(pool: PgPool, in_use: Gate) {
     const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
     loop {
         let using = in_use.clone().read_owned().await;
-        for table in ["hub.changes", "hub.undone", "hub.activity"] {
-            let forget = format!("delete from {table} where at < now() - interval '{KEPT} days'");
+        for (table, days) in [("hub.changes", KEPT), ("hub.undone", KEPT), ("hub.activity", KEPT), ("hub.forgotten", 1)]
+        {
+            let forget = format!("delete from {table} where at < now() - interval '{days} days'");
             match sqlx::query(sqlx::AssertSqlSafe(forget)).execute(&pool).await {
                 Err(sqlx::Error::PoolClosed) => return,
                 Err(error) => tracing::warn!("Old changes cannot be forgotten yet: {error}"),

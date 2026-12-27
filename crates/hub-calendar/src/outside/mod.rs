@@ -249,7 +249,7 @@ impl Calendars {
             })?;
         }
         // Last: an interruption leaves it twice, but never loses it.
-        from.give_away_calendar(id).await?;
+        from.forget_calendar(id).await?;
         Ok(moved)
     }
 

@@ -23,12 +23,16 @@ use crate::{
 pub const TO_BUY: &str = include_str!("languages/to_buy.txt");
 
 /// A list that something can go to.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct ListWords<'a> {
     pub name: &'a str,
     /// What is on it anyway, such as `milk`, and with a space at the end what stands before that, such as `buy `. Empty for
     /// a list that anything can be on.
     pub words: &'a [String],
+    /// The names of what has been on it. The same task belongs there again.
+    pub tasks: &'a [String],
+    /// Nobody else sees what is on it, so it is no place for what somebody else does.
+    pub is_private: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -116,6 +120,17 @@ pub fn read(typed: &ReadText, people: &[Doer], lists: &[ListWords]) -> ReadTask 
             text = format!("Get {what}");
         }
     }
+    if known.list.is_none() {
+        let is_for_others = known.is_for_all || known.who.iter().any(|at| !people[*at].is_me);
+        let name = name_of_task(&text);
+        let is_it = |task: &String| name_of_task(task) == name;
+        let has_it = |list: &ListWords| !(is_for_others && list.is_private) && list.tasks.iter().any(is_it);
+        known.list = lists.iter().position(has_it);
+        // A single word can be the name of an event as well, or what they look for.
+        if known.list.is_some() && name.contains(' ') {
+            (known.is_to_do, known.is_clear) = (true, true);
+        }
+    }
     match chore(&text) {
         Chore::AtHome => (known.is_to_do, known.is_clear) = (true, true),
         Chore::Other => {
@@ -130,6 +145,11 @@ pub fn read(typed: &ReadText, people: &[Doer], lists: &[ListWords]) -> ReadTask 
 
 fn regex(pattern: &str) -> Regex {
     RegexBuilder::new(pattern).case_insensitive(true).build().expect("a valid pattern")
+}
+
+/// By this, a task is the same as another one, see [`ListWords::tasks`].
+pub fn name_of_task(name: &str) -> String {
+    name.trim().trim_end_matches(['.', '!']).to_lowercase()
 }
 
 /// It begins with a capital letter.
@@ -552,7 +572,17 @@ mod tests {
         };
         let to_buy = words_to_buy();
         let words = |name: &str| if name == "Shopping" { &to_buy[..] } else { &[] };
-        read(&typed, &FAMILY, &LISTS.map(|name| ListWords { name, words: words(name) }))
+        let tasks = |name: &str| match name {
+            "Tasks" => vec!["ring the plumber.".to_owned(), "say hello to luna".into(), "sort the socks".into()],
+            "Chores" => vec!["say hello to luna".to_owned(), "football".into(), "dance around the tree".into()],
+            _ => vec![],
+        };
+        let tasks = LISTS.map(tasks);
+        let list = |at: usize| {
+            let name = LISTS[at];
+            ListWords { name, words: words(name), tasks: &tasks[at], is_private: name == "Tasks" }
+        };
+        read(&typed, &FAMILY, &[0, 1, 2].map(list))
     }
 
     /// Such as `Call the dentist · Mon 09:00 · Emma · Shopping`.
@@ -575,6 +605,22 @@ mod tests {
     }
 
     /// What people type in the search on Home, and what they mean by it.
+    #[test]
+    fn a_task_belongs_on_the_list_that_had_it_before() {
+        for (text, expected) in [
+            ("ring the plumber", "Ring the plumber · Tasks"),
+            ("Say hello to Luna every Sunday", "Say hello to Luna · Sun · weekly;byday=su · Tasks"),
+            // Nobody else sees a private list.
+            ("Emma has to say hello to Luna today", "Say hello to Luna · Sun · Emma · Chores"),
+            ("dance around the tree tomorrow", "Dance around the tree · Mon · Chores"),
+            ("Sort the socks!", "Sort the socks! · Tasks"),
+        ] {
+            let known = read_on_sunday(text);
+            assert_eq!((in_short(&known).to_lowercase(), known.is_to_do), (expected.to_lowercase(), true), "{text}");
+        }
+        assert!(!read_on_sunday("Football on Friday").is_to_do);
+    }
+
     #[test]
     fn it_understands_what_is_to_do() {
         let sentences = [
@@ -747,7 +793,7 @@ mod tests {
             assert_eq!(things(text, &words), expected, "{text}");
         }
         for text in ["", "Buy a present for Emma", "Milk the cow", "Buy", "eggs and a surprise", "buy "] {
-            let lists = [ListWords { name: "Shopping", words: &words }];
+            let lists = [ListWords { name: "Shopping", words: &words, ..ListWords::default() }];
             assert_eq!(list_for(text, &lists), None, "{text}");
         }
     }

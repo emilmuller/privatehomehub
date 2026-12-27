@@ -251,7 +251,7 @@ impl Calendars {
         let here: Vec<&Calendar> = there.iter().filter(is_shared).collect();
         for calendar in here.iter().filter(|calendar| !got.iter().any(|got| got.id == calendar.id)) {
             let _turn = self.worker.turn(calendar.id).await;
-            store.delete_calendar(calendar.id).await?;
+            store.forget_calendar(calendar.id).await?;
         }
         for got in got {
             let content = CalendarContent::Shared { home: got.home, name: got.name.clone(), access: got.access() };

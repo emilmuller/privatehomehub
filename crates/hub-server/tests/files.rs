@@ -686,8 +686,11 @@ async fn texts_that_people_write_in() {
     let mark = |text: &str| blake3::hash(text.as_bytes()).as_bytes().to_vec().into();
     let read = async |session: &Session, id| session.content(id, 0..64).await.unwrap();
 
+    // Everything that is empty has the same content. What somebody makes now is still new, and has a kind of its own.
+    let empty = emil.add_content(Audience::Home, None, "Empty".into(), Vec::new()).await.unwrap();
     let note = emil.add_content(Audience::Home, None, "New note.md".into(), Vec::new()).await.unwrap();
     assert_eq!((note.size, &*note.mime), (0, "text/markdown"));
+    assert!(note.taken_at > empty.taken_at);
     let first = emil.replace_content(&note, mark(""), b"- [ ] Tent".to_vec()).await.unwrap();
     assert_eq!((first.id, first.size), (note.id, 10));
     assert!(first.taken_at > note.taken_at, "this is how others see that it has changed");
