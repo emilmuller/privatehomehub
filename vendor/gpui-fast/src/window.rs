@@ -7298,7 +7298,9 @@ impl Window {
         // special purposes, such as detecting events outside of a given Bounds.
         for listener in &mut mouse_listeners {
             let listener = listener.as_mut().unwrap();
-            listener(event, DispatchPhase::Capture, self, cx);
+            crate::fast::dependencies::listen(self, cx, |window, cx| {
+                listener(event, DispatchPhase::Capture, window, cx)
+            });
             if !cx.propagate_event {
                 break;
             }
@@ -7308,7 +7310,9 @@ impl Window {
         if crate::fast::composition::bubble_mouse(self, event, cx) {
             for listener in mouse_listeners.iter_mut().rev() {
                 let listener = listener.as_mut().unwrap();
-                listener(event, DispatchPhase::Bubble, self, cx);
+                crate::fast::dependencies::listen(self, cx, |window, cx| {
+                    listener(event, DispatchPhase::Bubble, window, cx)
+                });
                 if !cx.propagate_event {
                     break;
                 }

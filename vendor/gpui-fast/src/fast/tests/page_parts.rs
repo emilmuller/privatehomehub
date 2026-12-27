@@ -372,3 +372,115 @@ fn a_view_with_a_fixed_place_is_built_on_its_own_also_where_it_is_laid_out_apart
     let built = change(&|stage, cx| set(&stage.fixed, 20., cx));
     assert_eq!(built, (0, [vec![], vec![40.], vec![]]));
 }
+
+/// What a field does with a move of the pointer.
+#[derive(Clone, Copy, PartialEq)]
+enum Heard {
+    /// It notes the move in its state, and tells nobody.
+    KeepsIt,
+    /// It has the page around it shown again.
+    TellsThePage,
+    /// It sends an event, upon which the page is shown again.
+    SendsIt,
+}
+
+struct Form {
+    field: Entity<Field>,
+}
+
+struct Field {
+    heard: Heard,
+    page: WeakEntity<Form>,
+    moves: usize,
+    shown: Rc<Cell<usize>>,
+    builds: Rc<Cell<usize>>,
+}
+
+struct Moved;
+
+impl crate::EventEmitter<Moved> for Field {}
+
+impl Render for Field {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.builds.set(self.builds.get() + 1);
+        self.shown.set(self.moves);
+        let (this, page, heard) = (cx.entity(), self.page.clone(), self.heard);
+        crate::canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                window.on_mouse_event(move |_: &crate::MouseMoveEvent, phase, _, cx| {
+                    if !phase.capture() {
+                        return;
+                    }
+                    this.update(cx, |this, cx| {
+                        this.moves += 1;
+                        if heard == Heard::SendsIt {
+                            cx.emit(Moved);
+                        }
+                    });
+                    if heard == Heard::TellsThePage {
+                        cx.notify(page.entity_id());
+                    }
+                });
+            },
+        )
+        .size_full()
+    }
+}
+
+impl Render for Form {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = cx.entity_id();
+        div().size_full().child(div().size(px(50.)).child(self.field.clone())).child(crate::canvas(
+            |_, _, _| {},
+            // Something else in the page, such as a list that scrolls.
+            move |_, _, window, _| {
+                window.on_mouse_event(move |_: &crate::MouseMoveEvent, phase, _, cx| {
+                    if phase.bubble() {
+                        cx.notify(page);
+                    }
+                });
+            },
+        ))
+    }
+}
+
+/// How often the field is built for three moves of the pointer, and how many of them it shows at the end.
+fn build_field(heard: Heard) -> (usize, usize) {
+    let mut cx = TestAppContext::single();
+    let [shown, builds] = [(); 2].map(|()| Rc::new(Cell::new(0)));
+    let window = cx.add_window({
+        let (shown, builds) = (shown.clone(), builds.clone());
+        move |_, cx: &mut Context<Form>| {
+            let page = cx.weak_entity();
+            let field = cx.new(|_| Field { heard, page, moves: 0, shown, builds });
+            cx.subscribe(&field, |_, _, _: &Moved, cx| cx.notify()).detach();
+            Form { field }
+        }
+    });
+    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+    builds.set(0);
+    for step in 1..=3 {
+        cx.update_window(window.into(), |_, window, cx| {
+            let event = crate::MouseMoveEvent {
+                position: crate::point(px(step as f32 * 10.), px(10.)),
+                ..Default::default()
+            };
+            window.dispatch_event(crate::PlatformInput::MouseMove(event), cx);
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+    }
+    (builds.get(), shown.get())
+}
+
+#[test]
+fn a_field_that_only_listens_is_not_built() {
+    assert_eq!(build_field(Heard::KeepsIt), (0, 0));
+}
+
+#[test]
+fn a_listener_that_tells_somebody_has_everything_shown() {
+    assert_eq!(build_field(Heard::TellsThePage), (3, 3));
+    assert_eq!(build_field(Heard::SendsIt), (3, 3));
+}

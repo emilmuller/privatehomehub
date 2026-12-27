@@ -102,11 +102,17 @@ Inter and other fonts have a black heart, sun and arrow of their own. `❤️` s
 
 ## Why something is built
 
-With the feature `profiler` and `HUB_WATCH`, `take_built()` says which views were built and why, in words: who called `notify`, what they read that changed, or why they couldn't be taken from the last frame around something in them. It is in `src/fast/why.rs`. `notify` and `request_animation_frame` are `#[track_caller]` for this.
+With the feature `profiler` and `HUB_WATCH`, `take_built()` says which views were built and why, in words: who called `notify`, what they read that changed and who updated it, or why they couldn't be taken from the last frame around something in them. It is in `src/fast/why.rs`. `notify`, `update` and `request_animation_frame` are `#[track_caller]` for this.
 
 ## What a window shows can be measured
 
 While `HUB_TEXTS` names a folder, each window writes a file there whenever it draws everything anew: its texts and icons, where they are, and in which color. `scripts/contrast.py` compares that with a picture of the window. It is in `src/fast/texts.rs`, and `src/window.rs` and `src/text_system/line.rs` call it.
+
+## A listener that tells nobody changes nothing
+
+gpui-fast builds a view again if something it read was updated, also without a notification, when it's in a view that is built. Text fields listen to every step of the wheel and every move of the pointer, and note in their state that it isn't for them. So all text fields of a page were built with each picture while a list next to them scrolled. With this change, what a listener for the pointer updates only counts if it also tells somebody: with a notification, an event, or something for later or for the next frame. It is `listen` in `src/fast/dependencies.rs`, `dispatch_mouse_event` in `src/window.rs` calls it, and the tests are in `src/fast/tests/page_parts.rs`.
+
+After somebody has scrolled, only what is under the pointer then is built, and not the whole window. That is in `src/fast/layers/hover_freeze.rs`.
 
 ## A press belongs to what is in front
 

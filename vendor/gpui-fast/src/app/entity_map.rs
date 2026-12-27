@@ -590,6 +590,8 @@ impl<T: 'static> Entity<T> {
         cx: &mut C,
         update: impl FnOnce(&mut T, &mut Context<T>) -> R,
     ) -> R {
+        #[cfg(feature = "profiler")]
+        crate::fast::why::note_updating(std::panic::Location::caller());
         cx.update_entity(self, update)
     }
 
@@ -923,6 +925,8 @@ impl<T: 'static> WeakEntity<T> {
         C: AppContext,
     {
         let entity = self.upgrade().context("entity released")?;
+        #[cfg(feature = "profiler")]
+        crate::fast::why::note_updating(std::panic::Location::caller());
         Ok(cx.update_entity(&entity, update))
     }
 
