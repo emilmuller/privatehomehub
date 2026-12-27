@@ -417,7 +417,7 @@ fn most(window: &Window, cx: &App) -> Pixels {
     let Some(display) = window.display(cx) else { return px(720.) };
     let screen = display.visible_bounds();
     let below = screen.bottom() - px(8.) - window.bounds().top();
-    below.max(window.viewport_size().height).min(screen.size.height - px(80.))
+    below.max(window.viewport_size().height).min(screen.size.height - px(32.))
 }
 
 impl Render for DialogWindow {
