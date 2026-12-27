@@ -481,7 +481,7 @@ pub(crate) async fn forget(pool: PgPool) {
 async fn forget_now(pool: &PgPool) -> Result<()> {
     let mut connection = pool.acquire().await?;
     restore::forget(&mut connection).await?;
-    for (table, days) in [("hub.undone", KEPT), ("hub.activity", KEPT), ("hub.forgotten", 1)] {
+    for (table, days) in [("hub.undone", KEPT), ("hub.activity", KEPT), ("hub.forgotten", KEPT)] {
         let forget = format!("delete from {table} where at < now() - interval '{days} days'");
         sqlx::query(sqlx::AssertSqlSafe(forget)).execute(&mut *connection).await?;
     }

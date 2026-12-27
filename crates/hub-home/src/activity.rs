@@ -67,9 +67,22 @@ const TABLES: &str = "
     create table if not exists hub.taken_back (at timestamptz not null);
     comment on table hub.taken_back is
         'When somebody took something back that these people could see. Nothing in hub.activity_requests began before that and after the thing was there.';
-    create table if not exists hub.forgotten (thing uuid primary key, at timestamptz not null default now());
+    create table if not exists hub.forgotten (
+        seen_by uuid not null default hub.writes(),
+        thing   uuid not null,
+        at      timestamptz not null default now(),
+        primary key (seen_by, thing)
+    );
+    -- Until 0.4.0 was finished, only those who came first could have a thing in there.
+    do $$ begin
+        if exists (select from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attname = 'seen_by'
+            where i.indrelid = 'hub.forgotten'::regclass and i.indisprimary and i.indnkeyatts = 1)
+        then
+            alter table hub.forgotten drop constraint forgotten_pkey, add primary key (seen_by, thing);
+        end if;
+    end $$;
     comment on table hub.forgotten is
-        'What these people should not see any more, since yesterday. Whoever hears that it is gone can look here whether to forget it as well.';
+        'What these people should not see any more, for the last 30 days. Whoever hears that it is gone can look here whether to forget it as well.';
 ";
 
 /// The clock of whoever makes a thing can be this much ahead of the one here.

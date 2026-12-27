@@ -475,15 +475,25 @@ pub(super) async fn forget(
     let own = made.tables.iter().zip(&made.keys).zip(&made.became).filter(|(_, became)| became.is_none());
     let own = own.map(|((table, key), _)| (table.as_str(), key.as_str()));
     let (names, lines): (Vec<&str>, Vec<&str>) = gone.chain(own).unzip();
+    // The hub can have written down a lot, and many rows can be gone. With `is true`, PostgreSQL looks for each change among
+    // the keys. Without it, it can decide to compare every change with every key.
     let ids = "with moved as (
             select tab, line::jsonb as it from unnest($1::text[], $2::text[]) m (tab, line)
+        ), tables as (
+            select tab, hub.key_columns(tab) as names from (select distinct tab from moved) m
+        ), keys as (
+            select tab, coalesce(hub.part(it, names), it) as key from moved join tables using (tab)
         ), changes as (
-            delete from hub.changes c using moved m where c.tab = m.tab and c.seen_by = hub.writes()
-                and (coalesce(c.became, c.was) @> m.it
-                     or hub.part(coalesce(c.became, c.was), hub.key_columns(m.tab)) = hub.part(m.it, hub.key_columns(m.tab)))
+            delete from hub.changes c using tables t where c.seen_by = hub.writes() and c.tab = t.tab
+                and ((c.tab, (select jsonb_object_agg(n, coalesce(c.became, c.was) -> n) from unnest(t.names) n))
+                     in (select tab, key from keys)) is true
+        ), made as (
+            delete from hub.changes c where c.seen_by = hub.writes() and c.tab = 'hub.made_rows'
+                and ((coalesce(c.became, c.was) ->> 'tab', coalesce(c.became, c.was) -> 'key')
+                     in (select tab, key from keys)) is true
         ), origins as (
-            delete from hub.origins o using moved m where o.tab = m.tab and o.seen_by = hub.writes()
-                and (m.it @> o.key or hub.part(m.it, hub.key_columns(m.tab)) = o.key)
+            delete from hub.origins o where o.seen_by = hub.writes()
+                and ((o.tab, o.key) in (select tab, key from keys)) is true
         ) select distinct it ->> 'id' from moved where it ->> 'id' is not null";
     let ids: Vec<String> = sqlx::query_scalar(ids).bind(names).bind(lines).fetch_all(&mut *there).await?;
     for query in [

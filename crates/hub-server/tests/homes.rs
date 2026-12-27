@@ -121,8 +121,9 @@ async fn homes_connect_and_see_what_people_share() {
     };
     assert!(labels(&anna).await && !labels(&emil).await);
 
-    // The hub hears that they came, exactly what other parts of the hub build on.
-    assert_eq!(news.recv().await.unwrap(), HomeNews::Came(here));
+    // The hub hears that they came, which other parts of the hub build on. News from there can be faster.
+    let came = async { while news.recv().await.unwrap() != HomeNews::Came(here) {} };
+    tokio::time::timeout(Duration::from_secs(20), came).await.expect("they came");
 
     // Ending it ends everything, on both sides.
     emil.end_home(here).await.unwrap();
