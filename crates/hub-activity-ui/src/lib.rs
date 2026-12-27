@@ -26,7 +26,7 @@ use hub_ui::{
     StyledText, Tone, fold_arrow, home_sign, in_order, open_one_beside, page, region, section, smooth,
 };
 use hub_views::{
-    activity::{did, is_done, name_of, sent_somewhere, sentence, status},
+    activity::{did, name_of, sent_somewhere, sentence, status, told},
     conversation::made::{in_full, sent_in_full},
 };
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
@@ -224,9 +224,7 @@ impl Activity {
         match only {
             Some(change) => {
                 if let [thing] = &change.things[..] {
-                    caption.extend(
-                        thing.fields.iter().filter(|field| !is_done(field)).take(FEW).map(|field| field.told(region())),
-                    );
+                    caption.extend(told(&thing.fields, region()).take(FEW));
                 }
                 if change.undone.is_some() {
                     caption.push("Undone".into());

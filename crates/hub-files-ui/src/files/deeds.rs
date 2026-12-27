@@ -27,6 +27,7 @@ use crate::{
     on_desktop::show_on_desktop,
     organizer::Organizer,
     pictures::{open_elsewhere, open_file},
+    print::{can_print, print_files},
 };
 
 pub fn icon(deed: Deed) -> Icon {
@@ -46,6 +47,7 @@ pub fn icon(deed: Deed) -> Icon {
         Deed::Send => Icon::Send,
         Deed::Organize => Icon::Assistant,
         Deed::Dismiss | Deed::OutOfPhotos => Icon::Named("eye-off"),
+        Deed::Print => Icon::Named("printer"),
         Deed::Background => Icon::Named("wallpaper"),
         Deed::OnDesktop | Deed::OnHome => Icon::Named("computer"),
         Deed::AddToDo => Icon::Named("chores"),
@@ -105,6 +107,7 @@ impl Explorer {
             has_desktop: has_place(cx),
             can_organize,
             can_send: can_send_files(cx),
+            can_print: can_print(files),
             can_paste: &can_paste,
         };
         setting.deeds(files)
@@ -178,6 +181,7 @@ impl Explorer {
                 let ids: Vec<Uuid> = files.iter().map(|file| file.id).collect();
                 send_files(DraggedFiles::new(ids, Icon::File, named(files)), cx);
             }
+            (Deed::Print, _) => print_files(files, cx),
             (Deed::Organize, _) => {
                 let ids: Vec<Uuid> = files.iter().map(|file| file.id).collect();
                 let organizer = self.organizer.clone();
@@ -511,15 +515,21 @@ impl Explorer {
     /// Makes a folder and asks for its name where it stands.
     pub fn make_folder(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.folders.read(cx).target(&self.here) else { return };
-        let name = self.free_name("New folder", true);
+        let name = free_name("New folder", true, |name| has_name(self.files(), name));
         let session = Account::session(cx);
         self.run(cx, async move { session.make_folder(target, name).await }, Self::name_next);
     }
 
     /// An empty text to write in. It is Markdown, which any program can open.
     pub fn make_note(&mut self, cx: &mut Context<Self>) {
-        let Some(target) = self.folders.read(cx).target(&self.here) else { return };
-        let name = self.free_name("New note.md", false);
+        self.make_note_in(&self.here.clone(), cx);
+    }
+
+    /// The same in a place that they are on the way to.
+    pub fn make_note_in(&mut self, place: &Where, cx: &mut Context<Self>) {
+        let Some(target) = self.folders.read(cx).target(place) else { return };
+        let there = if *place == self.here { self.files() } else { self.seen.get(place).map_or(&[][..], |it| it) };
+        let name = free_name("New note.md", false, |name| has_name(there, name));
         let session = Account::session(cx);
         self.run(cx, async move { session.make_file(target, name).await }, Self::name_next);
     }
@@ -530,18 +540,18 @@ impl Explorer {
         None
     }
 
-    /// A name that nothing here has yet.
-    fn free_name(&self, name: &str, is_folder: bool) -> String {
-        free_name(name, is_folder, |name| self.files().iter().any(|file| file.name.eq_ignore_ascii_case(name)))
-    }
-
     /// Something new was made and is here now, so it gets its name.
     pub fn name_what_is_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = self.unnamed.and_then(|id| self.files().iter().find(|file| file.id == id)).cloned() else {
             return;
         };
         self.unnamed = None;
-        cx.defer_in(window, move |this, window, cx| this.rename(&file, window, cx));
+        cx.defer_in(window, move |this, window, cx| {
+            this.rename(&file, window, cx);
+            if let Some(renaming) = &mut this.renaming {
+                renaming.is_new_note = file.kind == FileKind::File;
+            }
+        });
     }
 
     pub fn rename(&mut self, file: &File, window: &mut Window, cx: &mut Context<Self>) {
@@ -556,25 +566,32 @@ impl Explorer {
         });
         let done = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => {
-                this.finish_renaming(true, cx);
+                let note = this.renaming.as_ref().filter(|it| it.is_new_note).map(|it| it.id);
+                let name = this.finish_renaming(true, cx);
                 window.focus(&this.focus, cx);
+                let note = note.and_then(|id| this.files().iter().find(|file| file.id == id)).cloned();
+                if let Some(note) = note {
+                    this.open(&File { name: name.unwrap_or(note.name.clone()), ..note }, cx);
+                }
             }
-            InputEvent::Blur => this.finish_renaming(true, cx),
+            InputEvent::Blur => drop(this.finish_renaming(true, cx)),
             _ => {}
         });
-        self.renaming = Some(Renaming { id, input, _done: done });
+        self.renaming = Some(Renaming { id, is_new_note: false, input, _done: done });
         cx.notify();
     }
 
-    pub fn finish_renaming(&mut self, keep: bool, cx: &mut Context<Self>) {
-        let Some(renaming) = self.renaming.take() else { return };
+    /// The new name, if there is one.
+    pub fn finish_renaming(&mut self, keep: bool, cx: &mut Context<Self>) -> Option<String> {
+        let renaming = self.renaming.take()?;
         cx.notify();
         let name = renaming.input.read(cx).value().trim().to_owned();
-        let Some(file) = self.files().iter().find(|file| file.id == renaming.id) else { return };
+        let file = self.files().iter().find(|file| file.id == renaming.id)?;
         if !keep || name.is_empty() || name == file.name {
-            return;
+            return None;
         }
-        self.give_name(file.id, file.name.clone(), name, cx);
+        self.give_name(file.id, file.name.clone(), name.clone(), cx);
+        Some(name)
     }
 
     pub fn give_name(&mut self, id: Uuid, old: String, name: String, cx: &mut Context<Self>) {
@@ -585,4 +602,8 @@ impl Explorer {
     pub fn is_renaming(&self, window: &Window, cx: &App) -> bool {
         self.renaming.as_ref().is_some_and(|it| it.input.focus_handle(cx).is_focused(window))
     }
+}
+
+fn has_name(files: &[File], name: &str) -> bool {
+    files.iter().any(|file| file.name.eq_ignore_ascii_case(name))
 }

@@ -53,14 +53,17 @@ pub fn faces(page: &CalendarPage, task: &Occurrence) -> Vec<Avatar> {
     doers(page, task).map(|who| Avatar::new(who.name.clone()).of(who.id).size(LEAST_FACE)).collect()
 }
 
+pub fn first_names(page: &CalendarPage, task: &Occurrence) -> Vec<String> {
+    doers(page, task).map(|who| first_name(&who.name).to_owned()).collect()
+}
+
 /// The same in words, for a line that is too low for a face.
 pub fn names(page: &CalendarPage, task: &Occurrence, cx: &App) -> Option<Div> {
     let style = cx.style();
-    let names: Vec<_> = doers(page, task).map(|who| first_name(&who.name)).collect();
-    let words = match names[..] {
+    let words = match &first_names(page, task)[..] {
         [] => return None,
         [one] => one.to_owned(),
-        [first, ref others @ ..] => format!("{first} +{}", others.len()),
+        [first, others @ ..] => format!("{first} +{}", others.len()),
     };
     Some(div().flex_none().text_fine(&style).text_color(style.colors.text_secondary).child(words))
 }

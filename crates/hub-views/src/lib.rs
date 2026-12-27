@@ -66,6 +66,7 @@ pub mod moments;
 pub mod notes;
 pub mod notices;
 pub mod pages;
+pub mod paper;
 pub mod pending;
 pub mod people;
 pub mod photos;

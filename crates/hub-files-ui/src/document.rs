@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Global, SharedString, Window, div};
-use hub_app::{Account, AskHub, InTab, Loaded, Spot, Thing, did_not_work, show};
+use gpui_kit::{App, Context, Entity, FocusHandle, Global, KeyDownEvent, SharedString, Window, div};
+use hub_app::{Account, AskHub, InTab, Loaded, Print, Spot, Thing, did_not_work, show};
 use hub_client::protocol::File;
 use hub_ui::{Button, Icon, Toolbar, screen};
 use uuid::Uuid;
@@ -28,7 +28,7 @@ impl Global for Wanted {}
 /// The document, by the id of the file.
 pub fn thing(file: Uuid) -> Thing {
     let name: SharedString = "Document".into();
-    let make = move |_: &mut Window, cx: &mut App| cx.new(|cx| Document::new(file, cx));
+    let make = move |window: &mut Window, cx: &mut App| cx.new(|cx| Document::new(file, window, cx));
     Thing::new(format!("{DOCUMENT}:{file}"), name, Icon::File, SIZE, make)
 }
 
@@ -47,6 +47,7 @@ pub fn open(file: &File, spot: Option<Spot>, cx: &mut App) {
 
 struct Document {
     id: Uuid,
+    focus: FocusHandle,
     file: Loaded<File>,
     pages: Option<Entity<Pages>>,
     /// The name that its window has.
@@ -54,12 +55,14 @@ struct Document {
 }
 
 impl Document {
-    fn new(id: Uuid, cx: &mut Context<Self>) -> Self {
+    fn new(id: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let call = move |session: hub_client::Session| async move { session.file(id).await };
         Loaded::follow(cx, &["files"], |this: &mut Self| &mut this.file, call);
         cx.default_global::<Wanted>();
         cx.observe_global::<Wanted>(|_, cx| cx.notify()).detach();
-        Self { id, file: Loaded::Loading, pages: None, known_as: SharedString::default() }
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        Self { id, focus, file: Loaded::Loading, pages: None, known_as: SharedString::default() }
     }
 
     fn pages(&mut self, cx: &mut Context<Self>) -> Option<Entity<Pages>> {
@@ -115,16 +118,32 @@ impl Render for Document {
             Button::icon_only("show-in-folder", Icon::Folder, "Show in folder")
                 .on_click(move |_, _, cx| show_in_folder(&file, cx))
         };
-        let open =
-            Button::new("open-elsewhere", "Open in another app").icon(Icon::Apart).folds().on_click(move |_, _, cx| {
-                let opened = open_elsewhere(&file, cx);
-                cx.spawn(async move |cx| {
-                    if let Err(error) = opened.await {
-                        cx.update(|cx| did_not_work("Couldn't open the document.", &error, cx));
-                    }
-                })
-                .detach();
-            });
-        screen(toolbar.right(open).right(folder), pages, cx)
+        let elsewhere = Button::new("open-elsewhere", "Open in another app").icon(Icon::Apart).folds().on_click({
+            let file = file.clone();
+            move |_, _, cx| open_in_program(&file, cx)
+        });
+        let keys = pages.clone();
+        let on_key = move |event: &KeyDownEvent, _: &mut Window, cx: &mut App| {
+            let modifiers = event.keystroke.modifiers;
+            if !modifiers.modified() && keys.update(cx, |pages, cx| pages.on_key(&event.keystroke.key, cx)) {
+                cx.stop_propagation();
+            }
+        };
+        screen(toolbar.right(elsewhere).right(folder), pages, cx)
+            .track_focus(&self.focus)
+            .on_key_down(on_key)
+            // That program prints it, too.
+            .on_action(move |_: &Print, _, cx| open_in_program(&file, cx))
     }
+}
+
+/// In whatever program somebody has for documents.
+fn open_in_program(file: &File, cx: &mut App) {
+    let opened = open_elsewhere(file, cx);
+    cx.spawn(async move |cx| {
+        if let Err(error) = opened.await {
+            cx.update(|cx| did_not_work("Couldn't open the document.", &error, cx));
+        }
+    })
+    .detach();
 }

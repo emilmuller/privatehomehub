@@ -32,7 +32,7 @@ use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
 use super::{
-    PEOPLE, TOPICS, attached,
+    PEOPLE, TOPICS,
     belonging::Belonging,
     care::{self, Care, Change},
     child::{self, Child},
@@ -127,7 +127,7 @@ impl Person {
             wiki: Loaded::Loading,
             next: next_with(id, cx),
             photos: photos_of(id, cx),
-            attachments: AttachmentList::new(Named::thing(id), Audience::Home, cx),
+            attachments: AttachmentList::for_group(Named::thing(id), Audience::Home, cx),
             where_is: cx.new(|cx| WhereIs::new(id, cx)),
             details: cx.new(|cx| Details::new(id, "", cx)),
             additions,
@@ -483,7 +483,7 @@ impl Render for Person {
                 .child(smooth("belonging").in_gap(px(28.)).children(belonging))
                 .child(smooth("details").in_gap(px(28.)).child(self.details.clone()))
                 .child(smooth("wiki").in_gap(px(28.)).children(wiki))
-                .child(attached(&self.attachments, cx))
+                .child(AttachmentList::group(&self.attachments, cx))
                 .child(smooth("additions").in_gap(px(28.)).children(additions))
                 .child(smooth("child").in_gap(px(28.)).children(child))
                 .child(smooth("next").child(self.next.clone()))

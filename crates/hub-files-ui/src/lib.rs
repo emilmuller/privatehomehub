@@ -22,6 +22,7 @@ mod pictures;
 #[cfg_attr(target_family = "wasm", path = "player_in_browser.rs")]
 mod player;
 mod portrait;
+mod print;
 mod restore_points;
 mod roll;
 mod shelf;

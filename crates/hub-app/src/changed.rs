@@ -80,12 +80,15 @@ fn changed_thing(at: usize, thing: &ChangedThing, audience: Option<Audience>, no
         How::Deleted => "Deleted",
     };
     let name = if thing.name.is_empty() { capital(&thing.kind) } else { thing.name.clone() };
-    let fields = thing.fields.iter().map(|field| {
+    let fields = thing.fields.iter().enumerate().map(|(at, field)| {
+        // Several lines of a page follow each other, and one name is enough for them.
+        let is_more = at > 0 && thing.fields[at - 1].name == field.name;
+        let name = if is_more { String::new() } else { field.name.clone() };
         div()
             .flex()
             .gap(px(10.))
             .text_caption(&style)
-            .child(div().flex_none().min_w(names_wide()).text_color(c.text_tertiary).child(field.name.clone()))
+            .child(div().flex_none().min_w(names_wide()).text_color(c.text_tertiary).child(name))
             .child(div().flex_1().min_w_0().text_color(c.text).child(marked(field, region(), c)))
     });
     let access = audience.zip(thing.id).filter(|_| thing.how != How::Deleted).map(|(audience, id)| {

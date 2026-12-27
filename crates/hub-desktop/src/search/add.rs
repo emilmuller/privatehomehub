@@ -41,6 +41,9 @@ impl Finder {
             Added::Tasks { list, .. } => (*list, None),
             Added::Edit(details) => {
                 let details = *details.clone();
+                if self.stays() {
+                    self.begin_again(window, cx);
+                }
                 self.leave()(window, cx);
                 return fill_in(details, cx);
             }
@@ -54,8 +57,7 @@ impl Finder {
         }
         let stays = self.stays();
         if stays {
-            self.words.update(cx, |words, cx| words.set_value("", window, cx));
-            self.look(cx);
+            self.begin_again(window, cx);
         }
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(if stays { SAID_LONGER } else { SAID }).await;

@@ -18,7 +18,10 @@ use hub_words::{Region, capital};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
-use crate::wiki_sources::{details, short, title};
+use crate::{
+    paper::Sheet,
+    wiki_sources::{details, short, title},
+};
 
 /// Where a click in the text leads. The text has only the place of it in a list, see [`target`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,7 +86,43 @@ pub fn pieces(page: &WikiPage, numbers: &[u32]) -> (Vec<Piece>, Vec<Target>) {
         .sources
         .first()
         .is_some_and(|first| page.sources.iter().all(|source| source.kind == "hand" && source.by == first.by));
-    let mut work = Work { page, numbers: (!is_by_one).then_some(numbers), targets: Vec::new() };
+    take_apart(page, (!is_by_one).then_some(numbers))
+}
+
+/// Pages about the same thing, the first of which gives them their name. Nobody can follow a source on paper, so only
+/// what is written is there. Data that the app draws is left out, and so is a heading that has nothing else below it.
+pub fn on_paper(pages: &[WikiPage]) -> Sheet {
+    let mut text = String::new();
+    for page in pages {
+        let mut was_item = false;
+        let blocks = take_apart(page, None).0.into_iter().flat_map(|piece| match piece {
+            Piece::Block(block) => vec![block],
+            Piece::Conflict(sides) => sides,
+        });
+        let mut blocks = blocks.peekable();
+        while let Some(block) = blocks.next() {
+            let had_data = std::iter::from_fn(|| blocks.next_if(|next| next.data.is_some())).count() > 0;
+            let is_over = blocks.peek().is_none_or(|next| next.heading.is_some_and(|size| Some(size) <= block.heading));
+            if block.data.is_some() || block.heading.is_some() && had_data && is_over {
+                continue;
+            }
+            let is_item = is_item(&block.markdown);
+            text += if text.is_empty() {
+                ""
+            } else if was_item && is_item && !block.gap {
+                "\n"
+            } else {
+                "\n\n"
+            };
+            text += block.markdown.trim_end();
+            was_item = is_item;
+        }
+    }
+    Sheet::markdown(pages.first().map_or("", |page| &page.card.name), &text).titled()
+}
+
+fn take_apart(page: &WikiPage, numbers: Option<&[u32]>) -> (Vec<Piece>, Vec<Target>) {
+    let mut work = Work { page, numbers, targets: Vec::new() };
     let conflicts = conflicts(&page.lines);
     let mut told: BTreeSet<u32> = BTreeSet::new();
     let mut pieces = Vec::new();
@@ -447,6 +486,24 @@ pub(crate) mod tests {
             }
         };
         pieces.iter().map(text).collect()
+    }
+
+    #[test]
+    fn a_page_goes_on_paper_without_its_sources() {
+        let recipe = page(&[
+            ("Makes *twelve*.", &[1], None),
+            ("", &[], None),
+            ("## You need", &[], None),
+            ("- milk", &[1], None),
+            ("- flour", &[2], None),
+            // The app draws this, so there would be nothing below it.
+            ("## How often", &[], None),
+            ("```live\nselect day from meals\n```", &[], None),
+        ]);
+        let paper = on_paper(&[recipe]).page();
+        assert!(!paper.contains("How often") && !paper.contains("select day"), "{paper}");
+        let body = "<p>Makes <em>twelve</em>.</p>\n<h2>You need</h2>\n<ul>\n<li>milk</li>\n<li>flour</li>\n</ul>";
+        assert!(paper.contains(body), "{paper}");
     }
 
     #[test]

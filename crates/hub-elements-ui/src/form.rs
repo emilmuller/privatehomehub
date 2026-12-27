@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyElement, App, AsyncWindowContext, Context, Entity, FocusHandle, Focusable, SharedString, Task, WeakEntity,
     Window, div, px,
 };
-use hub_app::{Account, names, online};
+use hub_app::{Account, online};
 use hub_client::{
     Error,
     protocol::{

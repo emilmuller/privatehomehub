@@ -6,7 +6,7 @@ use gpui_kit::App;
 use hub_app::{Account, runtime};
 use hub_client::{Session, protocol::File};
 use hub_player::{Player, Source};
-use hub_tasks::Handle;
+use hub_tasks::{Handle, wait_here};
 use uuid::Uuid;
 
 struct AtTheHub {
@@ -22,7 +22,8 @@ impl Source for AtTheHub {
     }
 
     fn read(&self, range: Range<u64>) -> io::Result<Vec<u8>> {
-        let read = self.online.block_on(self.session.content(self.file, range));
+        let read = wait_here(&self.online, self.session.content(self.file, range));
+        let read = read.ok_or_else(|| io::Error::other("the app ends"))?;
         read.map(|bytes| bytes.to_vec()).map_err(io::Error::other)
     }
 }

@@ -2,7 +2,8 @@
 
 use gpui_kit::{App, SharedString, Window};
 use hub_app::{
-    Account, ToShare, ask_hub, can_undo, did_not_work, gone, online, open_tab, open_window, share, words::many,
+    Account, ToShare, ask_hub, can_undo, did_not_work, gone, online, open_tab, open_window, print_when, share,
+    words::many,
 };
 use hub_client::{
     Error, Session, WikiChange,
@@ -13,6 +14,7 @@ use hub_client::{
 };
 use hub_ui::{AskName, Icon, Picked, shortcut};
 use hub_views::wiki::{
+    on_paper,
     subjects::Subject,
     tree::{last, with_name},
 };
@@ -27,6 +29,7 @@ pub fn deeds(subject: &Subject) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mu
         Picked::from("Open in new tab").icon(Icon::Named("tab-add")),
         Picked::from("Open in new window").icon(Icon::Apart),
         Picked::from("Share").icon(Icon::Named("share")).divided(),
+        Picked::from("Print").icon(Icon::Named("printer")).keys(shortcut("Ctrl+P")),
         Picked::from("Rename").icon(Icon::Named("rename")).keys(shortcut("F2")),
         always_option(subject.main()),
         Picked::from("Delete").icon(Icon::Delete).keys(shortcut("Delete")).divided(),
@@ -36,11 +39,26 @@ pub fn deeds(subject: &Subject) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mu
         0 => open_tab(thing(subject.main()), window, cx),
         1 => open_window(thing(subject.main()), cx),
         2 => share_page(subject.main(), window, cx),
-        3 => rename(&subject, window, cx),
-        4 => toggle_always(subject.main(), cx),
+        3 => print_page(&subject, cx),
+        4 => rename(&subject, window, cx),
+        5 => toggle_always(subject.main(), cx),
         _ => remove(&subject, cx),
     };
     (options, run)
+}
+
+/// Every part of it that this person can see, below each other.
+pub fn print_page(subject: &Subject, cx: &mut App) {
+    let session = Account::session(cx);
+    let parts: Vec<_> = subject.parts().map(|card| (card.of, card.id)).collect();
+    let sheet = async move {
+        let mut pages = Vec::with_capacity(parts.len());
+        for (of, id) in parts {
+            pages.push(session.wiki_page(of, id).await?);
+        }
+        Ok(on_paper(&pages))
+    };
+    print_when(sheet, cx);
 }
 
 /// For the three dots over a part of a page that is not the first.
