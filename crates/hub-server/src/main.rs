@@ -35,6 +35,10 @@ enum Command {
         /// data.
         #[arg(long)]
         user: bool,
+        /// Replace the program files without a backup and without checking that this version works with your data. Use
+        /// it to repair a hub that no longer starts.
+        #[arg(long)]
+        force: bool,
         /// Write the progress as JSON, for the app. It goes into this file or pipe, or to the output.
         #[arg(long, hide = true, value_name = "FILE")]
         for_app: Option<Option<PathBuf>>,
@@ -109,8 +113,8 @@ async fn start() -> anyhow::Result<ExitCode> {
                 End::Update => ExitCode::from(hub_keeper::UPDATE as u8),
             });
         }
-        Some(Command::Install { no_automatic_start, user, for_app }) => {
-            let wishes = Wishes { automatic: !no_automatic_start, for_this_user: user };
+        Some(Command::Install { no_automatic_start, user, force, for_app }) => {
+            let wishes = Wishes { automatic: !no_automatic_start, for_this_user: user, force };
             match for_app {
                 None => install(&config, wishes).await,
                 Some(to) => install_for_app(&config, wishes, to).await,

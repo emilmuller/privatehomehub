@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use hub_home::HomeError;
 use hub_protocol::{
     calendar::EventDetails,
     mail::{
@@ -505,7 +506,7 @@ pub struct Store {
 
 impl Store {
     pub async fn open(pool: PgPool) -> Result<Self> {
-        sqlx::migrate!().run(&pool).await.map_err(sqlx::Error::from)?;
+        hub_migrations::update(sqlx::migrate!(), &pool).await.map_err(HomeError::from)?;
         sqlx::raw_sql(hub_postgres::trash::TABLES).execute(&pool).await?;
         Ok(Self { pool, only: None })
     }

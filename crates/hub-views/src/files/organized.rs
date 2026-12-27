@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use hub_protocol::{
-    Audience, File, FileKind,
+    Audience, Became, File, FileKind,
     ai::{ConversationState, TaskRun, handling::Handling},
 };
 use hub_words::{listed, many};
@@ -25,6 +25,10 @@ pub struct Batch {
     pub files: Vec<File>,
     /// How many were uploaded.
     count: usize,
+    /// Files that were there already and that something uploaded has become.
+    became: HashMap<Uuid, Became>,
+    /// How many of those that were uploaded are such a file now.
+    joined: usize,
 }
 
 /// How far it is.
@@ -76,7 +80,16 @@ pub fn batches(handling: &Handling, ids: &[Uuid]) -> Vec<Batch> {
         let batch = &mut all[place];
         batch.count += 1;
         batch.names.insert(one.id, one.title.clone());
-        batch.files.extend(now.get(&one.id).copied().cloned());
+        let Some(file) = now.get(&one.id) else { continue };
+        match file.became.and_then(|became| Some((became, now.get(&became.file)?))) {
+            Some((became, other)) => {
+                batch.joined += 1;
+                if batch.became.insert(other.id, became).is_none() {
+                    batch.files.push((*other).clone());
+                }
+            }
+            None => batch.files.push((*file).clone()),
+        }
     }
     if !wanted.is_empty() {
         match all.iter_mut().find(|batch| batch.run.is_none()) {
@@ -105,7 +118,7 @@ impl Batch {
     pub fn stage(&self) -> Stage {
         match &self.run {
             // Whatever was said about it was deleted.
-            None if self.files.len() == self.count && self.files.iter().all(|file| !file.unsorted) => Stage::Done,
+            None if self.known() == self.count && self.files.iter().all(|file| !file.unsorted) => Stage::Done,
             None => Stage::Working,
             Some(run) if run.undone => Stage::Undone,
             Some(run) => match run.state {
@@ -115,6 +128,11 @@ impl Batch {
                 ConversationState::Idle => Stage::Done,
             },
         }
+    }
+
+    /// How many of those that were uploaded are still there, on their own or as a version of another one.
+    fn known(&self) -> usize {
+        self.files.len() - self.became.len() + self.joined
     }
 
     pub fn title(&self) -> String {
@@ -151,9 +169,16 @@ impl Batch {
         all
     }
 
-    /// How a file was called when it was uploaded, if it has another name now.
-    pub fn was_called(&self, file: &File) -> Option<&str> {
-        self.names.get(&file.id).map(String::as_str).filter(|name| *name != file.name)
+    /// What to say beside the name of a file: that it was there before, or how it was called when it was uploaded.
+    pub fn aside(&self, file: &File) -> Option<String> {
+        match self.became.get(&file.id) {
+            Some(became) if became.was_same => Some("already there".into()),
+            Some(_) => Some("new version".into()),
+            None => {
+                let name = self.names.get(&file.id).filter(|name| **name != file.name)?;
+                Some(format!("was {name}"))
+            }
+        }
     }
 }
 
@@ -258,10 +283,33 @@ mod tests {
                 (Spot::Trash, "copy.pdf".into()),
             ]
         );
-        assert_eq!(all[1].was_called(&bill), Some("scan_1.pdf"));
-        assert_eq!(all[1].was_called(&other), None);
+        assert_eq!(all[1].aside(&bill), Some("was scan_1.pdf".into()));
+        assert_eq!(all[1].aside(&other), None);
         bill.name = "scan_1.pdf".into();
-        assert_eq!(all[1].was_called(&bill), None);
+        assert_eq!(all[1].aside(&bill), None);
+    }
+
+    #[test]
+    fn a_newer_version_is_shown_where_the_older_one_was() {
+        let trips = Uuid::new_v4();
+        let ticket = File { parent: Some(trips), ..file("Tickets to Lisbon.pdf", FileKind::File) };
+        let joins = |name: &str, was_same: bool| File {
+            trashed_at: Some(Timestamp::UNIX_EPOCH),
+            became: Some(Became { file: ticket.id, was_same }),
+            ..file(name, FileKind::File)
+        };
+        for (new, says) in [(joins("changed.pdf", false), "new version"), (joins("again.pdf", true), "already there")] {
+            let handling = Handling {
+                handled: vec![handled(&new, &new.name, Some(&run(ConversationState::Idle)))],
+                files: vec![new.clone(), ticket.clone()],
+                ..Handling::default()
+            };
+            let all = batches(&handling, &[new.id]);
+            assert_eq!((all[0].title(), all[0].stage()), ("Organized 1 file".into(), Stage::Done));
+            let places = all[0].places();
+            assert_eq!((places.len(), &places[0].spot), (1, &Spot::Folder(Where::Folder(trips))));
+            assert_eq!((places[0].files[0].id, all[0].aside(places[0].files[0])), (ticket.id, Some(says.into())));
+        }
     }
 
     #[test]

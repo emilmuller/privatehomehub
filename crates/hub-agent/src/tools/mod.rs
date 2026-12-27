@@ -50,6 +50,7 @@ mod schedule;
 pub mod screen;
 mod script;
 pub mod served;
+mod source;
 mod stranger;
 mod suggest;
 mod toolbox;

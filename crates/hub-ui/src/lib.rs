@@ -119,7 +119,7 @@ pub use cancel::{cancel, go_back, leads_back};
 pub use chat::{floats_below, height_below, messages, stays_above};
 pub use cheer::{Cheer, cheer};
 pub use choose::{
-    Choice, DateField, Menu, MenuRows, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats,
+    Choice, DateField, Menu, MenuRows, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, Shown, date_state, floats,
     is_menu_open, menu, menu_at, menu_layer, on_off, open_menu, options, switch,
 };
 pub use chosen::{Chosen, choose_button, chosen_bar};

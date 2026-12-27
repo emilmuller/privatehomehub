@@ -15,6 +15,7 @@ hub-bridge.workspace = true
 hub-crypto.workspace = true
 hub-home.workspace = true
 hub-live.workspace = true
+hub-migrations.workspace = true
 hub-protocol.workspace = true
 hub-tls.workspace = true
 hub-vault.workspace = true

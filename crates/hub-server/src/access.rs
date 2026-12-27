@@ -86,8 +86,8 @@ async fn elsewhere(
     let extent = app.homes.how_far(me.user_id, which.id).await?;
     let item = which.id.to_string();
     let (shared_as, with) = match extent.itself {
-        Some((area, Sharing { can_move, why_not, with, .. })) => {
-            (Some(SharedAs { area: area.into(), item, can_move, why_not }), with)
+        Some((area, Sharing { can_move, why_stays, why_not, with, .. })) => {
+            (Some(SharedAs { area: area.into(), item, can_move, why_stays, why_not }), with)
         }
         // Such as a post, which says itself whom it is for.
         None => (None, app.homes.shared_with(&which.source, &item).await?),

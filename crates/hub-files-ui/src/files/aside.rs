@@ -67,6 +67,7 @@ impl Explorer {
     fn look_into(&mut self, file: &File, cx: &mut Context<Self>) {
         if self.enclosed.as_ref().is_some_and(|(id, _)| *id != file.id) {
             (self.enclosed, self.all_enclosed) = (None, false);
+            self.versions.clear();
         }
         if !matches!(file.kind, FileKind::File | FileKind::Enclosed) || file.is_picture() || file.trashed_at.is_some() {
             return;
@@ -78,11 +79,49 @@ impl Explorer {
             let _ = this.update(cx, |this, cx| {
                 if this.chosen.len() == 1 && this.chosen.contains(&id) {
                     this.enclosed = Some((id, Arc::new(details.inside)));
+                    this.versions = details.versions;
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    /// What a file held before, with a way back to it.
+    fn versions(&self, file: &File, cx: &mut Context<Self>) -> Option<Div> {
+        let is_it = self.enclosed.as_ref().is_some_and(|(id, _)| *id == file.id);
+        if !is_it || self.versions.is_empty() {
+            return None;
+        }
+        let style = cx.style();
+        let c = &style.colors;
+        let rows = self.versions.iter().map(|version| {
+            let (id, version_id) = (file.id, version.id);
+            let restore = Button::new(("restore-version", version_id.as_u128() as u64), "Restore").small();
+            let restore = restore.on_click(cx.listener(move |this, _, _, cx| this.restore_version(id, version_id, cx)));
+            let replaced = format!("Replaced {}", words::at(version.until));
+            let size = div().text_color(c.text_tertiary).child(words::size(version.size as i64));
+            let words = div()
+                .id(("version", version_id.as_u128() as u64))
+                .role(Role::Button)
+                .aria_label(format!("Open version replaced {}", words::at(version.until)))
+                .flex_1()
+                .min_w_0()
+                .px(px(6.))
+                .mx(px(-6.))
+                .py(px(4.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|this| this.bg(c.subtle_hover))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_version(version_id, cx)))
+                .text_caption(&style)
+                .child(replaced)
+                .child(size);
+            div().flex().items_center().gap(px(14.)).child(words).child(restore)
+        });
+        let rows = div().flex().flex_col().gap(px(4.)).children(rows.collect::<Vec<_>>());
+        let title = div().pb(px(10.)).text_strong(&style).child("Version history");
+        Some(div().w_full().mt(px(18.)).pt(px(14.)).border_t_1().border_color(c.divider).child(title).child(rows))
     }
 
     /// The pictures of a document with their captions, and the files in it.
@@ -286,6 +325,7 @@ impl Explorer {
         }
         let enclosed = self.enclosed.as_ref().filter(|(id, files)| *id == file.id && !files.is_empty());
         let enclosed = enclosed.map(|(_, files)| files.clone()).map(|files| self.enclosed(&files, room, window, cx));
+        let versions = self.versions(file, cx);
         match &file.home {
             Some(home) => {
                 facts.push(("Shared by", home.name.clone().into()));
@@ -316,6 +356,7 @@ impl Explorer {
             }))
             .child(facts_of(facts, access, cx))
             .children(tasks)
+            .children(versions)
             .children(enclosed)
     }
 }

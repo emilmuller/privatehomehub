@@ -42,7 +42,7 @@ pub fn visible_to_others(
     on_pick: impl Fn(ForOthers, &mut Window, &mut App) + 'static,
 ) -> Menu {
     let all = audiences(cx).into_iter().filter(|one| *one != Audience::Private).collect();
-    let whom = ForWhom::among(all, Some(now), cx);
+    let whom = ForWhom::of(all, Some(now), None, cx);
     let mut options = whom.options.clone();
     if let Some(chosen) = whom.chosen {
         options[chosen] = options[chosen].clone().chosen(true);
@@ -86,7 +86,30 @@ pub fn ask_for_whom(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (whom, on_pick) = (ForWhom::new(now, cx), Rc::new(on_pick));
+    ask_among(at, ForWhom::new(now, cx), on_pick, window, cx);
+}
+
+/// The same for something that is there already. With a reason `why_stays`, everyone who sees it now still does with
+/// whatever people can choose.
+pub(crate) fn ask_who_else(
+    at: Point<Pixels>,
+    now: Audience,
+    why_stays: Option<String>,
+    on_pick: impl Fn(Audience, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    ask_among(at, ForWhom::of(audiences(cx), Some(now), why_stays, cx), on_pick, window, cx);
+}
+
+fn ask_among(
+    at: Point<Pixels>,
+    whom: ForWhom,
+    on_pick: impl Fn(Audience, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let on_pick = Rc::new(on_pick);
     let mut options = whom.with_title();
     if let Some(chosen) = whom.chosen {
         options[chosen] = options[chosen].clone().chosen(true);
@@ -128,18 +151,19 @@ pub fn seen_by_button(
 }
 
 /// The same as a list that is in view all the time, for where it is the first thing to decide. `homes` are others that see
-/// it as well, whoever does here.
+/// it as well, whoever does here. For `why_stays` see [`ask_who_else`].
 pub(crate) fn whom_list(
     now: Option<Audience>,
     homes: &[Uuid],
+    why_stays: Option<String>,
     cx: &App,
     on_pick: impl Fn(Audience, &mut Window, &mut App) + 'static,
 ) -> Div {
-    let (whom, on_pick) = (ForWhom::new(now, cx), Rc::new(on_pick));
+    let (whom, on_pick) = (ForWhom::of(audiences(cx), now, why_stays, cx), Rc::new(on_pick));
     let mut all = whom.options.clone();
-    if let Some(chosen) = whom.chosen {
-        let note = whom.all.get(chosen).map(|audience| everyone(cx).means_with(*audience, homes)).unwrap_or_default();
-        all[chosen] = all[chosen].clone().chosen(true).note(note);
+    if let Some((chosen, now)) = whom.chosen.zip(now) {
+        let means = everyone(cx).means_with(now, homes);
+        all[chosen] = all[chosen].clone().chosen(true).note(and_why(means, whom.why_stays.as_deref()));
     }
     options(&all, move |index, window, cx| whom.pick(index, on_pick.clone(), window, cx), cx)
 }
@@ -153,6 +177,14 @@ pub fn seen_by_option(audience: Audience, cx: &App) -> Picked {
     }
 }
 
+/// What an audience means, and why it can't be fewer people.
+fn and_why(means: String, why_stays: Option<&str>) -> String {
+    match why_stays {
+        Some(why) => format!("{means} {why}."),
+        None => means,
+    }
+}
+
 /// How many of those without a name are in a list, besides the one that something is for now.
 const RECENT: usize = 4;
 
@@ -160,6 +192,8 @@ const RECENT: usize = 4;
 /// it now.
 struct ForWhom {
     now: Option<Audience>,
+    /// Why everyone who sees it now has to be among them.
+    why_stays: Option<String>,
     all: Vec<Audience>,
     chosen: Option<usize>,
     /// What comes after them.
@@ -175,10 +209,14 @@ enum More {
 
 impl ForWhom {
     fn new(now: Option<Audience>, cx: &App) -> Self {
-        Self::among(audiences(cx), now, cx)
+        Self::of(audiences(cx), now, None, cx)
     }
 
-    fn among(all: Vec<Audience>, now: Option<Audience>, cx: &App) -> Self {
+    /// Those of `all` that it can be for.
+    fn of(mut all: Vec<Audience>, now: Option<Audience>, why_stays: Option<String>, cx: &App) -> Self {
+        if let Some(now) = now.filter(|_| why_stays.is_some()) {
+            all.retain(|one| everyone(cx).is_within(now, *one));
+        }
         let is_group = |one: &Audience| named_group(*one, cx).is_some();
         let (circles, mut all): (Vec<_>, Vec<_>) = all.into_iter().partition(|one| matches!(one, Audience::Circle(_)));
         let (groups, mut recent): (Vec<_>, Vec<_>) = circles.into_iter().partition(is_group);
@@ -194,6 +232,11 @@ impl ForWhom {
         all.extend(groups.into_iter().chain(recent));
         all.extend(now.filter(|now| !all.contains(now)));
         let mut options: Vec<Picked> = all.iter().map(|one| seen_by_option(*one, cx)).collect();
+        let chosen = all.iter().position(|one| Some(*one) == now);
+        if let Some((chosen, now)) = chosen.zip(now).filter(|_| why_stays.is_some()) {
+            let note = and_why(everyone(cx).means(now), why_stays.as_deref());
+            options[chosen] = options[chosen].clone().note(note);
+        }
         for (first, words, _) in headings.into_iter().filter(|(.., is_empty)| !is_empty) {
             options[first] = options[first].clone().heading(words);
         }
@@ -204,7 +247,8 @@ impl ForWhom {
             more.push(More::PeopleAndGroups);
             words.push(Picked::from("People and groups…").icon(Icon::Named("group")));
         }
-        if others > 0 {
+        // A new one would have to have all of them in it.
+        if others > 0 && why_stays.is_none() {
             more.push(More::NewGroup);
             words.push(Picked::from("New group…").icon(Icon::Named("people-add")));
         }
@@ -213,7 +257,7 @@ impl ForWhom {
             words.push(Picked::from("Edit group…").icon(Icon::Edit));
         }
         options.extend(words.into_iter().enumerate().map(|(index, one)| if index == 0 { one.divided() } else { one }));
-        Self { chosen: all.iter().position(|one| Some(*one) == now), now, all, more, options }
+        Self { now, why_stays, all, chosen, more, options }
     }
 
     /// For a menu, where nothing else says what the list is about.
@@ -235,7 +279,9 @@ impl ForWhom {
             on_pick(Audience::Circle(circle.id), window, cx);
         };
         match self.more.get(index) {
-            Some(More::PeopleAndGroups) => choose_people_and_groups(self.now, on_done, window, cx),
+            Some(More::PeopleAndGroups) => {
+                choose_people_and_groups(self.now, self.why_stays.clone(), on_done, window, cx);
+            }
             Some(More::NewGroup) => add_group_with(Vec::new(), on_done, window, cx),
             Some(More::Edit(group)) => edit_group(group.clone(), window, cx),
             None => {}

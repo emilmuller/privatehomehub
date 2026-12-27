@@ -176,6 +176,11 @@ impl Session {
         self.post(&format!("/trash/{id}/restore"), &()).await
     }
 
+    /// Gives a file what it held before, see [`FileDetails::versions`].
+    pub async fn restore_version(&self, file: Uuid, version: Uuid) -> Result<File, Error> {
+        self.post(&format!("/files/{file}/versions/{version}/restore"), &()).await
+    }
+
     /// Deletes something in the trash for good.
     pub async fn erase(&self, id: Uuid) -> Result<(), Error> {
         self.simple(Method::DELETE, format!("/trash/{id}")).await

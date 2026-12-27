@@ -18,6 +18,7 @@ mod chats;
 mod coding;
 mod designs;
 mod features;
+mod how_to;
 mod judgment;
 mod keeper;
 mod large;
@@ -150,6 +151,7 @@ async fn start() -> anyhow::Result<()> {
         .chain(audience::ALL.iter().map(|task| (Place::Audience, task)))
         .chain(builds::ALL.iter().map(|task| (Place::Builds, task)))
         .chain(features::ALL.iter().map(|task| (Place::Features, task)))
+        .chain(how_to::ALL.iter().map(|task| (Place::HowTo, task)))
         .chain(designs::ALL.iter().map(|task| (Place::Designs, task)))
         .chain(programs::ALL.iter().map(|task| (Place::Programs, task)))
         .chain(useful::ALL.iter().map(|task| (Place::Useful, task)))

@@ -80,8 +80,10 @@ one called Other.
 such as a photo of a receipt.
 - Rename a file only if its name says nothing, such as scan_0042.pdf. Then say what it is, who it is from and when it is from, in \
 the language of the file and in the way that the files around it are named. No two files in a folder have the same name.
-- If exactly the same file is there already, move the new one to the trash. Another version of a file is not the same: put it beside the \
-other one.
+- If exactly the same file is there already, or if a file is meant to replace an older one, such as a changed ticket, a new edition of \
+a list or the next draft of a contract, use new_version. Then there is one file, and what it held before stays in its version history. \
+Be sure of that. The bill of another month, the same form filled in by someone else, or a file whose kind or language is another one is a \
+file of its own: put it beside the other one.
 - Give each file that you put away an about: one sentence that says what it is and what it is for, with the names, years and amounts \
 that someone would search for. For data, say what one row stands for. Leave it out for a photo that someone took, and for a folder.
 - Do all of that with one call of change_files and leave everything private. Then, only if something clearly belongs to others as well, \
@@ -307,8 +309,14 @@ pub async fn finished(account: &Account, talk: Uuid) -> anyhow::Result<()> {
 pub async fn now(account: &Account, handled: &[Handled]) -> anyhow::Result<Vec<File>> {
     let Some((user, person)) = is_mine(account) else { return Ok(Vec::new()) };
     let files = &account.hub.files;
+    let viewer = files.viewer(user, person, false).await?;
     let ids: Vec<Uuid> = handled.iter().map(|one| one.id).collect();
-    Ok(files.some(&files.viewer(user, person, false).await?, &ids).await?)
+    let mut now = files.some(&viewer, &ids).await?;
+    // Those that they became a newer version of.
+    let others: Vec<Uuid> =
+        now.iter().filter_map(|file| Some(file.became?.file)).filter(|id| !ids.contains(id)).collect();
+    now.extend(files.some(&viewer, &others).await?);
+    Ok(now)
 }
 
 // What the AI gets to know
@@ -387,7 +395,8 @@ impl About<'_> {
         text.push('\n');
         if let Some(same) = self.there.get(&file.id) {
             let place = self.place(same.space, same.parent);
-            let _ = writeln!(text, "  Exactly the same file is there already: “{}”, {place}", plain(&same.name));
+            let name = plain(&same.name);
+            let _ = writeln!(text, "  Exactly the same file is there already: “{name}” (id {}), {place}", same.id);
             return text;
         }
         let glance = match self.account.hub.files.glance(self.viewer, file.id).await {

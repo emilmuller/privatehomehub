@@ -16,7 +16,9 @@ pub type Line = (&'static str, String);
 
 /// Everything there is to say beyond who at home can see it, each in one sentence.
 pub fn lines(access: &Access, everyone: &Everyone, now: &ZonedDateTime, region: &Region) -> Vec<Line> {
-    let mut lines = vec![("homes", other_homes(access, everyone))];
+    let why_stays = access.shared_as.as_ref().and_then(|shared| shared.why_stays.as_ref());
+    let mut lines: Vec<Line> = why_stays.map(|why| ("person", format!("{why}."))).into_iter().collect();
+    lines.push(("homes", other_homes(access, everyone)));
     if let Some(may) = &access.assistant {
         lines.push(("assistant", assistant(may)));
         lines.extend(may.unasked.as_ref().map(|looks| ("photos", unasked(looks))));
