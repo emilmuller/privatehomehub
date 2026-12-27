@@ -7,6 +7,7 @@ use std::{
 
 use hub_home::{Home, HomeError, PrivateHome, RestorePoints};
 use hub_index::Audience;
+use hub_jobs::Jobs;
 use hub_live::{Listening, To};
 use hub_protocol::{
     self as protocol,
@@ -77,6 +78,8 @@ pub enum WorksFor {
 }
 
 pub struct Account {
+    /// Under which id it hears what is new, and for whom.
+    ears: (Uuid, Option<Uuid>),
     pub works_for: WorksFor,
     pub hub: Arc<Shared>,
     pub books: Books,
@@ -127,7 +130,7 @@ pub struct Account {
     pub judged_steps: Mutex<HashMap<String, crate::tools::Counts>>,
     /// Commands that run on people's computers, with the device they run on.
     commands: Mutex<Vec<RunningCommand>>,
-    background: Mutex<Vec<JoinHandle<()>>>,
+    background: Mutex<Option<Jobs>>,
 }
 
 /// An app that listens. Without a connection it cannot say that nobody looks at anything there any more.
@@ -164,14 +167,13 @@ struct Worker {
 
 impl Account {
     pub fn new(
+        ears: (Uuid, Option<Uuid>),
         works_for: WorksFor,
         hub: Arc<Shared>,
         books: Books,
         private: Space,
         groups: Groups,
         own: Option<Arc<Own>>,
-        news: Listening,
-        news_of_connectors: Listening,
     ) -> Arc<Self> {
         let account = Arc::new(Self {
             home: match &works_for {
@@ -179,6 +181,7 @@ impl Account {
                 WorksFor::Chat(chat) if chat.has_guests() => private.clone(),
                 _ => hub.home.clone(),
             },
+            ears,
             works_for,
             hub,
             books,
@@ -210,19 +213,27 @@ impl Account {
             commands: Mutex::default(),
             background: Mutex::default(),
         });
-        account.background.lock().extend([
-            tokio::spawn(timer::run(account.clone(), news)),
-            tokio::spawn(happenings::run(account.clone())),
-            tokio::spawn(handling::run(account.clone())),
-            tokio::spawn(standing::run(account.clone())),
-            tokio::spawn(initiative::run(account.clone())),
-            tokio::spawn(tidy::run(account.clone())),
-            tokio::spawn(documents::run(account.clone())),
-            tokio::spawn(filing::run(account.clone())),
-            tokio::spawn(minutes::run(account.clone())),
-            tokio::spawn(served::run(account.clone(), news_of_connectors)),
-        ]);
+        // The page of the app that shows what they do.
+        const PAGE: &str = "Assistant";
+        let mut jobs = Jobs::new(&account.hub.crashes);
+        jobs.keep(PAGE, account.clone(), timer::run);
+        jobs.keep(PAGE, account.clone(), happenings::run);
+        jobs.keep(PAGE, account.clone(), handling::run);
+        jobs.keep(PAGE, account.clone(), standing::run);
+        jobs.keep(PAGE, account.clone(), initiative::run);
+        jobs.keep(PAGE, account.clone(), tidy::run);
+        jobs.keep(PAGE, account.clone(), documents::run);
+        jobs.keep(PAGE, account.clone(), filing::run);
+        jobs.keep(PAGE, account.clone(), minutes::run);
+        jobs.keep(PAGE, account.clone(), served::run);
+        *account.background.lock() = Some(jobs);
         account
+    }
+
+    /// Hears of changes in everything that this account can read.
+    pub fn news(&self) -> Listening {
+        let (id, person) = self.ears;
+        self.hub.live.listen(id, person)
     }
 
     /// The database that everyone who can see this has in common. Fails for a group that the person is not in.
@@ -339,8 +350,9 @@ impl Account {
 
     /// Lets tools that are running finish for a moment. Everything else goes on after the next start.
     pub async fn stop(&self) {
-        for task in self.background.lock().drain(..) {
-            task.abort();
+        let jobs = self.background.lock().take();
+        if let Some(jobs) = jobs {
+            jobs.stop().await;
         }
         let tasks: Vec<_> = self
             .workers

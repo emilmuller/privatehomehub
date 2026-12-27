@@ -239,6 +239,7 @@ mod tests {
             base_url: at_home.then(|| "http://127.0.0.1:1234".into()),
             api_key: (!at_home).then(|| "key".into()),
             plan: false,
+            passes_on: false,
         };
         let model = Model {
             endpoint,

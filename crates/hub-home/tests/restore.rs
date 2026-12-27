@@ -2,11 +2,15 @@
 
 use std::path::PathBuf;
 
-use hub_home::{Home, RestorePoints};
+use hub_home::{Home, RestorePoints, Tables};
 use hub_live::{Live, To};
 use hub_postgres::{Database, Engine};
 use hub_protocol::RestorePointReason;
-use sqlx::{Connection, PgConnection, PgPool, postgres::PgConnectOptions};
+use sqlx::{
+    Connection, PgConnection, PgPool, SqlSafeStr,
+    migrate::{Migration, MigrationType, Migrator},
+    postgres::PgConnectOptions,
+};
 
 /// Everything that a database can read about all of them.
 const ABOUT_DATABASES: &str =
@@ -115,4 +119,27 @@ async fn an_old_restore_point_gets_the_tables_of_today() {
 
     drop(home);
     engine.stop().await.unwrap();
+}
+
+/// Going back to a time before a feature was there takes its tables away. Whoever needs them next makes them again.
+#[tokio::test]
+async fn a_feature_gets_its_tables_back_after_somebody_restored_an_older_version() {
+    static GARDEN: Tables = Tables::new(migrations, "_garden_migrations", &[]);
+    fn migrations() -> Migrator {
+        let sql = "create table plants (name text)".into_sql_str();
+        let first = Migration::new(20270101000000, "plants".into(), MigrationType::Simple, sql, false);
+        Migrator::with_migrations(vec![first])
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let programs = std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from);
+    let engine = Engine::start(&folder.path().join("postgres"), programs.as_deref(), "admin").await.unwrap();
+    let (home, points) = open(engine.admin(), "home").await;
+    let before = points.create("Before the garden", RestorePointReason::BeforeAiChange).await.unwrap();
+    GARDEN.furnish(&home).await.unwrap();
+    GARDEN.furnish(&home).await.unwrap();
+    assert_eq!(reads(&home, "select count(*)::text from plants").await, "0");
+    points.restore(before.id).await.unwrap();
+    assert_eq!(reads(&home, "select (to_regclass('plants') is null)::text").await, "true");
+    GARDEN.furnish(&home).await.unwrap();
+    assert_eq!(reads(&home, "select count(*)::text from plants").await, "0");
 }

@@ -27,6 +27,7 @@ pub fn endpoint(server: &ModelServer) -> Endpoint {
         base_url: Some(server.address.clone()),
         api_key: server.key.clone(),
         plan: false,
+        passes_on: false,
     }
 }
 

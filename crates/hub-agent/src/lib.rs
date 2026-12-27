@@ -102,7 +102,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use futures::future::BoxFuture;
@@ -116,6 +116,7 @@ use hub_home::{Home, Journal, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
+use hub_jobs::Crashes;
 use hub_libraries::Libraries;
 use hub_live::Live;
 use hub_notice::Notices;
@@ -131,7 +132,7 @@ use hub_source_code::Source;
 use hub_to_dos::ToDos;
 use hub_wiki::Wikis;
 use parking_lot::Mutex;
-use tokio::sync::{OnceCell, broadcast, watch};
+use tokio::sync::{OnceCell, Semaphore, broadcast, watch};
 use uuid::Uuid;
 
 use account::{Account, Space, WorksFor};
@@ -210,6 +211,8 @@ pub struct Setup {
     pub notices: Notices,
     /// The lists of what people have to do.
     pub to_dos: ToDos,
+    /// Where it says which part of it crashes again and again.
+    pub crashes: Crashes,
 }
 
 /// Stands for everybody at home where an account would. It is not one, so nobody can sign in with it.
@@ -249,6 +252,8 @@ pub struct Shared {
     spending: Spending,
     /// What the AI may look at without being asked to.
     consents: Consents,
+    /// Whoever wants to see what a change leads to waits for a turn, see [`previews`].
+    previews: Semaphore,
     /// The models that people brought for themselves.
     own: own::Shelf,
     standins: Standins,
@@ -289,6 +294,7 @@ pub struct Shared {
     live: Live,
     /// Deeds that somebody has undone since the hub was started. What is done after that belongs to another one.
     undone: Mutex<HashSet<Uuid>>,
+    crashes: Crashes,
     stopping: AtomicBool,
 }
 
@@ -373,7 +379,8 @@ impl Shared {
     }
 
     /// Asks one after the other until somebody answers, for jobs that nobody watches. When none of them is there, the
-    /// first one says what is wrong. People can read what it was for, and exactly what was asked.
+    /// first one says what is wrong, after a second try if that usually passes. People can read what it was for, and exactly
+    /// what was asked.
     async fn reply_in_turn(
         &self,
         line: &[Candidate],
@@ -382,6 +389,7 @@ impl Shared {
     ) -> Result<(Candidate, Reply, Uuid), AskError> {
         let mut failed = HashSet::new();
         let mut problem = AskError::NoModel;
+        let mut has_waited = false;
         loop {
             let absence = |candidate: &Candidate| match failed.contains(&candidate.choice.name) {
                 true => Some(Absence::Failed),
@@ -391,6 +399,12 @@ impl Shared {
                 Some(turn) => turn.who,
                 None if failed.is_empty() && !line.is_empty() => &line[0],
                 None => {
+                    if let Some(moment) = a_moment(&problem).filter(|_| !has_waited) {
+                        tokio::time::sleep(moment).await;
+                        has_waited = true;
+                        failed.clear();
+                        continue;
+                    }
                     // Without any model, nothing was tried.
                     if !line.is_empty() {
                         self.note_problem(occasion, problem.to_string()).await;
@@ -443,7 +457,7 @@ impl Shared {
         };
         let (who, mut reply, _) = self.reply_in_turn(line, occasion, &request(MOST_THINKING)).await?;
         // The others stop by themselves, and asking them again would only cost the same once more.
-        if reply.stop == Stop::Length && who.model.endpoint.is_at_home() {
+        if reply.stop == Stop::Length && who.model.is_at_home() {
             tracing::info!(model = who.model.name, job, "The model thought for too long, so it answers without");
             (reply, _) = self.reply_and_note(&who, occasion, &request(0)).await?;
         }
@@ -473,6 +487,12 @@ pub enum AskError {
     Ai(#[from] hub_ai::Error),
     #[error("the model wrote too much, so its answer was cut off")]
     CutOff,
+}
+
+/// How long to wait before the second try. None if that would be no use, or takes too long for a short answer.
+fn a_moment(problem: &AskError) -> Option<Duration> {
+    let AskError::Ai(hub_ai::Error::Unavailable { retry_after, .. }) = problem else { return None };
+    Some(retry_after.unwrap_or(Duration::from_secs(2))).filter(|moment| *moment <= Duration::from_secs(10))
 }
 
 /// The AI of the hub, for everybody. Cheap to clone.
@@ -532,6 +552,8 @@ impl Agents {
             homes: setup.homes,
             screens: setup.screens,
             workroom: setup.workroom,
+            crashes: setup.crashes,
+            previews: Semaphore::new(previews::AT_ONCE),
             index: setup.index,
             source_code: setup.source_code,
             wikis: setup.wikis,
@@ -563,6 +585,7 @@ impl Agents {
     /// account and of the person it belongs to.
     pub async fn resume(self, accounts: Vec<(Uuid, Uuid)>) {
         let mut profiles = Vec::new();
+        let mut knows_all = true;
         for (user, person) in accounts {
             let resumed = async {
                 // Whoever never used the AI has nothing to go on with.
@@ -573,9 +596,13 @@ impl Agents {
             };
             if let Err(error) = resumed.await {
                 tracing::error!("The AI cannot go on with the work for an account: {error:#}");
+                knows_all = false;
             }
         }
-        self.0.shared.browsers.tidy(&profiles).await;
+        // Otherwise, somebody would have to sign in to their websites again.
+        if knows_all {
+            self.0.shared.browsers.tidy(&profiles).await;
+        }
         self.start_keepers().await;
     }
 
@@ -832,11 +859,9 @@ impl Agents {
             WorksFor::Person { person, .. } => Some(person),
             WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
         };
-        let [news, news_of_connectors] = [(); 2].map(|()| self.0.shared.live.listen(id, person));
         let groups = Groups::new(&works_for, self.0.shared.home.home.clone(), self.0.private_homes.clone());
         let own = person.map(|person| self.0.shared.own.open(id, person)).transpose()?;
-        let account =
-            Account::new(works_for, self.0.shared.clone(), books, private, groups, own, news, news_of_connectors);
+        let account = Account::new((id, person), works_for, self.0.shared.clone(), books, private, groups, own);
         account.load_autonomy().await?;
         account.note_the_hub().await?;
         account.resume().await?;

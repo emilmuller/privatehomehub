@@ -58,6 +58,8 @@ const MOST_FILES: usize = 20;
 const LARGEST: u64 = 100 << 20;
 /// How many letters are read at the same time.
 const AT_ONCE: usize = 2;
+/// How often reading a letter begins that never comes to an end, because the hub stops.
+const MOST_STARTS: i16 = 3;
 
 /// Prepares a private database for papers, so that the AI of its owner knows from the beginning that they exist.
 pub async fn furnish(home: Home) -> Result<()> {
@@ -274,6 +276,10 @@ impl Papers {
     async fn read(&self, reader: Reader, id: Uuid) -> Result<()> {
         let store = self.store(reader).await?;
         let Some(paper) = store.paper(id).await? else { return Ok(()) };
+        // One that takes all of the memory ends the hub, which would begin with it again.
+        if store.begin(id).await? > MOST_STARTS {
+            return store.fail(id, "The hub stopped each time while it was reading this").await;
+        }
         // It would crash again and again if nobody noted that this letter is the reason.
         let understood = AssertUnwindSafe(self.understand(reader, &paper)).catch_unwind().await;
         match understood.unwrap_or_else(|_| Err(anyhow!("reading it crashed"))) {
