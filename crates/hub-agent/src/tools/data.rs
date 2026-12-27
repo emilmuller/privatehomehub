@@ -12,6 +12,7 @@ use hub_home::{
     Draft, Home,
     columns::{details_of, gets_columns},
     reads::tables_in,
+    rooms::Kept,
     sql::{self, Done, Trouble, check, is_disconnect, is_hard_to_undo, readable, starts_with},
     undo::{self, NewTable, Recorded},
 };
@@ -54,8 +55,8 @@ const MOST_ROWS: usize = 200;
 /// How long the shape of a whole database can get, when the AI asks for it.
 const MOST_OF_A_SHAPE: usize = 9_000;
 
-/// Making a restore point disconnects everybody for a moment. What was not finished then has not happened, so it is
-/// done again.
+/// Somebody else can change the same in the meantime, or the room can be closed. Nothing has happened then, so it is done
+/// again.
 const TRIES: u32 = 4;
 
 /// Instead of one database, all groups of the person.
@@ -191,7 +192,7 @@ pub async fn look(space: &Space, sql: &str, zone: &str) -> Result<String, Failur
     let rows = loop {
         tries += 1;
         match rows(space, &statement, zone).await {
-            Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
+            Err(trouble) if trouble.can_go_again() && tries < TRIES => {}
             other => break other?,
         }
     };
@@ -499,7 +500,7 @@ impl Change {
                         space.restore_points.create_before_ai_change(&label).await?;
                     }
                 }
-                Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
+                Err(trouble) if trouble.can_go_again() && tries < TRIES => {}
                 Err(trouble) => return Err(trouble.into()),
             }
         };
@@ -553,7 +554,7 @@ async fn rehearsed(
     loop {
         tries += 1;
         match rehearse(home, statements, elsewhere, zone).await {
-            Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
+            Err(trouble) if trouble.can_go_again() && tries < TRIES => {}
             other => return other,
         }
     }
@@ -569,7 +570,7 @@ async fn rehearse(home: &Home, statements: &[String], elsewhere: &Elsewhere, zon
     let mut tx = connection.begin().await?;
     let recording = undo::record(&mut tx).await?;
     let results = execute(&mut tx, statements).await?;
-    let recorded = recording.end(&mut tx).await?;
+    let recorded = recording.so_far(&mut tx).await?;
     let reached = match &recorded {
         _ if elsewhere.is_empty() => Reached::default(),
         Some(recorded) => elsewhere.reached(&mut tx, recorded, &reshaped).await?,
@@ -697,12 +698,12 @@ async fn change(
         )));
     }
     let zone = work.account.time_zone().await?;
-    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT, &zone).await?;
+    let room = space.home.room().await?;
+    let mut connection = sql::connect(&room, LONGEST_STATEMENT, &zone).await?;
     let mut tx = connection.begin().await?;
     let uses = Presses::trial_for(work, "This page", place);
     let screens = Screens::begin(work, &uses, (place, space), statements, &mut tx).await?;
-    let recording = if is_recorded { Some(undo::record(&mut tx).await?) } else { None };
-    let known = undo::tables(&mut tx).await?;
+    let begun = room.begins(&mut tx).await?;
     let mut results = execute(&mut tx, statements).await?;
     let missing = space.home.missing_parts_seen_by(&mut tx).await?;
     if !missing.is_empty() {
@@ -711,17 +712,12 @@ async fn change(
             missing.join(", ")
         )));
     }
-    space.home.note_origins(&mut tx, &grounds.rests_on).await.map_err(Trouble::Home)?;
-    let mut new = undo::tables(&mut tx).await?;
-    new.retain(|table| !known.contains(table));
-    space.home.note_origins_in_new(&mut tx, &new, &grounds.rests_on).await.map_err(Trouble::Home)?;
-    space.home.sift_origins(&mut tx, |row| grounds.of_row(row)).await.map_err(Trouble::Home)?;
-    space.home.announce_new_tables(&mut tx).await?;
     if let Some(screens) = screens {
         screens.check(&mut tx).await?;
     }
-    if let Some(recording) = recording {
-        let Some(recorded) = recording.end(&mut tx).await? else { return Ok(None) };
+    let mut can_go_back = None;
+    if is_recorded {
+        let Some(recorded) = begun.so_far(&mut tx).await? else { return Ok(None) };
         if work.is_tidying() {
             prove(grounds, &recorded, &undo::keys(&mut tx).await?)?;
         }
@@ -742,12 +738,25 @@ async fn change(
                  this. You can add and change things. Do without, or make it a part of what you suggest."
             )));
         }
-        if recorded != Recorded::default() {
-            work.can_go_back(Back::Rows { place, recorded }, vec![]).await?;
-        }
+        can_go_back = (recorded != Recorded::default()).then_some(Back::Rows { place, recorded });
     }
-    tx.commit().await.map_err(|error| Trouble::Other(format!("It is not clear whether this took effect: {error}")))?;
+    let kept = match room.into_hub(tx, begun).await? {
+        Ok(mut hub) => {
+            room.note_origins(&mut hub, &grounds.rests_on).await?;
+            room.sift_origins(&mut hub, |row| grounds.of_row(row)).await?;
+            if let Some(back) = can_go_back {
+                work.can_go_back(back, vec![]).await?;
+            }
+            Kept::by(hub).await?
+        }
+        Err(kept) => kept,
+    };
     let _ = connection.close().await;
+    match kept {
+        Kept::Yes => {}
+        Kept::No => return Err(Trouble::Overtaken),
+        Kept::Refused(why) => return Err(Trouble::Other(format!("Nothing was changed. {why}"))),
+    }
     if statements.iter().any(|s| starts_with(s, &["create table"]))
         && !statements.iter().any(|s| starts_with(s, &["comment on"]))
     {

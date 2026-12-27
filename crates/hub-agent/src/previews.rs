@@ -17,7 +17,7 @@ use crate::{
     tools::Failure,
 };
 
-/// While a restore point is made, everybody is disconnected for a moment. Nothing has happened then.
+/// Somebody else can change the same in the meantime. Nothing has happened then.
 const TRIES: u32 = 4;
 
 /// Every part of the hub asks the database when somebody wants to see one, so not more than this many at the same time.
@@ -67,7 +67,7 @@ impl Planned {
         loop {
             tries += 1;
             match account.space(self.place).await?.home.apply(&self.draft).await.map_err(Trouble::from) {
-                Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
+                Err(trouble) if trouble.can_go_again() && tries < TRIES => {}
                 other => return other,
             }
         }

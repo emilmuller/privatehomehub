@@ -41,11 +41,13 @@ pub struct Things(pub Screens);
 impl Things {
     async fn find(&self, asking: Asking, id: Uuid) -> Result<Option<Found>, ScreenError> {
         for (audience, home) in self.0.databases(asking).await? {
-            let found = sqlx::query_as("select name, added_by from entities where id = $1 and kind <> all($2)")
-                .bind(id)
-                .bind(OTHERS)
-                .fetch_optional(&mut *home.connection().await?)
-                .await?;
+            let found = sqlx::query_as(
+                "select name, added_by from entities where id = $1 and kind <> all($2) and seen_by = hub.writes()",
+            )
+            .bind(id)
+            .bind(OTHERS)
+            .fetch_optional(&mut *home.connection().await?)
+            .await?;
             if let Some((name, added_by)) = found {
                 return Ok(Some(Found { audience, home, name, added_by }));
             }
@@ -62,7 +64,7 @@ impl Things {
         let databases = self.0.databases(asking).await?;
         let (_, to) = databases.iter().find(|(of, _)| *of == audience).ok_or(ScreenError::NotFound)?;
         let moving = Moving { rows: vec![("entities", "id", id)], ..Moving::default() };
-        move_between(&home, to, &self.0.family, &moving).await.map_err(told)?;
+        move_between(&home, to, &moving).await.map_err(told)?;
         // A list needs the page that shows it.
         move_in(to, audience).await
     }

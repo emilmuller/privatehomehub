@@ -51,10 +51,10 @@ impl Home {
         }
         let query = format!(
             "select c.at, c.person, c.tab, c.was::text, c.became::text from hub.changes c
-             where c.at > $1 and not c.by_assistant and c.undoes is null and c.was ->> 'id' is not null
+             where c.at > $1 and c.deed is not null and not c.by_assistant and c.undoes is null and c.was ->> 'id' is not null
                  and ($2::uuid is null or c.person = $2)
                  and (select e.by_assistant from hub.changes e
-                      where e.id < c.id and e.at > c.at - interval '{STILL_MEANS_IT}' and e.tab = c.tab
+                      where e.id < c.id and e.deed is not null and e.at > c.at - interval '{STILL_MEANS_IT}' and e.tab = c.tab
                           and coalesce(e.became, e.was) ->> 'id' = c.was ->> 'id'
                       order by e.id desc limit 1)
              order by c.id desc limit $3"
@@ -96,7 +96,7 @@ impl Home {
              from (select id, case when tab = 'entities' then became ->> 'kind' else tab end as tab, person, at, (at at time zone $3)::date as day, became ->> 'id' as thing,
                        btrim(coalesce(became ->> 'name', became ->> 'title', became ->> 'text')) as name
                    from hub.changes
-                   where was is null and undoes is null and home is null and not by_assistant
+                   where deed is not null and was is null and undoes is null and home is null and not by_assistant
                        and at > now() - interval '{LOOKS_BACK}' and ($2::uuid is null or person = $2)) added
              where name <> '' and length(name) <= 200
              group by tab, person, lower(name)

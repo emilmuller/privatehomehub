@@ -16,6 +16,7 @@ use std::{
 use futures::future::try_join_all;
 use hub_home::{
     Home, HomeConnection,
+    rooms::Kept,
     sql::{self, Trouble},
 };
 use hub_plugins::Plugins;
@@ -45,13 +46,15 @@ use crate::{
 /// People wait for it, so a screen that takes longer is broken.
 const LONGEST: Duration = Duration::from_secs(10);
 const TOO_LONG: &str = "It took too long";
+const OVERTAKEN: &str = "Someone else changed this at the same time. Try again";
 const LONGEST_STATEMENT: Duration = Duration::from_secs(5);
 const MEMORY: usize = 64 * 1024 * 1024;
 /// So much of what somebody can pick is tried out before anybody sees a program, and so many of its widgets.
 const MOST_PICKS: usize = 16;
 const MOST_WIDGETS: usize = 12;
 const MOST_ROWS: usize = 5000;
-/// Making a restore point disconnects everybody for a moment. Nothing has happened then, so it is done again.
+/// Somebody else can change the same in the meantime, or the room can be closed. Nothing has happened then, so it is done
+/// again.
 const TRIES: u32 = 4;
 
 /// The databases a screen works with.
@@ -182,7 +185,7 @@ pub async fn run(
 
 /// Runs it once, and has PostgreSQL say which tables it used. That is so whatever the program looks like: it can put the
 /// name of a table together from pieces, or have a function read it.
-pub(crate) async fn run_watched(
+pub async fn run_watched(
     reach: Reach<'_>,
     code: &str,
     viewer: &Viewer,
@@ -206,9 +209,12 @@ async fn go(
     loop {
         tries += 1;
         match once(reach, code, &about, &viewer.zone, &task, watched).await {
-            Err(Failure::Home(problem)) if problem.is_disconnect() && tries < TRIES => {}
+            Err(Failure::Home(problem)) if problem.can_go_again() && tries < TRIES => {}
+            // It does the same with what is there now.
+            Err(Failure::Overtaken) if tries < TRIES => {}
+            Err(Failure::Overtaken) => return Err(ScreenError::Refused(OVERTAKEN.into())),
             Err(Failure::Home(problem)) => {
-                let is_away = problem.is_disconnect();
+                let is_away = problem.can_go_again();
                 return Err(match problem {
                     // Nothing is wrong with the program.
                     Trouble::Home(error) => ScreenError::Home(error),
@@ -257,6 +263,8 @@ pub(crate) enum Failure {
     Program(String),
     /// Words for people.
     Refused(String),
+    /// Somebody has changed the same in the meantime, so nothing has happened.
+    Overtaken,
 }
 
 impl<E: Into<Trouble>> From<E> for Failure {
@@ -328,9 +336,14 @@ async fn once(
 ) -> std::result::Result<Seen, Failure> {
     let (changes, is_trial) = (task.changes(), matches!(**task, Task::Try(_)));
     let clocks = zone.iana_name().unwrap_or("UTC");
-    let mut own = open(reach.own, clocks).await?;
-    let mut family = match reach.family {
-        Some(home) => Some(open(home, clocks).await?),
+    let own_room = reach.own.room().await?;
+    let mut own = open(&own_room, clocks).await?;
+    let family_room = match reach.family {
+        Some(home) => Some(home.room().await?),
+        None => None,
+    };
+    let mut family = match &family_room {
+        Some(room) => Some(open(room, clocks).await?),
         None => None,
     };
     let others = reach.elsewhere.iter().filter(|one| one.audience != Audience::Home);
@@ -346,11 +359,16 @@ async fn once(
     for other in &mut others {
         others_tx.push(other.begin_with("begin read only").await?);
     }
+    let begun = if changes { Some(own_room.begins(&mut own_tx).await?) } else { None };
+    let family_begun = match (&mut family_tx, &family_room) {
+        (Some(tx), Some(room)) if can_change_family => Some(room.begins(tx).await?),
+        _ => None,
+    };
     let mut before = Vec::new();
     if watched {
-        before.push(looks_at_tables(&mut own_tx).await?);
+        before.push(touched(&mut own_tx).await?);
         if let Some(family) = family_tx.as_deref_mut() {
-            before.push(looks_at_tables(family).await?);
+            before.push(touched(family).await?);
         }
     }
     let mut links = Links::new(&mut own_tx, family_tx.as_deref_mut(), reach, changes);
@@ -379,6 +397,7 @@ async fn once(
         }
     }
     if changes && !is_trial && is_through {
+        let can_go_again = orders.is_empty() && asked.is_empty();
         // First, because if a door is blocked nothing else should look as if it were open.
         for (device, command) in orders {
             let Some(house) = reach.house else { continue };
@@ -394,9 +413,21 @@ async fn once(
             // Somebody who has pressed something wants to know that it is done.
             seen.said.get_or_insert_with(|| "Done".into());
         }
-        own_tx.commit().await?;
-        if let Some(family) = family_tx.filter(|_| can_change_family) {
-            family.commit().await?;
+        if let Some(begun) = begun {
+            match own_room.keeps(own_tx, begun).await? {
+                Kept::Yes => {}
+                Kept::No if can_go_again => return Err(Failure::Overtaken),
+                Kept::No => return Err(Failure::Refused(OVERTAKEN.into())),
+                Kept::Refused(why) => return Err(Failure::Refused(why)),
+            }
+        }
+        if let (Some(tx), Some(room), Some(begun)) = (family_tx, &family_room, family_begun) {
+            match room.keeps(tx, begun).await? {
+                Kept::Yes => {}
+                // Not again, because then the first part would happen twice.
+                Kept::No => return Err(Failure::Refused(OVERTAKEN.into())),
+                Kept::Refused(why) => return Err(Failure::Refused(why)),
+            }
         }
     }
     Ok(seen)
@@ -428,7 +459,7 @@ pub(crate) async fn still_works(
     match answer {
         Ok(seen) => check::read(seen, false).map(drop),
         // Something outside of the database did not answer.
-        Err(Failure::Refused(_)) => Ok(()),
+        Err(Failure::Refused(_) | Failure::Overtaken) => Ok(()),
         Err(Failure::Program(problem)) => Err(trouble(problem)),
         Err(Failure::Home(Trouble::Database(error))) => Err(ScreenError::Database(error)),
         Err(Failure::Home(problem)) => Err(trouble(problem.to_string())),
@@ -564,7 +595,7 @@ impl<'c> Links<'c> {
                 Some(query) = incoming.recv() => {
                     let answer = self.answer(&query).await.map_err(|trouble| {
                         let words = trouble.to_string();
-                        if trouble.is_disconnect() {
+                        if trouble.can_go_again() {
                             lost = Some(trouble);
                         }
                         words
@@ -645,7 +676,7 @@ impl<'c> Links<'c> {
                 Ok(rows)
             }
             Err(trouble) => {
-                if !trouble.is_disconnect() {
+                if !trouble.can_go_again() {
                     sqlx::raw_sql(DRAWS_AGAIN).execute(connection).await?;
                 }
                 Err(trouble)
@@ -870,40 +901,45 @@ async fn things_to_try(connection: &mut PgConnection, place: &str) -> std::resul
     Ok(found)
 }
 
-/// How often this connection has looked at each table. It counts on until PostgreSQL has written down what was before.
-async fn looks_at_tables(connection: &mut PgConnection) -> std::result::Result<HashMap<Oid, i64>, Trouble> {
+/// What this connection has done with each table so far.
+struct Touched {
+    /// How often it has looked at it. PostgreSQL counts on until it has written down what was before.
+    looks: HashMap<Oid, i64>,
+    /// The tables with a lock, which stays until the end of the transaction.
+    locked: Vec<Oid>,
+}
+
+async fn touched(connection: &mut PgConnection) -> std::result::Result<Touched, Trouble> {
     const LOOKS: &str = "
         select relid, coalesce(seq_scan, 0) + coalesce(idx_scan, 0) from pg_stat_xact_user_tables
         where seq_scan > 0 or idx_scan > 0";
-    Ok(sqlx::query_as(LOOKS).fetch_all(connection).await?.into_iter().collect())
+    const LOCKED: &str = "
+        select distinct relation from pg_locks
+        where pid = pg_backend_pid() and locktype = 'relation' and relation is not null";
+    let looks = sqlx::query_as(LOOKS).fetch_all(&mut *connection).await?.into_iter().collect();
+    Ok(Touched { looks, locked: sqlx::query_scalar(LOCKED).fetch_all(connection).await? })
 }
 
-/// The tables that were used since the beginning of the transaction. A lock on each of them stays until the end. What
-/// went wrong and was taken back leaves none, but still counts as a look.
-async fn used(
-    connection: &mut PgConnection,
-    before: &HashMap<Oid, i64>,
-) -> std::result::Result<BTreeSet<String>, Trouble> {
-    // Those of PostgreSQL itself at the end say how tables look, and not what is in them. This query needs some. And
-    // whenever a row changes, the hub looks up whether to write that down, and does. Whoever reads what is written there
-    // holds another lock on it.
+/// The tables that were used since then. What went wrong and was taken back leaves no lock, but still counts as a look.
+async fn used(connection: &mut PgConnection, before: &Touched) -> std::result::Result<BTreeSet<String>, Trouble> {
+    // Those of PostgreSQL itself at the end say how tables look, and not what is in them. This query needs some. And the
+    // hub writes down for a moment which rows change.
     const USED: &str = "
         select distinct case when c.relnamespace <> 'public'::regnamespace then c.oid::regclass::text
             else coalesce(root.relname, c.relname)::text end
         from pg_class c left join pg_class root on root.oid = pg_partition_root(c.oid)
-        where c.relkind in ('r', 'p', 'f', 'm') and (
-            c.oid = any($1)
-            or c.oid in (
-                select l.relation from pg_locks l where l.pid = pg_backend_pid() and l.locktype = 'relation'
-                and (l.relation, l.mode) is distinct from (to_regclass('hub.changes')::oid, 'RowExclusiveLock'))
-        ) and c.relnamespace <> 'pg_toast'::regnamespace
-        and c.oid is distinct from to_regclass('hub.unsearched') and c.oid is distinct from to_regclass('hub.unkept')
+        where c.relkind in ('r', 'p', 'f', 'm') and c.oid = any($1) and c.relnamespace not in ('pg_toast'::regnamespace, pg_my_temp_schema())
         and not (c.relnamespace = 'pg_catalog'::regnamespace and c.relname in (
             'pg_class', 'pg_namespace', 'pg_index', 'pg_attribute', 'pg_type', 'pg_enum', 'pg_range', 'pg_database'))";
-    let now = looks_at_tables(connection).await?;
-    let looked: Vec<Oid> =
-        now.iter().filter(|(table, looks)| before.get(table) != Some(looks)).map(|(t, _)| *t).collect();
-    Ok(sqlx::query_scalar(USED).bind(looked).fetch_all(connection).await?.into_iter().collect())
+    let now = touched(connection).await?;
+    let looked = now.looks.iter().filter(|(table, looks)| before.looks.get(table) != Some(looks)).map(|(it, _)| *it);
+    let locked = now.locked.iter().filter(|table| !before.locked.contains(table)).copied();
+    Ok(sqlx::query_scalar(USED)
+        .bind(Vec::from_iter(looked.chain(locked)))
+        .fetch_all(connection)
+        .await?
+        .into_iter()
+        .collect())
 }
 
 /// How many rows were written since the beginning of the transaction. A question to the assistant puts nothing right yet.

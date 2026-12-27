@@ -34,6 +34,8 @@ pub enum ProblemCode {
     /// The account is a child's, and whoever manages it has not allowed this, or not yet. `title` says which of the two in
     /// words for people.
     NeedsPermission,
+    /// Being signed in is not enough for this. The person has to show that it is them, with [`crate::recovery::Confirm`].
+    ConfirmFirst,
     NotFound,
     /// This hub does not know what it was asked for, because it is older, newer or somebody's own version. That says
     /// nothing about whether the thing is there.

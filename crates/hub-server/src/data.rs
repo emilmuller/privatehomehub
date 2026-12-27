@@ -19,7 +19,6 @@ use hub_protocol::{
 use hub_web::{ApiError, SignedIn};
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
-use sqlx::AssertSqlSafe;
 use uuid::Uuid;
 
 use crate::app::App;
@@ -105,16 +104,9 @@ async fn bring_data(
     without_built_in(&mut copy);
     without_what_is_elsewhere(&mut copy);
     let people = same_people(&copy, me.person_id, &family).await?;
-    for (_, (id, name)) in &people {
-        home.ensure_person(*id, name).await?;
-    }
     let mut same: HashMap<Uuid, Uuid> = people.iter().map(|(theirs, (ours, _))| (*theirs, *ours)).collect();
     same.extend(same_things(&copy, &home).await?);
-    let known = match to {
-        Audience::Home => HashSet::new(),
-        _ => family.known(None).await?.into_iter().map(|one| one.id).collect(),
-    };
-    make_it_fit(&mut copy, &people.keys().copied().collect(), &known);
+    make_it_fit(&mut copy, &people.keys().copied().collect());
     rename(&mut copy, &same);
     whose(&mut copy, me.person_id, &family).await?;
     Ok(Json(bring(&home, &copy).await?))
@@ -210,17 +202,12 @@ async fn same_people(copy: &DataCopy, me: Uuid, family: &Home) -> Result<HashMap
 /// What both hubs have, by its id in the copy.
 async fn same_things(copy: &DataCopy, home: &Home) -> Result<HashMap<Uuid, Uuid>, ApiError> {
     let mut connection = home.connection().await?;
-    let known = "select id, kind, name from entities where kind = any($1)";
+    let known = "select id, kind, name from entities where kind = any($1) and seen_by = hub.writes()";
     let known: Vec<(Uuid, String, String)> =
         sqlx::query_as(known).bind(BEGINS_WITH.as_slice()).fetch_all(&mut *connection).await?;
     let pages =
         "select distinct on (screen) screen, 'screen', name from screens where from_hub order by screen, id desc";
-    let has_pages: bool =
-        sqlx::query_scalar("select to_regclass('public.screens') is not null").fetch_one(&mut *connection).await?;
-    let pages: Vec<(Uuid, String, String)> = match has_pages {
-        true => sqlx::query_as(AssertSqlSafe(pages)).fetch_all(&mut *connection).await?,
-        false => Vec::new(),
-    };
+    let pages: Vec<(Uuid, String, String)> = sqlx::query_as(pages).fetch_all(&mut *connection).await?;
     let theirs = rows(copy, "entities").filter(|row| BEGINS_WITH.contains(&text(row, "kind")));
     let theirs = theirs.filter_map(|row| Some((id(&row, "id")?, text(&row, "kind").into(), text(&row, "name").into())));
     let screens = rows(copy, "screens").filter(|row| row.get("from_hub") == Some(&Value::Bool(true)));
@@ -248,16 +235,18 @@ async fn same_things(copy: &DataCopy, home: &Home) -> Result<HashMap<Uuid, Uuid>
 
 /// Whoever lived in the other home and not in this one is somebody who doesn't live here. And a calendar from an account
 /// elsewhere is one like all others, because the account did not come along. `here` are those whom both homes know, by their
-/// ids in the copy, and `known` everybody whom everyone at home sees in this one.
-fn make_it_fit(copy: &mut DataCopy, here: &HashSet<Uuid>, known: &HashSet<Uuid>) {
+/// ids in the copy.
+fn make_it_fit(copy: &mut DataCopy, here: &HashSet<Uuid>) {
     for table in ["people", "organizations"] {
         change(copy, table, |row| {
-            let Some(id) = id(row, "id").filter(|id| !here.contains(id)) else { return false };
+            if id(row, "id").is_none_or(|id| here.contains(&id)) {
+                return false;
+            }
             if table == "people" {
                 row.insert("at_home".into(), json!(false));
             }
             // Otherwise nobody would ever see somebody whose entry is still in the other hub.
-            row.insert("stands_in".into(), json!(known.contains(&id)));
+            row.insert("stands_in".into(), json!(false));
             true
         });
     }

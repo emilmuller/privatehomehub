@@ -27,7 +27,7 @@ use uuid::Uuid;
 /// Those that everybody at home has in common.
 const DATABASES: [&str; 12] = [
     "vault",
-    "home",
+    "hub",
     "files",
     "messages",
     "sources",
@@ -59,10 +59,11 @@ async fn nothing_private_is_left_of_a_deleted_account() {
     let page = Attachable::Web { address: "https://bakery.example/".into(), title: String::new() };
     let both = ChangeAttachments::add([Attachable::file(diary.id), page]);
     anna.change_attachments(&Named::file(shared.id), &both).await.unwrap();
-    until("her own database", async || {
-        left_of(&hub, account).await.iter().any(|name| name.starts_with("private_")).then_some(())
-    })
-    .await;
+    hub.assists(Some(account), "create table wishes (words text); insert into wishes values ('A kayak')").await;
+    let left = left_of(&hub, account).await;
+    for part in ["hub.entities.", "hub.made_rows.", "sees_", "room_"] {
+        assert!(left.iter().any(|name| name.starts_with(part)), "{part} is not in {left:?}");
+    }
     let folder = tempfile::tempdir().unwrap();
     let emils = Person::open(&emil, folder.path()).await;
     let leos = Person::open(&leo, folder.path()).await;
@@ -165,8 +166,11 @@ async fn sign_up_again(emil: &Session, person: Uuid) -> Session {
 }
 
 async fn shared_database(hub: &TestHub, name: &str) -> PgConnection {
-    let user = if name == "home" { "hub_ai".to_owned() } else { format!("hub_{name}") };
-    connect(&role(hub.folder.path(), name, &user)).await
+    match name {
+        // Nobody else sees all of it.
+        "hub" => connect(&role(hub.folder.path(), "admin", "hub_admin").database(name)).await,
+        _ => connect(&role(hub.folder.path(), name, &format!("hub_{name}"))).await,
+    }
 }
 
 async fn account_of(hub: &TestHub, person: Uuid) -> Uuid {
@@ -179,7 +183,7 @@ async fn wait_thirty_days(hub: &TestHub, account: Uuid) {
     sqlx::query(earlier).bind(account).execute(&mut shared_database(hub, "vault").await).await.unwrap();
 }
 
-/// Where an account is still mentioned: every column of every table that has its id in it, and its own databases.
+/// Where an account is still mentioned: every column of every table that has its id in it, its room and its login.
 async fn left_of(hub: &TestHub, account: Uuid) -> Vec<String> {
     let mut found = Vec::new();
     for name in DATABASES {
@@ -201,7 +205,9 @@ async fn left_of(hub: &TestHub, account: Uuid) -> Vec<String> {
             }
         }
     }
-    let own: Vec<String> = sqlx::query_scalar("select datname::text from pg_database where datname like '%' || $1")
+    let own = "select n from (select datname::text from pg_database union all select rolname::text from pg_roles) t (n)
+        where n like '%' || $1 || '%'";
+    let own: Vec<String> = sqlx::query_scalar(own)
         .bind(&account.simple().to_string()[18..])
         .fetch_all(&mut shared_database(hub, "vault").await)
         .await

@@ -17,5 +17,5 @@ pub use home_screen::HOME_SCREEN;
 pub use licenses::show_licenses;
 pub use people::{PEOPLE, person};
 pub use privacy::PRIVACY;
-pub use security::{SECURITY, Security};
+pub use security::{RECOVERY, SECURITY, Security};
 pub use your_home::YOUR_HOME;

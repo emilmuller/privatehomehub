@@ -83,9 +83,9 @@ impl Place {
     /// How it stands in the title of a call.
     pub fn title(&self, doing: &str) -> String {
         match self {
-            Self::Home => format!("{doing} the family database"),
-            Self::Private => format!("{doing} your private database"),
-            Self::Group(name) => format!("{doing} the group database: {name}"),
+            Self::Home => format!("{doing} the family's data"),
+            Self::Private => format!("{doing} your private data"),
+            Self::Group(name) => format!("{doing} the data of the group {name}"),
         }
     }
 

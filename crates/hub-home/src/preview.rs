@@ -27,10 +27,11 @@ use uuid::Uuid;
 use crate::{
     Home, Result,
     changes::without_stamps,
+    rooms::{Kept, until_kept},
     undo::{self, Change, Recorded},
 };
 
-/// Changes to the rows of one database that are not made yet.
+/// Changes to the rows of one audience that are not made yet.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
     changes: Recorded,
@@ -40,24 +41,33 @@ tokio::task_local! {
     static SHOWN: Option<Preview>;
 }
 
-/// Drafts of one or more databases that are looked at together. Cheap to clone.
+/// Drafts for one or more audiences that are looked at together. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct Preview {
     id: Uuid,
-    /// By the name of the database, each with the views that show it, once somebody needed them.
-    drafts: Arc<HashMap<String, (Draft, OnceCell<String>)>>,
+    /// By who sees them.
+    drafts: Arc<HashMap<Uuid, Draft>>,
+    /// The views that show them, once somebody needed them.
+    views: Arc<Mutex<HashMap<At, Arc<OnceCell<String>>>>>,
     /// Connections that show it already, and that nobody needs right now. To open one and to put the changes on top takes
     /// far longer than most questions, and every part of the hub asks some.
-    kept: Arc<Mutex<HashMap<String, Vec<PoolConnection<Postgres>>>>>,
+    kept: Arc<Mutex<HashMap<At, Vec<PoolConnection<Postgres>>>>>,
 }
 
-/// For each database. The others are closed, because everybody who wants something from a database shares a few.
+/// Whose things a connection reads, and in which database: the hub's or that of a room.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct At {
+    pub audience: Uuid,
+    pub database: String,
+}
+
+/// In each place. The others are closed, because everybody who wants something from a database shares a few.
 const MOST_KEPT: usize = 4;
 
 impl Preview {
     pub fn new<'a>(drafts: impl IntoIterator<Item = (&'a Home, Draft)>) -> Self {
-        let drafts = drafts.into_iter().map(|(home, draft)| (home.database(), (draft, OnceCell::new()))).collect();
-        Self { id: Uuid::now_v7(), drafts: Arc::new(drafts), kept: Arc::default() }
+        let drafts = drafts.into_iter().map(|(home, draft)| (home.audience(), draft)).collect();
+        Self { id: Uuid::now_v7(), drafts: Arc::new(drafts), views: Arc::default(), kept: Arc::default() }
     }
 
     /// Does this work as if the changes had been made.
@@ -81,11 +91,12 @@ impl Preview {
     }
 
     /// Shows the changes on this connection for as long as it is open. Nothing can be written on it, also if there are no
-    /// changes for this database.
-    pub(crate) async fn show(&self, database: &str, connection: &mut PoolConnection<Postgres>) -> Result<()> {
+    /// changes for these people.
+    pub(crate) async fn show(&self, at: &At, connection: &mut PoolConnection<Postgres>) -> Result<()> {
         connection.close_on_drop();
-        let views = match self.drafts.get(database) {
-            Some((draft, views)) => views.get_or_try_init(|| draft.views(connection)).await?,
+        let known = self.views.lock().entry(at.clone()).or_default().clone();
+        let views = match self.drafts.get(&at.audience) {
+            Some(draft) => known.get_or_try_init(|| draft.views(connection)).await?,
             None => "",
         };
         let views = format!("{views}set default_transaction_read_only = on");
@@ -94,18 +105,18 @@ impl Preview {
     }
 
     /// Takes back a connection that shows it.
-    pub(crate) fn keep(&self, database: String, connection: PoolConnection<Postgres>) {
+    pub(crate) fn keep(&self, at: At, connection: PoolConnection<Postgres>) {
         let mut kept = self.kept.lock();
-        let kept = kept.entry(database).or_default();
+        let kept = kept.entry(at).or_default();
         if kept.len() < MOST_KEPT {
             kept.push(connection);
         }
     }
 
-    /// One that was taken back. It may be gone by now, because a restore point disconnects everybody.
-    pub(crate) async fn kept(&self, database: &str) -> Option<PoolConnection<Postgres>> {
+    /// One that was taken back. It may be gone by now, because a room starts again from time to time.
+    pub(crate) async fn kept(&self, at: &At) -> Option<PoolConnection<Postgres>> {
         loop {
-            let mut connection = self.kept.lock().get_mut(database)?.pop()?;
+            let mut connection = self.kept.lock().get_mut(at)?.pop()?;
             if connection.ping().await.is_ok() {
                 return Some(connection);
             }
@@ -210,11 +221,6 @@ pub enum Applied {
 }
 
 impl Home {
-    /// The name of the database, which nobody else has.
-    pub(crate) fn database(&self) -> String {
-        self.pool.connect_options().get_database().unwrap_or_default().to_owned()
-    }
-
     /// Makes the changes for good, all of them or none, in the name of the current [`Doer`](crate::Doer).
     pub async fn apply(&self, draft: &Draft) -> Result<Applied> {
         self.make(draft, true).await
@@ -226,26 +232,28 @@ impl Home {
     }
 
     async fn make(&self, draft: &Draft, for_good: bool) -> Result<Applied> {
-        let mut connection = self.connection().await?;
-        let mut tx = connection.begin().await?;
-        let recording = undo::record(&mut tx).await?;
-        // Whoever has changed something else about the same thing meanwhile is not in the way.
-        let rows = draft.changes.rows.iter().cloned().map(without_stamps).collect();
-        let changes = Recorded { rows, ..Recorded::default() };
-        let misfits = undo::undo(&mut tx, &changes.turned_around()).await?;
-        // If that is too much to keep here, it is still in the list of recent changes.
-        let recorded = recording.end(&mut tx).await?.unwrap_or_default();
-        if misfits > 0 {
-            tx.rollback().await?;
-            return Ok(Applied::Outdated);
-        }
-        if for_good {
-            tx.commit().await?
-        } else {
-            tx.rollback().await?
-        };
-        Ok(Applied::Made(recorded))
+        let home = self.with_all(draft.changes()).await?;
+        until_kept(|| async {
+            let mut connection = home.connection().await?;
+            let mut tx = connection.begin().await?;
+            let begun = home.begins(&mut tx).await?;
+            if !fits_in(&mut tx, &draft.changes).await? {
+                return Ok((Kept::Yes, Applied::Outdated));
+            }
+            // If that is too much to keep here, it is still in the list of recent changes.
+            let made = Applied::Made(begun.so_far(&mut tx).await?.unwrap_or_default());
+            Ok(if for_good { (home.keeps(tx, begun).await?, made) } else { (Kept::Yes, made) })
+        })
+        .await
     }
+}
+
+/// Makes these changes in this transaction. If it says no, somebody has changed the same since, and it has to be taken back.
+pub(crate) async fn fits_in(tx: &mut PgConnection, changes: &Recorded) -> Result<bool> {
+    // Whoever has changed something else about the same thing meanwhile is not in the way.
+    let rows = changes.rows.iter().cloned().map(without_stamps).collect();
+    let changes = Recorded { rows, ..Recorded::default() };
+    Ok(undo::undo(tx, &changes.turned_around()).await? == 0)
 }
 
 impl From<Recorded> for Draft {

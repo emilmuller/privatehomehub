@@ -526,6 +526,7 @@ mod tests {
             hub_key: HubKey([7; 32]),
             secret: "s3cret".into(),
             place: None,
+            recovery_code: None,
         };
         let app = "https://example.com/PrivateHomeHubSetup.exe";
         for app in [None, Some(app)] {

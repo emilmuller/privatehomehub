@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use hub_live::Changed;
+use hub_home::RESTORE_POINTS;
 use hub_protocol::plugins::PluginState;
 use serde_json::Value;
 use tokio::time::Instant;
@@ -123,8 +123,8 @@ async fn tend(plugins: &Plugins, tables: &Tables) {
         let done = tokio::select! {
             _ = often.tick() => tables.catch_up().await,
             change = news.next() => match change {
-                Some(Changed::Everything) => tables.write_again().await,
-                Some(Changed::Topics(_)) => continue,
+                Some(change) if change.has(RESTORE_POINTS) => tables.write_again().await,
+                Some(_) => continue,
                 None => return std::future::pending().await,
             },
         };

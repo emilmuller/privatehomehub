@@ -65,7 +65,7 @@ use crate::{
     diary::{HomeDiary, PhotoJudge},
     emergency,
     jobs::CrashNotices,
-    manage, passkeys, place, programs,
+    manage, passkeys, place, programs, recovery,
     relay::Relay,
     restore::Restore,
     secrets::Secrets,
@@ -503,7 +503,6 @@ impl App {
         notices.add(self.screens.clone());
         notices.add(self.papers.clone());
         notices.add(self.mail.clone());
-        notices.add(self.contacts.clone());
         notices.add(wikis.clone());
         notices.add(self.plugins.clone());
         notices.add(self.weather.clone());
@@ -514,6 +513,7 @@ impl App {
         notices.add(sign_ins::SignIns { vault: vault.clone(), logins: self.logins.clone(), live: self.live.clone() });
         notices.add(emergency::EmergencyRequests { vault: vault.clone(), home: self.home.clone() });
         notices.add(self.permissions());
+        notices.add(recovery::Recoveries { vault: vault.clone(), home: self.home.clone() });
         notices.add(hub_backup::Watch { backups: self.backups.clone(), vault: vault.clone() });
         notices.add(CrashNotices { crashes: self.crashes.clone(), vault: vault.clone() });
         notices.add(self.features.clone());

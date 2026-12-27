@@ -8,6 +8,7 @@
 //! * [`approval`]: letting a browser in that shows a code.
 //! * [`away`]: what a device is called when it is not at home.
 //! * [`locker`]: seals anything with a key of 256 bits.
+//! * [`recovery`]: getting back into an account with a recovery code.
 //!
 //! Only well reviewed implementations are used: `opaque-ke` and `argon2` for passwords, `hub-primitives` for the rest.
 
@@ -19,4 +20,5 @@ pub mod device;
 pub mod locker;
 pub mod passkey;
 pub mod password;
+pub mod recovery;
 pub mod secret;

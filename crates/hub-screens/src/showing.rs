@@ -25,7 +25,10 @@ impl Screens {
                     best = Some((tables.len(), row.screen));
                 }
             }
-            return Ok(best.map(|(_, screen)| screen));
+            // Everybody knows the people who live here, but only some have a page about them.
+            if let Some((_, screen)) = best {
+                return Ok(Some(screen));
+            }
         }
         Ok(None)
     }
@@ -41,7 +44,7 @@ struct Place {
 
 impl Place {
     async fn of(id: Uuid, home: &Home) -> Result<Option<Self>, ScreenError> {
-        let mut connection = home.connection().await?;
+        let mut connection = home.room().await?.connection().await?;
         // The AI can make and change tables at any time.
         let all: Vec<String> = sqlx::query_scalar(
             "select c.relname::text from pg_class c join pg_attribute a on a.attrelid = c.oid

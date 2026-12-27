@@ -11,12 +11,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::{Failure, Job, Output, Place, Request, Work, sharing, source};
-use crate::{
-    account::WorksFor,
-    chat::ask_beside,
-    knowledge::{name_of, who_said},
-    secrecy::Secrecy,
-};
+use crate::{account::WorksFor, chat::ask_beside, knowledge::who_said, secrecy::Secrecy};
 
 /// So many of the latest requests are compared with a new one.
 const MOST: usize = 60;
@@ -118,10 +113,6 @@ impl Job for RequestFeature {
             (WorksFor::Person { .. }, Some(said)) => said.origin.as_ref().map(|origin| origin.talk),
             (WorksFor::Person { .. }, None) if !work.is_elsewhere() => Some(talk.id),
             _ => None,
-        };
-        let person = match person {
-            Some(person) => Some((person, name_of(account, person).await?)),
-            None => None,
         };
         let known = hub_features::known(&home).await.map_err(failure)?;
         let same = same(work, &known, &input).await;

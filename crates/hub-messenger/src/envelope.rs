@@ -59,7 +59,7 @@ pub fn seal<'a>(
 }
 
 /// The ciphertext of X-Wing: 1088 bytes of ML-KEM-768 and 32 of X25519.
-const KEM_BYTES: usize = 1120;
+pub(crate) const KEM_BYTES: usize = 1120;
 
 pub fn open(
     crypto: &impl OpenMlsCrypto,

@@ -53,6 +53,22 @@ pub struct SignUp {
     pub hub_name: Option<String>,
 }
 
+/// What somebody already has when they choose a password with a link.
+pub(crate) struct Registering {
+    pub device_key: DeviceKey,
+    /// The one that a recovery code has opened.
+    pub account_key: Option<AccountKey>,
+    /// See [`Session::choose_code`].
+    pub code: Option<Bytes>,
+    pub sign_out_others: bool,
+}
+
+impl Registering {
+    pub fn new(device_key: DeviceKey) -> Self {
+        Self { device_key, account_key: None, code: None, sign_out_others: false }
+    }
+}
+
 impl Hub {
     /// Reaches the hub at an address someone typed, such as `192.168.1.20` or `hub.example.com:443`.
     ///
@@ -169,6 +185,10 @@ impl Hub {
 
     /// Creates an account with a link, or chooses a new password with a recovery link.
     pub async fn sign_up(&self, link: &HubLink, form: SignUp) -> Result<Session, Error> {
+        self.register(link, form, Registering::new(DeviceKey::generate())).await
+    }
+
+    pub(crate) async fn register(&self, link: &HubLink, form: SignUp, with: Registering) -> Result<Session, Error> {
         let password = form.password;
         let is_strong = is_strong(&password, &[&form.username, &form.name]);
         let (registration, request) = Registration::start(&password).map_err(|_| Error::Protocol)?;
@@ -177,8 +197,9 @@ impl Hub {
             .await?;
         let result = slow(move || registration.finish(&started.response.0)).await?;
 
-        let account_key = AccountKey::generate();
-        let device_key = DeviceKey::generate();
+        let keeps_account_key = with.account_key.is_some();
+        let account_key = with.account_key.unwrap_or_else(AccountKey::generate);
+        let device_key = with.device_key;
         let away_key = AwayKey::of_device(&device_key);
         let hub_name = form.hub_name.as_deref().and_then(|name| clean_name(name).ok());
         let request = RegisterFinish {
@@ -190,6 +211,8 @@ impl Hub {
             wrapped_account_key: account_key.wrap(&result.export_key).into(),
             is_strong,
             device: this_device(&device_key, &away_key),
+            keeps_account_key,
+            sign_out_others: with.sign_out_others,
         };
         let signed_in: SignedIn = self.post("/auth/register/finish", &request).await?;
         let mut hub = self.known_as(away_key).await?;
@@ -197,7 +220,7 @@ impl Hub {
         if let Some(name) = hub_name {
             (hub.info.name, hub.info.claimed) = (name, true);
         }
-        Ok(Session::new(hub, signed_in, device_key, account_key, None))
+        Ok(Session::new(hub, signed_in, device_key, account_key, with.code))
     }
 
     pub async fn sign_in(&self, username: &str, password: &str) -> Result<Session, Error> {

@@ -29,8 +29,10 @@ fn find(page: &HomePage, kind: HomeKind) -> Option<&HomePlaced> {
     page.things.iter().find(|placed| placed.thing.kind == kind)
 }
 
+/// Without a warning that the disk of the computer that runs this test is nearly full.
 fn kinds(page: &HomePage) -> Vec<HomeKind> {
-    page.things.iter().map(|placed| placed.thing.kind).collect()
+    let things = page.things.iter().map(|placed| &placed.thing);
+    things.filter(|thing| !thing.id.starts_with("space:")).map(|thing| thing.kind).collect()
 }
 
 /// What is on it, without the picture behind everything.

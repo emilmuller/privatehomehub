@@ -175,7 +175,7 @@ impl Calendars {
             None => row,
         });
         let new: Vec<Row> = new.collect();
-        self.save(store, changes(calendar, stored, new)).await?;
+        store.change(changes(calendar, stored, new)).await?;
         self.find_named(viewer, &name).await?.ok_or(crate::CalendarError::NotFound)
     }
 
@@ -213,7 +213,7 @@ impl Calendars {
             }
         }
         self.linked.come_along(&all).await?;
-        self.save(store, all).await.map(drop)
+        store.change(all).await.map(drop)
     }
 
     /// Takes it out of the calendar again, because they do not come or because it does not take place. Says whether it was
@@ -225,7 +225,7 @@ impl Calendars {
         if let Some(kept) = self.find_named(viewer, &invited.name()).await? {
             if kept.is_ours {
                 let (store, row) = stores.event(kept.event).await?;
-                self.save(store, vec![Change::Delete(row.id)]).await?;
+                store.change(vec![Change::Delete(row.id)]).await?;
             }
             return Ok(kept.is_ours);
         }
@@ -241,7 +241,7 @@ impl Calendars {
                 series.skipped.push(original);
                 all.push(Change::Update(series));
             }
-            self.save(store, all).await?;
+            store.change(all).await?;
             return Ok(true);
         }
         Ok(false)
