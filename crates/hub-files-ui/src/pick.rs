@@ -4,7 +4,7 @@ use std::{path::PathBuf, pin::Pin, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, ElementId, Entity, Pixels, Point, Window, point, px};
-use hub_app::{AddWho, WhoPicked, ask_files, ask_folders, ask_for_whom, ask_hub, for_whom};
+use hub_app::{AddWho, WhoPicked, ask_files, ask_folders, ask_for_whom, ask_hub, for_whom, who_can_see};
 use hub_client::{
     Session,
     protocol::{Album, Audience, Destination, NewAlbum, Tagged, contacts::Is},
@@ -195,7 +195,8 @@ fn new_album(
         ask_hub(async move |session: Session| session.create_album(&NewAlbum { space, name }).await, cx)
     };
     let then = move |album: Album, window: &mut Window, cx: &mut App| on_made(album.id, window, cx);
-    AskName::new("New album", "Name", "Create").ask(make, then, window, cx);
+    let who = who_can_see(space, "this album", cx);
+    AskName::new("New album", "Name", "Create").hint(who).ask(make, then, window, cx);
 }
 
 /// A button for whom to tag. `without` says who is tagged already.

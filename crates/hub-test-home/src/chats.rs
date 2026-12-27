@@ -9,7 +9,7 @@ use anyhow::Context;
 use bytes::Bytes;
 use hub_client::{
     Chats, Prepared, Session, Source,
-    messenger::{Address, Body, ChatKind, ChatView, Content, Position, Text, View, Wish},
+    messenger::{Address, Body, ChatKind, ChatView, Content, Poll, Position, Text, View, Wish},
     protocol::Circle,
 };
 use jiff::{SignedDuration, Timestamp};
@@ -114,6 +114,17 @@ impl Phone {
             chat && view.online
         };
         self.sees(is_shown).await
+    }
+
+    /// Asks everybody to choose something, and `votes` says what these people do.
+    async fn ask(&self, chat: Uuid, question: &str, options: &[&str], votes: &[(&Phone, usize)]) -> anyhow::Result<()> {
+        let poll = Poll { options: options.iter().map(|option| (*option).to_owned()).collect(), several: false };
+        let message = self.say(chat, Content::Text(Text::poll(question.into(), &poll))).await?;
+        for (phone, option) in votes {
+            phone.sees(|view| view.chat(chat).is_some_and(|chat| is_there(chat, message))).await?;
+            phone.chats.say(chat, Content::Vote { message, options: vec![*option], text: String::new() })?;
+        }
+        Ok(())
     }
 
     async fn show(&self, chat: Uuid, sources: Vec<Source>, text: &str) -> anyhow::Result<Uuid> {
@@ -228,6 +239,9 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
     emma.say(chat, "Can Mia come along this year? 🙏").await?;
     alice.say(chat, "If her parents are fine with it, of course").await?;
     rose.say(chat, "There is always room for one more").await?;
+    let options = ["Swimming in the lake", "Hike to the tower", "Board games"];
+    let votes = [(emma, 0), (rose, 2), (bob, 0)];
+    emma.ask(chat, "What do we do on the first day?", &options, &votes).await?;
 
     let chat = bob.start_group("Family", "🎄", &all, &[], true).await?;
     bob.sees(|view| view.chat(chat).is_some_and(|chat| chat.has_ai())).await?;

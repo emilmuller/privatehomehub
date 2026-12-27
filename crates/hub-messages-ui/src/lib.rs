@@ -8,6 +8,7 @@
 //!   puts them on the map.
 //! - `group` is the dialog about a group, and what the rest of the app gets to know about its chat.
 //! - `person` is what the window of a person shows of it.
+//! - `poll` asks everybody in a chat to choose something.
 //! - `places` is where everybody is, apart from the chats because it changes all the time.
 //! - `old` shows chats from other apps, to look back at. `sent` is what both kinds of chats do with files, and `album` the
 //!   window with their pictures.
@@ -32,6 +33,7 @@ mod person;
 mod photo;
 mod pictures;
 mod places;
+mod poll;
 mod sent;
 mod share_where;
 mod start;
@@ -91,6 +93,8 @@ pub const MESSAGES: Section =
                 page::Messages::of(window, cx).update(cx, |page, cx| page.start_group(window, cx));
             })
             .also("group chat, family chat, chat with several people, message everyone, gruppe"),
+            Create::of("New poll", |window, cx| poll::new_poll(window, cx))
+                .also("vote, survey, ask everyone, let everyone choose, decide together, questionnaire, avstemning"),
         ])
         .starts(|cx| {
             cx.set_global(group::WAYS);
