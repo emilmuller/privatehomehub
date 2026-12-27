@@ -4375,7 +4375,7 @@ async fn it_hears_once_that_two_things_on_a_page_contradict_each_other() {
     assert!(!failed && text.starts_with("Written"), "{text}");
     // What is on the page counts as well, with its number.
     let (text, failed) = write("Rune", json!([each("He comes in October", &sources[0])])).await;
-    assert!(failed && text.contains("(line 1)") && text.contains("He comes in October"), "{text}");
+    assert!(failed && text.contains("is line 1") && text.contains("He comes in October"), "{text}");
     hub.running.stop().await.unwrap();
 }
 
