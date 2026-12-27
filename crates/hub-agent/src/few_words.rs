@@ -1,9 +1,12 @@
 //! Small questions that a model answers with a few words, such as whether to speak in a chat. How to ask them is in
 //! `docs/architecture.md` under “Small questions”.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
-use hub_ai::{Message, Reply, Request, Stop};
+use hub_ai::{Message, Model, Reply, Request, Stop};
 use parking_lot::Mutex;
 use tokio::sync::OnceCell;
 
@@ -91,7 +94,25 @@ struct About<'a> {
     system: &'a str,
 }
 
+impl Trials {
+    /// What this model has got wrong, by what it had to tell.
+    fn failed(&self, model: &Model) -> Vec<String> {
+        let is_it = |tried: &Tried| tried.model == model.name && tried.address == model.endpoint.base_url;
+        let trials = self.0.lock();
+        let failed = trials.iter().filter(|(tried, passed)| is_it(tried) && passed.get() == Some(&false));
+        let mut tells: Vec<_> = failed.map(|(tried, _)| tried.tells.to_owned()).collect();
+        tells.sort_unstable();
+        tells
+    }
+}
+
 impl Shared {
+    /// What these models are too small for, by the name that people see. Only what has been tried since the hub started.
+    pub(crate) fn too_small_for(&self, models: &[Candidate]) -> BTreeMap<String, Vec<String>> {
+        let failed = models.iter().map(|one| (one.choice.name.clone(), self.trials.failed(&one.model)));
+        failed.filter(|(_, tells)| !tells.is_empty()).collect()
+    }
+
     /// One short answer. Small models decide worse if they
     /// have to give a reason first. An answer that finds no end is none, and that must never pass for “no” or for “nothing”.
     pub(crate) async fn few_words(

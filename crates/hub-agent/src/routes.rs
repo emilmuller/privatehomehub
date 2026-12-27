@@ -302,6 +302,7 @@ async fn uses(mine: Mine) -> Reply<AiUses> {
         home,
         hundred: settings::cost_of_a_hundred(&models),
         effort: first.map(|one| settings::effort_of(&one.model)).unwrap_or_default(),
+        too_small_for: mine.account.hub.too_small_for(&models),
         models: models.into_iter().map(|one| one.choice).collect(),
         instead: mine.account.instead(),
     }))
