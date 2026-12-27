@@ -355,8 +355,10 @@ function overview(all, planned, state) {
     const [now, next] = [due.filter(i => i.due <= today), due.filter(i => i.due > today)];
     const every = my_things(place => things({ after: add_days(today, 7) }, place)), later_lists = every.some(i => i.list !== every[0].list);
     const dated = every.filter(i => i.due);
+    // What the others at home could do some day as well stays on its list, or somebody's own page would be full of it.
+    const is_theirs = i => !is_everything || i.source_kind || i.place === own || me && whose(i).includes(me.id);
     // Whoever just added one finds it at the top, whichever list it is on.
-    const undated = every.filter(i => !i.due).sort((a, b) => `${b.created_at}`.localeCompare(`${a.created_at}`));
+    const undated = every.filter(i => !i.due && is_theirs(i)).sort((a, b) => `${b.created_at}`.localeCompare(`${a.created_at}`));
     const first = (all, has_all) => has_all ? all : all.slice(0, LATER);
     const [after, someday] = [first(dated, state.every_later), first(undated, state.every_undated)];
     const rows = some => some.map(i => row_for(i, all, { with_list: later_lists, is_overview: true }));
