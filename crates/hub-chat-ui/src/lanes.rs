@@ -336,6 +336,7 @@ impl Lanes<'_> {
             .flex()
             .items_center()
             .cursor_pointer()
+            .announced(said.first().cloned().unwrap_or_else(|| name_of(block.what).into()))
             .tooltip(hint(said, below))
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
@@ -381,6 +382,7 @@ impl Lanes<'_> {
             .justify_center()
             .cursor_pointer()
             .occlude()
+            .announced(words.clone())
             .tooltip(hint(vec![format!("“{}”", passed.text.trim())], words))
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
