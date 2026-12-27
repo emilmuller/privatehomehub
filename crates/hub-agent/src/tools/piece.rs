@@ -10,7 +10,7 @@ use hub_protocol::{
     ai::ConversationKind,
     screens::{Keep, Look, Touch},
 };
-use hub_screens::{Acting, Reach, Task, Viewer, outline};
+use hub_screens::{Acting, Ran, Reach, Task, Viewer, outline};
 use jiff::tz::TimeZone;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -18,7 +18,8 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::{
-    AnswerFor, Failure, Job, Output, Place, REPORT, Request, SUGGEST, Spot, Work, cut, element, screen, sharing,
+    AnswerFor, Exactly, Failure, Job, Output, Place, REPORT, Request, SUGGEST, Spot, Work, cut, element, screen,
+    sharing,
 };
 use crate::{
     account::Account,
@@ -89,23 +90,22 @@ impl Job for Show {
             return Ok(None);
         }
         let question = |who: &str| format!("Let “{}” change data that {who} can see?", input.title);
-        sharing(work, &there, question, input.code.clone()).await
+        sharing(work, &there, question, Exactly { code: input.code.clone(), ..Exactly::default() }).await
+    }
+
+    /// What it would be, so that somebody sees more than its program before they say yes.
+    async fn look(work: &Work, input: &Self::Input) -> Result<Option<Look>, Failure> {
+        let place = input.place().there(&work.account).await?;
+        Ok(made(work, place, input).await?.looks.into_iter().next())
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
-        let viewer = screen::viewer(account).await?;
         let place = input.place().there(account).await?;
-        // Also what goes wrong can tell something.
-        work.mark(place.into()).await?;
-        let home = account.space(place).await?.home;
         // Whoever had something against it has said so by now.
         let elements = acting(account, place, &input.code).await?.into_iter().map(|one| one.version).collect();
         work.show(|extras| extras.elements = elements);
-        let uses = Presses::here(work, &input.title);
-        let reach = Reach { uses: Some(&uses), ..screen::reach_here(account, place, &home) };
-        let task = Task::Try(vec![]);
-        let mut ran = hub_screens::run(reach, &input.code, &viewer, Map::new(), task).await?;
+        let mut ran = made(work, place, &input).await?;
         if !ran.brings.page {
             return Err(Failure("It needs a view. Additions and rules belong into save_screen".into()));
         }
@@ -128,6 +128,18 @@ impl Job for Show {
         }
         Ok(Output::new(text, place))
     }
+}
+
+/// Runs the program of a piece, without anything happening that it does when somebody presses something.
+async fn made(work: &Work, place: Audience, input: &ShowInput) -> Result<Ran, Failure> {
+    let account = &work.account;
+    // Also what goes wrong can tell something.
+    work.mark(place.into()).await?;
+    let home = account.space(place).await?.home;
+    let uses = Presses::here(work, &input.title);
+    let reach = Reach { uses: Some(&uses), ..screen::reach_here(account, place, &home) };
+    let viewer = screen::viewer(account).await?;
+    Ok(hub_screens::run(reach, &input.code, &viewer, Map::new(), Task::Try(vec![])).await?)
 }
 
 /// The elements in a piece that save something where others than those in the conversation see it.
