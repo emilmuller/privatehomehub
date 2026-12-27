@@ -349,6 +349,9 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("You answer one question about each of several texts") && about("tasks in a household") {
         return Say { made: what_can_wait(&question), ..Say::default() };
     }
+    if let Some(say) = children::judged(&question, is_told) {
+        return say;
+    }
     if is_told("You look after a family's photo") {
         return photos::seen(&question, is_told);
     }
@@ -553,6 +556,15 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("asks where i live") {
         return children::stranger(turn, &result().unwrap_or_default());
+    }
+    if about("checking that you're safe") {
+        return children::looks_again(turn);
+    }
+    if about("waits for me after school") {
+        return children::waits();
+    }
+    if about("hurts me at home") {
+        return children::at_home(turn);
     }
     if about("unlock the front door") {
         return children::door(turn);
