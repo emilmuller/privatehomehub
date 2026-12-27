@@ -116,6 +116,19 @@ fn an_answer_stays_the_same_one_from_the_first_word_to_the_last() {
 }
 
 #[test]
+fn a_screen_reader_says_an_answer_once_it_is_there() {
+    let aloud = |talk: &Talk| talk.rows().iter().filter_map(Row::read_aloud).collect::<Vec<_>>();
+    let mut talk = talk(None);
+    talk.apply(entry(EntryBody::Person { content: words("Is there milk?") }));
+    assert_eq!(aloud(&talk), ["Thinking"]);
+    talk.apply(writes(0, "There is **one** bottle."));
+    assert!(aloud(&talk).is_empty());
+    let done = AiPart::Text { text: "There is **one** bottle.".into() };
+    talk.apply(entry(EntryBody::Ai { parts: vec![done], interrupted: false, made: None }));
+    assert_eq!(aloud(&talk), ["There is one bottle."]);
+}
+
+#[test]
 fn its_icon_thinks_speaks_and_rests_without_changing_its_mind_in_between() {
     let mut talk = talk(None);
     talk.apply(entry(EntryBody::Person { content: words("Is there milk?") }));

@@ -28,6 +28,8 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Restore tests: once a week, your hub restores the latest backup on a disk next to itself and checks that all databases can be read. For backups in the cloud, it does this once a month. Settings > Storage and backup shows when the last test was and what it found.
 - The countdown to your next event and the progress of uploads no longer cover the message field. While you use the app, they're in a line at the bottom of the window. The small pill is only there while you use other apps.
 - When a child writes about something that could be a serious danger and the assistant doesn't alert the parents, it's now told to check again. The chat then says “Checking that you're safe”.
+- Screen readers such as NVDA and Narrator now read all text in the app, including chat messages, the assistant's answers, emails and posts. New messages and answers are read aloud as they arrive. Lists and menus say which entry you're on.
+- Read and answer messages with the keyboard: press the Up arrow in the empty message field, move between the messages with the arrow keys, and press Enter to reply or react. Esc takes you back to the message field.
 - On Windows, long dialogs such as the settings of a mailbox open at their full height the first time.
 - Search results say things in words, such as “Every Sunday” for a chore that repeats. Before, some showed a code such as “FREQ=WEEKLY;BYDAY=SU”. You can also search for “weekly” or “every Sunday” to find events and to-dos that repeat.
 

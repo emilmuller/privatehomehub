@@ -20,8 +20,8 @@ pub use found::{Mention, address_of, direct, find_chat, find_said, has_member, n
 pub use old::{OldRow, old_rows};
 pub use people::{Writer, cut_off, first_name, locked, names_in, others, silence};
 pub use rows::{
-    QUICK, Row, SAME_BREATH, Said, call_in_words, find, in_short, is_same_day, last_words, rows, same_memos, speaker,
-    writer_of,
+    QUICK, Row, SAME_BREATH, Said, call_in_words, find, in_short, is_same_day, last_words, rows, said_before,
+    same_memos, speaker, writer_of,
 };
 
 #[cfg(test)]

@@ -195,7 +195,7 @@ impl MailPage {
         let assistant = cx.new(|cx| Assistant::new(overview.clone(), cx));
         cx.observe(&assistant, |_, _, cx| cx.notify()).detach();
         let scroll = UniformListScrollHandle::new();
-        let keys = ListKeys::long(&scroll, cx);
+        let keys = ListKeys::long("Emails", &scroll, cx);
         keys.focus(window, cx);
         let mut this = Self {
             post,
@@ -228,7 +228,7 @@ impl MailPage {
             searches: None,
             scroll,
             keys,
-            places: ListKeys::new(cx),
+            places: ListKeys::new("Folders", cx),
             trouble: None,
             welcome: None,
             overview,

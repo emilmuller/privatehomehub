@@ -13,6 +13,7 @@ use hub_design::{number, slopes, steps};
 use hub_ui::{
     Style, StyledText,
     motion::{Moves as _, USUAL},
+    only_said,
 };
 
 use crate::paint;
@@ -69,16 +70,21 @@ fn plot(
     let (bottom, top) = (ticks[0], ticks[ticks.len() - 1]);
     let height_of = move |value: f64| ((value - bottom) / (top - bottom)) as f32;
 
-    let axis = div().relative().flex_none().h(px(HEIGHT)).w(px(9. + 7. * longest(&ticks, unit) as f32)).children(
-        ticks.iter().map(|tick| {
+    // Each value is said with its name, so the numbers and names around them are only to look at.
+    let axis = div()
+        .aria_hidden()
+        .relative()
+        .flex_none()
+        .h(px(HEIGHT))
+        .w(px(9. + 7. * longest(&ticks, unit) as f32))
+        .children(ticks.iter().map(|tick| {
             div()
                 .absolute()
                 .right(px(10.))
                 .top(px(HEIGHT * (1. - height_of(*tick)) - 8.))
                 .text_caption(style)
                 .child(number(*tick, unit))
-        }),
-    );
+        }));
     let grid = ticks.iter().map(|tick| {
         let base = *tick == 0.;
         div().absolute().left_0().right_0().top(px(HEIGHT * (1. - height_of(*tick)))).h(px(1.)).bg(if base {
@@ -122,6 +128,7 @@ fn plot(
         let said = says_all.then(|| lines[0].values[at]).flatten().filter(|value| *value != 0.).map(|value| {
             let at_top = HEIGHT * (1. - height_of(value.max(0.)));
             div()
+                .aria_hidden()
                 .absolute()
                 .left_0()
                 .right_0()
@@ -138,6 +145,7 @@ fn plot(
             .h_full()
             .rounded(px(8.))
             .hover(|this| this.bg(c.subtle_hover))
+            .child(only_said(words.clone()))
             .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
             .children(said)
     });
@@ -177,7 +185,7 @@ fn names(kind: ChartKind, labels: &[Label], style: &Style) -> AnyElement {
         let names = labels.iter().map(|label| {
             div().flex_1().min_w_0().text_center().text_caption(style).line_clamp(2).child(label.0.clone())
         });
-        return div().flex().w_full().gap(px(4.)).children(names).into_any_element();
+        return div().aria_hidden().flex().w_full().gap(px(4.)).children(names).into_any_element();
     }
     let run = TextRun { font: font(style.text_font.clone()), color: style.colors.text_secondary, ..TextRun::default() };
     let words: Vec<SharedString> = labels.iter().map(|label| label.0.clone().into()).collect();

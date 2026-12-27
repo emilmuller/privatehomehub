@@ -31,6 +31,7 @@ use hub_protocol::{
     plan::{PLAN, WorkPlan},
     screens::Look,
 };
+use hub_written::in_words;
 use jiff::Timestamp;
 use serde_json::Value;
 use uuid::Uuid;
@@ -251,6 +252,19 @@ impl Row {
             _ => 0,
         };
         (std::mem::discriminant(self), number)
+    }
+
+    /// What somebody who can't see the conversation has to hear when it comes: an answer once all of it is there, what the
+    /// AI needs from them, and what went wrong.
+    pub fn read_aloud(&self) -> Option<String> {
+        Some(match self {
+            Self::Answer { text, is_writing: false, .. } => in_words(text),
+            Self::Problem(text) => text.to_string(),
+            Self::Wait(call) => in_words(&call.waits_for.as_ref()?.asks()?),
+            Self::Beginning => "Thinking".into(),
+            Self::Interrupted => "Stopped".into(),
+            _ => return None,
+        })
     }
 }
 

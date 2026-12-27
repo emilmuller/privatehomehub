@@ -53,7 +53,7 @@ impl OpenSource {
         })
         .detach();
         let scroll = UniformListScrollHandle::new();
-        let keys = ListKeys::long(&scroll, cx);
+        let keys = ListKeys::long("Licenses", &scroll, cx);
         Self { all, search, shown: all.works.iter().collect(), at: 0, keys, scroll, reading: ScrollHandle::new() }
     }
 
