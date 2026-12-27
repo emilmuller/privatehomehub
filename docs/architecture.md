@@ -254,7 +254,7 @@ flowchart LR
 | `hub-sources` | Keeps the hub connected to other systems with photos, such as Immich |
 | `hub-media` | What photos and videos say about themselves, and previews made from them. |
 | `hub-player` | Plays videos of any length, reading only what it needs of them. |
-| `hub-dates` | Repeating events and tasks, moon phases, feasts, other calendars, holidays, reading events as people type them. No I/O. |
+| `hub-dates` | Repeating events and tasks, moon phases, feasts, other calendars, holidays, reading events and tasks as people type them, also who does them. No I/O. |
 | `hub-dav` | The WebDAV that calendars, contacts and files have in common: what a program asks for, and how to answer. No I/O. |
 | `hub-weather` | The weather at home and elsewhere, from Yr, and the calendars that show it and the night sky |
 | `hub-astronomy` | Where the sun, the moon, the planets and the stars stand, what there is to see in the sky, and how far the northern lights reach. No I/O. |
