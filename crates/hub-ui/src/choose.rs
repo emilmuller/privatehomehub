@@ -1219,6 +1219,7 @@ pub struct Shown {
     emoji: Option<SharedString>,
     /// Whether it stands in a form, under what it is called. Otherwise it is the last thing in a row that says so already.
     is_field: bool,
+    explained: Option<SharedString>,
     open: bool,
 }
 
@@ -1226,12 +1227,18 @@ impl Shown {
     /// `name` is what it is about, and `text` what is chosen. It stands at the end of a row that says its name.
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
         let (id, name, text) = (id.into(), name.into(), text.into());
-        Self { id, name, text, color: None, emoji: None, is_field: false, open: false }
+        Self { id, name, text, color: None, emoji: None, is_field: false, explained: None, open: false }
     }
 
     /// Beside other fields of a form, and as wide as there is room.
     pub fn in_form(mut self) -> Self {
         self.is_field = true;
+        self
+    }
+
+    /// What there is to know about it, for whoever points at it.
+    pub fn explained(mut self, words: impl Into<SharedString>) -> Self {
+        self.explained = Some(words.into());
         self
     }
 }
@@ -1268,6 +1275,9 @@ impl RenderOnce for Shown {
             .rounded(height / 2.)
             .track_focus(&focus.handle)
             .text_body(&style)
+            .when_some(self.explained, |this, words| {
+                this.tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+            })
             .children(self.color.map(dot))
             .children(self.emoji.map(|emoji| Picture::new(&emoji).size(px(16.))));
         let text = div().min_w_0().truncate().child(self.text);

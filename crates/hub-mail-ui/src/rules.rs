@@ -16,8 +16,8 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Choice, Field, FormGroup, Icon, Link, Notice, Picked, StyledText, Tone,
-    close_dialog, dialog_buttons, dialog_content, empty_page, form_block, menu, on_off, open_dialog, row, smooth,
-    switch,
+    close_dialog, dialog_buttons, dialog_content, empty_page, form_block, menu, on_off, open_dialog, row, row_icon,
+    smooth, switch,
 };
 use hub_views::mail;
 use uuid::Uuid;
@@ -139,7 +139,7 @@ impl Rules {
         let title = capital(&rule.details.fits.in_words());
         let icon = if rule.details.fits.about.is_empty() { FILTER } else { Icon::Assistant };
         let c = cx.style().colors.clone();
-        let front = icon.size(px(20.)).text_color(if rule.details.is_on { c.accent_text } else { c.text_disabled });
+        let front = row_icon(icon, cx).when(!rule.details.is_on, |this| this.text_color(c.text_disabled));
         let (this, id) = (cx.weak_entity(), rule.id);
         let on = on_off(("rule-on", index), title.clone(), rule.details.is_on, cx, move |on, _, cx| {
             let _ = this.update(cx, |this, cx| this.turn(id, on, cx));

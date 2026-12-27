@@ -70,12 +70,12 @@ impl Updates {
         let front = match hub.doing {
             Doing::Getting { done } => share_ring(done, px(20.), style.colors.accent_text).into_any_element(),
             Doing::Looking | Doing::Installing => progress_ring("busy", px(20.), cx).into_any_element(),
-            Doing::Ready { .. } => Icon::Download.size(px(20.)).text_color(style.colors.accent_text).into_any_element(),
+            Doing::Ready { .. } => row_icon(Icon::Download, cx).text_color(style.colors.accent_text).into_any_element(),
             Doing::Nothing if hub.obstacle.is_some() => row_icon(Icon::Server, cx).into_any_element(),
             Doing::Nothing if is_new => {
-                Icon::Download.size(px(20.)).text_color(style.colors.accent_text).into_any_element()
+                row_icon(Icon::Download, cx).text_color(style.colors.accent_text).into_any_element()
             }
-            Doing::Nothing => Icon::Success.size(px(20.)).text_color(style.colors.accent_text).into_any_element(),
+            Doing::Nothing => row_icon(Icon::Success, cx).text_color(style.colors.accent_text).into_any_element(),
         };
         let (title, words) = words::now(hub, &ZonedDateTime::now(), &region());
         let news = match &hub.next {
@@ -179,7 +179,7 @@ impl Updates {
                 None,
             ),
             NewVersion::Here { version, .. } => (
-                Icon::Refresh.size(px(20.)).text_color(style.colors.accent_text).into_any_element(),
+                row_icon(Icon::Refresh, cx).text_color(style.colors.accent_text).into_any_element(),
                 format!("App update available: version {version}"),
                 "The app restarts and reopens your windows. Otherwise it updates the next time you open it.".into(),
                 Some(

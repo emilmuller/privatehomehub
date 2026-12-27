@@ -13,7 +13,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, Tone, Toolbar, empty_page, intro,
-    page_column, row, screen, section, smooth,
+    page_column, row, row_icon, screen, section, smooth,
 };
 use hub_views::{models::picker::Place, wiki::subjects::Subject};
 use uuid::Uuid;
@@ -167,7 +167,7 @@ impl Overview {
             let (of, id) = (card.of, card.id);
             let review = Button::new(("review", at), "Review")
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::To(of, id))));
-            let front = Icon::Warning.size(px(18.)).text_color(style.colors.waiting_text);
+            let front = row_icon(Icon::Warning, cx).text_color(style.colors.waiting_text);
             let about = place(of, Some(&subject.main().name), cx);
             row(front, "Conflicting information", about, vec![review.into_any_element()], at == 0, cx)
                 .into_any_element()
@@ -216,7 +216,7 @@ impl Overview {
                             .on_click(cx.listener(|this, _, _, cx| this.answer(cx))),
                     )
             });
-            let front = Icon::Named("help").size(px(18.)).text_color(style.colors.accent_text);
+            let front = row_icon(Icon::Named("help"), cx).text_color(style.colors.accent_text);
             // What is suggested as an instruction goes to those who see it now, and their assistants follow it.
             let about = match &question.instruction {
                 Some(instruction) => place(of, Some(&instruction.text), cx),
@@ -234,14 +234,12 @@ impl Overview {
 impl Overview {
     /// Which model writes the pages that people share, and which one the private ones.
     fn models(&self, cx: &App) -> AnyElement {
-        let color = cx.style().colors.accent_text;
         let whose = [
             (Icon::Home, "Shared pages", "For everyone at home and for groups"),
             (Icon::Lock, "Your private pages", "Only you can see them"),
         ];
         let rows = whose.into_iter().zip(&self.models).enumerate().map(|(index, ((icon, title, words), model))| {
-            let icon = icon.size(px(20.)).text_color(color);
-            row(icon, title, words, vec![model.clone().into_any_element()], index == 0, cx)
+            row(row_icon(icon, cx), title, words, vec![model.clone().into_any_element()], index == 0, cx)
         });
         let words = "The AI models that collect the facts and write the pages.";
         section("Models", words, cx).child(Card::new().flush().children(rows.collect::<Vec<_>>())).into_any_element()

@@ -89,7 +89,8 @@ impl Privacy {
         });
         let c = cx.style().colors.clone();
         let rows = all.into_iter().enumerate().map(|(at, audience)| {
-            let sign = div().text_color(c.text_secondary).child(seen_by_picture(audience, px(22.), cx));
+            let sign = seen_by_picture(audience, px(20.), cx);
+            let sign = div().flex().flex_none().w(px(24.)).justify_center().text_color(c.text_secondary).child(sign);
             row(sign, seen_by(audience, cx), seen_by_means(audience, cx), vec![], at == 0, cx)
         });
         Card::new().flush().children(rows.collect::<Vec<_>>())
