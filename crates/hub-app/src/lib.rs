@@ -69,6 +69,7 @@ mod in_use;
 mod kept;
 mod live;
 mod loaded;
+mod meant;
 mod model_picker;
 pub mod moments;
 mod news;
@@ -135,6 +136,7 @@ pub use live::{
     shows_live, when_live,
 };
 pub use loaded::{Loaded, TryAgain, could_not_load};
+pub use meant::{all_names, meant};
 pub use model_picker::{ModelPicker, icon_of_model, model_of_home};
 pub use news::{
     HubIs, Turns, every_minute, fetch_again, last_heard, on_any_change, on_change, on_change_of, on_fetch_again,
