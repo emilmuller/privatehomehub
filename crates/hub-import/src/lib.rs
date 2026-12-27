@@ -26,7 +26,7 @@ use std::{
     path::PathBuf,
 };
 
-use hub_client::protocol::{Bytes, History};
+use hub_client::protocol::{Bytes, History, data::MessagesCopy};
 use jiff::{Timestamp, civil::Date, civil::DateTime, tz::TimeZone};
 use uuid::Uuid;
 
@@ -79,6 +79,8 @@ pub struct Things {
     /// With those around them first.
     pub folders: Vec<Folder>,
     pub wiki: Vec<Several>,
+    /// What another hub says about its files with messages. They are among the chats.
+    messages: HashMap<Id, MessagesCopy>,
     /// What belongs to pages of the wiki, by the id of the page.
     pub wiki_files: HashMap<Uuid, Id>,
     /// Chats with the assistant, one in each file.
@@ -145,7 +147,7 @@ pub struct CalendarFile {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chat {
-    pub service: &'static str,
+    pub service: String,
     pub title: String,
     pub is_group: bool,
     pub people: Vec<String>,

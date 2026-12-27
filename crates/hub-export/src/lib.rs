@@ -96,9 +96,10 @@ pub async fn export(
     let notes = export.memos(&wiki).await?;
     let pages = export.wiki(&wiki, &notes).await?;
     let assistant = tops.folder(ASSISTANT);
-    export.messages(chats, &wanted.folder.join(tops.folder("Messages"))).await?;
+    let messages = tops.folder("Messages");
     let (data, posts) = (tops.folder("Data"), tops.folder("Posts"));
     let exact = wanted.folder.join(tops.folder(FOR_ANOTHER_HUB));
+    export.messages(chats, &messages, &exact).await?;
     export.assistant(&wanted.folder.join(&assistant), &exact.join(ASSISTANT)).await?;
     export.tasks(&wanted.folder.join(assistant), &exact).await?;
     export.mail(&wanted.folder.join(tops.folder("Mail")), &exact).await?;

@@ -162,6 +162,7 @@ async fn people_take_their_things_along() {
         "Data/Private/To do lists.csv",
         "For another hub/Data/Private.json",
         "For another hub/Files.json",
+        "For another hub/Messages.json",
         "For another hub/Wiki.json",
     ];
     assert_eq!(tables, known.map(str::to_owned).into());
@@ -200,7 +201,7 @@ async fn people_take_their_things_along() {
     let kinds = &found.data[0].kinds;
     assert_eq!((found.data[0].name.as_str(), kinds["event"], kinds["contact"]), ("Private", 1, 1));
     let chat = &found.chats[0];
-    assert_eq!((chat.title.as_str(), chat.is_group), ("Anna", false));
+    assert_eq!((chat.title.as_str(), chat.is_group, chat.service.as_str()), ("Anna", false, "Private Home Hub"));
     let said: Vec<_> = chat
         .lines
         .iter()

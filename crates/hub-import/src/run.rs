@@ -323,7 +323,7 @@ impl Import {
         self.tell(|progress| progress.now.clone_from(&chat.title));
         let marks = chat.marks();
         let at = same_chat(chat, &marks, there).unwrap_or_else(|| {
-            there.push(OldChatWriter::new(chat.service, &chat.title, chat.is_group));
+            there.push(OldChatWriter::new(&chat.service, &chat.title, chat.is_group));
             there.len() - 1
         });
         let writer = &mut there[at];

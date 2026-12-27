@@ -2,7 +2,8 @@ use std::{fmt::Write, path::Path, sync::Arc};
 
 use hub_client::{
     Error, SentFile,
-    messenger::{Attachment, Body, ChatView},
+    messenger::{Attachment, Body, ChatKind, ChatView},
+    protocol::data::{MESSAGES, MessagesCopy},
 };
 use jiff::{Timestamp, tz::TimeZone};
 use uuid::Uuid;
@@ -13,23 +14,32 @@ use crate::{Export, Part, names::Names};
 /// own import among them.
 const CHAT: &str = "_chat.txt";
 
+/// Where the messages are from that people wrote in this system.
+const HUB: &str = "Private Home Hub";
+
 /// A chat while it is written down.
 struct Chat {
     id: Uuid,
     folder: std::path::PathBuf,
+    /// Of the folder.
+    name: String,
     names: Names,
     text: String,
 }
 
 impl Export<'_> {
-    pub async fn messages(&mut self, chats: &[Arc<ChatView>], to: &Path) -> Result<(), Error> {
+    /// `folder` is the name of the folder for them.
+    pub async fn messages(&mut self, chats: &[Arc<ChatView>], folder: &str, exact: &Path) -> Result<(), Error> {
+        let to = &self.wanted.folder.join(folder);
         // Those that somebody brought along from another service.
         let old = self.session.old_chats().await?;
         let all = chats.len() + old.len();
         let mut names = Names::default();
+        let mut known = Vec::new();
         for (done, view) in chats.iter().filter(|chat| !chat.messages.is_empty()).enumerate() {
             self.tell(Part::Messages, done, all);
             let mut chat = Chat::new(view.id, to, &view.title, &mut names);
+            known.push(chat.about(folder, &view.title, view.kind == ChatKind::Group, HUB));
             for message in view.messages.iter() {
                 let words = match &message.body {
                     Body::Text { text, files, unknown, .. } => {
@@ -54,6 +64,7 @@ impl Export<'_> {
         for (done, old) in old.iter().enumerate() {
             self.tell(Part::Messages, chats.len() + done, all);
             let mut chat = Chat::new(old.id, to, &old.title, &mut names);
+            known.push(chat.about(folder, &old.title, old.is_group, &old.service));
             for page in &old.pages {
                 for message in self.session.old_page(old.id, page.id).await? {
                     let who = message.from.and_then(|index| old.people.get(index));
@@ -68,7 +79,10 @@ impl Export<'_> {
             }
             self.write(chat.folder.join(CHAT), chat.text).await?;
         }
-        Ok(())
+        match known.is_empty() {
+            true => Ok(()),
+            false => self.write(exact.join(MESSAGES), crate::json(&known)?).await,
+        }
     }
 
     async fn attach(&mut self, chat: &mut Chat, at: Timestamp, who: &str, file: &Attachment) -> Result<(), Error> {
@@ -93,7 +107,13 @@ impl Chat {
     fn new(id: Uuid, to: &Path, title: &str, names: &mut Names) -> Self {
         let mut own = Names::default();
         own.file(CHAT);
-        Self { id, folder: to.join(names.folder(title)), names: own, text: String::new() }
+        let name = names.folder(title);
+        Self { id, folder: to.join(&name), name, names: own, text: String::new() }
+    }
+
+    fn about(&self, folder: &str, title: &str, is_group: bool, service: &str) -> MessagesCopy {
+        let path = format!("{folder}/{}/{CHAT}", self.name);
+        MessagesCopy { path, title: title.into(), is_group, service: service.into() }
     }
 
     fn say(&mut self, at: Timestamp, who: &str, words: &str) {

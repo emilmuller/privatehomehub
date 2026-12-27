@@ -7,7 +7,8 @@ use hub_client::protocol::{
     Audience, Post,
     ai::Schedule,
     data::{
-        ASSISTANT, DATA, DataCopy, FILES, FOR_ANOTHER_HUB, FilesCopy, MAIL, MailCopy, POSTS, TASKS, WIKI, WIKI_FILES,
+        ASSISTANT, DATA, DataCopy, FILES, FOR_ANOTHER_HUB, FilesCopy, MAIL, MESSAGES, MailCopy, MessagesCopy, POSTS,
+        TASKS, WIKI, WIKI_FILES,
     },
     wiki::WikiPage,
 };
@@ -145,6 +146,9 @@ fn read(bundle: &Bundle, (container, top): &(String, String), taken: &mut Taken,
         let count = mail.labels.len() + mail.rules.len() + mail.templates.len();
         things.mail.push(Several { count, file: id });
     }
+    let messages = exact(MESSAGES).and_then(|id| parsed::<Vec<MessagesCopy>>(bundle, id, things));
+    let messages = messages.into_iter().flatten().filter_map(|chat| Some((*ids.get(&chat.path)?, chat)));
+    things.messages.extend(messages);
     if let Some(id) = exact(POSTS)
         && let Some(posts) = parsed::<Vec<Post>>(bundle, id, things)
     {
