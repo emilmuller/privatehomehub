@@ -464,6 +464,7 @@ GET /posts/said
 GET /screens/glances
 GET /screens/showing/{thing}
 GET /screens/widgets
+POST /search/closest
 POST /uploads
 GET,PATCH,DELETE /uploads/{id}
 POST /uploads/{id}/finish
