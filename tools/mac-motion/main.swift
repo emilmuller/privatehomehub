@@ -716,7 +716,7 @@ struct Gallery: View {
 
 // This program is also two apps in the Dock, see dock.swift.
 if let name = Bundle.main.bundleIdentifier, name.hasPrefix(ours + ".") {
-    beOneOfOurs(String(name.dropFirst(ours.count + 1)))
+    MainActor.assumeIsolated { beOneOfOurs(String(name.dropFirst(ours.count + 1))) }
 }
 letItMove()
 Given.listen()
