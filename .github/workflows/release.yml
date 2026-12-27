@@ -28,6 +28,10 @@ jobs:
   test:
     uses: ./.github/workflows/tests.yml
 
+  # Nobody should find out on the day their hub breaks that this version can't restore a backup.
+  practice-restore:
+    uses: ./.github/workflows/practice-restore.yml
+
   draft:
     if: inputs.version
     runs-on: ubuntu-24.04
