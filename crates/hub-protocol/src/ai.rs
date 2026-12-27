@@ -383,6 +383,10 @@ pub struct AiUses {
     /// Who goes on for a model that ran at home and is gone, by its name. None if nothing else runs at home.
     #[serde(default)]
     pub instead: BTreeMap<String, Option<AiChoice>>,
+    /// What models at home got wrong when the hub tried them out, such as “what is private”, by the name of the model.
+    /// The hub asks people about that instead.
+    #[serde(default)]
+    pub too_small_for: BTreeMap<String, Vec<String>>,
 }
 
 /// Which models the AI of this home uses in a chat between people. Whoever lives here and is in the chat can choose. The
