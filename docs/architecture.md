@@ -363,7 +363,7 @@ flowchart LR
 | `hub-import-ui` | The page where people bring things along, from files, folders and other systems |
 | `hub-files-ui` | The screens for photos, files and backups |
 | `hub-viewer-ui` | Looking at one thing after the other in a window of its own: pictures and pages that come from anywhere, and what the window of a photo has in common with that |
-| `hub-repeat-ui` | The field for how something repeats, for events, tasks and every form of a screen, with the window for custom repeats and the list of special days |
+| `hub-repeat-ui` | The field for how something repeats, for events, tasks and every form of a screen, with everything there is to choose in one place: the days, how many weeks are between them, and the list of special days |
 | `hub-calendar-ui` | The screens of the calendar |
 | `hub-weather-ui` | The window with the weather: the sky, the days and hours in front of it, the table and the chart of three weeks |
 | `hub-widgets-ui` | The widgets on the desktop and on Home: what they show, where they are, and the window to choose them |
@@ -603,7 +603,7 @@ What to keep in mind: whoever keeps in memory what they have worked out from a d
 
 ### Restore points
 
-A restore point is a copy of the database inside PostgreSQL, made with `create database ... template`. Its label and date are in the table `restore_points` of the database `postgres`, which only the hub itself can connect to. They must not be the comment of the copy: every database can read the names and comments of all others, and a label can say what somebody has changed in private. Going back copies the restore point first and then swaps the names in one transaction. The replaced version becomes a restore point too.
+A restore point is a copy of the database inside PostgreSQL, made with `create database ... template`. Its label and date are in the table `restore_points` of the database `postgres`, which only the hub itself can connect to. They must not be the comment of the copy: every database can read the names and comments of all others, and a label can say what somebody has changed in private. Going back copies the restore point first, updates the tables in the copy as a start of the hub would (`RestorePoints::with_update`), because it can be from an older version, and then swaps the names in one transaction. If the update fails, everything stays as it is. The replaced version becomes a restore point too.
 
 The hub makes one a day if something changed and keeps the last 14. It also makes one before the AI does something that is hard to undo and keeps the last 20 of those. Restore points made by people stay until somebody removes them.
 
@@ -908,6 +908,7 @@ At the end they spring back with a glint. `spark/moves.rs` in `hub-glass` says w
 - *Which hub it is for.* The passkey also carries what the hub is called on the internet, for [browsers](#in-a-browser).
 - *Whose it is.* The passkey names the person, so on a computer that several people share it also says who comes. The app remembers which one somebody uses there, and Windows goes straight to it. Where the app does not remember one, Windows says which passkeys it keeps for whom (`kept`), so whoever the app knows is not offered the one for another home, which looks the same. If they have none there, or theirs was removed, the page asks for the password and then offers to make one. Windows Hello belongs to the Windows account: whoever can unlock that can use every passkey in it. People who share a Windows account better use their phones.
 - *When it is gone.* The password always works. A new password from a link removes all passkeys, because the account key they open is no more.
+- *It is offered once.* Whoever creates an account or chooses a new password with a link is asked right after whether they want one (`Step::NewPasskey`), because it is the way back in for the day they forget the password. On a computer that several people share it doesn't ask, because all of them can use its Windows Hello.
 - *Trying it out.* `cargo run -p hub-desktop --features pretend-passkeys` has passkeys that agree to everything and are gone when the app ends. Tests use the same (`hub_passkey::pretend`).
 
 **It locks by itself** when somebody with a code or a passkey has not used the app for a while (`lock.rs`). `hub-app/src/in_use.rs` notices keys and the pointer in our own windows, because on a shared computer somebody else may be busy in another app. Whatever people look at or listen to without touching anything, such as a film or a call, holds `stay_on`: then the app stays open, and the computer stays awake. Home in full screen, such as on a wall in the kitchen, keeps the display on without counting as use (`keep_screen_on`), so it still locks when somebody told it to. On Windows it also locks as soon as the screen is locked, because somebody else may be the next one to unlock a shared computer. "Never" covers both. A locked hub has nothing of theirs in memory: no window, no widget and no notification. What came meanwhile is told once they are back. Whoever stays signed in has nothing to lock, and there Windows keeps others out.

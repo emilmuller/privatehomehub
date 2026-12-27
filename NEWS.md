@@ -4,6 +4,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 ## 0.5.0
 
+- Choosing how something repeats is easier: press the days, such as Mon, or type “every other Friday” or “3 months after it was last done”. The date changes to the first day that matches. It's the same for tasks and events.
 - Upload without choosing a folder. The assistant looks at the beginning of each file, puts it in the right folder and gives files like “scan_0042.pdf” a better name. You see where everything is and can undo it. Files stay private, and the assistant asks before it moves one to a shared folder. To choose the folder yourself, use the arrow next to “Upload”.
 - “Organize automatically” does the same for files and folders that are on your hub already. Right-click them in Files.
 - Documents from email, chats, letters and websites are organized the same way when the assistant saves them. If a document is in your files already, it isn't added again.

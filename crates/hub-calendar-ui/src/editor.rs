@@ -140,7 +140,11 @@ impl Editor {
         let repeat = cx.new(|cx| RepeatChoice::new(details.repeat.clone(), details.when.clone(), window, cx));
         cx.subscribe_in(&repeat, window, |this, _, event: &RepeatEvent, window, cx| match event {
             RepeatEvent::Changed => this.follow_guests(cx),
-            RepeatEvent::StartsOn(day) => this.start_on(*day, window, cx),
+            RepeatEvent::StartsOn(day) => {
+                if let Some(day) = day {
+                    this.start_on(*day, window, cx);
+                }
+            }
             // Some feasts last longer than a day.
             RepeatEvent::Special(day) => {
                 this.whole_days |= day.days > 1;
@@ -249,7 +253,7 @@ impl Editor {
     /// The repeat goes along with the time.
     fn follow(&self, cx: &mut Context<Self>) {
         let when = self.when(cx);
-        self.repeat.update(cx, |repeat, cx| repeat.follow(when, cx));
+        self.repeat.update(cx, |repeat, cx| repeat.follow(Some(when), cx));
         self.follow_guests(cx);
     }
 
