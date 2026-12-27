@@ -151,6 +151,9 @@ pub fn about(snapshot: &Path) -> anyhow::Result<About> {
 
 /// Everything ends up in `folder`, and stays there if the power goes out right after this.
 pub async fn unpack(snapshot: PathBuf, folder: PathBuf) -> anyhow::Result<()> {
+    // PostgreSQL gives up the rights of an administrator when it starts, and still has to write to what is in there.
+    #[cfg(windows)]
+    hub_service::own_what_it_creates()?;
     tokio::task::spawn_blocking(move || {
         open(&snapshot)?.unpack(&folder)?;
         fs::remove_file(folder.join(ABOUT))?;
