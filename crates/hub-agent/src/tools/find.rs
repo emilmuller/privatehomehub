@@ -129,7 +129,7 @@ impl Job for Search {
             text += match input.after {
                 0 if work.is_tidying() => "No results.",
                 0 => {
-                    "No results. Nothing at home is about that. What everybody can know, you know yourself or find on the \
+                    "No results. Nothing at home is about that. What anyone can know, you know yourself or find on the \
                      web. Only how this app works is in source_code, which you open with find."
                 }
                 _ => "No more results.",
