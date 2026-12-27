@@ -15,7 +15,7 @@ use hub_protocol::{
     self as protocol, Person,
     screens::{Look, Touch},
     tables::{RowOrigin, TableCard, TableChange, TableChanged},
-    wiki::{AppliesTo, WikiCard, WikiPage, WikiValue, WikiValueNow},
+    wiki::{WikiPage, WikiValue, WikiValueNow},
     wiki_data::{LiveBlock, live_values},
 };
 use hub_web::ApiError;

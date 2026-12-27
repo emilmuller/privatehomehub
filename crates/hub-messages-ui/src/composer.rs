@@ -568,19 +568,24 @@ impl Render for Composer {
         // What was said takes the place of the text, and what discards it that of the button that attaches something.
         let is_spoken = speaking.is_some();
         let before = match is_spoken {
-            true => Button::icon_only("discard-voice", Icon::Delete, "Discard")
-                .on_click(cx.listener(|this, _, window, cx| this.discard_speaking(window, cx)))
-                .into_any_element(),
+            true => {
+                let discard = Button::icon_only("discard-voice", Icon::Delete, "Discard");
+                writing_tool(
+                    discard.on_click(cx.listener(|this, _, window, cx| this.discard_speaking(window, cx))),
+                    1.,
+                    cx,
+                )
+            }
             false => {
                 let this = cx.weak_entity();
                 let add = Button::icon_only("attach-button", Icon::Add, "Attach photos or files");
-                attach_menu("attach", add, Anchor::BottomLeft, move |from, window, cx| {
+                let attach = attach_menu("attach", add, Anchor::BottomLeft, move |from, window, cx| {
                     let _ = this.update(cx, |this, cx| match from {
                         AttachFrom::Photos => this.choose_photos(window, cx),
                         AttachFrom::ThisComputer => this.choose_files(window, cx),
                     });
-                })
-                .into_any_element()
+                });
+                writing_tool(attach, 1., cx)
             }
         };
         let height = writing_height(&style);
@@ -608,6 +613,6 @@ impl Render for Composer {
                 this.child(div().flex().flex_wrap().gap(px(8.)).pt(px(8.)).px(px(8.)).children(files))
             })
             .child(line);
-        writing_bar(writing_tool(before, 1., cx), field, self.send_button(cx))
+        writing_bar(before, field, self.send_button(cx))
     }
 }
