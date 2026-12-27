@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, FontWeight, Pixels, Role, SharedString, Window, div, px};
 use hub_app::{Loaded, keep};
 use hub_client::protocol::ai::{Conversation, ConversationState};
-use hub_ui::{ActiveStyle, Button, Icon, Mood, Notice, StyledText, Tone, high, smooth};
+use hub_ui::{ActiveStyle, Button, Icon, Mood, Notice, Reachable, StyledText, Tone, high, smooth};
 use uuid::Uuid;
 
 use super::{Page, Place, Shown, begin, show};
@@ -163,6 +163,7 @@ impl Page {
                 .rounded(px(ROUND + BESIDE - 6.))
                 .hover(|this| this.bg(c.subtle_hover))
                 .active(|this| this.bg(c.subtle_pressed))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.show(id, cx);
                     this.write(window, cx);

@@ -67,6 +67,7 @@ mod handed;
 mod hub_form;
 mod in_use;
 mod kept;
+mod leaf;
 mod live;
 mod loaded;
 mod model_picker;
@@ -130,6 +131,7 @@ pub use hub_form::{Errand, HubForm};
 pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, is_somebody_here, keep_screen_on, longest_pause, stay_awake, stay_on};
 pub use kept::{keep, keep_in, kept, kept_in, let_go};
+pub use leaf::Leaf;
 pub use live::{
     Deed, Front, Live, LiveAbout, Shown, all_live, choose_live, close_live, end_live, has_live, on_live, show_live,
     shows_live, when_live,
@@ -229,6 +231,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(OtherHomes::default());
     cx.set_global(Circles::default());
     cx.set_global(HomeAssistant::default());
+    hub_client::people_write_like(hub_ui::region());
     news::init(cx);
     nudge::init(cx);
     windows::init(cx);

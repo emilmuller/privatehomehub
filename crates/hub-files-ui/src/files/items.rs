@@ -14,7 +14,7 @@ use hub_app::{
 };
 use hub_client::protocol::{Destination, File, FileKind, homes::FILES};
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, StyledText as _, begin_lasso,
+    ActiveStyle, Button, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, Reachable, StyledText as _, begin_lasso,
     behind_lines, choose_button, empty_page_with, high, home_sign, lasso, main_row, open_menu, progress_ring,
     pull_edge, pulled, with_bar,
 };
@@ -596,6 +596,7 @@ impl Explorer {
                 })
                 .when(column == Column::Size, |this| this.justify_end())
                 .hover(|this| this.bg(c.subtle_hover))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.sort_by(column, cx)))
                 .child(name)
                 .children(arrow)

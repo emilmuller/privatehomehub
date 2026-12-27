@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationElement, AnimationExt as _, App, Bounds, BoxShadow, Context, Div, ElementId, FocusHandle, Hsla, Pixels,
-    PlatformInput, ScrollDelta, ScrollEvent, Stateful, Window, canvas, div, point, px,
+    PlatformInput, Role, ScrollDelta, ScrollEvent, SharedString, Stateful, Window, canvas, div, point, px,
 };
 
 use crate::{
@@ -105,6 +105,14 @@ pub trait Reachable {
     ///
     /// A list that people go through with the arrow keys is a single stop instead, so its rows do without this.
     fn reachable(self, cx: &App) -> Self;
+
+    /// Announces it to screen readers as a button that is called `name`, and lets people get here with Tab. Whatever has
+    /// an `on_click` needs this, unless it is a control or the row of a list, which have it already.
+    fn as_button(self, name: impl Into<SharedString>, cx: &App) -> Self;
+
+    /// The same without Tab, for one of very many, such as the days of a month, and for what a button beside it does as
+    /// well.
+    fn announced(self, name: impl Into<SharedString>) -> Self;
 }
 
 impl Reachable for Stateful<Div> {
@@ -121,6 +129,14 @@ impl Reachable for Stateful<Div> {
                 }
             })
             .child(canvas(move |bounds, _, _| spot.set(bounds), |_, (), _, _| {}).absolute().inset_0())
+    }
+
+    fn as_button(self, name: impl Into<SharedString>, cx: &App) -> Self {
+        self.announced(name).reachable(cx)
+    }
+
+    fn announced(self, name: impl Into<SharedString>) -> Self {
+        self.role(Role::Button).aria_label(name)
     }
 }
 

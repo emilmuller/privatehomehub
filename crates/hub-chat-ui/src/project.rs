@@ -16,7 +16,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, AskName, Asked, AssistantIcon, Button, Field, FileIcon, FormGroup, Icon, IconChoice, Labeled,
-    LongField, Notice, PAGE_EDGE, Picked, Picture, Scrolls, Segmented, StyledText, Sure, Tone, close_dialog,
+    LongField, Notice, PAGE_EDGE, Picked, Picture, Reachable, Scrolls, Segmented, StyledText, Sure, Tone, close_dialog,
     dialog_buttons, dialog_content, form_name, form_row, form_words, high, in_order, menu, open_dialog, open_menu,
     smooth,
 };
@@ -263,6 +263,7 @@ impl Page {
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(c.subtle_hover))
             .text_title(&style)
+            .as_button(format!("Rename {}", project.name), cx)
             .on_click(cx.listener(move |this, _, window, cx| this.rename_project(id, window, cx)))
             .child(project.name.clone());
         let more =
@@ -415,6 +416,7 @@ impl Page {
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(c.subtle_hover))
             .active(|this| this.bg(c.subtle_pressed))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.show(id, cx);
                 this.write(window, cx);

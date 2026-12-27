@@ -70,6 +70,7 @@ impl Composer {
             .items_center()
             .gap(px(8.))
             .cursor_pointer()
+            .reachable(cx)
             .on_click(cx.listener(|this, _, _, cx| this.show_original(cx)))
             .child(fold_arrow(is_open, px(12.), cx))
             .child(div().flex_none().text_body(&style).child(title))
@@ -135,7 +136,7 @@ impl Composer {
             return None;
         }
         // The icons stand exactly below the text.
-        let buttons = div().flex().flex_wrap().gap(px(4.)).ml(px(-10.)).children(buttons);
+        let buttons = div().flex().flex_wrap().gap(px(4.)).ml(-Button::EDGE).children(buttons);
         Some(buttons.into_any_element())
     }
 }

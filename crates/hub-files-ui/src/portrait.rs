@@ -22,8 +22,8 @@ use hub_client::{
 };
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Faces, Icon, Notice, Scrolls, StyledText, Tone, close_dialog, dialog_buttons,
-    for_screen, open_dialog, progress_ring_on, smooth,
+    ActiveStyle, Avatar, Button, Faces, Icon, Notice, Reachable, Scrolls, StyledText, Tone, close_dialog,
+    dialog_buttons, for_screen, open_dialog, progress_ring_on, smooth,
 };
 use hub_viewer_ui::framed;
 use hub_views::photos::portrait::Cut;
@@ -666,6 +666,7 @@ impl Choosing {
                     .size(SMALL)
                     .rounded(radius)
                     .hover(|this| this.opacity(0.88))
+                    .reachable(cx)
                     .on_click(cx.listener(move |this, _, window, cx| this.open(source.clone(), window, cx)))
                     .child(photo(it, false, radius, &self.pictures, window, cx))
                     .when(is_current, |this| this.child(ring()))

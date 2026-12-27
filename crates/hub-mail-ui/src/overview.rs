@@ -14,8 +14,8 @@ use hub_client::protocol::{
     mail::{AnswerInvitation, Change, Invitation, MAIL, Overview as Found, OverviewLine, ReplyIdea, ThreadLine},
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, CARD_EDGE, Field, Icon, Kind, LineAbove, PAGE_EDGE, Scrolls, StyledText, Tick,
-    motion::Appears, section, smooth, to_go_to,
+    ActiveStyle, AssistantIcon, Button, CARD_EDGE, Field, Icon, Kind, LineAbove, PAGE_EDGE, Reachable, Scrolls,
+    StyledText, Tick, motion::Appears, section, smooth, to_go_to,
 };
 use hub_views::mail;
 use jiff::ZonedDateTime;
@@ -192,6 +192,7 @@ impl Overview {
             .id(SharedString::from(format!("invited-{id}")))
             .role(Role::Button)
             .aria_label(shown.invitation.details.title.clone())
+            .reachable(cx)
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Go::Open(id))))
             .child(invitation::card(&shown, on, cx));
         Some(line.into_any_element())
@@ -262,6 +263,7 @@ impl Overview {
             .mx(px(-6.))
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(c.subtle_hover))
+            .reachable(cx)
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Go::Open(id))))
             .child(
                 div()

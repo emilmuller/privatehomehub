@@ -10,7 +10,9 @@ use gpui_kit::{
 use hub_app::{Deed, Front, Hit, HomeLocation, Live, LiveAbout, Says, end_live, every_minute, keep, show_live};
 use hub_client::messenger::{Address, Message, Position, Sharing};
 use hub_map_ui::{Looks, Marker, Names, Spot, Wish};
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, ListKeys, OnGlass, StyledText, glass, high, region, smooth};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Icon, ListKeys, OnGlass, Reachable, StyledText, glass, high, region, smooth,
+};
 use hub_views::{
     chat::first_name,
     locations::{self, Sharer, last_end},
@@ -341,6 +343,7 @@ impl Render for SharingPill {
             .items_center()
             .gap(px(6.))
             .hover(|this| this.opacity(0.8))
+            .reachable(cx)
             .on_click(move |_, _, cx| show_on_map(Some(me), cx))
             .child(Icon::Named("place").size(px(13.)))
             .children(words);
@@ -356,6 +359,7 @@ impl Render for SharingPill {
             .bg(c.waiting)
             .text_color(c.on_waiting)
             .hover(|this| this.opacity(0.88))
+            .reachable(cx)
             .on_click(move |_, _, cx| {
                 let chats = Chats::of(cx);
                 shared.iter().for_each(|sharing| chats.read(cx).stop_sharing_location(sharing));

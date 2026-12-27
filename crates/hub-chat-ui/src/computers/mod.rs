@@ -20,7 +20,8 @@ use hub_client::protocol::{
     arrival::{ARRIVING, ArrivingComputer},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Copyable, Icon, Notice, Picked, Reachable, Sure, Tone, menu, page, row, section, smooth,
+    ActiveStyle, Button, Card, Copyable, Icon, Notice, Picked, Reachable, Sure, Tone, menu, page, row, row_icon,
+    section, smooth,
 };
 use hub_views::{chat::first_name, conversations::system_name};
 use uuid::Uuid;
@@ -102,14 +103,13 @@ impl Computers {
 
     /// Those that ask for it on the network right now, and how others get to ask.
     fn arriving(&self, cx: &mut Context<Self>) -> AnyElement {
-        let color = cx.style().colors.accent_text;
         let arriving = self.arriving.ready().map(Vec::as_slice).unwrap_or_default();
         let rows = arriving.iter().enumerate().map(|(index, computer)| {
             let one = computer.clone();
             let connect = Button::new(("connect", index), "Connect")
                 .primary()
                 .on_click(cx.listener(move |_, _, window, cx| connect::connect(&one, window, cx)));
-            let front = Icon::Laptop.size(px(24.)).text_color(color);
+            let front = row_icon(Icon::Laptop, cx);
             let words = format!("{}, ready to connect", system_name(&computer.platform));
             row(front, computer.name.clone(), words, vec![connect.into_any_element()], index == 0, cx)
         });
@@ -186,20 +186,20 @@ fn line(computer: &KnownComputer, is_first: bool, is_last: bool, cx: &App) -> An
         .children(who)
         .children(more)
         .on_click(|_, _, cx: &mut App| cx.stop_propagation());
-    let color = if computer.is_on { c.accent_text } else { c.text_tertiary };
+    let color = if computer.is_on { c.text_secondary } else { c.text_tertiary };
     let radius = style.metrics.card_radius;
     div()
         .id(key("computer"))
         .when(is_first, |this| this.rounded_t(radius))
         .when(is_last, |this| this.rounded_b(radius))
         .hover(|this| this.bg(c.subtle_hover))
-        .reachable(cx)
+        .as_button(name.clone(), cx)
         .on_click({
             let name = name.clone();
             move |_, window, cx| details::open(id, name.clone(), window, cx)
         })
         .child(row(
-            Icon::Laptop.size(px(24.)).text_color(color),
+            row_icon(Icon::Laptop, cx).text_color(color),
             name,
             words,
             vec![actions.into_any_element()],

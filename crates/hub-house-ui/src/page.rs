@@ -256,6 +256,7 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
             .rounded_full()
             .hover(|this| this.bg(c.subtle_hover))
             .when(!device.reachable, |this| this.opacity(0.55))
+            .reachable(cx)
             .on_click(move |_: &ClickEvent, window, cx| controls::open(&of, window, cx))
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();

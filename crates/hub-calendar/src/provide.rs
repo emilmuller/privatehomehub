@@ -8,6 +8,7 @@ use hub_protocol::{
     calendar::{Look, ProviderAbout, ProviderOption, Repeat, When},
     sky::SkyScene,
 };
+use hub_words::Region;
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -72,6 +73,8 @@ pub struct Asked {
     pub to: Date,
     /// Where whoever looks is.
     pub zone: TimeZone,
+    /// How they write times and amounts, for everything that says some.
+    pub region: Region,
 }
 
 /// One thing on the calendar.

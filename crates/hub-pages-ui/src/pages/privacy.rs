@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, SharedString, Window, div, px};
 use hub_app::{Account, AiSeesRows, Loaded, Part, Section, Seen, audiences, seen_by, seen_by_means, seen_by_picture};
 use hub_client::protocol::{Audience, PersonSummary, Role, ai::AiSees};
-use hub_ui::{ActiveStyle, Card, Icon, StyledText, page, row, section};
+use hub_ui::{ActiveStyle, Card, Icon, StyledText, page, row, row_icon, section};
 
 const OWNER: &str = "What the owner can see";
 const OTHERS: &str = "Who else can get access";
@@ -185,10 +185,10 @@ impl Privacy {
 }
 
 fn facts<const N: usize>(all: [(Icon, &'static str, &'static str); N], cx: &App) -> Card {
-    let c = cx.style().colors.clone();
-    let rows = all.into_iter().enumerate().map(|(at, (icon, title, words))| {
-        row(icon.size(px(22.)).text_color(c.text_secondary), title, words, vec![], at == 0, cx)
-    });
+    let rows = all
+        .into_iter()
+        .enumerate()
+        .map(|(at, (icon, title, words))| row(row_icon(icon, cx), title, words, vec![], at == 0, cx));
     Card::new().flush().children(rows.collect::<Vec<_>>())
 }
 
@@ -209,7 +209,7 @@ fn answers(all: Vec<Line>, cx: &App) -> Card {
             .text_color(color)
             .child(sign.size(px(13.)).flex_none())
             .child(says);
-        let front = icon.size(px(22.)).text_color(c.text_secondary);
+        let front = row_icon(icon, cx);
         row(front, title, words, vec![says.into_any_element()], at == 0, cx)
     });
     Card::new().flush().children(rows.collect::<Vec<_>>())

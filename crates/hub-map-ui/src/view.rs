@@ -10,7 +10,7 @@ use gpui_kit::{
 use hub_map::{Frame, Lettering, Sight, Spot, Tile, World};
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, OnGlass, StyledText, capsule,
+    ActiveStyle, Button, Icon, Kind, OnGlass, Reachable, StyledText, capsule,
     motion::{Appears, Opener},
     progress_ring, raised, takes_steps, tools_height,
 };
@@ -800,6 +800,9 @@ impl MapView {
             .text_fine(&style)
             .text_color(style.colors.text_secondary)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .role(Role::Link)
+            .aria_label("OpenStreetMap and Overture Maps")
+            .reachable(cx)
             .on_click(|_, _, cx| {
                 cx.stop_propagation();
                 cx.open_url("https://www.openstreetmap.org/copyright");

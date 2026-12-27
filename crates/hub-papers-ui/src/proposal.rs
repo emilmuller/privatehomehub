@@ -1,16 +1,16 @@
 //! One thing to remember because of a letter: what it is, where it says so, and the buttons to decide.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, px};
-use hub_app::{seen_by, task_line};
+use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
+use hub_app::{Leaf, seen_by, task_line};
 use hub_calendar_ui::{Tint, day, when};
 use hub_client::protocol::{
     calendar::{Calendar, EventDetails, When},
     papers::{Proposal, ProposalState, Suggested},
     to_dos::Listed,
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, LEAST_FACE, Picture, Style, StyledText, high, pt, wide};
-use jiff::{ZonedDateTime, civil::Date};
+use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, LEAST_FACE, Picture, Style, StyledText, pt};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::suggestions::Suggestions;
@@ -179,7 +179,7 @@ impl Suggestions {
             Suggested::Event(details) => details.icon.clone(),
             Suggested::Task(_) => None,
         };
-        div().flex().gap(px(14.)).child(leaf(date, color, &style)).child(
+        div().flex().gap(px(14.)).child(color.iter().fold(Leaf::new(date), Leaf::tint)).child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -269,43 +269,4 @@ fn lower(day: &str) -> String {
         "Today" | "Tomorrow" | "Yesterday" => day.to_lowercase(),
         other => other.to_owned(),
     }
-}
-
-/// A page of a calendar that is torn off every day.
-fn leaf(date: Option<Date>, tint: Option<Tint>, style: &Style) -> Div {
-    let c = &style.colors;
-    let (band, on_band) = tint.map_or((c.selected, c.text_secondary), |tint| (tint.solid, tint.on_solid));
-    let leaf = div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .items_center()
-        .w(wide(52.))
-        .h(high(60.))
-        .rounded(px(10.))
-        .overflow_hidden()
-        .bg(c.control);
-    let small = |words: String| div().text_fine(style).font_weight(FontWeight::SEMIBOLD).child(words);
-    let Some(date) = date else {
-        return leaf.justify_center().child(Icon::Check.size(px(22.)).text_color(c.text_secondary));
-    };
-    leaf.child(
-        div()
-            .w_full()
-            .flex()
-            .justify_center()
-            .py(px(1.))
-            .bg(band)
-            .text_color(on_band)
-            .child(small(date.strftime("%b").to_string().to_uppercase())),
-    )
-    .child(
-        div()
-            .pt(px(1.))
-            .text_as_sign(0.84, pt(25.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(c.text)
-            .child(date.day().to_string()),
-    )
-    .child(small(date.strftime("%a").to_string()).text_color(c.text_secondary))
 }

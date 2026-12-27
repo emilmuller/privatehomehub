@@ -5,7 +5,7 @@ use hub_app::{
     shows_live, tell_about, tells_about,
 };
 use hub_colors::Hue;
-use hub_ui::{ActiveStyle, Card, Icon, Link, Pictured, StyledText, high, logo, on_off, page, row};
+use hub_ui::{ActiveStyle, Card, Icon, Link, Pictured, StyledText, high, logo, on_off, page, row, row_icon};
 
 pub const NOTIFICATIONS: Section =
     Section::new("notifications", "Notifications", Icon::Bell, |_, cx| cx.new(|_| Notifications).into())
@@ -104,7 +104,7 @@ impl Notifications {
             cx.notify();
         });
         let title = "Show in notifications";
-        let icon = Icon::Eye.size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let icon = row_icon(Icon::Eye, cx);
         let choice = Pictured::new("reveals", title, options.into(), selected, move |index, window, cx| {
             pick(&index, window, cx);
         });
@@ -162,7 +162,7 @@ fn choice<T: Copy + 'static>(
         this.update(cx, |_, cx| cx.notify());
     };
     let pick = on_off(name, name, is_on(about, cx), cx, turned);
-    row(icon.size(px(24.)), name, words, vec![pick.into_any_element()], index == 0, cx).into_any_element()
+    row(row_icon(icon, cx), name, words, vec![pick.into_any_element()], index == 0, cx).into_any_element()
 }
 
 impl Render for Notifications {
@@ -191,7 +191,7 @@ impl Render for Notifications {
                 Card::new()
                     .flush()
                     .child(row(
-                        Icon::Named("live-activities").size(px(24.)),
+                        row_icon(Icon::Named("live-activities"), cx),
                         "Live activities",
                         LIVE_IS,
                         vec![],

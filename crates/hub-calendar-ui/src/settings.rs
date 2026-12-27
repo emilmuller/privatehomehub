@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, Window, div, px};
-use hub_app::{Loaded, Part, Section, Seen, keep_in, seen_by};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, SharedString, Window, div, px};
+use hub_app::{Loaded, Part, Section, Seen, keep_in, words::listed};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -12,11 +12,13 @@ use hub_client::{
         calendar::{Calendar, CalendarContent},
     },
 };
-use hub_ui::{ActiveStyle, Button, Card, Icon, page, row, section};
+use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, Icon, Picture, high, page, row, section};
 use jiff::ZonedDateTime;
+use uuid::Uuid;
 
 use crate::{
     TOPICS,
+    groups::in_groups,
     manage::CalendarEditor,
     page::Known,
     tint::Tint,
@@ -66,32 +68,48 @@ impl CalendarSettings {
     fn calendars(&self, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         self.all.show(cx, |all| {
-            let rows = all.0.iter().enumerate().map(|(index, calendar)| {
-                let color = Tint::of(&calendar.details.color, &style).plain;
-                let front = div()
-                    .flex()
-                    .flex_none()
-                    .justify_center()
-                    .w(px(20.))
-                    .child(div().size(px(14.)).rounded(px(4.)).bg(color));
-                let words = match &calendar.details.content {
-                    CalendarContent::Combined { .. } => "Combined calendar. Only you can see it.".to_owned(),
-                    CalendarContent::Shared { .. } => "From another home".to_owned(),
-                    _ => format!("Visible to: {}", seen_by(calendar.audience, cx)),
-                };
-                let this = cx.weak_entity();
-                let edited = calendar.clone();
-                let edit = Button::new(("edit", index), "Edit").on_click(move |_, window, cx| {
-                    let known = this.read_with(cx, |this, _| this.all.ready().map(known)).ok().flatten();
-                    if let Some(known) = known {
-                        CalendarEditor::open(Some(edited.clone()), known, window, cx);
-                    }
+            let groups = in_groups(&all.0, cx).into_iter().map(|group| {
+                let rows = group.calendars.iter().enumerate().map(|(index, calendar)| {
+                    let words = match &calendar.details.content {
+                        CalendarContent::Combined { calendars } => names(calendars, &all.0),
+                        _ => String::new(),
+                    };
+                    let edit = self.edit(calendar, cx).into_any_element();
+                    row(front(calendar, cx), calendar.details.name.clone(), words, vec![edit], index == 0, cx)
+                        .min_h(high(44.))
+                        .py(px(7.))
                 });
-                row(front, calendar.details.name.clone(), words, vec![edit.into_any_element()], index == 0, cx)
+                let card = Card::new().flush().children(rows.collect::<Vec<_>>());
+                let heading = div().px(CARD_EDGE).child(group.heading(&style));
+                div().flex().flex_col().gap(px(8.)).child(heading).child(card)
             });
-            Card::new().flush().children(rows.collect::<Vec<_>>()).into_any_element()
+            div().flex().flex_col().gap(px(18.)).children(groups.collect::<Vec<_>>()).into_any_element()
         })
     }
+
+    fn edit(&self, calendar: &Calendar, cx: &Context<Self>) -> Button {
+        let (this, edited) = (cx.weak_entity(), calendar.clone());
+        Button::new(SharedString::from(format!("edit-{}", calendar.id)), "Edit").on_click(move |_, window, cx| {
+            let known = this.read_with(cx, |this, _| this.all.ready().map(known)).ok().flatten();
+            if let Some(known) = known {
+                CalendarEditor::open(Some(edited.clone()), known, window, cx);
+            }
+        })
+    }
+}
+
+/// Its color, with the emoji that stands for its events.
+fn front(calendar: &Calendar, cx: &App) -> Div {
+    let tint = Tint::of(&calendar.details.color, &cx.style());
+    let emoji = calendar.details.icon.as_ref().map(|emoji| Picture::new(emoji).size(px(16.)).into_any_element());
+    let sign = emoji.unwrap_or_else(|| Icon::Calendar.size(px(16.)).text_color(tint.text).into_any_element());
+    div().flex().flex_none().items_center().justify_center().size(px(28.)).rounded(px(7.)).bg(tint.whole).child(sign)
+}
+
+/// What is in a combined one.
+fn names(ids: &[Uuid], all: &[Calendar]) -> String {
+    let named = ids.iter().filter_map(|id| all.iter().find(|calendar| calendar.id == *id));
+    listed(named.map(|calendar| calendar.details.name.as_str()))
 }
 
 impl Render for CalendarSettings {
@@ -107,7 +125,7 @@ impl Render for CalendarSettings {
             .flex_col()
             .gap(px(16.))
             .child(
-                section(CALENDARS, "The calendars you can see, and who else can see each of them.", cx)
+                section(CALENDARS, "All calendars that you can see, by who else can see them.", cx)
                     .child(self.calendars(cx))
                     .child(div().flex().child(add)),
             )

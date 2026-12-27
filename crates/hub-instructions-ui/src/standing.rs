@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Role, Stateful, div, px};
 use hub_app::{AccessChip, Fact, Loaded, Standing, StandingKind, Standings, ThereFor};
 use hub_client::protocol::Audience;
-use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, StyledText, heading_with, row, smooth};
+use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, Reachable, StyledText, heading_with, row, smooth};
 
 /// What is there for this, and what is there for that. It has no height if there is nothing.
 pub fn below(why: ThereFor, all: &Standings, cx: &App) -> AnyElement {
@@ -48,6 +48,7 @@ fn line(kind: StandingKind, one: &Standing, cx: &App) -> Stateful<Div> {
         .px(px(6.))
         .rounded(style.metrics.control_radius)
         .hover(|this| this.bg(c.subtle_hover))
+        .reachable(cx)
         .on_click(move |_, _, cx| (kind.open)(id, cx))
         .child(sign)
         .child(words)

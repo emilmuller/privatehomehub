@@ -10,7 +10,7 @@ use hub_app::{Account, AskHub, online, passkeys, say_here, words::explain};
 use hub_client::{Error, ItIsMe, protocol::MIN_PASSWORD_CHARS};
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Field, Icon, Link, Notice, StyledText, Tone, close_dialog, dialog_buttons,
-    open_dialog, row, smooth, switch,
+    open_dialog, row, row_icon, smooth, switch,
 };
 
 use crate::strength::{Strength, meter};
@@ -19,7 +19,7 @@ pub(super) struct Password;
 
 impl Render for Password {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let front = Icon::Key.size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let front = row_icon(Icon::Key, cx);
         let words = "For new devices, or if your PIN or passkey doesn't work.";
         let change =
             Button::new("change-password", "Change password").on_click(|_, window, cx| Change::ask(window, cx));

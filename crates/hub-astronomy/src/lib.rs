@@ -21,6 +21,7 @@ mod words;
 pub use aurora::{aurora, magnetic_latitude};
 pub use bodies::*;
 use hub_protocol::sky::{SkyScene, SkyTarget};
+use hub_words::Region;
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 pub use lens::Lens;
 pub use names::{Named, Room};
@@ -33,6 +34,8 @@ pub struct Place {
     pub latitude: f64,
     pub longitude: f64,
     pub zone: TimeZone,
+    /// How whoever reads about it writes times.
+    pub region: Region,
 }
 
 impl Place {

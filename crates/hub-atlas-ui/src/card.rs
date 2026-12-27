@@ -12,7 +12,8 @@ use hub_client::protocol::{Audience, SavedPlace, ShownIn};
 use hub_fields_ui::{Details, add_to};
 use hub_map::Spot;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, Picked, StyledText, menu, open_menu, progress_ring, region, side_heading,
+    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Reachable, StyledText, menu, open_menu, progress_ring, region,
+    side_heading,
 };
 use hub_views::map::short_address;
 use uuid::Uuid;
@@ -363,6 +364,7 @@ impl MapPage {
                 .py(px(5.))
                 .rounded(style.metrics.control_radius)
                 .hover(|this| this.bg(style.colors.subtle_hover))
+                .reachable(cx)
                 .on_click(move |_, window, cx| open_event(occurrence.clone(), window, cx))
                 .child(div().text_strong(&style).truncate().child(event.title.clone()))
                 .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(when(&event.when)))

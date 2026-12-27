@@ -25,7 +25,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, FileIcon, Icon, Kind, LineAbove, Scrolls, StyledText, Sure, glass,
+    ActiveStyle, AssistantIcon, Button, FileIcon, Icon, Kind, LineAbove, Reachable, Scrolls, StyledText, Sure, glass,
     motion::Appears, smooth,
 };
 use hub_views::{
@@ -395,7 +395,7 @@ impl Organizer {
         let is_alone = undo.is_none() && again.is_none();
         let row = div().flex().items_center().gap(px(8.)).children(undo).children(again).child(open);
         // Nobody sees where this button begins, so its words begin where all others do.
-        row.when(is_alone, |this| this.ml(px(-10.)))
+        row.when(is_alone, |this| this.ml(-Button::SMALL_EDGE))
     }
 
     /// What the assistant may only do after a yes, or wants to know.
@@ -467,6 +467,7 @@ impl Organizer {
             .py(px(4.))
             .rounded(px(8.))
             .hover(|this| this.bg(c.subtle_hover))
+            .as_button(format!("Open {}", name_of(&placed.spot, self.folders.read(cx))), cx)
             .on_click(move |_, window, cx| open_spot(&spot, window, cx))
             .child(div().flex_none().child(icon))
             .child(div().min_w_0().truncate().text_label(&style).child(name_of(&placed.spot, self.folders.read(cx))));

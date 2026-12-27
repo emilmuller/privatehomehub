@@ -97,7 +97,7 @@ impl ConnectorList {
             .id(key("connector"))
             .map(|this| edges(this, first, last, &style))
             .hover(|this| this.bg(style.colors.subtle_hover))
-            .reachable(cx)
+            .as_button(connector.name.clone(), cx)
             .on_click(move |_, window, cx| open_details(id, name.clone(), window, cx))
             .child(row(
                 letter_tile(&connector.name, px(36.), cx),

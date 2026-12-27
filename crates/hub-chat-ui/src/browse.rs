@@ -4,8 +4,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, FocusHandle, KeyDownEvent, Role, SharedString, Task, Window, div, px};
 use hub_client::protocol::ai::computers::{Ask, FolderThere, FoldersThere};
 use hub_ui::{
-    ActiveStyle, AskName, Asked, Button, FileIcon, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons,
-    high, open_dialog, progress_ring, smooth,
+    ActiveStyle, AskName, Asked, Button, FileIcon, Icon, Kind, Notice, Reachable, StyledText, Tone, close_dialog,
+    dialog_buttons, high, open_dialog, progress_ring, smooth,
 };
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -159,6 +159,7 @@ impl Browse {
             .px(px(10.))
             .rounded(px(8.))
             .hover(|this| this.bg(c.subtle_hover))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, _, cx| this.go(Some(path.clone()), cx)))
             .child(div().flex_none().child(FileIcon::folder().size(px(18.))))
             .child(div().flex_1().min_w_0().truncate().text_body(&style).child(folder.name.clone()))

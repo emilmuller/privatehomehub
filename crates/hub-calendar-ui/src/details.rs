@@ -1,8 +1,8 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Role, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, Entity, Role, SharedString, Window, div, px};
 use hub_app::{
-    AccessChip, Account, AskHub, Loaded, OtherHomes, TasksOf, add_to_do_button, failure, go_to_screen, on_change, show,
-    thing, words::listed,
+    AccessChip, Account, AskHub, Leaf, Loaded, OtherHomes, TasksOf, add_to_do_button, failure, go_to_screen, on_change,
+    show, thing, words::listed,
 };
 use hub_astronomy_ui::SkyPicture;
 use hub_client::{
@@ -12,8 +12,8 @@ use hub_client::{
 use hub_elements_ui::{Additions, additions};
 use hub_fields_ui::Details as Fields;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, LEAST_FACE, Notice, Picture, StyledText, Sure, Tone, close_dialog,
-    dialog_buttons, open_beside, region, smooth,
+    ActiveStyle, Avatar, Button, Icon, Kind, LEAST_FACE, Notice, Picture, Reachable, StyledText, Sure, Tone,
+    close_dialog, dialog_buttons, open_beside, region, smooth,
 };
 use hub_views::calendar::{
     ahead::{done, screen_of, source_of},
@@ -225,7 +225,7 @@ impl Details {
                 }
                 cx.notify();
             }));
-            div().flex().ml(px(-10.)).child(button)
+            div().flex().ml(-Button::EDGE).child(button)
         });
         let form = self.inviting.clone().filter(|_| can_invite && self.invites).map(|inviting| {
             let send = Button::new("send-invitations", "Send").primary().on_click(cx.listener(|this, _, _, cx| {
@@ -253,6 +253,32 @@ impl Details {
         Some(content.into_any_element())
     }
 
+    /// When it is, beside its icon or its day as on a calendar on the wall.
+    fn head(&self, cx: &Context<Self>) -> Div {
+        let style = cx.style();
+        let c = &style.colors;
+        let o = self.shown();
+        let calendar = self.known.calendars.iter().find(|calendar| calendar.id == o.calendar);
+        let icon = o.icon.as_ref().or_else(|| calendar?.details.icon.as_ref());
+        let front = match icon {
+            Some(icon) => Picture::new(icon).size(px(52.)).into_any_element(),
+            None => {
+                let leaf = Leaf::new(words::here(&o.when).start().date());
+                let tint = calendar.map(|calendar| Tint::of(&calendar.details.color, &style));
+                tint.iter().fold(leaf, Leaf::tint).into_any_element()
+            }
+        };
+        let (day, time) = words::day_and_time(&o.when);
+        let repeats = self.event.ready().and_then(|event| event.repeats.clone());
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .child(div().text_subtitle(&style).child(day))
+            .children(time.map(|time| div().text_body(&style).text_color(c.text_secondary).child(time)))
+            .children(repeats.map(|repeats| div().text_caption(&style).child(repeats)));
+        div().flex().items_center().gap(px(14.)).child(div().flex_none().child(front)).child(words)
+    }
+
     fn facts(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let style = cx.style();
         let c = &style.colors;
@@ -266,13 +292,10 @@ impl Details {
         };
         let text = |text: String| div().child(text).into_any_element();
         let o = self.shown();
-        let mut lines = vec![line(Icon::Clock, text(words::when(&o.when)))];
+        let mut lines = vec![];
         if let Some(moment) = o.moment {
             let shown = self.known.zone.to_datetime(moment);
             lines.push(line(Icon::Moon, text(format!("At {}", region().time(shown.time())))));
-        }
-        if let Some(repeats) = self.event.ready().and_then(|event| event.repeats.clone()) {
-            lines.push(line(Icon::Repeat, text(repeats)));
         }
         if !o.location.is_empty() {
             lines.push(line(Icon::Place, text(o.location.clone())));
@@ -300,6 +323,7 @@ impl Details {
                     .py(px(2.))
                     .rounded_full()
                     .hover(|this| this.bg(c.subtle_hover))
+                    .reachable(cx)
                     .on_click(move |_, window, cx| {
                         if let Some(thing) = thing(&key, cx) {
                             close_dialog(window, cx);
@@ -329,7 +353,7 @@ impl Details {
         if let Some((tasks, source)) = self.tasks.as_ref().zip(source_of(o, &self.known.calendars)) {
             let tasks = TasksOf::lines(tasks, |_| true, cx);
             // Its words begin where those of the others do.
-            let add = div().flex().ml(px(-10.)).child(add_to_do_button(source, o.title.clone()));
+            let add = div().flex().ml(-Button::EDGE).child(add_to_do_button(source, o.title.clone()));
             let begins = if tasks.is_empty() { px(-7.) } else { px(0.) };
             let content = div().flex().flex_col().gap(px(6.)).mt(begins).children(tasks).child(add);
             lines.push(line(Icon::Named("chores"), content.into_any_element()));
@@ -363,8 +387,6 @@ impl Render for Details {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let facts = self.facts(cx);
         let calendar = self.known.calendars.iter().find(|calendar| calendar.id == self.shown().calendar);
-        let icon = self.shown().icon.as_ref().or_else(|| calendar?.details.icon.as_ref());
-        let icon = icon.map(|icon| Picture::new(icon).size(px(52.)));
         let buttons = if self.editable {
             let ready = self.event.ready().is_some();
             let delete = Button::new("delete", "Delete").kind(Kind::Danger).busy(self.busy).on_click(cx.listener(
@@ -413,8 +435,8 @@ impl Render for Details {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .children(icon.filter(|_| self.sky.is_none()))
             .children(self.sky.clone())
+            .child(self.head(cx))
             .children(facts)
             .children(self.additions.clone().filter(|additions| !additions.read(cx).is_empty(cx)).map(|additions| {
                 // Under the words of the facts, which have an icon before them.

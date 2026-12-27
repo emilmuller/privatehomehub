@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, ModelPicker, Whose, access_rows};
 use hub_client::protocol::ai::{AiUse, Area, Autonomy, AutonomySettings, HouseholdAutonomy, Ideas};
-use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, Icon, StyledText, row, row_within};
+use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, Icon, StyledText, row, row_icon, row_within};
 use hub_views::{
     autonomy::{Level, about, about_shared, steps},
     models::picker::Place,
@@ -53,8 +53,6 @@ impl HowMuch {
 
     fn settings(&self, ideas: &Ideas, cx: &Context<Self>) -> AnyElement {
         let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
-        let c = &cx.style().colors;
-        let icon = |icon: Icon| icon.size(px(20.)).text_color(c.accent_text);
         let Ideas { autonomy, household, .. } = ideas;
 
         // Nobody can choose more than the owner allows.
@@ -62,8 +60,8 @@ impl HowMuch {
         let mine = self.general("mine", level, household.most, |levels, level, cx| {
             levels.change(Whose::Mine, |settings| settings.level = level, cx);
         });
-        let words = format!("{}. Only you can change this", about(level));
-        let mine = row(icon(Icon::Person), name(Whose::Mine), words, vec![mine], true, cx);
+        let words = format!("{}. Only you can change this.", about(level));
+        let mine = row(row_icon(Icon::Person, cx), name(Whose::Mine), words, vec![mine], true, cx);
 
         let shared = household.shared.level;
         let choice = match is_in_charge {
@@ -72,8 +70,8 @@ impl HowMuch {
             }),
             false => self.only_says(shared, cx),
         };
-        let words = format!("{}. Only administrators can change this", about_shared(shared));
-        let shared = row(icon(Icon::Home), name(Whose::Household), words, vec![choice], false, cx);
+        let words = format!("{}. Only administrators can change this.", about_shared(shared));
+        let shared = row(row_icon(Icon::Home, cx), name(Whose::Household), words, vec![choice], false, cx);
 
         let most = is_in_charge.then(|| {
             let choice = self.general("most", household.most, Autonomy::WorksFreely, |levels, level, cx| {
@@ -81,8 +79,8 @@ impl HowMuch {
                 let household = HouseholdAutonomy { most: level, ..ideas.household.clone() };
                 levels.change_for_everyone(household, cx);
             });
-            let words = "The highest level that people at home can choose for themselves";
-            row(icon(Icon::Shield), "Maximum level", words, vec![choice], false, cx)
+            let words = "The highest level that people at home can choose for themselves.";
+            row(row_icon(Icon::Shield, cx), "Maximum level", words, vec![choice], false, cx)
         });
 
         let mine_earned = ideas.has_earned_more && household.most >= Autonomy::HelpsOut;

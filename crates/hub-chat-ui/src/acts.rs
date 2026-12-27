@@ -5,15 +5,15 @@ use std::{collections::HashMap, rc::Rc, sync::Arc};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, Image, ImageFormat, ObjectFit, RenderImage, SharedString, Window, div, img,
-    px,
+    AnyElement, App, Context, Div, Entity, Image, ImageFormat, ObjectFit, RenderImage, Role, SharedString, Window, div,
+    img, px,
 };
 use hub_app::{
     Account, online,
     words::{dollars, many},
 };
 use hub_client::protocol::ai::record::{Act, Did, Kept, Record, WebPage};
-use hub_ui::{ActiveStyle, Button, Icon, Kind, StyledText, dialog_content, open_beside};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Reachable, StyledText, dialog_content, open_beside};
 use hub_views::conversation::{
     acts::{address, time, words},
     code::Code,
@@ -255,6 +255,7 @@ pub fn draw_page(id: (SharedString, usize), page: &WebPage, cx: &App) -> AnyElem
                 .px(px(6.))
                 .py(px(2.))
                 .hover(|this| this.bg(c.subtle_hover))
+                .reachable(cx)
                 .on_click(move |event, _, cx| open_link(&link, event, cx))
                 .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
                 .child(div().w_full().text_color(c.accent_text).child(title))
@@ -275,6 +276,9 @@ fn draw_address(id: SharedString, page: &WebPage, cx: &App) -> impl IntoElement 
             .text_color(style.colors.accent_text)
             .cursor_pointer()
             .hover(|this| this.underline())
+            .role(Role::Link)
+            .aria_label(page.address.clone())
+            .reachable(cx)
             .on_click(move |event, _, cx| open_link(&link, event, cx))
             // All of it, in as many lines as it takes.
             .child(page.address.clone()),
@@ -308,6 +312,7 @@ fn draw_still(
         .cursor_pointer()
         .hover(|this| this.border_color(c.accent_text))
         .children(small.map(|picture| img(picture).size_full().object_fit(ObjectFit::Cover).rounded(radius)))
+        .as_button(format!("View larger: {title}"), cx)
         .on_click(move |_, window, cx| {
             let Some(picture) = still.as_ref().map(|still| still.whole.clone()) else { return };
             let make = move |_: &mut Window, cx: &mut App| cx.new(|_| Larger(picture));
@@ -350,6 +355,7 @@ pub fn draw_sources(key: &str, pages: &[WebPage], cx: &App) -> Option<Div> {
             .text_color(c.text_secondary)
             .cursor_pointer()
             .hover(|this| this.bg(c.subtle_pressed).text_color(c.text))
+            .reachable(cx)
             .on_click(move |event, _, cx| open_link(&link, event, cx))
             .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
             .child(Icon::Globe.size(px(12.)))

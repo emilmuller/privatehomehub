@@ -6,7 +6,8 @@ use gpui_kit::{Anchor, App, Context, SharedString, Window, div, px};
 use hub_app::{Account, SEARCH_ADD_ASK, all_doing};
 use hub_files_ui::PhotoOfTheDay;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Busy, Button, Icon, Kind, Picked, Profile, StyledText, Toolbar, high, menu, shortcut,
+    ActiveStyle, AssistantIcon, Busy, Button, Icon, Kind, Picked, Profile, Reachable, StyledText, Toolbar, high, menu,
+    shortcut,
 };
 
 use super::{Home, NARROW, ground};
@@ -89,6 +90,7 @@ fn ask_field(window: f32, open: fn(&mut App), cx: &App) -> impl IntoElement + us
         .h(high(HIGH))
         .px(px(14.))
         .rounded(radius)
+        .reachable(cx)
         .on_click(move |_, _, cx| open(cx))
         .child(ground(radius, false, cx))
         .child(

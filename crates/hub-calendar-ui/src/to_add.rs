@@ -13,7 +13,9 @@ use hub_client::protocol::{
     search::Named,
     to_dos::{ListKind, NewTask, TaskList},
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, LEAST_FACE, Picture, StyledText, fitting_icon, high, region};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Icon, LEAST_FACE, Picture, Reachable, StyledText, fitting_icon, high, region,
+};
 use hub_views::{
     calendar::{changes::empty, guests::in_short},
     search::{is_to_add, says_when},
@@ -481,6 +483,8 @@ impl ToAdd {
                 .hover(|this| this.bg(c.subtle_hover))
                 .text_caption(&style)
                 .when(picked, |this| this.text_color(c.text))
+                .as_button(goes.name(), cx)
+                .aria_selected(picked)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.picked = Some(id);
                     cx.notify();

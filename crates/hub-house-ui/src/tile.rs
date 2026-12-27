@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::house::{ChangeDevice, Command, Device, DeviceKind};
 use hub_ui::{
-    ActiveStyle, AskName, Button, Icon, Kind, Picked, StyledText, legible,
+    ActiveStyle, AskName, Button, Icon, Kind, Picked, Reachable, StyledText, legible,
     motion::{self, Appears},
     open_menu, paper, region,
 };
@@ -205,6 +205,7 @@ impl RenderOnce for DeviceTile {
                 ])
             })
             .when(!device.reachable, |this| this.opacity(0.55))
+            .reachable(cx)
             .on_click(move |_: &ClickEvent, window, cx| match house::by_click(&clicked) {
                 Some(command) if clicked.reachable => act(&clicked, command, window, cx),
                 _ => controls::open(&clicked, window, cx),

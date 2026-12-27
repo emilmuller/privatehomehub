@@ -16,7 +16,7 @@ use jiff::{
     civil::{Date, Weekday},
     tz::TimeZone,
 };
-pub use words::{day, here, span, week_number, when};
+pub use words::{day, day_and_time, here, span, week_number, when};
 
 pub mod ahead;
 pub mod around;

@@ -42,7 +42,7 @@ impl Setup {
                 None if runs_at_home(provider) => Icon::Home,
                 _ => Icon::Cloud,
             };
-            let icon = icon.size(px(18.)).text_color(if trouble.is_some() { c.waiting_text } else { c.accent_text });
+            let icon = icon.size(px(18.)).text_color(if trouble.is_some() { c.waiting_text } else { c.text_secondary });
             let front = match self.service_of(provider).filter(|_| trouble.is_none()) {
                 Some(service) => service_tile(service, px(20.), cx).into_any_element(),
                 None => icon.into_any_element(),

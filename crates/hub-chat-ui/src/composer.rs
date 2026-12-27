@@ -29,8 +29,8 @@ use hub_client::protocol::{
 };
 use hub_files_ui::{AttachFrom, choose_to_attach};
 use hub_ui::{
-    ActiveStyle, Button, FileIcon, Icon, Kind, Menu, Picked, SendButton, Sends, StyledText, go_on_with, halo, high,
-    menu,
+    ActiveStyle, Button, FileIcon, Icon, Kind, Menu, Picked, Reachable, SendButton, Sends, StyledText, go_on_with,
+    halo, high, menu,
     motion::{Moves as _, USUAL, ease, mix},
     progress_ring, smooth, writing_bar, writing_field, writing_height, writing_line, writing_tool,
 };
@@ -668,6 +668,7 @@ impl Composer {
                 .justify_center()
                 .rounded_full()
                 .cursor_pointer()
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.remove(index, cx);
