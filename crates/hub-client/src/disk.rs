@@ -5,7 +5,7 @@ use std::{path::Path, time::Duration};
 use bytes::Bytes;
 use futures::StreamExt;
 use hub_messenger::pieces::sealed;
-use hub_protocol::{Audience, Destination, File, NewUpload, UploadState};
+use hub_protocol::{Audience, File, NewUpload, UploadState};
 use jiff::Timestamp;
 use reqwest::{Method, RequestBuilder};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
@@ -31,11 +31,6 @@ impl Session {
     /// [`NewUpload::unsorted`].
     pub async fn upload_unsorted(&self, path: &Path, progress: impl FnMut(Progress)) -> Result<File, Error> {
         self.upload_new(path, (Audience::Private, None), true, progress).await
-    }
-
-    /// The same for something that waits in a folder.
-    pub async fn upload_unsorted_to(&self, path: &Path, place: Destination) -> Result<File, Error> {
-        self.upload_new(path, (place.space, place.parent), true, |_| {}).await
     }
 
     async fn upload_new(

@@ -157,12 +157,13 @@ async fn uploads_without_a_place_are_put_away() {
     assert!(run.can_undo);
     assert_eq!(place(&anna, manual.id).await, (Audience::Home, "Manuals/Dishwasher.txt".into()));
 
-    // What somebody attaches to a message to the assistant waits with the letters, and is put away too.
+    // What somebody attaches to a message to the assistant is with the letters until they send it, and then it is put away.
     let warranty = device.path().join("warranty.txt");
     std::fs::write(&warranty, "Warranty of the dishwasher").unwrap();
     let warranty = emil.file(emil.attach_file(&warranty).await.unwrap()).await.unwrap();
-    assert_eq!((warranty.space, warranty.unsorted), (Audience::Private, true));
-    assert_eq!(warranty.parent, emil.papers_place().await.unwrap().parent);
+    assert_eq!((warranty.space, warranty.parent), (Audience::Private, emil.papers_place().await.unwrap().parent));
+    assert!(!warranty.unsorted, "they may still take it out");
+    assert!(emil.attached_file_was_sent(warranty.id).await.unwrap().unsorted);
     until(&emil, "done with what was attached", |handling| {
         let warranty = handling.handled.iter().find(|one| one.id == warranty.id);
         warranty.is_some_and(|one| state(one) == Some(ConversationState::Idle))

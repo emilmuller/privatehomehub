@@ -197,9 +197,9 @@ impl Session {
         self.send_content((space, parent), name, None, false, content).await
     }
 
-    /// The same without saying where it belongs, see [`NewUpload::unsorted`]. It waits in `place`.
-    pub async fn add_unsorted(&self, place: Destination, name: String, content: Vec<u8>) -> Result<File, Error> {
-        self.send_content((place.space, place.parent), name, None, true, content).await
+    /// The same without saying where it belongs, see [`NewUpload::unsorted`].
+    pub async fn add_unsorted(&self, name: String, content: Vec<u8>) -> Result<File, Error> {
+        self.send_content((Audience::Private, None), name, None, true, content).await
     }
 
     /// Gives a file new content. `before` is the BLAKE3 of what it held when the person began to change it. If it holds

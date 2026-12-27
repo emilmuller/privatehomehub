@@ -354,6 +354,7 @@ impl Composer {
         self.trouble = None;
         let words = self.text.read(cx).value().trim().to_owned();
         let attached = std::mem::take(&mut self.attached);
+        attached.iter().filter_map(Attached::new_file).for_each(|file| find_place(file, cx));
         let attached: Vec<_> = attached.iter().filter_map(Attached::content).collect();
         let words = (!words.is_empty()).then_some(Content::Text { text: words });
         cx.emit(Said::Send(attached.into_iter().chain(words).collect()));
@@ -804,6 +805,17 @@ impl Composer {
     }
 }
 
+/// It went out with a message, so it is worth keeping.
+fn find_place(file: Uuid, cx: &mut gpui_kit::App) {
+    let session = Account::session(cx);
+    let answer = online(cx, async move { session.attached_file_was_sent(file).await });
+    cx.spawn(async move |_| {
+        // Then it stays with the letters, where people can move it themselves.
+        let _ = answer.await;
+    })
+    .detach();
+}
+
 /// Somebody took it out of the message again.
 fn throw_away(file: Uuid, cx: &mut gpui_kit::App) {
     let session = Account::session(cx);
@@ -885,7 +897,7 @@ impl Render for Composer {
                 .text_caption(&style)
                 .text_color(c.text_secondary)
                 .child(seen_by_icon(Audience::Private).size(px(12.)).flex_none())
-                .child("Saved to your private files, in the folder “Paperwork”")
+                .child("Saved to your private files, in the folder “Paperwork” until it's organized")
         });
         let more = self.more_menu(cx);
         // It stands where people look for who listens.
