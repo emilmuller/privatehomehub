@@ -464,7 +464,7 @@ extension NSView {
     }
 }
 
-/// What belongs to the system and not to an app: the Dock, notifications and Quick Look.
+/// What belongs to the system and not to an app: notifications and Quick Look. The Dock is in dock.swift.
 @MainActor func shell() async {
     let screen = NSScreen.screens[0].frame
     func run(_ words: [String]) {
@@ -497,21 +497,6 @@ extension NSView {
     let corner = NSRect(x: screen.maxX - 420, y: screen.maxY - 260, width: 420, height: 260)
     await step("notification comes", at: corner, for: 3, wide: 260) { run(["osascript", "-e", "display notification \"What it says\" with title \"A notification\""]) }
     await step("notification goes by itself", at: corner, for: 7, wide: 260) {}
-
-    for word in [["magnification", "-bool", "true"], ["largesize", "-int", "110"], ["tilesize", "-int", "56"], ["autohide", "-bool", "false"]] {
-        run(["defaults", "write", "com.apple.dock"] + word)
-    }
-    await pause(1)
-    run(["killall", "Dock"])
-    await pause(5)
-    let below = NSRect(x: 0, y: 0, width: screen.width, height: 200)
-    let middle = NSPoint(x: screen.midX, y: 36)
-    move(to: NSPoint(x: screen.midX, y: 400))
-    await pause(0.5)
-    await step("Dock: the pointer comes", at: below, wide: 512) { move(to: middle) }
-    await step("Dock: the pointer goes on by half an icon", at: below, wide: 512) { move(to: NSPoint(x: middle.x + 28, y: middle.y)) }
-    await step("Dock: the pointer goes on by three icons", at: below, wide: 512) { move(to: NSPoint(x: middle.x + 196, y: middle.y)) }
-    await step("Dock: the pointer leaves", at: below, wide: 512) { move(to: NSPoint(x: screen.midX, y: 400)) }
 }
 
 let command = CGEventFlags.maskCommand
@@ -709,6 +694,11 @@ struct Gallery: View {
     say("macOS \(system), screen \(screen.frame.size) at \(screen.backingScaleFactor)x, \(screen.maximumFramesPerSecond) pictures per second")
     say("may look at the screen: \(CGPreflightScreenCaptureAccess()), may use the mouse: \(CGPreflightPostEventAccess())")
     say("reduce motion: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion), reduce transparency: \(NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency), usual duration: \(NSAnimationContext.current.duration)")
+    if wanted.contains("dock") {
+        await dock()
+        say("\ndone")
+        exit(0)
+    }
     await windows()
     await dialogs()
     await flyouts()
@@ -719,10 +709,17 @@ struct Gallery: View {
     await bars()
     await shell()
     await programs()
+    await dock()
     say("\ndone")
     exit(0)
 }
 
+// This program is also the app that takes a while to open, see dock.swift.
+if Bundle.main.bundleIdentifier == "io.github.emilmuller.slow" {
+    sleep(5)
+    NSApplication.shared.setActivationPolicy(.regular)
+    NSApplication.shared.run()
+}
 letItMove()
 Given.listen()
 let app = NSApplication.shared
