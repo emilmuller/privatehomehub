@@ -24,7 +24,7 @@ use super::{
 };
 use crate::{
     account::{Account, WorksFor},
-    clock, contradictions, instructions,
+    clock, contradictions, instructions, keys,
     knowledge::{self, Shelf},
     notes,
     presses::Presses,
@@ -724,7 +724,17 @@ impl Job for WritePage {
             });
         }
         try_out(work, audience, &steps).await?;
-        new.contradict_nothing(work, &input.name).await?;
+        let words = steps.iter().filter_map(|step| match step {
+            Step::Add { text, .. } | Step::Replace { text, .. } if fence(text).is_none() => Some(text),
+            _ => None,
+        });
+        let words: Vec<&str> = words
+            .chain(input.about.iter().map(|about| &about.text))
+            .chain(&input.how_to)
+            .chain(&questions)
+            .map(String::as_str)
+            .collect();
+        tokio::try_join!(keys::keep_none(account, &words), new.contradict_nothing(work, &input.name))?;
         let is_empty = steps.is_empty();
         let about = match input.about {
             Some(About { text, sources }) => Some((text, cites(work, &shelf, sources, &listed).await?)),
