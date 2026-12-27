@@ -77,7 +77,7 @@ pub fn router(gate: Gate, files: Files) -> Router {
         .route("/photos/people", get(people_in_photos))
         .route("/photos/contacts", get(contacts_in_photos))
         .route("/people/{id}/face", put(recognise).delete(forget_face))
-        .route("/folders", get(folders).post(create_folder))
+        .route("/folders", get(folders).post(create_folder).put(folder_called))
         .route("/photos", get(photos))
         .route("/photos/wall", get(wall))
         .route("/photos/map", get(photos_on_map))
@@ -221,6 +221,10 @@ async fn move_to_trash(
 
 async fn create_folder(As(files, me): As, body: Sent<NewFolder>) -> Reply<File> {
     Ok(Json(files.create_folder(&me, body?.0).await?))
+}
+
+async fn folder_called(As(files, me): As, body: Sent<NewFolder>) -> Reply<File> {
+    Ok(Json(files.folder_called(&me, body?.0).await?))
 }
 
 #[derive(Deserialize)]

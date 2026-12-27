@@ -38,6 +38,7 @@ mod impersonal;
 mod initiative;
 mod instructions;
 mod journal;
+mod judging;
 mod knowledge;
 mod lending;
 mod lessons;

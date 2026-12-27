@@ -74,8 +74,11 @@ async fn read(who: &Session, talk: Uuid) -> anyhow::Result<Uuid> {
 
 /// What the assistant reads because of a message: the file that came with it, or its picture.
 pub fn given(message: &Value) -> Option<Value> {
-    let parts = message["content"].as_array()?;
-    let attached = parts.iter().filter_map(|part| part["text"].as_str()?.strip_prefix("[Attached: "));
+    let content = &message["content"];
+    let parts = content.as_array().map_or(&[][..], Vec::as_slice);
+    // The hub writes a message without pictures as one text.
+    let texts = content.as_str().into_iter().chain(parts.iter().filter_map(|part| part["text"].as_str()));
+    let attached = texts.flat_map(str::lines).filter_map(|line| line.strip_prefix("[Attached: "));
     let files: Vec<&str> = attached.filter_map(|about| about.rsplit_once(", id ")?.1.strip_suffix(']')).collect();
     let pictures: Vec<usize> = (1..=parts.iter().filter(|part| part["type"] == "image_url").count()).collect();
     (!files.is_empty() || !pictures.is_empty()).then(|| json!({ "files": files, "pictures": pictures }))

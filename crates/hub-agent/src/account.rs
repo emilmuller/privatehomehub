@@ -34,7 +34,7 @@ use crate::{
     computers::Computers,
     documents, filing,
     groups::{Group, Groups},
-    handling, happenings, initiative, minutes,
+    handling, happenings, initiative, judging, minutes,
     own::Own,
     put_away,
     recorder::Running,
@@ -224,6 +224,7 @@ impl Account {
         jobs.keep(PAGE, account.clone(), tidy::run);
         jobs.keep(PAGE, account.clone(), documents::run);
         jobs.keep(PAGE, account.clone(), filing::run);
+        jobs.keep(PAGE, account.clone(), judging::run);
         jobs.keep(PAGE, account.clone(), minutes::run);
         jobs.keep(PAGE, account.clone(), served::run);
         *account.background.lock() = Some(jobs);
@@ -416,6 +417,15 @@ impl Account {
 
     pub fn listen(&self) -> broadcast::Receiver<AiEvent> {
         self.events.subscribe()
+    }
+
+    /// Waits as long as there is no model. Looks again now and then, because not everything that brings one says so.
+    pub async fn until_there_is_a_model(&self, every: std::time::Duration) {
+        let mut events = self.listen();
+        while self.models().is_empty() {
+            // Everybody hears when somebody has chosen one.
+            let _ = tokio::time::timeout(every, events.recv()).await;
+        }
     }
 
     /// Whether the app is open on this device.

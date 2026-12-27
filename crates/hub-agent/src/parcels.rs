@@ -8,7 +8,7 @@ use axum::body::{Body, Bytes};
 use futures::StreamExt;
 use hub_files::{FilesError, Viewer};
 use hub_protocol::{
-    Audience, Kept, NewUpload, UploadState,
+    Audience, Kept, NewUpload, SameName, UploadState,
     ai::{
         Computer,
         computers::{Ask, FileKnown, FileToTake, FilesTaken, Step},
@@ -154,6 +154,7 @@ impl Account {
             replaces: None,
             history: None,
             unsorted: true,
+            same_name: SameName::Both,
         };
         let upload = match files.begin_upload(viewer, new).await.map_err(refused)? {
             UploadState::Done(file) => return Ok(is_new(*file)),

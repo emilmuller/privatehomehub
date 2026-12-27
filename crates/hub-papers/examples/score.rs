@@ -294,7 +294,14 @@ fn known() -> Known {
             calendar("Personal", "", Audience::Private),
         ],
         lists: [("Tasks", Audience::Private), ("Chores", Audience::Home)]
-            .map(|(name, audience)| TaskList { id: Uuid::now_v7(), name: name.into(), kind: ListKind::Tasks, audience })
+            .map(|(name, audience)| TaskList {
+                id: Uuid::now_v7(),
+                name: name.into(),
+                kind: ListKind::Tasks,
+                audience,
+                page: None,
+                words: vec![],
+            })
             .into(),
         organizations: vec![],
         is_email: false,

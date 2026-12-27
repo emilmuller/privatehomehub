@@ -10,7 +10,7 @@ use jiff_sqlx::{Date as SqlDate, ToSqlx};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use uuid::Uuid;
 
-use crate::{Found, Result, State};
+use crate::{Found, Result, State, ToDoError};
 
 static TABLES: Tables = Tables::new(
     || sqlx::migrate!(),
@@ -75,6 +75,10 @@ pub struct List {
     pub id: Uuid,
     pub name: String,
     pub kind: ListKind,
+    /// The page that shows it.
+    pub page: Option<Uuid>,
+    /// What has been on it, for a shopping list, because they will buy that again.
+    pub bought: Vec<String>,
 }
 
 /// A task with its list, and with everyone who has to do it.
@@ -87,7 +91,11 @@ pub struct Row {
 
 /// The word for it in the database, which is the one that apps use too.
 fn word(kind: ThingKind) -> String {
-    serde_json::to_value(kind).ok().and_then(|word| word.as_str().map(str::to_owned)).unwrap_or_default()
+    word_of(&kind)
+}
+
+fn word_of(value: &impl serde::Serialize) -> String {
+    serde_json::to_value(value).ok().and_then(|word| word.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
 impl Store {
@@ -146,23 +154,35 @@ impl Store {
 
     /// What somebody can add to. A packing list is about one trip, so it is not among them.
     pub async fn lists(&self) -> Result<Vec<List>> {
-        let rows: Vec<(Uuid, String, bool)> = sqlx::query_as(
-            "select l.id, e.name, l.kind = 'shopping' from to_do_lists l join entities e using (id)
+        // The page is the one that works with these lists, whatever somebody calls it.
+        let page: Option<Uuid> = sqlx::query_scalar(
+            "select screen from (
+                 select distinct on (screen) screen, code, removed from screens where screen is not null order by screen, id desc
+             ) newest where not removed and code like '%to_do_lists%' order by screen limit 1",
+        )
+        .fetch_optional(&mut *self.connection().await?)
+        .await?;
+        let rows: Vec<(Uuid, String, bool, Vec<String>)> = sqlx::query_as(
+            "select l.id, e.name, l.kind = 'shopping', array(
+                 select distinct lower(i.name) from to_dos i where i.list = l.id and l.kind = 'shopping' order by 1 limit 500)
+             from to_do_lists l join entities e using (id)
              where l.kind in ('tasks', 'shopping') order by 3, e.created_at, l.id",
         )
         .fetch_all(&mut *self.connection().await?)
         .await?;
-        let list = |(id, name, is_shopping)| List {
+        let list = |(id, name, is_shopping, bought)| List {
             id,
             name,
             kind: if is_shopping { ListKind::Shopping } else { ListKind::Tasks },
+            page,
+            bought,
         };
         Ok(rows.into_iter().map(list).collect())
     }
 
-    /// Puts it on this list, or on the first one, and makes one if there is none. `origin` is only for what everyone who
-    /// sees this database may know.
-    pub async fn add(&self, id: Uuid, new: &NewTask, origin: Option<&Origin<'_>>) -> Result<()> {
+    /// Puts it on this list, or on the first one, and makes one if there is none. What was bought before is needed again.
+    /// `origin` is only for what everyone who sees this database may know.
+    pub async fn add(&self, id: Uuid, new: &NewTask, origin: Option<&Origin<'_>>) -> Result<Uuid> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
         let list = match new.list {
@@ -180,9 +200,48 @@ impl Store {
                 .await?
             }
         };
+        let known: Option<bool> = sqlx::query_scalar(
+            "select bool_or(i.done_at is null) from to_dos i join to_do_lists l on l.id = i.list
+             where l.id = $1 and l.kind = 'shopping' and lower(i.name) = lower($2)",
+        )
+        .bind(list)
+        .bind(&new.name)
+        .fetch_one(&mut *tx)
+        .await?;
+        match known {
+            Some(true) => return Err(ToDoError::Invalid("This is already on the list")),
+            Some(false) => {
+                let bought = "delete from to_dos where list = $1 and lower(name) = lower($2)";
+                sqlx::query(bought).bind(list).bind(&new.name).execute(&mut *tx).await?;
+            }
+            None => {}
+        }
+        // Whoever plans something for a day of a trip that is known already means that day, such as cleaning the cabin.
+        let knows_trips: bool =
+            sqlx::query_scalar("select to_regclass('absences') is not null").fetch_one(&mut *tx).await?;
+        let is_on_a_trip = match new.due.filter(|_| knows_trips && new.repeat.is_none()) {
+            Some(due) => {
+                sqlx::query_scalar(
+                    "select exists (select from absences where counts and starts_on <= $1 and back_on > $1)",
+                )
+                .bind(due.to_sqlx())
+                .fetch_one(&mut *tx)
+                .await?
+            }
+            None => false,
+        };
+        // Something that repeats gets its first day from the page, which also knows whose turn it is.
         sqlx::query(
-            "insert into to_dos (id, list, name, due, notes, who)
-             values ($1, $2, $3, $4, $5, (select id from people where id = $6)) on conflict (id) do nothing",
+            "insert into to_dos (id, list, name, due, notes, who, time, repeat, people, turns, by_hand)
+             select $1, $2, $3, $4, $5,
+                 case when cardinality(chosen.people) < 2 or $8::jsonb is not null and $10::text <> 'together'
+                     then coalesce((select id from people where id = $6 and at_home), chosen.people[1]) end,
+                 $7, $8, case when cardinality(chosen.people) > 1 then chosen.people end, $10, $11
+             from (select array(
+                 select id from people join unnest($9::uuid[]) with ordinality as wanted (id, place) using (id)
+                 where at_home order by place
+             ) as people) chosen
+             on conflict (id) do nothing",
         )
         .bind(id)
         .bind(list)
@@ -190,13 +249,18 @@ impl Store {
         .bind(new.due.map(|due| due.to_sqlx()))
         .bind(&new.notes)
         .bind(new.who)
+        .bind(new.time.map(|time| time.to_sqlx()))
+        .bind(new.repeat.as_ref().map(sqlx::types::Json))
+        .bind(&new.people)
+        .bind(word_of(&new.turns.unwrap_or_default()))
+        .bind(is_on_a_trip)
         .execute(&mut *tx)
         .await?;
         if let Some(origin) = origin {
             note(&mut tx, id, origin).await?;
         }
         tx.commit().await?;
-        Ok(())
+        Ok(id)
     }
 
     pub async fn change(&self, id: Uuid, task: &Task) -> Result<()> {

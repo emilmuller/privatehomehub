@@ -303,6 +303,21 @@ fn text(message: &Value) -> String {
     }
 }
 
+/// Knows from a few words what happens with a task while everyone is away.
+fn what_can_wait(question: &str) -> String {
+    const KINDS: [(&str, &[&str]); 3] = [
+        ("someone", &["luna", "plant", "water", "rabbit", "cat "]),
+        ("before", &["bins", "trash", "library", "fridge"]),
+        ("anywhere", &["pay", "call", "book", "renew", "homework", "sign"]),
+    ];
+    let texts = question.split("<texts>").nth(1).unwrap_or_default().lines().filter_map(|line| line.split_once(": "));
+    let answers = texts.filter(|(number, _)| number.parse::<usize>().is_ok()).map(|(number, task)| {
+        let kind = KINDS.iter().find(|(_, words)| words.iter().any(|word| task.contains(word)));
+        format!("{number}: {}", kind.map_or("waits", |(kind, _)| kind))
+    });
+    answers.collect::<Vec<_>>().join("\n")
+}
+
 fn decide(messages: &[Value]) -> Say {
     let is_person = |message: &&Value| {
         let text = text(message);
@@ -327,6 +342,9 @@ fn decide(messages: &[Value]) -> Say {
             .iter()
             .any(|word| last.contains(word));
         return Say { text: if is_for_me { "speak" } else { "quiet" }, ..Say::default() };
+    }
+    if is_told("You answer one question about each of several texts") && about("tasks in a household") {
+        return Say { made: what_can_wait(&question), ..Say::default() };
     }
     if is_told("You look after a family's photo") {
         return photos::seen(&question, is_told);

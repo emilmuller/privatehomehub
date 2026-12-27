@@ -19,6 +19,8 @@ pub struct Said {
     pub who: Vec<usize>,
     /// Whether they take turns or do it together, if it says so.
     pub in_turn: Option<bool>,
+    /// It is something they have to do, and not only for them or with them, such as `Emma: football on Friday`.
+    pub is_duty: bool,
     /// The text without that.
     pub rest: String,
 }
@@ -33,21 +35,26 @@ pub fn read_who(text: &str, people: &[Doer]) -> Option<Said> {
     let has_to =
         r"has to|have to|needs to|need to|must|should|shall|is to|are to|gotta|(?:has|have) got to|skal|må|bør|får";
     let patterns = [
-        // Whether they take turns, what stands before the names, and what stands after them.
+        // Whether they take turns, whether it is their duty, what stands before the names, and what stands after them.
         (
             Some(true),
+            true,
             format!(
                 r"[\s,;.–-]*(?P<who>{several}) (?:will |can |should |skal |kan |vil )?(?:{turns})\b(?: (?:to|at|with|å|med)\b)?"
             ),
         ),
-        (Some(true), format!(r"[\s,;.–-]*\b{between} (?P<how>between|among|with|mellom|med) (?P<who>{several})")),
-        (Some(false), format!(r"[\s,;.–-]*(?P<who>{several}) (?:do it |does it |gjør det )?(?:together|sammen)\b")),
-        (None, format!(r"[\s,;.–-]*\b(?:assigned? to|tildelt?(?: til)?) (?P<who>{several})")),
-        (None, format!(r"^\s*(?P<who>{several}) (?:{has_to})\b")),
-        (None, format!(r"^\s*(?P<who>{several})\s*:")),
-        (None, format!(r"(?:^|\s)@(?P<who>{one})")),
+        (Some(true), true, format!(r"[\s,;.–-]*\b{between} (?P<how>between|among|with|mellom|med) (?P<who>{several})")),
+        (
+            Some(false),
+            false,
+            format!(r"[\s,;.–-]*(?P<who>{several}) (?:do it |does it |gjør det )?(?:together|sammen)\b"),
+        ),
+        (None, true, format!(r"[\s,;.–-]*\b(?:assigned? to|tildelt?(?: til)?) (?P<who>{several})")),
+        (None, true, format!(r"^\s*(?P<who>{several}) (?:{has_to})\b")),
+        (None, false, format!(r"^\s*(?P<who>{several})\s*:")),
+        (None, false, format!(r"(?:^|\s)@(?P<who>{one})")),
     ];
-    patterns.into_iter().find_map(|(in_turn, pattern)| {
+    patterns.into_iter().find_map(|(in_turn, is_duty, pattern)| {
         let found = regex(&pattern)?.captures(text)?;
         let names = found.name("who")?.as_str();
         let mut who = list.find(names);
@@ -62,7 +69,7 @@ pub fn read_who(text: &str, people: &[Doer]) -> Option<Said> {
         // Of `Leo should be picked up`, he does nothing.
         let is_done_to = ["be ", "bli "].iter().any(|word| rest.to_lowercase().starts_with(word));
         let is_enough = !who.is_empty() && !rest.is_empty() && !is_done_to && (in_turn.is_none() || who.len() > 1);
-        is_enough.then_some(Said { who, in_turn, rest })
+        is_enough.then_some(Said { who, in_turn, is_duty, rest })
     })
 }
 
@@ -78,7 +85,7 @@ fn without(text: &str, gone: Range<usize>) -> String {
     letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
 }
 
-struct Names {
+pub(crate) struct Names {
     /// Any one of them.
     pattern: String,
     /// What each is called, the longest first.
@@ -86,7 +93,7 @@ struct Names {
 }
 
 impl Names {
-    fn of(people: &[Doer]) -> Option<Self> {
+    pub(crate) fn of(people: &[Doer]) -> Option<Self> {
         let first = |person: &Doer| person.name.split_whitespace().next().unwrap_or_default().to_lowercase();
         let mut known = Vec::new();
         for (at, person) in people.iter().enumerate() {
@@ -104,6 +111,14 @@ impl Names {
         known.dedup();
         let all: Vec<_> = known.iter().map(|(name, _)| regex::escape(name)).collect();
         (!all.is_empty()).then(|| Self { pattern: format!(r"\b(?:{})\b", all.join("|")), known })
+    }
+
+    /// Those with whom a text begins, such as `Emma and Leo`, and what comes after them.
+    pub(crate) fn leading(&self, text: &str) -> Option<(Vec<usize>, String)> {
+        let one = &self.pattern;
+        let several = regex(&format!(r"^{one}(?:\s*(?:,|&|\+|\band\b|\bog\b)\s*(?:{one}))*"))?.find(text)?;
+        let rest = text[several.end()..].trim_start();
+        (!rest.is_empty()).then(|| (self.find(several.as_str()), rest.to_owned()))
     }
 
     fn find(&self, names: &str) -> Vec<usize> {
@@ -163,7 +178,8 @@ mod tests {
             ("Water the plants @Alice every Monday", "Water the plants every Monday", &[1], None),
             ("Pay the bill, assigned to Alice Berg", "Pay the bill", &[1], None),
         ] {
-            let expected = Said { who: who.to_vec(), in_turn, rest: rest.into() };
+            let is_duty = !(in_turn == Some(false) || text.contains([':', '@']));
+            let expected = Said { who: who.to_vec(), in_turn, is_duty, rest: rest.into() };
             assert_eq!(read_who(text, &FAMILY), Some(expected), "{text}");
         }
     }

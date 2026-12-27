@@ -5,7 +5,7 @@ use std::{path::Path, time::Duration};
 use bytes::Bytes;
 use futures::StreamExt;
 use hub_messenger::pieces::sealed;
-use hub_protocol::{Audience, File, NewUpload, UploadState};
+use hub_protocol::{Audience, Destination, File, NewUpload, SameName, UploadState};
 use jiff::Timestamp;
 use reqwest::{Method, RequestBuilder};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
@@ -24,13 +24,24 @@ impl Session {
         parent: Option<Uuid>,
         progress: impl FnMut(Progress),
     ) -> Result<File, Error> {
-        self.upload_new(path, (space, parent), false, progress).await
+        self.upload_new(path, (space, parent), false, SameName::Both, progress).await
+    }
+
+    /// The same where the folder may have a file of this name already.
+    pub async fn upload_to(
+        &self,
+        path: &Path,
+        to: Destination,
+        same_name: SameName,
+        progress: impl FnMut(Progress),
+    ) -> Result<File, Error> {
+        self.upload_new(path, (to.space, to.parent), false, same_name, progress).await
     }
 
     /// The same without saying where it belongs. It stays private until the assistant has found a place for it, see
     /// [`NewUpload::unsorted`].
     pub async fn upload_unsorted(&self, path: &Path, progress: impl FnMut(Progress)) -> Result<File, Error> {
-        self.upload_new(path, (Audience::Private, None), true, progress).await
+        self.upload_new(path, (Audience::Private, None), true, SameName::Both, progress).await
     }
 
     async fn upload_new(
@@ -38,6 +49,7 @@ impl Session {
         path: &Path,
         (space, parent): (Audience, Option<Uuid>),
         unsorted: bool,
+        same_name: SameName,
         progress: impl FnMut(Progress),
     ) -> Result<File, Error> {
         let file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -54,6 +66,7 @@ impl Session {
             replaces: None,
             history: None,
             unsorted,
+            same_name,
         };
         self.send_file(&mut file, &new, progress).await
     }

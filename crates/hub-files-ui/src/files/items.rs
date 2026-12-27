@@ -245,9 +245,9 @@ impl Explorer {
                     cx.stop_propagation();
                     this.drop_on(dragged, into, window, cx);
                 }))
-                .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
+                .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
                     cx.stop_propagation();
-                    this.bring(paths.paths().to_vec(), into, cx);
+                    this.bring(paths.paths().to_vec(), into, window, cx);
                 }))
             })
     }
@@ -742,7 +742,7 @@ impl Explorer {
             if self.can_paste(cx) {
                 all.push((
                     Picked::from("Paste").icon(Icon::Named("paste")).keys(keys("Ctrl+V")),
-                    Box::new(move |this, _, cx| this.paste(target, cx)),
+                    Box::new(move |this, window, cx| this.paste(target, window, cx)),
                 ));
             }
             all.push((
