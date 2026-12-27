@@ -28,8 +28,7 @@ use crate::{
     style::Follows,
     style::wide,
     taskbar::share_taskbar_group,
-    window::close_button,
-    window::number_of,
+    window::{close_button, number_of, set_size},
     window_icon::share_icon,
     window_options,
 };
@@ -411,7 +410,7 @@ impl Render for DialogWindow {
                     let heights = &mut cx.default_global::<Heights>().0;
                     let height = heights.entry(title).or_insert(Height { now: wanted, most: wanted });
                     *height = Height { now: wanted, most: height.most.max(wanted) };
-                    window.defer(cx, move |window, _| window.resize(size(now.width, wanted)));
+                    window.defer(cx, move |window, cx| set_size(size(now.width, wanted), window, cx));
                 }
                 if !is_shown.replace(true) {
                     window.defer(cx, |window, _| window.activate_window());
