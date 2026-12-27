@@ -5,7 +5,8 @@
 //!
 //! - [`Live`] is one program that runs on the hub: what it shows, what it remembers, and what happens when somebody
 //!   presses something.
-//! - `draw`, `items`, `chart`, `form` and `drawing` draw the parts, and `design` what the AI has designed itself.
+//! - `draw`, `items`, `chart`, `form` and `drawing` draw the parts, and `design` what the AI has designed itself. `doers` is
+//!   about who does something, in a form.
 //! - `on_device` has programs run here, in a page that reaches nothing.
 //! - [`with_figures`] lets any text show diagrams and formulas, which `larger` opens in a window of their own.
 //! - [`links`] keeps links from running programs.
@@ -18,6 +19,7 @@ mod additions;
 mod change;
 mod chart;
 mod design;
+mod doers;
 mod draw;
 mod drawing;
 mod figures;

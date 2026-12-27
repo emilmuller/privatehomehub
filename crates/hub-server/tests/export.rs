@@ -4,7 +4,7 @@ mod common;
 
 use std::{collections::BTreeSet, path::Path};
 
-use common::{TestHub, database, family, owner, people::Person, refusal};
+use common::{TestHub, database, family, fields, owner, people::Person, refusal, set_field};
 use hub_client::{
     Topic,
     messenger::{Attachment, ChatKind, Content, Text},
@@ -270,14 +270,12 @@ async fn everything_comes_along_to_another_hub() {
     let plumber = Contact { name: "Plumber".into(), ways: Ways { phones, ..Ways::default() }, ..Contact::new() };
     emil.save_contact(&plumber).await.unwrap();
     let mut private = database(&old, "private", me.user_id).await;
-    let shoes = Uuid::now_v7();
     let made = format!(
         "insert into entities (id, kind, name)
-             values ('{me}', 'person', 'Emil Müller'), ('{her}', 'person', 'Anna'), ('{shoes}', 'fact', 'Shoe size');
+             values ('{me}', 'person', 'Emil Müller'), ('{her}', 'person', 'Anna');
          insert into people (id) values ('{me}'), ('{her}');
          insert into to_dos (list, name, who)
              select id, 'Call the bank', '{me}' from entities where kind = 'list' and name = 'Tasks';
-         insert into facts (id, about, value) values ('{shoes}', '{her}', '39');
          create table plants (id int generated always as identity primary key, name text not null, photo uuid);
          comment on table plants is 'What grows in the garden';
          insert into plants (name, photo) values ('Rose', '{lake}');",
@@ -286,6 +284,7 @@ async fn everything_comes_along_to_another_hub() {
         lake = lake.id,
     );
     sqlx::raw_sql(sqlx::AssertSqlSafe(made)).execute(&mut private).await.unwrap();
+    set_field(&emil, her.person.id, Audience::Private, "Shoe size", "39").await;
     let milk =
         "insert into to_dos (list, name) select id, 'Milk' from entities where kind = 'list' and name = 'Shopping'";
     sqlx::query(milk).execute(&mut old.home().await).await.unwrap();
@@ -343,8 +342,8 @@ async fn everything_comes_along_to_another_hub() {
         |name: &str| std::fs::read_to_string(wanted.folder.join(name)).unwrap_or_else(|_| panic!("{name}: {all:?}"));
     let to_dos = read("Data/Private/To dos.csv");
     assert!(to_dos.contains("Tasks,Call the bank,Emil Müller,"), "{to_dos}");
-    let facts = read("Data/Private/Facts.csv");
-    assert!(facts.ends_with("Name,About,Value,Category\r\nShoe size,Anna,39,\r\n"), "{facts}");
+    let details = read("Data/Private/People details.csv");
+    assert_eq!(details, "\u{feff}Name,Shoe size\r\nAnna,39\r\n");
     assert_eq!(read("Data/Private/Plants.csv"), "\u{feff}Name,Photo\r\nRose,lake.jpg\r\n");
     let photos = read("Data/Photos.csv");
     assert!(photos.contains(",Summer,,Emil Müller,Emil Müller: The first swim\r\n"), "{photos}");
@@ -392,8 +391,6 @@ async fn everything_comes_along_to_another_hub() {
     assert_eq!(one::<i64>(&mut private, tasks).await, 1, "there was one with this name already");
     let who = "select who from to_dos where name = 'Call the bank'";
     assert_eq!(one::<Uuid>(&mut private, who).await, me.person.id);
-    let about = "select e.kind || ' ' || e.name || ' ' || f.value from facts f join entities e on e.id = f.about";
-    assert_eq!(one::<String>(&mut private, about).await, "contact Anna 39");
     let event = "select c.name || ': ' || e.name || ', ' || v.notes from events v join entities e on e.id = v.id
         join entities c on c.id = v.calendar_id";
     assert_eq!(one::<String>(&mut private, event).await, "Personal: Dentist, Bring the card");
@@ -401,6 +398,8 @@ async fn everything_comes_along_to_another_hub() {
     let mut names: Vec<_> = contacts.iter().map(|contact| contact.name.as_str()).collect();
     names.sort_unstable();
     assert_eq!(names, ["Anna", "Plumber"]);
+    let anna = contacts.iter().find(|contact| contact.name == "Anna").unwrap();
+    assert_eq!(fields(&there, anna.id).await, [(Audience::Private, "Shoe size".into(), "39".into())]);
 
     let tree = there.tree(None).await.unwrap().items;
     let letter = tree.iter().find(|item| item.name == "letter.txt").unwrap();

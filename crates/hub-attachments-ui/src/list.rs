@@ -424,7 +424,7 @@ impl AttachmentList {
 
     fn add_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.weak_entity();
-        let button = Button::new("add-attachment", "Add attachment").icon(Icon::Attach).kind(Kind::Subtle);
+        let button = Button::new("add-attachment", "Add attachment").icon(Icon::Add).kind(Kind::Subtle);
         // Whoever uploads a file here knows before who gets to see it.
         let who = format!("Visible to: {}", seen_by(self.audience, cx));
         let ways = vec![

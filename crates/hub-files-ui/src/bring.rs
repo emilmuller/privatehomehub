@@ -282,10 +282,8 @@ pub fn open_at(id: Uuid, spot: Option<Spot>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let answer = answer.await;
         cx.update(|cx| match answer {
-            Ok(file) => match spot.filter(|_| document::has_pages(&file)) {
-                Some(spot) => document::show_at(&file, spot, cx),
-                None => files::open_from_anywhere(&file, cx),
-            },
+            Ok(file) if document::has_pages(&file) => document::open(&file, spot, cx),
+            Ok(file) => files::open_from_anywhere(&file, cx),
             Err(error) => did_not_work("Couldn't open the file.", &error, cx),
         });
     })

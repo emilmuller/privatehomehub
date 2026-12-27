@@ -56,6 +56,7 @@ use uuid::Uuid;
 
 use crate::{
     bring::{open_at, save},
+    document,
     organizer::Organizer,
     pick::ask_for_files,
     pictures::{Pictures, open_file},
@@ -664,6 +665,9 @@ pub fn open_from_anywhere(file: &File, cx: &mut App) {
     }
     if file.kind == FileKind::Folder {
         return show_place(Where::Folder(file.id), cx);
+    }
+    if document::has_pages(file) {
+        return document::open(file, None, cx);
     }
     if is_text(&file.name) {
         return open_file(file, cx).detach();

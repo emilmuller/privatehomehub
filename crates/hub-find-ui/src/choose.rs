@@ -141,11 +141,16 @@ impl Choosing {
 
     fn question(&self, cx: &App) -> Find {
         let text = self.typed(cx);
-        // Without any words, the last things that came in are the likeliest ones.
+        // Without any words, the last things that came in are the likeliest ones, if somebody could also look for them alone.
         let is_empty = text.is_empty();
+        let kinds = self.from.filters[self.filter].kinds();
+        let kinds = match is_empty && kinds.is_empty() {
+            true => self.from.filters.iter().flat_map(Filter::kinds).collect(),
+            false => kinds,
+        };
         Find {
             text,
-            kinds: self.from.filters[self.filter].kinds(),
+            kinds,
             until: is_empty.then(Timestamp::now),
             is_newest_first: is_empty,
             most: AT_FIRST,

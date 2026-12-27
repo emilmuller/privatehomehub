@@ -799,8 +799,8 @@ pub struct Field {
     /// Whether it may stay empty.
     #[serde(default)]
     pub optional: bool,
-    /// For [`FieldKind::Text`]: the app reads when something is, such as "every Saturday", takes that out of the text and
-    /// puts it into the fields for a date and a repeat in the same form.
+    /// For [`FieldKind::Text`]: the app reads when something is and who does it, such as "every Saturday, me and Alice take
+    /// turns", takes that out of the text and puts it into the fields for that in the same form.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reads: bool,
     /// For [`FieldKind::Repeat`]: people can also choose that it counts from the day something was done.
@@ -828,6 +828,22 @@ pub enum FieldKind {
     /// How something repeats, picked like in the calendar. It begins on the day in the date field of the same form. Comes
     /// back as a [`TaskRepeat`](crate::calendar::TaskRepeat).
     Repeat,
+    /// How those in the field for people of the same form share it, which is only a question for several of them and for
+    /// what repeats. Comes back as [`Turns`].
+    Turns,
+}
+
+/// How several people share what repeats.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Turns {
+    /// One after the other. Whoever did it the longest ago is next, so it evens out after someone has stepped in.
+    #[default]
+    Fair,
+    /// One after the other, whatever happens. If someone steps in, the next one is still the next one.
+    Fixed,
+    /// All of them, each time.
+    Together,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -841,9 +857,14 @@ pub struct Choice {
     /// How many things are done there, and how many there are. Tabs with faces show it as a ring.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<(u32, u32)>,
-    /// In a form: whoever chooses it has the form saved there, see [`Doing::at`].
+    /// In a form: whoever chooses it has the form saved there, see [`Doing::at`]. For a person it's where they can see it,
+    /// so a choice with another place goes along when somebody picks them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<Audience>,
+    /// Whoever types one of these in a field that [reads](Field::reads) means this one, such as what was on a shopping list
+    /// before. In lower case. One that ends with a space, such as `buy `, can stand before any of the others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -859,6 +880,8 @@ enum AnyChoice {
         progress: Option<(u32, u32)>,
         #[serde(default)]
         at: Option<Audience>,
+        #[serde(default)]
+        words: Vec<String>,
     },
 }
 
@@ -866,10 +889,10 @@ impl From<AnyChoice> for Choice {
     fn from(any: AnyChoice) -> Self {
         match any {
             AnyChoice::Same(Label(value)) => {
-                Self { label: value.clone(), value, person: None, progress: None, at: None }
+                Self { label: value.clone(), value, person: None, progress: None, at: None, words: vec![] }
             }
-            AnyChoice::Both { value, label, person, progress, at } => {
-                Self { value: value.0, label: label.0, person, progress, at }
+            AnyChoice::Both { value, label, person, progress, at, words } => {
+                Self { value: value.0, label: label.0, person, progress, at, words }
             }
         }
     }

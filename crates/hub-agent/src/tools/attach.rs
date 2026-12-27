@@ -256,15 +256,15 @@ pub async fn around(work: &Work, id: Uuid) -> Result<Option<(String, Secrecy)>, 
 
 #[derive(Deserialize, JsonSchema)]
 pub struct AttachInput {
-    /// The id of what it belongs to: an event, a contact, a file, an email, a wiki page or anything else that has one.
+    /// The id of what it belongs to, such as an event, a contact, a task or a wiki page.
     to: Uuid,
     /// What that is called.
     title: String,
-    /// Each is an id from another tool, also of a file in an email or a chat, or the address of a web page, which can have a
-    /// name: [Check in](https://…).
+    /// Ids from other tools, also of a file in an email or a chat, or web addresses, which can have a name:
+    /// [Check in](https://…).
     #[serde(default)]
     add: Vec<What>,
-    /// The same way. It stays where it is and is only not attached any more.
+    /// The same way. It isn't deleted.
     #[serde(default)]
     remove: Vec<What>,
 }
