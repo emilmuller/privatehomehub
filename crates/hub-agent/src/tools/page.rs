@@ -452,40 +452,41 @@ impl Statements {
 
     /// Whoever writes hears of a contradiction before anything is written, and decides. The same one is only named once, and
     /// a page is held up twice at most, because the small model that finds them can be wrong.
-    async fn contradict_nothing(&self, work: &Work) -> Result<(), Failure> {
-        const BEGINNING: &str = "Nothing is written yet. Only one of these can be right:";
+    async fn contradict_nothing(&self, work: &Work, page: &str) -> Result<(), Failure> {
         const MOST: usize = 2;
-        let account = &work.account;
         let known: Vec<&str> = self.known.iter().map(|(_, text)| text.as_str()).collect();
         let new: Vec<&str> = self.new.iter().map(String::as_str).collect();
-        let pairs = match contradictions::find(account, &known, &new).await {
+        let pairs = match contradictions::find(&work.account, &known, &new).await {
             Ok(pairs) => pairs,
             Err(error) => {
                 tracing::warn!("Nobody looked for contradictions on a page: {error:#}");
                 return Ok(());
             }
         };
-        if pairs.is_empty() {
-            return Ok(());
+        let text = |place: usize| known.iter().chain(&new).nth(place).copied().unwrap_or_default();
+        let both = |one: &str, other: &str| format!("- “{one}”\n- “{other}”\n");
+        for (one, other) in pairs {
+            let is_told = notes::has_heard(work, &both(text(one), text(other))).await?
+                || notes::has_heard(work, &both(text(other), text(one))).await?;
+            if is_told {
+                continue;
+            }
+            for time in 1..=MOST {
+                let beginning = format!("Nothing is written on “{page}” yet ({time} of {MOST}).");
+                if notes::has_heard(work, &beginning).await? {
+                    continue;
+                }
+                let line = self.known.get(one).map(|(number, _)| format!(" The first one is line {number}."));
+                return Err(Failure(format!(
+                    "{beginning} Only one of these can be right:\n{}If one of them is out of date, only write what is true \
+                     now, and replace the line that is not. If you can't know which one is right, write a line for each, \
+                     with the other one in against, and ask in questions. If both are right, write it again as it is.{}",
+                    both(text(one), text(other)),
+                    line.unwrap_or_default()
+                )));
+            }
         }
-        let said = |place: usize| match self.known.get(place) {
-            Some((number, text)) => format!("- “{text}” (line {number})"),
-            None => format!("- “{}”", new[place - known.len()]),
-        };
-        let calls = account.books.calls(work.talk.shown.id).await?;
-        let told: Vec<&str> =
-            calls.iter().map(|call| call.output.as_str()).filter(|output| output.starts_with(BEGINNING)).collect();
-        let is_told = |one: &str, other: &str| told.iter().any(|told| told.contains(one) && told.contains(other));
-        let pair = pairs.into_iter().map(|(one, other)| (said(one), said(other)));
-        let Some((one, other)) = pair.into_iter().find(|(one, other)| !is_told(one, other)) else { return Ok(()) };
-        if told.len() >= MOST {
-            return Ok(());
-        }
-        Err(Failure(format!(
-            "{BEGINNING}\n{one}\n{other}\nIf one of them is out of date, only write what is true now, and replace the line \
-             that is not. If you can't know which one is right, write a line for each, with the other one in against, and \
-             ask in questions. If both are right, write it again as it is."
-        )))
+        Ok(())
     }
 }
 
@@ -651,7 +652,7 @@ impl Job for WritePage {
             });
         }
         try_out(work, audience, &steps).await?;
-        new.contradict_nothing(work).await?;
+        new.contradict_nothing(work, &input.name).await?;
         let is_empty = steps.is_empty();
         let about = match input.about {
             Some(About { text, sources }) => Some((text, cites(work, &shelf, sources, &listed).await?)),
