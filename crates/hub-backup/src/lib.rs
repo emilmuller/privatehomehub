@@ -15,6 +15,7 @@ mod main_place;
 mod noticing;
 mod recovery_key;
 mod restore;
+mod restore_test;
 mod routes;
 mod run;
 mod settings;
@@ -52,7 +53,7 @@ pub use era::era;
 use main_place::MainPlace;
 pub use main_place::open_store;
 pub use noticing::Watch;
-pub use restore::{finish, prepare, prepared};
+pub use restore::{Opener, finish, prepare, prepared};
 pub use routes::router;
 use settings::{Settings, Target};
 pub use words::problem;
@@ -160,7 +161,11 @@ impl Backups {
                 continue;
             }
             self.set_running(false);
-            self.wait().await;
+            tokio::select! {
+                () = self.test_restores() => self.wait().await,
+                // Nobody waits for the end of a test.
+                () = self.0.wake.notified() => {}
+            }
         }
     }
 

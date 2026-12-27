@@ -153,6 +153,25 @@ pub struct BackupState {
     pub bytes: u64,
     /// Files that are not there yet. Some are too new for a frozen place, or still lack company for a bundle.
     pub waiting: u64,
+    /// The last time the hub restored this backup next to itself, to find out whether it works.
+    pub tested: Option<RestoreTest>,
+    /// Why it could not do that when it was time for the next one.
+    pub untested: Option<String>,
+}
+
+/// What came back in a test, and whether that was everything.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RestoreTest {
+    pub at: Timestamp,
+    /// From when the backup was.
+    pub made: Timestamp,
+    /// Of all databases, in which every row was read.
+    pub tables: u64,
+    pub rows: u64,
+    /// Only some of them come back in a test.
+    pub files: u64,
+    #[serde(default)]
+    pub problem: Option<String>,
 }
 
 /// Where the files themselves are, which all copies are made from.

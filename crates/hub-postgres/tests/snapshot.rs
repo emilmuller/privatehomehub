@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use hub_postgres::Engine;
+use hub_postgres::{Contents, Engine};
 use sqlx::{AssertSqlSafe, PgPool};
 
 /// A place that takes nothing until somebody lets it, like a disk that is busy.
@@ -29,6 +29,27 @@ impl io::Write for Busy {
     }
 }
 
+/// The file with the most in it.
+fn largest(folder: &Path) -> PathBuf {
+    let mut found: Vec<PathBuf> = vec![];
+    let mut folders = vec![folder.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for path in fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()) {
+            if path.is_dir() { folders.push(path) } else { found.push(path) }
+        }
+    }
+    found.retain(|path| !path.components().any(|part| part.as_os_str() == "pg_wal"));
+    found.into_iter().max_by_key(|path| path.metadata().unwrap().len()).unwrap()
+}
+
+/// Turns one bit in the middle around, as an old disk does. The second time, all is well again.
+fn damage(file: &Path) {
+    let mut content = fs::read(file).unwrap();
+    let middle = content.len() / 2;
+    content[middle] ^= 1;
+    fs::write(file, content).unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_copy_starts_although_much_was_written_meanwhile() {
     let programs = std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from);
@@ -37,6 +58,9 @@ async fn a_copy_starts_although_much_was_written_meanwhile() {
     let pool = PgPool::connect_with(engine.admin().clone()).await.unwrap();
     let run = async |sql: &str| sqlx::raw_sql(AssertSqlSafe(sql.to_owned())).execute(&pool).await.map(drop).unwrap();
     run("create table photos (n int, about text); insert into photos values (0, 'the first')").await;
+    // The way PostgreSQL leaves a database behind if the power goes out while it is deleted.
+    run("create database deleted").await;
+    run("update pg_database set datconnlimit = -2 where datname = 'deleted'").await;
 
     let (go_on, until) = channel();
     let archive = copy.path().join("copy.tar");
@@ -64,10 +88,25 @@ async fn a_copy_starts_although_much_was_written_meanwhile() {
     };
     tokio::time::timeout(Duration::from_secs(10), ended).await.expect("PostgreSQL still keeps the log");
     pool.close().await;
+    let home_programs = Engine::install(home.path(), programs.as_deref()).await.unwrap();
+
+    // The hub finds out by itself that the copy works, next to the PostgreSQL that everybody uses.
+    let copied = copy.path().join("postgres");
+    tar::Archive::new(fs::File::open(&archive).unwrap()).unpack(copy.path()).unwrap();
+    let try_out = async || Engine::try_out(&copied, &home_programs, "secret").await;
+    assert_eq!(try_out().await.unwrap(), Contents { tables: 1, rows: 360_001 });
+    let photos = largest(&copied);
+    damage(&photos);
+    let error = format!("{:#}", try_out().await.unwrap_err());
+    assert!(error.contains("public.photos can't be read"), "{error}");
+    assert_eq!(
+        fs::read_dir(&copied).unwrap().flatten().filter(|it| it.path().join("postmaster.pid").exists()).count(),
+        0
+    );
     engine.stop().await.unwrap();
 
-    tar::Archive::new(fs::File::open(&archive).unwrap()).unpack(copy.path()).unwrap();
-    let engine = Engine::start(&copy.path().join("postgres"), programs.as_deref(), "secret").await.unwrap();
+    damage(&photos);
+    let engine = Engine::start(&copied, programs.as_deref(), "secret").await.unwrap();
     let pool = PgPool::connect_with(engine.admin().clone()).await.unwrap();
     let first: String = sqlx::query_scalar("select about from photos where n = 0").fetch_one(&pool).await.unwrap();
     assert_eq!(first, "the first");

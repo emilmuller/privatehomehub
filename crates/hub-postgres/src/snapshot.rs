@@ -17,6 +17,7 @@ use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 pub struct Snapshots {
     pub(crate) admin: PgConnectOptions,
     pub(crate) data: PathBuf,
+    pub(crate) programs: PathBuf,
 }
 
 /// Has to be there, but its content is only useful to the running PostgreSQL.

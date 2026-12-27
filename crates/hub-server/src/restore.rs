@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, ensure};
 use axum::{Json, Router, extract::State, routing::post};
+use hub_backup::Opener;
+use hub_postgres::Engine;
 use hub_protocol::{
     FoundBackup, HubKey, InspectLink, LinkPurpose, PlaceConfig, ProblemCode, RestoreHome, Restored, RestoredHome,
 };
@@ -23,14 +25,15 @@ const FRESH: &str = "restored-just-now";
 /// Lets a hub without an owner be replaced by one from a backup.
 pub struct Restore {
     data: PathBuf,
+    postgres_programs: Option<PathBuf>,
     /// Only one at a time.
     alone: Mutex<()>,
     ready: Notify,
 }
 
 impl Restore {
-    pub fn new(data: PathBuf) -> Self {
-        Self { data, alone: Mutex::default(), ready: Notify::new() }
+    pub fn new(data: PathBuf, postgres_programs: Option<PathBuf>) -> Self {
+        Self { data, postgres_programs, alone: Mutex::default(), ready: Notify::new() }
     }
 
     pub async fn is_ready(&self) {
@@ -39,7 +42,7 @@ impl Restore {
 
     async fn prepare(&self, place: PlaceConfig, recovery_key: &str) -> anyhow::Result<RestoredHome> {
         let _alone = self.alone.try_lock().context("The hub is already restoring a backup")?;
-        let (restored, hub_key) = prepare(&self.data, place, recovery_key).await?;
+        let (restored, hub_key) = prepare(&self.data, self.postgres_programs.as_deref(), place, recovery_key).await?;
         self.ready.notify_one();
         Ok(RestoredHome { restored, hub_key })
     }
@@ -79,10 +82,19 @@ async fn restore(State(app): State<App>, Json(asked): Json<RestoreHome>) -> Resu
     })
 }
 
-async fn prepare(data: &Path, place: PlaceConfig, recovery_key: &str) -> anyhow::Result<(Restored, HubKey)> {
+async fn prepare(
+    data: &Path,
+    postgres_programs: Option<&Path>,
+    place: PlaceConfig,
+    recovery_key: &str,
+) -> anyhow::Result<(Restored, HubKey)> {
     let key = recovery_key.parse().context("The recovery key is incorrect. Check it for typos")?;
+    let opener = Opener {
+        programs: Engine::install(&data.join("postgres"), postgres_programs).await?,
+        password: |hub| Secrets::open(hub)?.database_password("admin"),
+    };
     std::fs::write(data.join(FRESH), "")?;
-    let restored = hub_backup::prepare(data, place, key).await.inspect_err(|_| drop(is_proven(data)))?;
+    let restored = hub_backup::prepare(data, place, key, &opener).await.inspect_err(|_| drop(is_proven(data)))?;
     tracing::info!("Restored the backup from {}", restored.made);
     let hub_key = Secrets::open(&hub_backup::prepared(data))?.identity()?.key();
     Ok((restored, hub_key))
@@ -103,7 +115,7 @@ pub async fn restore_here(config: &Config, place: PlaceConfig, recovery_key: &st
     let has_owner = data.join("secrets").exists() && !data.join(SETUP_LINK_FILE).exists() && !data.join(FRESH).exists();
     ensure!(!has_owner, "The hub in {} is already set up. Restore the backup into an empty folder", data.display());
     std::fs::create_dir_all(&data)?;
-    let (restored, _) = prepare(&data, place, recovery_key).await?;
+    let (restored, _) = prepare(&data, config.postgres_programs.as_deref(), place, recovery_key).await?;
     let runs = match Control::open(&data).await? {
         Some(_nobody_else) => hub_backup::finish(&data).map(|_| false)?,
         None => {

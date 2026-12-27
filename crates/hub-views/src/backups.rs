@@ -3,7 +3,7 @@
 pub mod recovery;
 pub mod services;
 
-use hub_protocol::{Backup, BackupOverview, Disk, Offer};
+use hub_protocol::{Backup, BackupOverview, Disk, Offer, RestoreTest};
 use hub_words::{Region, capital, count, listed, many, money, size};
 use jiff::ZonedDateTime;
 
@@ -58,6 +58,11 @@ impl Verdict {
         }
         if overview.backups.iter().any(|it| it.state.problem.is_some()) {
             let text = "Your files are fine, but a backup isn't up to date. See below.";
+            return is(Sign::Trouble, false, "A backup needs attention", text);
+        }
+        if overview.backups.iter().any(|it| failed_test(it).is_some()) {
+            let text =
+                "The hub couldn't restore it in a test. It creates a new backup and tests it again within an hour.";
             return is(Sign::Trouble, false, "A backup needs attention", text);
         }
         if let Some(copy) = overview.key_copy.as_ref().filter(|_| !overview.backups.is_empty()) {
@@ -171,7 +176,17 @@ impl Station {
 }
 
 fn is_good(backup: &Backup) -> bool {
-    backup.state.succeeded_at.is_some() && backup.state.problem.is_none()
+    backup.state.succeeded_at.is_some() && !needs_attention(backup)
+}
+
+/// It isn't up to date, or could not be restored in the last test.
+pub fn needs_attention(backup: &Backup) -> bool {
+    backup.state.problem.is_some() || failed_test(backup).is_some()
+}
+
+/// Why the backup could not be restored in the last test.
+fn failed_test(backup: &Backup) -> Option<&str> {
+    backup.state.tested.as_ref()?.problem.as_deref()
 }
 
 /// How far a backup is, and what is in the way.
@@ -186,7 +201,7 @@ pub fn state(backup: &Backup, now: &ZonedDateTime, region: &Region) -> String {
     let copied = format!("{} backed up", files(state.files));
     // Restoring brings back everything as it was then.
     let last = state.databases_at.map(|then| format!("Last backup {}", region.ago(then, now)));
-    match (&state.problem, last) {
+    let words = match (&state.problem, last) {
         (Some(problem), Some(last)) if state.waiting > 0 => {
             let are = if state.waiting == 1 { "isn't" } else { "aren't" };
             format!("{} {are} backed up. {problem}. {last}", files(state.waiting))
@@ -196,7 +211,28 @@ pub fn state(backup: &Backup, now: &ZonedDateTime, region: &Region) -> String {
         (None, Some(last)) if state.waiting > 0 => format!("{copied}, {} pending. {last}", count(state.waiting)),
         (None, Some(last)) => format!("{copied}. {last}"),
         (None, None) => format!("{copied} so far"),
+    };
+    match &state.tested {
+        Some(RestoreTest { problem: Some(problem), .. }) => format!("{words}. Restore test failed: {problem}"),
+        Some(test) => format!("{words}. Restore tested {}", region.ago(test.at, now)),
+        None => words,
     }
+}
+
+/// What the last test of a backup found, or why there was none.
+fn about_test(backup: &Backup, now: &ZonedDateTime, region: &Region) -> Option<String> {
+    let test = backup.state.tested.as_ref().map(|test| {
+        let when = region.ago(test.at, now);
+        let read = [many(test.tables as usize, "table", "tables"), many(test.rows as usize, "row", "rows")];
+        let files = (test.files > 0).then(|| files(test.files));
+        match &test.problem {
+            Some(problem) => format!("failed {when}. {problem}"),
+            None => format!("{} read {when}", listed(&read.into_iter().chain(files).collect::<Vec<_>>())),
+        }
+    });
+    let missed = backup.state.untested.as_ref().map(|why| format!("not tested. {why}"));
+    let said: Vec<String> = [missed, test].into_iter().flatten().collect();
+    (!said.is_empty()).then(|| format!("{}: {}", backup.name, said.join(". Last test: ")))
 }
 
 /// What a place costs in a month.
@@ -226,15 +262,24 @@ pub fn about_disk(disk: &Disk) -> String {
 const PROVIDER: &str = "Sees the number, size and date of the encrypted files, and nothing else";
 
 /// What backups are and what is done with them, by what each line is about.
-pub fn about_backups(overview: &BackupOverview) -> Vec<(&'static str, &'static str)> {
+pub fn about_backups(
+    overview: &BackupOverview,
+    now: &ZonedDateTime,
+    region: &Region,
+) -> Vec<(&'static str, Vec<String>)> {
+    let line = |name, words: &str| (name, vec![words.to_owned()]);
+    let how = "The hub restores the latest backup next to itself, reads all databases and some of the files, and deletes \
+               them again. Once a week from a disk, and once a month from the cloud";
+    let tests = overview.backups.iter().filter_map(|it| about_test(it, now, region));
     let mut lines = vec![
-        ("Schedule", "Every 6 hours, and within an hour after files are added or deleted"),
-        ("Includes", "Files, photos, chats, calendars, emails and accounts of everyone at home"),
-        ("Encryption", "Encrypted on the hub before anything is copied. Only the recovery key opens a backup"),
-        ("Checks", "Every file is read once a month. Damaged files are repaired from another copy"),
+        line("Schedule", "Every 6 hours, and within an hour after files are added or deleted"),
+        line("Includes", "Files, photos, chats, calendars, emails and accounts of everyone at home"),
+        line("Encryption", "Encrypted on the hub before anything is copied. Only the recovery key opens a backup"),
+        line("Checks", "Every file is read once a month. Damaged files are repaired from another copy"),
+        ("Restore tests", [how.to_owned()].into_iter().chain(tests).collect()),
     ];
     // A disk at home belongs to nobody else.
-    lines.extend(overview.backups.iter().any(|it| !it.on_a_disk).then_some(("Provider", PROVIDER)));
+    lines.extend(overview.backups.iter().any(|it| !it.on_a_disk).then(|| line("Provider", PROVIDER)));
     lines
 }
 
@@ -351,6 +396,38 @@ mod tests {
         assert_eq!(state(BackupState { files: 1, ..Default::default() }), "1 file backed up so far");
         let broken = BackupState { problem: Some("The disk is full".into()), waiting: 1, ..done() };
         assert_eq!(state(broken), "1 file isn't backed up. The disk is full. Last backup 5 minutes ago");
+    }
+
+    #[test]
+    fn a_backup_is_only_good_if_it_can_be_restored() {
+        let now = NOW.checked_add(5.minutes()).unwrap().to_zoned_datetime(TimeZone::UTC);
+        let region = Region::from_locale("nb-NO");
+        let test = |problem: Option<&str>| {
+            let problem = problem.map(Into::into);
+            let tested = RestoreTest { at: NOW, made: NOW, tables: 214, rows: 1, files: 20, problem };
+            backup(true, BackupState { tested: Some(tested), ..done() })
+        };
+        let (good, bad) = (test(None), test(Some("The latest backup is damaged")));
+        assert_eq!(
+            state(&good, &now, &region),
+            "12 files backed up. Last backup 5 minutes ago. Restore tested 5 minutes ago"
+        );
+        assert_eq!(
+            about_test(&good, &now, &region).unwrap(),
+            "Blue disk: 214 tables, 1 row and 20 files read 5 minutes ago"
+        );
+        assert_eq!(Verdict::of(&overview(vec![good]), true).title, "Backed up to a disk");
+        assert!(state(&bad, &now, &region).ends_with(". Restore test failed: The latest backup is damaged"));
+        assert_eq!(Verdict::of(&overview(vec![bad.clone()]), true).title, "A backup needs attention");
+        assert!(!Station::disk(&overview(vec![bad.clone()])).is_lit);
+
+        let untested = Some("There isn't enough free space on the hub. A test needs 3 GB".into());
+        let late = Backup { state: BackupState { untested, ..bad.state }, ..bad };
+        assert_eq!(
+            about_test(&late, &now, &region).unwrap(),
+            "Blue disk: not tested. There isn't enough free space on the hub. A test needs 3 GB. Last test: failed 5 \
+             minutes ago. The latest backup is damaged"
+        );
     }
 
     #[test]
