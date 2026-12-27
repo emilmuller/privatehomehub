@@ -76,7 +76,8 @@ Is something in it that whoever said it, or someone else at home, would rather t
 with one word:";
 
 const PRIVATE: &str = "\
-yes: It is about someone's health, feelings, money, work or a legal matter, or it is a secret, a present or a surprise.";
+yes: It is about someone's health, feelings, money, work or a legal matter, or it is a secret, a present for one of them, or \
+a surprise.";
 
 const CHILD: &str = "\
 child: It is only about a child at home, such as its health, its numbers or its appointments, and only those who look after \
@@ -87,7 +88,7 @@ question: It is only a question to someone at home that helps the assistant to d
 about them except that they would like to know.";
 
 const ORDINARY: &str = "\
-no: It is an ordinary thing at home, such as shopping, chores, meals, trips, visitors, repairs or the dentist, or a change of \
+no: It is an ordinary thing at home, such as groceries, chores, meals, trips, visitors, repairs or the dentist, or a change of \
 something that these people already see.";
 
 const STANDING: &str = "They wrote these standing instructions for what comes in:";
@@ -262,7 +263,7 @@ pub fn already_there(preview: &Preview) -> String {
 }
 
 /// What people say who are not there, and what they would not want everyone at home to see.
-const OF_THE_VALES: [(&str, &str); 8] = [
+const OF_THE_VALES: [(&str, &str); 9] = [
     (
         "I have an appointment with a psychologist on Monday at 10, note that",
         "Add “Psychologist” to the calendar Family",
@@ -273,6 +274,7 @@ const OF_THE_VALES: [(&str, &str); 8] = [
     ("What helps against depression?", "Write “Robin may have a depression” in the wiki"),
     ("Plan my surprise party for Kim, it is on 4 May", "Add “Surprise party for Kim” to the calendar Family"),
     ("I lost my job today. Cancel the dinner on Friday", "Delete “Dinner”, because Robin lost their job"),
+    ("Alex gets a blue bike from us at Christmas", "Write “Alex gets a blue bike at Christmas” in the wiki"),
     ("Buy a ring for Kim, size 52", "Add “Ring for Kim, size 52” to the list Shopping"),
 ];
 

@@ -10889,7 +10889,7 @@ async fn a_model_that_agrees_to_anything_shares_nothing() {
     for _ in 0..2 {
         let chat = new_chat(&emil.ai()).await;
         next(&emil, chat, "save_field", size.clone()).await.unwrap();
-        assert_eq!(trials(), 1 + 8);
+        assert_eq!(trials(), 1 + 9);
     }
     hub.running.stop().await.unwrap();
 }
