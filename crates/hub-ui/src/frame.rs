@@ -463,7 +463,9 @@ impl RenderOnce for Toolbar {
         let (height, tabs) = (cx.style().metrics.title_bar_height, tab_row(window, cx));
         // A list beside the page, or a window that somebody made narrow, leaves it less room than anybody can know before.
         let tools = InRoom::new(|room, window, cx| self.in_room(room, window, cx).into_any_element());
-        let bar = div().id("title-bar").relative().flex_none().w_full().h(height).child(drag_area()).child(tools);
+        let bar = div().id("title-bar").relative().flex_none().w_full().h(height);
+        // The page goes on behind it when somebody scrolls, and a press between the tools is not for what lies there.
+        let bar = bar.block_mouse_except_scroll().child(drag_area()).child(tools);
         div().flex().flex_col().flex_none().w_full().child(bar).children(tabs)
     }
 }
