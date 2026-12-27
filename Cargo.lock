@@ -8322,6 +8322,7 @@ dependencies = [
  "futures",
  "hub-ai",
  "hub-home",
+ "hub-live",
  "hub-notice",
  "hub-protocol",
  "hub-vault",

@@ -18,7 +18,7 @@ use std::{
     time::Duration,
 };
 
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use tokio::sync::broadcast::{
     self,
     error::{RecvError, TryRecvError},
@@ -49,9 +49,43 @@ pub struct Live {
     /// Which people are in each circle.
     circles: Arc<RwLock<HashMap<Uuid, BTreeSet<Uuid>>>>,
     rows: broadcast::Sender<Rows>,
+    told: Arc<Mutex<Told>>,
     /// After [`Self::close`].
     is_closed: Arc<AtomicBool>,
 }
+
+/// When something was told last, for whoever keeps what was true a moment ago, see [`Live::moment`].
+#[derive(Default)]
+struct Told {
+    /// Of everything that was ever told.
+    count: u64,
+    /// The number of the last one for each of them and each topic. Without a topic it was about everything.
+    last: HashMap<(Concerns, Option<Arc<str>>), u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Concerns {
+    Everyone,
+    /// An account or a circle.
+    User(Uuid),
+    Person(Uuid),
+}
+
+impl Told {
+    fn note(&mut self, whom: &Whom, topic: Option<Arc<str>>) {
+        self.count += 1;
+        let concerned = match whom {
+            Whom::To(To::Everyone) => vec![Concerns::Everyone],
+            Whom::To(To::User(id)) => vec![Concerns::User(*id)],
+            Whom::People(people) => people.iter().map(|person| Concerns::Person(*person)).collect(),
+        };
+        self.last.extend(concerned.into_iter().map(|one| ((one, topic.clone()), self.count)));
+    }
+}
+
+/// Between two changes that somebody may know of. As long as it is the same, everything that they can see is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Moment(u64);
 
 /// Rows of the family's database or of a private one that are new, different or gone.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +134,7 @@ impl Default for Live {
             topics: broadcast::channel(MOST_WAITING).0,
             circles: Arc::default(),
             rows: broadcast::channel(MOST_WAITING).0,
+            told: Arc::default(),
             is_closed: Arc::default(),
         }
     }
@@ -109,12 +144,40 @@ impl Live {
     /// Says that something changed. Costs nothing when nobody is listening.
     pub fn tell(&self, to: To, topic: &str) {
         tracing::debug!(?to, topic, "changed");
+        self.send(Whom::To(to), Topic::One(topic.into()));
+    }
+
+    /// Has the apps look at this once more although nothing in it is different, such as after a part of the hub could not
+    /// answer.
+    pub fn look_again(&self, to: To, topic: &str) {
         let _ = self.topics.send((Whom::To(to), Topic::One(topic.into())));
     }
 
     pub fn tell_everything(&self, to: To) {
         tracing::debug!(?to, "everything changed");
-        let _ = self.topics.send((Whom::To(to), Topic::Everything));
+        self.send(Whom::To(to), Topic::Everything);
+    }
+
+    fn send(&self, whom: Whom, topic: Topic) {
+        let about = match &topic {
+            Topic::One(topic) => Some(topic.clone()),
+            Topic::Everything | Topic::Goodbye => None,
+        };
+        // Whoever hears of it finds the new moment.
+        self.told.lock().note(&whom, about);
+        let _ = self.topics.send((whom, topic));
+    }
+
+    /// The moment for what this account can see, except for these topics. Whoever keeps something that a part of the hub said
+    /// takes it before asking, and may only show it as long as the moment is the same. After that it can say something that
+    /// is private now.
+    pub fn moment(&self, user: Uuid, person: Option<Uuid>, but: &[&str]) -> Moment {
+        let circles = self.circles.read();
+        let told = self.told.lock();
+        let counts = |((concerns, topic), _): &(&(Concerns, Option<Arc<str>>), &u64)| {
+            is_for((user, person), *concerns, &circles) && topic.as_deref().is_none_or(|topic| !but.contains(&topic))
+        };
+        Moment(told.last.iter().filter(counts).map(|(_, count)| *count).max().unwrap_or_default())
     }
 
     /// Says who is in a circle from now on. Nobody means that it is gone. Whoever comes in or goes out looks at everything
@@ -130,7 +193,7 @@ impl Live {
             }
             concerned
         };
-        let _ = self.topics.send((Whom::People(concerned), Topic::Everything));
+        self.send(Whom::People(concerned), Topic::Everything);
     }
 
     pub fn tell_rows(&self, rows: Rows) {
@@ -164,6 +227,18 @@ impl Live {
         let news = self.topics.subscribe();
         let is_over = self.is_closed.load(Ordering::Acquire);
         Listening { whose, circles: self.circles.clone(), news, heard: None, is_over }
+    }
+}
+
+/// Whether this account, and the person it belongs to, may hear of it.
+fn is_for((user, person): (Uuid, Option<Uuid>), concerns: Concerns, circles: &HashMap<Uuid, BTreeSet<Uuid>>) -> bool {
+    match concerns {
+        Concerns::Everyone => true,
+        Concerns::User(id) if id == user => true,
+        Concerns::User(id) => {
+            person.is_some_and(|person| circles.get(&id).is_some_and(|people| people.contains(&person)))
+        }
+        Concerns::Person(id) => person == Some(id),
     }
 }
 
@@ -222,15 +297,12 @@ impl Listening {
     }
 
     fn is_for_us(&self, whom: &Whom) -> bool {
-        let Some((user, person)) = self.whose else { return true };
+        let Some(whose) = self.whose else { return true };
+        let is_for = |concerns| is_for(whose, concerns, &self.circles.read());
         match whom {
-            Whom::To(To::Everyone) => true,
-            Whom::To(To::User(id)) if *id == user => true,
-            Whom::To(To::User(id)) => {
-                let circles = self.circles.read();
-                person.is_some_and(|person| circles.get(id).is_some_and(|people| people.contains(&person)))
-            }
-            Whom::People(people) => person.is_some_and(|person| people.contains(&person)),
+            Whom::To(To::Everyone) => is_for(Concerns::Everyone),
+            Whom::To(To::User(id)) => is_for(Concerns::User(*id)),
+            Whom::People(people) => people.iter().any(|person| is_for(Concerns::Person(*person))),
         }
     }
 
@@ -310,5 +382,37 @@ mod tests {
             live.tell(To::Everyone, "photos");
         }
         assert_eq!(listening.next().await, Some(Changed::Everything));
+    }
+
+    #[test]
+    fn the_moment_is_the_same_until_something_changes_that_somebody_can_see() {
+        let [circle, kari, leo] = [1, 2, 3].map(Uuid::from_u128);
+        let live = Live::default();
+        let moment = || live.moment(Uuid::from_u128(12), Some(kari), &["home_looks"]);
+        let mut before = moment();
+        let mut is_new = || std::mem::replace(&mut before, moment()) != moment();
+        assert!(!is_new());
+        live.tell(To::User(leo), "events");
+        live.tell(To::User(circle), "events");
+        live.tell(To::Everyone, "home_looks");
+        live.look_again(To::Everyone, "events");
+        assert!(!is_new());
+        live.tell(To::Everyone, "events");
+        assert!(is_new());
+        live.tell(To::Everyone, "events");
+        assert!(is_new(), "again");
+        live.tell(To::User(Uuid::from_u128(12)), "notes");
+        assert!(is_new());
+        live.tell_everything(To::Everyone);
+        assert!(is_new());
+
+        live.set_circle(circle, [kari, leo]);
+        assert!(is_new());
+        live.tell(To::User(circle), "events");
+        assert!(is_new());
+        live.set_circle(circle, [leo]);
+        assert!(is_new(), "what is in there is not for them any more");
+        live.tell(To::User(circle), "events");
+        assert!(!is_new());
     }
 }

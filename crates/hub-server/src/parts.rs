@@ -647,6 +647,7 @@ impl Ground<'_> {
         Fronts::new(hub_front::Setup {
             vault: self.databases.vault.clone(),
             private_homes: self.databases.private_homes.clone(),
+            live: self.live.clone(),
             has_ai: has_ai(agents),
             ask: with_ai::home_arranger(agents.clone()),
             left_out: Box::new(move |user, person| {
