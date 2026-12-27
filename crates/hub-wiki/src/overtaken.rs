@@ -35,6 +35,10 @@ pub struct Overtaken {
     pub name: String,
     pub number: u32,
     pub text: String,
+    /// The person who wrote it. The AI only adds lines against those of people.
+    pub written_by: Option<String>,
+    /// What the changed line names and this one doesn't, by the name of its page. So this one can be about something else.
+    pub does_not_name: Option<String>,
     pub by: Changed,
 }
 
@@ -101,6 +105,7 @@ impl Wiki {
         let here = self.seen(self.all_lines().await?, sight, false).await?.lines;
         let here = in_their_place(&here, &here_names);
         let rarity = Rarity::of(&here);
+        let pages: BTreeSet<&String> = there_names.values().chain(here_names.values()).collect();
 
         let mut found: Vec<Overtaken> = Vec::new();
         let mut told = HashSet::new();
@@ -117,6 +122,8 @@ impl Wiki {
                     name: said.page.to_owned(),
                     number: said.line.number as u32,
                     text: said.line.text.clone(),
+                    written_by: said.line.by_person.map(|_| said.line.by_name.clone()),
+                    does_not_name: pages.iter().find(|page| change.alone_names(page, said)).map(|page| (*page).clone()),
                     by: Changed {
                         name: now.page.to_owned(),
                         before: before.text.clone(),
@@ -289,6 +296,14 @@ impl<'a> Change<'a> {
             !name.is_empty() && name.iter().all(|word| has(words, word) || has(above, word))
         };
         names(&self.now.named, &other.words, &other.above) || names(&other.named, &self.said, &self.now.above)
+    }
+
+    /// Whether the earlier line says something about what this page is about, and the other one names it nowhere.
+    fn alone_names(&self, page: &str, other: &Said<'_>) -> bool {
+        let name = words_of(page);
+        let is_there = |words: &BTreeSet<String>| name.iter().all(|word| words.contains(word));
+        let places = [&other.words, &other.above, &other.named];
+        !name.is_empty() && is_there(&self.said) && name != self.now.named && !places.into_iter().any(is_there)
     }
 
     /// How much of what the earlier line said is in the other one, without the names of the two pages and the words that

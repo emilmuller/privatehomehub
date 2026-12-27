@@ -6972,7 +6972,6 @@ dependencies = [
  "hub-dates",
  "hub-design",
  "hub-emoji",
- "hub-facts",
  "hub-features",
  "hub-files",
  "hub-home",
@@ -6994,6 +6993,7 @@ dependencies = [
  "hub-sites",
  "hub-snapshot",
  "hub-source-code",
+ "hub-tables",
  "hub-to-dos",
  "hub-web",
  "hub-wiki",
@@ -7196,6 +7196,7 @@ dependencies = [
  "hub-calendar-ui",
  "hub-client",
  "hub-colors",
+ "hub-fields-ui",
  "hub-files-ui",
  "hub-map",
  "hub-map-ui",
@@ -7419,6 +7420,7 @@ dependencies = [
  "hub-client",
  "hub-disk",
  "hub-elements-ui",
+ "hub-fields-ui",
  "hub-files-ui",
  "hub-repeat-ui",
  "hub-ui",
@@ -8108,22 +8110,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hub-facts"
-version = "0.1.0"
-dependencies = [
- "axum",
- "hub-home",
- "hub-protocol",
- "hub-web",
- "jiff 1.1.1",
- "jiff-sqlx",
- "serde",
- "sqlx",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
 name = "hub-features"
 version = "0.1.0"
 dependencies = [
@@ -8156,6 +8142,20 @@ dependencies = [
  "hub-chat-ui",
  "hub-client",
  "hub-ui",
+ "uuid",
+]
+
+[[package]]
+name = "hub-fields-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-design",
+ "hub-ui",
+ "hub-views",
+ "jiff 1.1.1",
  "uuid",
 ]
 
@@ -8259,6 +8259,7 @@ dependencies = [
  "hub-app",
  "hub-client",
  "hub-elements-ui",
+ "hub-fields-ui",
  "hub-files-ui",
  "hub-ui",
  "hub-views",
@@ -8878,6 +8879,7 @@ dependencies = [
  "hub-chat-ui",
  "hub-client",
  "hub-disk",
+ "hub-files-ui",
  "hub-format",
  "hub-instructions-ui",
  "hub-page",
@@ -9189,6 +9191,7 @@ dependencies = [
  "hub-elements-ui",
  "hub-export-ui",
  "hub-features-ui",
+ "hub-fields-ui",
  "hub-files-ui",
  "hub-find-ui",
  "hub-homes-ui",
@@ -9874,7 +9877,6 @@ dependencies = [
  "hub-day",
  "hub-emoji",
  "hub-export",
- "hub-facts",
  "hub-features",
  "hub-files",
  "hub-front",
@@ -10199,17 +10201,21 @@ dependencies = [
 name = "hub-tables"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "futures",
  "hub-home",
  "hub-live",
  "hub-postgres",
  "hub-protocol",
  "hub-web",
  "jiff 1.1.1",
+ "serde",
  "serde_json",
  "sqlx",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -10620,6 +10626,7 @@ dependencies = [
  "hub-connectors-ui",
  "hub-disk",
  "hub-elements-ui",
+ "hub-fields-ui",
  "hub-find-ui",
  "hub-instructions-ui",
  "hub-ui",

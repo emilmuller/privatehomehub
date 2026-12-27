@@ -51,17 +51,18 @@ pub fn why_stays(added_by: Option<Uuid>, me: Uuid) -> Option<&'static str> {
 }
 
 /// The tables that a program works with and that only exist for that, because the AI made them. Those that they are
-/// connected with belong to them. What every database has from the hub is not among them.
+/// connected with belong to them. What every database has from the hub is not among them, and neither is what somebody has added to that.
 pub async fn own_tables(home: &Home, code: &str) -> Result<BTreeSet<String>> {
     let mut connection = home.connection().await?;
     let mut own = named_in(&mut connection, code).await?.tables;
-    own.retain(|table| !home.is_from_hub(table));
+    let is_own = |table: &String| !home.is_from_hub(table) && home.says_more_about(table).is_none();
+    own.retain(is_own);
     let ties = ties(&mut connection).await?;
     loop {
         let before = own.len();
         for Tie { child, parent, .. } in &ties {
             if own.contains(child) || own.contains(parent) {
-                own.extend([child, parent].into_iter().filter(|table| !home.is_from_hub(table)).cloned());
+                own.extend([child, parent].into_iter().filter(|table| is_own(table)).cloned());
             }
         }
         if own.len() == before {

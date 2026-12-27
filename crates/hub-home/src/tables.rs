@@ -5,11 +5,23 @@ use tokio::sync::{Mutex, MutexGuard};
 
 use crate::{Home, Part, Result};
 
+/// A table that people have a use for, in words for them. Its comment in the database is for the AI, which writes statements
+/// and has to know more. A table of the hub without this is one that the hub keeps for itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ForPeople {
+    pub table: &'static str,
+    pub title: &'static str,
+    pub about: &'static str,
+    /// What is in its rows, as in `entities.kind`. The apps have an icon for it.
+    pub kind: &'static str,
+}
+
 /// The tables that a feature brings into the database of the family and into each private one.
 pub struct Tables {
     migrations: fn() -> Migrator,
     list: &'static str,
     needed: &'static [Part],
+    for_people: &'static [ForPeople],
     /// Only one at a time, so that nobody sees half of it.
     turn: Mutex<()>,
 }
@@ -18,7 +30,13 @@ impl Tables {
     /// `list` is the table in which the feature keeps track of what it has done, see [`Home::update`]. The hub relies on
     /// what is `needed`, and the AI can change everything else.
     pub const fn new(migrations: fn() -> Migrator, list: &'static str, needed: &'static [Part]) -> Self {
-        Self { migrations, list, needed, turn: Mutex::const_new(()) }
+        Self { migrations, list, needed, for_people: &[], turn: Mutex::const_new(()) }
+    }
+
+    /// Says which of them people have a use for.
+    pub const fn for_people(mut self, tables: &'static [ForPeople]) -> Self {
+        self.for_people = tables;
+        self
     }
 
     /// Creates or updates them if a database needs it. Cheap after the first time, so it is done for every request: going
@@ -33,6 +51,7 @@ impl Tables {
     /// The same for a feature that does more than that. Nobody else gets to the tables until it has dropped this.
     pub async fn missing<'a>(&'a self, home: &'a Home) -> Result<Option<Missing<'a>>> {
         home.needs(self.needed);
+        home.shows(self.for_people);
         home.brings(self.list, || made_by((self.migrations)().iter().map(|migration| migration.sql.as_str())));
         if self.are_there(home).await? {
             return Ok(None);

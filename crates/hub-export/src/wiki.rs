@@ -378,6 +378,7 @@ mod tests {
             message: None,
             said_in: Default::default(),
             outside: false,
+            version: None,
         }
     }
 

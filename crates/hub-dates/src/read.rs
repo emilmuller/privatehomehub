@@ -51,6 +51,12 @@ const LONGEST: usize = 500;
 
 /// Never fails on what was typed: whatever is not understood stays in the title.
 pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft> {
+    read_event_on(None, typed, people)
+}
+
+/// The same for somebody who has chosen a day already, such as in a calendar. It is on that one unless the text says
+/// another.
+pub fn read_event_on(day: Option<Date>, typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft> {
     let zone = time_zone(&typed.time_zone)?;
     let today = typed.now.date();
     let text: String = typed.text.chars().take(LONGEST).collect();
@@ -90,7 +96,7 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
     let next_hour = today.at(typed.now.hour(), 0, 0, 0).saturating_add(1.hour());
     let suggested = from_now.as_ref().map(|(_, start)| *start);
     let mut context = EventContext::new(to_day(today), to_time(suggested.unwrap_or(next_hour).time()));
-    context.fallback_day = to_day(suggested.map_or(today, DateTime::date));
+    context.fallback_day = to_day(suggested.map(DateTime::date).or(day).unwrap_or(today));
     context.mentions = mentions;
     let mut found = reader.event(rest.text(), &context);
     let invited = found.mentioned.iter().filter_map(|index| mentioned.get(*index).copied());
@@ -118,7 +124,7 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
             let end = end.map_or(start.saturating_add(1.hour()), |end| last.to_datetime(from_time(end)));
             let end = end.max(start);
             // A time without a day is the next one that comes, unless it is on right now.
-            let is_later = !found.read.day && suggested.is_none() && end <= typed.now;
+            let is_later = !found.read.day && suggested.is_none() && day.is_none() && end <= typed.now;
             let days = i32::from(is_later).days();
             When::Times {
                 start: start.saturating_add(days),

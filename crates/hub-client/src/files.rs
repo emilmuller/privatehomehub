@@ -308,6 +308,13 @@ impl Session {
     }
 
     /// How large each page of a PDF is, for the pages that [`Self::file_page`] has.
+    /// The page of a document on which these words stand. Nothing if they stand nowhere in it.
+    pub async fn page_that_says(&self, id: Uuid, words: &str) -> Result<Option<u32>, Error> {
+        let address = format!("/files/{id}/page-that-says");
+        let sent = self.send(Method::GET, &address, |request| request.query(&[("words", words)]));
+        Ok(sent.await?.json().await?)
+    }
+
     pub async fn file_pages(&self, id: Uuid) -> Result<Vec<(u32, u32)>, Error> {
         self.get(&format!("/files/{id}/pages")).await
     }

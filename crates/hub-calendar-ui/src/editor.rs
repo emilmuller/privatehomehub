@@ -1,18 +1,19 @@
 use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState, DateTime as Picked};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Context, Entity, Focusable, Role, SharedString, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Context, Div, Entity, Focusable, Role, SharedString, Window, div, px};
 use hub_app::{Account, AddWho, AskHub, Circles, SavedPicked, SavedPlaces, WhoPicked, failure, seen_by, who};
 use hub_client::protocol::{Audience, calendar::*};
 use hub_repeat_ui::{RepeatChoice, RepeatEvent};
 use hub_ui::{
-    ActiveStyle, Asked, Button, Choice, DateField, Field, FormGroup, Icon, IconChoice, Kind, LongField, Notice, Tone,
-    close_dialog, date_state, dialog_buttons, dialog_content, form_block, form_name, form_words, high, open_beside,
-    smooth, switch,
+    ActiveStyle, Asked, Button, Choice, DateField, Field, FormGroup, Icon, IconChoice, Kind, LongField, Notice,
+    StyledText, Tone, close_dialog, date_state, dialog_buttons, dialog_content, form_block, form_name, form_words,
+    high, open_beside, region, smooth, switch,
 };
 use hub_views::calendar::{
     guests::Shape,
     reminders::{DAY_REMINDERS, REMINDERS},
+    title::from_title,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -48,6 +49,15 @@ pub struct Editor {
     lasts: [jiff::Span; 2],
     repeat: Entity<RepeatChoice>,
     add_who: Entity<AddWho>,
+    /// Whether the form takes what the title says about the rest, such as "every Tuesday at 5".
+    follows_title: bool,
+    /// What that is now, and whom it added to the event.
+    said: Option<EventDraft>,
+    said_people: Vec<Uuid>,
+    /// How it repeats as far as the title or the start of the form say so.
+    said_repeat: Option<TaskRepeat>,
+    /// Somebody has set the time themselves. The title does not change it any more.
+    has_own_time: bool,
     has_meeting: bool,
     inviting: Entity<Inviting>,
     saving: bool,
@@ -76,6 +86,17 @@ pub fn name_with_audience(name: &str, audience: Audience, cx: &App) -> String {
 /// A calendar in a list to choose from, with whoever else can see it.
 pub fn as_option(calendar: &Calendar, cx: &App) -> hub_ui::Picked {
     hub_ui::Picked::from(name_in_list(calendar, cx)).color(Tint::of(&calendar.details.color, &cx.style()).plain)
+}
+
+/// Where the fields for the time begin and end. Those of a whole day have a time too, in case it gets one.
+fn from_to(when: &When) -> (DateTime, DateTime) {
+    match when {
+        When::Days { first, last } => {
+            let hour = ZonedDateTime::now().hour().clamp(7, 20) + 1;
+            (first.at(hour, 0, 0, 0), last.at(hour, 0, 0, 0).saturating_add(1.hour()))
+        }
+        When::Times { start, end, .. } => (*start, *end),
+    }
 }
 
 impl Editor {
@@ -116,13 +137,7 @@ impl Editor {
             cx.new(|cx| TextareaState::new(window, cx).placeholder("Add notes").default_value(details.notes.clone()));
 
         let whole_days = matches!(details.when, When::Days { .. });
-        let (from, to) = match &details.when {
-            When::Days { first, last } => {
-                let hour = ZonedDateTime::now().hour().clamp(7, 20) + 1;
-                (first.at(hour, 0, 0, 0), last.at(hour, 0, 0, 0).saturating_add(1.hour()))
-            }
-            When::Times { start, end, .. } => (*start, *end),
-        };
+        let (from, to) = from_to(&details.when);
         let mut state = |at: DateTime, with_time| {
             let state = date_state(with_time, window, cx);
             state.update(cx, |state, cx| state.set_date_time(at, window, cx));
@@ -133,13 +148,17 @@ impl Editor {
         for (index, state) in days.iter().chain(&times).enumerate() {
             cx.subscribe_in(state, window, move |this, _, event: &DatePickerEvent, window, cx| {
                 let DatePickerEvent::Change(at) = event;
+                this.has_own_time = true;
                 this.keep_length(index / 2, index % 2 == 0, *at, window, cx);
             })
             .detach();
         }
         let repeat = cx.new(|cx| RepeatChoice::new(details.repeat.clone(), details.when.clone(), window, cx));
         cx.subscribe_in(&repeat, window, |this, _, event: &RepeatEvent, window, cx| match event {
-            RepeatEvent::Changed => this.follow_guests(cx),
+            RepeatEvent::Changed => {
+                this.has_own_time |= this.repeat.read(cx).value() != this.said_repeat;
+                this.follow_guests(cx);
+            }
             RepeatEvent::StartsOn(day) => {
                 if let Some(day) = day {
                     this.start_on(*day, window, cx);
@@ -155,6 +174,7 @@ impl Editor {
         cx.subscribe_in(&title, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => this.save(window, cx),
             _ => {
+                this.follow_title(window, cx);
                 this.name_icon(cx);
                 cx.notify();
             }
@@ -196,6 +216,11 @@ impl Editor {
         let editor = Self {
             known,
             existing,
+            follows_title: is_new,
+            said: None,
+            said_people: Vec::new(),
+            said_repeat: repeat.read(cx).value(),
+            has_own_time: false,
             has_meeting: details.meeting.is_some(),
             details,
             title,
@@ -216,6 +241,76 @@ impl Editor {
         editor.name_icon(cx);
         editor.follow_guests(cx);
         editor
+    }
+
+    /// Puts what the title says about the rest into the fields for that, where people see it and can change it. What they
+    /// have set there themselves stays.
+    fn follow_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.follows_title {
+            return;
+        }
+        let typed = ReadText {
+            text: self.title.read(cx).value().to_string(),
+            now: ZonedDateTime::now().datetime(),
+            time_zone: hub_client::time_zone(),
+            clock_24: region().clock_24,
+        };
+        let said = from_title(&typed, &self.known.people, &self.details.when);
+        if said == self.said {
+            return;
+        }
+        let before = std::mem::replace(&mut self.said, said);
+        if !self.has_own_time {
+            let (when, repeat) = match &self.said {
+                Some(said) => (said.when.clone(), said.repeat.clone()),
+                None => (self.details.when.clone(), self.details.repeat.clone()),
+            };
+            self.set_when(&when, window, cx);
+            let repeat = repeat.map(|repeat| TaskRepeat { repeat, after_done: false });
+            let day = Some(when.start().date());
+            self.repeat.update(cx, |choice, cx| choice.say(repeat, day, window, cx));
+            self.follow(cx);
+            self.said_repeat = self.repeat.read(cx).value();
+        }
+        let place = |said: &Option<EventDraft>| said.as_ref().map(|said| said.location.clone()).unwrap_or_default();
+        let (place_before, place) = (place(&before), place(&self.said));
+        if place != place_before && *self.location.read(cx).value() == *place_before {
+            self.location.update(cx, |location, cx| location.set_value(place, window, cx));
+        }
+        let added = std::mem::take(&mut self.said_people);
+        self.details.people.retain(|participant| !added.contains(&participant.person));
+        for person in self.said.iter().flat_map(|said| said.people.iter().copied()) {
+            if self.details.people.iter().all(|participant| participant.person != person) {
+                self.details.people.push(Participant { person, reply: Reply::Waiting });
+                self.said_people.push(person);
+            }
+        }
+    }
+
+    /// What the event is called, without what the title says about the rest.
+    fn name(&self, cx: &App) -> String {
+        match &self.said {
+            Some(said) => said.title.clone(),
+            None => self.title.read(cx).value().trim().to_owned(),
+        }
+    }
+
+    fn set_when(&mut self, when: &When, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_whole_days(matches!(when, When::Days { .. }));
+        let (from, to) = from_to(when);
+        for states in [&self.days, &self.times] {
+            for (state, at) in states.iter().zip([from, to]) {
+                state.update(cx, |state, cx| state.set_date_time(at, window, cx));
+            }
+        }
+        self.lasts = [to.date() - from.date(), to - from];
+    }
+
+    fn set_whole_days(&mut self, on: bool) {
+        if self.whole_days != on {
+            self.whole_days = on;
+            self.details.reminders = if on { vec![] } else { vec![30] };
+        }
     }
 
     /// The icon follows the name and the calendar.
@@ -308,7 +403,7 @@ impl Editor {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.title.read(cx).value().trim().is_empty() {
+        if self.name(cx).is_empty() {
             self.trouble = Some("Enter a title.".into());
             cx.notify();
             return;
@@ -316,7 +411,7 @@ impl Editor {
         // Which occurrences only matters if there are more than this one.
         let repeats = self.existing.as_ref().is_some_and(|(_, original)| original.is_some());
         if repeats {
-            let title = self.title.read(cx).value().trim().to_owned();
+            let title = self.name(cx);
             let then = |this: &mut Self, scope, window: &mut Window, cx: &mut Context<Self>| {
                 this.save_for(scope, window, cx);
             };
@@ -366,7 +461,7 @@ impl Editor {
             return;
         }
         self.trouble = None;
-        let title = self.title.read(cx).value().trim().to_owned();
+        let title = self.name(cx);
         let is_new_meeting = self.has_meeting && self.details.meeting.is_none();
         if !self.arrange_meeting(&title, cx) {
             self.trouble = Some("Couldn't add the video meeting. Try again in a moment.".into());
@@ -438,8 +533,8 @@ impl Editor {
     fn time_fields(&self, cx: &mut Context<Self>) -> AnyElement {
         let states = if self.whole_days { &self.days } else { &self.times };
         let change = cx.listener(|this, on: &bool, _, cx| {
-            this.whole_days = *on;
-            this.details.reminders = if *on { vec![] } else { vec![30] };
+            this.set_whole_days(*on);
+            this.has_own_time = true;
             this.follow(cx);
             cx.notify();
         });
@@ -525,6 +620,21 @@ impl Editor {
             .into_any_element()
     }
 
+    /// Says that the title was taken apart, so that nobody wonders where the rest of it went.
+    fn from_title(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let said = self.said.as_ref()?;
+        let style = cx.style();
+        let words = format!("The title will be “{}”. The rest is filled in below.", said.title);
+        let keep = Button::new("keep-title", "Keep full title").kind(Kind::Subtle).small();
+        let keep = keep.on_click(cx.listener(|this, _, _, cx| {
+            (this.follows_title, this.said) = (false, None);
+            cx.notify();
+        }));
+        let row = form_block().pt(px(0.)).flex().items_center().gap(px(8.));
+        let words = div().flex_1().min_w_0().text_caption(&style).text_color(style.colors.text_secondary).child(words);
+        Some(row.child(words).child(keep))
+    }
+
     fn form(&self, cx: &mut Context<Self>) -> AnyElement {
         let own: Vec<&Calendar> =
             self.known.calendars.iter().filter(|calendar| calendar.details.content.can_change()).collect();
@@ -549,7 +659,12 @@ impl Editor {
             .gap(px(16.))
             .child(
                 FormGroup::new()
-                    .child(form_name(self.icon.clone(), Field::new(&self.title, "Title")))
+                    .child(
+                        div()
+                            .w_full()
+                            .child(form_name(self.icon.clone(), Field::new(&self.title, "Title")))
+                            .child(smooth("from-title").children(self.from_title(cx))),
+                    )
                     .child(div().w_full().child(Field::new(&self.location, "Location")).child(self.places.clone())),
             )
             .child(self.time_fields(cx))

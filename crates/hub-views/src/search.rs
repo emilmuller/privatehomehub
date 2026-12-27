@@ -160,18 +160,6 @@ pub fn names_photos(words: &str) -> bool {
     words.split_whitespace().any(|word| PHOTOS.iter().any(|photo| word.starts_with(photo)))
 }
 
-/// How well a name fits what somebody typed, in small letters. The best is the least: it begins with that, has it
-/// somewhere, or has all of the words in another order.
-pub fn fits(name: &str, typed: &str) -> Option<u8> {
-    let name = name.to_lowercase();
-    let begins = |word: &str| name.split(|c: char| !c.is_alphanumeric()).any(|known| known.starts_with(word));
-    match name.find(typed) {
-        Some(0) => Some(0),
-        Some(_) => Some(1),
-        None => typed.split_whitespace().all(begins).then_some(2),
-    }
-}
-
 /// Whether somebody asks something, also without a question mark. The words are those of the languages that the hub reads
 /// dates in, because only there "What's on on Friday" could pass for something to add.
 fn is_question(words: &str) -> bool {
@@ -273,15 +261,6 @@ mod tests {
         for words in ["leo", "phone", "imagine"] {
             assert!(!names_photos(words), "{words}");
         }
-    }
-
-    #[test]
-    fn what_begins_with_the_words_comes_first() {
-        let fits = |typed| ["New meeting", "Merge all windows", "Start a new meeting"].map(|name| fits(name, typed));
-        assert_eq!(fits("new meeting"), [Some(0), None, Some(1)]);
-        assert_eq!(fits("meeting new"), [Some(2), None, Some(2)]);
-        assert_eq!(fits("me"), [Some(1), Some(0), Some(1)]);
-        assert_eq!(fits("new meetings of today"), [None; 3]);
     }
 
     #[test]

@@ -1,8 +1,11 @@
 //! The tables of the databases as people read and change them, for the wiki.
 //!
-//! - [`all`] lists the tables of one database, and [`open`] shows a part of one.
+//! - [`everywhere`] lists the tables that somebody may see, each of them once, and shows the rows of one.
 //! - [`change`] changes one by hand: a value, a row, or what a column means. Who did it is written down like everything
 //!   else that somebody changes, so it can be undone.
+//! - [`columns`] adds columns to a table, and renames and removes those that somebody has added.
+//! - [`Things`] shows and changes the fields of a thing, such as a person: what its row says in every database that somebody
+//!   may see.
 //! - [`origins`] says where the values of a row are from.
 //! - [`cells`] says how a value looks to people, also for what a page shows between its words.
 //!
@@ -10,26 +13,30 @@
 //! at the shape of a database, and nobody has to keep two texts up to date.
 
 pub mod cells;
+mod columns;
+pub mod everywhere;
+mod fields;
+mod from_facts;
+mod routes;
 mod shape;
 
 use std::time::Duration;
 
 use hub_home::{
     Home, Origin,
+    columns::making_details_of,
     sql::{self, Trouble},
 };
-use hub_protocol::{
-    Audience,
-    tables::{
-        ColumnKind, MOST_TABLE_ROWS, NewCell, TABLE_ROWS, TableCard, TableCell, TableChange, TableRow, TableRows,
-        TableView,
-    },
-};
+use hub_protocol::tables::{ColumnKind, NewCell, TableCard, TableCell, TableChange};
 use hub_web::ApiError;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, Postgres, QueryBuilder};
 use uuid::Uuid;
 
-use shape::{Column, Shape, quoted};
+pub use columns::type_of;
+pub use fields::{FieldAt, NewField, Planned, Thing, Things, plan, says, thing_in, things_called, write};
+pub use from_facts::take_over_facts;
+pub use routes::router;
+use shape::{Column, Of, Shape, quoted};
 
 /// Nobody waits longer for a page.
 const LONGEST: Duration = Duration::from_secs(10);
@@ -70,33 +77,6 @@ fn refused(words: impl Into<String>) -> TableError {
     TableError::Refused(words.into())
 }
 
-/// The tables that somebody could look for, those of the hub last. `of` is whose database it is.
-pub async fn all(home: &Home, of: Audience) -> Result<Vec<TableCard>> {
-    let mut connection = sql::connect(home, LONGEST, "UTC").await?;
-    let mut cards = shape::cards(&mut connection, home, of).await?;
-    cards.sort_by_key(|card| (card.is_from_hub, card.title.to_lowercase()));
-    Ok(cards)
-}
-
-/// The rows of one table that somebody wants to see. `zone` is where they are.
-pub async fn open(home: &Home, of: Audience, name: &str, view: &TableView, zone: &str) -> Result<TableRows> {
-    let mut connection = connect(home, zone).await?;
-    let shape = shape::of(&mut connection, home, of, name).await?;
-    let mut tx = connection.begin_with("begin read only").await?;
-    let count = match view.find.trim() {
-        "" => shape.card.rows,
-        find => {
-            let mut query = QueryBuilder::<Postgres>::new(format!("select count(*) from {}", quoted(name)));
-            only(&mut query, find);
-            query.build_query_scalar::<i64>().fetch_one(&mut *tx).await? as u64
-        }
-    };
-    let rows = rows(&mut tx, &shape, view).await?;
-    let can_change = !shape.card.is_from_hub && shape.is_table;
-    let columns = shape.columns.iter().filter(|column| column.is_shown()).map(|column| column.shown.clone()).collect();
-    Ok(TableRows { card: shape.card, columns, rows, count, can_change })
-}
-
 async fn connect(home: &Home, zone: &str) -> Result<hub_home::HomeConnection> {
     let mut connection = sql::connect(home, LONGEST, zone).await?;
     // The day comes first in most of the world, and nobody writes the month first with dots.
@@ -104,36 +84,55 @@ async fn connect(home: &Home, zone: &str) -> Result<hub_home::HomeConnection> {
     Ok(connection)
 }
 
-/// Those with these words, wherever they stand.
-fn only(query: &mut QueryBuilder<Postgres>, find: &str) {
+/// Those with these words, wherever they stand. It goes on with a condition.
+fn only(query: &mut QueryBuilder<Postgres>, shape: &Shape, find: &str) {
     let find = find.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
-    query.push(" t where t::text ilike ").push_bind(format!("%{find}%"));
+    query.push(format!(" and {} ilike ", shape.whole())).push_bind(format!("%{find}%"));
 }
 
-async fn rows(connection: &mut PgConnection, shape: &Shape, view: &TableView) -> Result<Vec<TableRow>> {
+/// The one with this key, if it is there.
+async fn only_row(connection: &mut PgConnection, shape: &Shape, key: &[String]) -> Result<Option<Cells>> {
+    let rows = read(connection, shape, Rows::All, |query| shape.this_row(query, key)).await?;
+    Ok(rows.into_iter().next().map(|(_, cells)| cells))
+}
+
+type Cells = Vec<TableCell>;
+
+/// Which rows to read.
+enum Rows<'a> {
+    /// Those that the end of the query says.
+    All,
+    /// What there is about these things, also if it is only what was added to them.
+    About(&'a [Uuid]),
+}
+
+/// Rows with what tells them from all others. `which` ends the query.
+async fn read(
+    connection: &mut PgConnection,
+    shape: &Shape,
+    rows: Rows<'_>,
+    which: impl FnOnce(&mut QueryBuilder<Postgres>) -> Result<()>,
+) -> Result<Vec<(Vec<String>, Cells)>> {
     let columns: Vec<&Column> = shape.columns.iter().filter(|column| column.is_shown()).collect();
-    let keys: Vec<&Column> = shape.columns.iter().filter(|column| column.is_key).collect();
+    let keys = shape.columns.iter().filter(|column| column.is_key);
     let mut query = QueryBuilder::<Postgres>::new("select array[");
-    let key = keys.iter().map(|column| format!("t.{}::text", quoted(&column.shown.name)));
-    query.push(key.collect::<Vec<_>>().join(", ")).push("]::text[], array[");
+    let key: Vec<String> = match rows {
+        Rows::All => keys.map(|column| format!("{}::text", column.called())).collect(),
+        Rows::About(_) => vec!["s.id::text".into()],
+    };
+    query.push(key.join(", ")).push("]::text[], array[");
     let long = LONGEST_CELL + 1;
-    let cell = columns.iter().map(|column| format!("left(t.{}::text, {long})", quoted(&column.shown.name)));
+    let cell = columns.iter().map(|column| format!("left({}::text, {long})", column.called()));
     query.push(cell.collect::<Vec<_>>().join(", ")).push("]::text[], array[");
     // What people call a thing says more than its id.
     let names = columns.iter().filter(|column| column.shown.kind == ColumnKind::Thing);
-    let names =
-        names.map(|column| format!("(select e.name from entities e where e.id = t.{})", quoted(&column.shown.name)));
-    query.push(names.collect::<Vec<_>>().join(", ")).push("]::text[] from ").push(quoted(&shape.card.name));
-    match view.find.trim() {
-        "" => query.push(" t"),
-        find => {
-            only(&mut query, find);
-            &mut query
-        }
-    };
-    query.push(format!(" order by {}", shape.order(view)));
-    let most = view.most.unwrap_or(TABLE_ROWS).min(MOST_TABLE_ROWS);
-    query.push(" limit ").push_bind(most as i64).push(" offset ").push_bind(view.from as i64);
+    let names = names.map(|column| shape::name_of(&column.called()));
+    query.push(names.collect::<Vec<_>>().join(", ")).push("]::text[] from ");
+    match rows {
+        Rows::All => drop(query.push(shape.rows())),
+        Rows::About(things) => shape.rows_about(&mut query, things),
+    }
+    which(&mut query)?;
     let found: Vec<(Vec<String>, Vec<Option<String>>, Vec<Option<String>>)> =
         query.build_query_as().fetch_all(connection).await?;
     let rows = found.into_iter().map(|(key, cells, names)| {
@@ -145,51 +144,71 @@ async fn rows(connection: &mut PgConnection, shape: &Shape, view: &TableView) ->
                 (None, _) => None,
             };
             let is_cut = is.as_ref().is_some_and(|text| text.chars().nth(LONGEST_CELL).is_some());
-            TableCell { reads: reads.filter(|reads| Some(reads) != is.as_ref()), is, is_cut }
+            TableCell { reads: reads.filter(|reads| Some(reads) != is.as_ref()), is, is_cut, ..TableCell::default() }
         });
-        TableRow { key, cells: cells.collect() }
+        (key, cells.collect())
     });
     Ok(rows.collect())
 }
 
 /// Where the values of a row are from, the latest first. Each one names its columns as people read them, and comes with
 /// whether these are all that the row says.
-pub async fn origins(home: &Home, of: Audience, name: &str, key: &[String], zone: &str) -> Result<Vec<(Origin, bool)>> {
+pub async fn origins(home: &Home, name: &str, key: &[String], zone: &str) -> Result<Vec<(Origin, bool)>> {
     let mut connection = connect(home, zone).await?;
-    let shape = shape::of(&mut connection, home, of, name).await?;
-    let mut query = QueryBuilder::<Postgres>::new(format!("select hub.as_kept(t)::text from {} t", quoted(name)));
-    shape.this_row(&mut query, key)?;
-    let row: String = query.build_query_scalar().fetch_optional(&mut *connection).await?.ok_or(TableError::NotFound)?;
-    drop(connection);
-    let says: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&row).unwrap_or_default();
-    let shown = |name: &str| {
-        let is_it = |column: &&Column| column.shown.name == name && column.is_shown() && !column.is_key;
-        shape.columns.iter().find(is_it)
-    };
-    let is_said = |name: &String| says.get(name).is_some_and(|value| !value.is_null()) && shown(name).is_some();
-    let said = says.keys().filter(|name| is_said(name)).count();
-    let origins = home.origins(name, &row).await.map_err(Trouble::Home)?;
-    let origins = origins.into_iter().map(|mut origin| {
-        let columns: Vec<&Column> = origin.columns.iter().filter_map(|name| shown(name)).collect();
-        let is_all = columns.len() >= said;
-        origin.columns = columns.into_iter().map(|column| column.shown.title.clone()).collect();
+    let shape = shape::of(&mut connection, home, name).await?;
+    let added = shape.details.as_ref().filter(|details| details.is_there).map(|details| details.table.as_str());
+    let (mut said, mut all) = (0, Vec::new());
+    for (part, table) in [(Of::Table, Some(name)), (Of::Details, added)] {
+        let Some(table) = table else { continue };
+        let mut query = QueryBuilder::<Postgres>::new(format!("select hub.as_kept(t)::text from {} t", quoted(table)));
+        shape.this_row(&mut query, key)?;
+        let row: Option<String> = query.build_query_scalar().fetch_optional(&mut *connection).await?;
+        let Some(row) = row else {
+            if part == Of::Table {
+                return Err(TableError::NotFound);
+            }
+            continue;
+        };
+        let says: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&row).unwrap_or_default();
+        let shown = |name: &str| {
+            let is_it = |column: &&Column| {
+                (column.of, &*column.shown.name) == (part, name) && column.is_shown() && !column.is_key
+            };
+            shape.columns.iter().find(is_it)
+        };
+        said += says.iter().filter(|(name, value)| !value.is_null() && shown(name).is_some()).count();
+        for mut origin in home.origins(table, &row).await.map_err(Trouble::Home)? {
+            let titles = origin.columns.iter().filter_map(|name| shown(name)).map(|column| column.shown.title.clone());
+            origin.columns = titles.collect();
+            all.push(origin);
+        }
+    }
+    all.sort_by_key(|origin| std::cmp::Reverse(origin.at));
+    let whether_all = |origin: Origin| {
+        let is_all = origin.columns.len() >= said;
         (origin, is_all)
-    });
-    Ok(origins.collect())
+    };
+    Ok(all.into_iter().map(whether_all).collect())
 }
 
 /// Changes something in the name of whoever is behind the work that runs now.
-pub async fn change(home: &Home, of: Audience, name: &str, change: &TableChange, zone: &str) -> Result<()> {
+pub async fn change(home: &Home, name: &str, change: &TableChange, zone: &str) -> Result<()> {
     let mut connection = connect(home, zone).await?;
-    let shape = shape::of(&mut connection, home, of, name).await?;
+    let mut shape = shape::of(&mut connection, home, name).await?;
     if let TableChange::Explain { column, about } = change {
         return explain(&mut connection, &shape, column.as_deref(), about).await;
     }
-    if shape.card.is_from_hub || !shape.is_table {
+    let mut tx = connection.begin().await?;
+    if shape.card.is_from_hub {
+        shape = added(&mut tx, home, &shape, change).await?;
+    }
+    if !shape.is_table {
         return Err(refused("This table can't be edited here"));
     }
-    let table = quoted(name);
-    let mut tx = connection.begin().await?;
+    let table = quoted(&shape.card.name);
+    if columns::change(&mut tx, &shape, change).await? {
+        return Ok(tx.commit().await?);
+    }
     let change = &with_ids(&mut tx, &shape, change).await?;
     let changed = match change {
         TableChange::Add { cells } => {
@@ -239,7 +258,7 @@ pub async fn change(home: &Home, of: Audience, name: &str, change: &TableChange,
             shape.this_row(&mut query, key)?;
             query.build().execute(&mut *tx).await
         }
-        TableChange::Explain { .. } => return Ok(()),
+        _ => return Ok(()),
     };
     match changed {
         Ok(done) if done.rows_affected() == 0 => Err(TableError::Changed),
@@ -251,13 +270,55 @@ pub async fn change(home: &Home, of: Audience, name: &str, change: &TableChange,
     }
 }
 
+/// The table that a change of one of the hub is about, which is the one with what was added to it.
+async fn added(tx: &mut PgConnection, home: &Home, shape: &Shape, change: &TableChange) -> Result<Shape> {
+    let no = || refused("This table can't be edited here");
+    let details = shape.details.as_ref().ok_or_else(no)?;
+    match change {
+        TableChange::AddColumn { title, .. } => {
+            // Two columns next to each other can't have the same name for people.
+            columns::new_name(shape, title)?;
+        }
+        TableChange::RenameColumn { column, title } => {
+            // One of the hub in the same table can have that name.
+            if TableCard::name_of(title) != shape.own_column(column)?.shown.name {
+                columns::new_name(shape, title)?;
+            }
+        }
+        TableChange::RemoveColumn { column } => drop(shape.own_column(column)?),
+        TableChange::Set { cells, .. } => {
+            for cell in cells {
+                let column = &shape.column(&cell.now.column)?.shown;
+                if !column.is_own {
+                    return Err(refused(format!("“{}” can't be edited here", column.title)));
+                }
+            }
+        }
+        _ => return Err(no()),
+    }
+    if !details.is_there {
+        for statement in making_details_of(&shape.card.name) {
+            sqlx::raw_sql(AssertSqlSafe(statement)).execute(&mut *tx).await?;
+        }
+        home.announce_new_tables(tx).await.map_err(Trouble::Home)?;
+    }
+    if let TableChange::Set { key, .. } = change {
+        let mut row =
+            QueryBuilder::<Postgres>::new(format!("insert into {} (id) select t.id from ", quoted(&details.table)));
+        row.push(format!("{} t", quoted(&shape.card.name)));
+        shape.this_row(&mut row, key)?;
+        row.push(" on conflict (id) do nothing").build().execute(&mut *tx).await?;
+    }
+    shape::alone(tx, home, &details.table).await
+}
+
 /// The same change with the id of everything that somebody has called by its name.
 async fn with_ids(connection: &mut PgConnection, shape: &Shape, change: &TableChange) -> Result<TableChange> {
     let mut change = change.clone();
     let cells: Vec<&mut NewCell> = match &mut change {
         TableChange::Add { cells } => cells.iter_mut().collect(),
         TableChange::Set { cells, .. } => cells.iter_mut().map(|cell| &mut cell.now).collect(),
-        TableChange::Remove { .. } | TableChange::Explain { .. } => Vec::new(),
+        _ => Vec::new(),
     };
     for cell in cells {
         let is_thing = |column: &&Column| column.shown.name == cell.column && column.shown.kind == ColumnKind::Thing;
@@ -303,8 +364,12 @@ async fn explain(connection: &mut PgConnection, shape: &Shape, column: Option<&s
     let about = about.split_whitespace().collect::<Vec<_>>().join(" ");
     let on = match column {
         Some(column) => {
-            let column = shape.columns.iter().find(|one| one.shown.name == column).ok_or(TableError::NotFound)?;
-            format!("column {}.{}", quoted(&shape.card.name), quoted(&column.shown.name))
+            let column = shape.column(column)?;
+            let table = match (column.of, &shape.details) {
+                (Of::Details, Some(details)) => &details.table,
+                _ => &shape.card.name,
+            };
+            format!("column {}.{}", quoted(table), quoted(&column.shown.name))
         }
         None => format!("{} {}", if shape.is_table { "table" } else { "view" }, quoted(&shape.card.name)),
     };

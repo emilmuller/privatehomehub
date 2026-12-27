@@ -118,13 +118,27 @@ async fn changes_can_be_undone_next_to_those_of_others() {
     assert_eq!(undo(&home, &recorded).await, 0);
     assert!(!state("chores").await.concat().contains("Oven") && !state("steps").await.concat().contains("Scrub"));
 
+    // A new column goes with what was written into it, but not if somebody else has used it since.
+    for (more, stayed) in [("", 0), ("update chores set room = 'Cellar' where what = 'Garage'", 1)] {
+        let recorded =
+            change(&home, "alter table chores add room text; update chores set room = 'Attic' where what = 'Attic'");
+        let recorded = recorded.await.unwrap();
+        if !more.is_empty() {
+            run(more).await;
+        }
+        assert_eq!(undo(&home, &recorded).await, stayed);
+        assert_eq!(state("chores").await.concat().contains("room"), stayed > 0);
+    }
+
     // Nobody keeps what is too much, and nothing is kept when nobody asked for it.
     assert_eq!(change(&home, "insert into loose select 'z', n from generate_series(1, 3000) n").await, None);
     run("delete from loose").await;
 
-    assert!(undo::can_undo("Create  table x (id int)") && undo::can_undo("-- more\nupdate x set y = 1"));
+    for statement in ["Create  table x (id int)", "-- more\nupdate x set y = 1", "alter table x add y int"] {
+        assert!(undo::can_undo(statement), "{statement}");
+    }
     for statement in
-        ["drop table x", "alter table x add y int", "truncate x", "do $$ $$", "create function f()", "call p()"]
+        ["drop table x", "alter table x drop y", "truncate x", "do $$ $$", "create function f()", "call p()"]
     {
         assert!(!undo::can_undo(statement), "{statement}");
     }

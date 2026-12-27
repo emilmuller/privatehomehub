@@ -84,6 +84,7 @@ pub fn open_group(id: Uuid, window: &mut Window, cx: &mut App) {
         part: None,
         at: None,
         audience: Audience::Circle(id),
+        spot: None,
     };
     if let Some(go) = group.way(cx) {
         go(window, cx);

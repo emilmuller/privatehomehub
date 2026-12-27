@@ -24,14 +24,19 @@ pub const MAIL_SETTINGS: Section =
         .setting()
         .parts(&[
             Part::of(Topic::Mailboxes.name(), ENVELOPE)
+                .also("add gmail, add outlook, add email account, signature, signatur")
                 .entered(|window, cx| Settings::enter(Topic::Mailboxes, window, cx)),
             Part::of(Topic::Rules.name(), Icon::Named("filter"))
+                .also("block sender, spam, junk, filter emails, sort emails")
                 .entered(|window, cx| Settings::enter(Topic::Rules, window, cx)),
             Part::of(Topic::Subscriptions.name(), ENVELOPE)
+                .also("unsubscribe, newsletters, too many emails, ads, nyhetsbrev, reklame")
                 .entered(|window, cx| Settings::enter(Topic::Subscriptions, window, cx)),
             Part::of(Topic::Templates.name(), Icon::Notes)
                 .entered(|window, cx| Settings::enter(Topic::Templates, window, cx)),
-            Part::of(Topic::Replies.name(), ENVELOPE).entered(|window, cx| Settings::enter(Topic::Replies, window, cx)),
+            Part::of(Topic::Replies.name(), ENVELOPE)
+                .also("vacation reply, out of office, on holiday, autosvar")
+                .entered(|window, cx| Settings::enter(Topic::Replies, window, cx)),
         ]);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

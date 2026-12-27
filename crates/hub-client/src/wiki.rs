@@ -1,7 +1,7 @@
 use hub_protocol::{
     Audience,
     screens::{Look, Touch},
-    tables::{RowOrigin, TableCard, TableChange, TableChanged, TableRows, TableView},
+    tables::{RowOrigin, TableChange, TableChanged},
     wiki::{
         AppliesTo, BringWikiPage, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage,
         SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
@@ -25,18 +25,6 @@ impl Session {
     /// A page for whoever only reads text: what its blocks of data show is written in the lines.
     pub async fn wiki_page_as_text(&self, of: Audience, id: Uuid) -> Result<WikiPage, Error> {
         self.get(&format!("{}&as_text=true", here(&format!("/wiki/{of}/pages/{id}")))).await
-    }
-
-    /// The tables of all databases that this person can see.
-    pub async fn wiki_tables(&self) -> Result<Vec<TableCard>, Error> {
-        self.get("/wiki/tables").await
-    }
-
-    /// A part of one of them.
-    pub async fn wiki_table(&self, of: Audience, name: &str, view: &TableView) -> Result<TableRows, Error> {
-        let address = here(&format!("/wiki/{of}/table"));
-        let response = self.send(Method::GET, &address, |request| request.query(&[("name", name)]).query(view)).await?;
-        Ok(response.json().await?)
     }
 
     /// Where the values of a row are from. `key` tells it from all others, as it stands beside the row.

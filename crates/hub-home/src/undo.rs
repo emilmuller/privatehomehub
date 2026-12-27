@@ -6,12 +6,13 @@
 
 use std::collections::{HashMap, HashSet};
 
+use hub_postgres::quote_name;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, FromRow, PgConnection};
 use uuid::Uuid;
 
-use crate::sql::starts_with;
+use crate::{columns::gets_columns, sql::starts_with};
 
 /// More than that is not a small change any more. It would take as long to undo as a restore point.
 const MOST_ROWS: usize = 2000;
@@ -22,6 +23,9 @@ const MOST_LETTERS: usize = 4_000_000;
 pub struct Recorded {
     /// The tables it created.
     pub tables: Vec<String>,
+    /// Those that it gave to other tables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<NewColumn>,
     /// In the order in which it happened.
     pub rows: Vec<Change>,
 }
@@ -65,6 +69,13 @@ impl Recorded {
         };
         self.rows.iter().filter_map(id)
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, FromRow)]
+pub struct NewColumn {
+    #[sqlx(rename = "tab")]
+    pub table: String,
+    pub name: String,
 }
 
 /// Columns that only say when a row was changed.
@@ -116,6 +127,7 @@ pub(crate) const FUNCTIONS: &str = "
         if target is null then
             return false;
         end if;
+        perform hub.bring_columns_back(tab, was);
         if became is null then
             select string_agg(quote_ident(a.attname), ', ') into names from pg_attribute a
             where a.attrelid = target and a.attnum > 0 and not a.attisdropped and a.attgenerated = '' and was ? a.attname;
@@ -185,9 +197,15 @@ pub(crate) const TRIGGERS: &str = "
 const TABLES: &str = "select relname::text from pg_class
     where relnamespace = 'public'::regnamespace and relkind in ('r', 'p') and not relispartition order by oid";
 
+const COLUMNS: &str = "select c.relname::text as tab, a.attname::text as name from pg_class c
+    join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+    where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p') and not c.relispartition
+    order by c.oid, a.attnum";
+
 /// What is there before the work begins.
 pub struct Recording {
     tables: Vec<String>,
+    columns: HashSet<NewColumn>,
 }
 
 /// A table that a transaction has made, for telling people about it.
@@ -221,12 +239,12 @@ pub async fn new_tables(tx: &mut PgConnection, names: &[String], most: usize) ->
     Ok(all)
 }
 
-/// Whether these changes can be undone row by row. What changes the shape of the database cannot, except for new tables,
-/// and neither can programs, because nobody knows what they do.
+/// Whether these changes can be undone row by row. What changes the shape of the database cannot, except for new tables and
+/// columns, and neither can programs, because nobody knows what they do.
 pub fn can_undo(statement: &str) -> bool {
     const ROWS: &[&str] = &["insert", "update", "delete", "merge", "with", "select"];
     const NEW: &[&str] = &["create table", "create index", "create unique index", "comment on"];
-    starts_with(statement, ROWS) || starts_with(statement, NEW)
+    starts_with(statement, ROWS) || starts_with(statement, NEW) || gets_columns(statement).is_some()
 }
 
 /// The names of all tables that are there now.
@@ -237,6 +255,7 @@ pub async fn tables(tx: &mut PgConnection) -> sqlx::Result<Vec<String>> {
 /// Writes down everything that this transaction changes from now on.
 pub async fn record(tx: &mut PgConnection) -> sqlx::Result<Recording> {
     let tables = tables(tx).await?;
+    let columns = sqlx::query_as(COLUMNS).fetch_all(&mut *tx).await?.into_iter().collect();
     sqlx::raw_sql(
         "create temp table hub_recorded
             (id bigint generated always as identity, tab text not null, was jsonb, became jsonb) on commit drop;
@@ -244,7 +263,7 @@ pub async fn record(tx: &mut PgConnection) -> sqlx::Result<Recording> {
     )
     .execute(tx)
     .await?;
-    Ok(Recording { tables })
+    Ok(Recording { tables, columns })
 }
 
 impl Recorded {
@@ -255,7 +274,7 @@ impl Recorded {
             was: change.became.clone(),
             became: change.was.clone(),
         };
-        Self { tables: vec![], rows: self.rows.iter().rev().map(turned).collect() }
+        Self { rows: self.rows.iter().rev().map(turned).collect(), ..Self::default() }
     }
 }
 
@@ -269,6 +288,8 @@ impl Recording {
             // It had no trigger while it was filled.
             sqlx::query("select hub.record_table($1)").bind(table).execute(&mut *tx).await?;
         }
+        let mut columns: Vec<NewColumn> = sqlx::query_as(COLUMNS).fetch_all(&mut *tx).await?;
+        columns.retain(|column| !self.columns.contains(column) && !tables.contains(&column.table));
         let (count, letters): (i64, i64) = sqlx::query_as(
             "select count(*), coalesce(sum(length(concat(was, became))), 0)::bigint from pg_temp.hub_recorded",
         )
@@ -278,12 +299,12 @@ impl Recording {
             return Ok(None);
         }
         let rows = sqlx::query_as("select tab, was::text, became::text from pg_temp.hub_recorded order by id");
-        Ok(Some(Recorded { tables, rows: rows.fetch_all(tx).await? }))
+        Ok(Some(Recorded { tables, columns, rows: rows.fetch_all(tx).await? }))
     }
 }
 
 /// Puts everything back in one transaction. Returns how many changes had to stay, because somebody has changed the same
-/// things since, and drops new tables only when nobody uses them.
+/// things since, and drops new tables and columns only when nobody uses them.
 pub async fn undo(tx: &mut PgConnection, recorded: &Recorded) -> sqlx::Result<usize> {
     let mut stayed = 0;
     let keys = keys(tx).await?;
@@ -316,6 +337,9 @@ pub async fn undo(tx: &mut PgConnection, recorded: &Recorded) -> sqlx::Result<us
         }
         left = later;
     }
+    for column in recorded.columns.iter().rev() {
+        stayed += usize::from(!drop_unused(tx, column).await?);
+    }
     for table in recorded.tables.iter().rev() {
         let drop = "
             do $$
@@ -343,6 +367,33 @@ pub async fn undo(tx: &mut PgConnection, recorded: &Recorded) -> sqlx::Result<us
         stayed += usize::from(is_there);
     }
     Ok(stayed)
+}
+
+/// Whether it is gone, which it is not as long as there is something in it apart from what every row has there.
+async fn drop_unused(tx: &mut PgConnection, NewColumn { table, name }: &NewColumn) -> sqlx::Result<bool> {
+    let usual: Option<Option<String>> = sqlx::query_scalar(
+        "select pg_get_expr(d.adbin, d.adrelid) from pg_attribute a
+             left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+         where a.attrelid = to_regclass(format('public.%I', $1::text)) and a.attname = $2 and not a.attisdropped",
+    )
+    .bind(table)
+    .bind(name)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(usual) = usual else { return Ok(true) };
+    let (table, name) = (quote_name(table), quote_name(name));
+    let usual = usual.unwrap_or_else(|| "null".into());
+    let is_used = format!("select exists (select from public.{table} where {name} is distinct from ({usual}))");
+    if sqlx::query_scalar(AssertSqlSafe(is_used)).fetch_one(&mut *tx).await? {
+        return Ok(false);
+    }
+    // A view can have been made of it since.
+    let drop = format!(
+        "do $drop$ begin alter table public.{table} drop column {name};
+         exception when dependent_objects_still_exist then null; end $drop$"
+    );
+    sqlx::raw_sql(AssertSqlSafe(drop)).execute(tx).await?;
+    Ok(true)
 }
 
 async fn put_back(tx: &mut PgConnection, Change { table, was, became }: &Change) -> sqlx::Result<Option<bool>> {
@@ -400,7 +451,7 @@ mod tests {
     }
 
     fn recorded(rows: impl IntoIterator<Item = Change>) -> Recorded {
-        Recorded { tables: Vec::new(), rows: rows.into_iter().collect() }
+        Recorded { rows: rows.into_iter().collect(), ..Recorded::default() }
     }
 
     #[test]

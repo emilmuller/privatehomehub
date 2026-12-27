@@ -24,6 +24,7 @@ pub const BACKGROUND: Section = Section::new("background", "Background", Icon::N
 })
 .seen(Seen::App)
 .setting()
+.also("wallpaper, picture behind, desktop picture, home picture, bakgrunn, bakgrunnsbilde")
 .parts(&[PHOTO, SCENE]);
 
 const PHOTO: Part = Part::of(OF_THE_DAY, Icon::Photos);

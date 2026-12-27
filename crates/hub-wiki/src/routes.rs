@@ -9,7 +9,7 @@ use hub_home::Home;
 use hub_protocol::{
     Audience,
     screens::{Look, Touch},
-    tables::{RowOrigin, TableCard, TableChange, TableChanged, TableRows, TableView},
+    tables::{RowOrigin, TableChange, TableChanged},
     wiki::{
         AppliesTo, BringWikiPage, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaidIn, SaveWikiPage,
         SavedWikiPage, SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
@@ -72,8 +72,7 @@ pub fn router(gate: Gate, wikis: Wikis, home: Home) -> Router {
         .route("/wiki/{of}/pages/{id}/lines/{line}", post(look))
         .route("/wiki/{of}/pages/{id}/versions/{version}", post(go_back))
         .route("/wiki/{of}/sources", post(add_source))
-        .route("/wiki/tables", get(tables))
-        .route("/wiki/{of}/table", get(table).post(change_table))
+        .route("/wiki/{of}/table", post(change_table))
         .route("/wiki/{of}/table/origins", get(origins))
         .route("/wiki/{of}/memos/{id}", delete(forget))
         .route("/wiki/{of}/questions/{id}", post(accept).delete(settle_question))
@@ -159,31 +158,10 @@ async fn look(
     Ok(Json(wiki.look(visit, line, touch).await?))
 }
 
-/// The tables of everybody whose wiki this person reads.
-async fn tables(State(wikis): State<Wikis>, me: SignedIn) -> Result<Json<Vec<TableCard>>> {
-    let mut cards = Vec::new();
-    for wiki in wikis.all_of(me.user_id, me.person_id).await? {
-        cards.extend(wiki.tables().await?);
-    }
-    Ok(Json(cards))
-}
-
 /// By its name in the database, which can have any letters.
 #[derive(Deserialize)]
 struct Named {
     name: String,
-}
-
-async fn table(
-    State(wikis): State<Wikis>,
-    me: SignedIn,
-    Path(of): Path<Audience>,
-    Query(Named { name }): Query<Named>,
-    Query(view): Query<TableView>,
-    Query(here): Query<Here>,
-) -> Result<Json<TableRows>> {
-    let wiki = wikis.of(of, me.user_id, me.person_id).await?;
-    Ok(Json(wiki.table(&name, &view, here.time_zone).await?))
 }
 
 async fn change_table(
