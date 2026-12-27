@@ -25,7 +25,7 @@ use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, Changeable, Faces, FormGroup, Icon, Link, Notice, PAGE_EDGE, Scrolls,
     StyledText, Tone, Toolbar, flyout, form_block, page_width, pt, screen_about, smooth, switch, wide,
 };
-use hub_views::people::{Rights, is_young, looked_after_by, relation, role_in_words};
+use hub_views::people::{NO_ACCOUNT, Rights, is_young, looked_after_by, relation, role_in_words};
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
@@ -230,7 +230,7 @@ impl Person {
                 let day = TimeZone::system().to_datetime(removed.at).strftime("%-d %B %Y");
                 Some(format!("Account removed on {day}"))
             }
-            None => looked_after_by(person, people, me.person.id).or_else(|| Some("No account".to_owned())),
+            None => looked_after_by(person, people, me.person.id).or_else(|| Some(NO_ACCOUNT.to_owned())),
         };
         let relation = self.contacts.ready().and_then(|contacts| relation(self.id, contacts));
         let relation = if is_me { Some("You".to_owned()) } else { relation };
