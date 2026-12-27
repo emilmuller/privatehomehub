@@ -309,7 +309,6 @@ PUT,DELETE /backups/home
 GET /backups/offers
 GET,PUT /backups/recovery-key
 POST /backups/{id}/bring-back
-POST /circles/waiting/{person}
 POST /computers/arrive
 POST /computers/arrive/{id}
 POST /computers/arrive/{id}/number
