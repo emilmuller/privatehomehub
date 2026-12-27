@@ -12,7 +12,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Copyable, Field, Icon, Notice, Segmented, StyledText, Tone, close_dialog,
-    dialog_buttons, dialog_content_above, expect_height, open_dialog, row, smooth,
+    dialog_buttons, dialog_content_above, expect_height, open_dialog, row, row_icon, smooth,
 };
 
 const WHOSE: &[&str] = &["Tailscale", "Your own"];
@@ -48,7 +48,7 @@ pub fn web_address(setup: &WebAddressSetup, cx: &App) -> impl IntoElement + use<
     });
     let style = cx.style();
     let color = if is_wrong { style.colors.critical } else { style.colors.text_secondary };
-    row(Icon::Globe.size(px(24.)).text_color(color), "Web address", words, change.into_iter().collect(), false, cx)
+    row(row_icon(Icon::Globe, cx).text_color(color), "Web address", words, change.into_iter().collect(), false, cx)
 }
 
 fn plain(address: &str) -> &str {

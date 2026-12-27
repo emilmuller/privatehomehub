@@ -16,8 +16,8 @@ use hub_client::protocol::{Audience, DAYS_NOTES_ARE_KEPT, Post};
 use hub_day_ui::{Today, offered_about};
 use hub_files_ui::{Shelf, Shot};
 use hub_ui::{
-    ActiveStyle, Button, Icon, KeyboardFocus, Kind, Link, PAGE_EDGE, Picked, RightClickMenu, StyledText, high,
-    page_width, progress_ring_on, region, settling, smooth, wide,
+    ActiveStyle, Button, Icon, KeyboardFocus, Kind, Link, PAGE_EDGE, Picked, Reachable, RightClickMenu, StyledText,
+    high, page_width, progress_ring_on, region, settling, smooth, wide,
 };
 use hub_views::{
     notes::{in_full, pack, span},
@@ -339,6 +339,7 @@ impl WallView {
             .cursor_pointer()
             .hover(|this| this.bg(c.subtle_hover))
             .active(|this| this.bg(c.subtle_pressed))
+            .reachable(cx)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::New)))
             .child(Icon::Named("pin").size(px(16.)).text_color(c.text_secondary))
             .child(div().text_note(&style).child("Add a note for everyone at home, such as “Back at 5”"))

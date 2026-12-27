@@ -106,14 +106,13 @@ fn row(at: usize, row: &Row, zone: &TimeZone, columns: usize, on_pick: OnPick, c
         _ => weather::span(hour, words::clock(zone)),
     };
     let percent = |part: Option<f64>| part.map(|part| format!("{part:.0} %")).unwrap_or_default();
-    let falls = if hour.precipitation >= 0.05 { weather::millimetres(hour.precipitation) } else { String::new() };
-    let gusts = hour.gusts.map(|gusts| format!(" ({:.0})", gusts.round())).unwrap_or_default();
+    let falls = if hour.precipitation >= 0.05 { region().rain(hour.precipitation) } else { String::new() };
     let values = [
         region().temperature(hour.temperature),
         region().temperature(hour.feels_like()),
         falls,
         percent(hour.chance),
-        format!("{:.0}{gusts} m/s", hour.wind.round()),
+        region().wind(hour.wind, hour.gusts),
         percent(hour.humidity),
         hour.uv.filter(|uv| *uv >= 0.5).map(|uv| format!("{uv:.0}")).unwrap_or_default(),
     ];

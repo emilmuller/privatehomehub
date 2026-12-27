@@ -2,10 +2,10 @@
 //! templates and automatic replies.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, Context, Div, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, SharedString, Window, div, px};
 use hub_app::{Part, Section, Seen, go_to_and, go_to_part, keep_in};
 use hub_client::protocol::{Audience, mail::MailboxState};
-use hub_ui::{Button, Card, Icon, Segmented, empty_page, intro, motion::Appears, page, row};
+use hub_ui::{Button, Card, Icon, Segmented, empty_page, intro, leads_to, motion::Appears, page, row};
 
 use crate::{
     ENVELOPE, MAIL,
@@ -128,16 +128,16 @@ impl Settings {
             }
             let rows = all.iter().enumerate().map(|(index, mailbox)| {
                 let id = mailbox.id;
-                let open = Button::new(("mailbox", index), "Open").on_click(move |_, window, cx| {
-                    look_at_mailbox(id, window, cx);
-                });
                 let front = hub_accounts_ui::service_tile(&mailbox.service, px(20.), cx);
                 let words = match &mailbox.state {
                     MailboxState::SignIn { .. } => "Sign in again to continue syncing",
                     MailboxState::Trouble { .. } => "Can't sync right now",
                     MailboxState::Current | MailboxState::Fetching { .. } => &mailbox.service.name,
                 };
-                row(front, mailbox.address.clone(), words.to_owned(), vec![open.into_any_element()], index == 0, cx)
+                let address = mailbox.address.clone();
+                let line = row(front, address.clone(), words.to_owned(), vec![], index == 0, cx);
+                let open = move |_: &ClickEvent, window: &mut Window, cx: &mut App| look_at_mailbox(id, window, cx);
+                leads_to(line, ("mailbox", index), address, open, cx)
             });
             let rows = Card::new().flush().children(rows.collect::<Vec<_>>());
             div().flex().flex_col().gap(px(12.)).child(rows).child(div().flex().child(add())).into_any_element()

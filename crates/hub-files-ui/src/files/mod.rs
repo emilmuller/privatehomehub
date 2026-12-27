@@ -41,8 +41,8 @@ use hub_client::{
 };
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, StyledText, Tone, glass,
-    is_text, list_room, on_page, page_width, side_width, smooth, wide, with_list,
+    ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, Reachable, StyledText, Tone,
+    glass, is_text, list_room, on_page, page_width, side_width, smooth, wide, with_list,
 };
 use hub_views::{
     files::{
@@ -105,12 +105,12 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
         ask_for_files(window, cx);
     })
     .also("add document, save a paper, upload pdf, scan, store a contract, last opp"),
-    Create::of("New note", |window, cx| {
+    Create::of("New text file", |window, cx| {
         // Nobody sees where it goes before it is there, so only they can see it.
         keep_in(window, cx, Explorer::new).update(cx, |page, cx| {
             let place = Where::Top(Audience::Private);
             page.go(place.clone(), window, cx);
-            page.make_note_in(&place, cx);
+            page.make_text_file_in(&place, cx);
         });
     })
     .also("new document, write a document, write a letter, text file, word, nytt dokument, skriv et brev, notat"),
@@ -170,7 +170,7 @@ struct Step {
 /// A file that is getting another name where it stands.
 struct Renaming {
     id: Uuid,
-    /// It is a new note, and whoever has named it wants to write.
+    /// It is a new text file, and whoever has named it wants to write.
     is_new_note: bool,
     input: Entity<InputState>,
     _done: Subscription,
@@ -894,7 +894,14 @@ impl Render for Explorer {
                     cx.notify();
                 });
                 let notice = Notice::new(Tone::Critical, "Something went wrong").text(words);
-                div().id("trouble").px(px(16.)).pt(px(12.)).cursor_pointer().on_click(close).child(notice)
+                div()
+                    .id("trouble")
+                    .px(px(16.))
+                    .pt(px(12.))
+                    .cursor_pointer()
+                    .as_button("Dismiss", cx)
+                    .on_click(close)
+                    .child(notice)
             })))
             .child(div().flex_1().min_h_0().child(files));
         let top = self.toolbar(window, cx);

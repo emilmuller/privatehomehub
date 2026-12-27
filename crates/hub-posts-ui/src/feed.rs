@@ -17,8 +17,8 @@ use hub_app::{DraggedFiles, Loaded, every_minute, go_to_and, keep_in};
 use hub_client::{Source, protocol::Post};
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Icon, Notice, PAGE_EDGE, StyledText, Tone, Toolbar, empty_page, high, motion::Appears, progress_ring,
-    screen, smooth, with_bar,
+    ActiveStyle, Icon, Notice, PAGE_EDGE, Reachable, StyledText, Tone, Toolbar, empty_page, high, motion::Appears,
+    progress_ring, screen, smooth, with_bar,
 };
 use uuid::Uuid;
 
@@ -379,6 +379,7 @@ impl Feed {
             .active(|this| this.bg(c.accent_pressed))
             .text_strong(&style)
             .text_color(c.on_accent)
+            .reachable(cx)
             .on_click(cx.listener(|this, _, _, cx| this.go_up(cx)))
             .child(Icon::Up.size(px(14.)).plain().text_color(c.on_accent))
             .child(words);

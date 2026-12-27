@@ -33,7 +33,7 @@ use hub_client::{
 use hub_talk_ui::Conversation;
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, LEAST_FACE, Picked, Scrolls, Style, StyledText, Sure, TitleBar,
+    ActiveStyle, Avatar, Button, Icon, Kind, LEAST_FACE, Picked, Reachable, Scrolls, Style, StyledText, Sure, TitleBar,
     details_row, floats, foremost, high, menu_at,
     motion::{INSPECTOR, Moving, USUAL, follow, mix},
     on_glass, open_menu, over_photo, progress_ring_on, region, shortcut, smooth,
@@ -395,6 +395,7 @@ impl Viewer {
                 .border_color(faint(if unknown { 0.6 } else { 0.92 }))
                 .hover(|this| this.border_color(white()).bg(faint(0.08)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .reachable(cx)
                 .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
                     cx.stop_propagation();
                     if spot.tag.is_none() {
@@ -982,6 +983,7 @@ impl Viewer {
             .hover(|this| this.bg(white()))
             .active(|this| this.bg(faint(0.8)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .reachable(cx)
             .on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.play(cx);
@@ -1336,7 +1338,7 @@ impl Viewer {
                 this.with_document(cx, |_, within, cx| open_document(within, cx));
             }));
             let find = find.on_click(cx.listener(|this, _, _, cx| this.with_document(cx, show_document)));
-            div().ml(px(-10.)).mt(px(-12.)).child(div().flex().child(open)).child(div().flex().child(find))
+            div().ml(-Button::EDGE).mt(px(-12.)).child(div().flex().child(open)).child(div().flex().child(find))
         });
         let about = file.within.as_ref().map(|within| within.about.clone()).filter(|about| !about.is_empty());
         div()
@@ -1358,7 +1360,7 @@ impl Viewer {
                 div().child(div().text_body(style).text_color(style.colors.text_secondary).child(words)).child(
                     div()
                         .mt(px(10.))
-                        .ml(px(-10.))
+                        .ml(-Button::EDGE)
                         .child(keep("keep-home", "Save a shared copy", Audience::Home, Icon::People))
                         .child(keep("keep-mine", "Save a private copy", Audience::Private, Icon::Lock)),
                 ),
@@ -1446,7 +1448,7 @@ impl Viewer {
                         .child(
                             div()
                                 .mt(px(6.))
-                                .ml(px(-10.))
+                                .ml(-Button::EDGE)
                                 .flex()
                                 .flex_wrap()
                                 .child(self.add_who.clone())
@@ -1466,13 +1468,13 @@ impl Viewer {
                                 .child(Icon::Album.size(px(16.)).text_color(c.accent_text))
                                 .child(album.name.clone())
                         })))
-                        .child(div().mt(px(6.)).ml(px(-10.)).flex().child(add_album)),
+                        .child(div().mt(px(6.)).ml(-Button::EDGE).flex().child(add_album)),
                 )
                 .child(
                     div()
                         .child(part("To-do"))
                         .child(smooth("tasks").in_gap(px(10.)).children(tasks))
-                        .child(div().mt(px(6.)).ml(px(-10.)).flex().child(add_to_do_button(source, ""))),
+                        .child(div().mt(px(6.)).ml(-Button::EDGE).flex().child(add_to_do_button(source, ""))),
                 )
                 .children(attached_to)
                 .child(self.said(&style))
@@ -1491,7 +1493,7 @@ impl Viewer {
                         .child(details_row("Visible to", div().flex().child(access), &style))
                         .child(
                             div()
-                                .ml(px(-10.))
+                                .ml(-Button::EDGE)
                                 .flex()
                                 .flex_wrap()
                                 .child(
@@ -1586,6 +1588,7 @@ impl Viewer {
                         .p(px(5.))
                         .bg(c.accent_ground)
                         .hover(|this| this.bg(c.accent_hover))
+                        .reachable(cx)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let right = right.clone();
                             this.call(cx, async move |session: Session, file| {
@@ -1605,6 +1608,7 @@ impl Viewer {
                     .opacity(0.35)
                     .group_hover("tag", |this| this.opacity(1.))
                     .hover(|this| this.bg(c.subtle_hover))
+                    .reachable(cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.call(cx, async move |session: Session, file| session.remove_tag(file, id).await);
                     }))

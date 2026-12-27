@@ -6,9 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, EventEmitter, Focusable, SharedString, Task, Window, div, px};
 use hub_client::{Error, Hub, Session, browser::Approval, protocol::in_browser::APPROVAL_LASTS};
 use hub_tasks::timeout;
-use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Card, Field, Icon, Notice, StyledText, Tone, progress_ring, smooth,
-};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Card, Field, Icon, Notice, StyledText, Tone, progress_ring, smooth};
 
 pub struct SignIn {
     username: Entity<InputState>,

@@ -3,7 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, failure, passkeys};
-use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, Picked, Tone, row, smooth};
+use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, Picked, Tone, row, row_icon, smooth};
 
 use crate::{
     code::ChooseCode,
@@ -93,7 +93,7 @@ impl Here {
     /// How the user comes in on this very computer.
     fn way_in(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let color = cx.style().colors.text_secondary;
-        let front = |icon: Icon| icon.size(px(24.)).text_color(color);
+        let front = |icon: Icon| row_icon(icon, cx).text_color(color);
         let pick = cx.listener(|this, way_in: &WayIn, window, cx| this.pick_way_in(*way_in, window, cx));
         let ways = choose_way_in(self.way_in, move |way_in, window, cx| pick(&way_in, window, cx));
         let ways = vec![ways.into_any_element()];

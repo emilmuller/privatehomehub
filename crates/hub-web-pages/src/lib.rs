@@ -115,7 +115,8 @@ pub fn pack(folder: &Path, into: &Path) -> io::Result<()> {
     let mut package = tar::Builder::new(io::BufWriter::new(fs::File::create(into)?));
     for (name, content) in in_folder(folder)? {
         let packed = small(&content)?;
-        let (name, content) = if packed.len() < content.len() { (name + PACKED, packed.into()) } else { (name, content) };
+        let (name, content) =
+            if packed.len() < content.len() { (name + PACKED, packed.into()) } else { (name, content) };
         let mut header = tar::Header::new_gnu();
         header.set_size(content.len() as u64);
         header.set_mode(0o644);
@@ -224,7 +225,10 @@ mod tests {
             let pages = Pages::read(from, "default-src 'self'").unwrap();
             let first = pages.offer("", &asks(&[])).await;
             assert_eq!(first.headers()[header::CONTENT_SECURITY_POLICY], "default-src 'self'");
-            assert_eq!((&first.headers()[header::CONTENT_TYPE], first.status()), (&kind(FIRST).parse().unwrap(), StatusCode::OK));
+            assert_eq!(
+                (&first.headers()[header::CONTENT_TYPE], first.status()),
+                (&kind(FIRST).parse().unwrap(), StatusCode::OK)
+            );
             assert_eq!(content(first).await, "<p>");
             // Also for whoever can't unpack it.
             let plain = pages.offer("parts/app.js", &asks(&[(header::ACCEPT_ENCODING, "gzip, br;q=0")])).await;

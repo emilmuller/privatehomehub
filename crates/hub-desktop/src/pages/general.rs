@@ -3,7 +3,9 @@ use gpui_kit::{Context, SharedString, Subscription, Window, div, px};
 use hub_app::{Account, Loaded, Part, Section, Seen, go_to};
 use hub_client::protocol::StartByItself;
 use hub_pages_ui::pages::YOUR_HOME;
-use hub_ui::{ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, key_caps, on_off, page, row, smooth};
+use hub_ui::{
+    ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, key_caps, on_off, page, row, row_icon, smooth,
+};
 
 use crate::{
     anywhere::{self, Anywhere, Trouble},
@@ -127,7 +129,7 @@ impl General {
         Card::new()
             .flush()
             .child(row(
-                Icon::Named("keyboard").size(px(24.)),
+                row_icon(Icon::Named("keyboard"), cx),
                 SHORTCUT,
                 "Find something, add an event or a task, or ask your assistant while you use other programs.",
                 actions,
@@ -159,7 +161,7 @@ impl General {
         } else {
             format!("{place}. Notifications start once you've signed in.")
         };
-        let line = row(Icon::Power.size(px(24.)), START_WITH, about, vec![pick.into_any_element()], true, cx);
+        let line = row(row_icon(Icon::Power, cx), START_WITH, about, vec![pick.into_any_element()], true, cx);
         // Without its hub the app can wait as long as it likes.
         let is_alone = on && self.hub_starts.ready().copied().flatten().is_some_and(|hub| !hub.on);
         let hub = is_alone.then(|| {
@@ -183,7 +185,7 @@ impl General {
         });
         let words = "Add a custom shortcut in the keyboard settings of your desktop. Let it run this command:";
         Card::new().flush().child(row(
-            Icon::Named("keyboard").size(px(24.)),
+            row_icon(Icon::Named("keyboard"), cx),
             SHORTCUT,
             format!("{words} {command}"),
             vec![copy.into_any_element()],
@@ -208,7 +210,7 @@ impl Render for General {
             let is_on = cx.global::<AtTaskbar>().is_on;
             let turn = on_off("taskbar", ON_TASKBAR, is_on, cx, |on, _, cx| at_taskbar::turn(on, cx));
             Card::new().flush().child(row(
-                Icon::Assistant.size(px(24.)),
+                row_icon(Icon::Assistant, cx),
                 ON_TASKBAR,
                 "Ask from any program, and get the answer above the taskbar. The field is hidden when the taskbar is full.",
                 vec![turn.into_any_element()],

@@ -41,7 +41,7 @@ use hub_map_ui::MapView;
 use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, MenuRows, Mood, OnGlass, Picked, PickedEmoji, Picture,
-    StyledText, cheer, emoji_row, floats_below, foremost, glass, high, in_message, messages,
+    Reachable, StyledText, cheer, emoji_row, floats_below, foremost, glass, high, in_message, messages,
     motion::{Appears, Moves as _, USUAL, pop},
     pt, region, smooth,
 };
@@ -886,6 +886,7 @@ impl Conversation {
             .rounded(px(14.))
             .bg(c.control)
             .hover(|this| this.bg(c.control_hover))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.lead_to(message, cx);
@@ -987,6 +988,7 @@ impl Conversation {
                 .border_color(if is_mine { c.accent } else { c.edge })
                 .shadow_sm()
                 .hover(|this| this.border_color(c.accent))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.react(&message, &chosen, cx);
@@ -1116,8 +1118,7 @@ impl Conversation {
             let message = message.clone();
             div()
                 .id(("quick", index))
-                .role(Role::Button)
-                .aria_label(*emoji)
+                .announced(*emoji)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1148,8 +1149,7 @@ impl Conversation {
             .child(
                 div()
                     .id("all-emoji")
-                    .role(Role::Button)
-                    .aria_label("More emoji")
+                    .announced("More emoji")
                     .flex()
                     .items_center()
                     .justify_center()

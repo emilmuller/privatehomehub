@@ -14,7 +14,7 @@ use hub_app::{
 };
 use hub_client::{Error, Session, protocol::WallPhoto};
 use hub_files_ui::{show_photos, show_together};
-use hub_ui::{ActiveStyle, Icon, Style, StyledText};
+use hub_ui::{ActiveStyle, Icon, Reachable, Style, StyledText};
 use hub_views::{
     calendar::page::DayPhotos,
     collage::{Fill, arrange},
@@ -164,8 +164,7 @@ fn one(
     });
     div()
         .id(SharedString::from(format!("photo-{day}-{id}")))
-        .role(Role::Button)
-        .aria_label(words)
+        .announced(words)
         .w(px(width))
         .h(px(height))
         .rounded(px(RADIUS))
@@ -229,15 +228,14 @@ pub fn beside(
             cx.stop_propagation();
             this.open_photos(day, window, cx);
         });
-        photo.child(div().id("all").absolute().inset_0().on_click(all))
+        photo.child(div().id("all").announced(all_in_words(photos)).absolute().inset_0().on_click(all))
     };
     let number = (with_number && photos.count > 1).then(|| {
         let words = all_in_words(&photos);
         let tip = words.clone();
         div()
             .id(SharedString::from(format!("more-photos-{day}")))
-            .role(Role::Button)
-            .aria_label(words)
+            .announced(words)
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             .flex()
             .items_center()

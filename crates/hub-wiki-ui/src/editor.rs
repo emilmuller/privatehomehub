@@ -18,8 +18,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AskName, Button, CARD_EDGE, Choice, Field, FormGroup, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls,
-    StyledText, Tone, Toolbar, form_row, form_words, page_column, screen, smooth, switch,
+    ActiveStyle, AskName, Button, CARD_EDGE, Choice, Field, FormGroup, Icon, Kind, Notice, PAGE_EDGE, Picked,
+    Reachable, Scrolls, StyledText, Tone, Toolbar, form_row, form_words, page_column, screen, smooth, switch,
 };
 use hub_views::{
     wiki::{
@@ -345,6 +345,7 @@ impl Editor {
                     .rounded(px(9.))
                     .hover(|this| this.bg(c.subtle_hover))
                     .cursor_pointer()
+                    .as_button(format!("Insert {}", title(source)), cx)
                     .on_click(cx.listener(move |this, _, window, cx| this.insert(at, window, cx)))
                     .child(div().flex_none().w(px(38.)).text_code(&style).text_color(c.accent_text).child(mark))
                     .child(source::icon(source).size(px(15.)).flex_none().text_color(c.text_secondary))

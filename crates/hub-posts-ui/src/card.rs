@@ -335,10 +335,10 @@ impl PostCard {
         let access = AccessChip::new("access", Named::post(post.id), post.audience);
         let group = (post.audience != Audience::Home).then(|| seen_by(post.audience, cx));
         let whom = match &post.author.home {
-            // From where it is says more than that everyone here sees it.
+            // From where it is comes first, because it says more than who sees it here.
             Some(home) => {
                 let from = sign(Icon::Named("homes"), home.clone());
-                from.child(div().flex_none().child("·")).child(access.icon_only()).into_any_element()
+                div().flex().min_w_0().gap(px(8.)).child(from).child(access.plain()).into_any_element()
             }
             None if self.leaves.is_none() => access.plain().into_any_element(),
             // The hub does not know it yet.

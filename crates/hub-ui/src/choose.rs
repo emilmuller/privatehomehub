@@ -1,7 +1,7 @@
 use std::{any::Any, cmp::Ordering, collections::HashMap, rc::Rc, time::Duration};
 
 use crate::{
-    ActiveStyle, Avatar, Button, Icon, LEAST_FACE, OnGlass, Picture, Scrolls, Sign, Style, StyledText,
+    ActiveStyle, Avatar, Button, Colors, Icon, LEAST_FACE, OnGlass, Picture, Scrolls, Sign, Style, StyledText,
     dialog::waiting_veil,
     focus::KeyboardFocus,
     form::{form_row, is_in_group, line_of_form},
@@ -10,7 +10,9 @@ use crate::{
     knob::{Holds as _, held, knob},
     motion::{Appears, TINT},
     on_desktop::is_on_desktop,
-    page_width, region, search_key,
+    page_width,
+    people::GROUP,
+    region, search_key,
     style::{high, wide},
     tools::{Look, text_width},
 };
@@ -236,6 +238,7 @@ impl RenderOnce for Choice {
             text: picked.as_ref().map_or(self.placeholder, |picked| picked.text.clone()),
             emoji: picked.as_ref().and_then(|picked| picked.emoji.clone()),
             color: picked.and_then(|picked| picked.color),
+            explained: None,
             is_field: self.is_field || self.label.is_some(),
             open: false,
         };
@@ -330,11 +333,11 @@ impl RenderOnce for MenuRows {
         // There can be several lists on the same glass, with other things in them.
         let name = self.options.first().map(|option| option.text.clone()).unwrap_or_default();
         let here = window.use_keyed_state((ElementId::from("menu-rows"), name), cx, |_, _| None::<usize>);
-        let has_checks = self.options.iter().any(|option| option.chosen);
+        let fronts = Fronts::of(&self.options, self.options.iter().any(|option| option.chosen));
         let rows = self.options.iter().enumerate().map(|(index, option)| {
             let (on_pick, is_here, here) = (self.on_pick.clone(), *here.read(cx) == Some(index), here.clone());
             let parted = index > 0 && option.divided && option.heading.is_none();
-            let row = menu_row(("option", index), option, is_here, has_checks, option.chosen, parted, &style)
+            let row = menu_row(("option", index), option, is_here, fronts, option.chosen, parted, &style)
                 .on_hover(move |is_over, _, cx| {
                     here.update(cx, |here, cx| {
                         match is_over {
@@ -740,7 +743,7 @@ fn list_at(
     // The headings and lines are for the whole list.
     let is_whole = search.as_deref().unwrap_or_default().trim().is_empty();
     let nothing = found.is_empty().then(|| div().px(px(11.)).py(px(5.)).text_caption(&style).child("No results"));
-    let has_checks = selected.is_some() || options.iter().any(|option| option.chosen);
+    let fronts = Fronts::of(options, selected.is_some() || options.iter().any(|option| option.chosen));
     // Next to pictures, the others have their icons as well, so that all words begin at the same place.
     let has_icons = selected.is_some() || options.iter().any(|option| option.sign.is_some());
     let rows = found.into_iter().map(|index| {
@@ -756,7 +759,7 @@ fn list_at(
             false => option,
         };
         let is_parted_here = is_parted && !has_heading;
-        let row = menu_row(("option", index), option, is_here, has_checks, is_picked, is_parted_here, &style)
+        let row = menu_row(("option", index), option, is_here, fronts, is_picked, is_parted_here, &style)
             .on_hover(move |is_over, window, cx| point_at(index, *is_over, window, cx))
             .on_click(move |_, window, cx| on_pick(index, window, cx));
         let heading = heading_above(index, option, &style).filter(|_| is_whole);
@@ -1112,19 +1115,44 @@ fn keeps_icon(icon: Icon) -> bool {
     matches!(icon, Icon::Named("share" | "print" | "qr-code"))
 }
 
-/// `is_here` is the one under the pointer, or that the arrow keys went to. `has_checks` says that some of them have a
-/// mark in front, for which the others leave room.
+/// What the options of a list have in front of their words. What some of them have, the others leave room for.
+#[derive(Clone, Copy)]
+struct Fronts {
+    checks: bool,
+    /// Those with a line below their name have room for the picture that people know a group by.
+    pictures: bool,
+}
+
+impl Fronts {
+    fn of(options: &[Picked], checks: bool) -> Self {
+        Self { checks, pictures: options.iter().any(|option| option.note.is_some() && option.sign.is_some()) }
+    }
+
+    /// As large as the pictures of people, so that all names begin at the same place.
+    fn picture(option: &Picked, c: &Colors) -> AnyElement {
+        let icon = match &option.sign {
+            Some(Sign::Icon(icon)) => Some(*icon),
+            Some(sign) => return sign.size(LEAST_FACE - px(2.)),
+            None => option.icon,
+        };
+        let icon = icon.map(|icon| icon.size(px(16.)).plain().text_color(c.text));
+        let ground = div().flex().items_center().justify_center().size(LEAST_FACE).rounded(LEAST_FACE * GROUP);
+        ground.bg(c.control).children(icon).into_any_element()
+    }
+}
+
+/// `is_here` is the one under the pointer, or that the arrow keys went to.
 fn menu_row(
     id: impl Into<ElementId>,
     option: &Picked,
     is_here: bool,
-    has_checks: bool,
+    fronts: Fronts,
     is_picked: bool,
     parted: bool,
     style: &Style,
 ) -> gpui_kit::Stateful<Div> {
     let c = if is_here { &style.colors.on_selected() } else { &style.colors };
-    let check = has_checks.then(|| {
+    let check = fronts.checks.then(|| {
         let mark = is_picked.then(|| Icon::Check.size(px(13.)).plain().text_color(c.text));
         div().flex().flex_none().justify_center().w(px(13.)).ml(px(-3.)).mr(px(-4.)).children(mark)
     });
@@ -1139,7 +1167,7 @@ fn menu_row(
         .flex_none()
         .items_center()
         .gap(px(9.))
-        .min_h(px(if option.avatar.is_some() { FACE_ROW } else { ROW }))
+        .min_h(px(if option.avatar.is_some() || fronts.pictures { FACE_ROW } else { ROW }))
         .px(px(11.))
         .rounded(MENU_RADIUS - INSET)
         .text_body(style)
@@ -1150,11 +1178,15 @@ fn menu_row(
         .when(parted, |this| this.child(parting(style)))
         .children(check)
         .children(option.color.map(dot))
-        .children(option.icon.map(|icon| icon.size(px(16.)).plain().text_color(c.text)))
         .children(option.emoji.as_ref().map(|emoji| Picture::new(emoji).size(px(16.))))
         .children(option.avatar.clone())
-        // A picture is a little larger than an icon, but the names stay in line.
-        .children(option.sign.as_ref().map(|sign| div().flex_none().mx(px(-1.)).child(sign.small())))
+        .map(|this| match fronts.pictures {
+            true => this.child(div().flex_none().child(Fronts::picture(option, c))),
+            // A picture is a little larger than an icon, but the names stay in line.
+            false => this
+                .children(option.icon.map(|icon| icon.size(px(16.)).plain().text_color(c.text)))
+                .children(option.sign.as_ref().map(|sign| div().flex_none().mx(px(-1.)).child(sign.small()))),
+        })
         .child(
             div()
                 .flex()
@@ -1188,6 +1220,7 @@ pub struct Shown {
     emoji: Option<SharedString>,
     /// Whether it stands in a form, under what it is called. Otherwise it is the last thing in a row that says so already.
     is_field: bool,
+    explained: Option<SharedString>,
     open: bool,
 }
 
@@ -1195,12 +1228,18 @@ impl Shown {
     /// `name` is what it is about, and `text` what is chosen. It stands at the end of a row that says its name.
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
         let (id, name, text) = (id.into(), name.into(), text.into());
-        Self { id, name, text, color: None, emoji: None, is_field: false, open: false }
+        Self { id, name, text, color: None, emoji: None, is_field: false, explained: None, open: false }
     }
 
     /// Beside other fields of a form, and as wide as there is room.
     pub fn in_form(mut self) -> Self {
         self.is_field = true;
+        self
+    }
+
+    /// What there is to know about it, for whoever points at it.
+    pub fn explained(mut self, words: impl Into<SharedString>) -> Self {
+        self.explained = Some(words.into());
         self
     }
 }
@@ -1237,6 +1276,9 @@ impl RenderOnce for Shown {
             .rounded(height / 2.)
             .track_focus(&focus.handle)
             .text_body(&style)
+            .when_some(self.explained, |this, words| {
+                this.tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+            })
             .children(self.color.map(dot))
             .children(self.emoji.map(|emoji| Picture::new(&emoji).size(px(16.))));
         let text = div().min_w_0().truncate().child(self.text);

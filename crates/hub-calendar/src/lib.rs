@@ -42,7 +42,7 @@ use hub_homes::{Homes, HomesError};
 use hub_internet::Internet;
 use hub_live::Live;
 use hub_protocol::{
-    Audience,
+    Audience, Reader,
     attachments::ChangeAttachments,
     calendar::{
         Agenda, AgendaRequest, Calendar, CalendarContent, CalendarDetails, DeleteEvent, EditCalendar, EditEvent, Event,
@@ -247,7 +247,7 @@ pub async fn overview(
     }
     let agenda = match request.calendars.is_empty() {
         true => Agenda::default(),
-        false => agenda::agenda(&stores, own.viewer, &request).await?,
+        false => agenda::agenda(&stores, own.viewer, &request, &Reader::default()).await?,
     };
     Ok(Overview { calendars, agenda, people: stores.family.known_people().await? })
 }
@@ -429,8 +429,13 @@ impl Calendars {
 
     /// Everything to show between two days.
     pub async fn agenda(&self, viewer: Viewer, request: &AgendaRequest) -> Result<Agenda> {
+        self.agenda_for(viewer, request, &Reader::default()).await
+    }
+
+    /// The same for somebody whose app says how they write times and amounts.
+    pub async fn agenda_for(&self, viewer: Viewer, request: &AgendaRequest, reader: &Reader) -> Result<Agenda> {
         self.worker.somebody_looks();
-        agenda::agenda(&self.stores(viewer).await?, Some(viewer), request).await
+        agenda::agenda(&self.stores(viewer).await?, Some(viewer), request, reader).await
     }
 
     pub async fn event(&self, viewer: Viewer, id: Uuid) -> Result<Event> {

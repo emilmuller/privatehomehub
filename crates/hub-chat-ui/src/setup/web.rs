@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Subscription, Window, div, px};
 use hub_client::protocol::ai::{AiSettings, SearchEngine, WebSearch};
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Field, FormGroup, Icon, Link, Picked, form_block, motion::Appears, row, section,
+    Button, Card, Choice, Field, FormGroup, Icon, Link, Picked, form_block, motion::Appears, row, row_icon, section,
     smooth,
 };
 
@@ -56,7 +56,7 @@ impl Setup {
             (None, SearchEngine::Parallel, _) => "Free, no account needed".into(),
             _ => format!("Uses your API key. {after}"),
         };
-        let icon = Icon::Search.size(px(20.)).text_color(cx.style().colors.accent_text);
+        let icon = row_icon(Icon::Search, cx);
         let line = row(icon, "Search service", about, vec![choice.into_any_element()], true, cx);
         let form = self.choosing.as_ref().map(|choosing| self.search_form(choosing, cx));
         let words = "Claude and OpenAI search the web themselves. This service is used when they can't.";

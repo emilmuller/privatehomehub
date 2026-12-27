@@ -43,18 +43,28 @@ pub enum AddressState {
     Off,
     Starting,
     /// Somebody has to sign in to Tailscale on this page.
-    SignIn { url: String },
+    SignIn {
+        url: String,
+    },
     /// Somebody has to approve the hub as a device of their Tailscale network.
-    Approve { url: String },
+    Approve {
+        url: String,
+    },
     /// Somebody has to turn Funnel on for their Tailscale network.
-    Allow { url: String },
+    Allow {
+        url: String,
+    },
     /// There is an address, and nobody gets to the hub with it yet.
     Checking,
     Works,
     /// Nobody gets to the hub with the address. `leads_elsewhere` if another server answers there.
-    Fails { leads_elsewhere: bool },
+    Fails {
+        leads_elsewhere: bool,
+    },
     /// The hub cannot use Tailscale at the moment.
-    Broken { error: String },
+    Broken {
+        error: String,
+    },
     /// Something that only newer hubs know.
     #[serde(other)]
     Unknown,

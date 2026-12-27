@@ -192,7 +192,10 @@ mod tests {
         assert!(names(vec![(safari(), false)]).is_empty());
         let all = names(vec![(phone(5), false), (safari(), true), (phone(2), true)]);
         assert_eq!(all.len(), 2, "the same phone counts once: {all:?}");
-        assert!(all[0].starts_with("- “Safari on iPhone” (the app is open): only shows the hub. It's signed in"), "{all:?}");
+        assert!(
+            all[0].starts_with("- “Safari on iPhone” (the app is open): only shows the hub. It's signed in"),
+            "{all:?}"
+        );
         assert_eq!(all[1], "- “Emil's iPhone” (the app is open): only shows the hub");
     }
 

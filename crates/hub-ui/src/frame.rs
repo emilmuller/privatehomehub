@@ -204,6 +204,7 @@ pub fn window_menu_button(window: &Window, cx: &App) -> Option<AnyElement> {
         .rounded(style.metrics.control_radius)
         .hover(|this| this.bg(c.subtle_hover))
         .active(|this| this.bg(c.subtle_pressed))
+        .reachable(cx)
         .on_click(open)
         .child(match corner {
             // A face fills the button.

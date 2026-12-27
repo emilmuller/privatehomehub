@@ -378,7 +378,8 @@ impl ToDos {
             let mut trip = None;
             for (audience, store) in &all {
                 // A list in private can be for a trip of everyone at home.
-                let is_near = *audience == new.audience || (*audience, new.audience) == (Audience::Home, Audience::Private);
+                let is_near =
+                    *audience == new.audience || (*audience, new.audience) == (Audience::Home, Audience::Private);
                 if is_near && trip.is_none() {
                     trip = unless_missing(store.trip(event).await)?.flatten();
                 }

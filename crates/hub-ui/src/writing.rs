@@ -10,10 +10,10 @@ use gpui_kit::{App, ClickEvent, Div, Pixels, Posed, Role, SharedString, Window, 
 
 use crate::{
     ActiveStyle, Icon, Style,
-    tools::bare_tool,
     glass::capsule,
     motion::{Appears, Moves as _, TINT},
     progress_ring_on,
+    tools::bare_tool,
 };
 
 /// Between the buttons and the field.

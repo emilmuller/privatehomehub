@@ -23,10 +23,10 @@ use gpui_kit::{
 };
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, IconLook, OnGlass, Picked, Sign, Style, StyledText,
-    app_window_options, before_closing, forget_window, glass, glides, ground, high, keep_on_top, mark_windows,
-    menu_layer, open_menu, progress_ring, set_arranged, set_corner, set_rail, set_tabs, set_title, set_window_emoji,
-    set_window_face, set_window_icon, show_window_menu, smooth, turns,
+    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, IconLook, OnGlass, Picked, Reachable, Sign, Style,
+    StyledText, app_window_options, before_closing, forget_window, glass, glides, ground, high, keep_on_top,
+    mark_windows, menu_layer, open_menu, progress_ring, set_arranged, set_corner, set_rail, set_tabs, set_title,
+    set_window_emoji, set_window_face, set_window_icon, show_window_menu, smooth, turns,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -1916,8 +1916,7 @@ impl HubWindow {
                     .child(
                         div()
                             .id(("close-tab", id))
-                            .role(Role::Button)
-                            .aria_label("Close")
+                            .announced("Close")
                             .flex()
                             .items_center()
                             .justify_center()

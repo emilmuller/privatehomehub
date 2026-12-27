@@ -8,7 +8,7 @@ use hub_client::{
     protocol::{Audience, File, FileKind, ProblemCode, WallPhoto, screens::Part},
 };
 use hub_elements_ui::Live;
-use hub_ui::{ActiveStyle, Style, StyledText};
+use hub_ui::{ActiveStyle, Reachable, Style, StyledText};
 use hub_views::files::date_of;
 use uuid::Uuid;
 
@@ -142,6 +142,7 @@ impl Shown {
                 .py(px(7.))
                 .rounded(style.metrics.control_radius)
                 .hover(move |this| this.bg(hover))
+                .reachable(cx)
                 .on_click(move |_, _, cx| open_from_anywhere(&to_open, cx))
                 .child(picture.unwrap_or_else(sign))
                 .child(

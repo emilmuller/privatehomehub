@@ -24,7 +24,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, AnyWindowHandle, App, Context, Div, Entity, EntityInputHandler, FocusHandle, KeyBinding,
-    KeyDownEvent, Pixels, Role, ScrollHandle, SharedString, Stateful, Task, Window, actions, div, px, size,
+    KeyDownEvent, Pixels, ScrollHandle, SharedString, Stateful, Task, Window, actions, div, px, size,
 };
 use hub_app::{
     Account, AskHub, Hit, HomePeople, OpenSearch, SEARCH_ADD_ASK, Section, TO_DO, all_names, bring_back, gather,
@@ -49,8 +49,8 @@ use hub_pages_ui::{
 };
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Menu, Profile, Scrolls, Style, StyledText, high,
-    progress_ring, shortcut, smooth,
+    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Menu, Profile, Reachable, Scrolls, Style, StyledText,
+    high, progress_ring, shortcut, smooth,
 };
 use hub_views::{
     called::{Fit, Typed},
@@ -882,7 +882,7 @@ impl Finder {
         let c = &style.colors;
         div()
             .id("more")
-            .role(Role::Button)
+            .announced("Show more")
             .flex()
             .flex_none()
             .items_center()
@@ -904,8 +904,7 @@ impl Finder {
         let is_on = self.filter == at;
         div()
             .id(("filter", at))
-            .role(Role::Button)
-            .aria_label(name)
+            .announced(name)
             .px(px(9.))
             .py(px(3.))
             .rounded_full()

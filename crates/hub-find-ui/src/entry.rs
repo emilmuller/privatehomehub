@@ -10,8 +10,8 @@ use hub_client::protocol::search::{Entry, EntryPart, Find, Found, Named};
 use hub_elements_ui::{Screens, go_to_screen_at};
 use hub_fields_ui::Details;
 use hub_ui::{
-    ActiveStyle, Button, Icon, Region, StyledText, close_dialog, dialog_buttons, dialog_content, open_one_beside,
-    region,
+    ActiveStyle, Button, Icon, Reachable, Region, StyledText, close_dialog, dialog_buttons, dialog_content,
+    open_one_beside, region,
 };
 use hub_views::kinds::{kind_in_words, places_in_words};
 use jiff::civil::{Date, DateTime};
@@ -192,6 +192,7 @@ impl Shown {
                 .text_body(&style)
                 .child(Icon::Book.size(px(14.)).text_color(c.accent_text))
                 .child(page.title.clone())
+                .as_button(page.title.clone(), cx)
                 .on_click(move |_, window, cx| {
                     if let Some(way) = &way {
                         way(window, cx);

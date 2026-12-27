@@ -22,8 +22,8 @@ use hub_client::{
 };
 use hub_files_ui::{Attach, AttachFrom, attach_menu_with, choose_to_attach};
 use hub_ui::{
-    ActiveStyle, Button, EmojiPicker, Icon, Picked, PickedEmoji, SendButton, Sends, StyledText, flyout, for_screen,
-    go_on_with, writing_bar, writing_field, writing_height, writing_line, writing_tool,
+    ActiveStyle, Button, EmojiPicker, Icon, Picked, PickedEmoji, Reachable, SendButton, Sends, StyledText, flyout,
+    for_screen, go_on_with, writing_bar, writing_field, writing_height, writing_line, writing_tool,
 };
 use speaking::{Speaking, Voice};
 use uuid::Uuid;
@@ -530,6 +530,7 @@ impl Composer {
                     .rounded_full()
                     .bg(gpui_kit::black().opacity(0.55))
                     .hover(|this| this.bg(gpui_kit::black().opacity(0.8)))
+                    .reachable(cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.drop_file(id, cx);

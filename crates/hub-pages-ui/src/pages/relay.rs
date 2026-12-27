@@ -7,7 +7,7 @@ use hub_app::{Account, AskHub, Loaded, failure};
 use hub_client::protocol::{NewRelay, RelayInUse};
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Copyable, Field, Icon, Notice, Segmented, StyledText, Tone, close_dialog,
-    dialog_buttons, dialog_content_above, expect_height, open_dialog, row, smooth,
+    dialog_buttons, dialog_content_above, expect_height, open_dialog, row, row_icon, smooth,
 };
 
 const WHOSE: &[&str] = &["Public", "Your own"];
@@ -33,7 +33,7 @@ pub fn relay(relay: &RelayInUse, cx: &App) -> impl IntoElement + use<> {
     });
     let style = cx.style();
     let color = if relay.silent_since.is_some() { style.colors.critical } else { style.colors.text_secondary };
-    row(Icon::Link.size(px(24.)).text_color(color), "Relay", words, change.into_iter().collect(), false, cx)
+    row(row_icon(Icon::Link, cx).text_color(color), "Relay", words, change.into_iter().collect(), false, cx)
 }
 
 struct Choosing {
