@@ -351,7 +351,8 @@ fn day_cell(
                     cx.stop_propagation();
                     this.open_day(day, cx);
                 }))
-                .child(words),
+                // Its name has the number already.
+                .child(div().aria_hidden().child(words)),
         )
 }
 
@@ -444,6 +445,7 @@ pub fn event(
     div()
         .id(id)
         .announced(title.clone())
+        .aria_description(words::when(&occurrence.when))
         .when(occurrence.status == EventStatus::Cancelled, |this| this.line_through())
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
