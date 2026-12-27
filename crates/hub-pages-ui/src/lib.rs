@@ -24,9 +24,9 @@ mod settings;
 use gpui_kit::App;
 
 pub use account::account_menu;
-pub use device::{Device, HubHere, Leaves, Offers, Run, Update, UpdateIsHere};
+pub use device::{Device, HubHere, Leaves, Offers, Run, Update, UpdateIsHere, is as is_on};
 pub use hub_details::hub_details;
-pub use settings::Settings;
+pub use settings::{Settings, open_profile};
 
 /// Everything here works after this. `device` is where the program runs.
 pub fn init(device: Device, cx: &mut App) {

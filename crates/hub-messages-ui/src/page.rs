@@ -16,7 +16,7 @@ use hub_app::{
 use hub_client::{
     Source,
     messenger::{Address, Body, ChatKind, ChatView, Emblem, MemberView, Message},
-    protocol::{Audience, ai::AiUse},
+    protocol::{Audience, ai::AiUse, chats::Contact},
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Edge, Faces, Field, Icon, Kind, LEAST_FACE, ListKey, ListKeys, Portrait,
@@ -33,14 +33,14 @@ use crate::{
     assistants::ai_face,
     calls,
     chats::Chats,
-    composer::Composer,
+    composer::{Composer, has_draft},
     conversation::Conversation,
     deeds::{deeds, describe, leave},
     details::Details,
     faces::face,
     group::new_group,
     old::{self, OldChats, OldTalk, old_face},
-    start::{NewChat, NewMeeting},
+    start::{NewChat, NewMeeting, WhichAis},
 };
 
 const LIST: &str = "chats-list";
@@ -312,8 +312,16 @@ impl Messages {
         cx.notify();
     }
 
+    /// Starts a chat with this person, or asks with whom.
     pub fn start(&mut self, with: Option<Address>, window: &mut Window, cx: &mut Context<Self>) {
-        NewChat::ask(with, self.shows_new(cx), window, cx);
+        match with {
+            Some(who) => {
+                if let Some(chat) = WhichAis::default().start(who, &self.chats, cx) {
+                    self.show(chat, window, cx);
+                }
+            }
+            None => NewChat::ask(self.shows_new(cx), window, cx),
+        }
     }
 
     pub fn start_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -329,6 +337,16 @@ impl Messages {
     // Drawing
 
     /// The list, and its rows from the top to the bottom.
+    /// Somebody only had a look at the chat with a person. It comes into the list of both with its first message. One that
+    /// was read already has some, even if they are not on this device.
+    fn is_untouched(&self, chat: &ChatView, cx: &mut Context<Self>) -> bool {
+        chat.kind == ChatKind::Direct
+            && chat.messages.is_empty()
+            && chat.read == 0
+            && !has_draft(chat.id, cx)
+            && self.chats.read(cx).writers(chat).is_empty()
+    }
+
     fn list(&self, window: &Window, cx: &mut Context<Self>) -> (Div, Vec<Spot>) {
         let style = cx.style();
         let words = self.search.read(cx).value().trim().to_lowercase();
@@ -338,11 +356,12 @@ impl Messages {
         let (mut lines, mut rows) = (Vec::new(), Vec::new());
         for chat in &view.chats {
             let found = (!words.is_empty()).then(|| find_words(chat, &words));
-            if matches!(found, Some(None)) {
+            let is_here = selected == Some(Spot::Chat(chat.id));
+            if matches!(found, Some(None)) || found.is_none() && !is_here && self.is_untouched(chat, cx) {
                 continue;
             }
             rows.push((Spot::Chat(chat.id), chat.title.clone().into()));
-            lines.push((chat.id, self.line(chat, found.flatten(), selected == Some(Spot::Chat(chat.id)), &now, cx)));
+            lines.push((chat.id, self.line(chat, found.flatten(), is_here, &now, cx)));
         }
         let old = self.old_lines(&words, selected, &mut rows, &now, cx);
         let is_empty = lines.is_empty() && old.is_empty();
@@ -890,20 +909,42 @@ pub fn write_to(person: Uuid, cx: &mut App) {
     }
 }
 
-/// Every chat takes files, the one with the newest message first. They wait there until somebody sends them.
+/// Every chat takes files, the one with the newest message first, and after them everybody without a chat yet, which
+/// begins with that. The files wait there until somebody sends them.
 pub fn takers(_: &[PathBuf], cx: &mut App) -> Vec<Taker> {
-    let chats = Chats::of(cx).read(cx).view().chats.clone();
+    let begun = Chats::of(cx);
+    let begun = begun.read(cx);
+    let (me, view) = (begun.me(), begun.view());
+    let is_new = |who: &&Contact| Some(who.address) != me && chat::direct(view, who.address).is_none();
+    let people = view.contacts.iter().filter(|who| !who.is_ai() && who.identity.is_some()).filter(is_new);
+    let person = |who: &Contact| {
+        let address = who.address;
+        let take = move |files: Vec<PathBuf>, cx: &mut App| {
+            if let Some(chat) = WhichAis::default().start(address, &Chats::of(cx), cx) {
+                add_files(chat, files, cx);
+            }
+        };
+        let is_ours = me.is_some_and(|me| me.home == address.home);
+        let note = if is_ours { String::new() } else { who.home.clone() };
+        let sign = Sign::Face { name: who.name.clone().into(), person: who.person };
+        Taker::new(sign, who.name.clone(), note, take).one_of_many()
+    };
+    let people: Vec<_> = people.map(person).collect();
+    let chats = view.chats.clone();
     let taker = |chat: &Arc<ChatView>| {
         let id = chat.id;
         let names: Vec<_> = others(chat).map(|member| first_name(&member.name)).collect();
         let note = if chat.kind == ChatKind::Group { names.join(", ") } else { String::new() };
-        let take = move |files: Vec<PathBuf>, cx: &mut App| {
-            let files = files.into_iter().map(Source::File).collect();
-            write_in(id, move |composer, window, cx| composer.add(files, window, cx), cx);
-        };
+        let take = move |files: Vec<PathBuf>, cx: &mut App| add_files(id, files, cx);
         Taker::new(sign_of(id, cx), chat.title.clone(), note, take).one_of_many()
     };
-    chats.iter().filter(|chat| !chat.gone).map(taker).collect()
+    let chats: Vec<_> = chats.iter().filter(|chat| !chat.gone).map(taker).collect();
+    chats.into_iter().chain(people).collect()
+}
+
+fn add_files(chat: Uuid, files: Vec<PathBuf>, cx: &mut App) {
+    let files = files.into_iter().map(Source::File).collect();
+    write_in(chat, move |composer, window, cx| composer.add(files, window, cx), cx);
 }
 
 /// Shows a chat in its own window, and does something where people write there.
@@ -922,10 +963,8 @@ fn write_in(chat: Uuid, does: impl FnOnce(&mut Composer, &mut Window, &mut Conte
 /// Begins a message to somebody, who is at home here or a friend. Whoever writes reads it over and sends it.
 pub fn begin_message(to: Uuid, text: String, cx: &mut App) {
     let Some(address) = address_of(to, cx) else { return };
-    let chat = Chats::of(cx).update(cx, |chats, cx| {
-        let lives_here = chats.me().is_some_and(|me| me.home == address.home);
-        direct(chats, address).or_else(|| chats.start(address, lives_here, cx))
-    });
+    let chats = Chats::of(cx);
+    let chat = direct(chats.read(cx), address).or_else(|| WhichAis::default().start(address, &chats, cx));
     let Some(chat) = chat else { return };
     write_in(chat, move |composer, window, cx| composer.begin(&text, window, cx), cx);
 }

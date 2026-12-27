@@ -30,9 +30,10 @@ pub const CUSTOMIZE: Section = Section::new("customize", "Customize", Icon::Name
 })
 .seen(Seen::Each)
 .setting()
+.also("change the app, change home page, tilpass")
 .parts(&[
-    Part::of("Feature requests", Icon::Idea),
-    Part::of("Pages", Icon::Named("adjust")),
+    Part::of("Feature requests", Icon::Idea).also("suggest something, missing feature, build an app, make an app"),
+    Part::of("Pages", Icon::Named("adjust")).also("hide app, order of the apps, rename app, remove app, skjul app"),
     Part::of("Elements", Icon::Named("adjust")),
 ]);
 

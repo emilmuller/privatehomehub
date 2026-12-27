@@ -43,6 +43,7 @@ pub mod audience;
 pub mod autonomy;
 pub mod backups;
 pub mod calendar;
+pub mod called;
 pub mod calls;
 pub mod chat;
 pub mod choosing;

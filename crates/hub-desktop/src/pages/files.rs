@@ -13,6 +13,7 @@ pub const FILES_HERE: Section =
     Section::new("files-here", "File Explorer", Icon::Folder, |_, cx| cx.new(FilesHere::new).into())
         .seen(Seen::App)
         .setting()
+        .also("google drive, dropbox, onedrive, sync folder, hub drive, filutforsker")
         .parts(&[
             Part::of("Show in File Explorer", Icon::Folder),
             Part::of("Available offline", Icon::Folder),

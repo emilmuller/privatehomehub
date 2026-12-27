@@ -40,6 +40,7 @@ pub const WEATHER: Section = Section::new("weather", "Weather", Icon::Named("wea
 })
 .seen(Seen::Each)
 .about("Forecast, sun and moon")
+.also("rain, temperature, snow, wind, umbrella, sunset, sunrise, what to wear, celsius, fahrenheit, vær, regn, temperatur")
 .size(1180., 800.);
 
 /// Draws a view again every minute, because time goes on.

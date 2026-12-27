@@ -85,6 +85,7 @@ mod relation;
 mod saved_places;
 mod search_field;
 mod section;
+mod send;
 mod share;
 mod standing;
 mod takes;
@@ -159,6 +160,7 @@ pub use section::{
     OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Seen, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,
     go_to_screen, go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
 };
+pub use send::{SendFiles, can_send_files, send_files};
 pub use share::{ToShare, hide_shared, share};
 pub use standing::{Standing, StandingKind, StandingState, Standings, ThereFor, offer_standing};
 pub use takes::Taker;

@@ -8877,6 +8877,7 @@ dependencies = [
  "hub-chat-ui",
  "hub-client",
  "hub-disk",
+ "hub-files-ui",
  "hub-format",
  "hub-instructions-ui",
  "hub-page",

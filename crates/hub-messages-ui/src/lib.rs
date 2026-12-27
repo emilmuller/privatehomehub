@@ -71,20 +71,26 @@ pub const MESSAGES: Section =
     Section::new("messages", "Messages", Icon::Named("messages"), |window, cx| page::Messages::of(window, cx).into())
         .seen(Seen::Each)
         .about("Chats and calls")
+        .also("whatsapp, signal, sms, texts, inbox, meldinger")
         .size(980., 720.)
         .comes_back()
         .things(page::thing)
         .opens(page::opens)
         .finds(page::find_everywhere)
         .takes(page::takers)
-        .creates("New chat", |window, cx| {
-            page::Messages::of(window, cx).update(cx, |page, cx| page.start(None, window, cx));
-        })
+        .creates(
+            Create::of("New chat", |window, cx| {
+                page::Messages::of(window, cx).update(cx, |page, cx| page.start(None, window, cx));
+            })
+            .also("send message, write to someone, text someone, sms, talk to someone, send photo, send melding"),
+        )
         .also_creates(&[
-            Create::of("New meeting", |window, cx| start::NewMeeting::ask(window, cx)),
+            Create::of("New meeting", |window, cx| start::NewMeeting::ask(window, cx))
+                .also("video call, call someone, phone call, video chat, zoom, teams, facetime, ring, videosamtale"),
             Create::of("New group", |window, cx| {
                 page::Messages::of(window, cx).update(cx, |page, cx| page.start_group(window, cx));
-            }),
+            })
+            .also("group chat, family chat, chat with several people, message everyone, gruppe"),
         ])
         .starts(|cx| {
             cx.set_global(group::WAYS);
