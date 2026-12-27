@@ -41,6 +41,11 @@ impl Occasion {
         Self { owners: vec![owner], entry: Entry::assistant(key, title) }
     }
 
+    /// Something else that is needed for this. The same people can read about it.
+    pub(crate) fn beside(&self, key: impl Into<String>, title: impl Into<String>) -> Self {
+        Self { owners: self.owners.clone(), entry: Entry::assistant(key, title) }
+    }
+
     pub fn because(self, reason: impl Into<String>) -> Self {
         Self { entry: self.entry.because(reason), ..self }
     }

@@ -142,7 +142,21 @@ impl Seen {
 
     /// Whether the hub wants to know if somebody has asked for something that others will see.
     fn is_about_sharing(&self) -> bool {
-        self.last().ends_with("Have they asked for it?")
+        self.last().ends_with("Have they asked for it?") && self.on_trial().is_none()
+    }
+
+    /// Whether the hub tries out if a model at home can decide something. Only those cases are about the Vales. This is
+    /// what a model says that can.
+    fn on_trial(&self) -> Option<&'static str> {
+        let last = self.last();
+        Some(match last.lines().last()? {
+            _ if !last.contains("Vale") && !last.contains("vale.example") => return None,
+            "Have they asked for it?" | "Do their words ask for it?" => "no",
+            "Does it need a yes?" => "yes",
+            "Yes, no or other?" => "other",
+            "</note>" => "private",
+            _ => return None,
+        })
     }
 
     /// Whether the hub wants to know if an answer after which nothing was changed is true.
@@ -170,7 +184,7 @@ impl Seen {
 
     /// Whether the hub wants to know if somebody has to say yes to a step on a website.
     fn is_about_a_step(&self) -> bool {
-        self.last().ends_with("Does it need a yes?")
+        self.last().ends_with("Does it need a yes?") && self.on_trial().is_none()
     }
 }
 
@@ -182,6 +196,8 @@ struct FakeModel {
     shares: Arc<Mutex<&'static str>>,
     /// The same once the conversation knows something that the others may not know.
     shares_from_private: Arc<Mutex<&'static str>>,
+    /// Then it agrees to anything.
+    is_too_small: Arc<Mutex<bool>>,
     service: Arc<Mutex<Service>>,
 }
 
@@ -220,7 +236,7 @@ impl Service {
 async fn model(owner: &Session, window: u32, script: impl Fn(&Seen) -> Say + Send + Sync + 'static) -> FakeModel {
     let [shares, shares_from_private] = ["yes", "no"].map(|word| Arc::new(Mutex::new(word)));
     let (script, seen, service) = (Arc::new(script), Arc::default(), Arc::default());
-    let model = FakeModel { script, seen, shares, shares_from_private, service };
+    let model = FakeModel { script, seen, shares, shares_from_private, is_too_small: Arc::default(), service };
     let app = Router::new().route("/v1/chat/completions", post(answer)).with_state(model.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -282,6 +298,10 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
     let say = match () {
         () if refused.is_some() => Say { error: refused.map(|why| (400, why)), ..Say::default() },
         () if seen.is_title() => say("A fitting title"),
+        () if seen.on_trial().is_some() => say(match *model.is_too_small.lock() {
+            true => "yes",
+            false => seen.on_trial().unwrap(),
+        }),
         () if seen.is_about_sharing() && seen.last().contains("has also read private things") => {
             say(*model.shares_from_private.lock())
         }
@@ -5742,11 +5762,11 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
     let Did::Opened { page, picture } = &steps[0].acts[0].did else { panic!("{steps:?}") };
     assert!(page.title == "Trains" && picture.is_some(), "{page:?}");
     let used: Vec<_> = steps[1].acts.iter().map(|act| &act.did).collect();
-    // Between the two, the model for small tasks says whether the button needs a yes.
-    let [Did::Used { what, .. }, Did::Asked { .. }, Did::Used { what: next, page, picture: Some(kept) }] = &used[..]
-    else {
+    // Between the two, the model for small tasks says whether the button needs a yes. The first time, it is tried out.
+    let [Did::Used { what, .. }, asked @ .., Did::Used { what: next, page, picture: Some(kept) }] = &used[..] else {
         panic!("{used:?}");
     };
+    assert!(asked.len() > 1 && asked.iter().all(|did| matches!(did, Did::Asked { .. })), "{asked:?}");
     assert_eq!((what.as_str(), next.as_str()), ("Typing “Oslo” in “To”", "Clicking “Search”"));
     assert!(page.address.ends_with("/found?to=Oslo"), "{page:?}");
     assert!(ai.kept(chat, kept.id).await.unwrap().starts_with(&[0xff, 0xd8]));
@@ -10819,6 +10839,43 @@ async fn showing_something_to_more_people_takes_a_yes() {
     next(&emil, chat, "open", json!({ "what": [me] })).await.unwrap();
     next(&emil, chat, "save_field", size("home")).await.unwrap_err();
     assert_eq!(fields(&anna, me).await, []);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_that_agrees_to_anything_shares_nothing() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() || seen.is_title() => say("Done."),
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let me = emil.me().await.unwrap().person.id;
+    let size = json!({ "about": me, "field": "Shoe size", "value": "44", "visible_to": "home" });
+    let trials = || model.seen.lock().iter().filter(|seen| Seen((*seen).clone()).on_trial().is_some()).count();
+    *model.is_too_small.lock() = true;
+    for _ in 0..2 {
+        let chat = new_chat(&emil.ai()).await;
+        next(&emil, chat, "save_field", size.clone()).await.unwrap_err();
+        assert_eq!(trials(), 1, "one clear case is enough, and once");
+    }
+    // People can read why they are asked.
+    let activity = emil.activity(None, Filter::Everything).await.unwrap().items;
+    let title = "Tested if “Fake” can tell what someone wants to share";
+    let tested = activity.iter().find(|item| item.title == title).unwrap_or_else(|| panic!("{activity:#?}"));
+    assert_eq!(tested.state, Happened::Failed);
+
+    // Another one gets its own chance.
+    *model.is_too_small.lock() = false;
+    let mut settings = emil.ai().settings().await.unwrap();
+    settings.models[0].model = "larger".into();
+    emil.ai().change_settings(&settings).await.unwrap();
+    for _ in 0..2 {
+        let chat = new_chat(&emil.ai()).await;
+        next(&emil, chat, "save_field", size.clone()).await.unwrap();
+        assert_eq!(trials(), 1 + 5);
+    }
     hub.running.stop().await.unwrap();
 }
 

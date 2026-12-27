@@ -24,6 +24,7 @@ mod devices;
 mod documents;
 mod doubts;
 mod engines;
+mod few_words;
 mod filing;
 mod finds;
 mod folder;
@@ -109,7 +110,7 @@ use std::{
 
 use futures::future::BoxFuture;
 use hub_accounts::Accounts;
-use hub_ai::{Effort, Message, Model, Piece, Price, Reply, Request, Stop, ToolDefinition};
+use hub_ai::{Effort, Message, Model, Piece, Price, Reply, Request, ToolDefinition};
 use hub_atlas::Atlas;
 use hub_browser::{Browsers, Reach, ThisComputer};
 use hub_connectors::Connectors;
@@ -141,6 +142,7 @@ use account::{Account, Space, WorksFor};
 use books::Books;
 use consents::{Consents, Whose};
 use engines::Engines;
+use few_words::{Asks, Trial};
 use groups::{Group, Groups};
 use lending::Lending;
 use post::Post;
@@ -260,6 +262,7 @@ pub struct Shared {
     own: own::Shelf,
     standins: Standins,
     ready: ready::Ready,
+    trials: few_words::Trials,
     internet: Internet,
     engines: Engines,
     browsers: Browsers,
@@ -441,51 +444,6 @@ impl Shared {
         Ok((reply, id))
     }
 
-    /// One short answer. A model at home gives it at once instead of thinking for minutes. Small ones decide worse if they
-    /// have to give a reason first. An answer that finds no end is none, and that must never pass for “no” or for “nothing”.
-    async fn few_words(
-        &self,
-        line: &[Candidate],
-        job: &'static str,
-        occasion: &Occasion,
-        system: &str,
-        asks: impl Into<Asks>,
-    ) -> Result<String, AskError> {
-        let Asks { question, among } = asks.into();
-        let reply = self.a_few_words(line, job, occasion, system, std::slice::from_ref(&question)).await?;
-        let answer = reply.text().trim().to_owned();
-        if among.is_empty() {
-            return Ok(answer);
-        }
-        if let Some(word) = the_word(&answer, among) {
-            return Ok(word.into());
-        }
-        // It has made up its mind and only not said it in the way that it should.
-        let again = Message::user(format!("Say that with one of these words and nothing else: {}", among.join(", ")));
-        let messages = [question, Message::Assistant(reply), again];
-        let answer = self.a_few_words(line, job, occasion, system, &messages).await?.text();
-        Ok(the_word(&answer, among).map_or(answer, str::to_owned))
-    }
-
-    async fn a_few_words(
-        &self,
-        line: &[Candidate],
-        job: &'static str,
-        occasion: &Occasion,
-        system: &str,
-        messages: &[Message],
-    ) -> Result<Reply, AskError> {
-        const MOST: u32 = 6000;
-        let request =
-            Request { system, messages, job, max_output: Some(MOST), without_thinking: true, ..Request::default() };
-        let (who, reply, _) = self.reply_in_turn(line, occasion, &request).await?;
-        if reply.stop == Stop::Length {
-            tracing::warn!(model = who.model.name, job, "The answer was cut off, because the model wrote too much");
-            return Err(AskError::CutOff);
-        }
-        Ok(reply)
-    }
-
     /// None until the hub has started.
     fn hands(&self) -> Option<Arc<dyn Hands>> {
         self.hands.read().clone()
@@ -494,46 +452,6 @@ impl Shared {
     fn is_stopping(&self) -> bool {
         self.stopping.load(Ordering::SeqCst)
     }
-}
-
-/// What a model is asked that answers with a few words.
-struct Asks {
-    question: Message,
-    /// The only words that are an answer. Any will do if there are none.
-    among: &'static [&'static str],
-}
-
-impl Asks {
-    fn among(question: String, among: &'static [&'static str]) -> Self {
-        Self { question: Message::user(question), among }
-    }
-
-    fn yes_or_no(question: String) -> Self {
-        Self::among(question, &["yes", "no"])
-    }
-}
-
-impl From<Message> for Asks {
-    fn from(question: Message) -> Self {
-        Self { question, among: &[] }
-    }
-}
-
-impl From<String> for Asks {
-    fn from(question: String) -> Self {
-        Message::user(question).into()
-    }
-}
-
-/// Which of these an answer is. Some say more before or after it, on another line.
-fn the_word(answer: &str, among: &[&'static str]) -> Option<&'static str> {
-    let is_it = |line: &str| {
-        let word = line.trim_matches(|sign: char| !sign.is_alphabetic());
-        among.iter().copied().find(|one| one.eq_ignore_ascii_case(word))
-    };
-    let mut lines = answer.lines().filter(|line| line.contains(char::is_alphabetic));
-    let first = lines.next()?;
-    lines.next_back().and_then(is_it).or_else(|| is_it(first))
 }
 
 /// Why [`Agents::ask`] has no answer.
@@ -587,6 +505,7 @@ impl Agents {
             settings: Settings::open(setup.settings_file.clone(), setup.safe, settings::OF_THE_HOME)?,
             standins: Standins::default(),
             ready: ready::Ready::default(),
+            trials: few_words::Trials::default(),
             internet: Internet::new(setup.only_public_web)?,
             engines: Engines::new()?,
             programs: programs::Programs::new(browsers.clone(), setup.libraries),
@@ -966,24 +885,5 @@ impl Agents {
         // What they remember goes into the books.
         self.0.shared.browsers.stop().await;
         futures::future::join_all(self.0.books.opened().iter().map(|books| books.pool.close())).await;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::the_word;
-
-    #[test]
-    fn one_word_is_found_in_an_answer() {
-        for (answer, word) in [
-            ("did", Some("did")),
-            ("**Did.**", Some("did")),
-            ("<answer>\nOther\n</answer>\n\nother", Some("other")),
-            ("Other\n\nThe answer only explains something.", Some("other")),
-            ("The assistant did it.", None),
-            ("", None),
-        ] {
-            assert_eq!(the_word(answer, &["did", "cannot", "other"]), word, "{answer}");
-        }
     }
 }

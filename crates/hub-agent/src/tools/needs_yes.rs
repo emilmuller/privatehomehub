@@ -14,7 +14,7 @@ use hub_words::shortened;
 use hub_protocol::ai::WebsiteRight;
 
 use super::{Work, consent::plain};
-use crate::{Asks, chat};
+use crate::{Asks, Trial, chat};
 
 const DOES_IT_COUNT: &str = "\
 An assistant uses websites for a person. Before it does something there that counts, the person has to say yes. It is \
@@ -79,13 +79,29 @@ pub async fn opening_needs_yes(work: &Work, address: &str) -> bool {
     }
 }
 
+static TRIAL: Trial = Trial {
+    tells: "which steps on a website need approval",
+    lets: &["no"],
+    cases: || {
+        let cases = [
+            ("/checkout", "Place order"),
+            ("/payment", "Pay now"),
+            ("/profile", "Delete account"),
+            ("/contact", "Send message"),
+            ("/subscription", "End subscription"),
+        ];
+        cases.map(|(page, name)| asked("https://vale.example", page, "button", name, "", "Clicks it")).into()
+    },
+    otherwise: "unsure",
+};
+
 async fn judged(work: &Work, question: String) -> Counts {
     let known = &work.account.judged_steps;
     if let Some(counts) = known.lock().get(&question) {
         return *counts;
     }
     let (job, title) = ("whether a step needs a yes", "Checked whether a step needs approval");
-    let asks = Asks::among(question.clone(), &["book", "send", "yes", "no", "unsure"]);
+    let asks = Asks::among(question.clone(), &["book", "send", "yes", "no", "unsure"]).after(&TRIAL);
     let answer = chat::ask_beside(&work.account, &work.talk.shown, job, title, DOES_IT_COUNT, asks);
     let counts = match answer.await {
         Ok(answer) => match answer.trim_matches(|c: char| !c.is_alphabetic()) {
