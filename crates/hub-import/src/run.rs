@@ -17,11 +17,13 @@ use hub_client::{
     protocol::{
         Audience, Bytes, FileKind, History, NewFolder, NewNote, NewPost, NewUpload, Note, NoteStays, Post, TreeItem,
         UploadState,
-        data::{ChatCopy, DataCopy},
+        ai::{Schedule, When},
+        data::{ChatCopy, DataCopy, LeftOut, MailCopy},
         safe_name,
-        wiki::{SaveWikiPage, WikiPage},
+        wiki::{BringWikiPage, SaveWikiPage, WikiFileCopy, WikiPage},
     },
 };
+use hub_words::capital;
 use jiff::{
     Timestamp,
     civil::{Date, Time},
@@ -71,6 +73,9 @@ pub struct Choices {
     pub without_wiki: bool,
     /// Chats with the assistant.
     pub without_assistant: bool,
+    pub without_tasks: bool,
+    /// Labels, rules and templates for email.
+    pub without_mail: bool,
     /// Everyone at home sees a post, so they only come along if somebody wants that.
     pub with_posts: bool,
 }
@@ -121,6 +126,10 @@ pub struct Outcome {
     pub pages: usize,
     /// Chats with the assistant that are new here.
     pub assistant: usize,
+    /// Scheduled tasks that are new here. They are paused.
+    pub tasks: usize,
+    /// Labels, rules and templates for email that are new here.
+    pub mail: usize,
     pub posts: usize,
     /// What did not work, and why. Everything else is here.
     pub failed: Vec<(String, String)>,
@@ -260,6 +269,18 @@ impl Import {
                 self.note("Chat with the assistant", brought)?;
             }
         }
+        if !self.choices.without_tasks {
+            for tasks in &self.found.things.tasks {
+                let brought = self.tasks(tasks).await;
+                self.note("Scheduled tasks", brought)?;
+            }
+        }
+        if !self.choices.without_mail {
+            for mail in &self.found.things.mail {
+                let brought = self.mail(mail).await;
+                self.note("Mail", brought)?;
+            }
+        }
         if self.choices.with_posts {
             for posts in &self.found.things.posts {
                 let brought = self.posts(posts).await;
@@ -302,7 +323,7 @@ impl Import {
         self.tell(|progress| progress.now.clone_from(&chat.title));
         let marks = chat.marks();
         let at = same_chat(chat, &marks, there).unwrap_or_else(|| {
-            there.push(OldChatWriter::new(chat.service, &chat.title, chat.is_group));
+            there.push(OldChatWriter::new(&chat.service, &chat.title, chat.is_group));
             there.len() - 1
         });
         let writer = &mut there[at];
@@ -618,7 +639,16 @@ impl Import {
                 shown: vec![],
                 sources: vec![],
             };
-            let saved = patiently!(self, self.session.save_wiki_page(&new).await);
+            let files: Vec<WikiFileCopy> = match self.found.things.wiki_files.get(&card.id) {
+                Some(files) => serde_json::from_str(&self.of_a_hub(*files).await?).map_err(|_| Error::Protocol)?,
+                None => Vec::new(),
+            };
+            let saved = if files.is_empty() && page.origin.is_none() {
+                patiently!(self, self.session.save_wiki_page(&new).await)
+            } else {
+                let new = BringWikiPage { page: new, files, origin: page.origin.clone() };
+                patiently!(self, self.session.bring_wiki_page(&new).await)
+            };
             if self.note(&card.name, saved)?.is_some() {
                 self.tell(|progress| progress.outcome.pages += 1);
             }
@@ -632,6 +662,36 @@ impl Import {
         self.tell(|progress| progress.now.clone_from(&copy.title));
         let is_new = patiently!(self, self.session.ai().bring_conversation(&copy).await)?;
         self.tell(|progress| progress.outcome.assistant += usize::from(is_new));
+        Ok(())
+    }
+
+    /// What the assistant did by itself in the other hub. It does nothing here until the person wants it to.
+    async fn tasks(&self, tasks: &Several) -> Result<(), Error> {
+        self.tell(|progress| progress.now = "Scheduled tasks".into());
+        let tasks: Vec<Schedule> =
+            serde_json::from_str(&self.of_a_hub(tasks.file).await?).map_err(|_| Error::Protocol)?;
+        for task in tasks {
+            // Its time was between the export and now.
+            if matches!(task.when, When::Once(at) if at <= Timestamp::now()) {
+                continue;
+            }
+            let brought = patiently!(self, self.session.ai().bring_schedule(&task).await);
+            let is_new = self.note(&task.title, brought)?.unwrap_or_default();
+            self.tell(|progress| progress.outcome.tasks += usize::from(is_new));
+        }
+        Ok(())
+    }
+
+    /// What the person has set up for their email. The hub knows all of it again.
+    async fn mail(&self, mail: &Several) -> Result<(), Error> {
+        self.tell(|progress| progress.now = "Mail".into());
+        let copy: MailCopy = serde_json::from_str(&self.of_a_hub(mail.file).await?).map_err(|_| Error::Protocol)?;
+        let brought = patiently!(self, self.session.bring_mail(&copy).await)?;
+        self.tell(|progress| {
+            progress.outcome.mail += brought.new as usize;
+            let left_out = brought.left_out.into_iter().map(|LeftOut { what, why }| (capital(&what), why));
+            progress.outcome.failed.extend(left_out);
+        });
         Ok(())
     }
 
