@@ -226,7 +226,7 @@ impl Explorer {
             files => {
                 let files = if files.is_empty() { self.files() } else { files };
                 let (name, count) = match chosen.len() {
-                    0 => (self.folders.read(cx).name(&self.here), things(files.len())),
+                    0 => (self.folders.read(cx).name(&self.here), self.how_many()),
                     count => (format!("{count} selected").into(), String::new()),
                 };
                 let bytes: u64 = files.iter().map(|file| file.size).sum();
