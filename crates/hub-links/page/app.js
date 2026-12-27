@@ -7,7 +7,7 @@ import { icon, make } from "./make.js";
 import { Pictures } from "./pictures.js";
 import { readLink, whole } from "./seal.js";
 import { Viewer } from "./viewer.js";
-import { count, dayOf, momentOf, sizeOf, spanOf } from "./words.js";
+import { count, momentOf, sizeOf, spanOf } from "./words.js";
 
 const main = document.getElementById("main");
 const progress = document.getElementById("progress");

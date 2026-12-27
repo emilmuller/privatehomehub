@@ -6,7 +6,6 @@ const day = dates({ day: "numeric", month: "long", year: "numeric" });
 const moment = dates({ day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const short = dates({ day: "numeric", month: "short", year: "numeric" });
 
-export const dayOf = (date) => day.format(new Date(date));
 export const momentOf = (date) => moment.format(new Date(date));
 export const shortDayOf = (date) => short.format(new Date(date));
 

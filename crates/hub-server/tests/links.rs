@@ -5,15 +5,15 @@ mod common;
 use std::process::Command;
 
 use common::{
-    TestHub, family_with_leo,
+    TestHub, family, form,
     friends::{until, upload},
     refusal,
 };
 use data_encoding::BASE64URL_NOPAD;
 use hub_client::{
-    Session,
+    FoundHub, Session,
     protocol::{
-        Audience, ChangeFile, Destination, File, NewAlbum, NewFolder, ProblemCode,
+        Audience, ChangeFile, Destination, File, HubLink, NewAlbum, NewFolder, ProblemCode,
         homes::{ALBUMS, FILES, LinkState, MakeLink},
         web_address::AddressFrom,
     },
@@ -78,17 +78,17 @@ async fn state(session: &Session, area: &str, item: &str) -> LinkState {
     session.sharing(area, item).await.unwrap().link
 }
 
-async fn with_address(hub: &TestHub) -> (Session, Session, Session) {
-    let (emil, anna, leo) = family_with_leo(hub).await;
+async fn with_address(hub: &TestHub) -> (Session, Session) {
+    let (emil, anna) = family(hub).await;
     let own = AddressFrom::Own { address: "home.example.com".into() };
     emil.choose_web_address(Some(own)).await.unwrap();
-    (emil, anna, leo)
+    (emil, anna)
 }
 
 #[tokio::test]
 async fn an_album_for_everybody_with_the_link() {
     let hub = TestHub::start().await;
-    let (emil, anna, _) = with_address(&hub).await;
+    let (emil, anna) = with_address(&hub).await;
     let (photo, video, secret) = tokio::join!(
         upload(&emil, Audience::Home, "beach.jpg", PHOTO),
         upload(&emil, Audience::Home, "waves.mov", VIDEO),
@@ -113,7 +113,7 @@ async fn an_album_for_everybody_with_the_link() {
     let browser = Browser::open(&hub, &address);
     let first = browser.says("").await;
     assert_eq!((&first["area"], &first["item"], &first["name"]), (&json!("photos"), &json!(item), &json!("Summer")));
-    assert_eq!((&first["by"], &first["until"]), (&json!("Emil"), &Value::Null));
+    assert_eq!((&first["by"], &first["until"]), (&json!("Emil Müller"), &Value::Null));
     let inside = browser.says(&format!("lent/{item}")).await;
     let names: Vec<&str> = inside["items"].as_array().unwrap().iter().map(|it| it["name"].as_str().unwrap()).collect();
     assert_eq!(names.len(), 2);
@@ -170,10 +170,14 @@ async fn an_album_for_everybody_with_the_link() {
 #[tokio::test]
 async fn a_link_ends_when_somebody_wants_it_to() {
     let hub = TestHub::start().await;
-    let (emil, anna, leo) = with_address(&hub).await;
+    let (emil, anna) = with_address(&hub).await;
     let file = upload(&emil, Audience::Home, "recipe.txt", b"flour").await;
     let item = file.id.to_string();
     // Children ask their parents.
+    let leo = emil.add_person("Leo").await.unwrap().id;
+    let invitation: HubLink = emil.invite(leo, true).await.unwrap().link.parse().unwrap();
+    let found = FoundHub::from_link(&invitation).await.unwrap();
+    let leo = found.sign_up(&invitation, form("leo", "Leo", "blue tractor!")).await.unwrap();
     let LinkState::Not { why, .. } = state(&leo, FILES, &item).await else { panic!("not for children") };
     assert!(why.contains("parent"), "{why}");
     assert!(leo.make_link(FILES, &item, &FOREVER).await.is_err());
