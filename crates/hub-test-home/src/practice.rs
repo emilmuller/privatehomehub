@@ -36,6 +36,8 @@ struct Left {
 }
 
 const LEFT: &str = "left.json";
+/// What people see after the restore.
+const FOUND: &str = "found.json";
 const BACKUP: &str = "backup";
 
 /// Backs a home up in an empty folder. After this, the home is only there.
@@ -78,7 +80,8 @@ pub async fn lose(hub: Hub, data: &Path, friends: bool, folder: &Path) -> anyhow
     Ok(())
 }
 
-/// Restores a home that was lost as a new hub, and returns how many things are different there.
+/// Restores a home that was lost as a new hub, and returns how many things are different there. A backup that is damaged, by
+/// a disk or by whoever wants to see what happens then, is one of them.
 pub async fn restore(config: &Config, friends: bool, folder: &Path) -> anyhow::Result<usize> {
     let folder = std::path::absolute(folder)?;
     let Left { recovery_key, seen: before } = serde_json::from_slice(&fs::read(folder.join(LEFT))?)?;
@@ -96,12 +99,19 @@ pub async fn restore(config: &Config, friends: bool, folder: &Path) -> anyhow::R
         ..config.clone()
     };
     let (restored, _) = hub_server::restore_here(&config, place, &recovery_key).await?;
-    ensure!(restored.damaged == 0, "{} backups are damaged", restored.damaged);
     let hub = Hub::start(&config).await?;
     let bob = sign_in(address, "bob").await?;
     let overview = finished(&bob).await?;
-    ensure!(overview.lost == 0, "{} files didn't come back", overview.lost);
     bob.sign_out().await?;
+    let mut trouble = 0;
+    for (count, words) in
+        [(restored.damaged.into(), "newer backups are damaged"), (overview.lost, "files didn't come back")]
+    {
+        if count > 0 {
+            println!("{count} {words}");
+            trouble += usize::try_from(count)?;
+        }
+    }
 
     let mut tries = 0;
     let (after, differences) = loop {
@@ -114,10 +124,12 @@ pub async fn restore(config: &Config, friends: bool, folder: &Path) -> anyhow::R
             break (after, differences);
         }
     };
+    // For whoever wants to know more about a difference than one line.
+    fs::write(folder.join(FOUND), serde_json::to_vec(&after)?)?;
     differences.iter().for_each(|difference| println!("{difference}"));
     println!("{} things compared, {} differences", after.len(), differences.len());
     hub.stop().await?;
-    Ok(differences.len())
+    Ok(differences.len() + trouble)
 }
 
 async fn finished(owner: &Session) -> anyhow::Result<BackupOverview> {
