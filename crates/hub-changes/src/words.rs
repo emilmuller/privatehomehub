@@ -65,6 +65,7 @@ const HIDDEN: &[&str] = &[
     "series_id",
     "first_due",
     "moved_from",
+    "turn_of",
     "repeat_of",
     "copy_of",
     "screen",

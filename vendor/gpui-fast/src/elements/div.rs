@@ -2394,6 +2394,11 @@ pub struct Interactivity {
 }
 
 impl Interactivity {
+    /// The handle given with `track_scroll`, for an element that wraps this one.
+    pub fn tracked_scroll(&self) -> Option<&ScrollHandle> {
+        self.tracked_scroll_handle.as_ref()
+    }
+
     /// Layout this element according to this interactivity state's configured styles
     pub fn request_layout(
         &mut self,
