@@ -67,7 +67,8 @@ const ROWS: &str = "select id, name, icon, made_by, e.created_at from projects j
 
 /// Puts the tables into the hub's database.
 pub async fn furnish(home: &Home) -> Result<()> {
-    TABLES.furnish(home).await
+    TABLES.furnish(home).await?;
+    home.leave_out_of_search(&[("projects", &["icon"])]).await
 }
 
 /// The projects of one person: those of the family, their own, and those of the groups that they are in.

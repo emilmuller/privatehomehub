@@ -24,6 +24,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - The countdown to your next event and the progress of uploads no longer cover the message field. While you use the app, they're in a line at the bottom of the window. The small pill is only there while you use other apps.
 - When a child writes about something that could be a serious danger and the assistant doesn't alert the parents, it's now told to check again. The chat then says “Checking that you're safe”.
 - On Windows, long dialogs such as the settings of a mailbox open at their full height the first time.
+- Search results say things in words, such as “Every Sunday” for a chore that repeats. Before, some showed a code such as “FREQ=WEEKLY;BYDAY=SU”. You can also search for “weekly” or “every Sunday” to find events and to-dos that repeat.
 
 ## 0.4.0
 
