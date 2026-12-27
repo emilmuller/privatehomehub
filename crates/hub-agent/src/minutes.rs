@@ -320,42 +320,48 @@ async fn find(account: &Account, talking: &Talking, lines: &[Line]) -> anyhow::R
         known.extend(wiki.memo(*memo).await?.map(|memo| format!("- {}\n", memo.text)));
     }
     let known = if known.is_empty() { "Nothing yet.\n".into() } else { known.concat() };
-    let (before, new) = before_and_new(account, talking, lines).await?;
+    let (instructions, question) = what_to_keep(talking, lines, &known, &account.zone().await?);
+    let answer = ask(account, talking, "what is worth keeping", &instructions, question).await?;
+    Ok(read_new(&answer, lines))
+}
+
+/// The instructions and the question. `known` are the lines with what is kept already.
+fn what_to_keep(talking: &Talking, lines: &[Line], known: &str, zone: &TimeZone) -> (String, String) {
+    let (before, new) = before_and_new(talking, lines, zone);
     let question = format!(
         "<kept_already>\n{known}</kept_already>\n\n<before>\n{before}</before>\n\n<new>\n{new}</new>\n\nWhat is worth \
          keeping in the new messages?"
     );
-    let answer = ask(account, talking, "what is worth keeping", &talking.fill_in(WHAT_TO_KEEP), question).await?;
-    let mut facts = read(&answer);
+    (talking.fill_in(WHAT_TO_KEEP), question)
+}
+
+/// The facts in an answer that something new says.
+fn read_new(answer: &str, lines: &[Line]) -> Vec<Fact> {
+    let mut facts = read(answer);
     facts.retain_mut(|fact| {
         fact.from.retain(|place| lines.get(*place).is_some_and(Line::counts));
         fact.from.iter().any(|place| !lines[*place].looked_over)
     });
     facts.truncate(MOST_FACTS);
-    Ok(facts)
+    facts
 }
 
 /// What was looked at before and what is new, with the numbers that a model names.
-pub(crate) async fn before_and_new(
-    account: &Account,
-    talking: &Talking,
-    lines: &[Line],
-) -> anyhow::Result<(String, String)> {
-    let (you, zone) = (&talking.ai_name, account.zone().await?);
+pub(crate) fn before_and_new(talking: &Talking, lines: &[Line], zone: &TimeZone) -> (String, String) {
+    let you = &talking.ai_name;
     let (mut before, mut new) = (String::new(), String::new());
     for (place, line) in lines.iter().enumerate() {
-        let written = written(line, you, &zone);
+        let written = written(line, you, zone);
         let number = if line.counts() { (place + 1).to_string() } else { "-".into() };
         let part = if line.looked_over { &mut before } else { &mut new };
         *part += &format!("{number} {written}\n");
     }
-    Ok((before, new))
+    (before, new)
 }
 
 /// The same for a second look, without numbers.
-pub(crate) async fn in_lines(account: &Account, you: &str, lines: &[&Line]) -> anyhow::Result<String> {
-    let zone = account.zone().await?;
-    Ok(lines.iter().map(|line| written(line, you, &zone)).collect::<Vec<_>>().join("\n"))
+pub(crate) fn in_lines(you: &str, lines: &[&Line], zone: &TimeZone) -> String {
+    lines.iter().map(|line| written(line, you, zone)).collect::<Vec<_>>().join("\n")
 }
 
 /// Everything but a clear yes is a no.
@@ -401,12 +407,8 @@ async fn check(account: &Account, talking: &Talking, lines: &[Line], fact: Fact)
             from.iter().map(|line| format!("{}: {}", line.who.as_deref().unwrap_or_default(), line.in_one_line()));
         lines.collect::<Vec<_>>().join("\n")
     };
-    let written = in_lines(account, "", &from).await?;
-    let question = format!(
-        "<messages>\n{written}\n</messages>\n\n<sentence>\n{}\n</sentence>\n\nDo the messages say that?",
-        fact.text
-    );
-    let answer = ask(account, talking, "whether it was said", IS_IT_SO, Asks::yes_or_no(question)).await?;
+    let question = is_it_so(&from, &fact.text, &account.zone().await?);
+    let answer = ask(account, talking, "whether it was said", IS_IT_SO, question).await?;
     if !is_yes(&answer) {
         tracing::info!("Something that was said is not kept, because a second look found that nobody said so");
         return Ok(None);
@@ -421,6 +423,14 @@ async fn check(account: &Account, talking: &Talking, lines: &[Line], fact: Fact)
         also_from: others.iter().filter_map(|line| line.message).collect(),
         outside: said.account.is_none(),
     }))
+}
+
+/// The second look at a fact, for [`IS_IT_SO`].
+fn is_it_so(from: &[&Line], fact: &str, zone: &TimeZone) -> Asks {
+    let written = in_lines("", from, zone);
+    Asks::yes_or_no(format!(
+        "<messages>\n{written}\n</messages>\n\n<sentence>\n{fact}\n</sentence>\n\nDo the messages say that?"
+    ))
 }
 
 async fn keep(account: &Account, memo: NewMemo) -> anyhow::Result<()> {
@@ -468,6 +478,60 @@ pub(crate) async fn ask_for(
     let title = format!("{} {}", work.title, talking.called);
     let occasion = account.occasion(format!("{}:{}", work.key, talking.key), title).because(why);
     chat::ask(account, &line, job, &occasion, instructions, question).await
+}
+
+/// Something that people at home wrote, for whoever measures what a model would keep of it. See [`crate::decisions`].
+pub(crate) struct Written {
+    talking: Talking,
+    lines: Vec<Line>,
+}
+
+impl Written {
+    /// Each with who wrote it. They are the only ones at home. What stands in `before` was looked at already.
+    pub fn new(before: &[(&str, &str)], new: &[(&str, &str)]) -> Self {
+        let said_at = "2026-12-27T10:00:00Z".parse::<Timestamp>().unwrap_or_default();
+        let all = before.iter().map(|one| (one, true)).chain(new.iter().map(|one| (one, false)));
+        let lines: Vec<Line> = all
+            .zip(1..)
+            .map(|((&(who, text), looked_over), id)| Line {
+                id,
+                who: Some(who.into()),
+                note: String::new(),
+                text: text.into(),
+                said_at: said_at.into(),
+                message: Some(Uuid::from_u128(id as u128)),
+                account: None,
+                looked_over,
+            })
+            .collect();
+        let names: BTreeSet<&str> = before.iter().chain(new).map(|(who, _)| *who).collect();
+        let member = |name: &str| Member { name: name.into(), person: None, account: None, is_guest: false };
+        let talking = Talking {
+            talk: Uuid::nil(),
+            said_in: SaidIn::Post,
+            title: None,
+            people: names.into_iter().map(member).collect(),
+            ai_name: "Assistant".into(),
+            called: "a post".into(),
+            key: Uuid::nil(),
+        };
+        Self { talking, lines }
+    }
+
+    pub fn what_to_keep(&self) -> (String, String) {
+        what_to_keep(&self.talking, &self.lines, "Nothing yet.\n", &TimeZone::UTC)
+    }
+
+    /// Every fact in the answer, with the question for the second look.
+    pub fn second_look(&self, answer: &str) -> Vec<(String, (&'static str, Asks))> {
+        let facts = read_new(answer, &self.lines).into_iter();
+        let looks = facts.map(|fact| {
+            let from: Vec<&Line> = fact.from.iter().map(|place| &self.lines[*place]).collect();
+            let asks = is_it_so(&from, &fact.text, &TimeZone::UTC);
+            (fact.text, (IS_IT_SO, asks))
+        });
+        looks.collect()
+    }
 }
 
 /// What a chat shows of what is kept from it.

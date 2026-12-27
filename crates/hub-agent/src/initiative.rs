@@ -32,7 +32,7 @@ use uuid::Uuid;
 use crate::{
     account::{Account, WorksFor},
     backs,
-    books::{Books, NewLetter, Origin, from_word},
+    books::{Books, NewLetter, Origin, Talk, from_word},
     chat, clock, handling, ideas, knowledge,
     questions::QUESTIONS,
     tasks, timer, tools,
@@ -189,7 +189,14 @@ is closed or a deadline that is nearer than it seems changes what is best.
 
 {ends}";
 
-const ONLY_LOOKS: &str = "You can read everything, but change nothing and write to nobody.";
+const ONLY_LOOKS: &str = "\
+Until somebody says yes, you can read everything, but change nothing and write to nobody. That is no reason to give up: \
+what you would do goes on a button, with suggest.";
+
+/// The tools for it only come with the yes, so nothing else tells the AI that it can offer this.
+const ONCE_WANTED: &str = "\
+As soon as somebody presses the button of a suggestion, you go on here and carry out your plan. You then get the tools for \
+all of this, so you can promise it, although you don't have them yet:";
 
 const MAY_ACT: &str = "\
 You may also act here, with the tools that you have. {limit} What {person} would obviously want, do right away and never \
@@ -212,9 +219,9 @@ You can also delete, move and replace what is there when it is clearly wrong or 
 have meant that way.";
 
 const ENDS_WITH_A_SUGGESTION: &str = "\
-If it is worth {person}'s time, finish with suggest: one thing they can have with one press, ready to be done. If it is \
-not, because it is settled, uncertain or trivial, finish with one short sentence about why. Nobody hears of it then, and \
-that is fine.";
+If it is worth {person}'s time, finish with suggest: one thing they can have with one press, ready to be done. Something \
+small is worth it if it saves them doing it themselves. If it is not, because it is settled, too uncertain or of no use to \
+anyone, finish with one short sentence about why. Nobody hears of it then, and that is fine.";
 
 const ENDS_WITH_A_REPORT: &str = "\
 When you have changed something, finish with report. When it takes a yes, finish with suggest: one thing they can have \
@@ -223,13 +230,17 @@ later. If it is none of that, because it is settled, uncertain or trivial, chang
 sentence about why. Nobody hears of it then, and that is fine.";
 
 /// What the AI has to know when it does something that nobody has asked for.
-pub fn instructions(account: &Account, person: &str) -> String {
+pub fn instructions(account: &Account, talk: &Talk, person: &str) -> String {
     let (may, ends) = match account.autonomy().acts() {
         false => (ONLY_LOOKS, ENDS_WITH_A_SUGGESTION),
         true => (MAY_ACT, ENDS_WITH_A_REPORT),
     };
     let limit = limits(|area| account.autonomy_in_some(area), areas(account));
-    let text = NOBODY_ASKED.replace("{may}", may).replace("{limit}", &limit).replace("{ends}", ends);
+    let may = match &tools::once_wanted(account, talk)[..] {
+        [] => may.to_owned(),
+        later => format!("{may}\n\n{ONCE_WANTED}\n- {}", later.join("\n- ")),
+    };
+    let text = NOBODY_ASKED.replace("{may}", &may).replace("{limit}", &limit).replace("{ends}", ends);
     // Nobody in particular has no place and no time.
     let text = if matches!(account.works_for, WorksFor::Home) { text.replace("{person}'s", "their") } else { text };
     text.replace("{person}", person)

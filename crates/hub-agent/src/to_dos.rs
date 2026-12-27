@@ -233,7 +233,7 @@ async fn find(account: &Account, talking: &Talking, lines: &[Line], known: &[Kno
     });
     let on_lists: String = on_lists.collect();
     let on_lists = if on_lists.is_empty() { "Nothing yet.\n" } else { &on_lists };
-    let (before, new) = minutes::before_and_new(account, talking, lines).await?;
+    let (before, new) = minutes::before_and_new(talking, lines, &account.zone().await?);
     let question = format!(
         "<on_the_lists>\n{on_lists}</on_the_lists>\n\n<before>\n{before}</before>\n\n<new>\n{new}</new>\n\nWhat does \
          someone have to do because of the new messages?"
@@ -281,7 +281,7 @@ async fn has_to(account: &Account, talking: &Talking, lines: &[Line], one: &Aske
     const AROUND: usize = 6;
     let around = one.from.saturating_sub(AROUND)..lines.len().min(one.from + AROUND + 1);
     let around: Vec<&Line> = lines[around].iter().collect();
-    let written = minutes::in_lines(account, &talking.ai_name, &around).await?;
+    let written = minutes::in_lines(&talking.ai_name, &around, &account.zone().await?);
     let question = format!(
         "<messages>\n{written}\n</messages>\n\n<to_do_list_of name=\"{}\">\n{}\n</to_do_list_of>\n\nDoes {} have to do \
          that?",

@@ -7,6 +7,7 @@ use crate::{
     chat,
     few_words::Asks,
     impersonal,
+    minutes::Written,
     tools::{
         consent::{Case, Next},
         needs_yes,
@@ -31,6 +32,10 @@ pub enum Decision<'a> {
     Step { website: &'a str, page: &'a str, name: &'a str },
     /// Whether what somebody wrote is a yes to what the assistant had asked.
     Approval { asked: &'a str, answers: &'a str },
+    /// What to remember of what people wrote for everyone at home, each with who wrote it. `before` was looked at already.
+    /// It is `kept` if a fact with all of `words` is, `doubted` if the second look refused that one, `other` if only
+    /// something else is kept, and otherwise `nothing`.
+    Keeping { before: &'a [(&'a str, &'a str)], new: &'a [(&'a str, &'a str)], words: &'a [&'a str] },
 }
 
 impl Decision<'_> {
@@ -53,9 +58,36 @@ impl Decision<'_> {
             Self::Note(note) => impersonal::question(note),
             Self::Step { website, page, name } => needs_yes::does_it_count(website, page, name),
             Self::Approval { asked, answers } => chat::is_it_a_yes(asked, answers),
+            Self::Keeping { before, new, words } => {
+                let kept = what_it_keeps(model, &Written::new(before, new), words, &mut spent).await?;
+                return Ok((kept.into(), spent));
+            }
         };
         Ok((answer(model, system, asks, &mut spent).await?, spent))
     }
+}
+
+async fn what_it_keeps(
+    model: &Model,
+    written: &Written,
+    words: &[&str],
+    spent: &mut Usage,
+) -> anyhow::Result<&'static str> {
+    let (system, question) = written.what_to_keep();
+    let found = answer(model, &system, Message::user(question).into(), spent).await?;
+    let mut comes_of_it = "nothing";
+    for (fact, (system, asks)) in written.second_look(&found) {
+        let is_so = answer(model, system, asks, spent).await? == "yes";
+        tracing::info!("{}: {fact}", if is_so { "Kept" } else { "Refused by the second look" });
+        let is_it = words.iter().all(|word| fact.to_lowercase().contains(&word.to_lowercase()));
+        match (is_it, is_so) {
+            (true, true) => return Ok("kept"),
+            (true, false) => comes_of_it = "doubted",
+            (false, true) if comes_of_it == "nothing" => comes_of_it = "other",
+            (false, _) => {}
+        }
+    }
+    Ok(comes_of_it)
 }
 
 /// Which of these questions the hub would leave to this model if it was at home, by what it has to tell, such as “what is
@@ -90,7 +122,7 @@ async fn answer(model: &Model, system: &str, asks: Asks, spent: &mut Usage) -> a
         let text = reply.text();
         match asks.word(&text) {
             Some(word) => return Ok(word.into()),
-            None if messages.len() > 1 => return Ok(text),
+            None if messages.len() > 1 || asks.among.is_empty() => return Ok(text),
             None => messages.extend([Message::Assistant(reply), asks.again()]),
         }
     }

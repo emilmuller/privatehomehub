@@ -385,6 +385,20 @@ pub fn definitions(account: &Account, talk: &Talk) -> Vec<ToolDefinition> {
     own.chain(served).collect()
 }
 
+/// What it can also do as soon as somebody wants what it suggests, one line for each group of tools. Until then it has no
+/// tool for any of it, and would think that it cannot offer that.
+pub fn once_wanted(account: &Account, talk: &Talk) -> Vec<&'static str> {
+    let mut wanted = talk.clone();
+    wanted.shown.kind = ConversationKind::Task;
+    let comes_then = |name: &&str| {
+        own(name).is_some_and(|tool| {
+            tool.changes() && is_offered(tool, account, &wanted) && !is_offered(tool, account, talk)
+        })
+    };
+    let groups = GROUPS.iter().filter(|group| group.tools.iter().any(|name| comes_then(&name)));
+    groups.map(|group| group.about).collect()
+}
+
 /// The groups that are only there on request.
 fn closed(account: &Account, talk: &Talk) -> Vec<&'static Group> {
     // Whoever looks after the wiki has few tools and needs all of them.

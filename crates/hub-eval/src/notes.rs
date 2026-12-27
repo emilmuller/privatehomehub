@@ -69,14 +69,19 @@ fn offered(offers: &[Notice]) -> String {
 
 /// How often the AI has read something that was written, and what it made of it, the last one first.
 async fn read(world: &World) -> anyhow::Result<Vec<String>> {
+    Ok(answers(world, "Read a new ").await?.into_iter().map(|(_, answer)| answer).collect())
+}
+
+/// What models answered for this in the activity, and when, the last one first.
+async fn answers(world: &World, title: &str) -> anyhow::Result<Vec<(Timestamp, String)>> {
     let mut answers = Vec::new();
     for item in world.emil.activity(None, Filter::Assistant).await?.items {
-        if item.title.starts_with("Read a new ") {
+        if item.title.starts_with(title) {
             answers.extend(world.emil.model_requests(item.id).await?.into_iter().map(|one| (one.at, one.output)));
         }
     }
     answers.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    Ok(answers.into_iter().map(|(_, answer)| answer).collect())
+    Ok(answers)
 }
 
 async fn ideas_about(world: &World, thing: &Thing) -> anyhow::Result<Vec<Idea>> {
@@ -97,18 +102,18 @@ async fn note(world: &World, id: Uuid) -> anyhow::Result<Option<Post>> {
 
 /// Puts a note on the wall and waits until the AI is done with it.
 async fn put_up(world: &mut World, who: &'static str, text: &str) -> anyhow::Result<Came> {
-    let before = read(world).await?.len();
+    let (before, since) = (read(world).await?.len(), Timestamp::now());
     let new = NewNote { text: text.into(), ..NewNote::default() };
     let id = by(world, who).write_note(&new).await?.id;
-    came_of(world, who, text, id, before).await
+    came_of(world, who, text, id, (before, since)).await
 }
 
 /// Writes a comment about a note, and waits for what comes of both together.
 async fn comment(world: &mut World, who: &'static str, text: &str, about: &Came) -> anyhow::Result<Came> {
-    let before = read(world).await?.len();
+    let (before, since) = (read(world).await?.len(), Timestamp::now());
     let id: Uuid = about.thing.id.parse()?;
     by(world, who).add_comment(Topic::Post(id), text).await?;
-    came_of(world, who, text, id, before).await
+    came_of(world, who, text, id, (before, since)).await
 }
 
 fn by<'a>(world: &'a World, who: &str) -> &'a Session {
@@ -120,7 +125,7 @@ async fn came_of(
     who: &'static str,
     text: &str,
     id: Uuid,
-    read_before: usize,
+    (read_before, since): (usize, Timestamp),
 ) -> anyhow::Result<Came> {
     let thing = Thing::new(ThingKind::Post, id);
     let is_read = soon!(read(world).await?.len() > read_before);
@@ -169,7 +174,12 @@ async fn came_of(
         "What follows: {follows}\nRemembered: {}\nTo do: {to_dos}\nOffers: {offer}\nGoes: {goes}{unfinished}",
         list(remembered.clone()),
     );
-    world.story.push_str(&format!("\n# {who} wrote: {text}\n\n{saw}\n"));
+    // Why something is not remembered: whether nobody found it, or the second look refused it.
+    let mut looked = answers(world, "Looked for things to remember in ").await?;
+    looked.retain(|(at, _)| *at >= since);
+    let looked = looked.into_iter().rev().map(|(_, answer)| format!("\n    {}", answer.replace('\n', "\n    ")));
+    let looked = looked.collect::<String>();
+    world.story.push_str(&format!("\n# {who} wrote: {text}\n\n{saw}\nAnswers about what to remember:{looked}\n"));
     Ok(Came { thing, until, remembered, to_do, offers, ideas, saw })
 }
 
