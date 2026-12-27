@@ -70,7 +70,7 @@ pub fn danger<V>(today: &Entity<Today>, notice: &Notice, radius: Pixels, cx: &mu
 /// The same where it is all that there is to see, such as in a widget.
 pub fn danger_alone<V>(today: &Entity<Today>, notice: &Notice, radius: Pixels, cx: &mut Context<V>) -> AnyElement {
     let draw = |cx: &mut Context<V>| {
-        let ground = div().size_full().flex().p(px(16.)).rounded(radius).bg(cx.style().colors.danger);
+        let ground = div().size_full().flex().flex_col().p(px(16.)).rounded(radius).bg(cx.style().colors.danger);
         ground.child(notice_alone(today, notice, cx))
     };
     in_danger(cx, draw).into_any_element()
