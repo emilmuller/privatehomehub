@@ -249,14 +249,17 @@ impl Details {
     fn folders(&self, computer: &KnownComputer, cx: &mut Context<Self>) -> AnyElement {
         let is_on = computer.is_on || self.is_here(cx);
         let may_choose = is_on && (self.is_here(cx) || computer.about.is_shared);
+        let only = |note: AnyElement| vec![(SharedString::from("note"), note)];
         let rows = match &self.folders {
-            _ if !is_on => vec![note("You can see its folders when it's on.", cx)],
-            Loaded::Loading => vec![note("Loading…", cx)],
-            Loaded::Failed(why) => vec![note(why.clone(), cx)],
-            Loaded::Ready(all) if all.is_empty() => vec![note("No folders selected.", cx)],
+            _ if !is_on => only(note("You can see its folders when it's on.", cx)),
+            Loaded::Loading => only(note("Loading…", cx)),
+            Loaded::Failed(why) => only(note(why.clone(), cx)),
+            Loaded::Ready(all) if all.is_empty() => only(note("No folders selected.", cx)),
             Loaded::Ready(all) => {
                 let all = all.clone();
-                all.iter().enumerate().map(|(at, one)| self.folder(at, one, computer, may_choose, cx)).collect()
+                let rows = all.iter().enumerate();
+                rows.map(|(at, one)| (one.folder.clone().into(), self.folder(at, one, computer, may_choose, cx)))
+                    .collect()
             }
         };
         let add = may_choose.then(|| {
@@ -266,7 +269,7 @@ impl Details {
                 .on_click(cx.listener(|this, _, window, cx| this.add_folder(window, cx)))
         });
         let words = "Your assistant can also work in these, besides the folder it creates for each chat.";
-        let group = FormGroup::new().title("Folders").note(words).children(rows);
+        let group = FormGroup::new().title("Folders").note(words).in_order("folders", rows);
         match add {
             Some(add) => group.aside(add).into_any_element(),
             None => group.into_any_element(),

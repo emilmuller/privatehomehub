@@ -17,7 +17,8 @@ use gpui_kit::{
 };
 
 use crate::{
-    ActiveStyle, Field, Icon, Style, StyledText, frame::Says, glass::paper, high, page::CARD_EDGE, tick::check_box,
+    ActiveStyle, Field, Icon, Style, StyledText, frame::Says, glass::paper, high, in_order, page::CARD_EDGE,
+    tick::check_box,
 };
 
 /// Said to everything in a group.
@@ -75,6 +76,18 @@ impl FormGroup {
         self.in_card = true;
         self
     }
+
+    /// Rows that come and go while somebody looks at them, each with a key that nothing else in the group has. The others
+    /// glide to their new places, see [`in_order`].
+    pub fn in_order<K: Into<ElementId>, E: IntoElement>(
+        self,
+        id: impl Into<ElementId>,
+        rows: impl IntoIterator<Item = (K, E)>,
+    ) -> Self {
+        let rows = rows.into_iter().enumerate();
+        let rows = rows.map(|(at, (key, row))| (key, below_line(at > 0, row.into_any_element())));
+        self.child(in_order(id, px(0.), rows))
+    }
 }
 
 impl ParentElement for FormGroup {
@@ -83,25 +96,25 @@ impl ParentElement for FormGroup {
     }
 }
 
+/// A row with the line between it and the one before. A row that is not there at the moment has no line either.
+fn below_line(has_line: bool, row: AnyElement) -> Div {
+    let line = canvas(
+        |_, _, _| {},
+        |at, (), window, cx| {
+            if at.size.height > px(1.) {
+                let from = point(at.left() + CARD_EDGE, at.top());
+                let line_at = gpui_kit::Bounds::new(from, size(at.size.width - CARD_EDGE * 2., px(1.)));
+                window.paint_quad(fill(line_at, cx.style().colors.divider.opacity(0.5)));
+            }
+        },
+    );
+    div().relative().w_full().children(has_line.then(|| line.absolute().inset_0())).child(row)
+}
+
 impl RenderOnce for FormGroup {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
-        let line = style.colors.divider.opacity(0.5);
-        let rows = self.rows.into_iter().enumerate().map(|(at, row)| {
-            // A row that is not there at the moment has no line either.
-            let above = canvas(
-                |_, _, _| {},
-                move |at, (), window, _| {
-                    if at.size.height > px(1.) {
-                        let from = point(at.left() + CARD_EDGE, at.top());
-                        let line_at = gpui_kit::Bounds::new(from, size(at.size.width - CARD_EDGE * 2., px(1.)));
-                        window.paint_quad(fill(line_at, line));
-                    }
-                },
-            );
-            let above = (at > 0 || self.in_card).then(|| above.absolute().inset_0());
-            div().relative().w_full().children(above).child(row)
-        });
+        let rows = self.rows.into_iter().enumerate().map(|(at, row)| below_line(at > 0 || self.in_card, row));
         let rows = div().flex().flex_col().w_full().children(rows);
         if is_in_group(window) {
             return rows;

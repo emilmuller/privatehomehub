@@ -12,7 +12,7 @@ use hub_client::protocol::{
     ai::AiSees,
     homes::{HOMES, Homes, Linked},
 };
-use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, StyledText, page, row, row_icon, section};
+use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, StyledText, in_order, page, row, row_icon, section};
 use hub_views::{homes::area, sharing::about_link};
 
 const OWNER: &str = "What the owner can see";
@@ -115,9 +115,10 @@ impl Privacy {
                 .kind(Kind::Subtle)
                 .on_click(move |_, window, cx| share(thing.clone(), window, cx));
             let about = about_link(link, by.as_deref(), ago).join(". ");
-            row(row_icon(icon, cx), label.clone(), about, vec![change.into_any_element()], at == 0, cx)
+            let key = SharedString::from(format!("{of}/{item}"));
+            (key, row(row_icon(icon, cx), label.clone(), about, vec![change.into_any_element()], at == 0, cx))
         });
-        part(LINKS, words, Card::new().flush().children(rows.collect::<Vec<_>>()), cx)
+        part(LINKS, words, Card::new().flush().child(in_order("links", px(0.), rows)), cx)
     }
 
     fn owner(&self, cx: &App) -> Div {

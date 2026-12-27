@@ -1,5 +1,7 @@
 //! Where every photo goes. Draws nothing.
 
+use std::ops::Range;
+
 use hub_protocol::WallPhoto;
 use jiff::{civil::Date, tz::TimeZone};
 
@@ -17,8 +19,8 @@ pub struct Strip {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum What {
-    /// The first day of a month, and how many photos it has.
-    Month(Date, usize),
+    /// The first day of a month, and which photos are from it.
+    Month(Date, Range<usize>),
     Photos(Vec<Cell>),
 }
 
@@ -50,7 +52,7 @@ impl Wall {
         while first < photos.len() {
             let this = month(&photos[first]);
             let count = photos[first..].iter().take_while(|photo| month(photo) == this).count();
-            wall.add(HEADING, What::Month(this, count));
+            wall.add(HEADING, What::Month(this, first..first + count));
             wall.fill(&photos[first..first + count], first, width, row);
             first += count;
         }
@@ -231,8 +233,8 @@ mod tests {
         let months: Vec<_> = wall
             .strips
             .iter()
-            .filter_map(|strip| match strip.what {
-                What::Month(month, count) => Some((month.to_string(), count)),
+            .filter_map(|strip| match &strip.what {
+                What::Month(month, photos) => Some((month.to_string(), photos.len())),
                 What::Photos(_) => None,
             })
             .collect();

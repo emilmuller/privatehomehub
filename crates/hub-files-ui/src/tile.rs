@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, ElementId, Entity, Hsla, Pixels, Point, Role, Size,
-    Window, black, div, linear_color_stop, linear_gradient, px, transparent_black, white,
+    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, ElementId, Entity, Hsla, Pixels, Role, Size, Window,
+    black, div, linear_color_stop, linear_gradient, px, transparent_black, white,
 };
 use hub_app::seen_by_icon;
 use hub_client::protocol::{Audience, WallPhoto};
@@ -26,10 +26,10 @@ pub struct Being {
 /// What to do on a click, and whether the round button in the corner was meant.
 type OnClick = dyn Fn(bool, &ClickEvent, &mut Window, &mut App);
 
-/// A photo on the wall. `on_click` also says whether the round button in the corner was meant.
+/// A photo on the wall, which fills its place. `on_click` also says whether the round button in the corner was meant.
 pub fn tile(
     photo: &WallPhoto,
-    place: Bounds<Pixels>,
+    size: Size<Pixels>,
     being: Being,
     pictures: &Entity<Pictures>,
     on_click: impl Fn(bool, &ClickEvent, &mut Window, &mut App) + 'static,
@@ -40,9 +40,7 @@ pub fn tile(
     let on_click = on_choose.clone();
     let on_click = move |event: &ClickEvent, window: &mut Window, cx: &mut App| on_click(false, event, window, cx);
     let (photo, pictures) = (photo.clone(), pictures.clone());
-    Lifted { photo, being, pictures, size: place.size, on_choose: Some(on_choose.into()) }
-        .at(place.origin, window, cx)
-        .on_click(on_click)
+    Lifted { photo, being, pictures, size, on_choose: Some(on_choose.into()) }.button(window, cx).on_click(on_click)
 }
 
 /// The same where photos are only looked at.
@@ -56,7 +54,10 @@ pub fn plain_tile(
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let (photo, pictures) = (photo.clone(), pictures.clone());
     Lifted { photo, being: Being::default(), pictures, size: place.size, on_choose: None }
-        .at(place.origin, window, cx)
+        .button(window, cx)
+        .absolute()
+        .left(place.left())
+        .top(place.top())
         .on_click(move |_, window, cx| open(window, cx))
 }
 
@@ -72,15 +73,12 @@ struct Lifted {
 }
 
 impl Lifted {
-    fn at(self, origin: Point<Pixels>, window: &mut Window, cx: &mut App) -> gpui_kit::Stateful<gpui_kit::Div> {
+    fn button(self, window: &mut Window, cx: &mut App) -> gpui_kit::Stateful<gpui_kit::Div> {
         let id = ElementId::from(self.photo.id);
         div()
             .id(id.clone())
             .role(Role::Button)
             .aria_label(format!("Photo of {}", hub_app::words::ago(self.photo.taken_at)))
-            .absolute()
-            .left(origin.x)
-            .top(origin.y)
             .w(self.size.width)
             .h(self.size.height)
             .cursor(CursorStyle::PointingHand)
@@ -136,11 +134,12 @@ impl Lifted {
     }
 }
 
+/// The picture and what it says about itself.
 #[derive(IntoElement)]
-struct Inside {
-    photo: WallPhoto,
-    pictures: Entity<Pictures>,
-    is_hovered: bool,
+pub struct Inside {
+    pub photo: WallPhoto,
+    pub pictures: Entity<Pictures>,
+    pub is_hovered: bool,
 }
 
 impl RenderOnce for Inside {

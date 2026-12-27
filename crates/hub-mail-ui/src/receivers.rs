@@ -215,7 +215,7 @@ impl Receivers {
             .rounded(px(12.))
             .on_glass(glass(px(12.)).thick(0.6))
             .children(rows.collect::<Vec<_>>())
-            .appears("offers");
+            .fades_out("offers");
         let place = div().absolute().top(px(34.)).left(px(48.)).child(list);
         Some(foremost(place, 1).into_any_element())
     }

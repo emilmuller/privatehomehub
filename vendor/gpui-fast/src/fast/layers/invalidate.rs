@@ -1108,17 +1108,27 @@ pub(crate) fn why_changed(
         OwnerChange::Rerendered if owner_notified_otherwise(window, id) => {
             "the view around it was notified for something else as well".into()
         }
-        OwnerChange::Rerendered => "something changed that the view around it read".into(),
+        OwnerChange::Rerendered => {
+            let retained = &window.rendered_frame.retained;
+            let around = owner(window).and_then(|owner| retained.find(owner));
+            let why = around
+                .map(|index| &retained.records[index])
+                .and_then(|owner| {
+                    let read = owner.render_dependencies.as_ref();
+                    first(read.unwrap_or(&owner.own_dependencies))
+                });
+            why.map_or_else(
+                || "something changed that the view around it read".into(),
+                |why| format!("the view around it is built for something: {why}"),
+            )
+        }
         OwnerChange::Changed => {
             let has_to_be_built = |view: &&EntityId| {
                 any_content_view(window, id, |other| other == **view)
                     && !crate::fast::layers::lists::held_row_view(window, id, **view)
             };
             match window.dirty_views.iter().find(has_to_be_built) {
-                Some(view) => format!(
-                    "{} in it has to be built",
-                    crate::fast::why::type_of(*view)
-                ),
+                Some(view) => format!("{} in it has to be built", crate::fast::why::type_of(*view)),
                 None => why_owner_changed(window, source.as_ref()),
             }
         }

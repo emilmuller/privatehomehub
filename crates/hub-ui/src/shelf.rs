@@ -9,10 +9,14 @@ use std::collections::HashMap;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels,
-    SharedString, Size, SpringConfig, Style, Window, div, point, px, size,
+    SharedString, Size, Style, Window, div, point, px, size,
 };
 
-use crate::spring::{Spring, Springs};
+use crate::{
+    motion::USUAL_SPRING,
+    spring::{Spring, Springs},
+    turn::came_with_page,
+};
 
 /// How wide a pane wants to be.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,18 +84,8 @@ fn widths(row: &[Wide], room: Pixels) -> Vec<Pixels> {
     widths.into_iter().flatten().collect()
 }
 
-/// How a pane gets to its place.
-const GOES: SpringConfig = SpringConfig::new(300., 32., 1.);
-/// How it comes into view.
-const COMES: SpringConfig = SpringConfig::new(170., 26., 1.);
-/// How it goes out of view.
-const LEAVES: SpringConfig = SpringConfig::new(900., 60., 1.);
-/// How much smaller it is in the end.
+/// How much smaller a pane is when it is gone.
 const SHRINKS: f32 = 0.05;
-/// Seconds between one and the next, when several come together.
-const WAVE: f32 = 0.05;
-/// How far below its place it begins.
-const BELOW: f32 = 18.;
 
 pub fn shelf(id: impl Into<ElementId>) -> Shelf {
     Shelf { id: id.into(), whole: Size::default(), from_bottom: false, leaves: None, panes: Vec::new() }
@@ -148,8 +142,6 @@ impl Shelf {
 struct Moving {
     now: [Spring; 4],
     light: Spring,
-    /// How many seconds it still waits for the others.
-    waits: f32,
 }
 
 impl Moving {
@@ -183,28 +175,22 @@ impl Known {
                 self.panes.entry(id.clone()).and_modify(|pane| pane.now = to.map(Spring::at));
             }
         }
-        let high = springs.send(self.high.get_or_insert(Spring::at(high)), high, GOES, 0.2);
+        let high = springs.send(self.high.get_or_insert(Spring::at(high)), high, USUAL_SPRING, 0.2);
         let mut panes = HashMap::with_capacity(wanted.len());
-        for (index, (id, to)) in wanted.iter().enumerate() {
-            // One that comes alone does not wait for anybody.
-            let waits = if is_first { WAVE * index as f32 } else { 0. };
-            let new = || Moving { now: to.map(Spring::at), light: Spring::at(0.), waits };
+        // The first ones come with the page.
+        let light = if is_first && came_with_page() { 1. } else { 0. };
+        for (id, to) in wanted {
+            let new = || Moving { now: to.map(Spring::at), light: Spring::at(light) };
             let mut pane = self.panes.remove(id).unwrap_or_else(new);
             for (side, to) in pane.now.iter_mut().zip(to) {
-                springs.send(side, *to, GOES, 0.2);
+                springs.send(side, *to, USUAL_SPRING, 0.2);
             }
-            // It keeps asking for pictures while it waits, because it is not where it goes.
-            pane.waits = if springs.is_still() { 0. } else { (pane.waits - springs.since()).max(0.) };
-            if pane.waits > 0. {
-                springs.go_on();
-            } else {
-                springs.send(&mut pane.light, 1., COMES, 0.004);
-            }
+            springs.send(&mut pane.light, 1., USUAL_SPRING, 0.004);
             panes.insert(id.clone(), pane);
         }
         let mut left = Vec::new();
         for (id, mut pane) in self.panes.drain() {
-            if springs.send(&mut pane.light, 0., LEAVES, 0.01) > 0. {
+            if springs.send(&mut pane.light, 0., USUAL_SPRING, 0.01) > 0. {
                 left.push(pane);
                 panes.insert(id, pane);
             }
@@ -296,7 +282,7 @@ impl Element for Shelf {
                 )
                 .into_any_element();
             pane.content.layout_as_root(now.size.map(AvailableSpace::Definite), window, cx);
-            let origin = bounds.origin + now.origin + point(px(0.), base + px(BELOW * (1. - light)));
+            let origin = bounds.origin + now.origin + point(px(0.), base);
             pane.content.prepaint_at(origin, window, cx);
         }
         let Some(ground) = &self.leaves else { return Vec::new() };
