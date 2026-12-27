@@ -10790,6 +10790,7 @@ dependencies = [
 name = "hub-wording"
 version = "0.1.0"
 dependencies = [
+ "hub-icons",
  "regex",
 ]
 
