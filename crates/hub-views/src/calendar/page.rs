@@ -86,6 +86,17 @@ pub struct OnPage<'a> {
     pub only: Option<Uuid>,
 }
 
+/// Whether an occurrence is still there once `gone` and the others in `scope` are deleted.
+pub fn stays(one: &Occurrence, gone: &Occurrence, scope: Scope) -> bool {
+    let is_same = one.event.is_some() && one.event == gone.event;
+    !is_same
+        || match scope {
+            Scope::This => one.original != gone.original,
+            Scope::ThisAndLater => one.original < gone.original,
+            Scope::All => false,
+        }
+}
+
 /// The photos of one day, from all calendars with photos that are shown.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DayPhotos {
@@ -198,6 +209,22 @@ mod tests {
         assert!(View::ALL.iter().enumerate().all(|(index, view)| *view as usize == index));
         assert_eq!(View::Month.heading(day, monday), ("December".into(), "2026".into()));
         assert_eq!(View::Day.heading(day, monday), ("26 December".into(), "Saturday".into()));
+    }
+
+    #[test]
+    fn a_deleted_event_takes_the_right_ones_with_it() {
+        let one = |id: u128, day: i8| Occurrence {
+            event: Some(Uuid::from_u128(id)),
+            original: Some(date(2026, 12, day).at(9, 0, 0, 0)),
+            ..event("2026-12-21T09:00:00Z", "2026-12-21T10:00:00Z")
+        };
+        let all = [one(1, 7), one(1, 14), one(1, 21), one(2, 14)];
+        let left = |scope| all.iter().map(|other| stays(other, &all[1], scope)).collect::<Vec<_>>();
+        assert_eq!(left(Scope::This), [true, false, true, true]);
+        assert_eq!(left(Scope::ThisAndLater), [true, false, false, true]);
+        assert_eq!(left(Scope::All), [false, false, false, true]);
+        let holiday = Occurrence { event: None, original: None, ..all[0].clone() };
+        assert!(stays(&holiday, &holiday, Scope::All), "nobody can delete it");
     }
 
     #[test]
