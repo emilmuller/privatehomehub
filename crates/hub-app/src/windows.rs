@@ -2139,13 +2139,13 @@ pub fn frame_on(ground: impl IntoElement, content: impl IntoElement, window: &Wi
         .text_body(&style)
         .capture_any_mouse_down(|_, window, cx| note_use(window, cx))
         .capture_key_down(|_, window, cx| note_use(window, cx))
+        .child(glides())
         .child(ground)
         .child(div().relative().flex_1().min_h_0().w_full().child(content))
         .children(undo::line(window, cx))
         .children(menu_layer(window, cx))
         .child(drags_go_on())
         .child(notice_use())
-        .child(glides())
 }
 
 /// What a window on the desktop has around what it shows: menus, and a few words about what somebody did in it.

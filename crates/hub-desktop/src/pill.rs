@@ -400,7 +400,7 @@ impl Render for Pill {
             .size_full()
             .font_family(style.text_font.clone())
             .text_color(style.colors.text)
-            .child(div().size_full().relative().opacity(left).child(card).alerts("comes"))
             .child(glides())
+            .child(div().size_full().relative().opacity(left).child(card).alerts("comes"))
     }
 }

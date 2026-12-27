@@ -552,11 +552,11 @@ impl Render for DialogWindow {
         div()
             .relative()
             .size_full()
+            .child(glides())
             .child(ground())
             .child(drag_area())
             .child(whole)
             .children(menu_layer(window, cx))
-            .child(glides())
     }
 }
 
