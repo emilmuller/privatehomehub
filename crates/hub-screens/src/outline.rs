@@ -105,6 +105,7 @@ fn one(part: &Part, depth: usize, into: &mut String) {
         }
         Part::Photos { ids, search, title } => line(&things("photos", ids.len(), search, title), depth, into),
         Part::Files { ids, search, title } => line(&things("files", ids.len(), search, title), depth, into),
+        Part::Attachments { id, title } => line(&format!("attached to {id}{}", titled(title)), depth, into),
         Part::Devices { ids, room, kind, title } => {
             let kind = kind.map(|kind| format!("{kind:?}").to_lowercase());
             let which = [room, &kind].into_iter().flatten().cloned().collect::<Vec<_>>().join(", ");

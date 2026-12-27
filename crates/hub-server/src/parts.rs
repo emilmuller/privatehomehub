@@ -11,8 +11,9 @@ use hub_accounts::{Accounts, Connections, PartOfHub};
 use hub_agent::Agents;
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
+use hub_attachments::Attachments;
 use hub_backup::Backups;
-use hub_calendar::Calendars;
+use hub_calendar::{Calendars, Linked};
 use hub_changes::{Deleted, Elsewhere, History, Trash};
 use hub_chat_ai::ChatAi;
 use hub_connectors::Connectors;
@@ -109,7 +110,11 @@ impl App {
         // What earlier versions kept outside of PostgreSQL to search in.
         let _ = tokio::fs::remove_dir_all(data.join("index")).await;
         let index = Index::new();
+        let attachments = databases.attachments.clone();
+        let attachments = Attachments::open(attachments, index.clone(), databases.home.clone(), live.clone()).await?;
         let ties = Ties::open(databases.contacts.clone()).await?;
+        // What belongs to events, wherever they are.
+        let linked = Linked { ties: ties.clone(), attachments: attachments.clone() };
         let only_public = !config.allow_local_web;
         let internet = Internet::new(only_public)?;
         let logos = match &config.logo_service {
@@ -198,7 +203,7 @@ impl App {
             pretend_web: config.pretend_web,
             browser_folder: data.join("browser"),
             calendar_providers: calendar_providers.clone(),
-            ties: contacts.ties().clone(),
+            linked: linked.clone(),
             files: files.clone(),
             atlas: atlas.clone(),
             has_mail: {
@@ -254,7 +259,7 @@ impl App {
             private_homes: databases.private_homes.clone(),
             vault: databases.vault.clone(),
             providers: calendar_providers.clone(),
-            ties: contacts.ties().clone(),
+            linked: linked.clone(),
         }));
         files.set_judge(Arc::new(PhotoJudge {
             agents: agents.clone(),
@@ -298,7 +303,7 @@ impl App {
             databases.private_homes.clone(),
             homes.clone(),
             internet.clone(),
-            (calendar_providers, contacts.ties().clone()),
+            (calendar_providers, linked),
             accounts.clone(),
             live.clone(),
             journal.clone(),
@@ -309,6 +314,7 @@ impl App {
             files.clone(),
             calendars.clone(),
             to_dos.clone(),
+            attachments.clone(),
             contacts.clone(),
             with_ai::letter_reader(agents.clone()),
         );
@@ -387,6 +393,7 @@ impl App {
                     Arc::new(agents.clone()),
                     Arc::new(mail.clone()),
                     Arc::new(files.clone()),
+                    Arc::new(attachments.clone()),
                     Arc::new(hub_wiki::Edited {
                         wikis: wikis.clone(),
                         family: databases.home.clone(),
@@ -400,6 +407,7 @@ impl App {
                 ],
                 homes.clone(),
             ),
+            attachments,
             things: hub_tables::Things::new(databases.home.clone(), databases.private_homes.clone()),
             skills: Skills::new(internet, connectors.clone())?,
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), only_public)?,
@@ -522,6 +530,7 @@ impl App {
 
         index.add(Arc::new(self.files.clone()));
         index.add(Arc::new(self.posts.clone()));
+        index.add(Arc::new(self.attachments.clone()));
         // Last, because it leaves out what the others tell about.
         index.add(Arc::new(self.mail.clone()));
         let across = Arc::new(ThroughContacts(self.contacts.clone()));

@@ -271,6 +271,14 @@ impl Account {
         Ok(name.unwrap_or_else(|| "the person".into()))
     }
 
+    /// The one account that it works for, if it is one.
+    pub fn user(&self) -> Option<Uuid> {
+        match self.works_for {
+            WorksFor::Person { user, .. } => Some(user),
+            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
+        }
+    }
+
     /// Lets the apps show again what was changed, for what is not in the databases of the home. Those say it themselves.
     pub fn show_changes(&self) {
         let to = match self.works_for {

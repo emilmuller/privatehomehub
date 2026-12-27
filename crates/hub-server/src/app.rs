@@ -10,6 +10,7 @@ use hub_accounts::Connections;
 use hub_agent::Agents;
 use hub_apps::Apps;
 use hub_atlas::Atlas;
+use hub_attachments::Attachments;
 use hub_backup::Backups;
 use hub_calendar::Calendars;
 use hub_changes::History;
@@ -81,6 +82,7 @@ pub struct App {
     /// The accounts that people have elsewhere, with everything the hub does with them.
     pub connections: Connections,
     pub contacts: Contacts,
+    pub attachments: Attachments,
     pub features: Features,
     pub history: History,
     pub screens: Screens,
@@ -204,6 +206,7 @@ pub fn router(app: &App) -> Router {
         .with_state(app.clone());
     let small_requests = own
         .merge(hub_contacts::router(gate.clone(), app.contacts.clone()))
+        .merge(hub_attachments::router(gate.clone(), app.attachments.clone()))
         .merge(hub_features::router(gate.clone(), app.features.clone()))
         .merge(hub_tables::router(gate.clone(), app.home.clone(), app.things.clone()))
         .merge(hub_changes::router(gate.clone(), app.history.clone()))

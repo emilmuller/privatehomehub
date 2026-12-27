@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use hub_agent::Agents;
+use hub_attachments::Attachments;
 use hub_backup::Backups;
 use hub_calendar::Calendars;
 use hub_chat_ai::ChatAi;
@@ -86,6 +87,7 @@ pub async fn begin(
         index.work(audiences, live)
     });
     jobs.keep("Search", app.search_models.clone(), Models::work);
+    jobs.keep("Search", app.attachments.clone(), Attachments::work);
     jobs.keep("Wiki", app.wikis.clone(), Wikis::work);
     jobs.keep("Sign-in and security", app.vault.clone(), emergency::count_hours);
     jobs.keep("People", app.clone(), circles::sweep);

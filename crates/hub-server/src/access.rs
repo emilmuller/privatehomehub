@@ -38,8 +38,11 @@ async fn standing(
     which.truncate(MOST);
     let keys: Vec<_> = which.iter().map(|one| Key::new(one.source.clone(), one.id)).collect();
     let found = find(&app, &me, &keys).await?;
+    let seen: Vec<_> = found.iter().map(|(_, thing)| thing.key.clone()).collect();
+    let attached = app.attachments.count(&Reader::from(&me), &seen).await?;
     let is_alone = app.homes.connected().is_empty();
     let standing = found.into_iter().map(async |(audience, thing)| {
+        let attachments = attached.get(&thing.key).copied().unwrap_or_default();
         let which = Named { source: thing.key.source.into_owned(), id: thing.key.id };
         let mut homes: Vec<_> = match is_alone {
             true => vec![],
@@ -47,7 +50,7 @@ async fn standing(
         };
         homes.sort();
         homes.dedup();
-        Ok::<_, ApiError>(Standing { which, name: thing.title, audience, homes })
+        Ok::<_, ApiError>(Standing { which, name: thing.title, audience, homes, attachments })
     });
     Ok(Json(futures::stream::iter(standing).buffered(AT_ONCE).try_collect().await?))
 }

@@ -403,6 +403,7 @@ impl Harmless {
             | Part::Agenda { .. }
             | Part::Photos { .. }
             | Part::Files { .. }
+            | Part::Attachments { .. }
             | Part::Devices { .. }
             | Part::Unknown => return None,
         })
@@ -453,6 +454,7 @@ impl Harmless {
             color: item.color,
             checked: item.checked,
             end: item.end,
+            attachments: None,
         }
     }
 
@@ -461,7 +463,8 @@ impl Harmless {
     }
 
     fn form(&self, form: Form) -> Option<Form> {
-        Some(Form { done: self.act(form.done)?, ..form })
+        // What is attached to something here is no part of what somebody shares.
+        Some(Form { done: self.act(form.done)?, attachments: None, ..form })
     }
 
     fn press(&self, act: Option<Act>) -> Option<Act> {

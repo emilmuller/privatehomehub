@@ -13,15 +13,32 @@ use common::{
 use hub_client::{
     Hub as FoundHub, Session,
     messenger::{ChatKind, Wish},
-    protocol::{Audience, HubLink, ProblemCode, accounts::NewAccount},
+    protocol::{
+        Audience, HubLink, ProblemCode,
+        accounts::NewAccount,
+        attachments::{Attachable, ChangeAttachments},
+        search::Named,
+    },
 };
 use hub_pretend_mail::{PretendMail, Skills};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 /// Those that everybody at home has in common.
-const DATABASES: [&str; 11] =
-    ["vault", "home", "files", "messages", "sources", "homes", "posts", "plugins", "wiki", "contacts", "circles"];
+const DATABASES: [&str; 12] = [
+    "vault",
+    "home",
+    "files",
+    "messages",
+    "sources",
+    "homes",
+    "posts",
+    "plugins",
+    "wiki",
+    "contacts",
+    "circles",
+    "attachments",
+];
 
 const MAILBOX: &str = "anna@post.example";
 
@@ -37,8 +54,11 @@ async fn nothing_private_is_left_of_a_deleted_account() {
 
     // She keeps something for herself, connects her mailbox, shares something, and is in a chat with everybody.
     anna.add_mailbox(&NewAccount::mailbox(MAILBOX, "abcd efgh")).await.unwrap();
-    upload(&anna, Audience::Private, "diary.txt", b"nobody knows").await;
+    let diary = upload(&anna, Audience::Private, "diary.txt", b"nobody knows").await;
     let shared = upload(&anna, Audience::Home, "recipe.txt", b"flour and sugar").await;
+    let page = Attachable::Web { address: "https://bakery.example/".into(), title: String::new() };
+    let both = ChangeAttachments::add([Attachable::file(diary.id), page]);
+    anna.change_attachments(&Named::file(shared.id), &both).await.unwrap();
     until("her own database", async || {
         left_of(&hub, account).await.iter().any(|name| name.starts_with("private_")).then_some(())
     })
@@ -80,6 +100,13 @@ async fn nothing_private_is_left_of_a_deleted_account() {
             .unwrap();
     assert_eq!((audiences, blobs), (0, 1), "only the recipe is left");
     assert_eq!(files_of(hub.folder.path(), account), Vec::<PathBuf>::new());
+
+    // The database of the attachments still knows what she attached for others, and nothing of the diary.
+    let known = "select (select count(*) from attachments), (select count(*) from changes)";
+    let known: (i64, i64) =
+        sqlx::query_as(known).fetch_one(&mut shared_database(&hub, "attachments").await).await.unwrap();
+    assert_eq!(known, (1, 1));
+    assert_eq!(emil.attachments(&Named::file(shared.id)).await.unwrap().attachments.len(), 1);
 
     // What she shared is still there, and the others go on without her.
     let kept = emil.files(Audience::Home, None, 0).await.unwrap();

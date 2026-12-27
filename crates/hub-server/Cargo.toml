@@ -21,6 +21,7 @@ clap.workspace = true
 dirs.workspace = true
 futures.workspace = true
 gethostname.workspace = true
+hub-attachments.workspace = true
 hub-backup.workspace = true
 hub-blobs.workspace = true
 hub-emoji.workspace = true

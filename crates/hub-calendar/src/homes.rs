@@ -140,7 +140,6 @@ pub(crate) fn shown(item: Item, access: Access) -> Vec<Item> {
         for row in std::iter::once(&mut item.event).chain(&mut item.changed) {
             row.reminders.clear();
             row.people.clear();
-            row.about.clear();
             row.meeting = None;
         }
     }
@@ -326,7 +325,6 @@ mod tests {
                 reminders: vec![10],
                 people: vec![Participant { person: Uuid::max(), reply: Default::default() }],
                 guests: None,
-                about: vec![Uuid::max()],
                 meeting: Some(Uuid::max()),
             },
             None,

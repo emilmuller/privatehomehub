@@ -14,9 +14,9 @@ use hub_ai::ToolDefinition;
 use hub_protocol::{ai::ConversationKind, wiki::Topic};
 
 use super::{
-    ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, browser, computer, copy, data, delegate, element,
-    event, feature, field, house, is_offered, kits, letter, library, loose, map, memory, message, offered, own, page,
-    places, plugin, project, schedule, screen, script, served, visit, whereabouts,
+    ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, attach, browser, computer, copy, data, delegate,
+    element, event, feature, field, house, is_offered, kits, letter, library, loose, map, memory, message, offered,
+    own, page, places, plugin, project, schedule, screen, script, served, visit, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
@@ -37,10 +37,12 @@ fn with(tool: &str) -> impl Iterator<Item = &'static Group> {
 }
 
 impl Group {
-    /// Everything that is there once it is open. Whoever is told how to choose for whom something is can also ask.
+    /// Everything that is there once it is open. Whoever is told how to choose for whom something is can also ask, and
+    /// whoever changes something that people attach files to can do that as well.
     fn opens(&self) -> impl Iterator<Item = &'static str> + use<> {
         let asks = self.guides.contains(&Guide::Audience).then_some(ASK_WHO_SEES);
-        self.tools.iter().copied().chain(asks)
+        let attaches = [EVENTS, TO_DOS, PEOPLE, FILES, WIKI].contains(&self.name).then_some(ATTACH);
+        self.tools.iter().copied().chain(asks).chain(attaches)
     }
 
     /// Whether somebody who uses these tools has it open. A tool that comes with several groups only counts for the first of
@@ -82,6 +84,8 @@ pub const BROWSER: &str = "browser";
 pub const HELPERS: &str = "helpers";
 pub const FEATURES: &str = "feature_requests";
 const EVENTS: &str = "events";
+const TO_DOS: &str = "to_dos";
+const PEOPLE: &str = "people";
 const FILES: &str = "files";
 const TASKS: &str = "tasks";
 const PROJECTS: &str = "projects";
@@ -135,13 +139,13 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: EVENTS,
-        about: "add, change, move and delete calendar events",
+        about: "add, change, move and delete calendar events, and attach files to them",
         tools: &[<event::SaveEvent as Job>::NAME, <event::DeleteEvent as Job>::NAME],
         guides: &[],
         kinds: &["event"],
     },
     Group {
-        name: "to_dos",
+        name: TO_DOS,
         about: "lists on the page To-do, such as chores and shopping: add, assign, change, tick off",
         tools: &[of(deeds::TO_DOS)],
         guides: &[],
@@ -155,7 +159,7 @@ const GROUPS: &[Group] = &[
         kinds: &[],
     },
     Group {
-        name: "people",
+        name: PEOPLE,
         about: "whoever people know, at home and elsewhere, organizations and groups, with any detail about them",
         tools: &[of(deeds::PEOPLE), of(deeds::GROUPS), <field::SaveField as Job>::NAME],
         guides: &[Guide::Audience],
@@ -249,7 +253,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: FILES,
-        about: "organize, rename, save and like photos, videos and files, also those from emails and chats",
+        about: "organize, rename, save, attach and like photos, videos and files, also those from emails and chats",
         tools: &[
             <library::ChangeFiles as Job>::NAME,
             <library::ArrangePhotos as Job>::NAME,
@@ -345,6 +349,7 @@ const GROUPS: &[Group] = &[
 ];
 
 pub const OPEN_TOOLS: &str = <OpenTools as Job>::NAME;
+const ATTACH: &str = <attach::Attach as Job>::NAME;
 
 /// The tools of this conversation, and which of them are only there on request.
 pub fn definitions(account: &Account, talk: &Talk) -> Vec<ToolDefinition> {

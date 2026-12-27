@@ -39,5 +39,7 @@ pub fn init(device: Device, cx: &mut App) {
     hub_elements_ui::draws(hub_calendar_ui::element, cx);
     hub_elements_ui::draws(hub_files_ui::element, cx);
     hub_elements_ui::draws(hub_house_ui::element, cx);
+    hub_elements_ui::draws(hub_attachments_ui::element, cx);
+    hub_elements_ui::attaches(hub_attachments_ui::in_form, cx);
     hub_elements_ui::shows_photos(hub_files_ui::designed_photo, cx);
 }

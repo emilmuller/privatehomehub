@@ -23,6 +23,7 @@ use hub_client::{
         contacts::Is,
         notices::{Thing, ThingKind},
         papers::{Accept, Page, Paper, PaperState, ProposalState, Suggested},
+        search::Named,
         to_dos::Listed,
     },
 };
@@ -220,7 +221,12 @@ async fn a_letter_becomes_an_event_and_tasks() {
     assert!(!paper.waits());
     assert_eq!(anna.search_events("Museum with the class").await.unwrap().len(), 1);
     let trip = anna.event(thing(&paper, 2)).await.unwrap();
-    assert!(trip.details.about.is_empty(), "nobody else can open the letter yet");
+    let attached = async |session: &Session| -> Vec<Uuid> {
+        let there = session.attachments(&Named::thing(trip.id)).await.unwrap().attachments;
+        there.iter().filter_map(|one| Some(one.what.thing()?.id)).collect()
+    };
+    assert_eq!(attached(&emil).await, [paper.originals[0].file]);
+    assert!(attached(&anna).await.is_empty(), "nobody else can open the letter yet");
     // What has to be paid is only for Emil until they decide otherwise.
     let pay = task(&paper, 0);
     assert_eq!((pay.task.name.as_str(), pay.audience), ("Betal turen, 150\u{a0}kr", Audience::Private));
@@ -249,15 +255,7 @@ async fn a_letter_becomes_an_event_and_tasks() {
     assert!(shared.is_shared());
     let letter = shared.originals[0].file;
     assert_eq!(anna.file(letter).await.unwrap().space, Audience::Home);
-    let mut connected = false;
-    for _ in 0..100 {
-        connected = anna.event(thing(&paper, 2)).await.unwrap().details.about.contains(&letter);
-        if connected {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(connected);
+    assert_eq!(attached(&anna).await, [letter]);
 
     // Taking back removes it for everybody, and it can be added again.
     let paper = emil.take_back_proposal(paper.id, paper.proposals[2].id).await.unwrap();

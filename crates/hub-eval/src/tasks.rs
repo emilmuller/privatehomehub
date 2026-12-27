@@ -453,7 +453,6 @@ async fn who_has_time(world: &mut World) -> anyhow::Result<()> {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     };
     let began = wednesday.checked_sub(3.weeks())?;
