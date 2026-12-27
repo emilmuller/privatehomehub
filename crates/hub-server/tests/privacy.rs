@@ -1409,9 +1409,12 @@ impl Lived {
                 listening.abort();
             }
             hands_out_a_task(who, who.words[0]).await;
-            attaches_to_what_everybody_sees(who, who.words[0]).await;
         }
         nothing_was(found);
+        // The hub looks at new events of the family for a while, which the others hear of.
+        for who in &people {
+            attaches_to_what_everybody_sees(who, who.words[0]).await;
+        }
         keeps(anna, &anna.audiences[2], SHARED, &child).await;
         let talks = Talks::begin(&people, devices.path()).await;
         tokio::time::sleep(Duration::from_secs(3)).await;
@@ -1499,6 +1502,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/notices/kinds",
     "/plugins",
     "/plugins/build",
+    "/search/closest",
     "/search/models",
     "/search/models/offers",
     "/sources",
@@ -1520,6 +1524,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/links/inspect",
     "/map/find",
     "/places/shown",
+    "/search/closest",
     "/mail/labels",
     // The id only says since when, and could be of anybody.
     "/mail/news",
