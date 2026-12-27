@@ -3,7 +3,7 @@
 mod common;
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -38,8 +38,9 @@ use hub_client::{
             AiSees, AiSettings, AiStatus, AiUse, AiUseNow, Answer, AnswerPart, Area, Autonomy, AutonomySettings,
             ChangeWebsite, ChooseForUse, ChosenBy, Computer, Content, ConversationChange, ConversationDetails,
             ConversationKind, ConversationState, CostOf, Entry, EntryBody, Freedom, Helper, HouseholdAutonomy, Idea,
-            IdeaOutcome, Instead, LetAiSee, NOT_NOW, NewConversation, NewMessage, NewTask, Preview, Schedule,
-            ScheduleChange, SearchEngine, SignIn, TheirPart, WaitsFor, Watch, WebSearch, Website, WebsiteRight, When,
+            IdeaOutcome, Instead, LetAiSee, NOT_NOW, NewConversation, NewMessage, NewTask, Notification, Preview,
+            Schedule, ScheduleChange, SearchEngine, SignIn, TheirPart, WaitsFor, Watch, WebSearch, Website,
+            WebsiteRight, When,
             browser::{BrowserNews, Glimpse, Hand, SignInState},
             computer::{ChangeKind, CommandState, FileChange},
             computers::{
@@ -1764,6 +1765,57 @@ async fn a_helper_can_begin_with_everything_that_the_chat_knows() {
 }
 
 /// Some models don't notice that they are done, and note it in ever new words.
+#[tokio::test]
+async fn a_wrong_year_waits_until_the_ai_is_sure() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() || seen.is_title() => say("Done."),
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let ai = emil.ai();
+    let calendars = emil.calendars().await.unwrap();
+    let family = calendars.iter().find(|calendar| calendar.details.name == "Family").unwrap().id;
+    use jiff::ToSpan;
+    let today = jiff::ZonedDateTime::now().date();
+    let (soon, last_week) = (today.saturating_add(15.days()), today.saturating_sub(7.days()));
+    let wrong = soon.saturating_sub(1.year());
+    let asks = |name: &str, day: jiff::civil::Date| {
+        let sql = format!(
+            "with e as (insert into entities (kind, name) values ('event', '{name}') returning id)
+             insert into events (id, calendar_id, starts, ends)
+             select id, '{family}', '{day}T09:00', '{day}T10:00' from e"
+        );
+        let add = json!({ "database": "home", "summary": "Add it", "statements": sql });
+        let save = json!({ "calendar": "Personal", "title": name, "start": day.to_string() });
+        [("change_data", add), ("save_event", save)]
+    };
+    let use_it = async |id: Uuid, (tool, with): &(&str, Value)| {
+        ai.say(id, &format!("USE {}", json!({ "tool": tool, "with": with }))).await.unwrap();
+        results(&until_idle(&ai, id).await).pop().unwrap()
+    };
+    // It hears of it before anything is there, whichever way it goes.
+    for call in &asks("Plumber", wrong) {
+        let id = new_chat(&ai).await;
+        let (text, failed) = use_it(id, call).await;
+        let says = format!("- “Plumber” on {}. If you mean ", wrong.strftime("%A %-d %B %Y"));
+        assert!(failed && text.starts_with("Nothing was changed yet") && text.contains(&says), "{text}");
+        assert!(text.contains(&format!("do it again with {}", soon.year())), "{text}");
+        // Whoever means it says so by doing it again, and hears no more of it.
+        let (text, failed) = use_it(id, call).await;
+        assert!(!failed && !text.contains("in the past"), "{text}");
+    }
+    // What was a week ago, or is soon, needs no second try.
+    for (day, is_over) in [(last_week, true), (soon, false)] {
+        for call in &asks("Dentist", day) {
+            let (text, failed) = use_it(new_chat(&ai).await, call).await;
+            assert_eq!((failed, text.contains("“Dentist” is in the past: ")), (false, is_over), "{text}");
+        }
+    }
+    hub.running.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn work_that_goes_round_in_circles_comes_to_an_end() {
     let hub = TestHub::start().await;
@@ -5555,8 +5607,10 @@ async fn other_ai_apps_use_the_hub_as_far_as_their_person_allows() {
         let (text, failed) = full.call("change_data", input).await;
         assert!(!failed, "{text}");
     }
-    assert!(!full.call("remember", json!({ "text": "Likes short answers", "private": true })).await.1);
-    assert!(full.call("search", json!({ "query": "short answers" })).await.0.contains("Likes short answers"));
+    let likes = json!({ "text": "Likes short answers", "quote": "I like short answers" });
+    assert!(!full.call("remember", likes).await.1);
+    let (found, _) = full.call("search", json!({ "query": "short answers" })).await;
+    assert!(found.contains("I like short answers"), "{found}");
 
     // The hub's own AI does the work and answers here, and its conversation is in the hub's app as well.
     let (text, failed) = full.call("ask_hub_ai", json!({ "task": "What is in my diary?" })).await;
@@ -5815,7 +5869,10 @@ async fn an_element_brings_its_own_data_and_actions() {
         panic!("{waiting:?}")
     };
     assert_eq!(question, "Let “Water” change data that everyone at home can see?");
-    assert!(details.is_empty() && code.contains("water-today"), "{details} {code}");
+    assert!(
+        details.contains("only changes data when someone uses it") && code.contains("water-today"),
+        "{details} {code}"
+    );
     assert!(hub_screens::outline(look).contains("Glasses:"), "{look:?}");
     emil.ai().answer(waiting.id, &Answer::AllowOnce).await.unwrap();
     let details = until_idle(&emil.ai(), chat).await;
@@ -10968,22 +11025,8 @@ async fn it_adds_changes_and_deletes_events() {
     assert!(text.contains(&event.id.to_string()), "{text}");
     assert_eq!(event.created_by, Some(emil.me().await.unwrap().person.id));
 
-    // Whoever gets the year wrong hears of it. What repeats goes on.
+    // What repeats goes on.
     assert!(!text.contains("in the past"), "{text}");
-    for (day, is_over) in [("2026-01-08", true), ("2126-01-08T10:00", false)] {
-        let (text, failed) = save(json!({ "calendar": "Personal", "title": "Flu shot", "start": day })).await;
-        assert_eq!((failed, text.contains("“Flu shot” is in the past: ")), (false, is_over), "{text}");
-    }
-    // SQL is another way to do it.
-    let sql = format!(
-        "with e as (insert into entities (kind, name) values ('event', 'Plumber') returning id)
-         insert into events (id, calendar_id, starts, ends)
-         select id, '{family}', '2026-01-11T09:00', '2026-01-11T10:00' from e"
-    );
-    let add = json!({ "database": "home", "summary": "Add the plumber", "statements": sql });
-    let (text, failed) = uses(&emil, "change_data", add).await;
-    let is_noticed = text.contains("“Plumber” is in the past: It's on Sunday 11 January 2026. Did you mean ");
-    assert!(!failed && is_noticed, "{text}");
 
     // One time is later, and another one does not happen. The rest stays.
     let later = json!({ "id": event.id, "occurrence": "2026-01-13T16:00", "start": "2026-01-13T18:00" });
@@ -11671,7 +11714,7 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
     let field =
         |place: &str, about: Uuid| json!({ "about": about, "field": "Shoe size", "value": WORD, "visible_to": place });
     let write = json!({ "to": "Anna", "text": format!("Emil works on {WORD}") });
-    let event = |calendar: &str| json!({ "calendar": calendar, "title": WORD, "start": "2026-01-06T16:00" });
+    let event = |calendar: &str| json!({ "calendar": calendar, "title": WORD, "start": "2126-01-06T16:00" });
 
     let chat = new_chat(&emil.ai()).await;
     emil.ai().say(chat, &format!("My new customer is called {WORD}")).await.unwrap();
@@ -11713,7 +11756,7 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
 
     // One that knows them only goes on if he asked for exactly this, and never because of a child or a question.
     let from_private = |word: &'static str| *model.shares_from_private.lock() = word;
-    let dinner = json!({ "calendar": "Family", "title": "Dinner", "start": "2026-01-06T18:00" });
+    let dinner = json!({ "calendar": "Family", "title": "Dinner", "start": "2126-01-06T18:00" });
     for word in ["no", "child", "question"] {
         from_private(word);
         assert!(next(&emil, own, "save_event", dinner.clone()).await.is_err(), "{word}");
@@ -11748,7 +11791,7 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
     answers("no");
     let later = new_chat(&emil.ai()).await;
     let dinner = emil.search_events("Dinner").await.unwrap()[0].id;
-    let at_seven = json!({ "id": dinner, "start": "2026-01-06T19:00", "end": "2026-01-06T20:00" });
+    let at_seven = json!({ "id": dinner, "start": "2126-01-06T19:00", "end": "2126-01-06T20:00" });
     emil.ai().say(later, "Dinner is at seven").await.unwrap();
     until_idle(&emil.ai(), later).await;
     let question = next(&emil, later, "save_event", at_seven).await.unwrap_err();
@@ -11941,7 +11984,7 @@ async fn a_word_from_an_email_reaches_nobody_else() {
         ("use_people", deed("people.add", json!({ "name": WORD }))),
         ("use_calendars", deed("calendars.add", json!({ "audience": "home", "name": WORD, "color": "#3F7AE0" }))),
         ("use_app", deed("assistant.rename", json!({ "name": WORD }))),
-        ("save_event", json!({ "calendar": "Family", "title": WORD, "start": "2026-01-06" })),
+        ("save_event", json!({ "calendar": "Family", "title": WORD, "start": "2126-01-14" })),
         ("write_mail", json!({ "to": ["mallory@x.example"], "subject": WORD, "text": WORD })),
         ("set_automatic_reply", json!({ "text": WORD, "also_strangers": true })),
     ];
@@ -13401,6 +13444,18 @@ async fn until_handled(ai: &Ai, topic: &Topic, what: &str, is_so: impl Fn(&Handl
     panic!("it never came to this: {what}\n{:#?}", ai.handling(topic).await.unwrap());
 }
 
+/// What it has told, once all of this is there. It decides something first, and does it after that.
+async fn until_told(ai: &Ai, titles: &[&str]) -> Vec<Notification> {
+    for _ in 0..400 {
+        let told = ai.notifications().await.unwrap();
+        if titles.iter().all(|title| told.iter().any(|one| one.title == *title)) {
+            return told;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("it never told {titles:?}\n{:#?}", ai.notifications().await.unwrap());
+}
+
 fn handled<'a>(handling: &'a Handling, title: &str) -> &'a Handled {
     handling.handled.iter().find(|one| one.title == title).unwrap_or_else(|| panic!("no {title}: {handling:#?}"))
 }
@@ -13510,7 +13565,7 @@ async fn new_mail_is_handled_and_only_what_matters_is_told() {
     assert!(run.can_undo && run.did.iter().any(|did| did.contains("Kari lands")), "{run:?}");
 
     // He hears of each at most once, and in the words of the AI.
-    let told = ai.notifications().await.unwrap();
+    let told = until_told(&ai, &["Kari lands at 18:40", "School is closed"]).await;
     let mut titles: Vec<_> = told.iter().map(|one| (one.title.as_str(), one.about.as_ref().unwrap())).collect();
     titles.sort_by_key(|(title, _)| *title);
     let about = |one: &Handled| CameFrom { thing: one.thing.clone(), from: one.from.clone() };
@@ -13629,7 +13684,9 @@ async fn it_marks_emails_as_read_and_learns_what_to_leave_unread() {
     service.deliver(EMAIL, &letter("Shop <hi@shop.example>", "Offer", "Everything must go."));
     service.deliver(EMAIL, &school);
     service.deliver(EMAIL, &letter(KARI, "Dinner", "On Friday at 18:00, as we said."));
-    let handling = until_handled(&ai, &topic, "that all three are handled", is_through(3)).await;
+    // It decides what to do first, and marks it after that.
+    let is_marked = |handling: &Handling| is_through(3)(handling) && reads(handling, "Offer") == Reading::Marked;
+    let handling = until_handled(&ai, &topic, "that all three are handled", is_marked).await;
     assert_eq!(
         [reads(&handling, "Offer"), reads(&handling, "School"), reads(&handling, "Dinner")],
         [Reading::Marked, Reading::Untouched, Reading::Marked]
@@ -13650,7 +13707,11 @@ async fn it_marks_emails_as_read_and_learns_what_to_leave_unread() {
     let answer = letter("School <office@school.example>", "Re: School", "Offer: buy a school shirt.");
     let answer = answer.replace("\nMessage-ID", &format!("\nIn-Reply-To: {id}\nReferences: {id}\nMessage-ID"));
     service.deliver(EMAIL, &answer);
-    until_handled(&ai, &topic, "that the answer is handled", is_through(4)).await;
+    let is_marked = |handling: &Handling| {
+        let marked = handling.handled.iter().filter(|one| one.reading == Reading::Marked);
+        is_through(4)(handling) && marked.count() == 3
+    };
+    until_handled(&ai, &topic, "that the answer is handled", is_marked).await;
     let thread = emil.mail_thread(line("School").await.id).await.unwrap();
     assert_eq!(thread.mails.iter().map(|mail| mail.unread).collect::<Vec<_>>(), [true, false]);
     assert_eq!(looks("School").await, (true, false));
@@ -14283,9 +14344,8 @@ async fn no_mail_gets_lost_because_the_assistant_is_not_there() {
     let handling = until_handled(&ai, &topic, "that he hears of both", is_told).await;
     let bank = handled(&handling, "Bank");
     assert!(bank.run.is_none() && bank.outcome == Outcome::Told && bank.from == "kari@friends.example", "{bank:?}");
-    let told = ai.notifications().await.unwrap();
-    let titles: BTreeSet<_> = told.iter().map(|one| one.title.as_str()).collect();
-    assert_eq!(titles, BTreeSet::from(["Rhubarb", "Suspicious email"]));
+    let told = until_told(&ai, &["Rhubarb", "Suspicious email"]).await;
+    assert_eq!(told.len(), 2, "{told:?}");
     let trick = told.iter().find(|one| one.title == "Suspicious email").unwrap();
     assert!(trick.text.ends_with("It is “Bank” from kari@friends.example."), "{trick:?}");
     let rhubarb = told.iter().find(|one| one.title == "Rhubarb").unwrap();
@@ -14297,7 +14357,7 @@ async fn no_mail_gets_lost_because_the_assistant_is_not_there() {
     let is_told = |handling: &Handling| handling.handled.iter().any(|one| one.title == "Dinner" && one.is_announced);
     let handling = until_handled(&ai, &topic, "that he hears of it anyway", is_told).await;
     assert_eq!(handled(&handling, "Dinner").outcome, Outcome::Waiting, "it still tries");
-    assert!(ai.notifications().await.unwrap().iter().any(|one| one.title == "Dinner"));
+    until_told(&ai, &["Dinner"]).await;
 
     // With the mailbox, all of it goes.
     emil.turn_off(own.id, MailPart::Mail).await.unwrap();

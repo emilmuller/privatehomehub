@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     account::{Account, WorksFor},
-    clock,
-    tools::Failure,
+    clock, notes,
+    tools::{Failure, Work},
 };
 
 /// Somebody else can change the same in the meantime. Nothing has happened then.
@@ -31,6 +31,9 @@ pub const AT_ONCE: usize = 2;
 /// Whoever writes down a whole year that is over, or what happened so many years ago, means it.
 const MOST_IN_THE_PAST: usize = 3;
 const LONG_AGO: i32 = 3;
+
+/// The kind of what the hub notices about something in the past if it was probably meant to be in another year.
+pub const WRONG_YEAR: &str = "wrong_year";
 
 /// The changes that a call would make.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +75,15 @@ impl Planned {
         Ok(preview)
     }
 
+    /// What would be over already, and which day it is.
+    async fn over(&self, account: &Account) -> Result<(Vec<Over>, Date), Failure> {
+        let zone = clock::zone(&account.time_zone().await?);
+        let changed = account.space(self.place).await?.home;
+        let shown = hub_home::Preview::new([(&changed, self.draft.clone())]);
+        let told = hub_changes::told(&account.databases().await?, &self.draft, &shown, &zone).await?;
+        Ok((told.over, zone.to_datetime(Timestamp::now()).date()))
+    }
+
     /// Makes the changes, all of them or none.
     pub async fn apply(&self, account: &Account) -> Result<Applied, Trouble> {
         let mut tries = 0;
@@ -90,22 +102,60 @@ impl Planned {
     }
 }
 
-/// Says what would be in the past. Models often get the year wrong, and then tell people the wrong day as well.
+/// Holds back a change with the wrong year until the AI has heard about it. Models often get it wrong, and small ones only
+/// correct what has not happened yet.
+pub async fn before_a_wrong_year(work: &Work, planned: &Planned) -> Result<(), Failure> {
+    // For somebody else's app nothing is written down here, so nobody knows what it has heard.
+    if work.is_elsewhere() {
+        return Ok(());
+    }
+    let (over, today) = planned.over(&work.account).await?;
+    let mut days = String::new();
+    let mut is_new = false;
+    for one in recently(&over, today) {
+        let Some(meant) = probably_meant(one.on, today) else { continue };
+        let mark = format!("“{}” on {}", one.name, written(one.on));
+        is_new |= !notes::has_heard(work, &mark).await?;
+        days += &format!("- {mark}. If you mean {}, do it again with {meant}.\n", written(meant));
+        work.has_heard_now(mark);
+    }
+    if !is_new {
+        return Ok(());
+    }
+    Err(Failure(format!(
+        "Nothing was changed yet, because this is in the past:\n{days}If the year is right, make the same call again."
+    )))
+}
+
+/// What is over, but not since long ago.
+fn recently(over: &[Over], today: Date) -> impl Iterator<Item = &Over> {
+    let since = today.saturating_sub(LONG_AGO.years());
+    over.iter().filter(move |over| over.on >= since).take(MOST_IN_THE_PAST)
+}
+
+/// The same day of the next year if that is nearer. In December, somebody means the next January, but the last November.
+fn probably_meant(on: Date, today: Date) -> Option<Date> {
+    let mut years = (0..=8).filter_map(|more| Date::new(today.year() + more, on.month(), on.day()).ok());
+    years.find(|day| *day >= today).filter(|day| (*day - today).get_days() < (today - on).get_days())
+}
+
+fn written(day: Date) -> String {
+    day.strftime("%A %-d %B %Y").to_string()
+}
+
+/// Says what would be in the past.
 fn in_the_past(over: &[Over], today: Date) -> Vec<Notice> {
     let notice = |Over { id, name, on }: &Over| {
-        let written = |day: Date| day.strftime("%A %-d %B %Y").to_string();
-        let mut text = format!("It's on {}.", written(*on));
-        let years = (0..=8).filter_map(|more| Date::new(today.year() + more, on.month(), on.day()).ok());
-        // The nearer one is more likely: in December, somebody means the next January, but the last November.
-        let is_nearer = |day: &Date| (*day - today).get_days() < (today - *on).get_days();
-        let next = years.into_iter().find(|day| *day >= today).filter(is_nearer);
-        text.extend(next.map(|day| format!(" Did you mean {}?", written(day))));
+        let (kind, question) = match probably_meant(*on, today) {
+            Some(day) => (WRONG_YEAR, format!(" Did you mean {}?", written(day))),
+            None => ("past", String::new()),
+        };
         Notice {
             id: format!("past:{id}"),
-            kind: "past".into(),
+            kind: kind.into(),
             icon: "🗓️".into(),
             title: format!("“{name}” is in the past"),
-            text,
+            text: format!("It's on {}.{question}", written(*on)),
             weight: Weight::Matters,
             at: None,
             people: vec![],
@@ -115,8 +165,7 @@ fn in_the_past(over: &[Over], today: Date) -> Vec<Notice> {
             presses: vec![],
         }
     };
-    let since = today.saturating_sub(LONG_AGO.years());
-    over.iter().filter(|over| over.on >= since).take(MOST_IN_THE_PAST).map(notice).collect()
+    recently(over, today).map(notice).collect()
 }
 
 /// What a change leads to, for the AI. Whatever is private is only told if `may_be_private`.

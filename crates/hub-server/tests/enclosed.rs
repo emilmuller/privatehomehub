@@ -110,7 +110,8 @@ async fn pictures_go_where_their_document_goes() {
     anna.change_file(manual.id, &share).await.unwrap();
     assert_eq!(ids(&emil, "boiler pipes").await, both);
     assert_eq!(emil.content(first.id, 0..u64::MAX).await.unwrap(), picture(3)[..]);
-    assert!(emil.file(first.id).await.unwrap().has_preview);
+    // Their previews are made once more, for everyone who can see them now.
+    inside(&emil, manual.id, &[pipes, "Picture 2.jpg"]).await;
 
     // A copy of the document has pictures of its own, and a copy of a picture is a photo.
     let copy = emil.copy_file(manual.id, to(Audience::Private)).await.unwrap();

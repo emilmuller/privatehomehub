@@ -159,9 +159,16 @@ gpui only shows a press on an element with an `active` style. With this change, 
 
 A line may end after a hyphen, but not if that leaves one or two letters of the word behind, as in “To-do”, “e-mail” and “Wi-Fi”. `leaves_a_stub` in `src/text_system/line_wrapper.rs` decides it.
 
+## Texts of different sizes stand on one line
+
+`items_baseline` put the bottoms of texts on one line, because the layout knew only their sizes. Smaller text beside a name was too low that way. Now each text says where its first line stands.
+
+- `src/fast/baseline.rs` explains and does it. `measure_text` in `src/fast/text.rs` says it, and `src/fast/taffy.rs` hands it on.
+- The test is in `src/fast/tests/text.rs`.
+
 ## Tests, and a new version
 
-`src/fast/tests/` has `drag.rs`, `focus_reads.rs`, `front_press.rs`, `hover_look.rs`, `page_parts.rs`, `pose.rs` and `press_look.rs`. `Cargo.toml` allows unused imports, because cargo shows the warnings of a crate in a folder.
+`src/fast/tests/` has `drag.rs`, `focus_reads.rs`, `front_press.rs`, `hover_look.rs`, `page_parts.rs`, `pose.rs` and `press_look.rs`, and one of its tests in `text.rs`. `Cargo.toml` allows unused imports, because cargo shows the warnings of a crate in a folder.
 
 The published crate lacks some files that its tests need: `examples/image/exif-orientation-rotate-180.jpg`, `test_fonts` and `assets/fonts`. To run the tests, copy the folder, put empty files there, add `static_assertions = "1"` to the dev-dependencies and `#![feature(drop_guard)]` to `src/gpui.rs`, and run `RUSTC_BOOTSTRAP=1 cargo test --lib --features test-support fast::` there.
 
