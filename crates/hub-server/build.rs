@@ -8,15 +8,15 @@ use std::{
 fn main() {
     hub_stamp::stamp("homehub-server", "Private Home Hub, server", "../hub-desktop/windows/app.ico");
 
-    // Every feature changes its tables with files in a folder called `migrations`. A new one is a new dependency.
+    // Every feature changes its tables with files in a folder called `migrations`, and some have a second one for another
+    // database. A new one is a new dependency.
     println!("cargo:rerun-if-changed=Cargo.toml");
     let crates = Path::new(&env::var_os("CARGO_MANIFEST_DIR").expect("cargo says where the crate is")).join("..");
     let mut files = BTreeMap::new();
     for feature in fs::read_dir(crates).expect("the crates are there").flatten() {
-        let migrations = feature.path().join("migrations");
-        if migrations.is_dir() {
-            println!("cargo:rerun-if-changed={}", migrations.display());
-            read(&migrations, Path::new(&feature.file_name()), &mut files);
+        for folder in fs::read_dir(feature.path()).into_iter().flatten().flatten().filter(has_migrations) {
+            println!("cargo:rerun-if-changed={}", folder.path().display());
+            read(&folder.path(), &Path::new(&feature.file_name()).join(folder.file_name()), &mut files);
         }
     }
     let mut numbers = BTreeMap::new();
@@ -24,7 +24,8 @@ fn main() {
         // The hub would refuse the second one when it starts. It happens when two people add one at the same time.
         if let Some(other) = numbers.insert((file.parent(), number(file)), file) {
             panic!(
-                "{} and {} have the same number. Give the newer one the next number",
+                "{} and {} have the same number. Give the newer one the next number, or see docs/your-own-version.md \
+                 if one of them belongs to a fork",
                 other.display(),
                 file.display()
             );
@@ -53,6 +54,16 @@ fn pack_the_source_code() {
     }
     fs::write(Path::new(&var("OUT_DIR")).join("source-code.zst"), packed)
         .expect("the folder to build in can be written");
+}
+
+/// Migrations are files such as `0001_pets.sql`, or folders with them.
+fn has_migrations(folder: &fs::DirEntry) -> bool {
+    let is_migration = |file: fs::DirEntry| {
+        let name = file.file_name();
+        name.to_str()
+            .is_some_and(|name| name.ends_with(".sql") && name.starts_with(|first: char| first.is_ascii_digit()))
+    };
+    folder.file_name() == "migrations" || fs::read_dir(folder.path()).into_iter().flatten().flatten().any(is_migration)
 }
 
 /// The number that a migration begins with, and all of its name if there is none.

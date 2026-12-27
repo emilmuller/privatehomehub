@@ -156,7 +156,7 @@ fn secret(plugin: Uuid, name: &str) -> String {
 impl Plugins {
     /// `only_public` is false in tests, which run the services of others on the same computer.
     pub async fn open(pool: PgPool, safe: Safe, home: Home, live: Live, only_public: bool) -> anyhow::Result<Self> {
-        sqlx::migrate!().run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!(), &pool).await?;
         tables::furnish_house(&home, &mut *home.connection().await?).await?;
         home.leave_out_of_search(&[(HOUSE, NOT_FOUND)]).await?;
         let mut built_in = BTreeMap::new();

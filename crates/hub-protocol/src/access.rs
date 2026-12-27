@@ -99,6 +99,9 @@ pub struct SharedAs {
     pub item: String,
     /// Whether whoever asks can change who sees it.
     pub can_move: bool,
+    /// Why they can't hide it from anyone who sees it now, see [`crate::homes::Sharing::why_stays`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why_stays: Option<String>,
     /// Why no other home can see it, if that is so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why_not: Option<String>,

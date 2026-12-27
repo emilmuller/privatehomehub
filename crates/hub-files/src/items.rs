@@ -176,6 +176,14 @@ enum Lands {
     WithAlbum(Uuid),
 }
 
+/// Why somebody can't hide something that others have added, of `count` things that belong together.
+fn only_theirs(count: usize) -> &'static str {
+    match count {
+        1 => "Only the person who added this can hide it from others",
+        _ => "Someone else added some of this. Only they can hide it from others",
+    }
+}
+
 impl Files {
     pub(crate) async fn item(&self, viewer: &Viewer, id: Uuid) -> Result<Item> {
         sqlx::query_as(items!("where i.id = $1 and i.audience = any($2)"))
@@ -490,6 +498,20 @@ impl Files {
         Ok(())
     }
 
+    /// Why this person can't hide these from anyone who sees them now, with everything that is in them.
+    pub(crate) async fn why_they_stay(&self, viewer: &Viewer, ids: &[Uuid]) -> Result<Option<&'static str>> {
+        let (all, theirs): (i64, i64) = sqlx::query_as(
+            "with recursive tree as (
+                 select unnest($1::uuid[]) as id union select c.id from items c join tree on c.parent = tree.id
+             ) select count(*), count(*) filter (where i.uploaded_by <> $2) from items i join tree using (id)",
+        )
+        .bind(ids)
+        .bind(viewer.user)
+        .fetch_one(&self.0.pool)
+        .await?;
+        Ok((theirs > 0).then(|| only_theirs(all as usize)))
+    }
+
     /// `all` is what moves, and `inside` that together with everything in it. All of it belongs to one audience.
     async fn show_all_to(
         &self,
@@ -501,10 +523,7 @@ impl Files {
     ) -> Result<()> {
         let audience = viewer.audience(space)?;
         if inside.iter().any(|i| viewer.takes_away(i.audience, space) && i.uploaded_by != viewer.user) {
-            return Err(FilesError::NotAllowed(match inside {
-                [_] => "Only the person who added this can hide it from others",
-                _ => "Someone else added some of this. Only they can hide it from others",
-            }));
+            return Err(FilesError::NotAllowed(only_theirs(inside.len())));
         }
         // The other audience has another key, so everything is sealed again first.
         for i in inside {

@@ -53,7 +53,10 @@ impl Shareable for SharedPages {
             let (name, audience, can_move) = match pages.first() {
                 Some(wiki) => (wiki.page_row(id).await?.cover.name, wiki.of(), true),
                 None => match self.wikis.seen_memo(id, sharer.account, sharer.person).await? {
-                    Some((memo, audience)) => (memo.text, audience, memo.said_by == Some(sharer.account)),
+                    Some((memo, audience)) => {
+                        let is_theirs = theirs_alone(&memo, sharer.account).is_none();
+                        (memo.text, audience, is_theirs)
+                    }
                     None => return Ok(None),
                 },
             };
@@ -66,6 +69,24 @@ impl Shareable for SharedPages {
                 state: String::new(),
                 shows: Vec::new(),
             }))
+        })
+    }
+
+    fn why_stays<'a>(&'a self, sharer: Sharer, item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+        Box::pin(async move {
+            let Ok(id) = item.parse() else { return Ok(None) };
+            let pages = self.wikis.with_page(id, sharer.account, sharer.person).await?;
+            for wiki in &pages {
+                let seen = wiki.seen(wiki.lines_on(&[id]).await?, Sight::All, false).await?;
+                if let Some(why) = why_stays(&wiki.page_row(id).await?, &seen, sharer.account) {
+                    return Ok(Some(why));
+                }
+            }
+            if !pages.is_empty() {
+                return Ok(None);
+            }
+            let memo = self.wikis.seen_memo(id, sharer.account, sharer.person).await?;
+            Ok(memo.and_then(|(memo, _)| theirs_alone(&memo, sharer.account)).map(str::to_owned))
         })
     }
 
@@ -188,8 +209,8 @@ impl Wikis {
     async fn show_memo_to(&self, who: &Person, person: Uuid, id: Uuid, audience: protocol::Audience) -> Result<()> {
         let from = self.with_memo(id, who.id, person).await?;
         let Some((first, memo)) = from.first() else { return Err(WikiError::NotFound) };
-        if memo.said_by != Some(who.id) {
-            return Err(refused("Only the person who said this can change who sees it"));
+        if let Some(why) = theirs_alone(memo, who.id) {
+            return Err(refused(why));
         }
         let to = self.of(audience, who.id, person).await?;
         if !from.iter().any(|(wiki, _)| wiki.audience == to.audience) {
@@ -205,6 +226,23 @@ impl Wikis {
         self.tell_talks([memo.talk]);
         Ok(())
     }
+}
+
+/// Why this person can't hide a page from anyone who reads it.
+fn why_stays(page: &PageRow, seen: &Seen, who: Uuid) -> Option<String> {
+    let name = &page.cover.name;
+    if page.added_by != Some(who) {
+        Some(format!("Only the person who added or shared “{name}” can hide it from others"))
+    } else if seen.lines.iter().any(|line| line.by_person.is_some_and(|by| by != who)) {
+        Some(format!("Someone else added lines to “{name}”. Remove them before you hide the page from others"))
+    } else {
+        None
+    }
+}
+
+/// Why this person can't choose at all who sees what somebody said.
+fn theirs_alone(memo: &Source, who: Uuid) -> Option<&'static str> {
+    (memo.said_by != Some(who)).then_some("Only the person who said this can change who sees it")
 }
 
 /// For an order in which those that more people read come first.
@@ -288,19 +326,8 @@ impl Wiki {
             return Err(WikiError::NotFound);
         }
         let hides = !to.is_read_by_all_of(self);
-        if hides {
-            if here.page.added_by != Some(who.id) {
-                return Err(refused(format!(
-                    "Only the person who added or shared “{}” can hide it from others",
-                    here.page.cover.name
-                )));
-            }
-            if seen.lines.iter().any(|line| line.by_person.is_some_and(|by| by != who.id)) {
-                return Err(refused(format!(
-                    "Someone else added lines to “{}”. Remove them before you hide the page from others",
-                    here.page.cover.name
-                )));
-            }
+        if hides && let Some(why) = why_stays(&here.page, &seen, who.id) {
+            return Err(refused(why));
         }
         // Nobody added what a keeper wrote. Then whoever shares it can take it back.
         let arrives = PageRow { added_by: here.page.added_by.or(Some(who.id)), ..here.page.clone() };

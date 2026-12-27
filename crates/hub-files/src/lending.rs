@@ -59,6 +59,21 @@ impl Shareable for SharedAlbums {
         })
     }
 
+    fn why_stays<'a>(&'a self, sharer: Sharer, item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+        Box::pin(async move {
+            let Ok(id) = item.parse::<Uuid>() else { return Ok(None) };
+            let viewer = self.0.viewer(sharer.account, sharer.person, false).await?;
+            let photos: Vec<Uuid> = sqlx::query_scalar(
+                "select i.id from items i join album_items ai on ai.item = i.id
+                 where ai.album = $1 and i.trashed_at is null",
+            )
+            .bind(id)
+            .fetch_all(&self.0.0.pool)
+            .await?;
+            Ok(self.0.why_they_stay(&viewer, &photos).await?.map(str::to_owned))
+        })
+    }
+
     fn show_to<'a>(&'a self, sharer: Sharer, item: &'a str, audience: Audience) -> BoxFuture<'a, HomesResult<()>> {
         Box::pin(async move {
             let id = item.parse().map_err(|_| HomesError::NotFound)?;
@@ -130,6 +145,14 @@ impl Shareable for SharedFiles {
                 state: format!("{state:?}"),
                 shows: vec![],
             }))
+        })
+    }
+
+    fn why_stays<'a>(&'a self, sharer: Sharer, item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+        Box::pin(async move {
+            let Ok(id) = item.parse::<Uuid>() else { return Ok(None) };
+            let viewer = self.0.viewer(sharer.account, sharer.person, false).await?;
+            Ok(self.0.why_they_stay(&viewer, &[id]).await?.map(str::to_owned))
         })
     }
 
