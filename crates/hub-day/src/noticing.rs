@@ -331,8 +331,8 @@ fn who_is_away(known: &Known, found: &mut Vec<Notice>) {
         made.at = Some(plan.it.starts_at);
         made.about = plan.thing();
         if !is_ill {
-            let children = known.people.iter().filter(|person| known.is_little(person)).map(|person| person.id);
-            made.presses.push(press("Everyone", here.iter().copied().chain(children).collect()));
+            made.presses
+                .push(press("Everyone", here.iter().copied().chain(known.children().map(|one| one.id)).collect()));
         }
         // More faces than this are better chosen in the event itself, which opens with a press on the notice.
         let one = |id: &Uuid| press(if *id == known.me() { "Just me" } else { known.first_name(*id) }, vec![*id]);

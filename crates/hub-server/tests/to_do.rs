@@ -108,7 +108,7 @@ async fn each_trip_has_a_list() {
     let again = json!({ "name": "Kyoto", "kind": "packing", "starts": on(60), "ends": null, "like": lisbon["list"] });
     let kyoto = act(&emil, screen, &nothing, "create", again).await;
     assert_eq!(items(&kyoto).iter().filter(|item| item.checked == Some(false)).count(), 3);
-    assert_eq!(names(&below(&look(&anna, screen).await, "Packing")), ["Lisbon", "Kyoto"]);
+    assert_eq!(names(&below(&look(&anna, screen).await, "Trips")), ["Lisbon", "Kyoto"]);
 
     // A trip in the calendar offers itself, and its list moves with it.
     let home = emil.calendars().await.unwrap();
@@ -135,15 +135,16 @@ async fn each_trip_has_a_list() {
     trip.when = When::Days { first: on(3), last: on(3) };
     emil.add_event(&trip).await.unwrap();
     let offered = look(&anna, screen).await;
-    let trips = below(&offered, "Upcoming trips");
-    assert_eq!(names(&trips), ["Skiing"], "a dinner is not a trip");
-    let begin = with(trips[0].press.as_ref());
+    let trips = below(&offered, "Trips");
+    assert_eq!(names(&trips), ["Lisbon", "Skiing", "Kyoto"], "a dinner is not a trip");
+    assert_eq!(trips[1].end.as_deref(), Some("Create packing list"));
+    let begin = with(trips[1].press.as_ref());
     act(&anna, screen, &nothing, "begin", begin.clone()).await;
     let skiing = act(&emil, screen, &nothing, "begin", begin.clone()).await.state;
     let both = json!({ "list": skiing["list"], "like": kyoto.state["list"] });
     assert_eq!(titles(&act(&emil, screen, &skiing, "copy", both).await), ["Passports", "Sun cream", "Passports"]);
     let seen = look(&emil, screen).await;
-    let trips = below(&seen, "Packing");
+    let trips = below(&seen, "Trips");
     assert_eq!(names(&trips), ["Lisbon", "Skiing", "Kyoto"], "one list for each trip, the next one first");
     assert!(trips[1].text.as_ref().is_some_and(|text| text.ends_with("Hemsedal")), "{seen:?}");
 
@@ -157,17 +158,14 @@ async fn each_trip_has_a_list() {
         let line = |item: &&Item| format!("{}: {}", item.title, item.text.clone().unwrap_or_default());
         below(look, over).iter().map(line).collect()
     };
-    let all = with_whom(&look(&anna, hers).await, "Packing");
+    let all = with_whom(&look(&anna, hers).await, "Trips");
     assert!(
         all.len() == 4 && all.iter().any(|line| line.starts_with("Skiing") && line.ends_with("Private")),
         "{all:?}"
     );
     let own_lists = look(&emil, his).await;
     let lists = ["Tasks: Private", "Chores: Everyone at home", "Shopping: Everyone at home"];
-    assert_eq!(
-        (with_whom(&own_lists, "Lists"), below(&own_lists, "Packing").len()),
-        (lists.map(String::from).into(), 3)
-    );
+    assert_eq!((with_whom(&own_lists, "Lists"), below(&own_lists, "Trips").len()), (lists.map(String::from).into(), 3));
     assert!(emil.screen(hers, &Touch::default()).await.is_err(), "nobody else gets there");
     let seen = act(&emil, screen, &own, "add", add("Umbrella", None)).await;
     assert!(!format!("{seen:?}").contains("present"));
@@ -175,7 +173,7 @@ async fn each_trip_has_a_list() {
     // Deleting a list takes its things along.
     let gone = json!({ "id": lisbon["list"] });
     let left = act(&emil, screen, &lisbon, "drop", gone).await;
-    assert_eq!(names(&below(&left, "Packing")), ["Skiing", "Kyoto"]);
+    assert_eq!(names(&below(&left, "Trips")), ["Skiing", "Kyoto"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -794,7 +792,7 @@ async fn a_newer_hub_moves_the_former_pages_into_one() {
     let seen = look(&emil, id).await;
     assert_eq!(names(&below(&seen, "Lists")), ["Chores", "Shopping"]);
     assert_eq!(below(&seen, "Lists")[0].end.as_deref(), Some("1"));
-    assert_eq!(below(&seen, "Packing")[0].end.as_deref(), Some("1 of 1"));
+    assert_eq!(below(&seen, "Trips")[0].end.as_deref(), Some("1 of 1"));
     let left: Option<String> =
         sqlx::query_scalar("select coalesce(to_regclass('chores'), to_regclass('packing_items'))::text")
             .fetch_one(&mut hub.home().await)
@@ -828,7 +826,7 @@ async fn former_pages_beside_the_new_one_move_as_well() {
     let seen = look(&emil, id).await;
     assert_eq!(names(&below(&seen, "Lists")), ["Chores", "Shopping"]);
     assert_eq!(below(&seen, "Lists")[0].end.as_deref(), Some("1"));
-    assert_eq!(below(&seen, "Packing")[0].end.as_deref(), Some("1 of 1"));
+    assert_eq!(below(&seen, "Trips")[0].end.as_deref(), Some("1 of 1"));
     drop(hub);
 }
 
@@ -951,6 +949,10 @@ async fn being_away_pauses_tasks_and_passes_them_on() {
         let task = json!({ "name": name, "due": on(days), "repeat": repeat, "people": people });
         act(&emil, screen, &nothing, "add", task).await;
     }
+    // There is only one of each of these, and only one says what kind of task it is.
+    for (name, days) in [("Clean the oven", 7), ("Clear out the attic", 8)] {
+        act(&emil, screen, &nothing, "add", json!({ "name": name, "due": on(days) })).await;
+    }
     act(&emil, own, &nothing, "add", json!({ "name": "Water my orchid", "due": on(5), "repeat": every("WEEKLY") }))
         .await;
 
@@ -1003,9 +1005,11 @@ async fn being_away_pauses_tasks_and_passes_them_on() {
     settles("Vacuum", 13, None, Some("waits")).await;
     settles("Tidy the room", 18, Some(leo), Some("waits")).await;
     settles("Pay the rent", 5, Some(his), None).await;
+    settles("Clean the oven", 13, None, Some("waits")).await;
+    settles("Clear out the attic", 8, None, None).await;
     let help = "Find someone for “Water the plants”";
     settles(help, 0, None, Some("ask")).await;
-    is_in_activity(&hub, "Paused 3 tasks because someone is away: Vacuum, Clean the bathroom, Tidy the room. Moved 2 tasks to before a trip: Take out the bins, Water the plants").await;
+    is_in_activity(&hub, "Paused 4 tasks because someone is away: Vacuum, Clean the bathroom, Tidy the room, Clean the oven. Moved 2 tasks to before a trip: Take out the bins, Water the plants").await;
 
     // Everybody sees why, and can have it back.
     let seen = look(&anna, her_own).await;
@@ -1016,15 +1020,27 @@ async fn being_away_pauses_tasks_and_passes_them_on() {
     let paused = text(&seen, "Vacuum");
     assert!(paused.starts_with("Paused until ") && paused.contains(", everyone is away"), "{paused}");
     assert!(text(&seen, "Take out the bins").starts_with("Do it before you leave on "));
-    let trips = below(&seen, "Away");
+    let trips = below(&seen, "Trips");
     assert_eq!(names(&trips), ["Holiday in Spain"]);
-    assert!(trips[0].text.as_ref().unwrap().ends_with("3 tasks paused · 2 tasks due before leaving"), "{trips:?}");
+    assert_eq!(trips[0].end.as_deref(), Some("Create packing list"));
+    assert!(trips[0].text.as_ref().unwrap().ends_with("4 tasks paused · 2 tasks due before leaving"), "{trips:?}");
     let vacuum = find(&seen, "Vacuum");
     let keep = vacuum.buttons.iter().find(|button| button.label == "Keep as planned").unwrap();
     act(&anna, screen, &nothing, "keep", with(Some(&keep.press))).await;
     settles("Vacuum", 3, None, None).await;
     act(&anna, screen, &nothing, "restore", with(keep.undo.as_ref())).await;
     settles("Vacuum", 13, None, Some("waits")).await;
+    // What could have to be done by then stays, and somebody can say that it waits as well.
+    let attic = find(&seen, "Clear out the attic");
+    assert!(attic.text.as_ref().unwrap().starts_with("Everyone is away on "), "{attic:?}");
+    let wait = attic.buttons.iter().find(|button| button.label == "Pause until someone's back").unwrap();
+    act(&anna, screen, &nothing, "wait", with(Some(&wait.press))).await;
+    settles("Clear out the attic", 14, None, Some("waits")).await;
+    act(&anna, screen, &nothing, "restore", with(wait.undo.as_ref())).await;
+    settles("Clear out the attic", 8, None, None).await;
+    // Whoever plans something for a day of the trip means that day.
+    act(&anna, screen, &nothing, "add", json!({ "name": "Clean the cabin", "due": on(9) })).await;
+    settles("Clean the cabin", 9, None, None).await;
 
     // What was done before they leave waits until they are back, and there is no heap of what was missed.
     let bins = with(find(&seen, "Take out the bins").check.as_ref());
@@ -1040,7 +1056,7 @@ async fn being_away_pauses_tasks_and_passes_them_on() {
     assert_eq!(now("Water the plants").await, (Some(on(6).to_string()), None, None));
     assert_eq!(now(help).await, (None, None, None));
     let seen = look(&anna, her_own).await;
-    assert!(below(&seen, "Away")[0].text.as_ref().unwrap().ends_with("Tasks go on as planned"));
+    assert!(below(&seen, "Trips")[0].text.as_ref().unwrap().ends_with("Tasks go on as planned"));
     // The hub looks at the calendar again and leaves it like that.
     let mut details = plan(family, "Two weeks of holiday", (3, 12), &[his, hers]);
     let edit = |version: i64, details: &EventDetails| calendar::EditEvent {
@@ -1052,13 +1068,13 @@ async fn being_away_pauses_tasks_and_passes_them_on() {
     };
     let trip = emil.change_event(trip.id, &edit(trip.version, &details)).await.unwrap();
     for _ in 0..100 {
-        if below(&look(&anna, her_own).await, "Away")[0].title == details.title {
+        if below(&look(&anna, her_own).await, "Trips")[0].title == details.title {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     assert_eq!(now("Clean the bathroom").await, (Some(on(4).to_string()), Some(his), None));
-    let again = with(Some(&below(&look(&anna, her_own).await, "Away")[0].buttons[0].press));
+    let again = with(Some(&below(&look(&anna, her_own).await, "Trips")[0].buttons[0].press));
     act(&anna, screen, &nothing, "during", again).await;
     settles("Clean the bathroom", 18, Some(his), Some("waits")).await;
 

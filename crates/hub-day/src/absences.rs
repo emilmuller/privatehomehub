@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use crate::{
     Days, Result,
-    known::{Known, Plan, Somebody},
+    known::{Known, Plan},
 };
 
 static TABLES: Tables = Tables::new(
@@ -174,9 +174,8 @@ pub fn of_the_home(known: &Known, off: &[Source]) -> Vec<Absence> {
         }
         day = Some(tomorrow);
     }
-    let come_along = |person: &&Somebody| !person.has_account && !at_home.contains(&person.id);
     let mut children = Vec::new();
-    for child in known.people.iter().filter(come_along) {
+    for child in known.come_along() {
         let is_named =
             |run: &&Absence| found.iter().any(|one| one.person == Some(child.id) && one.source == run.source);
         children.extend(

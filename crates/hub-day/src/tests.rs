@@ -28,6 +28,7 @@ const BOB: Uuid = Uuid::from_u128(1);
 const ALICE: Uuid = Uuid::from_u128(2);
 const LEO: Uuid = Uuid::from_u128(3);
 const ROSE: Uuid = Uuid::from_u128(4);
+const EMMA: Uuid = Uuid::from_u128(5);
 
 const FAMILY: Uuid = Uuid::from_u128(10);
 const WORK: Uuid = Uuid::from_u128(11);
@@ -494,6 +495,19 @@ fn nobody_is_at_home_when_all_who_live_there_are_away() {
         of(&together, &[]),
         [(None, Away, 3, 17), (Some(BOB), Away, 3, 17), (Some(ALICE), Away, 3, 17), (Some(LEO), Away, 3, 17),]
     );
+    // An account does not make somebody old enough to stay alone for two weeks.
+    let with_emma = |born| {
+        let mut known = known(BOB, "08:00").with(FAMILY, "Holiday in Spain", 3, "+13", &[BOB, ALICE]);
+        known.people.push(Somebody {
+            id: EMMA,
+            name: "Emma Berg".into(),
+            has_account: true,
+            birthday: Some(born),
+            carers: vec![BOB, ALICE],
+        });
+        of(&known, &[]).contains(&(Some(EMMA), Away, 3, 17))
+    };
+    assert_eq!([date(2012, 1, 9), date(2009, 1, 9)].map(with_emma), [true, false]);
     // Each for themselves, and only at the same time for some days.
     let apart = known(BOB, "08:00").with(FAMILY, "Conference in Lisbon", 1, "+3", &[BOB]).with(
         WORK,
@@ -534,5 +548,7 @@ fn it_only_asks_who_is_away_when_nobody_can_tell() {
     assert_eq!(notice.text, "Starts on Saturday. Their tasks at home can then wait or go to someone else.");
     let labels: Vec<&str> = notice.presses.iter().map(|press| press.label.as_str()).collect();
     assert_eq!(labels, ["Everyone", "Just me", "Alice"]);
+    let everyone = format!("{:?}", notice.presses[0].does);
+    assert_eq!([BOB, ALICE, LEO, ROSE].map(|one| everyone.contains(&one.to_string())), [true, true, true, false]);
     assert_eq!(trip(ROSE, &[]).len(), 0, "it is not her home");
 }

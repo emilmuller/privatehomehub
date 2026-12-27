@@ -143,12 +143,16 @@ const WORDS = [
         rydde rydd vask vaske vasker støvsug støvsuge klesvask klær stryke sengetøy håndklær bad badet toalett kjøkken kjøkkenet gulv gulvet vinduer hage hagen plen plenen klippe luke middag oppvask oppvaskmaskinen handle
         städa dammsuga tvätta tvätt stryka badrummet köket golvet gräsmattan diska støvsuge gøre rent vasketøj køkken gulvet græsplænen putzen saugen staubsaugen wischen wäsche bügeln bad küche boden fenster rasen mähen kochen spülmaschine`],
 ].map(([way, words]) => [way, new Set(words.split(/\s+/))]);
-function when_away(i, place = i.place || own) {
+function said_when_away(i) {
     if (i.when_away in WAYS) return i.when_away;
-    const words = i.name.toLowerCase().split(/[^\p{L}]+/u), known = WORDS.find(([, all]) => words.some(word => all.has(word)));
-    // What is only for somebody themselves goes on wherever they are, such as taking notes.
-    return known?.[0] || (place.audience === "private" ? "anywhere" : "waits");
+    const words = i.name.toLowerCase().split(/[^\p{L}]+/u);
+    return WORDS.find(([, all]) => words.some(word => all.has(word)))?.[0];
 }
+// What is only for somebody themselves goes on wherever they are, such as taking notes. And something that there is only
+// once can have a day because it has to be done by then.
+const when_away = (i, place = i.place || own) => said_when_away(i) || (i.repeat && place.audience !== "private" ? "waits" : "anywhere");
+// They have to see for themselves whether it can wait.
+const is_in_between = i => !i.repeat && !i.done && !i.by_hand && i.due >= today && !said_when_away(i) && (i.place || own).audience !== "private" && !able(i, i.due);
 const planned = i => i.away?.was ? { ...i, ...i.away.was, away: null } : i;
 // Gives it to the next one who is there, if whoever has it is not.
 function hand_over(i, day) {
@@ -157,14 +161,19 @@ function hand_over(i, day) {
     return next ? { ...i, who: next, turn_of: i.turn_of || i.who, away: reason("passed", why, [i.who]) } : i;
 }
 const reason = (did, why, who = null, more) => ({ did, who, kind: why.kind, event: why.event, original: why.original, title: why.title, starts: why.starts_on, back: why.back_on, ...more });
+// Why nobody can do it on this day. Only if that is so.
+function who_is_not_there(i, day) {
+    const place = i.place || own, nobody = nobody_home(place, day), all = doers(i);
+    const why = nobody || all.map(id => absent(place, id, day)).sort((a, b) => a.back_on < b.back_on ? -1 : 1)[0] || absent(place, place.audience === "private" ? me.id : null, day);
+    return { nobody, why, who: nobody && place.audience !== "private" ? null : all.length ? all : [me.id] };
+}
+const begun = i => i.repeat ? i.first_due || i.due : null;
 // How a task is as long as they are away, from how it was planned.
 function around(i) {
     const place = i.place || own, day = later(i.due, today), way = when_away(i);
     if (i.by_hand || way === "anywhere") return i;
     if (able(i, day)) return hand_over(i, day);
-    const nobody = nobody_home(place, day), all = doers(i);
-    const why = nobody || all.map(id => absent(place, id, day)).sort((a, b) => a.back_on < b.back_on ? -1 : 1)[0] || absent(place, place.audience === "private" ? me.id : null, day);
-    const who = nobody && place.audience !== "private" ? null : all.length ? all : [me.id];
+    const { nobody, why, who } = who_is_not_there(i, day);
     // Someone else is at home, and it can't wait. On a private list there is nobody to give it to.
     if (way !== "waits" && !nobody) return place.audience === "private" ? i : { ...i, who: null, turn_of: i.turn_of || i.who, away: reason("open", why, who) };
     const before = nobody && add_days(nobody.starts_on, -1);
@@ -172,30 +181,35 @@ function around(i) {
         select from to_dos where repeat_of = ${i.id}::uuid and (away->>'did' = 'before' and away->>'event' = ${nobody.event}
             or (done_at at time zone ${zone})::date >= ${add_days(before, -1)}::date)`.length) {
         const early = hand_over(i, before);
-        return { ...early, due: before, first_due: i.first_due || i.due, moved_from: i.moved_from || i.due, away: reason("before", why, who) };
+        return { ...early, due: before, first_due: begun(i), moved_from: i.repeat ? i.moved_from || i.due : null, away: reason("before", why, who) };
     }
     // The first of its days on which somebody is back. There can be another trip soon after.
     let back = day, due = null;
     for (let trips = 0; trips < 20 && back; trips++) {
         while (!able(i, back)) back = soonest_back(i, back);
-        due = i.repeat.after_done ? back : next_day(i.repeat, i.first_due || i.due, add_days(back, -1));
+        due = !i.repeat || i.repeat.after_done ? back : next_day(i.repeat, i.first_due || i.due, add_days(back, -1));
         if (!due || able(i, due)) break;
         back = due;
     }
     if (!due || due === i.due) return i;
-    const to = hand_over({ ...i, due, first_due: i.first_due || i.due, moved_from: null }, due);
+    const to = hand_over({ ...i, due, first_due: begun(i), moved_from: null }, due);
     return { ...to, away: reason("waits", why, who) };
 }
 const soonest_back = (i, day) => {
     const place = i.place || own, all = doers(i), ids = all.length ? all : [place.audience === "private" ? me.id : null];
     return ids.map(id => absent(place, id, day).back_on).sort()[0];
 };
-// Such as “you're away” or “Bob isn't well”.
+const sentence = text => text[0].toUpperCase() + text.slice(1);
+// Such as “you are away” or “Bob isn't well”.
 function because({ who, kind }, place) {
     if (!who) return "everyone is away";
     const names = who.map(id => id === me?.id ? "you" : person(id, place)?.name.split(" ")[0] || "someone").sort((a, b) => (b === "you") - (a === "you"));
     const is = names.length > 1 || names[0] === "you" ? "are" : "is", all = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
     return kind === "away" ? `${all} ${is} away` : `${all} ${is}n't well`;
+}
+function why_not(i) {
+    const { why, who } = who_is_not_there(i, i.due);
+    return sentence(`${because({ who, kind: why.kind }, i.place)} ${on_day(i.due)}`);
 }
 const ways = i => (i.place || own).audience === "private" ? MY_WAYS : WAYS;
 const on_day = text => /^(Today|Tomorrow|Yesterday)$/.test(day(text)) ? day(text).toLowerCase() : `on ${day(text)}`;
@@ -326,12 +340,8 @@ function overview(all, planned, state) {
         after.length > 0 && list(after.map(i => row_for(i, all, { with_list: later_lists })), { title: "Later" }),
         every.length > after.length && button(`Show all ${every.length}`, set({ every_later: true })),
         who_added([...due, ...after]),
-        away_now(),
+        ...all_trips(coming, planned, line),
         plain.length > 0 && list(plain.map(line), { title: "Lists" }),
-        coming.length > 0 && list(coming.map(line), { title: "Packing" }),
-        planned.length > 0 && list(planned.sort(soonest).slice(0, 4).map(e => ({
-            title: e.name, text: about(e), icon: "calendar", end: "Create packing list", press: act_on(e, "begin", { event: e.id }),
-        })), { title: "Upcoming trips" }),
         !all.length && empty("No lists", {
             icon: "chores", text: is_everything ? "Create one for yourself, everyone at home or a group." : WHO[audience].can,
         }),
@@ -340,7 +350,7 @@ function overview(all, planned, state) {
     ];
 }
 
-// What changed because somebody is away, with one press to have it all as planned.
+// What changed because somebody is away or ill, with one press to have it all as planned.
 function trips_now(place) {
     const all = absences(place), known = all.length ? place.sql`
         select away->>'event' as event, away->>'did' as did, count(*)::int as tasks from to_dos where away ? 'was' and done_at is null group by 1, 2` : [];
@@ -355,18 +365,36 @@ function away_now() {
     }));
     const sum = (a, which) => a.did.filter(one => which.includes(one.did)).reduce((sum, one) => sum + one.tasks, 0);
     const says = (n, one, more) => n > 0 && (n === 1 ? `1 task ${one}` : `${n} tasks ${more}`);
-    const shown = all.filter(a => a.did.length || !a.counts);
-    return shown.length > 0 && list(shown.map(a => {
+    return all.filter(a => a.did.length || !a.counts).map(a => {
         const change = counts => act_on(a, "during", { event: a.event, original: a.original, counts });
         return {
-            title: a.title, icon: a.kind === "away" ? "suitcase" : "heart", press: open_thing("event", a.event),
-            text: [when({ starts: a.starts, ends: add_days(a.back, -1) }), ...(a.counts ? [
+            event: a.event, kind: a.kind, title: a.title, starts: a.starts, about: when({ starts: a.starts, ends: add_days(a.back, -1) }),
+            changes: a.counts ? [
                 says(sum(a, ["waits"]), "paused", "paused"), says(sum(a, ["before"]), "due before leaving", "due before leaving"),
                 says(sum(a, ["passed", "open"]), "for someone else", "for someone else"),
-            ] : ["Tasks go on as planned"])].filter(Boolean).join(" · "),
-            buttons: [a.counts ? button("Keep all as planned", change(false), { icon: "undo", undo: change(true) }) : button("Pause tasks", change(true), { icon: "suitcase", undo: change(false) })],
+            ].filter(Boolean) : ["Tasks go on as planned"],
+            button: a.counts ? button("Keep all as planned", change(false), { icon: "undo", undo: change(true) }) : button("Pause tasks", change(true), { icon: "hourglass", undo: change(false) }),
         };
-    }), { title: "Away" });
+    });
+}
+// Each trip once, with what is packed and what else changes because of it. `line` shows a list.
+function all_trips(coming, planned, line) {
+    const away = away_now(), of = trip => trip.event && away.find(a => a.event === trip.event), with_changes = (item, a) => a ? {
+        ...item, text: [item.text, ...a.changes].filter(Boolean).join(" · "), buttons: [a.button, ...item.buttons],
+    } : item;
+    const rows = [
+        ...coming.map(l => ({ ...l, item: with_changes(line(l), of(l)) })),
+        ...planned.sort(soonest).slice(0, 4).map(e => ({ ...e, event: e.id, item: with_changes({
+            title: e.name, text: about(e), icon: "suitcase", end: "Create packing list", press: act_on(e, "begin", { event: e.id }), buttons: [],
+        }, of({ event: e.id })) })),
+    ];
+    const alone = a => ({ ...a, item: with_changes({ title: a.title, text: a.about, icon: a.kind === "away" ? "suitcase" : "medicine", press: open_thing("event", a.event), buttons: [] }, a) });
+    const others = away.filter(a => !rows.some(trip => trip.event === a.event)).map(alone);
+    const [trips, ill] = [[...rows, ...others.filter(a => a.kind === "away")].sort(soonest), others.filter(a => a.kind !== "away").sort(soonest)];
+    return [
+        ill.length > 0 && list(ill.map(a => a.item), { title: "Illness" }),
+        trips.length > 0 && list(trips.map(trip => trip.item), { title: "Trips" }),
+    ];
 }
 
 function new_lists(all) {
@@ -479,7 +507,8 @@ function row_for(i, all, { with_list = false, with_last = false } = {}) {
     return {
         title: i.name, person: i.person || alone, people: several && !i.person ? named(i) : [],
         text: [
-            i.away?.was && while_away(i), with_list && on.name, with_list && is_everything && i.place.name, i.repeat && repeat_text(i.repeat, i.first_due || i.due || today),
+            !i.done && (i.away?.was ? while_away(i) : i.away?.starts ? `${sentence(because(i.away, i.place))} ${when({ starts: i.away.starts, ends: add_days(i.away.back, -1) })}`
+                : is_in_between(i) && why_not(i)), with_list && on.name, with_list && is_everything && i.place.name, i.repeat && repeat_text(i.repeat, i.first_due || i.due || today),
             several && i.repeat && how_shared(i),
             with_last && i.last && `Last done ${in_a_sentence(day(i.last))}`,
             i.notes.split("\n")[0],
@@ -500,7 +529,7 @@ function row_for(i, all, { with_list = false, with_last = false } = {}) {
             is_plain(on) && field("due", "Due date", { kind: "date", value: i.due, optional: true }),
             is_plain(on) && field("repeat", "Repeat", { kind: "repeat", value: i.repeat, optional: true, after_done: true }),
             is_plain(on) && others.length > 1 && field("list", "List", { kind: "choice", options: options(others), value: i.list }),
-            is_plain(on) && i.repeat && field("when_away", i.place.audience === "private" ? "While you're away" : "While everyone's away", {
+            is_plain(on) && (i.repeat || i.away?.was || is_in_between(i)) && field("when_away", i.place.audience === "private" ? "While you're away" : "While everyone's away", {
                 kind: "choice", options: [{ value: "", label: `Automatic (${ways(i)[when_away({ ...i, when_away: null })].toLowerCase()})` }, ...Object.entries(ways(i)).map(([value, label]) => ({ value, label }))],
                 value: i.when_away || "", optional: true,
             }),
@@ -508,6 +537,7 @@ function row_for(i, all, { with_list = false, with_last = false } = {}) {
         ], act_on(i, "change", { id: i.id }), { title: kind(on).edit, button: "Save" }),
         buttons: [
             doer && is_plain(on) && !i.done && !mine && take(i),
+            is_in_between(i) && button("Pause until someone's back", act_on(i, "wait", { id: i.id }), { icon: "hourglass", undo: back(i) }),
             i.away?.was && !i.done && button("Keep as planned", act_on(i, "keep", { id: i.id }), { icon: "undo", undo: back(i) }),
             i.repeat && !i.done && skip(i),
             i.is_found && !i.done && button("Not a task", act_on(i, "dismiss", { id: i.id }), { icon: "not-allowed", undo: back(i) }),
@@ -683,14 +713,15 @@ function caught_up(i) {
 const WHEN_AND_WHO = ["due", "who", "turn_of", "first_due", "moved_from"];
 const some_of = (i, names) => Object.fromEntries(names.map(name => [name, i[name] ?? null]));
 const is_like = (a, b, names) => JSON.stringify(some_of(a, names)) === JSON.stringify(some_of(b, names));
-// Everything that repeats is as it should be after this, without anybody opening the page: moved on if it was missed, and
-// paused or passed on while people are away. Gives back what it did, in words.
+// Every task is as it should be after this, without anybody opening the page: what repeats has moved on if it was missed,
+// and what somebody can't do while they are away is paused or passed on. Gives back what it did, in words.
 function put_right() {
     const is_somebody_away = absences(own).some(a => a.counts);
     const all = sql`
         select i.*, (i.done_at at time zone ${zone})::date as done_on from to_dos i join to_do_lists l on l.id = i.list
         where i.repeat is not null and (i.done_at is not null or i.due is null or i.due < ${today}::date or i.away is not null
             or i.who is null and i.people <> '{}' and i.turns <> 'together' or ${is_somebody_away} and l.kind <> 'packing')
+          or i.repeat is null and i.done_at is null and l.kind <> 'packing' and (i.away ? 'was' or ${is_somebody_away} and i.due is not null and not i.by_hand and i.away is null)
         order by coalesce(i.away->'was'->>'due', i.due::text), i.id`;
     const did = { late: [], others: [], waits: [], before: [], passed: [], open: [], planned: [] }, to_be = [], back_on = {};
     for (const i of all) {
@@ -700,10 +731,10 @@ function put_right() {
         }
         // Once they are back it goes on from how it is. And whoever changed it in the table had a reason.
         const is_changed = i.away && (i.due !== i.away.now.due || i.who !== i.away.now.who);
-        const first = is_changed ? { ...i, away: null, by_hand: true } : i.away?.back <= today ? { ...i, away: null } : planned(i);
-        const base = caught_up(first), to = around(base);
-        // What is due again some time after it was done would all come on the day they are back.
-        if (to.away?.did === "waits" && i.repeat.after_done) to.due = add_days(to.due, Math.floor((back_on[to.due] = (back_on[to.due] ?? -1) + 1) / 2));
+        const first = is_changed ? { ...i, away: null, by_hand: true } : i.away?.back <= today && i.away.did !== "open" ? { ...i, away: null } : planned(i);
+        const base = i.repeat ? caught_up(first) : first, to = around(base);
+        // What has no days of its own would all come on the day they are back.
+        if (to.away?.did === "waits" && (!i.repeat || i.repeat.after_done)) to.due = add_days(to.due, Math.floor((back_on[to.due] = (back_on[to.due] ?? -1) + 1) / 2));
         if (to.away) to.away = { ...to.away, was: some_of(base, WHEN_AND_WHO), now: { due: to.due, who: to.who } };
         to_be.push(to);
         const is_same_away = is_like(to.away || {}, i.away || {}, ["did", "event", "title", "starts", "back", "kind", "who"]);
@@ -748,16 +779,16 @@ function find_someone(all) {
     for (const trip of trips) {
         const name = `${trip.event}@${trip.original || ""}`, there = known.find(i => i.away.trip === name);
         // Whoever has left can't ask the neighbor any more.
-        const some = trip.starts_on > today && trip.starts_on <= add_days(today, 14) ? all.filter(i => when_away(i, own) === "someone" && !i.by_hand && is_too_long(i, trip)) : [];
+        const some = trip.starts_on > today && trip.starts_on <= add_days(today, 14) ? all.filter(i => i.repeat && when_away(i, own) === "someone" && !i.by_hand && is_too_long(i, trip)) : [];
         const what = some.map(i => `“${i.name}”`), last = what.pop(), title = `Find someone for ${what.length ? `${what.join(", ")} and ` : ""}${last}`;
         if (there) there.is_needed = some.length > 0 || trip.starts_on <= today;
         if (!last) continue;
-        const notes = `${audience === "private" ? "You're" : "Everyone is"} away ${when({ starts: trip.starts_on, ends: add_days(trip.back_on, -1) })}: ${trip.title}`;
+        const away = { ...reason("ask", trip, audience === "private" ? [me.id] : null), trip: name, name: title };
         if (there) {
-            if (there.name !== title && there.name === there.away.name) sql`update to_dos set name = ${title}, away = away || ${{ name: title }}::jsonb where id = ${there.id}::uuid`;
+            // Unless somebody has given it another name.
+            if (there.name === there.away.name && !is_like(there.away, away, ["name", "title", "starts", "back"])) sql`update to_dos set name = ${title}, away = ${away}::jsonb where id = ${there.id}::uuid`;
         } else if (sql`insert into to_do_trips (trip) values (${name}) on conflict do nothing returning trip`.length) sql`
-            insert into to_dos (list, name, notes, due, away) values (${some[0].list}::uuid, ${title}, ${notes}, ${later(today, add_days(trip.starts_on, -5))}::date,
-                ${{ did: "ask", trip: name, name: title, event: trip.event, title: trip.title }}::jsonb)`;
+            insert into to_dos (list, name, due, away) values (${some[0].list}::uuid, ${title}, ${later(today, add_days(trip.starts_on, -5))}::date, ${away}::jsonb)`;
     }
     const gone = known.filter(i => !i.is_needed);
     if (!gone.length) return;
@@ -773,6 +804,9 @@ function make({ name, kind = "tasks", event, starts, ends }) {
         select id, ${kind}, ${event || null}::uuid, ${starts || null}::date, ${ends || null}::date from made returning id`;
     return id;
 }
+
+// Whoever puts something on a day of a trip that is known already means that day, such as cleaning the cabin.
+const is_chosen = i => !i.repeat && Boolean(i.due) && !able(i, i.due);
 
 const actions = {
     create({ name, kind, starts, ends, like }, state) {
@@ -817,8 +851,8 @@ const actions = {
             // What was bought last week is needed again.
             const again = known.filter(i => i.name === thing.toLowerCase()).map(i => i.id);
             if (again.length) sql`delete from to_dos where id = any(${again})`;
-            sql`insert into to_dos (list, name, who, people, turns, due, repeat) values
-                (${id}::uuid, ${thing}, ${to.who}::uuid, ${to.people}::uuid[], ${to.turns}, ${due}::date, ${repeat || null}::jsonb)`;
+            sql`insert into to_dos (list, name, who, people, turns, due, repeat, by_hand) values
+                (${id}::uuid, ${thing}, ${to.who}::uuid, ${to.people}::uuid[], ${to.turns}, ${due}::date, ${repeat || null}::jsonb, ${is_chosen({ ...to, due, repeat })})`;
         }
         if (repeat) put_right();
     },
@@ -830,25 +864,32 @@ const actions = {
         const to = people === undefined ? { who: who || null, people: null, turns: was.turns } : assign(was, people || [], repeat, turns || undefined);
         // While somebody is away the form shows who does it instead, and when. Whatever nobody touched there stays as planned.
         const is_same_who = is_like(to, was, ["who", "people", "turns"]), first = planned(was);
-        const next = is_same_who ? first : to, plan = was.is_same ? { ...first, by_hand: was.by_hand } : { due: first_day(repeat, due), by_hand: Boolean(repeat && was.away && due !== was.due) };
+        const next = is_same_who ? first : to, plan = was.is_same ? { ...first, by_hand: was.by_hand } : { due: first_day(repeat, due), by_hand: (due || null) !== was.due && (repeat ? Boolean(was.away) : is_chosen({ ...next, due })) };
         sql`update to_dos set name = ${name}, list = coalesce(${list || null}::uuid, list), notes = coalesce(${notes}, notes),
                 who = ${next.who}::uuid, people = ${next.people}::uuid[], turns = ${next.turns}, turn_of = ${next.turn_of || null}::uuid,
                 due = ${plan.due}::date, repeat = ${repeat || null}::jsonb, first_due = ${plan.first_due || null}::date, moved_from = ${plan.moved_from || null}::date,
                 by_hand = ${plan.by_hand}, away = case when away->>'did' = 'ask' then away end,
                 when_away = ${when_away === undefined ? was.when_away : when_away || null}
             where id = ${id}::uuid`;
-        if (repeat) put_right();
+        put_right();
     },
     // Only this time. What comes after it stays on its days.
     move({ id, day }) {
+        const is_kept = is_chosen({ ...find(id), due: day });
         sql`update to_dos set due = ${day}::date, first_due = case when repeat is not null then coalesce(first_due, due) end,
-            moved_from = case when repeat is not null then coalesce(moved_from, due) end, by_hand = repeat is not null,
-            away = case when repeat is null then away end where id = ${id}::uuid`;
+            moved_from = case when repeat is not null then coalesce(moved_from, due) end, by_hand = repeat is not null or ${is_kept},
+            away = case when away->>'did' = 'ask' then away end where id = ${id}::uuid`;
     },
     // Whatever changed because somebody is away goes back, for this one or for everything during a trip.
     keep({ id }) {
         const i = put_back(find(id), true);
         if (i) return `“${i.name}” is due as planned`;
+    },
+    wait({ id }) {
+        sql`update to_dos set when_away = 'waits' where id = ${id}::uuid`;
+        put_right();
+        const i = find(id);
+        if (i?.away) return `“${i.name}” paused until ${in_a_sentence(day(i.due))}`;
     },
     during({ event, original, counts }) {
         const [trip] = sql`update absences set counts = ${counts} where event = ${event}::uuid and original is not distinct from ${original || null}::timestamp returning title`;
@@ -921,7 +962,7 @@ const actions = {
             select id, list, name, coalesce(notes, ''), who, people, coalesce(turns, 'fair'), turn_of, due, repeat, first_due, moved_from, away, coalesce(by_hand, false), when_away, repeat_of, done_at, done_by, created_at
             from jsonb_populate_record(null::to_dos, ${was}::jsonb)
             on conflict (id) do update set who = excluded.who, people = excluded.people, turns = excluded.turns, turn_of = excluded.turn_of, due = excluded.due,
-                first_due = excluded.first_due, moved_from = excluded.moved_from, away = excluded.away, by_hand = excluded.by_hand`;
+                first_due = excluded.first_due, moved_from = excluded.moved_from, away = excluded.away, by_hand = excluded.by_hand, when_away = excluded.when_away`;
         sql`update to_do_sources set is_wrong = false where id = ${was.id}::uuid and is_wrong`;
     },
 };

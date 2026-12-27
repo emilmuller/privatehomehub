@@ -17,6 +17,8 @@ use crate::nature::Nature;
 /// Younger than this, somebody has to be taken where they are going, unless the family says something else.
 const LITTLE: i32 = 12;
 const GROWN_UP: i32 = 18;
+/// From this age on they may stay at home for some days while everyone else is away.
+const ALONE: i32 = 16;
 
 pub struct Known {
     pub asked: Asked,
@@ -166,6 +168,20 @@ impl Known {
     pub fn is_grown_up(&self, person: &Somebody) -> bool {
         let is_child = !person.has_account || !person.carers.is_empty();
         !is_child && person.age(self.asked.today()).is_none_or(|age| age >= GROWN_UP)
+    }
+
+    /// Those who are not grown up yet, also if they have an account.
+    pub fn children(&self) -> impl Iterator<Item = &Somebody> {
+        let is_child = |person: &&Somebody| match person.age(self.asked.today()) {
+            Some(age) => age < GROWN_UP,
+            None => !person.has_account || !person.carers.is_empty(),
+        };
+        self.people.iter().filter(is_child)
+    }
+
+    /// The children who are not at home either when no grown-up is.
+    pub fn come_along(&self) -> impl Iterator<Item = &Somebody> {
+        self.children().filter(|child| child.age(self.asked.today()).is_none_or(|age| age < ALONE))
     }
 
     /// The grown-ups who live here. A grandmother with an account does not. Those who look after somebody do.
