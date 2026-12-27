@@ -1,7 +1,11 @@
 . .\look\tools.ps1
 App 'app' 'bob:123' 'assistant'; Shot 2-assistant; Log
-Press 'Message'; Keys 'Plan a week in Bergen{ENTER}'
-Shows 'Places to stay' 40; Wait 3; Shot 2-strip
-Press 'Show helpers'; Wait 2; Shot 2-beside; Texts
-PressLike 'Costs'; Wait 2; Shot 2-costs
-Keys 'Please leave out the food{ENTER}'; Wait 7; Shot 2-written; Texts
+[Win]::List()
+Keys 'Plan a week in Bergen{ENTER}'
+Shows 'Places to stay' 40; Wait 5; Shot 2-strip 92
+Press 'Show helpers'; Wait 3; Shot 2-beside 92; Texts
+PressLike 'Costs'; Wait 1; Keys 'Please leave out the food{ENTER}'
+Shows 'Please leave out the food' 10; Shot 2-written 92
+Shows 'take that into account' 30; Shot 2-answered 92; Texts
+PressLike 'Places to stay'; Shows 'Apply' 40; Wait 1; Shot 2-waits 92
+PressLike 'Apply'; Wait 6; Shot 2-applied 92; Texts
