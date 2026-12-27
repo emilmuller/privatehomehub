@@ -132,7 +132,7 @@ use hub_source_code::Source;
 use hub_to_dos::ToDos;
 use hub_wiki::Wikis;
 use parking_lot::Mutex;
-use tokio::sync::{OnceCell, broadcast, watch};
+use tokio::sync::{OnceCell, Semaphore, broadcast, watch};
 use uuid::Uuid;
 
 use account::{Account, Space, WorksFor};
@@ -252,6 +252,8 @@ pub struct Shared {
     spending: Spending,
     /// What the AI may look at without being asked to.
     consents: Consents,
+    /// Whoever wants to see what a change leads to waits for a turn, see [`previews`].
+    previews: Semaphore,
     /// The models that people brought for themselves.
     own: own::Shelf,
     standins: Standins,
@@ -551,6 +553,7 @@ impl Agents {
             screens: setup.screens,
             workroom: setup.workroom,
             crashes: setup.crashes,
+            previews: Semaphore::new(previews::AT_ONCE),
             index: setup.index,
             source_code: setup.source_code,
             wikis: setup.wikis,

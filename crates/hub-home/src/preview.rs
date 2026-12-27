@@ -52,7 +52,7 @@ pub struct Preview {
 }
 
 /// For each database. The others are closed, because everybody who wants something from a database shares a few.
-const MOST_KEPT: usize = 6;
+const MOST_KEPT: usize = 4;
 
 impl Preview {
     pub fn new<'a>(drafts: impl IntoIterator<Item = (&'a Home, Draft)>) -> Self {

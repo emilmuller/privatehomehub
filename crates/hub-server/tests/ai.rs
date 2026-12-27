@@ -180,12 +180,15 @@ struct FakeModel {
     shares: Arc<Mutex<&'static str>>,
     /// The same once the conversation knows something that the others may not know.
     shares_from_private: Arc<Mutex<&'static str>>,
+    /// Refuses messages in an order that Mistral and many templates refuse.
+    is_strict: Arc<AtomicBool>,
 }
 
 /// Starts a model server and makes the hub use it.
 async fn model(owner: &Session, window: u32, script: impl Fn(&Seen) -> Say + Send + Sync + 'static) -> FakeModel {
     let [shares, shares_from_private] = ["yes", "no"].map(|word| Arc::new(Mutex::new(word)));
-    let model = FakeModel { script: Arc::new(script), seen: Arc::default(), shares, shares_from_private };
+    let (script, seen, is_strict) = (Arc::new(script), Arc::default(), Arc::default());
+    let model = FakeModel { script, seen, shares, shares_from_private, is_strict };
     let app = Router::new().route("/v1/chat/completions", post(answer)).with_state(model.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -242,7 +245,12 @@ async fn at_home_and_away(owner: &Session, script: impl Fn(&Seen) -> Say + Send 
 async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> axum::response::Response {
     use axum::response::IntoResponse;
     let seen = Seen(request);
+    let is_refused = model.is_strict.load(Ordering::SeqCst) && !is_in_turns(seen.messages());
     let say = match () {
+        () if is_refused => Say {
+            error: Some((400, "Expected last role User or Tool, or unexpected role after role")),
+            ..Say::default()
+        },
         () if seen.is_title() => say("A fitting title"),
         () if seen.is_about_sharing() && seen.last().contains("has also read private things") => {
             say(*model.shares_from_private.lock())
@@ -263,7 +271,7 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
         () => (model.script)(&seen),
     };
     // They come after most answers and instructions, and what the tests count is something else.
-    if !seen.is_about_a_claim() && !seen.is_about_instructions() {
+    if !seen.is_about_a_claim() && !seen.is_about_instructions() && !is_refused {
         model.seen.lock().push(seen.0);
     }
     if let Some((status, message)) = say.error {
@@ -12958,6 +12966,18 @@ impl Dice {
     }
 }
 
+/// Whether the person and the model take turns, the model has the word after the results of its calls, and ids are as short
+/// as Mistral wants them.
+fn is_in_turns(messages: &[Value]) -> bool {
+    let is_fine = |pair: &[Value]| match [&pair[0], &pair[1]].map(|message| message["role"].as_str().unwrap()) {
+        ["user" | "tool", next] => next != "user" && (next != "tool" || pair[0]["role"] == "tool"),
+        ["assistant", next] => next == if pair[0]["tool_calls"].is_array() { "tool" } else { "user" },
+        _ => pair[1]["role"] == "user",
+    };
+    let mut ids = messages.iter().filter_map(|message| message["tool_call_id"].as_str());
+    messages.windows(2).all(is_fine) && ids.all(|id| id.len() == 9 && id.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
 /// What providers refuse: a call without a result, a result without a call, a message with nothing in it, and an answer that
 /// begins with something from the assistant.
 fn is_wrong_with(messages: &[Value]) -> Option<String> {
@@ -13016,6 +13036,7 @@ async fn it_stays_in_order_whatever_models_and_people_do() {
         let look =
             ("query", json!({ "database": "home", "summary": "Looking", "sql": "select name from entities limit 9" }));
         let one = |call| Say { calls: vec![call], ..Say::default() };
+        let groups = ["files", "people", "wiki", "nothing"];
         match dice.roll(100) {
             0..30 => one(row()),
             30..36 => Say { calls: vec![look, row(), row()], ..Say::default() },
@@ -13028,7 +13049,7 @@ async fn it_stays_in_order_whatever_models_and_people_do() {
             60..66 => Say { breaks_off: true, text: "Now I add something.".into(), ..one(row()) },
             66..70 => Say { missing: Some(9), text: "I begin.".into(), ..one(row()) },
             70..73 => Say { missing: Some(0), ..say("This becomes far too long") },
-            73..77 => one(("open_tools", json!({ "groups": [["files", "people", "wiki", "nothing"][dice.roll(4)]] }))),
+            73..77 => one(("open_tools", json!({ "groups": [groups[dice.roll(4)]] }))),
             77..80 => one(("delegate", json!({ "title": "Help", "task": "This is chat 99. Add a few rows." }))),
             80..83 => one(("ask_person", json!({ "question": "Red or blue?", "choices": ["Red", "Blue"] }))),
             83..87 => Say { slowly: Some(Duration::from_millis(1500)), ..one(row()) },
@@ -13037,6 +13058,8 @@ async fn it_stays_in_order_whatever_models_and_people_do() {
         }
     })
     .await;
+    // Every third seed has a service that is strict about the order.
+    model.is_strict.store(seed.is_multiple_of(3), Ordering::SeqCst);
     let ai = emil.ai();
     let text = |text: String| NewMessage { content: vec![Content::Text { text }], ..NewMessage::default() };
     let chats = (0..CHATS).map(async |chat| {
