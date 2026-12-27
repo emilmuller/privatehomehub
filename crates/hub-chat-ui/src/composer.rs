@@ -132,6 +132,11 @@ pub struct Now {
     pub editing: Option<Editing>,
 }
 
+/// What did not get to the hub comes before what was written since.
+fn before(text: String, since: &str) -> String {
+    if since.trim().is_empty() { text } else { format!("{text}\n{since}") }
+}
+
 impl EventEmitter<Said> for Composer {}
 
 /// How wide the field is where there is room, and what stands over and under it before a chat begins.
@@ -270,13 +275,25 @@ impl Composer {
             match one {
                 Content::Text { text } => {
                     let since = self.text.read(cx).value();
-                    let all = if since.trim().is_empty() { text } else { format!("{text}\n{since}") };
-                    self.text.update(cx, |field, cx| go_on_with(all, field, window, cx));
+                    self.text.update(cx, |field, cx| go_on_with(before(text, &since), field, window, cx));
                 }
                 other => self.attached.extend(Attached::again(other)),
             }
         }
         cx.notify();
+    }
+
+    /// The same for a place that is not in view.
+    pub fn give_back_at(&mut self, place: &SharedString, content: Vec<Content>, cx: &mut Context<Self>) {
+        for one in content {
+            match one {
+                Content::Text { text } => {
+                    let since = half_written(place, cx).unwrap_or_default();
+                    keep_half_written(place, before(text, &since), cx);
+                }
+                other => self.aside.entry(place.clone()).or_default().extend(Attached::again(other)),
+            }
+        }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
