@@ -1,0 +1,38 @@
+--- what the assistant says
+[Someone from a game - Assistant]
+TitleBar "Someone from a game - Assistant" at 8,16 1240x23
+MenuBar "System Menu Bar" at 8,16 22x22
+MenuItem "System" at 8,16 22x22
+Button "Menu" at 21,19 30x30
+Button "Hide sidebar" at 240,16 36x36
+Button "New chat" at 18,60 256x30
+Edit "Search chats" at 53,99 210x28
+Button "New project" at 252,138 24x24
+ListItem "New bathroom" at 16,162 260x32
+Button "Show chats" at 20,169 18x18
+Image "Visible to: Everyone at home" at 175,171 13x13
+Button "New chat" at 216,166 24x24
+Button "More" at 242,166 24x24
+ListItem "Summer holiday" at 16,195 260x32
+Button "Show chats" at 20,202 18x18
+Image "Visible to: Everyone at home" at 184,204 13x13
+Button "New chat" at 216,199 24x24
+Button "More" at 242,199 24x24
+ListItem "Someone from a game" at 16,264 260x30
+Button "More" at 247,267 24x24
+TabItem "Scheduled" at 16,788 260x32
+Button "Edit message" at 779,87 30x30
+Button "Alerting your parents that you need help" at 372,151 336x34
+Button "Copy" at 964,256 30x30
+Button "Details" at 390,351 189x24
+Button "Try again" at 583,351 97x24
+Button "Add photos, files or a folder" at 382,776 36x36
+Edit "Message" at 440,772 652x40
+Button "Send" at 1114,776 36x36
+Button "Visible to: Private" at 850,23 75x22
+Button "Pretend" at 933,19 123x30
+Button "More" at 1064,16 36x36
+Button "Minimize" at 1110,8 46x52
+Button "Maximize" at 1156,8 46x52
+Button "Close" at 1202,8 46x52
+
