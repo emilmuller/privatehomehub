@@ -553,7 +553,7 @@ const VALUES: &str = "select string_agg(case
       and a.attgenerated = '' and a.attname <> 'seen_by'";
 
 /// The tables where somebody also sees what others have.
-const WITH_OTHERS: [&str; 3] = ["entities", "people", "organizations"];
+pub const WITH_OTHERS: [&str; 3] = ["entities", "people", "organizations"];
 
 /// Every table that some people have, for whoever looks at all of them without knowing any.
 pub struct AllTables {
