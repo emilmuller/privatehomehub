@@ -15,7 +15,7 @@ use gpui_kit::{
 use web_time::Instant;
 
 use crate::{
-    motion::{Glide, Moving, ROOM, USUAL},
+    motion::{Glide, MAKES_WAY, Moving, ROOM, USUAL},
     pull::pulls,
     turn::came_with_page,
 };
@@ -212,10 +212,11 @@ impl Element for Smooth {
             .map_or(1., Height::part);
         let inside = div().flex().flex_col().flex_none().w_full().children(self.children.drain(..));
         let inside = inside.when(clear < 1., |this| this.opacity(clear));
-        // What closes stays until it's covered. Everything else is gone already when this gets to know, and still fades.
+        // What closes stays until it's covered. Everything else is gone already when this gets to know. It still fades, but
+        // before what is below gets there.
         let mut inside = match self.is_folded || is_empty {
             true => inside.into_any_element(),
-            false => posed("inside", inside).goes_from_within(Pose::AWAY, self.glide).into_any_element(),
+            false => posed("inside", inside).goes_from_within(Pose::AWAY, MAKES_WAY).into_any_element(),
         };
         let place = inside.request_layout(window, cx);
         let moves_inside = MOVING.get() > before;

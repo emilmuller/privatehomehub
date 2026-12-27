@@ -30,8 +30,13 @@ pub const USUAL: Glide = Glide::Spring(USUAL_SPRING);
 /// The same for `with_spring`.
 pub const USUAL_SPRING: SpringConfig = SpringConfig::answers(0.5, 1.);
 
+/// What waits for something that comes in the usual way.
+const AFTER_IT: Glide = Glide::curve(600, [0.85, 0., 1., 1.]);
+
 /// A line in a list comes or goes, and the others make room.
 pub const ROOM: Glide = Glide::curve(200, EASE_OUT);
+/// It goes where it was, before the next one gets there. Nobody can read two lines in the same place.
+pub const MAKES_WAY: Glide = Glide::curve(100, EASE_OUT);
 /// Something goes to another place in its list.
 pub const MOVES: Glide = Glide::curve(400, EASE_OUT);
 /// A sidebar comes or goes.
@@ -122,14 +127,18 @@ impl Moves for Glide {
     }
 
     fn transition(self) -> Transition {
-        let takes = self.takes();
-        Transition::new(takes).ease(move |t| self.share(takes.mul_f32(t)))
+        Transition::new(self.takes()).ease(move |t| part(self, t))
     }
 
     fn animation(self) -> Animation {
-        let takes = self.takes();
-        Animation::new(takes).with_easing(move |t| self.share(takes.mul_f32(t)))
+        Animation::new(self.takes()).with_easing(move |t| part(self, t))
     }
+}
+
+/// Where something is after this part of the time that it takes. A spring is only nearly there then, and whoever stops
+/// drawing it at that point would leave the rest of it in view.
+fn part(glide: Glide, t: f32) -> f32 {
+    if t < 1. { glide.share(glide.takes().mul_f32(t)) } else { 1. }
 }
 
 /// How close to its end something counts as there, as a share of its way.
@@ -260,6 +269,11 @@ pub trait Appears: IntoElement + 'static {
     /// page is there as a whole.
     fn appears(self, id: impl Into<ElementId>) -> Posed {
         self.comes_from(Pose::AWAY, USUAL, id)
+    }
+
+    /// The same for words that belong to something which is still on its way there, so that it doesn't cross them.
+    fn appears_after(self, id: impl Into<ElementId>) -> Posed {
+        self.comes_from(Pose::AWAY, AFTER_IT, id)
     }
 
     /// For something that says what just happened, above everything else: grows a little as it appears, as an alert does,

@@ -59,7 +59,7 @@ A curve has four numbers, as in CSS. A spring has its response in seconds and it
 
 | What | How it moves | Name |
 | --- | --- | --- |
-| Row comes, goes or makes room | 200 ms, curve 0 0 0.58 1. The new one fades in meanwhile | `ROOM` |
+| Row comes, goes or makes room | 200 ms, curve 0 0 0.58 1. The new one fades in meanwhile. One that goes is away after half of that, before the next one lies over it | `ROOM`, `MAKES_WAY` |
 | Row moves to another place, and so do an event in Calendar, a note on the wall and a widget on the desktop | 400 ms, curve 0 0 0.58 1 | `MOVES`, `settling` |
 | Group in a sidebar opens or closes | 210 ms, curve 0 0 0.58 1 | `ROOM` |
 | Group in a form opens or closes, and something comes or goes in a page | Spring 0.5 / 1, and the content fades with it | `USUAL`, `appears`, `shown` |

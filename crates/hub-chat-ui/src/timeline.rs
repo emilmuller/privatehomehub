@@ -3,13 +3,12 @@
 
 use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc};
 
-use gpui_kit::base::motion::transition;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, ElementId, Entity, EntityId, FontWeight, Pixels, SharedString, StyleRefinement, Subscription,
-    Window, div, px,
+    AnyElement, Context, ElementId, Entity, EntityId, FontWeight, Pixels, Pose, SharedString, StyleRefinement,
+    Subscription, Window, div, px,
 };
 use hub_app::{HomeAssistant, words::day_name};
 use hub_client::protocol::ai::Notification;
@@ -17,7 +16,7 @@ use hub_elements_ui::{ready, with_figures};
 use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, AssistantLight, Notice, StyledText, Tone, floats_below, high, messages,
-    motion::{Moves as _, USUAL},
+    motion::{Appears as _, USUAL},
     smooth,
 };
 use hub_views::conversation::{Row, listening};
@@ -250,7 +249,7 @@ impl Timeline {
             }
             Item::Day(day) => between(day_name(day, ZonedDateTime::now().date()).into(), cx),
             Item::Note(id) => self.note(id, shape, cx),
-            Item::Icon => self.icon(window, cx),
+            Item::Icon => self.icon(cx),
         };
         let row = div()
             .w_full()
@@ -285,12 +284,11 @@ impl Timeline {
     }
 
     /// It listens, thinks, speaks and rests in one and the same place, so it goes from one to the other.
-    fn icon(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn icon(&self, cx: &mut Context<Self>) -> AnyElement {
         let transcript = self.transcript.read(cx);
         let begins = transcript.rows().contains(&Row::Beginning);
         let light = self.light.as_ref();
         let (mood, letters) = mood(listening(transcript.doing(), self.written));
-        let words = transition("begins", if begins { 1.0_f32 } else { 0. }, USUAL.transition(), window, cx);
         div()
             .flex()
             .items_center()
@@ -300,7 +298,9 @@ impl Timeline {
             .children(light.map(|light| {
                 HomeAssistant::face(Self::icon_of(cx.entity_id()), ICON, cx).of(light).mood(mood).letters(letters)
             }))
-            .when(words > 0., |this| this.child(transcript::begins(cx).opacity(words)))
+            .children(
+                begins.then(|| transcript::begins(cx).appears_after("begins").goes_from_within(Pose::AWAY, USUAL)),
+            )
             .into_any_element()
     }
 
