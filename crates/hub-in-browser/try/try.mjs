@@ -20,7 +20,9 @@ const hears = async () => JSON.parse((await heard.next()).value);
 const tells = (line) => device.stdin.write(`${line}\n`);
 const asks = (line) => (tells(line), hears());
 
-const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+  // Such as MAP localhost:7484 localhost:7485, to go through something that is as slow as a way through the internet.
+  `--host-resolver-rules=${process.env.WAY ?? ""}`] });
 // The page draws on a canvas, so whoever runs this reads from the pictures what a step has to know.
 const typed = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 const reads = async (what) => {
