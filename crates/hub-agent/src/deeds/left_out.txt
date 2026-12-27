@@ -86,6 +86,7 @@ GET /files
 GET /files/recent
 GET /files/said
 GET /files/tree
+GET /files/{id}
 GET /files/{id}/content
 GET /files/{id}/pages
 GET /files/{id}/pages/{page}
@@ -347,9 +348,6 @@ POST /setup/backups
 POST /setup/restore
 POST /sources
 POST /wiki/{of}/questions/{id}
-
-# Not yet: the AI doesn't see the version history of a file
-POST /files/{id}/versions/{version}/restore
 
 # Only the apps: the chats are end-to-end encrypted, and the keys are on the devices of the people
 POST /chats

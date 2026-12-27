@@ -1284,7 +1284,7 @@ pub static DEEDS: &[Deed] = &[
         "/files/{id}/details",
         Looks,
         "{ id }",
-        "Hearts and comments on a photo, and what is known about it.",
+        "Hearts and comments on a photo, and what is known about it. Also the earlier versions of any other file.",
     ),
     // The wall and posts
     deed(
@@ -1346,6 +1346,14 @@ pub static DEEDS: &[Deed] = &[
          don't see it any more.",
     ),
     deed(
+        "files.restore_version",
+        "POST",
+        "/files/{id}/versions/{version}/restore",
+        Shared,
+        "{ id, version: id from photos.details }",
+        "Gives a file the content that it had before. What it holds now stays in its version history, so the same undoes it.",
+    ),
+    deed(
         "files.add_to_wiki",
         "POST",
         "/ai/documents/{id}",
@@ -1353,22 +1361,6 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Has a document read from the first page to the last, and puts what people will want to know again into the wiki of \
          those who can see it. New documents about them and what is theirs are read automatically. Takes a few minutes.",
-    ),
-    deed(
-        "files.versions",
-        "GET",
-        "/files/{id}",
-        Looks,
-        "{ id }",
-        "Everything about a file, with what it held before in versions, the latest first.",
-    ),
-    deed(
-        "files.restore_version",
-        "POST",
-        "/files/{id}/versions/{version}/restore",
-        Shared,
-        "{ id, version: id from files.versions }",
-        "Gives a file what it held before. What it holds now becomes an earlier version, so undo it the same way.",
     ),
     deed(
         "files.erase",
