@@ -18,11 +18,13 @@ use axum::{
     routing::get,
 };
 use futures::future::BoxFuture;
-use hub_browser::{Browsers, Does, Held, Helps, Internet, Keep, Press, Profile, Progress, Reach, View, WayIn};
+use hub_browser::{
+    Browsers, Does, Held, Helps, Internet, Keep, Press, Profile, Progress, Reach, ThisComputer, View, WayIn,
+};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-const HERE: Reach = Reach { this_computer: true, internet: Internet::Only(Vec::new()) };
+const HERE: Reach = Reach { this_computer: ThisComputer::Everything, internet: Internet::Only(Vec::new()) };
 
 /// Everything stands where a test can press it.
 const STYLE: &str = "<!doctype html><style>* { margin: 0 } .a, .b, .c { position: absolute; left: 20px; width: 200px; \

@@ -66,7 +66,7 @@ This runs a hub with a sample family. Sign in as `bob`, `alice`, `emma` or `rose
 - `--online` lets devices, browsers and other homes connect from the internet, to try remote access. Everyone knows the passwords of a test home, so only use it for a short time.
 - `--friends --fork` lets this second home run a changed version, with features that the first one doesn't have. Use it to see how the app shows them.
 - `--practice-restore` backs up a new home, restores it as a new hub, and lists what is different there.
-- `--allow-local-web` lets the assistant use a sample shop. Ask it to “order the stroller” to see how it signs in and asks before it orders.
+- The assistant can use a sample shop and a sample clinic. Ask it to “order the stroller” to see how it signs in and asks before it orders.
 - With `HOMEHUB_SIGN_IN=bob:123` the app signs in to the test home automatically and leaves the accounts of the real app unchanged.
 
 To add sample data for a feature, add a module to `crates/hub-test-home`.

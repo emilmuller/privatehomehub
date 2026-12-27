@@ -18,7 +18,7 @@ use uuid::Uuid;
 use crate::{
     BrowserError, Result,
     cdp::Connection,
-    gate::{Gate, Internet, Reach},
+    gate::{Gate, Internet, Reach, ThisComputer},
     kept::{self, Profile},
 };
 
@@ -145,7 +145,7 @@ impl Program {
             Some((profile, reach)) => (kept::folder(how.folder, profile.id), reach.clone()),
             // Every conversation has a way out of its own. What the browser itself wants from the internet goes nowhere.
             None => {
-                let nowhere = Reach { this_computer: false, internet: Internet::Only(Vec::new()) };
+                let nowhere = Reach { this_computer: ThisComputer::Nothing, internet: Internet::Only(Vec::new()) };
                 (how.folder.join(Uuid::now_v7().simple().to_string()), nowhere)
             }
         };
