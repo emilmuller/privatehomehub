@@ -552,6 +552,7 @@ impl Thread {
         match answer {
             Some(Ok(mut reply)) => {
                 tell_apart(self.path(), &mut reply);
+                understand(&request, &mut reply);
                 let made = made(reply.usage);
                 self.take_answer(talk, run, reply, made).await?;
             }
@@ -821,7 +822,7 @@ impl Thread {
         }
         let answers = self.path().iter().filter(|entry| matches!(entry.body, Body::Person { .. })).count();
         if is_chat && answers == 1 {
-            tokio::spawn(find_title(account.clone(), talk.shown.id, self.shortened()));
+            account.beside(find_title(account.clone(), talk.shown.id, self.shortened()));
         }
         Ok(Next::Again)
     }
@@ -1408,7 +1409,9 @@ impl Thread {
     }
 
     fn makes_sense(&self, work: &Work, call: &StoredCall) -> bool {
-        self.tool(work, call).is_some() && !call.call.input.is_string()
+        let input = &call.call.input;
+        let is_clear = |tool: tools::Found| !tool.changes() || tool.not_known(input).is_none();
+        !input.is_string() && self.tool(work, call).is_some_and(is_clear)
     }
 
     fn tool(&self, work: &Work, call: &StoredCall) -> Option<tools::Found> {
@@ -1526,8 +1529,12 @@ impl Thread {
         let Some(tool) = self.tool(work, call) else {
             return Ok(Some(Err(Failure(format!("There is no tool called {}", call.call.name)))));
         };
-        if input.is_string() {
-            return Ok(Some(Err(Failure("The input is not valid JSON".into()))));
+        if let Err(failure) = tools::not_json(input) {
+            return Ok(Some(Err(failure)));
+        }
+        let ignored = tool.not_known(input);
+        if let Some(problem) = ignored.as_ref().filter(|_| tool.changes()) {
+            return Ok(Some(Err(Failure(format!("Nothing was done. {problem}")))));
         }
         if work.is_unasked() {
             let calls = self.account.books.calls(call.conversation).await?;
@@ -1569,7 +1576,12 @@ impl Thread {
             Ok(true) => return Ok(None),
             Err(failure) => return Ok(Some(Err(failure))),
         }
-        self.run(work, call, tools::run(&*tool, work, input), record).await
+        let result = self.run(work, call, tools::run(&*tool, work, input), record).await?;
+        // Looking at something without it does no harm, as long as the AI knows that this is not what it asked for.
+        Ok(match (result, ignored) {
+            (Some(Ok(text)), Some(problem)) => Some(Ok(format!("[{problem}. It was ignored]\n{text}"))),
+            (result, _) => result,
+        })
     }
 
     /// Waits until a call has come to something. None when it has to wait for somebody in the middle.
@@ -1957,6 +1969,24 @@ fn tell_apart<'a>(path: impl IntoIterator<Item = &'a Entry>, reply: &mut Reply) 
         }
         taken.insert(id.clone());
         call.id = id;
+    }
+}
+
+/// Brings calls into the form that their tools ask for, where it is clear what they mean. The original stays the way the
+/// model wrote it.
+fn understand(request: &Request<'_>, reply: &mut Reply) {
+    for part in &mut reply.parts {
+        let Part::Call(call) = part else { continue };
+        let plain = |name: &str| name.rsplit('.').next().unwrap_or(name).trim().replace('-', "_").to_lowercase();
+        let is_named = |name: &str| request.tools.iter().any(|tool| tool.name == name);
+        if !is_named(&call.name)
+            && let Some(meant) = request.tools.iter().find(|tool| plain(&tool.name) == plain(&call.name))
+        {
+            call.name = meant.name.clone();
+        }
+        if let Some(tool) = request.tools.iter().find(|tool| tool.name == call.name) {
+            tools::fit(&mut call.input, &tool.input);
+        }
     }
 }
 

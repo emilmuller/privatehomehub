@@ -22,7 +22,7 @@ use hub_protocol::{
 use parking_lot::{Mutex, RwLock};
 use tokio::{
     sync::{Notify, broadcast, watch},
-    task::JoinHandle,
+    task::{JoinHandle, JoinSet},
 };
 use uuid::Uuid;
 
@@ -131,6 +131,8 @@ pub struct Account {
     /// Commands that run on people's computers, with the device they run on.
     commands: Mutex<Vec<RunningCommand>>,
     background: Mutex<Option<Jobs>>,
+    /// Short work that nobody waits for, such as naming a conversation.
+    beside: Mutex<JoinSet<()>>,
 }
 
 /// An app that listens. Without a connection it cannot say that nobody looks at anything there any more.
@@ -212,6 +214,7 @@ impl Account {
             judged_steps: Mutex::default(),
             commands: Mutex::default(),
             background: Mutex::default(),
+            beside: Mutex::default(),
         });
         // The page of the app that shows what they do.
         const PAGE: &str = "Assistant";
@@ -372,9 +375,20 @@ impl Account {
             });
         }
         futures::future::join_all(tasks).await;
+        // A moment is enough for most of it, and then its cost is written down as well. The rest ends here.
+        let mut beside = std::mem::take(&mut *self.beside.lock());
+        let ended = async { while beside.join_next().await.is_some() {} };
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), ended).await;
         if let Some(works) = self.computers.the_hub_works.lock().take() {
             works.abort();
         }
+    }
+
+    /// Does something that nobody waits for. The hub still knows of it when it stops.
+    pub fn beside(&self, work: impl Future<Output = ()> + Send + 'static) {
+        let mut beside = self.beside.lock();
+        while beside.try_join_next().is_some() {}
+        beside.spawn(work);
     }
 
     pub fn emit(&self, event: AiEvent) {

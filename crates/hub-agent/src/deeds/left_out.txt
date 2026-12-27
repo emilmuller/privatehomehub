@@ -413,6 +413,7 @@ GET /ai/notifications
 POST /ai/notifications/read
 POST /ai/programs/picture
 DELETE /ai/queued/{id}
+PUT /ai/ready
 POST /ai/schedules/bring
 POST /ai/sharing/check
 PUT /ai/sharing/check/{id}

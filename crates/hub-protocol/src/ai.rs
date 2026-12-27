@@ -986,6 +986,15 @@ pub struct NewConversation {
     pub project: Option<Uuid>,
 }
 
+/// Someone begins to write, in this conversation or in a new one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AboutToWrite {
+    pub conversation: Option<Uuid>,
+    /// Where a new one belongs.
+    pub project: Option<Uuid>,
+}
+
 /// Fields that are missing stay as they are.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]

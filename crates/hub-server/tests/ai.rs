@@ -34,12 +34,12 @@ use hub_client::{
         accounts::{NewAccount, Part as MailPart},
         activity::{By, Filter, ModelRequest, State as Happened},
         ai::{
-            Absence, AiEffort, AiEvent, AiModel, AiPart, AiPrice, AiProtocol, AiProvider, AiSees, AiSettings, AiStatus,
-            AiUse, AiUseNow, Answer, AnswerPart, Area, Autonomy, AutonomySettings, ChangeWebsite, ChooseForUse,
-            ChosenBy, Computer, Content, ConversationChange, ConversationDetails, ConversationKind, ConversationState,
-            CostOf, Entry, EntryBody, Freedom, Helper, HouseholdAutonomy, Idea, IdeaOutcome, Instead, LetAiSee,
-            NOT_NOW, NewConversation, NewMessage, NewTask, Preview, Schedule, ScheduleChange, SearchEngine, SignIn,
-            TheirPart, WaitsFor, Watch, WebSearch, Website, WebsiteRight, When,
+            AboutToWrite, Absence, AiEffort, AiEvent, AiModel, AiPart, AiPrice, AiProtocol, AiProvider, AiSees,
+            AiSettings, AiStatus, AiUse, AiUseNow, Answer, AnswerPart, Area, Autonomy, AutonomySettings, ChangeWebsite,
+            ChooseForUse, ChosenBy, Computer, Content, ConversationChange, ConversationDetails, ConversationKind,
+            ConversationState, CostOf, Entry, EntryBody, Freedom, Helper, HouseholdAutonomy, Idea, IdeaOutcome,
+            Instead, LetAiSee, NOT_NOW, NewConversation, NewMessage, NewTask, Preview, Schedule, ScheduleChange,
+            SearchEngine, SignIn, TheirPart, WaitsFor, Watch, WebSearch, Website, WebsiteRight, When,
             browser::{BrowserNews, Glimpse, Hand, SignInState},
             computer::{ChangeKind, CommandState, FileChange},
             computers::{
@@ -125,7 +125,9 @@ impl Seen {
     }
 
     fn last(&self) -> String {
-        Self::text(self.last_message())
+        // The last line that a model at home gets with a small question is the same for all of them.
+        let text = Self::text(self.last_message());
+        text.split("\n\nFirst write one or two short sentences about it between <why>").next().unwrap().to_owned()
     }
 
     fn last_is_result(&self) -> bool {
@@ -3063,6 +3065,62 @@ async fn a_page_shows_a_table_live() {
     hub.running.stop().await.unwrap();
 }
 
+/// At home, reading everything often takes longer than the answer, so the model begins with that while someone still writes.
+#[tokio::test]
+async fn a_model_at_home_reads_beforehand() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let model = at_home_and_away(&emil, |_| say("Hello.")).await;
+    let ai = emil.ai();
+    let asked = || {
+        let seen = model.seen.lock().iter().cloned().map(Seen).filter(|seen| !seen.is_title()).collect::<Vec<_>>();
+        seen
+    };
+    let once = async |count: usize| {
+        for _ in 0..200 {
+            if asked().len() >= count {
+                return asked().remove(count - 1);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("the model was only asked {} times", asked().len());
+    };
+    let same_beginning = |before: &Seen, then: &Seen| {
+        let (before_that, all) = (before.messages(), then.messages());
+        assert_eq!(before.0["max_tokens"], 1);
+        assert_eq!((&before.0["model"], &before.0["tools"]), (&then.0["model"], &then.0["tools"]));
+        // Only the message itself is new, which also says when somebody wrote it.
+        let known = before_that.len() - 1;
+        assert!(known > 0);
+        assert_eq!(before_that[..known], all[..known]);
+        all.len() - known
+    };
+
+    ai.get_ready(AboutToWrite::default()).await.unwrap();
+    let before = once(1).await;
+    assert!(ai.conversations().await.unwrap().is_empty(), "nobody has begun a chat yet");
+    let id = new_chat(&ai).await;
+    ai.say(id, "hello").await.unwrap();
+    until_idle(&ai, id).await;
+    assert_eq!(same_beginning(&before, &once(2).await), 1);
+
+    let about = AboutToWrite { conversation: Some(id), project: None };
+    ai.get_ready(about).await.unwrap();
+    let before = once(3).await;
+    ai.say(id, "And now?").await.unwrap();
+    until_idle(&ai, id).await;
+    assert_eq!(same_beginning(&before, &once(4).await), 1);
+
+    // Everywhere else it costs money.
+    ai.change(id, &ConversationChange { model: Some("Away".into()), ..Default::default() }).await.unwrap();
+    ai.get_ready(about).await.unwrap();
+    ai.say(id, "Somewhere else").await.unwrap();
+    until_idle(&ai, id).await;
+    let away: Vec<_> = asked().split_off(4).iter().map(|seen| seen.0["max_tokens"] != 1).collect();
+    assert_eq!(away, [true]);
+    hub.running.stop().await.unwrap();
+}
+
 /// Everything that comes with more tools is new to the provider, which charges the most for that. Prints what each group
 /// adds, which `cargo test -- --nocapture` shows.
 #[tokio::test]
@@ -4260,15 +4318,15 @@ async fn an_answer_that_is_cut_off_does_not_pass_for_a_no() {
     let has_enough = has_room.clone();
     model(&emil, 100_000, move |seen| match seen.last() {
         // Whoever only thinks says nothing before it is over.
-        last if last.contains("What is worth keeping") => match has_enough.load(Ordering::SeqCst) {
-            // The hub takes away the thinking then.
-            true if seen.0["reasoning_effort"] != "none" => {
-                assert_eq!(seen.0["reasoning_budget_tokens"], 3000);
-                Say { missing: Some(0), ..Say::default() }
+        last if last.contains("What is worth keeping") => {
+            // A model at home answers at once, and says why.
+            assert_eq!(seen.0["reasoning_effort"], "none");
+            assert!(seen.all().contains("between <why> and </why>"));
+            match has_enough.load(Ordering::SeqCst) {
+                true => say("<why>Others will look for it.</why>\n1: The key is under the flower pot"),
+                false => Say { missing: Some(0), ..Say::default() },
             }
-            true => say("1: The key is under the flower pot"),
-            false => Say { missing: Some(0), ..Say::default() },
-        },
+        }
         last if last.contains("Do the messages say that?") => say("yes"),
         last if last.contains("Should the AI speak?") => Say { missing: Some(0), ..Say::default() },
         _ => say("Good to know."),
@@ -8743,7 +8801,7 @@ async fn it_shares_with_a_group_and_somebody_else_at_once() {
     let [anna_id, leo_id] = [anna.me().await.unwrap().person.id, leo.me().await.unwrap().person.id];
     let football = emil.choose_people(Some("Football".into()), vec![leo_id]).await.unwrap().id;
     let model = model(&emil, 100_000, |seen| {
-        let project = json!({ "name": "Cup in May", "about": "By bus.", "visible_to": "Football and Anna" });
+        let project = json!({ "name": "Cup in May", "visible_to": "Football and Anna" });
         match seen.last().as_str() {
             _ if seen.last_is_result() => say("Done."),
             last if last.contains("Plan the cup") => call("save_project", project),

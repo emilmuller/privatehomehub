@@ -21,7 +21,7 @@ use hub_client::{
 };
 use hub_postgres::Engine;
 use hub_server::{Config, Hub};
-use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, postgres::PgConnectOptions};
 use tempfile::TempDir;
 use tokio::runtime::Builder;
 
@@ -252,6 +252,49 @@ pub async fn connect(options: &PgConnectOptions) -> PgConnection {
         }
     }
     panic!("the database stays closed");
+}
+
+/// Every place in the folder of a hub where a word stands: tables as `database.table`, and files that are not a database.
+/// Restore points are left out, because nobody can look into them.
+pub async fn stands_in(data: &Path, word: &str) -> Vec<String> {
+    let admin = role(data, "admin", "hub_admin");
+    let mut there = vec![];
+    // Those that are only closed while a restore point is made open again.
+    let all: Vec<String> = sqlx::query_scalar(
+        "select datname from pg_database where not datistemplate and datname !~ '_restore_[0-9a-f]{32}$'",
+    )
+    .fetch_all(&mut connect(&admin.clone().database("postgres")).await)
+    .await
+    .unwrap();
+    for database in all {
+        let mut connection = connect(&admin.clone().database(&database)).await;
+        let tables: Vec<String> = sqlx::query_scalar(
+            "select format('%I.%I', nspname, relname) from pg_class c join pg_namespace n on n.oid = relnamespace
+             where relkind in ('r', 'm') and nspname not in ('pg_catalog', 'information_schema', 'pg_toast')",
+        )
+        .fetch_all(&mut connection)
+        .await
+        .unwrap();
+        for table in tables {
+            let hex: String = word.bytes().map(|byte| format!("{byte:02x}")).collect();
+            let look = format!("select exists (select from {table} t where t::text ~* '{word}|{hex}')");
+            if sqlx::query_scalar(AssertSqlSafe(look)).fetch_one(&mut connection).await.unwrap() {
+                there.push(format!("{database}.{table}"));
+            }
+        }
+    }
+    let mut folders = vec![data.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.extend((entry.file_name() != "postgres").then_some(path));
+            } else if std::fs::read(&path).unwrap_or_default().windows(word.len()).any(|part| part == word.as_bytes()) {
+                there.push(path.strip_prefix(data).unwrap().display().to_string());
+            }
+        }
+    }
+    there
 }
 
 /// The harness's own books about an account.
