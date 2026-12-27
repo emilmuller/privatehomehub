@@ -11,9 +11,9 @@ use hub_app::{Account, CONNECTIONS, Hit, Loaded, Reference, could_not_load, go_t
 use hub_client::protocol::house::{Device, DeviceKind};
 use hub_ui::{
     ActiveStyle, AfterClick, AppIcon, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, PAGE_EDGE, Picture,
-    Reachable, Scrolls, Side, StyledText, Toolbar, Tools, Turn, apart, cheer, fitting_icon, high, list_room, motion::Appears,
-    page_width, paper, progress_ring, region, screen, side, side_heading, side_icon, side_item, side_title, smooth,
-    wide, with_list,
+    Reachable, Scrolls, Side, StyledText, Toolbar, Tools, Turn, apart, cheer, fitting_icon, high, list_room,
+    motion::Appears, page_width, paper, progress_ring, region, screen, side, side_heading, side_icon, side_item,
+    side_title, smooth, wide, with_list,
 };
 use hub_views::house::{self, Note, Room, Weight, notes, rooms};
 
@@ -194,9 +194,9 @@ impl HousePage {
                 .items_center()
                 .gap(px(10.))
                 .min_h(style.metrics.control_height)
-                .children(name)
-                .children(warm.map(|warm| div().flex_none().text_body(&style).text_color(c.text_secondary).child(warm)))
-                .child(div().flex_1())
+                .child(div().flex_1().min_w_0().flex().items_baseline().gap(px(10.)).children(name).children(
+                    warm.map(|warm| div().flex_none().text_body(&style).text_color(c.text_secondary).child(warm)),
+                ))
                 .children(sorts)
                 .children(off)
         });
@@ -275,12 +275,19 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
             .child(signs::icon(device).size(px(16.)).flex_none())
             .child(
                 div()
-                    .flex_none()
-                    .text_strong(&style)
-                    .when(is_lively, |this| this.text_color(c.accent_text))
-                    .child(house::how(device, region())),
+                    .min_w_0()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_strong(&style)
+                            .when(is_lively, |this| this.text_color(c.accent_text))
+                            .child(house::how(device, region())),
+                    )
+                    .child(div().min_w_0().truncate().text_caption(&style).child(device.name.clone())),
             )
-            .child(div().min_w_0().truncate().text_caption(&style).child(device.name.clone()))
     });
     (!devices.is_empty()).then(|| div().flex().flex_wrap().gap(px(8.)).children(chips))
 }
