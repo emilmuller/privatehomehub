@@ -11,8 +11,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, FontWeight, Global, GlobalElementId,
-    InspectorElementId, KeyDownEvent, LayoutId, Pixels, Point, Role, SharedString, Stateful, Window, WindowControlArea,
-    WindowId, div, fill, linear_color_stop, linear_gradient, point, px, size,
+    InspectorElementId, KeyDownEvent, LayoutId, Pixels, Point, Role, SharedString, Stateful, Window, WindowId, div,
+    fill, linear_color_stop, linear_gradient, point, px, size,
 };
 
 use crate::{
@@ -851,22 +851,7 @@ pub fn list_title(title: impl Into<SharedString>, tools: Tools, cx: &App) -> Div
 /// Moves the window. Lies under what is on the title bar, or under everything in a dialog: whatever does something with a
 /// press gets it, and doesn't move the window.
 pub fn drag_area() -> impl IntoElement {
-    div()
-        .id("title-bar-drag")
-        .absolute()
-        .inset_0()
-        .window_control_area(WindowControlArea::Drag)
-        .offers_window_menu()
-        // Windows moves the window by itself. The others want to be asked.
-        .when(!cfg!(target_os = "windows"), |this| {
-            this.on_background_mouse_down(|event, window, _| {
-                if event.click_count == 2 {
-                    window.titlebar_double_click();
-                } else {
-                    window.start_window_move();
-                }
-            })
-        })
+    div().id("title-bar-drag").absolute().inset_0().moves_window()
 }
 
 /// A page: its tools at the top, and under them what it is about. All of it lies on one calmer place that goes up to the
