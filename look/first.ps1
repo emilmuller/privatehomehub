@@ -5,3 +5,4 @@ Wait 2
 [System.Windows.Forms.Screen]::AllScreens | Format-List
 [Win]::List()
 Shot 0-desktop
+# 2
