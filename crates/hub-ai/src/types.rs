@@ -338,6 +338,17 @@ pub struct ToolCall {
     pub input: Value,
 }
 
+impl ToolCall {
+    /// The input as it goes back to a model. Many services take nothing but an object, and would refuse the conversation
+    /// from then on.
+    pub(crate) fn written_input(&self) -> Value {
+        match &self.input {
+            Value::Object(_) => self.input.clone(),
+            other => serde_json::json!({ "input": other }),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stop {

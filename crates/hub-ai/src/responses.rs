@@ -224,7 +224,7 @@ fn items(model: &Model, message: &Message) -> Vec<Value> {
                         "type": "function_call",
                         "call_id": call.id,
                         "name": call.name,
-                        "arguments": call.input.to_string(),
+                        "arguments": call.written_input().to_string(),
                     })
                 }));
                 items

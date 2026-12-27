@@ -484,13 +484,8 @@ fn messages(model: &Model, messages: &[Message], later: &[&str]) -> Vec<Value> {
                                 Some(json!({ "type": "text", "text": text }))
                             }
                             Part::Call(call) => {
-                                // Claude insists on an object, other models may have written something else.
-                                let input = if call.input.is_object() {
-                                    call.input.clone()
-                                } else {
-                                    json!({ "input": call.input })
-                                };
-                                Some(json!({ "type": "tool_use", "id": call.id, "name": call.name, "input": input }))
+                                let (id, input) = (id_for_claude(&call.id), call.written_input());
+                                Some(json!({ "type": "tool_use", "id": id, "name": call.name, "input": input }))
                             }
                             _ => None,
                         })
@@ -519,8 +514,9 @@ fn messages(model: &Model, messages: &[Message], later: &[&str]) -> Vec<Value> {
                     std::iter::once(text).chain(pictures).collect()
                 };
                 let is_error = *is_error && content.is_string();
+                let id = id_for_claude(call_id);
                 let result =
-                    json!({ "type": "tool_result", "tool_use_id": call_id, "content": content, "is_error": is_error });
+                    json!({ "type": "tool_result", "tool_use_id": id, "content": content, "is_error": is_error });
                 add("user", vec![result]);
             }
         }
@@ -537,6 +533,11 @@ fn has_searched(content: &[Value]) -> bool {
 pub(crate) fn unfinished(content: &[Value]) -> impl Iterator<Item = &str> {
     let calls = content.iter().filter(|block| block["type"] == "server_tool_use");
     calls.filter_map(|block| block["id"].as_str()).filter(|id| !content.iter().any(|block| block["tool_use_id"] == *id))
+}
+
+/// The id of a call that another model may have made. Claude takes nothing but these signs.
+fn id_for_claude(id: &str) -> String {
+    id.replace(|sign: char| !(sign.is_ascii_alphanumeric() || sign == '_' || sign == '-'), "_")
 }
 
 /// Claude finishes a search of its own only if nothing but the results of our tools comes after it. If somebody said
