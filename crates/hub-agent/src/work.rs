@@ -49,6 +49,7 @@ use crate::{
     show::{self, Ending},
     spending,
     standins::{self, Candidate, Turn},
+    stuck::{self, Look},
     tasks, tidy,
     tools::{
         self, AnswerFor, AskWhoSees, BrowserTakeOver, Done, Failure, VisitSite, Work,
@@ -70,6 +71,8 @@ const A_FEW_MINUTES: i32 = 7;
 const MOST_STARTS: i16 = 3;
 /// What it is told then. If that does not help either, the work ends, because every further step costs money.
 const STUCK: &str = "You have made exactly this call several times already with the same result. Do something else.";
+/// What people read then.
+const REPEATS_ITSELF: &str = "I got stuck repeating the same step, so I stopped";
 
 const LONGEST_RESULT: usize = 30_000;
 /// And of what a helper has found out, which is the only thing that is left of its work.
@@ -83,6 +86,9 @@ const LONGEST_ALLOWED: usize = 1_500;
 
 const CALL_CUT_OFF: &str = "Your answer became too long while you were writing this call, so it did not run. Do it in \
                             smaller steps.";
+/// For a child, whose message the provider has declined. It is the same after every such message, so it gives nothing away.
+const WITHOUT_AN_ANSWER: &str = "If you're in danger or someone hurts you, talk to an adult you trust, or call the \
+                                 emergency services.";
 pub const CUT_OFF: &str = "Your last answer was cut off because it was too long. Go on exactly where it stopped.";
 pub const SAID_NOTHING: &str =
     "Your last answer was empty. Finish what you were doing, then tell the person the result.";
@@ -179,6 +185,8 @@ struct Shift {
     in_words: HashSet<String>,
     /// See [`Thread::deed`].
     deed: Option<Uuid>,
+    /// After how many steps somebody last looked whether the work gets further, see [`stuck`].
+    looked_at: Option<usize>,
 }
 
 impl Thread {
@@ -469,7 +477,20 @@ impl Thread {
             return self.fail(talk, run, "This took too many steps, so I stopped").await;
         }
         if self.is_going_in_circles() {
-            return self.fail(talk, run, "I got stuck repeating the same step, so I stopped").await;
+            return self.fail(talk, run, REPEATS_ITSELF).await;
+        }
+        if let Some((steps, is_last_chance)) =
+            stuck::is_due(self.path()).filter(|due| self.shift.looked_at != Some(due.0))
+        {
+            self.shift.looked_at = Some(steps);
+            match stuck::look(&account, &talk.shown, self.path(), is_last_chance).await {
+                Look::Onward => {}
+                Look::InCircles => {
+                    let remark = Body::from_the_hub(show::in_circles(), String::new());
+                    self.append(talk, vec![remark], async |_| Ok(())).await?;
+                }
+                Look::Stuck => return self.fail(talk, run, REPEATS_ITSELF).await,
+            }
         }
         // When nobody is there, the chosen one says what is wrong.
         let Turn { who, instead } = self.turn(run, &line).unwrap_or(Turn { who: chosen, instead: None });
@@ -687,7 +708,13 @@ impl Thread {
             self.account.show(self.account.books.set_state(id, ConversationState::Working, None).await?.shown);
         }
         if stop == Stop::Refused {
-            self.fail(talk, run, "The AI provider declined to answer this").await?;
+            const DECLINED: &str = "The AI provider declined to answer this";
+            // It could have been about a danger. Only the chat says so, because anyone near the screen reads the rest.
+            let in_chat = match self.account.is_for_a_child().await.unwrap_or(false) {
+                true => &format!("{DECLINED}. {WITHOUT_AN_ANSWER}"),
+                false => DECLINED,
+            };
+            self.fail_with(talk, run, DECLINED, in_chat).await?;
         }
         Ok(())
     }
@@ -897,9 +924,14 @@ impl Thread {
 
     /// Ends the work because of a problem that somebody has to know about.
     async fn fail(&mut self, talk: &Talk, run: &Run, problem: &str) -> Result<Next> {
+        self.fail_with(talk, run, problem, problem).await
+    }
+
+    /// `in_chat` is what the conversation itself says about the problem.
+    async fn fail_with(&mut self, talk: &Talk, run: &Run, problem: &str, in_chat: &str) -> Result<Next> {
         let books = &self.account.books;
         books.set_run_state(run.id, RunState::Failed).await?;
-        self.account.show(books.set_state(talk.shown.id, ConversationState::Failed, Some(problem)).await?.shown);
+        self.account.show(books.set_state(talk.shown.id, ConversationState::Failed, Some(in_chat)).await?.shown);
         self.account.note(self.account.work_in(&talk.shown).failed(problem)).await;
         self.report(talk, run, Ending::Failed, problem).await?;
         // Nobody waits for helpers, and what could not be put in order now has time.

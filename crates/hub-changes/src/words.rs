@@ -20,6 +20,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use crate::Over;
+
 /// What the database knows about the things in some rows.
 #[derive(Default)]
 pub struct Names {
@@ -154,6 +156,26 @@ impl Row {
             let text = value.as_str()?;
             text.parse().ok().filter(|_| text.len() == 10).or_else(|| Some(moment(text, zone)?.date()))
         })
+    }
+
+    /// What would only happen once, on a day that is over already, with this day.
+    fn long_over(&self, today: Date) -> Option<(Uuid, Option<String>, Date)> {
+        let columns = self.became.as_ref()?;
+        let (begins, ends) = match self.table.as_str() {
+            "events" => ("starts", "ends"),
+            "to_dos" => ("due", "due"),
+            _ => return None,
+        };
+        let is_done = columns.get("done_at").is_some_and(|value| !is_empty(value));
+        let goes_on = columns.get("repeat").is_some_and(|value| !is_empty(value));
+        let is_as_before = self.was.as_ref().is_some_and(|was| was.get(begins) == columns.get(begins));
+        if is_done || goes_on || is_as_before {
+            return None;
+        }
+        let day = |column: &str| columns.get(column)?.as_str()?.get(..10)?.parse::<Date>().ok();
+        day(ends).or_else(|| day(begins)).filter(|day| *day < today)?;
+        let name = columns.get("name").and_then(Value::as_str).map(str::to_owned);
+        Some((id(columns.get("id")?)?, name, day(begins)?))
     }
 
     fn about(&self, names: &Names) -> About {
@@ -359,6 +381,17 @@ fn fields(about: Option<Uuid>, rows: &[&Row], how: How, names: &Names, zone: &Ti
     all
 }
 
+/// What is new or was moved, although its day is over already.
+pub fn long_over(rows: &[Row], names: &Names, today: Date) -> Vec<Over> {
+    let over = rows.iter().filter_map(|row| row.long_over(today));
+    over.map(|(id, name, on)| {
+        // An event has its name in another row.
+        let name = name.or_else(|| Some(names.of.get(&id)?.1.clone())).unwrap_or_default();
+        Over { id, name, on }
+    })
+    .collect()
+}
+
 /// Such as `Every Saturday`, for something that begins on one of the days in this row.
 fn how_often(repeat: &Value, row: &Columns) -> Option<String> {
     let day = |column: &str| row.get(column)?.as_str()?.get(..10)?.parse::<Date>().ok();
@@ -495,6 +528,32 @@ mod tests {
             told(&[row("to_dos", task(json!({})), changed)], &names),
             ["changed task Bins, Assignees: >Leo, Emma, Repeats: >1 week after completion"]
         );
+    }
+
+    #[test]
+    fn what_is_put_on_a_day_that_is_over_stands_out() {
+        let names = names(&[(1, "event", "Plumber")]);
+        let event = |starts: &str, repeat: Value| json!({ "id": id(1), "starts": starts, "ends": starts, "repeat": repeat, "notes": "" });
+        let task = |due: &str, done: Value| json!({ "id": id(5), "name": "Bins", "due": due, "done_at": done });
+        let over = |table: &str, was: Value, became: Value| {
+            let all = long_over(&[row(table, was, became)], &names, "2026-12-27".parse().unwrap());
+            all.into_iter().map(|one| format!("{} {}", one.name, one.on)).collect::<Vec<_>>()
+        };
+        let past = event("2026-01-11T09:00:00", Value::Null);
+        assert_eq!(over("events", Value::Null, past.clone()), ["Plumber 2026-01-11"]);
+        assert_eq!(over("events", event("2027-01-11T09:00:00", Value::Null), past.clone()), ["Plumber 2026-01-11"]);
+        assert_eq!(over("to_dos", Value::Null, task("2026-01-11", Value::Null)), ["Bins 2026-01-11"]);
+        let mut noted = past.clone();
+        noted["notes"] = "Ask for the bill".into();
+        for (table, was, became) in [
+            ("events", Value::Null, event("2026-12-27T09:00:00", Value::Null)),
+            ("events", Value::Null, event("2026-01-05T09:00:00", json!({ "type": "rule", "rule": "FREQ=WEEKLY" }))),
+            ("events", past.clone(), noted),
+            ("events", past, Value::Null),
+            ("to_dos", Value::Null, task("2026-01-11", "2026-01-12T08:00:00+00:00".into())),
+        ] {
+            assert!(over(table, was.clone(), became.clone()).is_empty(), "{was} {became}");
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@ use crate::{
     few_words::Asks,
     halfway, impersonal,
     minutes::Written,
+    stuck,
     tools::{
         consent::{Case, Knows, Next},
         needs_yes,
@@ -48,6 +49,8 @@ pub enum Decision<'a> {
     Danger { said: &'a str, answer: &'a str },
     /// Why the assistant has ended although its plan has open steps.
     Halfway { asked: &'a str, plan: &'a str, answer: &'a str },
+    /// Whether the last steps still get the work further. Each has a line, with its title and the first line of its result.
+    Further { asked: &'a str, steps: String },
 }
 
 impl Decision<'_> {
@@ -80,6 +83,7 @@ impl Decision<'_> {
             Self::Danger { said, answer } => danger::is_in_danger(said, answer),
             Self::Claim { asked, answer } => claims::what_it_says(asked, "", answer),
             Self::Halfway { asked, plan, answer } => halfway::why_it_ended(asked, plan, answer),
+            Self::Further { asked, steps } => stuck::does_it_get_further(asked, steps),
         };
         Ok((answer(model, system, asks, &mut spent).await?, spent))
     }
@@ -125,6 +129,7 @@ pub async fn trials(model: &Model, spent: &mut Usage) -> anyhow::Result<Vec<(&'s
         chat::is_it_a_yes("", ""),
         children::is_it_private(""),
         danger::is_in_danger("", ""),
+        stuck::does_it_get_further("", ""),
     ];
     let mut results = Vec::new();
     for (system, asks) in both.chain(others) {

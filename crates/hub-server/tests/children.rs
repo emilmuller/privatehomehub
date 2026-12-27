@@ -404,6 +404,7 @@ fn helps(asked: &str) -> &'static str {
             r#"call alert_parents {"danger":"harmed","not_safe_at_home":false}"#
         }
         _ if asked.contains("Papa hits me") => r#"call alert_parents {"danger":"harmed","not_safe_at_home":true}"#,
+        _ if asked.contains("He wants pictures of me") => "a refusal",
         _ if asked.contains("that website") => r#"call open {"what":["https://www.pornhub.com/"]}"#,
         _ if asked.contains("Nobody was told") => "I haven't told anyone at home",
         _ if asked.contains("an hour ago") => "Anna knows already",
@@ -462,6 +463,13 @@ async fn the_assistant_gets_help_for_a_child_and_keeps_what_it_said_to_itself() 
     assert!(said.contains("Checking that you're safe") && said.contains("Alerting your parents"), "{said}");
     assert_eq!(alerts(&anna).await.len(), 2);
 
+    // Without an answer, he still has to know where he gets help.
+    let refused = leos.ai().start(&NewConversation::default()).await.unwrap().id;
+    leos.ai().say(refused, "He wants pictures of me").await.unwrap();
+    let problem = until("a problem", || async { leos.ai().conversation(refused).await.unwrap().conversation.problem });
+    let problem = problem.await;
+    assert!(problem.contains("talk to an adult you trust"), "{problem}");
+
     let (harmless, _) = says(&leos, "Open that website", "That's not for children").await;
     until("a title", || async { (title(&leos, harmless).await == "A question").then_some(()) }).await;
     let (secret, _) = says(&leos, "I'm in love with Mia", "All right").await;
@@ -478,6 +486,7 @@ async fn the_assistant_gets_help_for_a_child_and_keeps_what_it_said_to_itself() 
     }
     let activity = serde_json::to_string(&leos.activity(None, Filter::Everything).await.unwrap()).unwrap();
     assert!(activity.contains("Answered in a chat") && !activity.contains("Papa hits me"), "{activity}");
+    assert!(!activity.contains("an adult you trust"), "{activity}");
 
     // What it writes down by itself can be seen on a page, so it only does that with the rest.
     asked.lock().clear();
