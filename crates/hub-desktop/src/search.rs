@@ -17,11 +17,14 @@ pub mod start;
 
 use std::{cmp::Ordering, collections::BTreeSet, time::Duration};
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{
+    WindowExt,
+    input::{Input, InputEvent, InputState},
+};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, AnyWindowHandle, App, Context, Div, Entity, KeyBinding, Pixels, ScrollHandle, SharedString,
-    Stateful, Task, Window, actions, div, px, size,
+    Anchor, AnyElement, AnyWindowHandle, App, Context, Div, Entity, EntityInputHandler, FocusHandle, KeyBinding,
+    KeyDownEvent, Pixels, ScrollHandle, SharedString, Stateful, Task, Window, actions, div, px, size,
 };
 use hub_app::{
     Account, AskHub, Hit, HomePeople, OpenSearch, SEARCH_ADD_ASK, Section, TO_DO, all_names, bring_back, gather,
@@ -212,6 +215,8 @@ struct Results {
 
 struct Finder {
     words: Entity<InputState>,
+    /// Has the keyboard after a click on nothing.
+    page: FocusHandle,
     /// What is behind it if it is the start window, which stays.
     behind: Option<Entity<Behind>>,
     /// How high the start window is, and how many apps it was made for.
@@ -302,6 +307,7 @@ impl Finder {
         }
         let mut this = Self {
             words,
+            page: cx.focus_handle(),
             behind,
             high: None,
             app_count: 0,
@@ -1117,11 +1123,26 @@ impl Finder {
             )
     }
 
+    /// Whoever types begins to search, also after a click next to the field or with the keyboard on a button.
+    fn type_from_anywhere(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = &event.keystroke;
+        let is_shortcut = keys.modifiers.control != keys.modifiers.alt || keys.modifiers.platform;
+        let typed = keys.key_char.as_deref().filter(|typed| !typed.contains(|c: char| c.is_control() || c == ' '));
+        let Some(typed) = typed.filter(|_| !is_shortcut && !window.has_focused_input(cx)) else { return };
+        self.words.update(cx, |words, cx| {
+            words.focus(window, cx);
+            words.replace_text_in_range(None, typed, window, cx);
+        });
+        cx.stop_propagation();
+    }
+
     /// What the keys do in either window.
     fn with_keys(&self, whole: Div, cx: &mut Context<Self>) -> Div {
         let has_words = self.has_words(cx);
         whole
+            .track_focus(&self.page)
             .key_context(CONTEXT)
+            .on_key_down(cx.listener(Self::type_from_anywhere))
             .on_action(cx.listener(|this, _: &Up, _, cx| this.step(false, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.step(true, cx)))
             .on_action(cx.listener(|this, _: &Left, _, cx| this.step_aside(-1, cx)))

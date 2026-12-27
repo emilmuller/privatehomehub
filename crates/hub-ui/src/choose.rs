@@ -238,6 +238,7 @@ impl RenderOnce for Choice {
             text: picked.as_ref().map_or(self.placeholder, |picked| picked.text.clone()),
             emoji: picked.as_ref().and_then(|picked| picked.emoji.clone()),
             color: picked.and_then(|picked| picked.color),
+            explained: None,
             is_field: self.is_field || self.label.is_some(),
             open: false,
         };
