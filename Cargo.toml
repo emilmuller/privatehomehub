@@ -26,6 +26,7 @@ hub-relay = { path = "crates/hub-relay" }
 hub-licenses = { path = "crates/hub-licenses" }
 hub-libraries = { path = "crates/hub-libraries" }
 hub-line = { path = "crates/hub-line" }
+hub-links = { path = "crates/hub-links" }
 hub-call = { path = "crates/hub-call" }
 hub-calendar = { path = "crates/hub-calendar" }
 hub-calendar-ui = { path = "crates/hub-calendar-ui" }

@@ -3,8 +3,9 @@
 
 use hub_protocol::{
     access::{AboutToShare, Reach},
-    homes::{ALBUMS, Access, CALENDARS, CONTACTS, FILES, HomeState, OtherHome, SCREENS, Sharing, THINGS, WIKI},
+    homes::{ALBUMS, Access, CALENDARS, CONTACTS, FILES, HomeState, OpenLink, OtherHome, SCREENS, Sharing, THINGS, WIKI},
 };
+use jiff::Timestamp;
 
 /// What another home can do, such as `Can view`.
 pub fn access_words(access: Access) -> &'static str {
@@ -41,6 +42,28 @@ pub fn what_comes_along(area: &str) -> &'static str {
         }
         _ => "They also see what you add later.",
     }
+}
+
+/// What people should know about a link to something of this part of the hub.
+pub fn what_a_link_opens(area: &str) -> &'static str {
+    match area {
+        ALBUMS => "They can view and download the photos, also those you add later. Locations aren't shared.",
+        FILES => {
+            "They can view and download it. In a folder, they also see files you add later. \
+             Locations of photos aren't shared."
+        }
+        _ => "They can view and download it, also what you add later.",
+    }
+}
+
+/// `Shared by Alice yesterday, opened 3 times, last 5 minutes ago`. `ago` says a time in words.
+pub fn about_link(link: &OpenLink, by: Option<&str>, ago: impl Fn(Timestamp) -> String) -> String {
+    let opened = match (link.opened, link.opened_at) {
+        (0, _) | (_, None) => "not opened yet".to_owned(),
+        (1, Some(at)) => format!("opened once, {}", ago(at)),
+        (times, Some(at)) => format!("opened {times} times, last {}", ago(at)),
+    };
+    format!("{}, {opened}", shared_since(by, &ago(link.since)))
 }
 
 /// What the assistant hears of something in this part of the hub before others see it. `items` are the ids of all that is

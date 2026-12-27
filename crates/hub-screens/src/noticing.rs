@@ -1,7 +1,7 @@
 //! What screens notice. A screen that defines `notices()`, such as the chores, points something out to somebody in the
 //! overview of their day, and its buttons run the actions of the screen.
 
-use hub_homes::Shared;
+use hub_homes::{Outsider, Shared};
 use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::{
     Audience,
@@ -153,7 +153,7 @@ impl Lookout for Screens {
                 Pressing::Deed(deed) => deed,
                 Pressing::Share { share, with } => {
                     let item = share.to_string();
-                    let given = self.homes.given(with, SCREENS, &item).await.map_err(|error| error.to_string())?;
+                    let given = self.homes.given(Outsider::Home(with), SCREENS, &item).await.map_err(|error| error.to_string())?;
                     let access = given.ok_or("This isn't shared anymore")?.access;
                     let shared = self.homes.share_thing(asked.user, with, SCREENS, &item, access).await;
                     shared.map_err(|error| error.to_string())?;

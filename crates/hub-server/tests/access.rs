@@ -398,7 +398,7 @@ async fn it_has_a_second_look_before_something_is_shared() {
         kind: "post".into(),
         text: text.into(),
         files: vec![],
-        reach: Reach { audience, homes: vec![] },
+        reach: Reach::at_home(audience),
         for_some: true,
         for_nobody: true,
         instead: vec![],
@@ -418,7 +418,7 @@ async fn it_has_a_second_look_before_something_is_shared() {
     assert_eq!(emil.check_sharing(&post("The sun is out!", Audience::Home)).await.unwrap().doubt, None);
     let doubt = emil.check_sharing(&post("the first surprise", Audience::Home)).await.unwrap().doubt.unwrap();
     assert_eq!(doubt.reason, "This sounds like a surprise.");
-    assert_eq!(doubt.better, Better::Reach(Reach { audience: Audience::Private, homes: vec![] }));
+    assert_eq!(doubt.better, Better::Reach(Reach::at_home(Audience::Private)));
     emil.answer_doubt(doubt.id, AfterDoubt::AsItWas).await.unwrap();
     assert_eq!(emil.check_sharing(&post("A birthday present", Audience::Home)).await.unwrap().doubt, None);
     // Nobody has to be asked about what only they can see.

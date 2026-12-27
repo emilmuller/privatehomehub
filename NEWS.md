@@ -5,6 +5,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 ## 0.5.0
 
 - Search finds pages, settings and buttons by what you call them, not only by their names. Type “bigger text”, “log out” or “stolen laptop”, in English or Norwegian. A typo in a long word is fine. If you put it another way, such as “nobody can hear me”, your hub works out what you mean. Search in Settings does the same.
+- Send a link to an album, a folder or a file to someone without an account: choose “Share” and then “Create link”. They view and download it in a browser, on any phone or computer. Everything is encrypted on its way, and locations of photos aren't shared. You choose when the link expires and can turn it off at any time. Privacy in Settings lists all links and how often they were opened. Your home needs a web address for this.
 - Search finds messages along with everything else, and has a filter for them. Click one to open the chat at that message. Search in Messages does the same. If you type someone's name, that person comes first. “Mum's birthday” works too, once you've added what someone is to you under “Add relation” on their page.
 - Print notes, photos, wiki pages and the calendar: choose “Print” or press Ctrl+P. What you print opens in your browser, where you choose the printer or save it as a PDF. A week or a month of the calendar fits on one page, with a box for each chore and the name of who does it.
 - The arrow keys, Page Up, Page Down and Space move through the pages of a PDF.

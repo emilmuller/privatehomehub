@@ -156,11 +156,12 @@ impl Words {
         };
         let homes: Vec<_> =
             reach.homes.iter().map(|id| find(&self.homes, *id).unwrap_or("another home").to_owned()).collect();
-        match homes.as_slice() {
+        let who = match homes.as_slice() {
             [] => at_home,
             [home] => format!("{at_home}, and everyone in the home “{home}”"),
             homes => format!("{at_home}, and everyone in the {} other homes {}", homes.len(), listed(homes)),
-        }
+        };
+        if reach.by_link { format!("{who}, and anybody outside of the family who gets the link to it") } else { who }
     }
 }
 
@@ -170,21 +171,21 @@ fn find(all: &[(Uuid, String)], id: Uuid) -> Option<&str> {
 
 /// Every way that reaches fewer people, and what else could be done with it.
 fn ways(account: &Account, what: &AboutToShare, words: &Words) -> Vec<Way> {
-    let Reach { audience, homes } = &what.reach;
+    let Reach { audience, homes, by_link } = &what.reach;
     let mut reaches = Vec::new();
-    if !homes.is_empty() {
-        reaches.push(Reach { audience: *audience, homes: Vec::new() });
+    if !homes.is_empty() || *by_link {
+        reaches.push(Reach::at_home(*audience));
     }
     if homes.len() > 1 {
-        reaches.extend(homes.iter().map(|home| Reach { audience: *audience, homes: vec![*home] }));
+        reaches.extend(homes.iter().map(|home| Reach { homes: vec![*home], ..Reach::at_home(*audience) }));
     }
     if what.for_some && *audience == Audience::Home {
         let groups = words.groups.iter().map(|(id, _)| Audience::Circle(*id));
-        reaches.extend(groups.map(|audience| Reach { audience, homes: Vec::new() }));
+        reaches.extend(groups.map(Reach::at_home));
     }
     let is_for_person = matches!(account.works_for, WorksFor::Person { .. });
     if what.for_nobody && is_for_person && *audience != Audience::Private {
-        reaches.push(Reach { audience: Audience::Private, homes: Vec::new() });
+        reaches.push(Reach::at_home(Audience::Private));
     }
     let others = what.instead.iter().map(|instead| Way {
         words: format!("{}: {}", instead.label, instead.about),

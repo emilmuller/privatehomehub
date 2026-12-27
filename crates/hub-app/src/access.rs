@@ -90,6 +90,8 @@ pub struct AccessChip {
 }
 
 const SEE: &str = "Visible to";
+/// Whoever got a link, whether the family knows them or not.
+const ANYONE: &str = "anyone with the link";
 
 #[derive(Clone, Copy, PartialEq)]
 enum ChipLook {
@@ -166,6 +168,7 @@ impl RenderOnce for AccessChip {
             About::Facts { .. } => None,
         };
         let audience = now.as_ref().map_or(audience, |now| now.audience);
+        let by_link = now.as_ref().is_some_and(|now| now.by_link);
         let homes = now.and_then(|now| everyone(cx).homes_in_short(&now.homes));
         let words = words.unwrap_or_else(|| seen_by(audience, cx));
         let style = cx.style();
@@ -185,7 +188,8 @@ impl RenderOnce for AccessChip {
                 let sign = Icon::Named("homes").size(px(12.)).flex_none();
                 let name = (look != ChipLook::Icon).then(|| div().truncate().child(homes));
                 div().flex().min_w_0().items_center().gap(px(4.)).child(sign).children(name)
-            }));
+            }))
+            .when(by_link, |this| this.child(Icon::Link.size(px(12.)).flex_none()));
         let chip = match look {
             ChipLook::Plain | ChipLook::Icon => chip,
             ChipLook::Bordered => chip
@@ -196,10 +200,11 @@ impl RenderOnce for AccessChip {
                 .border_color(c.divider)
                 .hover(|this| this.bg(c.subtle_hover).text_color(c.text)),
         };
-        let label = match homes {
-            Some(homes) => format!("{can}: {words}, {homes}"),
-            None => format!("{can}: {words}"),
-        };
+        let mut label = format!("{can}: {words}");
+        for more in homes.into_iter().chain(by_link.then(|| ANYONE.into())) {
+            label.push_str(", ");
+            label.push_str(&more);
+        }
         Peek::new(id, label, chip).card(move |close, window, cx| match &about {
             About::Thing(which) => thing_card(which, audience, close, window, cx),
             About::Facts { people, facts, change } => {
