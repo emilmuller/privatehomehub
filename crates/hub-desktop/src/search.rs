@@ -619,7 +619,11 @@ impl Finder {
         let mut mine = mine.into_iter().peekable();
         let (mut results, mut best) = (Vec::new(), mine.peek().and_then(|hit| hit.good).unwrap_or_default());
         let typed = Typed::new(&self.results.typed);
-        for (good, found) in in_order(&self.results.finds, &self.results.by_name, &self.results.people, &typed) {
+        // What an app shows in the calendar, such as the tasks, has a calendar with its name. The app itself is found already.
+        let places = groups.iter().flat_map(|group| &group.hits);
+        let is_an_app = |found: &Found| found.kind == "calendar" && places.clone().any(|hit| hit.title == found.title);
+        let finds = in_order(&self.results.finds, &self.results.by_name, &self.results.people, &typed);
+        for (good, found) in finds.into_iter().filter(|(_, found)| !is_an_app(found)) {
             results.extend(std::iter::from_fn(|| mine.next_if(|hit| hit.good > Some(good))));
             results.push(hit(found, cx));
             best = best.max(good);
