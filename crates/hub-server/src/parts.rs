@@ -25,6 +25,7 @@ use hub_home::{Asking, Journal};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
+use hub_jobs::Crashes;
 use hub_keeper::Update;
 use hub_libraries::Libraries;
 use hub_live::{Live, To};
@@ -60,7 +61,7 @@ use crate::{
     databases::Databases,
     diary::{HomeDiary, PhotoJudge},
     emergency,
-    jobs::{CrashNotices, Crashes},
+    jobs::CrashNotices,
     manage, passkeys, place, programs,
     relay::Relay,
     restore::Restore,
@@ -176,6 +177,7 @@ impl App {
         let to_dos = ToDos::new(databases.home.clone(), databases.private_homes.clone(), live.clone());
         // Mail reads what is new with the help of the assistant, so it comes later.
         let mail_there: Arc<OnceLock<Mail>> = Arc::default();
+        let crashes = Crashes::new(live.clone());
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
             era: era.clone(),
@@ -240,6 +242,7 @@ impl App {
             wikis: wikis.clone(),
             to_dos: to_dos.clone(),
             notices: notices.clone(),
+            crashes: crashes.clone(),
         })?;
         files.set_diary(Arc::new(HomeDiary {
             home: databases.home.clone(),
@@ -397,7 +400,7 @@ impl App {
             passwords: Arc::new(secrets.passwords(identity)?),
             passkeys: Arc::new(passkeys::Passkeys::new(&identity.key())?),
             restore: Arc::new(Restore::new(data.to_owned())),
-            crashes: Crashes::new(live.clone()),
+            crashes,
             logins: Arc::default(),
             arrivals: Arc::default(),
             live: live.clone(),

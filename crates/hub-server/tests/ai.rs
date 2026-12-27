@@ -748,6 +748,37 @@ async fn it_gets_a_job_done_however_often_an_answer_fails() {
 /// A small device at home has no battery, and nobody tells the hub that the power goes off.
 #[tokio::test]
 async fn no_step_is_lost_or_done_twice_when_the_power_goes_off() {
+    every_step_happens_once(async |hub, _| {
+        // Each time in another moment of their work, and once before the database has gone through what happened.
+        for moment in [700, 1100, 0, 1500] {
+            tokio::time::sleep(Duration::from_millis(moment)).await;
+            hub.power_goes_off().await;
+            hub.is_back().await;
+        }
+    })
+    .await;
+}
+
+/// When a small device has run out of memory, its system may end the database and nothing else.
+#[tokio::test]
+async fn no_step_is_lost_or_done_twice_when_the_database_goes_away() {
+    every_step_happens_once(async |hub, emil| {
+        for moment in [900, 1700] {
+            tokio::time::sleep(Duration::from_millis(moment)).await;
+            hub.database_goes_off();
+            let is_back = async {
+                while emil.ai().settings().await.is_err() || emil.ai().conversations().await.is_err() {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            };
+            tokio::time::timeout(PATIENCE, is_back).await.expect("the hub brings its database back");
+        }
+    })
+    .await;
+}
+
+/// Several jobs go on while something happens to the hub.
+async fn every_step_happens_once(trouble: impl AsyncFnOnce(&mut Program, &Session)) {
     const JOBS: usize = 4;
     const STEPS: usize = 8;
     let (mut hub, link) = Program::start().await;
@@ -795,12 +826,7 @@ async fn no_step_is_lost_or_done_twice_when_the_power_goes_off() {
         ai.say(id, &format!("Do job {job}. It has {STEPS} steps.")).await.unwrap();
         jobs.push(id);
     }
-    // Each time in another moment of their work, and once before the database has gone through what happened.
-    for moment in [700, 1100, 0, 1500] {
-        tokio::time::sleep(Duration::from_millis(moment)).await;
-        hub.power_goes_off().await;
-        hub.is_back().await;
-    }
+    trouble(&mut hub, &emil).await;
     for (job, id) in jobs.into_iter().enumerate() {
         let details = until_idle(&ai, id).await;
         let last = answers(&details).last().cloned().unwrap_or_default();
@@ -812,7 +838,7 @@ async fn no_step_is_lost_or_done_twice_when_the_power_goes_off() {
         .await
         .unwrap();
     let all = (0..STEPS).flat_map(|step| (0..JOBS).map(move |job| format!("Step {step} of job {job}")));
-    let unsure = model.seen.lock().iter().filter(|seen| seen.to_string().contains("was switched off while")).count();
+    let unsure = model.seen.lock().iter().filter(|seen| seen.to_string().contains("was interrupted while")).count();
     println!("{} requests, {unsure} after a step that was cut off", model.seen.lock().len());
     assert_eq!(done, all.collect::<Vec<_>>());
     hub.stop().await;

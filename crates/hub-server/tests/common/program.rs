@@ -93,9 +93,14 @@ impl Program {
 
     /// The same for its database, as when the power is cut.
     pub async fn power_goes_off(&mut self) {
+        self.goes_off().await;
+        self.database_goes_off();
+    }
+
+    /// Only the database, as on a small device that has run out of memory.
+    pub fn database_goes_off(&self) {
         let database = std::fs::read_to_string(self.data.path().join("postgres/data-19/postmaster.pid")).unwrap();
         let database = database.lines().next().unwrap();
-        self.goes_off().await;
         let mut kill = match cfg!(windows) {
             true => std::process::Command::new("taskkill"),
             false => std::process::Command::new("kill"),

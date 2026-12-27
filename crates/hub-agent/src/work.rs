@@ -5,13 +5,15 @@
 
 use std::{
     collections::HashSet,
+    panic::AssertUnwindSafe,
     sync::Arc,
     time::{Duration, Instant},
 };
 
+use futures::FutureExt;
 use hub_ai::{Error, Message, Model, Part, Piece, Reply, Request, Stop, Usage};
 use hub_connectors::{Said, Then};
-use hub_home::{Applied, Entry as Happened};
+use hub_home::{Applied, Entry as Happened, HomeError};
 use hub_protocol::ai::{
     Absence, AiEvent, AiUse, Answer, Computer, Conversation, ConversationKind, ConversationState, Effects, Instead,
     LIMIT_REACHED, Made, RunsOn, STOPPED, WaitsFor,
@@ -60,6 +62,10 @@ const MOST_STEPS: i32 = 300;
 
 /// The same call with the same result this many times means that the model is stuck.
 const MOST_REPEATS: usize = 3;
+/// After so many failures in a row, a provider has not been there for four minutes.
+const A_FEW_MINUTES: i32 = 7;
+/// How often a call is started that never comes to an end, because the hub stops.
+const MOST_STARTS: i16 = 3;
 /// What it is told then. If that does not help either, the work ends, because every further step costs money.
 const STUCK: &str = "You have made exactly this call several times already with the same result. Do something else.";
 
@@ -89,27 +95,60 @@ enum Next {
 
 /// Works on a conversation until there is nothing left to do.
 pub async fn work(account: &Arc<Account>, id: Uuid, news: &mut watch::Receiver<()>) {
-    let mut thread = Thread { account: account.clone(), path: None, told: None, shift: Shift::default() };
+    /// How often it looks for a database that has gone away, which is a few minutes in all.
+    const MOST_LOOKS: u32 = 10;
+    let anew = || Thread { account: account.clone(), path: None, told: None, shift: Shift::default() };
+    let mut thread = anew();
+    let mut looks = 0;
     loop {
         if account.hub.is_stopping() {
             return;
         }
         news.mark_unchanged();
-        match thread.step(id, news).await {
-            Ok(Next::Again) => {}
-            Ok(Next::Rest) => return,
-            Err(error) => {
-                if account.hub.is_stopping() {
-                    return;
-                }
-                tracing::error!("The AI's work was interrupted by a problem: {error:#}");
-                if let Err(error) = thread.give_up(id, "Something went wrong on the hub").await {
-                    tracing::error!("That could not be written down either: {error:#}");
-                }
-                return;
+        let error = match AssertUnwindSafe(thread.step(id, news)).catch_unwind().await {
+            Ok(Ok(Next::Again)) => {
+                looks = 0;
+                continue;
             }
+            Ok(Ok(Next::Rest)) => return,
+            Ok(Err(error)) => error,
+            Err(_) => anyhow::anyhow!("a step crashed, see above"),
+        };
+        if account.hub.is_stopping() {
+            return;
         }
+        // It may have written down more than it knows.
+        thread = anew();
+        if is_without_database(&error) && looks < MOST_LOOKS {
+            tracing::warn!("The AI's work waits for the database: {error:#}");
+            tokio::time::sleep(Duration::from_secs(1 << looks.min(6))).await;
+            looks += 1;
+            continue;
+        }
+        tracing::error!("The AI's work was interrupted by a problem: {error:#}");
+        if let Err(error) = thread.give_up(id, "Something went wrong on the hub").await {
+            tracing::error!("That could not be written down either: {error:#}");
+        }
+        return;
     }
+}
+
+/// Whether the database has gone away in the middle of something. It comes back by itself, and knows everything that was
+/// written down until then.
+fn is_without_database(error: &anyhow::Error) -> bool {
+    let of_the_home = error.chain().filter_map(|cause| match cause.downcast_ref()? {
+        HomeError::Database(error) => Some(error),
+        _ => None,
+    });
+    let mut all = error.chain().filter_map(|cause| cause.downcast_ref()).chain(of_the_home);
+    all.any(|error| match error {
+        sqlx::Error::Io(_) | sqlx::Error::PoolTimedOut => true,
+        // It stops, begins or has no room for more.
+        sqlx::Error::Database(error) => {
+            error.code().is_some_and(|code| ["08", "53", "57P"].iter().any(|class| code.starts_with(class)))
+        }
+        _ => false,
+    })
 }
 
 struct Thread {
@@ -574,6 +613,9 @@ impl Thread {
         .await?;
         // The finished entry has replaced it in the apps.
         self.account.forget_draft(id);
+        if talk.shown.problem.is_some() {
+            self.account.show(self.account.books.set_state(id, ConversationState::Working, None).await?.shown);
+        }
         if stop == Stop::Refused {
             self.fail(talk, run, "The AI provider declined to answer this").await?;
         }
@@ -626,29 +668,23 @@ impl Thread {
                 (format!("{} isn't responding: {message}", who.choice.name), Some(retry_after))
             }
         };
-        let is_awaited = run.origin() == Origin::Person;
-        // Somebody who waits wants to know after a few minutes, or at once if waiting is no use. Work in the background
-        // can wait for a day.
-        let patience = match pause {
-            None if is_awaited => 0,
-            _ if is_awaited => 7,
-            _ => 60,
-        };
-        if run.failures >= patience {
+        let (is_awaited, in_a_chat) = (run.origin() == Origin::Person, self.account.chat().is_some());
+        let Some(pause) = next_try(run.failures, pause, is_awaited, in_a_chat) else {
             return self.fail(talk, run, &problem).await;
-        }
-        let pause = match pause {
-            None => Duration::from_secs(30 * 60),
-            Some(wish) => wish.unwrap_or(Duration::from_secs(2 << run.failures.clamp(0, 9))),
         };
-        let pause = pause.clamp(Duration::from_secs(1), Duration::from_secs(60 * 60));
         let at = Timestamp::now() + SignedDuration::try_from(pause)?;
         self.account.books.try_again_at(run.id, at, true).await?;
         if run.failures >= 1 || !is_awaited {
             self.account.note(self.account.work_in(&talk.shown).waiting(&problem).next(at)).await;
-            let problem = format!("{problem}. Trying again.");
-            let talk = self.account.books.set_state(talk.shown.id, ConversationState::Working, Some(&problem)).await?;
+            let trying = format!("{problem}. Trying again.");
+            let talk = self.account.books.set_state(talk.shown.id, ConversationState::Working, Some(&trying)).await?;
             self.account.show(talk.shown);
+        }
+        // Whoever waits wants to know after a few minutes.
+        let id = talk.shown.parent.unwrap_or(talk.shown.id);
+        if run.failures == A_FEW_MINUTES && is_awaited && !in_a_chat && !self.account.is_in_view(id) {
+            let text = format!("{problem}. The assistant will continue automatically.");
+            self.account.point_to(id, &about_a_problem(&talk.shown.title), &text, false).await?;
         }
         Ok(Next::Again)
     }
@@ -788,10 +824,7 @@ impl Thread {
         // A chat between people is no place for problems of the hub.
         let matters = matters && self.account.chat().is_none();
         if matters && !self.account.is_in_view(talk.shown.id) {
-            let title = match &talk.shown.title {
-                none if none.is_empty() => "The assistant ran into a problem".to_owned(),
-                title => format!("Problem with “{title}”"),
-            };
+            let title = about_a_problem(&talk.shown.title);
             match talk.shown.kind {
                 ConversationKind::Chat => self.account.point_to(talk.shown.id, &title, problem, false).await?,
                 // Nobody looks at the work itself.
@@ -1294,7 +1327,13 @@ impl Thread {
                 if tools::find(&self.account, &call.call.name)
                     .map_or(is_served(&call.call.name), |it| it.changes()) =>
             {
-                let text = "The hub was switched off while this was running. Check whether it took effect.";
+                let text = "The hub was interrupted while this was running. Check whether it took effect.";
+                Err(Failure(text.into()))
+            }
+            // Perhaps this is what brings the hub down, such as something that takes all of its memory.
+            (CallState::Started, ..) if call.starts >= MOST_STARTS => {
+                let text = "The hub stopped each time while this was running, so it was not started again. Try another way, \
+                            such as a smaller part of it.";
                 Err(Failure(text.into()))
             }
             _ => match self.perform(work, call, false, &mut record).await? {
@@ -1516,7 +1555,7 @@ impl Thread {
         self.account.emit(AiEvent::Call { call: shown.clone() });
         let recorder = Recorder::new(self.account.clone(), shown);
         // Some tools are large, and this is deep inside of the turn already.
-        let running = Box::pin(tools::CALL.scope(call.call.id.clone(), running));
+        let running = Box::pin(tools::CALL.scope(call.call.id.clone(), or_crashed(running)));
         let result = tokio::time::timeout(LONGEST, recorder.during(running)).await;
         *record = recorder.finish();
         let waits = match result {
@@ -1702,6 +1741,41 @@ pub fn runs_on(talk: &Conversation, call: &StoredCall, waits_for: Option<&WaitsF
     place.map(|place| RunsOn { device_id: place.device_id, name: place.name.clone(), in_sandbox })
 }
 
+/// The title of a notification.
+fn about_a_problem(title: &str) -> String {
+    match title {
+        "" => "The assistant ran into a problem".into(),
+        title => format!("Problem with “{title}”"),
+    }
+}
+
+/// How long to wait after so many failures in a row, if waiting may help and perhaps as long as the provider said. None
+/// when it gives up.
+fn next_try(failures: i32, pause: Option<Option<Duration>>, is_awaited: bool, in_a_chat: bool) -> Option<Duration> {
+    // What somebody has asked for goes on as soon as it can, also if that takes most of a day. In a chat between people,
+    // an answer would come too late by then. Whoever has to do something first, such as pay, hears of it at once.
+    let (patience, longest) = match pause {
+        None if is_awaited => (0, 0),
+        _ if is_awaited && in_a_chat => (A_FEW_MINUTES, 7),
+        _ if is_awaited => (300, 7),
+        _ => (60, 9),
+    };
+    let pause = match pause {
+        None => Duration::from_secs(30 * 60),
+        Some(wish) => wish.unwrap_or(Duration::from_secs(2 << failures.clamp(0, longest))),
+    };
+    (failures < patience).then(|| pause.clamp(Duration::from_secs(1), Duration::from_secs(60 * 60)))
+}
+
+/// A mistake in one tool is no reason to give up everything else.
+async fn or_crashed<T>(
+    running: impl Future<Output = std::result::Result<T, Failure>>,
+) -> std::result::Result<T, Failure> {
+    const CRASHED: &str = "This tool crashed, which is a mistake in the hub and not in what you asked for. Check whether \
+                           anything was changed, and try another way.";
+    AssertUnwindSafe(running).catch_unwind().await.unwrap_or_else(|_| Err(Failure(CRASHED.into())))
+}
+
 /// Which calls have to wait for earlier ones. What changes something runs alone in its place, and whatever the model wrote
 /// after it sees the change, also if somebody has to allow it first. Different computers don't wait for each other. Each
 /// keeps the order of what it has been given by itself, but it does not know of a change that still needs a yes.
@@ -1852,5 +1926,48 @@ fn tell_apart<'a>(path: impl IntoIterator<Item = &'a Entry>, reply: &mut Reply) 
         }
         taken.insert(id.clone());
         call.id = id;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_tool_that_crashes_only_fails() {
+        let crashes = async { if true { panic!("on purpose") } else { Ok(()) } };
+        assert!(or_crashed(crashes).await.unwrap_err().0.contains("crashed"));
+        assert_eq!(or_crashed(async { Ok(7) }).await.ok(), Some(7));
+    }
+
+    #[test]
+    fn it_waits_for_a_provider_as_long_as_that_is_of_use() {
+        let secs = Duration::from_secs;
+        // How long it waits in all, with the longest pause.
+        let waits = |pause, is_awaited, in_a_chat| {
+            let pauses: Vec<_> = (0..).map_while(|failures| next_try(failures, pause, is_awaited, in_a_chat)).collect();
+            (pauses.iter().sum::<Duration>().as_secs() / 60, pauses.into_iter().max().unwrap_or_default())
+        };
+        let (awaited, longest) = waits(Some(None), true, false);
+        assert!((12 * 60..24 * 60).contains(&awaited) && longest <= secs(5 * 60), "{awaited} {longest:?}");
+        assert_eq!(waits(Some(None), true, true), (4, secs(128)));
+        assert!(waits(Some(None), false, false).0 > 12 * 60);
+        // Somebody has to pay first.
+        assert_eq!(waits(None, true, false).0, 0);
+        assert_eq!(next_try(0, None, false, false), Some(secs(30 * 60)));
+        // As long as the provider says, but never for days.
+        assert_eq!(next_try(3, Some(Some(secs(20))), true, false), Some(secs(20)));
+        assert_eq!(next_try(3, Some(Some(secs(1 << 30))), true, false), Some(secs(60 * 60)));
+    }
+
+    #[test]
+    fn a_database_that_is_away_is_told_from_a_mistake() {
+        let away = [
+            anyhow::Error::from(sqlx::Error::PoolTimedOut),
+            HomeError::from(sqlx::Error::PoolTimedOut).into(),
+            anyhow::Error::from(sqlx::Error::Io(std::io::ErrorKind::ConnectionReset.into())).context("on the way"),
+        ];
+        assert!(away.iter().all(is_without_database));
+        assert!(!is_without_database(&sqlx::Error::RowNotFound.into()) && !is_without_database(&anyhow::anyhow!("no")));
     }
 }

@@ -11,7 +11,6 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use anyhow::{Context, bail, ensure};
 use hub_index::{Touch, gone, touched};
-use hub_live::Listening;
 use hub_protocol::{
     Audience,
     ai::{AiEvent, ConversationKind, GroupWatch, Schedule, ScheduleChange, TaskRun, Watch, When},
@@ -400,8 +399,9 @@ fn first(when: &When, watches: bool, time_zone: &str) -> anyhow::Result<Timestam
     clock::next(when, &zone, now).map_err(anyhow::Error::msg)?.context("This time is in the past")
 }
 
-/// Runs for as long as the hub does. `news` tells about changes in the databases that this account can read.
-pub async fn run(account: Arc<Account>, mut news: Listening) {
+/// Runs for as long as the hub does.
+pub async fn run(account: Arc<Account>) {
+    let mut news = account.news();
     let mut whereabouts = account.hub.whereabouts.listen();
     loop {
         let wait = match fire_due(&account).await {

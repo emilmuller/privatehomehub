@@ -12,9 +12,11 @@ use hub_files::Files;
 use hub_front::Fronts;
 use hub_home::{Entry, Journal, PrivateHome, PrivateHomes};
 use hub_homes::Homes;
+use hub_jobs::Jobs;
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_papers::Reader;
+use hub_postgres::Engine;
 use hub_posts::Posts;
 use hub_screens::Screens;
 use hub_search_models::Models;
@@ -24,7 +26,7 @@ use hub_weather::WeatherService;
 use hub_wiki::Wikis;
 use jiff::SignedDuration;
 
-use crate::{app::App, circles, databases::Databases, emergency, erase, jobs::Jobs, meetings, relay::Relay, with_ai};
+use crate::{app::App, circles, databases::Databases, emergency, erase, meetings, relay::Relay, with_ai};
 
 /// Begins all of it. The first ones stop first, while the rest can still take what they have.
 pub async fn begin(
@@ -65,6 +67,9 @@ pub async fn begin(
     });
     first_jobs.keep("Assistant", app.chat_ai.clone(), ChatAi::work);
     let mut jobs = Jobs::new(&app.crashes);
+    if let Some(engine) = databases.engine() {
+        jobs.keep("Storage and backup", engine, Engine::keep_running);
+    }
     jobs.keep("Storage and backup", app.backups.clone(), Backups::work);
     jobs.keep("Messages", app.messages.clone(), Messages::work);
     jobs.keep("Home", app.days.clone(), Days::work);

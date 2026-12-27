@@ -24,6 +24,7 @@ use hub_front::Fronts;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
+use hub_jobs::Crashes;
 use hub_live::{Live, To};
 use hub_mail::Mail;
 use hub_messages::Messages;
@@ -56,9 +57,7 @@ use crate::{
     arrivals::{self, Arrivals},
     auth,
     away::{self, Away},
-    circles, data, emergency,
-    jobs::Crashes,
-    live, manage, passkeys, place,
+    circles, data, emergency, live, manage, passkeys, place,
     relay::{self, Relay},
     restore::{self, Restore},
     start_by_itself::{self, StartByItself},

@@ -116,6 +116,7 @@ use hub_home::{Home, Journal, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
+use hub_jobs::Crashes;
 use hub_libraries::Libraries;
 use hub_live::Live;
 use hub_notice::Notices;
@@ -210,6 +211,8 @@ pub struct Setup {
     pub notices: Notices,
     /// The lists of what people have to do.
     pub to_dos: ToDos,
+    /// Where it says which part of it crashes again and again.
+    pub crashes: Crashes,
 }
 
 /// Stands for everybody at home where an account would. It is not one, so nobody can sign in with it.
@@ -289,6 +292,7 @@ pub struct Shared {
     live: Live,
     /// Deeds that somebody has undone since the hub was started. What is done after that belongs to another one.
     undone: Mutex<HashSet<Uuid>>,
+    crashes: Crashes,
     stopping: AtomicBool,
 }
 
@@ -546,6 +550,7 @@ impl Agents {
             homes: setup.homes,
             screens: setup.screens,
             workroom: setup.workroom,
+            crashes: setup.crashes,
             index: setup.index,
             source_code: setup.source_code,
             wikis: setup.wikis,
@@ -577,6 +582,7 @@ impl Agents {
     /// account and of the person it belongs to.
     pub async fn resume(self, accounts: Vec<(Uuid, Uuid)>) {
         let mut profiles = Vec::new();
+        let mut knows_all = true;
         for (user, person) in accounts {
             let resumed = async {
                 // Whoever never used the AI has nothing to go on with.
@@ -587,9 +593,13 @@ impl Agents {
             };
             if let Err(error) = resumed.await {
                 tracing::error!("The AI cannot go on with the work for an account: {error:#}");
+                knows_all = false;
             }
         }
-        self.0.shared.browsers.tidy(&profiles).await;
+        // Otherwise, somebody would have to sign in to their websites again.
+        if knows_all {
+            self.0.shared.browsers.tidy(&profiles).await;
+        }
         self.start_keepers().await;
     }
 
@@ -846,11 +856,9 @@ impl Agents {
             WorksFor::Person { person, .. } => Some(person),
             WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
         };
-        let [news, news_of_connectors] = [(); 2].map(|()| self.0.shared.live.listen(id, person));
         let groups = Groups::new(&works_for, self.0.shared.home.home.clone(), self.0.private_homes.clone());
         let own = person.map(|person| self.0.shared.own.open(id, person)).transpose()?;
-        let account =
-            Account::new(works_for, self.0.shared.clone(), books, private, groups, own, news, news_of_connectors);
+        let account = Account::new((id, person), works_for, self.0.shared.clone(), books, private, groups, own);
         account.load_autonomy().await?;
         account.note_the_hub().await?;
         account.resume().await?;

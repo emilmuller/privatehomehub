@@ -244,7 +244,7 @@ flowchart LR
 | `hub-http` | Requests over any stream of bytes, with the names of reqwest, for where that cannot go |
 | `hub-in-browser` | The app as a page, for a computer without the app |
 | `hub-homes` | Homes that are connected with this one: invitations, who can be found, and what each may see |
-| `hub-postgres` | Installs, starts and stops PostgreSQL, creates databases |
+| `hub-postgres` | Installs, starts and stops PostgreSQL, starts it again when it ends by itself, creates databases |
 | `hub-migrations` | Brings the tables of every feature to what this version needs, also in a home that comes from a fork |
 | `hub-vault` | Accounts, devices, passkeys, links to set up, join or recover, and the pictures people chose for themselves |
 | `hub-home` | People, entities, links between them, groups of people at home, restore points, and who changed which row |
@@ -311,6 +311,7 @@ flowchart LR
 | `hub-chat-ai` | The AI as a member of chats: its own keys and device, when it listens, what it says |
 | `hub-position` | Where this device is, as its system knows it |
 | `hub-live` | Tells every open app what has changed, the moment it does |
+| `hub-jobs` | What runs in the background for as long as the hub does, and starts again after a crash |
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-contacts` | How to reach people and businesses: phone numbers, email and addresses, the reader for contact files (vCard), and the birthdays that the calendar gets from it. Whoever adds one is the only one who can see it until they share it, and then it moves into the database of those who can. It also keeps which contacts belong to something else, such as an event, for those who can see both. |
 | `hub-features` | What people want from the hub that it cannot do yet: the feature requests, their way to GitHub, and noticing that one was built |
@@ -991,7 +992,7 @@ A hub that cannot start writes the reason into `trouble.txt` in its data folder,
 
 The log is in `logs` in the data folder, and the one of the keeper in `update-hub` next to the programs.
 
-What a part of the hub does in the background, such as fetching mail, is a job (`hub-server/src/jobs.rs`). `work.rs` beside it hands it over with `Jobs::keep`, under the name of the page in the app that it belongs to. After a crash the job starts again, first after a second and then after longer pauses, up to ten minutes. If it crashes three times in a row, the owner and the administrators see a notice on Home. So a job has to be able to start again: it reads what is left to do from its database, and it doesn't take anything out of its struct that it needs the next time. Work on many things, such as mailboxes, letters or photos, catches a crash for each of them, so that one bad photo doesn't stop the others.
+What a part of the hub does in the background, such as fetching mail, is a job (`hub-jobs`). `work.rs` in `hub-server` hands it over with `Jobs::keep`, under the name of the page in the app that it belongs to. After a crash the job starts again, first after a second and then after longer pauses, up to ten minutes. If it crashes three times in a row, the owner and the administrators see a notice on Home. So a job has to be able to start again: it reads what is left to do from its database, and it doesn't take anything out of its struct that it needs the next time. Work on many things, such as mailboxes, letters or photos, catches a crash for each of them, so that one bad photo doesn't stop the others.
 
 Only one hub can use a data folder. If the last one was killed, the next one finds its PostgreSQL still running, stops it and starts its own.
 
@@ -1425,6 +1426,14 @@ The hub gets logos together with the pictures of a mail, and not at all for a ma
 `hub-agent` lets a model work until a task is done. Its design follows the durable harness of [pi](https://github.com/earendil-works/pi): whatever happens is first written into the database and then shown. `work.rs` looks there to find out what comes next, so after a restart it goes on by itself.
 
 **Books.** Each account has a database `chats_…` for conversations, schedules and notifications. Only the harness has access. The AI reads it through tools, because it must not be able to say by itself that something private no longer is.
+
+**When something breaks.** A job has to survive whatever happens to the hub, and nothing in it may happen twice.
+- The model doesn't answer: another one steps in, or the hub tries again (`handle_error`, `next_try`). A job that somebody asked for waits for most of a day, and they get a notification after four minutes. In a chat between people it gives up after that, because the answer would come too late.
+- A tool crashes: only that step fails, and the model hears so (`or_crashed`).
+- The database goes away: `hub-postgres` starts it again, and the loop goes on with what the books say.
+- The hub stops in the middle of a step: a step that only reads runs again. After one that changes something, the model hears that it was interrupted and checks. A step that was started three times and never ended isn't started again, because it may be what stops the hub, for example by using all of its memory.
+
+The tests `no_step_is_lost_or_done_twice_when_…` and `it_gets_a_job_done_however_often_an_answer_fails` let several jobs go through power cuts, a database that ends, and a provider that breaks off every second answer.
 
 **Messages in between.** Everything meant for the AI goes through an inbox, whether from a person, a schedule or a helper. A person interrupts the model while it writes. Tools that are running finish first.
 

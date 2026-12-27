@@ -6978,6 +6978,7 @@ dependencies = [
  "hub-homes",
  "hub-index",
  "hub-internet",
+ "hub-jobs",
  "hub-libraries",
  "hub-live",
  "hub-map",
@@ -8645,6 +8646,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-jobs"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "hub-live",
+ "hub-protocol",
+ "parking_lot 0.13.0",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "hub-keeper"
 version = "0.1.0"
 dependencies = [
@@ -9885,6 +9898,7 @@ dependencies = [
  "hub-import",
  "hub-index",
  "hub-internet",
+ "hub-jobs",
  "hub-keeper",
  "hub-libraries",
  "hub-licenses",

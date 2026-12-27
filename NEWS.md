@@ -20,6 +20,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Python on your hub: the assistant can write a script to analyze a file or make a new one, also when you ask from your phone and your PC is off. Scripts have no internet and only see the files of their chat.
 - The assistant knows which device you write on and which others you have, so it can tell you where something opens or runs.
 - The assistant does what's obvious instead of suggesting it, such as moving an appointment when you write that the time has changed. It tells you about it, and you can undo it. It still asks before anything costs money, reaches someone outside your home or is deleted. “Helps out” under Autonomy is now the default for that, except for email and devices. To get suggestions only, choose “Suggests”.
+- If the internet or the AI service goes down, the assistant waits and continues automatically, even hours later. You get a notification if it takes more than a few minutes.
 - If a model that runs at home is removed, chats that used it stay at home: another model at home answers, or you choose a new one.
 - Models that Ollama runs in its cloud no longer count as running at home. If you use a program such as LiteLLM that passes requests on to a cloud service, choose “Sends requests to the internet” for it in the AI settings.
 - The assistant can move work between your computers, also changes that aren't in git yet. You can undo it like any other change.
