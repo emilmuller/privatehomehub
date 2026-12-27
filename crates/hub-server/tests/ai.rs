@@ -2779,6 +2779,8 @@ async fn opening_tools_adds_little() {
     const MOST: usize = 14_000;
     /// With all parts, how to design something and how to write a program, which nothing else needs.
     const MOST_FOR_DESIGN: usize = 29_000;
+    /// With the shape of the databases, which saves it from looking first.
+    const MOST_FOR_DATA: usize = 16_000;
     let hub = TestHub::start().await;
     let (emil, _) = family(&hub).await;
     let model = model(&emil, 100_000, |seen| match seen.last() {
@@ -2823,7 +2825,11 @@ async fn opening_tools_adds_little() {
         let added: Vec<_> = parts(&last()).into_iter().filter(|part| !known.contains(part)).collect();
         let all: usize = added.iter().map(|(_, size)| size).sum();
         println!("{all:>6} {group}: {added:?}");
-        let most = if group == "design" { MOST_FOR_DESIGN } else { MOST };
+        let most = match group {
+            "design" => MOST_FOR_DESIGN,
+            "data" => MOST_FOR_DATA,
+            _ => MOST,
+        };
         if all > most {
             too_long.push(format!("{all} characters come with {group}, more than {most}"));
         }
@@ -8049,7 +8055,7 @@ async fn it_does_what_people_do_in_the_app_and_no_more() {
         assert!(!failed, "{}: {said}", deed.name);
     }
     let (said, failed) = does(&emil, "people.birthday", json!({ "id": "Leo", "body": null })).await;
-    assert!(failed && said.contains("UUID"), "it reads what was wrong: {said}");
+    assert!(failed && said.contains("needs id, which is an id"), "it reads what was wrong: {said}");
     assert!(does(&emil, "people.fly", json!({})).await.1);
 
     // It is the same as if they did it, for everybody else too.

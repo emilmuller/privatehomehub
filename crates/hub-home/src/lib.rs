@@ -287,6 +287,10 @@ impl Home {
 
     /// Whether every database has this table from the hub. All others were made by the AI, for what somebody wanted.
     pub fn is_from_hub(&self, table: &str) -> bool {
+        // What people have added stays theirs, also if a migration has moved it.
+        if self.says_more_about(table).is_some() {
+            return false;
+        }
         let needed = self.needed.read();
         let is_needed = needed.iter().copied().flatten().any(|(one, ..)| *one == table);
         let brought = self.brought.read();

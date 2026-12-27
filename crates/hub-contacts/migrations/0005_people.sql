@@ -15,9 +15,12 @@ begin
     if to_regclass('contacts_details') is null then
         return;
     end if;
-    create table if not exists people_details (id uuid primary key references entities on delete cascade);
-    comment on table people_details is
-        'What was added about each thing in people, with a column for every field. save_field writes it.';
+    if to_regclass('people_details') is null then
+        alter table contacts_details rename to people_details;
+        comment on table people_details is
+            'What was added about each thing in people, with a column for every field. save_field writes it.';
+        return;
+    end if;
     insert into people_details (id) select id from contacts_details on conflict (id) do nothing;
     for field in
         select a.attname as name, format_type(a.atttypid, a.atttypmod) as kind, col_description(a.attrelid, a.attnum) as about,

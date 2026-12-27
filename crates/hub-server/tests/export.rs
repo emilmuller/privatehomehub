@@ -268,14 +268,14 @@ async fn everything_comes_along_to_another_hub() {
     let plumber = Contact { name: "Plumber".into(), ways: Ways { phones, ..Ways::default() }, ..Contact::new() };
     emil.save_contact(&plumber).await.unwrap();
     let mut private = database(&old, "private", me.user_id).await;
-    let shoes = Uuid::now_v7();
     let made = format!(
         "insert into entities (id, kind, name)
-             values ('{me}', 'person', 'Emil Müller'), ('{her}', 'person', 'Anna'), ('{shoes}', 'fact', 'Shoe size');
+             values ('{me}', 'person', 'Emil Müller'), ('{her}', 'person', 'Anna');
          insert into people (id, at_home) values ('{me}', true), ('{her}', true);
          insert into to_dos (list, name, who)
              select id, 'Call the bank', '{me}' from entities where kind = 'list' and name = 'Tasks';
-         insert into facts (id, about, value) values ('{shoes}', '{her}', '39');
+         create table people_details (id uuid primary key references entities on delete cascade, shoe_size text);
+         insert into people_details values ('{her}', '39');
          create table plants (id int generated always as identity primary key, name text not null, photo uuid);
          comment on table plants is 'What grows in the garden';
          insert into plants (name, photo) values ('Rose', '{lake}');",
@@ -332,8 +332,8 @@ async fn everything_comes_along_to_another_hub() {
         |name: &str| std::fs::read_to_string(wanted.folder.join(name)).unwrap_or_else(|_| panic!("{name}: {all:?}"));
     let to_dos = read("Data/Private/To dos.csv");
     assert!(to_dos.contains("Tasks,Call the bank,Emil Müller,"), "{to_dos}");
-    let facts = read("Data/Private/Facts.csv");
-    assert!(facts.ends_with("Name,About,Value,Category\r\nShoe size,Anna,39,\r\n"), "{facts}");
+    let details = read("Data/Private/People details.csv");
+    assert!(details.ends_with("Name,Shoe size\r\nAnna,39\r\n"), "{details}");
     assert_eq!(read("Data/Private/Plants.csv"), "\u{feff}Name,Photo\r\nRose,lake.jpg\r\n");
     let photos = read("Data/Photos.csv");
     assert!(photos.contains(",Summer,,Emil Müller,Emil Müller: The first swim\r\n"), "{photos}");
@@ -369,7 +369,7 @@ async fn everything_comes_along_to_another_hub() {
     assert_eq!(one::<i64>(&mut private, tasks).await, 1, "there was one with this name already");
     let who = "select who from to_dos where name = 'Call the bank'";
     assert_eq!(one::<Uuid>(&mut private, who).await, me.person.id);
-    let about = "select e.kind || ' ' || e.name || ' ' || f.value from facts f join entities e on e.id = f.about";
+    let about = "select e.kind || ' ' || e.name || ' ' || d.shoe_size from people_details d join entities e using (id)";
     assert_eq!(one::<String>(&mut private, about).await, "person Anna 39");
     let event = "select c.name || ': ' || e.name || ', ' || v.notes from events v join entities e on e.id = v.id
         join entities c on c.id = v.calendar_id";

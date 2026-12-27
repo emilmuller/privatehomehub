@@ -458,8 +458,9 @@ async fn private_databases_are_out_of_reach_for_everyone_else() {
     assert!(!seen.iter().flatten().any(|query| query.contains("something private")), "{seen:?}");
 
     // Private databases have restore points of their own, also just before the AI changes something. This one is like those
-    // from before the hub knew facts.
-    sqlx::raw_sql("drop table facts cascade; drop table _facts_migrations").execute(&mut *connection).await.unwrap();
+    // from before the hub knew feature requests.
+    let before = "drop table feature_request_reasons, feature_requests cascade; drop table _features_migrations";
+    sqlx::raw_sql(before).execute(&mut *connection).await.unwrap();
     drop(connection);
     let point = emils.restore_points.create_before_ai_change("Before a big change").await.unwrap().unwrap();
     assert_eq!(point.reason, RestorePointReason::BeforeAiChange);
@@ -472,9 +473,9 @@ async fn private_databases_are_out_of_reach_for_everyone_else() {
         .await
         .unwrap();
     assert_eq!(diary, "secret");
-    let facts = "select count(*) from facts";
-    let facts = sqlx::query_scalar::<_, i64>(facts).fetch_one(&mut *emils.home.connection().await.unwrap()).await;
-    assert_eq!(facts.unwrap(), 0, "the restore point has none of the tables that came after it");
+    let requests = "select count(*) from feature_requests";
+    let requests = sqlx::query_scalar::<_, i64>(requests).fetch_one(&mut *emils.home.connection().await.unwrap()).await;
+    assert_eq!(requests.unwrap(), 0, "the restore point has none of the tables that came after it");
     hub.running.stop().await.unwrap();
 }
 
