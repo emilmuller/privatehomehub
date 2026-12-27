@@ -3,25 +3,28 @@
 //! A piece is a small screen inside of the conversation, see `hub-screens`. Its program stays in the conversation as the
 //! input of the call that made it, and runs again whenever somebody looks, so what it shows is always what is so now.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use hub_protocol::{
     Audience,
     ai::ConversationKind,
-    screens::{Look, Touch},
+    screens::{Keep, Look, Touch},
 };
-use hub_screens::{Acting, PARTS, Reach, Task, Viewer, outline};
+use hub_screens::{Acting, Reach, Task, Viewer, outline};
 use jiff::tz::TimeZone;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{AnswerFor, Failure, Job, Output, Place, REPORT, Request, SUGGEST, Spot, Work, element, screen, sharing};
+use super::{
+    AnswerFor, Failure, Job, Output, Place, REPORT, Request, SUGGEST, Spot, Work, cut, element, screen, sharing,
+};
 use crate::{
     account::Account,
     books::{Body, Entry, Talk},
     presses::{self, Presses, Whose},
+    secrecy::Secrecy,
 };
 
 /// What the AI hears when there is nothing left to say. The hub does not ask it again then.
@@ -36,13 +39,19 @@ pub struct ShowInput {
     answer: Option<String>,
     /// What it shows, in a few words for people, such as "What is left to pack".
     title: String,
-    /// The database that sql works with. home also for what needs none. Every other one can also read home with
-    /// family_sql.
-    place: Place,
+    /// The database that sql works with. Leave it out if it needs none. Every other one can also read home with family_sql.
+    #[serde(default)]
+    place: Option<Place>,
     code: String,
     /// True if your answer ends here, which it usually does. You are not asked again then, so everything you
     /// have to say is in `answer`.
     last: bool,
+}
+
+impl ShowInput {
+    fn place(&self) -> Place {
+        self.place.clone().unwrap_or(Place::Home)
+    }
 }
 
 /// The name of the tool.
@@ -58,10 +67,6 @@ impl Job for Show {
     const NAME: &'static str = SHOW;
     const ABOUT: &'static str = include_str!("piece.md");
 
-    fn about() -> String {
-        format!("{}\n{PARTS}", Self::ABOUT)
-    }
-
     fn title(input: &Self::Input) -> String {
         input.title.clone()
     }
@@ -73,7 +78,7 @@ impl Job for Show {
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         // Looking changes nothing. A press could carry something private into the home, whatever the button says.
-        let place = input.place.there(&work.account).await?;
+        let place = input.place().there(&work.account).await?;
         let mut there: Vec<Spot> =
             acting(&work.account, place, &input.code).await?.into_iter().map(|one| one.audience.into()).collect();
         if input.code.contains("actions") {
@@ -90,7 +95,7 @@ impl Job for Show {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
         let viewer = screen::viewer(account).await?;
-        let place = input.place.there(account).await?;
+        let place = input.place().there(account).await?;
         // Also what goes wrong can tell something.
         work.mark(place.into()).await?;
         let home = account.space(place).await?.home;
@@ -134,6 +139,19 @@ async fn acting(account: &Account, place: Audience, code: &str) -> Result<Vec<Ac
     Ok(all)
 }
 
+/// What somebody has picked, ticked or set in a piece is kept under this name, next to what the programs in it keep.
+const ITSELF: &str = "";
+
+/// The AI hears what was picked in so many of the latest pieces, and so many letters of each.
+const MOST_PICKED: usize = 8;
+const LONGEST_PICKED: usize = 2_000;
+
+/// How somebody left a piece, by everything that is kept for it. None if they have changed nothing.
+fn left_in(kept: &HashMap<String, String>) -> Option<Map<String, Value>> {
+    let left: Map<String, Value> = serde_json::from_str(kept.get(ITSELF)?).ok()?;
+    (!left.is_empty()).then_some(left)
+}
+
 /// Runs a piece for whoever looks at the conversation it is in, by its call. In a chat, `by` is the account of the person who
 /// does. `allowed` are the versions of elements that may save what the piece hands them.
 pub async fn touch(
@@ -145,7 +163,7 @@ pub async fn touch(
 ) -> Result<Option<Look>, hub_screens::ScreenError> {
     let Ok(input) = ShowInput::deserialize(input) else { return Ok(None) };
     let broken = |failure: Failure| hub_screens::ScreenError::Broken(failure.0);
-    let place = input.place.there(account).await.map_err(broken)?;
+    let place = input.place().there(account).await.map_err(broken)?;
     let home = account.space(place).await?.home;
     let mut viewer: Viewer = screen::viewer(by.as_ref().unwrap_or(account)).await.map_err(broken)?;
     // Everyone in a chat plays their own game.
@@ -173,8 +191,20 @@ pub async fn touch(
         _ => Presses::new(by.unwrap_or_else(|| account.clone()), None, on),
     };
     let reach = Reach { uses: Some(&uses), ..reach };
+    let kept = account.books.kept_by_programs(&keeps).await?;
+    let left = if touch.resumes { left_in(&kept) } else { None };
+    let picks = touch.picks || touch.act.is_some();
     let task = touch.act.map_or(Task::Look, Task::Act);
-    let mut ran = hub_screens::run(reach, &input.code, &viewer, touch.state, task).await?;
+    let mut ran = match left {
+        // What they left it with may be gone by now, such as a list that they had open. Then it begins anew.
+        Some(left) => match hub_screens::run(reach, &input.code, &viewer, left, Task::Look).await {
+            Err(hub_screens::ScreenError::Broken(_)) => {
+                hub_screens::run(reach, &input.code, &viewer, Map::new(), task).await?
+            }
+            ran => ran?,
+        },
+        None => hub_screens::run(reach, &input.code, &viewer, touch.state, task).await?,
+    };
     if ran.asks
         && let Some(look) = ran.looks.last_mut()
     {
@@ -182,13 +212,50 @@ pub async fn touch(
         look.may_share = allowed.iter().copied().chain(hub_screens::allowed_elements(&keys)).collect();
     }
     let mut look = ran.looks.pop();
+    if let Some(look) = look.as_ref().filter(|look| picks && look.asks.is_none()) {
+        let keep = Keep { program: ITSELF.into(), value: Value::Object(look.state.clone()).to_string() };
+        if kept.get(ITSELF) != Some(&keep.value) && hub_screens::is_short_enough(&keep).is_ok() {
+            account.books.keep_for_program(&keeps, &keep).await?;
+        }
+    }
     if let Some(look) = &mut look
         && hub_screens::has_programs(look)
     {
-        hub_screens::hand_back(look, account.books.kept_by_programs(&keeps).await?);
+        hub_screens::hand_back(look, kept);
         account.hub.programs.bring_libraries(look).await;
     }
     Ok(look)
+}
+
+/// What the person has picked, ticked or set in the pieces on this path, so that the AI knows it when the conversation goes
+/// on. The latest one counts if several have the same title.
+pub async fn picked(account: &Account, secrecy: &Secrecy, path: &[Entry]) -> anyhow::Result<Vec<(String, String)>> {
+    if account.chat().is_some() {
+        // Everyone in it has their own, and it is not for the others.
+        return Ok(vec![]);
+    }
+    let shown = path.iter().rev().filter_map(|entry| match &entry.body {
+        Body::Ai { reply, .. } => Some(reply.calls().filter(|call| call.name == SHOW)),
+        _ => None,
+    });
+    // What an action has looked up for them can be private, although the conversation is not.
+    let is_known = |code: &str| *secrecy == Secrecy::Own || !code.contains("use(");
+    let shown = shown.flatten().filter(|call| call.input["code"].as_str().is_some_and(is_known));
+    let shown: Vec<_> = shown.take(MOST_PICKED).collect();
+    if shown.is_empty() {
+        return Ok(vec![]);
+    }
+    let calls: Vec<_> = shown.iter().map(|call| &*call.id).collect();
+    let kept = account.books.kept_in(&calls, ITSELF).await?;
+    let mut topics: Vec<(String, String)> = Vec::new();
+    for call in shown {
+        let Some(state) = kept.get(&call.id) else { continue };
+        let topic = format!("What they picked in “{}”", title(SHOW, &call.input).unwrap_or_default());
+        if topics.iter().all(|(known, _)| *known != topic) {
+            topics.push((topic, format!("Its `state` is {} now.", cut(state, LONGEST_PICKED))));
+        }
+    }
+    Ok(topics)
 }
 
 /// What the AI says with a call, which stands above what it shows.

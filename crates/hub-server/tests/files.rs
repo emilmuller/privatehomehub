@@ -198,9 +198,11 @@ async fn deleted_files_are_in_activity() {
     let names = |change: &Change| change.things.iter().map(|thing| thing.name.clone()).collect::<Vec<_>>();
     assert_eq!((all.len(), names(&all[0])), (1, vec!["Boat.jpg".into(), "Beach.jpg".into()]));
     assert!(all[0].things.iter().all(|thing| thing.how == How::Deleted && thing.kind == "photo") && all[0].can_undo);
-    // Nobody else hears who deleted what, but they see it in the trash.
-    assert_eq!(deletions(&anna).await, []);
-    assert_eq!(refusal(anna.undo_change(all[0].id).await.unwrap_err()), ProblemCode::NotFound);
+    // Anna saw them too, so she can find out where they went. Whoever deleted them can undo it, or an administrator.
+    let hers = deletions(&anna).await.remove(0);
+    assert_eq!((names(&hers), hers.by.unwrap().name), (names(&all[0]), "Emil Müller".into()));
+    assert_eq!((hers.audience, hers.can_undo), (Audience::Home, false));
+    assert_eq!(refusal(anna.undo_change(all[0].id).await.unwrap_err()), ProblemCode::NotAllowed);
     assert_eq!(anna.trash().await.unwrap().len(), 2);
 
     let deleted = all[0].id;
@@ -222,8 +224,17 @@ async fn deleted_files_are_in_activity() {
     anna.undo_change(gone).await.unwrap();
     let back = emil.albums().await.unwrap().remove(0);
     assert_eq!((back.id, back.name.as_str(), back.count), (album.id, "Summer", 1));
-    anna.redo_change(gone).await.unwrap();
-    assert_eq!(emil.albums().await.unwrap(), []);
+    // It stays what Anna did, also when an administrator does it again.
+    emil.redo_change(gone).await.unwrap();
+    assert_eq!(anna.albums().await.unwrap(), []);
+    assert_eq!(emil.change(gone).await.unwrap().by.unwrap().name, "Anna");
+
+    // Nobody hears about what was private.
+    let path = write(folder.path(), "Secret.jpg", &photo(4));
+    let secret = emil.upload(&path, Audience::Private, None, |_| {}).await.unwrap().id;
+    emil.move_to_trash(secret).await.unwrap();
+    let of = |changes: Vec<Change>| changes.iter().flat_map(names).any(|name| name == "Secret.jpg");
+    assert_eq!((of(deletions(&emil).await), of(deletions(&anna).await)), (true, false));
     hub.running.stop().await.unwrap();
 }
 

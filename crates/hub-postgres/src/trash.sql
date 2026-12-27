@@ -15,8 +15,12 @@ create table if not exists trash (
     restored_at  timestamptz,
     restored_by  uuid
 );
+-- Who else sees that it was deleted: a group, or everyone at home if it is all zeros. Null for nobody else.
+alter table trash add column if not exists seen_by uuid;
 create index if not exists trash_at on trash (at);
 create index if not exists trash_deed on trash (deed);
+create index if not exists trash_person on trash (person);
+create index if not exists trash_seen_by on trash (seen_by) where seen_by is not null;
 
 -- Its row, and those that went with it.
 create table if not exists trash_rows (

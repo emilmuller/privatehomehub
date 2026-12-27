@@ -172,6 +172,7 @@
         ask: text => ({ ask: text }),
         screen: name => ({ screen: name }),
         link: address => ({ link: address }),
+        copy: text => ({ copy: String(text) }),
         open_thing: (kind, id) => ({ open: { kind, id: String(id) } }),
         share: (id, name) => ({ share: { id, name } }),
 
