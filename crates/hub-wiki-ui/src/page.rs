@@ -207,7 +207,7 @@ impl WikiPages {
             searching: None,
             folded: HashMap::new(),
             just_folded: JustClosed::default(),
-            keys: ListKeys::new(cx),
+            keys: ListKeys::new("Pages", cx),
             folder: None,
             trouble: None,
             told: None,

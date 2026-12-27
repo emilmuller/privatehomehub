@@ -25,7 +25,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, ClickEvent, Context, Div, DragMoveEvent, Entity, ExternalPaths, FocusHandle, MouseButton, MouseDownEvent,
-    NavigationDirection, Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
+    NavigationDirection, Pixels, Point, Role, SharedString, Subscription, Task, UniformListScrollHandle, Window, div,
+    px,
 };
 use hub_app::{
     Account, AttachmentsOf, Create, DraggedFiles, InTab, Loaded, Part, Print, Section, Seen, Taker, TasksOf, Thing,
@@ -283,7 +284,7 @@ impl Explorer {
             habits,
             unfolded: HashSet::from([Where::Top(Audience::Home), Where::Top(Audience::Private)]),
             just_folded: JustClosed::default(),
-            tree_keys: ListKeys::new(cx),
+            tree_keys: ListKeys::new("Folders", cx),
             from_pin: None,
             columns: 1,
             with_columns: None,
@@ -919,6 +920,8 @@ impl Render for Explorer {
         let whole = with_list(tree, on_page(page), AfterClick::Goes, window, cx);
         div()
             .id("explorer")
+            .role(Role::Group)
+            .aria_label("Files")
             .key_context(keys::CONTEXT)
             .on_action(cx.listener(|this, _: &keys::MakeFolder, _, cx| this.make_folder(cx)))
             .on_action(cx.listener(|this, _: &Print, _, cx| {

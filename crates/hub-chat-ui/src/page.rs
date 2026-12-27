@@ -25,7 +25,8 @@ use hub_client::protocol::{
     projects::{Project, ProjectChange},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, AssistantLight, Button, Icon, Kind, Notice, Tone, Toolbar, Turn, floats_below, list_room,
+    ActiveStyle, AfterClick, AssistantLight, Button, Icon, Kind, Notice, ToField, ToMessages, Tone, Toolbar, Turn,
+    floats_below, list_room,
     motion::{MOVES, Moves as _, USUAL},
     on_page, page_bounds, page_width, screen, smooth as smooth_box, stays_above, tools_height, wide, with_list,
 };
@@ -1343,6 +1344,16 @@ impl Page {
             );
         let talk = div()
             .id("talk")
+            .on_action(cx.listener(|this, _: &ToMessages, window, cx| {
+                if let Shown::Chat(open) = &this.shown {
+                    open.timeline.update(cx, |timeline, cx| timeline.focus_messages(window, cx));
+                }
+            }))
+            .on_action(cx.listener(|this, ToField(typed): &ToField, window, cx| {
+                if let Some(composer) = &this.composer {
+                    composer.update(cx, |composer, cx| composer.type_in(typed.clone(), window, cx));
+                }
+            }))
             .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(dropped))
             .on_drop(move |paths: &ExternalPaths, window, cx| {
                 paths_to.update(cx, |composer, cx| composer.drop_in(paths.paths(), window, cx));

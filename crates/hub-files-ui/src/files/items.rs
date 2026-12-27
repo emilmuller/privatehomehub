@@ -198,6 +198,7 @@ impl Explorer {
             .role(Role::ListItem)
             .aria_label(file.title().to_owned())
             .aria_selected(self.chosen.contains(&id))
+            .when(self.chosen.last() == Some(id), |this| this.aria_active_descendant_of(&self.focus))
             .relative()
             .size_full()
             .border_1()

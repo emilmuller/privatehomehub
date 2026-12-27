@@ -145,7 +145,7 @@ impl MapPage {
     }
 
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let keys = ListKeys::new(cx);
+        let keys = ListKeys::new("Places", cx);
         keys.focus(window, cx);
         let page = cx.entity().downgrade();
         let options = {

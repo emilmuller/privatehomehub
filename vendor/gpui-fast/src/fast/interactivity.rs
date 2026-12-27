@@ -24,6 +24,7 @@ static NO_ARIA: AriaProperties = AriaProperties {
     keyshortcuts: None,
     selected: None,
     disabled: false,
+    hidden: false,
     expanded: None,
     toggled: None,
     numeric_value: None,
@@ -40,6 +41,8 @@ static NO_ARIA: AriaProperties = AriaProperties {
     column_index: None,
     row_count: None,
     column_count: None,
+    active_descendant_of: None,
+    focused: false,
 };
 
 impl Deref for Aria {
