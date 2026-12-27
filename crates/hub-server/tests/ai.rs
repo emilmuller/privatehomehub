@@ -137,6 +137,12 @@ impl Seen {
         Self::text(self.last_message())
     }
 
+    /// Whether somebody has said this since its last step. News from a computer can come after it.
+    fn is_asked(&self, words: &str) -> bool {
+        let new = self.messages().iter().rev().take_while(|message| message["role"] == "user");
+        new.map(Self::text).any(|text| text.contains(words))
+    }
+
     fn last_is_result(&self) -> bool {
         self.last_message()["role"] == "tool"
     }
@@ -8245,7 +8251,7 @@ async fn it_takes_work_from_one_computer_to_another() {
                 let from = name.get().unwrap();
                 all(vec![copy(json!({ "from": from, "computer": mac, "paths": ["app.txt", "log"], "replace": ["app.txt"] }))])
             }
-            last if last.contains("What isn't there") => {
+            _ if seen.is_asked("What isn't there") => {
                 all(vec![copy(json!({ "from": mac, "paths": ["nowhere"] })), copy(json!({ "from": mac, "computer": mac }))])
             }
             _ => say("Done"),
