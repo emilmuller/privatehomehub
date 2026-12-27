@@ -27,3 +27,4 @@
 12:55:32 did 44-parent.ps1: 0 after 44 s
 12:56:46 did 45-emma.ps1: 0 after 49 s
 12:57:31 did 46-parent.ps1: 0 after 43 s
+12:57:53 stopped
