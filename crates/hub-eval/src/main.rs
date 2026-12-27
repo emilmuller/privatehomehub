@@ -65,15 +65,15 @@ struct Args {
     #[command(flatten)]
     model: ModelArgs,
 
-    /// Only tasks with one of these texts in their name, or with `--decisions` only these kinds of questions, such as `step`.
+    /// Only tasks with one of these texts in their name, or with `--decisions` only these kinds of questions, such as `keep`.
     tasks: Vec<String>,
 
     /// Which tasks to run when none are named.
     #[arg(long, value_enum, default_value = "practice")]
     set: Set,
 
-    /// Asks the model only small questions of the hub, such as whether something is private. That needs no hub and costs
-    /// next to nothing.
+    /// Asks the model only small questions of the hub, such as whether something is private or what to remember. That needs
+    /// no hub and costs next to nothing.
     #[arg(long)]
     decisions: bool,
 

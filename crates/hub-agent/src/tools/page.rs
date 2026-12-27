@@ -9,7 +9,7 @@ use hub_protocol::{
     wiki_data::{LiveBlock, fence},
 };
 use hub_screens::{Reach, Task};
-use hub_wiki::{Ask, Cite, Evidence, PageFile, Place, Step, WikiError, Write, has_id};
+use hub_wiki::{Ask, Cite, Evidence, Other, PageFile, Place, Step, WikiError, Write, has_id};
 use hub_words::shortened;
 use jiff::{civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
@@ -365,13 +365,50 @@ pub struct StepInput {
     /// Where each part of the line is known from. No statement does without.
     #[serde(default)]
     sources: Vec<SourceInput>,
-    /// The number of a line that says something else, if it is not clear which one is right.
+    /// The line that says something else, if it is not clear which one is right: its number, or all of its words if this
+    /// call adds it as well.
     #[serde(default)]
-    against: Option<u32>,
+    against: Option<OtherLine>,
     /// The day on which the line may not be true any more, such as when something expires, as 2027-03-01.
     #[serde(default)]
     #[schemars(with = "Option<String>")]
     look_again_on: Option<Date>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
+#[serde(untagged)]
+enum OtherLine {
+    Number(u32),
+    Words(String),
+}
+
+impl OtherLine {
+    /// Nothing for a 0 and for no words, which is how some models leave it out.
+    fn named(self) -> Option<Other> {
+        match self {
+            Self::Number(number) => Some(Other::Number(number)),
+            Self::Words(words) => match words.trim().parse() {
+                Ok(number) => Some(Other::Number(number)),
+                Err(_) => Some(Other::Words(without_marks(&without_ids(&words)).trim().to_owned())),
+            },
+        }
+        .filter(|other| !matches!(other, Other::Number(0)) && *other != Other::Words(String::new()))
+    }
+}
+
+/// A 0 in every step means nothing. In only some of them, it is about the first line, and nobody would be asked which one is
+/// right.
+fn contradicts_a_line(steps: &[StepInput]) -> Result<(), Failure> {
+    let mut added = steps.iter().filter(|step| step.r#do == Do::Add && !step.text.trim().is_empty());
+    let is_zero = |step: &&StepInput| step.against == Some(OtherLine::Number(0));
+    if steps.iter().any(|step| is_zero(&step)) && added.any(|step| step.against.is_none()) {
+        return Err(Failure(
+            "Nothing is written yet. against is 0, and there is no line 0. Name the line that says something else by all \
+             of its words, or leave against out"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize, JsonSchema)]
@@ -510,6 +547,7 @@ impl Job for WritePage {
         let listed = page.map(|page| page.sources).unwrap_or_default();
         let folder = input.folder.filter(|folder| !folder.trim().is_empty());
         let mut steps = Vec::new();
+        contradicts_a_line(&input.steps)?;
         for step in cleared(input.steps, known.is_none()) {
             let cites = cites(work, &shelf, step.sources, &listed).await?;
             let number = || step.line.ok_or_else(|| Failure("Say which line, by its number".into()));
@@ -524,7 +562,7 @@ impl Job for WritePage {
                     text: step.text,
                     gap: step.space_before,
                     cites,
-                    against: step.against,
+                    against: step.against.and_then(OtherLine::named),
                     check_on: step.look_again_on,
                 },
                 Do::Replace => {
@@ -688,12 +726,11 @@ async fn try_out(work: &Work, audience: Audience, steps: &[Step]) -> Result<(), 
 }
 
 /// The steps without what models put into them besides: empty lines, headings that have no step of their own, the signs that
-/// [`shown`] adds to a line, and what nothing can stand against or be replaced: a line 0, or any line of a new page.
+/// [`shown`] adds to a line, and lines of a new page that would be replaced.
 fn cleared(steps: Vec<StepInput>, is_new: bool) -> Vec<StepInput> {
     let mut space_before = false;
     let mut cleared = Vec::new();
     for mut step in steps {
-        step.against = step.against.filter(|line| *line > 0);
         if is_new && matches!(step.r#do, Do::Replace) {
             (step.r#do, step.line) = (Do::Add, None);
         }
@@ -807,7 +844,7 @@ pub(super) async fn cites(
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -882,7 +919,31 @@ mod tests {
         let WriteInput { steps, .. } = serde_json::from_value(input).unwrap();
         let steps = cleared(steps, true);
         assert!(steps.iter().all(|step| matches!(step.r#do, Do::Add) && step.line.is_none()));
-        assert_eq!(steps.iter().map(|step| step.against).collect::<Vec<_>>(), [None, Some(1)]);
+    }
+
+    #[test]
+    fn a_line_contradicts_another_by_its_number_or_its_words() {
+        let steps = |against: Value| {
+            let add = |text: &str| json!({ "do": "add", "text": text });
+            let mut second = add("Serviced in April");
+            second["against"] = against;
+            let input =
+                json!({ "name": "The boiler", "why": "It is new", "steps": [add("Serviced in March"), second] });
+            serde_json::from_value::<WriteInput>(input).unwrap().steps
+        };
+        let named = |against: Value| steps(against).pop().unwrap().against.and_then(OtherLine::named);
+        assert_eq!(named(json!(1)), Some(Other::Number(1)));
+        assert_eq!(named(json!("1")), Some(Other::Number(1)));
+        assert_eq!(named(json!("Serviced in March [1]")), Some(Other::Words("Serviced in March".into())));
+        for nothing in [json!(0), json!(""), json!(null)] {
+            assert_eq!(named(nothing), None);
+        }
+        assert!(contradicts_a_line(&steps(json!(0))).is_err());
+        let mut both = steps(json!(0));
+        both[0].against = Some(OtherLine::Number(0));
+        for fine in [both, steps(json!(1)), steps(json!(null))] {
+            contradicts_a_line(&fine).map_err(|failure| failure.0).unwrap();
+        }
     }
 
     #[test]

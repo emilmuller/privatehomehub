@@ -10,6 +10,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - During longer jobs, the assistant shows its plan above the message field and marks each step that is done. It keeps going until the plan is finished.
 - When a program that the assistant started prints something it waits for, such as an error of a server, the assistant reacts to it right away.
 - Calendar: choose the time zone of an event with the globe next to its start, such as for a call with someone in Jaipur or a flight that lands in Lisbon. The event shows your own time and the time there.
+- Memories from chats and posts: the assistant now remembers short answers, such as “On the hook behind the boiler” after “Where is the spare key?”. The question is shown as a source, and memories stay in the language that you write in.
 
 ## 0.4.0
 
@@ -26,7 +27,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - The assistant works on its own: it does research on the web, uses websites for you, runs scheduled tasks, and makes new pages and tables when you need them. It asks before anything costs money, reaches someone outside your home or is deleted, and you can undo what it does in Activity.
 - Your choice of AI: Claude, OpenAI, many others, or a model that runs at home, so that nothing leaves your house.
 - Everything shows who can see it, and the assistant doesn't tell others at home what's private. Settings > Privacy shows what the owner of the hub can and can't see.
-- Accounts for the whole family: parents decide who a child can contact and what its assistant does. A recovery code or a person you trust lets you back in if you lose your password.
+- Accounts for the whole family: parents decide who a child can contact and what its assistant does. If a child tells the assistant about a serious danger, it can alert the parents, without showing them what the child wrote. A recovery code or a person you trust lets you back in if you lose your password.
 - Other homes: connect with friends and relatives who have a hub of their own, to share photos, posts and calendars, and to chat and call.
 - Browser access: use your hub on a phone or a computer without the app. Turn it on in Settings > Your home.
 - Automatic updates: your hub updates at night and backs up your data first. If the new version doesn't work, it returns to the previous one.
