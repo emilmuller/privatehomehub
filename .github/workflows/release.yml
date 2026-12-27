@@ -238,15 +238,23 @@ jobs:
           HOMEHUB_APP_DATA: ${{ runner.temp }}\app\data
         run: |
           $app = "$env:HOMEHUB_PROGRAMS\homehub.exe"
-          Start-Process out\PrivateHomeHubSetup.exe
+          $errors = "$env:RUNNER_TEMP\app-errors.txt"
+          Start-Process out\PrivateHomeHubSetup.exe -RedirectStandardError $errors
           $window = $null
           foreach ($second in 1..60) {
               Start-Sleep 1
               $window = Get-Process homehub -ErrorAction Ignore | Where-Object { $_.Path -eq $app -and $_.MainWindowHandle }
               if ($window) { break }
           }
+          if (-not $window) {
+              # A message can be open that nobody sees here.
+              Get-Process homehub* | Format-Table Path, MainWindowTitle, StartTime
+              Get-Content $errors
+              Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error' } -ErrorAction Ignore |
+                  Select-Object -First 3 | Format-List TimeCreated, Message
+              throw 'The app did not open'
+          }
           Get-ChildItem $env:HOMEHUB_PROGRAMS | Format-Table Name, Length
-          if (-not $window) { throw 'The app did not open' }
           Write-Host "The window was there after $second s"
           Start-Process $app '--quit' -Wait
           Start-Process $app '--uninstall', '--quiet' -Wait

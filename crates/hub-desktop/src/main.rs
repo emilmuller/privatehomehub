@@ -53,6 +53,7 @@ fn main() {
     let (log, _writes_the_rest_at_the_end) = tracing_appender::non_blocking(std::io::stdout());
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(log).init();
 
+    hub_pages_ui::is_on(device::this());
     let mut asked: Vec<String> = std::env::args().skip(1).collect();
     if installing::does(&mut asked) {
         return;
@@ -105,7 +106,7 @@ fn main() {
         hub_ui::init(cx);
         hub_app::init(cx);
         look::init(cx);
-        hub_pages_ui::init(device::this(), cx);
+        hub_pages_ui::init(cx);
         sign_in_photo::init(cx);
         desk::init(cx);
         commands::init(cx);
