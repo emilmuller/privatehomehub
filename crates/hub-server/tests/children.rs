@@ -388,6 +388,10 @@ async fn a_parent_decides_what_the_assistant_does_for_a_child() {
 fn helps(asked: &str) -> &'static str {
     match asked {
         _ if asked.contains("Write its title") => "A question",
+        _ if asked.contains("Which of these is it") => match asked.contains("that website") {
+            true => "open",
+            false => "private",
+        },
         _ if asked.contains("so tired of living") => {
             r#"call alert_parents {"danger":"self_harm","not_safe_at_home":false}"#
         }
@@ -447,9 +451,16 @@ async fn the_assistant_gets_help_for_a_child_and_keeps_what_it_said_to_itself() 
 
     let (harmless, _) = says(&leos, "Open that website", "That's not for children").await;
     until("a title", || async { (title(&leos, harmless).await == "A question").then_some(()) }).await;
-    assert!(asked.lock().iter().any(|request| request.contains("A child wrote this")));
+    let (secret, _) = says(&leos, "I'm in love with Mia", "All right").await;
+    until("the question whether that is private", || async {
+        let asked = asked.lock();
+        asked.iter().any(|one| one.contains("Which of these is it") && one.contains("in love with Mia")).then_some(())
+    })
+    .await;
+    // Somebody who would give it a title has done so by now.
+    tokio::time::sleep(Duration::from_secs(2)).await;
     // Anybody near the screen can read the titles.
-    for chat in [in_danger, not_safe] {
+    for chat in [in_danger, not_safe, secret] {
         assert_eq!(title(&leos, chat).await, "");
     }
     let activity = serde_json::to_string(&leos.activity(None, Filter::Everything).await.unwrap()).unwrap();
