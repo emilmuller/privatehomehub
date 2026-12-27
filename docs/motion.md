@@ -50,6 +50,7 @@ A curve has four numbers, as in CSS. A spring has its response in seconds and it
 | Popover | Grows from nothing out of the tip of its arrow and fades in, spring 0.32 / 0.8. The tip stays where it is | Shrinks to nothing into the tip, spring 0.35 / 0.85 | `pops_out_of` |
 | Sheet | Fades in and moves down a little, 250 ms | Fades out, 260 ms, evenly | |
 | Alert on a window | Fades in and grows from 0.9 of its size, 250 ms | Fades out, 200 ms | `alerts` |
+| Line that says what just happened, where the buttons for it were | The same, 350 ms, curve 0.6 0 0.2 1. The buttons are gone after 100 ms | Fades out, 200 ms | `says`, `MAKES_WAY` |
 | The window behind a sheet or an alert | Gets darker by a fifth, 250 ms, evenly | The same back | `DIMS` |
 | Preview with the space key | Grows out of its small picture, 250 ms, slower at the end | Goes back into it, 230 ms, curve 0.42 0 0.58 1 | `PHOTO_OPENS`, `PHOTO_CLOSES` |
 | Tooltip | At once, after 1.5 s | After 0.6 s, fades for 400 ms. With a press at once | `TOOLTIPS` |
@@ -60,7 +61,7 @@ A curve has four numbers, as in CSS. A spring has its response in seconds and it
 | What | How it moves | Name |
 | --- | --- | --- |
 | Row comes, goes or makes room | 200 ms, curve 0 0 0.58 1. The new one fades in meanwhile. One that goes is away after half of that, before the next one lies over it | `ROOM`, `MAKES_WAY` |
-| Row moves to another place, and so do an event in Calendar, a note on the wall and a widget on the desktop | 400 ms, curve 0 0 0.58 1 | `MOVES`, `settling` |
+| Row moves to another place, and so do an event in Calendar, a note on the wall and a widget on the desktop | 400 ms, curve 0 0 0.58 1. Events that only make room in their day take 200 ms, so they're ahead of it | `MOVES`, `settling`, `in_lanes` |
 | Group in a sidebar opens or closes | 210 ms, curve 0 0 0.58 1 | `ROOM` |
 | Group in a form opens or closes, and something comes or goes in a page | Spring 0.5 / 1, and the content fades with it | `USUAL`, `appears`, `shown` |
 | Sidebar comes or goes | 250 ms, curve 0.42 0 0.58 1 | `SIDEBAR` |

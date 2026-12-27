@@ -52,6 +52,9 @@ const POPOVER_GOES: Glide = Glide::spring(0.35, 0.85);
 const ALERT_COMES: Glide = Glide::curve(250, EASE);
 /// It goes.
 pub const ALERT_GOES: Glide = Glide::curve(200, EASE);
+/// A line of words about what somebody just did comes, often where the buttons for it still fade. It begins slowly, so that
+/// they are gone by then.
+const SAYS: Glide = Glide::curve(350, [0.6, 0., 0.2, 1.]);
 /// A window gets darker while a dialog above it waits for an answer, and lighter again after it.
 pub(crate) const DIMS: Glide = Glide::curve(250, EVENLY);
 
@@ -280,6 +283,11 @@ pub trait Appears: IntoElement + 'static {
     /// and fades when it's taken away.
     fn alerts(self, id: impl Into<ElementId>) -> Posed {
         posed(id, self).comes(Pose::AWAY.scaled(0.9), ALERT_COMES).goes(Pose::AWAY, ALERT_GOES)
+    }
+
+    /// The same for a line of words that takes the place of the buttons somebody just used.
+    fn says(self, id: impl Into<ElementId>) -> Posed {
+        posed(id, self).comes(Pose::AWAY.scaled(0.9), SAYS).goes(Pose::AWAY, ALERT_GOES)
     }
 
     /// Grows out of what opened it, and shrinks back into it when it's taken away.

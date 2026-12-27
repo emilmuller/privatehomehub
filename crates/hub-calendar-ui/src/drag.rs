@@ -93,7 +93,7 @@ impl CalendarPage {
         window: &mut Window,
         cx: &mut App,
     ) -> Settling {
-        let spots = settling("spots", (self.view as usize, self.range().0), window, cx);
+        let spots = settling("spots", (self.view as usize, self.range().0), window, cx).in_lanes();
         let dropped = self.dropped.take().and_then(|(dropped, pointer)| {
             let is_it = |it: &Occurrence| {
                 (it.event, it.original, &it.title) == (dropped.event, dropped.original, &dropped.title)
