@@ -5606,8 +5606,10 @@ async fn other_ai_apps_use_the_hub_as_far_as_their_person_allows() {
         let (text, failed) = full.call("change_data", input).await;
         assert!(!failed, "{text}");
     }
-    assert!(!full.call("remember", json!({ "text": "Likes short answers", "private": true })).await.1);
-    assert!(full.call("search", json!({ "query": "short answers" })).await.0.contains("Likes short answers"));
+    let likes = json!({ "text": "Likes short answers", "quote": "I like short answers" });
+    assert!(!full.call("remember", likes).await.1);
+    let (found, _) = full.call("search", json!({ "query": "short answers" })).await;
+    assert!(found.contains("I like short answers"), "{found}");
 
     // The hub's own AI does the work and answers here, and its conversation is in the hub's app as well.
     let (text, failed) = full.call("ask_hub_ai", json!({ "task": "What is in my diary?" })).await;
@@ -5866,7 +5868,10 @@ async fn an_element_brings_its_own_data_and_actions() {
         panic!("{waiting:?}")
     };
     assert_eq!(question, "Let “Water” change data that everyone at home can see?");
-    assert!(details.contains("only changes data when someone uses it") && code.contains("water-today"), "{details} {code}");
+    assert!(
+        details.contains("only changes data when someone uses it") && code.contains("water-today"),
+        "{details} {code}"
+    );
     assert!(hub_screens::outline(look).contains("Glasses:"), "{look:?}");
     emil.ai().answer(waiting.id, &Answer::AllowOnce).await.unwrap();
     let details = until_idle(&emil.ai(), chat).await;
@@ -11785,7 +11790,7 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
     answers("no");
     let later = new_chat(&emil.ai()).await;
     let dinner = emil.search_events("Dinner").await.unwrap()[0].id;
-    let at_seven = json!({ "id": dinner, "start": "2026-01-06T19:00", "end": "2026-01-06T20:00" });
+    let at_seven = json!({ "id": dinner, "start": "2126-01-06T19:00", "end": "2126-01-06T20:00" });
     emil.ai().say(later, "Dinner is at seven").await.unwrap();
     until_idle(&emil.ai(), later).await;
     let question = next(&emil, later, "save_event", at_seven).await.unwrap_err();
