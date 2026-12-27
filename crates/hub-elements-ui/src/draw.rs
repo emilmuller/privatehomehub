@@ -23,7 +23,7 @@ use crate::{
     drawing::Drawing,
     figures::{ready, with_figures},
     form::{FormView, Place},
-    icon,
+    icon, icon_of,
     live::{Live, Room},
     paint::{ink, paint},
 };
@@ -363,8 +363,8 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
             cx.stop_propagation();
             page.press_button(&place, &pressed, window, cx);
         }));
-        match &button.icon {
-            Some(name) => drawn.icon(icon(name)),
+        match icon_of(button) {
+            Some(icon) => drawn.icon(icon),
             None => drawn,
         }
     }
