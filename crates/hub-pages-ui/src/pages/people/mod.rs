@@ -233,7 +233,7 @@ impl People {
             Wish::Write(id) => write_to(*id, cx),
         })
         .detach();
-        let keys = ListKeys::new(cx);
+        let keys = ListKeys::new("People", cx);
         keys.focus(window, cx);
         Self {
             here: Here::Everybody,

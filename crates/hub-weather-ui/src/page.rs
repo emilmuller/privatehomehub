@@ -95,7 +95,7 @@ impl WeatherPage {
             trouble: None,
             is_busy: false,
             stage,
-            keys: ListKeys::new(cx),
+            keys: ListKeys::new("Places", cx),
             _clock: every_minute(cx),
         }
     }

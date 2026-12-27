@@ -20,6 +20,15 @@ pub fn show(window: &mut Window, cx: &mut App) {
     let first = dock::first_number(cx);
     open.extend(dock::all(cx).into_iter().zip(first..=9).map(|(entry, number)| (entry.name, format!("Ctrl+{number}"))));
     left.push(Shortcuts { name: "Go to", lines: open });
+    left.push(Shortcuts {
+        name: "In a chat",
+        lines: vec![
+            line("From the empty message field to the messages", "Up"),
+            line("Previous or next message", "Up or Down"),
+            line("Reply, react and more", "Enter"),
+            line("Back to the message field", "Esc"),
+        ],
+    });
     let mut windows = vec![
         line("New tab", "Ctrl+T"),
         line("Next tab", "Ctrl+Tab"),

@@ -330,7 +330,7 @@ impl Photos {
             uploads,
             trouble: None,
             focus,
-            keys: ListKeys::new(cx),
+            keys: ListKeys::new("Photos and albums", cx),
         };
         let library = Library::of(cx);
         cx.observe(&library, Self::photos_changed).detach();
@@ -1444,6 +1444,7 @@ impl Photos {
                             this.photo_menu(index, id, event.position, window, cx);
                         });
                         let tile = tile(photo, size, being, &self.pictures, on_click, window, cx)
+                            .when(self.at == Some(id), |this| this.aria_active_descendant_of(&self.focus))
                             .on_mouse_down(MouseButton::Right, on_menu)
                             .map(|tile| match window.modifiers().shift {
                                 true => tile.on_mouse_down(MouseButton::Left, cx.listener(Self::begin_frame)),
@@ -2100,6 +2101,8 @@ impl Render for Photos {
             .then(|| div().flex_none().px(px(EDGE)).child(self.ask_ai.clone()));
         let page = div()
             .id("photos-page")
+            .role(Role::Group)
+            .aria_label("Photos")
             .relative()
             .size_full()
             .flex()
