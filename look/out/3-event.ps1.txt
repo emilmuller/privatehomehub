@@ -14,3 +14,105 @@ At D:\a\privatehomehub\privatehomehub\look\do\3-event.ps1:3 char:20
    ception
     + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
  
+[Private Home Hub]
+TitleBar "Private Home Hub" at 580,189 760x23
+MenuBar "System Menu Bar" at 580,189 22x22
+MenuItem "System" at 580,189 22x22
+Edit "Search, add or ask" at 802,196 348x22
+Button "Minimize" at 1248,181 46x52
+Button "Close" at 1294,181 46x52
+Button "Messages, 8 new" at 599,239 103x96
+Button "Calendar" at 702,239 103x96
+Button "Photos" at 805,239 103x96
+Button "Files" at 908,239 103x96
+Button "Posts, 5 new" at 1011,239 103x96
+Button "Mail, 11 new" at 1114,239 103x96
+Button "To-do" at 1217,239 103x96
+Button "People" at 599,335 103x96
+Button "Map" at 702,335 103x96
+Button "Weather" at 805,335 103x96
+Button "Wiki" at 908,335 103x96
+Button "Smart home" at 1011,335 103x96
+Button "Assistant, 44 new" at 1114,335 103x96
+Button "Settings" at 1217,335 103x96
+Button "Hide" at 1273,456 49x24
+Button "Alice: I'm at the store, back soon. until 5:14 am" at 605,492 164x164
+Button "New note" at 727,618 24x24
+Button "Wall. Add" at 605,492 164x164
+Button "Add" at 723,664 46x24
+Hyperlink "Shopping. 7" at 787,492 164x164
+Button "Add items, separated by commas" at 915,505 24x24
+CheckBox "Milk" at 800,533 27x27
+CheckBox "Eggs" at 800,559 27x27
+CheckBox "Ground coffee" at 800,585 27x27
+CheckBox "Wrapping paper" at 800,611 27x27
+CheckBox "Batteries" at 800,637 27x27
+CheckBox "Oat milk" at 800,663 27x27
+CheckBox "Oat milk" at 800,689 27x27
+Button "Shopping. Add" at 787,492 164x164
+Button "Add" at 905,664 46x24
+Button "Open photo" at 969,492 164x164
+Button "Photos. Add" at 969,492 164x164
+Button "Add" at 1087,664 46x24
+Hyperlink "Smart home. 69.3° inside. Kitchen window is open. Hall lock battery is low" at 1151,492 164x164
+Button "Smart home. Add" at 1151,492 164x164
+Button "Add" at 1269,664 46x24
+Button "Bob Berg" at 592,765 117x36
+Button "Needs attention: 13 items. Nobody can take Leo to judo" at 835,765 244x36
+Button "New" at 1091,768 101x30
+Button "Edit widgets" at 1195,768 133x30
+[Upcoming events]
+TitleBar "Upcoming events" at 1556,26 346x23
+Hyperlink "Upcoming events" at 1556,18 346x164
+Hyperlink "Playdate with Leo. 2 pm. Until 5 pm" at 1662,34 230x43
+Hyperlink "Private event. 7 am. Tomorrow" at 1662,77 230x43
+Hyperlink "Team meeting. 9:30 am. Tomorrow" at 1662,120 230x43
+[Weather]
+TitleBar "Weather" at 1556,208 346x23
+Hyperlink "Weather. 24°. Snow starts in 10 min" at 1556,200 346x164
+[Needs attention]
+TitleBar "Needs attention" at 1556,390 346x23
+Hyperlink "Needs attention" at 1556,382 346x164
+Hyperlink "Nobody can take Leo to judo. Tomorrow at 5 pm. You have a private event, and Alice has Cal" at 1566,424 326x43
+Button "Dismiss" at 1778,433 24x24
+Button "Ask Rose" at 1808,433 76x24
+Hyperlink "Coffee with Bob?. Tuesday at 3 pm. Rose asks if you are coming." at 1566,477 326x43
+Button "Dismiss" at 1811,486 24x24
+Button "Yes" at 1841,486 43x24
+[For you]
+TitleBar "For you" at 1556,572 346x23
+Hyperlink "Smart home. 69.3° inside. Kitchen window is open. Hall lock battery is low" at 1556,564 346x164
+Button "Turn off" at 1816,675 68x24
+
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\{ENTER}' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\3-event.ps1:4 char:1
++ Type '{ENTER}'; Wait 6; Shot 3-event; Names 'event'
++ ~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom...homehub\{ENTER}:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+--- event
+7652 1920x48 at 0,1032 [Shell_TrayWnd] 
+6300 776x640 at 572,181 [GpuiFast::Window] Private Home Hub   <- in front
+7652 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+1336 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+6300 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+6300 362x172 at 1548,200 [GpuiFast::Window] Weather
+6300 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+6300 362x172 at 1548,564 [GpuiFast::Window] For you
+7652 1920x1080 at 0,0 [Progman] Program Manager
+
+--- log
+[2m2026-12-27T04:17:34.593831Z[0m [32m INFO[0m [2mgpui_platform_windows::direct_write[0m[2m:[0m Use Segoe UI as UI font.
+[2m2026-12-27T04:17:34.729979Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Using GPU: Microsoft Basic Render Driver
+[2m2026-12-27T04:17:34.878438Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Created device with Direct3D 11.1 feature level.
+[2m2026-12-27T04:17:34.890602Z[0m [33m WARN[0m [2mgpui::fast::text[0m[2m:[0m failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: Failed to select font: Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }
+[2m2026-12-27T04:17:37.178865Z[0m [33m WARN[0m [2mhub_video::windows::gpu[0m[2m:[0m The graphics card cannot work with video, the processor has to: No such interface supported (0x80004002)
+[2m2026-12-27T04:17:37.186629Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
+[2m2026-12-27T04:19:50.602230Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T04:19:50.616758Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T04:19:50.618211Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T04:19:50.619762Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T04:19:50.624157Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+--- errors
