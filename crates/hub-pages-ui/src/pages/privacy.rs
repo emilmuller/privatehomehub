@@ -17,6 +17,7 @@ const STOPS: &str = "When you stop sharing";
 pub const PRIVACY: Section = Section::new("privacy", "Privacy", Icon::Lock, |_, cx| cx.new(Privacy::new).into())
     .seen(Seen::Each)
     .setting()
+    .also("who sees my things, private, sharing, secret, hide from others, personvern")
     .about("Who can see what you save, what the owner of the hub can see, and what happens when you stop sharing")
     .parts(&[
         Part::of("Visible to", Icon::Lock),

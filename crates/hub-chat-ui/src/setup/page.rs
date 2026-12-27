@@ -11,17 +11,26 @@ use crate::uses::OwnUses;
 
 pub const LIMITS: &str = "Usage and limits";
 
-pub const MODELS: Section =
-    Section::new(AI_MODELS, "AI models", Icon::Chip, Models::open).seen(Seen::Each).setting().parts(&[
-        Part::of("Providers", Icon::Chip).for_administrators().entered(Models::enter_home),
+pub const MODELS: Section = Section::new(AI_MODELS, "AI models", Icon::Chip, Models::open)
+    .seen(Seen::Each)
+    .setting()
+    .also("chatgpt, claude, gemini, local ai, ollama, smarter ai")
+    .parts(&[
+        Part::of("Providers", Icon::Chip)
+            .also("api key, openai, anthropic, claude subscription, local ai, ollama")
+            .for_administrators()
+            .entered(Models::enter_home),
         Part::of(MODELS_BY_TASK, Icon::Chip).for_administrators().entered(Models::enter_home),
         Part::of("Fallback models", Icon::Chip).for_administrators().entered(Models::enter_home),
         Part::of("Web search", Icon::Search).for_administrators().entered(Models::enter_home),
-        Part::of(LIMITS, Icon::Chip).for_administrators().entered(Models::enter_home),
+        Part::of(LIMITS, Icon::Chip)
+            .also("costs, price, what the ai costs, budget, spending, tokens, kostnader")
+            .for_administrators()
+            .entered(Models::enter_home),
         Part::of("Embedding model", Icon::Search).for_administrators().entered(Models::enter_advanced),
         Part::of("Reranker", Icon::Search).for_administrators().entered(Models::enter_advanced),
         Part::of(OWN_MODELS_BY_TASK, Icon::Chip).entered(Models::enter_own),
-        Part::of(OWN_MODELS, Icon::Key).entered(Models::enter_own),
+        Part::of(OWN_MODELS, Icon::Key).also("my own api key, my own subscription").entered(Models::enter_own),
     ]);
 
 const HOME: usize = 0;

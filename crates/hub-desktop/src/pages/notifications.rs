@@ -5,18 +5,39 @@ use hub_app::{
     shows_live, tell_about, tells_about,
 };
 use hub_colors::Hue;
-use hub_ui::{ActiveStyle, Card, Icon, Pictured, StyledText, high, logo, on_off, page, row, row_icon};
+use hub_ui::{ActiveStyle, Card, Icon, Link, Pictured, StyledText, high, logo, on_off, page, row, row_icon};
 
 pub const NOTIFICATIONS: Section =
     Section::new("notifications", "Notifications", Icon::Bell, |_, cx| cx.new(|_| Notifications).into())
         .seen(Seen::App)
         .setting()
+        .also("mute, sounds, alerts, turn off sound, popups, stop bothering me, varsler")
         .parts(&[
+            Part::of(DO_NOT_DISTURB, Icon::Moon)
+                .also("quiet hours, quiet at night, focus, silent, sleep, stille, ikke forstyrr"),
             Part::of("Live activities", Icon::Named("live-activities")),
             Part::of("Show in notifications", Icon::Bell),
         ]);
 
-/// What this computer tells about. How that looks and sounds, and quiet hours, are up to the system.
+const DO_NOT_DISTURB: &str = "Do not disturb";
+
+/// Who keeps notifications quiet at some times, and where somebody chooses these. Linux has no such place that all
+/// desktops share.
+const QUIET: (&str, Option<(&str, &str)>) = if cfg!(windows) {
+    (
+        "Windows can silence notifications at night or while you use an app in full screen. This app follows it, for calls too.",
+        Some(("Open Windows settings", "ms-settings:notifications")),
+    )
+} else if cfg!(target_os = "macos") {
+    (
+        "macOS can silence notifications at night or while you work. This app follows it.",
+        Some(("Open System Settings", "x-apple.systempreferences:com.apple.Focus-Settings.extension")),
+    )
+} else {
+    ("Your system can silence notifications at night or while you work. This app follows it.", None)
+};
+
+/// What this computer tells about. How that looks and sounds, and when it is quiet, are up to the system.
 struct Notifications;
 
 const KINDS: [(About, Icon, &str, &str); 7] = [
@@ -64,6 +85,14 @@ const HIDDEN_ANYWAY: &str = if cfg!(windows) {
 };
 
 impl Notifications {
+    fn quiet(cx: &App) -> impl IntoElement + use<> {
+        let (words, place) = QUIET;
+        let open = place.map(|(name, url)| Link::new("quiet", name, move |_, _, cx: &mut App| cx.open_url(url)));
+        let icon = Icon::Moon.size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let open = open.into_iter().map(IntoElement::into_any_element).collect();
+        Card::new().flush().child(row(icon, DO_NOT_DISTURB, words, open, true, cx))
+    }
+
     fn revealing(cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let example = Says::from("Emma", "See you at five!", "New message");
         let options =
@@ -156,6 +185,7 @@ impl Render for Notifications {
             .text_body(&style)
             .text_color(style.colors.text)
             .child(Card::new().flush().children(rows))
+            .child(Self::quiet(cx))
             .child(Self::revealing(cx))
             .child(
                 Card::new()

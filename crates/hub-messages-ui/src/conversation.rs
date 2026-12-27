@@ -17,7 +17,7 @@ use gpui_kit::{
     MouseButton, MouseDownEvent, Pixels, Point, Pose, Role, SharedString, StyleRefinement, Subscription, Window,
     anchored, div, point, posed, px,
 };
-use hub_app::{Account, DraggedFiles, TasksOf, add_to_do, did_not_work, failure, gone, online, words::listed};
+use hub_app::{Account, DraggedFiles, TasksOf, add_to_do, did_not_work, gone, online, words::listed};
 use hub_chat_ui::{
     InChat, Moved, Transcript,
     bubble::{self, Side, WIDTH},
@@ -386,25 +386,6 @@ impl Conversation {
         }
         self.chats.read(cx).say(self.id, Content::TakeBack { message: message.id });
         self.close_popup(cx);
-    }
-
-    /// Something from Photos or Files is dropped here. Files in chats are locked with keys of their own, so it takes the
-    /// way over this computer.
-    fn take_in(&mut self, files: &DraggedFiles, window: &mut Window, cx: &mut Context<Self>) {
-        let brought = files.bring(cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let brought = brought.await;
-            this.update_in(cx, |this, window, cx| match brought {
-                Ok(paths) => {
-                    let files = paths.into_iter().map(Source::File).collect();
-                    this.composer.update(cx, |composer, cx| composer.add(files, window, cx));
-                }
-                Err(error) => {
-                    failure(&error, cx);
-                }
-            })
-        })
-        .detach();
     }
 
     fn open_popup(&mut self, message: &Message, place: Point<Pixels>, only_emoji: bool, cx: &mut Context<Self>) {
@@ -1381,7 +1362,9 @@ impl Render for Conversation {
             .rounded(style.metrics.card_radius)
             .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(glow).border_1().border_color(line))
             .drag_over::<DraggedFiles>(move |this, _, _, _| this.bg(glow).border_1().border_color(line))
-            .on_drop(cx.listener(|this, files: &DraggedFiles, window, cx| this.take_in(files, window, cx)))
+            .on_drop(cx.listener(|this, files: &DraggedFiles, window, cx| {
+                this.composer.update(cx, |composer, cx| composer.add_from_hub(files, window, cx));
+            }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 let files = paths.paths().iter().filter(|path| path.is_file()).cloned().map(Source::File).collect();
                 this.composer.update(cx, |composer, cx| composer.add(files, window, cx));

@@ -27,9 +27,10 @@ pub const CALL_SETTINGS: Section =
         .seen(Seen::App)
         .setting()
         .parts(&[
-            hub_app::Part::of("Microphone", Icon::Named("call")),
-            hub_app::Part::of("Speakers", Icon::Named("call")),
-            hub_app::Part::of("Camera", Icon::Named("call")),
+            hub_app::Part::of("Microphone", Icon::Named("call")).also("mic, nobody hears me, mikrofon"),
+            hub_app::Part::of("Speakers", Icon::Named("call"))
+                .also("headset, headphones, volume, i hear nothing, høyttaler"),
+            hub_app::Part::of("Camera", Icon::Named("call")).also("webcam, nobody sees me, kamera"),
             hub_app::Part::of("Noise cancellation", Icon::Named("call")),
             hub_app::Part::of(SOUND, Icon::Named("call")),
         ]);

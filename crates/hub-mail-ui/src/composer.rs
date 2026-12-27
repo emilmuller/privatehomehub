@@ -20,9 +20,10 @@ use hub_client::{
         mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, Mailbox, ReplyIdea, SendDraft, Wish},
     },
 };
+use hub_files_ui::{AttachFrom, attach_menu, choose_to_attach};
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Notice, Picked, Reachable, StyledText, Tone,
-    high, menu, progress_ring, shortcut, smooth,
+    ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Menu, Notice, Picked, Reachable, StyledText,
+    Tone, high, menu, progress_ring, shortcut, smooth,
 };
 use hub_views::mail;
 use jiff::Timestamp;
@@ -468,6 +469,25 @@ impl Composer {
 
     // Files
 
+    fn attach_button(&self, cx: &mut Context<Self>) -> Menu {
+        let this = cx.weak_entity();
+        let attach = Button::icon_only("attach-button", Icon::Attach, "Attach photos or files");
+        attach_menu("attach", attach, Anchor::BottomLeft, move |from, window, cx| {
+            let _ = this.update(cx, |this, cx| match from {
+                AttachFrom::Photos => this.choose_photos(window, cx),
+                AttachFrom::ThisComputer => this.choose_files(window, cx),
+            });
+        })
+    }
+
+    fn choose_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let take = move |files: &DraggedFiles, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.drop_from_hub(files, cx));
+        };
+        choose_to_attach(take, window, cx);
+    }
+
     fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = ask_files("Attach files", None, window);
         cx.spawn(async move |this, cx| {
@@ -856,10 +876,7 @@ impl Render for Composer {
                         cx.notify();
                     })),
             )
-            .child(
-                Button::icon_only("attach", Icon::Attach, "Attach files")
-                    .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
-            )
+            .child(self.attach_button(cx))
             .child(self.templates_button(cx))
             .child(self.remind_button(cx))
             .child(

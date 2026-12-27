@@ -1,18 +1,18 @@
-//! Picks photos from the hub that go into something else, such as a post.
+//! Picks photos from the hub that go into something else, such as a post or a message.
 
 use std::{rc::Rc, time::Duration};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, Focusable, Pixels, Role, SharedString, Subscription, Task,
+    Anchor, AnyElement, App, Context, ElementId, Entity, Focusable, Pixels, Role, SharedString, Subscription, Task,
     UniformListScrollHandle, Window, div, px, uniform_list, white,
 };
-use hub_app::{Account, Loaded, online, words};
+use hub_app::{Account, DraggedFiles, Loaded, online, words};
 use hub_client::protocol::WallPhoto;
 use hub_ui::{
-    ActiveStyle, Asked, Button, Field, Icon, Reachable, StyledText, close_dialog, dialog_buttons, empty_page, high,
-    open_dialog, with_bar,
+    ActiveStyle, Asked, Button, Field, Icon, Menu, Picked, Reachable, StyledText, close_dialog, dialog_buttons,
+    empty_page, high, menu, open_dialog, with_bar,
 };
 
 use crate::{cover::photo, files::as_photo, pictures::Pictures};
@@ -53,6 +53,56 @@ pub fn choose_photos(
     cx: &mut App,
 ) {
     ask(title, chosen, Rc::new(done), false, window, cx);
+}
+
+/// Where photos and files that go with something come from.
+#[derive(Clone, Copy, PartialEq)]
+pub enum AttachFrom {
+    Photos,
+    ThisComputer,
+}
+
+impl AttachFrom {
+    pub const ALL: [Self; 2] = [Self::Photos, Self::ThisComputer];
+
+    pub fn choice(self) -> Picked {
+        match self {
+            Self::Photos => Picked::from("From Photos").icon(Icon::Photos),
+            Self::ThisComputer => Picked::from("From this computer").icon(Icon::Folder),
+        }
+    }
+}
+
+/// A button for photos and files that go with something, wherever they are.
+pub fn attach_menu(
+    id: impl Into<ElementId>,
+    button: Button,
+    anchor: Anchor,
+    choose: impl Fn(AttachFrom, &mut Window, &mut App) + 'static,
+) -> Menu {
+    let choose = Rc::new(choose);
+    menu(id, button, anchor, AttachFrom::ALL.map(AttachFrom::choice).into(), move |index, window, cx| {
+        let choose = choose.clone();
+        // The menu gives the focus back to its button when it closes, and whoever writes wants to go on.
+        window.defer(cx, move |window, cx| choose(AttachFrom::ALL[index], window, cx));
+    })
+}
+
+/// Asks for photos that the hub has, for something that takes them like those that somebody drags there.
+pub fn choose_to_attach(
+    take: impl Fn(&DraggedFiles, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let here = window.window_handle();
+    let done = move |photos: Vec<WallPhoto>, cx: &mut App| {
+        if !photos.is_empty() {
+            let ids: Vec<_> = photos.iter().map(|photo| photo.id).collect();
+            let files = DraggedFiles::new(ids, Icon::Photos, "Photos");
+            _ = here.update(cx, |_, window, cx| take(&files, window, cx));
+        }
+    };
+    choose_photos("Choose photos", Vec::new(), done, window, cx);
 }
 
 /// Asks for a single photo, which a click chooses. A video is none.

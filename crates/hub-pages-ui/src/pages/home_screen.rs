@@ -13,6 +13,7 @@ pub const HOME_SCREEN: Section =
     Section::new("home-screen", NAME, ICON, |window, cx| cx.new(|cx| HomeScreenPage::new(window, cx)).into())
         .seen(Seen::App)
         .setting()
+        .also("start page, change home page, what is on home, desktop, hjemskjerm")
         .parts(PARTS);
 
 const NAME: &str = if cfg!(windows) { WIDGETS.name } else { "Home screen" };

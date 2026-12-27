@@ -437,7 +437,7 @@ async fn ended_by(account: &Account, row: &Row, me: Me) -> anyhow::Result<By> {
         Err(_) => None,
     };
     let deed = ended.and_then(|ended| ended.change).unwrap_or_else(Uuid::now_v7);
-    Ok(By { deed, person: me.person, by_assistant: ended.is_none_or(|ended| ended.is_assistant) })
+    Ok(By { deed, person: me.person, by_assistant: ended.is_none_or(|ended| ended.is_assistant), seen_by: None })
 }
 
 async fn line_is_gone(account: &Arc<Account>, row: &Row, me: Me) -> anyhow::Result<()> {

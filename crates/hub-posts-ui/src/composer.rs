@@ -20,11 +20,11 @@ use hub_client::{
         access::Reach,
     },
 };
-use hub_files_ui::{Shelf, Shot, choose_photos};
+use hub_files_ui::{AttachFrom, Shelf, Shot, attach_menu, choose_photos};
 use hub_ui::{
     ActiveStyle, Asked, Avatar, Button, Card, EmojiPicker, Icon, Kind, Picked, PickedEmoji, Reachable, Segmented,
-    StyledText, close_dialog, dialog_buttons, flyout, go_on_with, menu, motion::Appears, open_dialog, page_width,
-    region, smooth, well, wide,
+    StyledText, close_dialog, dialog_buttons, flyout, go_on_with, motion::Appears, open_dialog, page_width, region,
+    smooth, well, wide,
 };
 use hub_views::{
     notes::{Ends, about_private_photos},
@@ -539,18 +539,13 @@ impl Composer {
 
     fn tools(&self, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.weak_entity();
-        let photos = menu(
-            "photos",
-            Button::new("add-photos", "Photos").icon(Icon::Photos),
-            Anchor::TopLeft,
-            vec![Picked::from("From Photos").icon(Icon::Photos), Picked::from("From this computer").icon(Icon::Folder)],
-            move |index, window, cx| {
-                let _ = this.update(cx, |this, cx| match index {
-                    0 => this.choose_from_hub(window, cx),
-                    _ => this.choose_from_here(window, cx),
-                });
-            },
-        );
+        let add = Button::new("add-photos", "Photos").icon(Icon::Photos);
+        let photos = attach_menu("photos", add, Anchor::TopLeft, move |from, window, cx| {
+            let _ = this.update(cx, |this, cx| match from {
+                AttachFrom::Photos => this.choose_from_hub(window, cx),
+                AttachFrom::ThisComputer => this.choose_from_here(window, cx),
+            });
+        });
         let picker = self.emoji.as_ref().map(|(picker, _)| picker.clone());
         let emoji = flyout(
             "emoji",

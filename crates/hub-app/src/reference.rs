@@ -96,6 +96,7 @@ pub fn icon_of_kind(kind: &str) -> Icon {
         "mail" => Icon::Named("mail"),
         "rule" => Icon::Named("filter"),
         "label" => Icon::Named("tag"),
+        "table" => Icon::Table,
         "template" => Icon::Notes,
         "paper" => Icon::Named("mail-open"),
         "post" => Icon::Named("posts"),

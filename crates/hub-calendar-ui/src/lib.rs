@@ -82,6 +82,7 @@ pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calenda
 })
 .seen(Seen::Each)
 .about("Events and birthdays")
+.also("agenda, my week, schedule, plans, kalender, avtaler")
 .starts(|cx| {
     reminders::start(cx);
     ahead::start(cx);
@@ -93,11 +94,18 @@ pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calenda
     Some(Rc::new(move |window, cx| open_event_of(event, day, window, cx)))
 })
 .parts(&[Part::of("Family schedule", Icon::People)
+    .also("who is where, who does what, everyone's week, ukeplan")
     .entered(|window, cx| page::enter_family(ZonedDateTime::now().date(), window, cx))])
 .handles(file::HANDLES)
-.creates("New event", |window, cx| {
-    page::CalendarPage::of(window, cx).update(cx, |page, cx| page.new_event_soon(cx));
-})
+.creates(
+    Create::of("New event", |window, cx| {
+        page::CalendarPage::of(window, cx).update(cx, |page, cx| page.new_event_soon(cx));
+    })
+    .also("add appointment, plan something, new birthday, reminder, book a time, invite to something, ny avtale, ny hendelse"),
+)
 .also_creates(&[Create::of("Add calendar", |window, cx| {
     page::CalendarPage::of(window, cx).update(cx, |page, cx| page.add_calendar(window, cx));
-})]);
+})
+.also(
+    "subscribe to calendar, import calendar, school calendar, work calendar, sports calendar, public holidays, ics link, ny kalender",
+)]);

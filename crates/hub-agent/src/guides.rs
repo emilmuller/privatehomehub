@@ -14,6 +14,7 @@ pub enum Guide {
     Making,
     Coding,
     Wiki,
+    Parts,
     Designing,
     Programming,
 }
@@ -29,6 +30,7 @@ impl Guide {
             Self::Making => "How you work with files",
             Self::Coding => "How you make websites and programs",
             Self::Wiki => "How you keep what you know",
+            Self::Parts => "Everything that show and the screens know",
             Self::Designing => "How you design",
             Self::Programming => "How you write programs for their devices",
         }
@@ -43,6 +45,7 @@ impl Guide {
             Self::Making => MAKING,
             Self::Coding => CODING,
             Self::Wiki => WIKI,
+            Self::Parts => hub_screens::PARTS,
             Self::Designing => hub_screens::DESIGNING,
             Self::Programming => hub_screens::PROGRAMMING,
         };

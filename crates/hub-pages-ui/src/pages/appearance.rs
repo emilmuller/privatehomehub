@@ -18,13 +18,18 @@ pub const APPEARANCE: Section = Section::new("appearance", "Appearance", Icon::N
 })
 .seen(Seen::App)
 .setting()
+.also("theme, look, colors, display, utseende")
 .parts(&[
-    Part::of("Dark mode", Icon::Named("art")).titled("Mode"),
+    Part::of("Dark mode", Icon::Named("art"))
+        .titled("Mode")
+        .also("night mode, light mode, black background, white background, too bright, mørk modus, nattmodus"),
     Part::of("Icon style", Icon::Named("large-icons")),
-    Part::of("Accent color", Icon::Named("art")),
-    Part::of("Window transparency", Icon::Panel),
-    Part::of("Text size", Icon::Named("text-size")),
-    Part::of("Reading font", Icon::Named("format")),
+    Part::of("Accent color", Icon::Named("art")).also("color of the buttons, theme color, farge"),
+    Part::of("Window transparency", Icon::Panel).also("see through windows, glass, blur"),
+    Part::of("Text size", Icon::Named("text-size")).also(
+        "font size, bigger text, larger letters, smaller letters, too small to read, zoom, hard to read, større skrift, skriftstørrelse",
+    ),
+    Part::of("Reading font", Icon::Named("format")).also("typeface, dyslexia, other letters, skrifttype"),
 ]);
 
 /// How the app looks: light or dark, how much shows through its windows, and how large text is and in which font.

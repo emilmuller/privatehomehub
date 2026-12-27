@@ -283,6 +283,8 @@ POST /auth/login/finish
 POST /auth/login/start
 POST /auth/passkey/finish
 POST /auth/passkey/start
+POST /auth/password/finish
+POST /auth/password/start
 POST /auth/register/finish
 POST /auth/register/start
 POST /auth/sign-out

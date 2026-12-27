@@ -81,9 +81,10 @@ fn content(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>)
                 .flex_col()
                 .gap(px(16.))
                 .child(small_month(page, room, cx))
-                .children(groups)
-                .child(add),
+                .children(groups),
         )
+        // It stays in sight, however many calendars there are.
+        .child(div().flex_none().px(px(PADDING)).py(px(8.)).child(add))
         .into_any_element()
 }
 

@@ -29,7 +29,10 @@ pub const CALENDAR_SETTINGS: Section =
     Section::new("calendar-settings", "Calendar", Icon::Calendar, |window, cx| CalendarSettings::of(window, cx).into())
         .seen(Seen::Each)
         .setting()
-        .parts(&[Part::of(CALENDARS, Icon::Calendar), Part::of(WORLD_CLOCK, Icon::Clock)]);
+        .parts(&[
+            Part::of(CALENDARS, Icon::Calendar).also("color of a calendar, rename calendar, delete calendar"),
+            Part::of(WORLD_CLOCK, Icon::Clock).also("time zone, time in another country, tidssone"),
+        ]);
 
 const CALENDARS: &str = "Your calendars";
 const WORLD_CLOCK: &str = "World clock";

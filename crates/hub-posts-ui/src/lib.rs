@@ -42,6 +42,7 @@ const TOPICS: &[&str] = &[CHANGED, TALK, HOMES];
 pub const POSTS: Section = Section::new("posts", "Posts", SIGN, |window, cx| feed::Feed::of(window, cx).into())
     .seen(Seen::Each)
     .about("Notes for your home, and news from family and friends")
+    .also("wall, feed, news, facebook, nyheter")
     .size(820., 900.)
     .starts(|cx| {
         news::News::of(cx);
@@ -53,9 +54,13 @@ pub const POSTS: Section = Section::new("posts", "Posts", SIGN, |window, cx| fee
         let post = thing.is("posts", "post").or_else(|| thing.is("posts", "note"))?;
         Some(Rc::new(move |_, cx| alone::open(post, cx)))
     })
-    .creates("New post", |window, cx| {
-        feed::Feed::of(window, cx).update(cx, |feed, cx| feed.write(What::Post, window, cx));
-    })
+    .creates(
+        Create::of("New post", |window, cx| {
+            feed::Feed::of(window, cx).update(cx, |feed, cx| feed.write(What::Post, window, cx));
+        })
+        .also("share something, tell everyone, share pictures with friends, status update, nytt innlegg"),
+    )
     .also_creates(&[Create::of("New note", |window, cx| {
         feed::Feed::of(window, cx).update(cx, |feed, cx| feed.write(What::Note, window, cx));
-    })]);
+    })
+    .also("sticky note, message for everyone at home, note on the fridge, notice board, lapp")]);
