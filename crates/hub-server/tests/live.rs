@@ -154,7 +154,8 @@ async fn what_somebody_looked_at_can_be_read_while_the_hub_is_off() {
                     assert!(app.is_silent());
                     assert_eq!(app.contacts().await.unwrap().contacts, contacts.contacts);
                     // Any part of the coming year is there, also what he has never looked at.
-                    assert_eq!(app.agenda(&month).await.unwrap(), agenda);
+                    // The weather may say only later that it doesn't know where the home is.
+                    assert_eq!(app.agenda(&month).await.unwrap().occurrences, agenda.occurrences);
                     let day = AgendaRequest { from: birthday, to: birthday.tomorrow().unwrap(), ..month.clone() };
                     let day = app.agenda(&day).await.unwrap().occurrences;
                     assert!(day.iter().any(|one| one.title.contains("Kari")), "{day:?}");
