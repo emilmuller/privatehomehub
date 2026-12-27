@@ -142,6 +142,28 @@ pub struct NewUpload {
     /// `parent`, and apps choose [`Audience::Private`] there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unsorted: bool,
+    /// What happens if there is a file of this name in the folder already.
+    #[serde(default, skip_serializing_if = "SameName::is_usual")]
+    pub same_name: SameName,
+}
+
+/// See [`NewUpload::same_name`]. Upper and lower case don't matter.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SameName {
+    /// Both have it. Cameras use the same names again and again.
+    #[default]
+    Both,
+    /// The new one gets a number, such as `Menu (2).pdf`.
+    Number,
+    /// The file that is there gets the new content. What it held is in its version history.
+    Replace,
+}
+
+impl SameName {
+    pub fn is_usual(&self) -> bool {
+        *self == Self::Both
+    }
 }
 
 /// Where something goes that is in the hub already but not among the files, such as a file from an email.
@@ -306,7 +328,7 @@ pub struct ChangeFile {
     pub unsorted: Option<bool>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Destination {
     pub space: Audience,
     pub parent: Option<Uuid>,

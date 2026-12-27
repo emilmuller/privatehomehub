@@ -180,20 +180,8 @@ impl Papers {
     async fn folder(&self, reader: Reader, space: Audience) -> Result<Destination> {
         let files = &self.0.files;
         let me = files.viewer(reader.user, reader.person, false).await?;
-        let known = files.folders(&me).await?;
-        let known = known.into_iter().find(|f| f.space == space && f.parent.is_none() && f.name == FOLDER);
-        let parent = match known {
-            Some(folder) => folder.id,
-            None => {
-                files
-                    .create_folder(
-                        &me,
-                        NewFolder { space, parent: None, name: FOLDER.into(), keep_out_of_photos: true },
-                    )
-                    .await?
-                    .id
-            }
-        };
+        let folder = NewFolder { space, parent: None, name: FOLDER.into(), keep_out_of_photos: true };
+        let parent = files.folder_called(&me, folder).await?.id;
         Ok(Destination { space, parent: Some(parent) })
     }
 

@@ -17,7 +17,7 @@ use hub_homes::{Got, HomeNews, Homes, HomesError};
 use hub_live::To;
 use hub_protocol::{
     Album, Audience, ChangeFile, Destination, File, FileKind, FolderPlace, HomeOf, NewFolder, NewUpload, PreviewSize,
-    ProblemCode, WallPhoto, clean_name,
+    ProblemCode, SameName, WallPhoto, clean_name,
     homes::{ALBUMS, Access, FILES},
 };
 use jiff::Timestamp;
@@ -584,6 +584,22 @@ impl Files {
         self.keep_changed(away.share, Some(parent), about).await
     }
 
+    /// The folder of that name in one that another home shares, which is made there if there is none.
+    pub(crate) async fn folder_called_elsewhere(&self, parent: Uuid, folder: NewFolder) -> Result<File> {
+        let there: Option<Uuid> = sqlx::query_scalar(
+            "select id from items_elsewhere
+             where parent = $1 and about ->> 'kind' = 'folder' and lower(about ->> 'name') = $2 order by id limit 1",
+        )
+        .bind(parent)
+        .bind(clean_file_name(&folder.name)?.to_lowercase())
+        .fetch_optional(&self.0.pool)
+        .await?;
+        match there {
+            Some(there) => self.file_elsewhere(there).await,
+            None => self.create_folder_elsewhere(parent, folder).await,
+        }
+    }
+
     /// Whether an upload is for another home, and if so, whether people here may do that.
     pub(crate) async fn goes_elsewhere(&self, new: &NewUpload) -> Result<bool> {
         let at = new.replaces.as_ref().map(|replaces| replaces.file).or(new.parent);
@@ -631,6 +647,7 @@ impl Files {
             modified_at: new.modified_at,
             replaces: new.replaces.is_some().then_some(away.theirs),
             was: new.replaces.map(|replaces| replaces.content),
+            same_name: new.same_name,
         };
         let about = self.hand_over((away.home, &away.area, away.album), lent, Body::from_stream(content)).await?;
         let parent = if away.about.kind == FileKind::Folder { Some(away.id) } else { away.parent };
@@ -717,6 +734,8 @@ impl Files {
             modified_at: Some(item.taken_at.to_jiff()),
             replaces: None,
             was: None,
+            // An album can have several of the same name.
+            same_name: if parent.is_some() { SameName::Number } else { SameName::Both },
         };
         self.hand_over(to, about, Body::from_stream(content)).await
     }
@@ -880,6 +899,7 @@ impl Files {
                 replaces: None,
                 history: None,
                 unsorted: false,
+                same_name: SameName::Both,
             };
             let kept = self.take_in(viewer, upload, answer.into_body().into_data_stream()).await?;
             self.file(viewer, kept).await

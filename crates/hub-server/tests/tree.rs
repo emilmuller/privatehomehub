@@ -8,7 +8,8 @@ use futures::TryStreamExt;
 use hub_client::{
     Error, Session, Topic, fingerprint,
     protocol::{
-        Audience, ChangeFile, Destination, File, NewFolder, NewUpload, ProblemCode, Replaces, Seen, Tree, TreeItem,
+        Audience, ChangeFile, Destination, File, NewFolder, NewUpload, ProblemCode, Replaces, SameName, Seen, Tree,
+        TreeItem,
     },
 };
 
@@ -37,6 +38,7 @@ fn new(name: &str, content: &[u8], replaces: Option<Replaces>) -> NewUpload {
         replaces,
         history: None,
         unsorted: false,
+        same_name: SameName::Both,
     }
 }
 
