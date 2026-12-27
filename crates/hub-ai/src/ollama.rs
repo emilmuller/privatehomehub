@@ -6,7 +6,7 @@
 
 use serde_json::{Value, json};
 
-use crate::Model;
+use crate::{Model, types::USUAL_WINDOW};
 
 /// Puts a request for `/chat/completions` into Ollama's words.
 pub fn request(mut asks: Value, model: &Model) -> Value {
@@ -91,13 +91,11 @@ pub fn event(mut line: Value) -> Value {
     event
 }
 
-/// How much this model gets to read, from what Ollama knows about it. Many could read far more, but not with the memory of
-/// a computer at home. People can choose more.
+/// How much this model gets to read, from what Ollama knows about it. People can choose more.
 pub fn window(about: &Value) -> Option<u32> {
-    const USUAL: u64 = 32_000;
     let facts = about["model_info"].as_object()?;
     let most = facts.iter().find(|(name, _)| name.ends_with(".context_length"))?.1.as_u64()?;
-    most.min(USUAL).try_into().ok()
+    most.min(USUAL_WINDOW.into()).try_into().ok()
 }
 
 #[cfg(test)]

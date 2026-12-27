@@ -1,6 +1,10 @@
 use serde_json::{Value, json};
 
-use crate::{Endpoint, Error, OfferedModel, Price, Result, http::Http, ollama};
+use crate::{
+    Endpoint, Error, OfferedModel, Price, Result,
+    http::{Http, Program},
+    lm_studio, ollama,
+};
 
 pub async fn embed(http: &Http, endpoint: &Endpoint, model: &str, texts: &[String]) -> Result<Vec<Vec<f32>>> {
     #[derive(serde::Deserialize)]
@@ -50,14 +54,21 @@ pub async fn models(http: &Http, endpoint: &Endpoint) -> Result<Vec<OfferedModel
             })
         })
         .collect();
-    if let Some(ollama) = http.ollama(endpoint).await {
-        let ask = offered.iter_mut().map(async |model| {
-            let about = http.post(&ollama, "/api/show", &json!({ "model": model.name })).await?;
-            model.context_window = ollama::window(&about.json().await.map_err(Error::unavailable)?);
-            Ok::<_, Error>(())
-        });
-        // Without an answer, people say how much it is.
-        futures::future::join_all(ask).await;
+    // Without an answer, people say how much it is.
+    match http.program(endpoint).await {
+        Some((Program::Ollama, own)) => {
+            let ask = offered.iter_mut().map(async |model| {
+                let about = http.post(&own, "/api/show", &json!({ "model": model.name })).await?;
+                model.context_window = ollama::window(&about.json().await.map_err(Error::unavailable)?);
+                Ok::<_, Error>(())
+            });
+            futures::future::join_all(ask).await;
+        }
+        Some((Program::LmStudio, own)) => {
+            let window = lm_studio::windows(http, &own).await;
+            offered.iter_mut().for_each(|model| model.context_window = window(&model.name));
+        }
+        _ => {}
     }
     Ok(offered)
 }

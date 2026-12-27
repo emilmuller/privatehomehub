@@ -11,6 +11,7 @@ mod embed;
 mod error;
 mod form;
 mod http;
+mod lm_studio;
 mod lookup;
 mod ollama;
 mod price;

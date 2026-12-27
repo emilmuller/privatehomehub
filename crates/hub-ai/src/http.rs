@@ -11,7 +11,7 @@ use reqwest::{RequestBuilder, Response};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{Endpoint, Error, Model, Result, chat, ollama, wants::Wants};
+use crate::{Endpoint, Error, Model, Result, chat, lm_studio, ollama, wants::Wants};
 
 /// A model at home may need minutes to read a long conversation before it says the first word.
 const LONGEST_SILENCE: Duration = Duration::from_secs(15 * 60);
@@ -28,6 +28,14 @@ pub fn patience(endpoint: &Endpoint) -> Duration {
     if endpoint.is_original() { LONGEST_SILENCE_OF_A_SERVICE } else { LONGEST_SILENCE }
 }
 
+/// What answers at an address at home. All of them speak the language of OpenAI, but some need more than that.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Program {
+    Ollama,
+    LmStudio,
+    Other,
+}
+
 /// For everything that speaks one of OpenAI's protocols.
 #[derive(Clone)]
 pub struct Http {
@@ -35,8 +43,9 @@ pub struct Http {
     of_a_service: reqwest::Client,
     /// What the services of some models want, by their address and the name of the model.
     wants: Arc<Mutex<HashMap<(Option<String>, String), Wants>>>,
-    /// Whether Ollama answers at an address, and when it was asked.
-    ollama: Arc<Mutex<HashMap<String, (Instant, bool)>>>,
+    /// Which program answers at an address, and when it was asked.
+    programs: Arc<Mutex<HashMap<String, (Instant, Program)>>>,
+    pub(crate) loaded: Arc<futures::lock::Mutex<lm_studio::Loaded>>,
 }
 
 impl Default for Http {
@@ -50,7 +59,7 @@ impl Default for Http {
             client.expect("the settings above are valid")
         };
         let (patient, of_a_service) = (client(LONGEST_SILENCE), client(LONGEST_SILENCE_OF_A_SERVICE));
-        Self { patient, of_a_service, wants: Arc::default(), ollama: Arc::default() }
+        Self { patient, of_a_service, wants: Arc::default(), programs: Arc::default(), loaded: Arc::default() }
     }
 }
 
@@ -91,41 +100,48 @@ impl Http {
         checked(authorized(self.client(endpoint).post(url(endpoint, path)), endpoint).json(body)).await
     }
 
-    /// Where Ollama listens, if it is Ollama that answers at this address. It could be any other program after a while.
-    pub async fn ollama(&self, endpoint: &Endpoint) -> Option<Endpoint> {
+    /// Which program answers at an address at home, and where it speaks its own language. It could be another one after a
+    /// while. None if there is no answer.
+    pub async fn program(&self, endpoint: &Endpoint) -> Option<(Program, Endpoint)> {
         const KNOWN_FOR: Duration = Duration::from_secs(60 * 60);
-        let address = endpoint.base_url.as_deref().filter(|_| endpoint.is_at_home())?;
-        let root = address.trim_end_matches('/').strip_suffix("/v1")?;
-        let native = Endpoint { base_url: Some(root.into()), ..endpoint.clone() };
-        let known = self.ollama.lock().unwrap_or_else(PoisonError::into_inner).get(root).copied();
-        let is_there = match known.filter(|(since, _)| since.elapsed() < KNOWN_FOR) {
-            Some((_, is_there)) => is_there,
-            None => {
-                let is_there = match self.get(&native, "/api/version").await {
-                    Ok(about) => about["version"].is_string(),
-                    Err(Error::Unreachable(_) | Error::Unavailable { .. }) => return None,
-                    Err(_) => false,
-                };
-                let mut all = self.ollama.lock().unwrap_or_else(PoisonError::into_inner);
-                all.insert(root.into(), (Instant::now(), is_there));
-                is_there
-            }
+        let own = endpoint.own_address()?;
+        let root = own.base_url.as_deref()?;
+        let known = self.programs.lock().unwrap_or_else(PoisonError::into_inner).get(root).copied();
+        if let Some((_, program)) = known.filter(|(since, _)| since.elapsed() < KNOWN_FOR) {
+            return Some((program, own));
+        }
+        let ask = async |path| match self.get(&own, path).await {
+            Ok(about) => Some(about),
+            Err(Error::Unreachable(_) | Error::Unavailable { .. }) => None,
+            Err(_) => Some(Value::Null),
         };
-        is_there.then_some(native)
+        let program = if ask("/api/version").await?["version"].is_string() {
+            Program::Ollama
+        } else if ask(lm_studio::MODELS).await?["models"].is_array() {
+            Program::LmStudio
+        } else {
+            Program::Other
+        };
+        let mut all = self.programs.lock().unwrap_or_else(PoisonError::into_inner);
+        all.insert(root.into(), (Instant::now(), program));
+        Some((program, own))
     }
 
     /// Sends a request and reads the JSON events of the reply.
     pub async fn events(&self, model: &Model, path: &str, body: &Value) -> Result<BoxStream<'static, Result<Value>>> {
-        let is_chat = path == chat::PATH && model.is_at_home();
-        if is_chat && let Some(ollama) = self.ollama(&model.endpoint).await {
-            let answer = self.post(&ollama, "/api/chat", &ollama::request(body.clone(), model)).await?;
-            let lines = answer.bytes_stream().map_err(io::Error::other).into_async_read().lines();
-            return Ok(lines
-                .map(|line| {
-                    let line = serde_json::from_str(&line.map_err(Error::unavailable)?).map_err(Error::unavailable)?;
-                    Ok(ollama::event(line))
-                })
-                .boxed());
+        match self.program(&model.endpoint).await {
+            Some((Program::Ollama, own)) if path == chat::PATH => {
+                let answer = self.post(&own, "/api/chat", &ollama::request(body.clone(), model)).await?;
+                let lines = answer.bytes_stream().map_err(io::Error::other).into_async_read().lines();
+                return Ok(lines
+                    .map(|line| {
+                        let line = line.map_err(Error::unavailable)?;
+                        Ok(ollama::event(serde_json::from_str(&line).map_err(Error::unavailable)?))
+                    })
+                    .boxed());
+            }
+            Some((Program::LmStudio, own)) => lm_studio::make_room(self, &own, model).await,
+            _ => {}
         }
         let events = self.post(&model.endpoint, path, body).await?.bytes_stream().eventsource();
         Ok(events
@@ -133,7 +149,14 @@ impl Http {
                 let finished = event.as_ref().is_ok_and(|event| event.data == "[DONE]");
                 std::future::ready(!finished)
             })
-            .map(|event| serde_json::from_str(&event.map_err(Error::unavailable)?.data).map_err(Error::unavailable))
+            .map(|event| {
+                let event = event.map_err(Error::unavailable)?;
+                serde_json::from_str(&event.data).map_err(|error| match event.event.as_str() {
+                    // LM Studio sends only the words.
+                    "error" => Error::from_reply(0, event.data, None),
+                    _ => Error::unavailable(error),
+                })
+            })
             .boxed())
     }
 }
