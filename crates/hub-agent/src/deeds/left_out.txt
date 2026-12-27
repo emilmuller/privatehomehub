@@ -306,7 +306,7 @@ POST /backups
 GET /backups/disks
 PUT,DELETE /backups/home
 GET /backups/offers
-GET /backups/recovery-key
+GET,PUT /backups/recovery-key
 POST /backups/{id}/bring-back
 POST /computers/arrive
 POST /computers/arrive/{id}

@@ -453,6 +453,10 @@ impl Thread {
             self.told = Some(now);
         }
 
+        if let Some(team) = context::team(&account, talk, self.path()).await? {
+            self.append(talk, vec![team], async |_| Ok(())).await?;
+        }
+
         let pause = context::pause(self.path(), Timestamp::now());
         let after_a_pause = pause.is_some();
         if let Some(pause) = pause {
@@ -595,6 +599,7 @@ impl Thread {
         let (stop, spent) = (reply.stop, spent(reply.usage));
         // Its answer was complete already, and it has seen what else there was.
         let may_be_empty = tools::has_ended(self.path())
+            || context::is_only_told(self.path())
             || matches!(context::last_said(self.path()), Some(Body::Notice { text, .. }) if show::is_remark(text));
         let is_silent = reply.is_empty() && !may_be_empty;
         self.account.note(Happened { models: vec![made.clone()], ..self.account.work_in(&talk.shown).running() }).await;
@@ -790,7 +795,11 @@ impl Thread {
             entry.title = format!("Read new messages in {}", chat.called());
         }
         account.note(entry).await;
-        self.report(talk, run, Ending::Finished, &context::report(self.path())).await?;
+        // Another helper has told it something, and it stays with the answer that it has given.
+        let has_reported = answer.trim().is_empty() && context::is_only_told(self.path());
+        if !has_reported {
+            self.report(talk, run, Ending::Finished, &context::report(self.path())).await?;
+        }
         if talk.shown.kind == ConversationKind::Idea {
             ideas::finished(&account, talk.shown.id, &answer).await?;
         }
@@ -816,7 +825,14 @@ impl Thread {
             }
             return Ok(Next::Again);
         }
-        if is_chat && run.origin() == Origin::Person && !account.is_in_view(talk.shown.id) && !answer.is_empty() {
+        // Another chat wanted something here and got its answer. The person waits for that one.
+        let is_awaited = !context::is_only_told(self.path()) || tools::has_told(self.path());
+        if is_chat
+            && is_awaited
+            && run.origin() == Origin::Person
+            && !account.is_in_view(talk.shown.id)
+            && !answer.is_empty()
+        {
             // It gets its name from the first answer.
             let title = if talk.shown.title.is_empty() { "New answer" } else { &talk.shown.title };
             account.point_to(talk.shown.id, title, &shortened(&answer, 240), false).await?;

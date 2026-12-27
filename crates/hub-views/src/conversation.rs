@@ -1389,7 +1389,7 @@ impl StepKind {
             "create_schedule" | "change_schedule" | "notify" => Self::Time,
             "open_screen" | "save_screen" | "remove_screen" | "save_element" | "preview_design" => Self::Screen,
             "show" => Self::Showing,
-            "delegate" | "ask_home" | "ask_person" | "ask_who_sees" => Self::Helper,
+            "delegate" | "tell" | "ask_home" | "ask_person" | "ask_who_sees" => Self::Helper,
             "send_message" => Self::Chats,
             "change_files" | "arrange_photos" | "keep_file" | "read_letter" | "use_letters" | "use_photos" => {
                 Self::Files

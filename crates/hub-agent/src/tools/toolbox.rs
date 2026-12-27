@@ -16,7 +16,7 @@ use hub_protocol::{ai::ConversationKind, wiki::Topic};
 use super::{
     ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, attach, browser, computer, copy, data, delegate,
     element, event, feature, field, house, is_offered, kits, letter, library, loose, map, memory, message, offered,
-    own, page, places, plugin, project, schedule, screen, script, served, visit, whereabouts,
+    own, page, places, plugin, project, schedule, screen, script, served, tell, visit, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
@@ -69,6 +69,8 @@ impl Group {
             // Setting up a task means changing it.
             || self.name == TASKS && talk.shown.task.is_some() && !talk.is_run()
             || self.name == PROJECTS && talk.shown.project.is_some()
+            // It has one of these tools, for the others that work on the same thing.
+            || self.name == HELPERS && talk.shown.kind == ConversationKind::Helper
             || [PYTHON, COMPUTER].contains(&self.name) && talk.is_in_a_folder
     }
 }
@@ -342,8 +344,9 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: HELPERS,
-        about: "helpers that do big independent parts of the work at the same time, also with another model",
-        tools: &[<delegate::Delegate as Job>::NAME],
+        about: "helpers that do big independent parts of the work at the same time, also with another model, and messages to \
+                them and to you in other conversations",
+        tools: &[<delegate::Delegate as Job>::NAME, <tell::Tell as Job>::NAME],
         guides: &[],
         kinds: &[],
     },

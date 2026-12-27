@@ -59,6 +59,7 @@ const ONLY_THE_ASSISTANT: &[&str] = &[
     "report",
     "hand_over",
     "delegate",
+    "tell",
     "ask_home",
     "leave_out",
     "remember",

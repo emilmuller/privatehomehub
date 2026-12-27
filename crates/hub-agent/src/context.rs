@@ -425,7 +425,7 @@ pub async fn news(
             (shared, of_the_person)
         }
     };
-    if open.has(HELPERS) {
+    if open.has(HELPERS) && talk.shown.kind != ConversationKind::Helper {
         topics.push(("How helpers work".into(), helpers::guide(account, talk).await?));
     }
     if let Some(project) = &scene.project {
@@ -488,6 +488,46 @@ pub async fn news(
         );
     }
     Ok((!topics.is_empty()).then_some(Body::Background { topics }))
+}
+
+const TEAM: &str = "Who else works on this";
+/// Whoever has had dozens of helpers in a long conversation is not at work with the first ones any more.
+const MOST_IN_A_TEAM: usize = 12;
+
+/// The other helpers of the same conversation, for one of them. They begin at different times, so it is told again when there
+/// is a new one.
+pub async fn team(account: &Account, talk: &Talk, path: &[Entry]) -> sqlx::Result<Option<Body>> {
+    let Some(lead) = talk.shown.parent.filter(|_| talk.shown.kind == ConversationKind::Helper) else { return Ok(None) };
+    let all = account.books.helpers(lead).await?;
+    let others = all.iter().rev().filter(|one| one.shown.id != talk.shown.id).take(MOST_IN_A_TEAM);
+    let names: Vec<_> = others.map(|one| format!("“{}”", one.shown.title)).collect();
+    let known = known(path, TEAM);
+    if names.iter().all(|name| known.is_some_and(|known| known.contains(name))) {
+        return Ok(None);
+    }
+    let text = format!(
+        "You are the helper “{}”. The others have parts of their own: {}. With tell you can write to them by these names \
+         if one of you needs something from the other. Otherwise leave them to their work.",
+        talk.shown.title,
+        names.join(", ")
+    );
+    Ok(Some(Body::Background { topics: vec![(TEAM.into(), text)] }))
+}
+
+/// Whether the AI has answered everything already, and then heard something from another conversation. It may have nothing to
+/// add.
+pub fn is_only_told(path: &[Entry]) -> bool {
+    let mut is_told = false;
+    for (at, entry) in path.iter().enumerate().rev() {
+        match &entry.body {
+            Body::Notice { text, .. } if show::is_message(text) => is_told = true,
+            Body::Person { .. } | Body::Notice { .. } => return false,
+            Body::Ai { reply, .. } if is_told => return reply.calls().next().is_none(),
+            Body::Result { .. } if is_told => return tools::is_end(&path[..=at]),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// What the steps at the end are for. Small models lose sight of that when they get a long guide in between.

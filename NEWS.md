@@ -70,6 +70,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - The assistant does more with posts, notes and comments at home. It saves facts in the wiki, and adds tasks to people's to-do lists, events to the calendar, new people and organizations, and items to the shopping list. Everything it did is shown below the post, and you can undo it there.
 - Signing in to a website again takes fewer steps: your hub repeats them, so you only enter a password or code, approve in your app or use a passkey.
 - The assistant notes how a website works after it has used it, so it finds its way faster next time. Your hub checks that these notes contain nothing about you.
+- The assistant's helpers can message each other and the chat while they work, so what one finds out reaches the others in time. Your chats with the assistant can do the same: say “Tell the chat about the wedding that the date has changed”. You see each message in both chats.
 - Helpers use the model of the chat unless you name another one. To let a strong model plan and check while cheaper ones do the reading, add the skill “Orchestrator”.
 - See which AI model the assistant uses and switch it right there: for a group chat, a task, your suggestions, mail, photos and the wiki. In a group chat, everyone sees who switched and where messages are sent.
 - Share with any groups and people together, such as “Football, Parents and Emma”. The app shows by name who can see it in the end, and people who join one of the groups later can see it too.

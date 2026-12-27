@@ -1479,6 +1479,161 @@ async fn what_helpers_change_is_undone_with_the_rest() {
     hub.running.stop().await.unwrap();
 }
 
+/// What came in from other conversations of the assistant, as people see it.
+fn messages(details: &ConversationDetails) -> Vec<(&str, &str)> {
+    let messages = details.entries.iter().filter_map(|entry| match &entry.body {
+        EntryBody::Notice { text, report: Some(report), .. } if text.starts_with("Message from “") => {
+            Some((text.as_str(), report.as_str()))
+        }
+        _ => None,
+    });
+    messages.collect()
+}
+
+/// One needs to know something from another one while both work. Whoever answers after its report has nothing to report again.
+#[tokio::test]
+async fn helpers_write_to_each_other_and_to_the_chat() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let tell = |to: &str, text: &str, wait: bool| call("tell", json!({ "to": to, "text": text, "wait": wait }));
+    let model = model(&emil, 100_000, move |seen| {
+        let (last, is_hotel) = (seen.last(), seen.all().contains("find a hotel"));
+        match () {
+            () if last.contains("Plan the trip") => Say {
+                calls: vec![
+                    ("delegate", json!({ "title": "Flights", "task": "find a flight" })),
+                    ("delegate", json!({ "title": "Hotel", "task": "find a hotel" })),
+                ],
+                ..Say::default()
+            },
+            () if last.contains("Tell them about dinner") => tell("hotel", "Dinner is at ten", false),
+            () if last.contains("Dinner is at ten") => say(""),
+            // The one that looks for a hotel asks the wrong one first.
+            () if last.contains("find a hotel") => tell("Trains", "When do we land?", true),
+            () if last.contains("There is no “Trains”") => tell("Flights", "When do we land?", true),
+            () if last.contains("When do we land?") => tell("Hotel", "We land at nine", false),
+            () if last.contains("We land at nine") => call("tell", json!({ "text": "The hotel is by the sea" })),
+            () if last.contains("find a flight") => say("There is one in the evening."),
+            () if last.contains("“Hotel” is at work") => say(""),
+            () if last.contains("is at work") || last.contains("starts again") => {
+                say(if is_hotel { "There is a room from nine on." } else { "They know." })
+            }
+            () if last.contains("The hotel is by the sea") => say("By the sea!"),
+            () => say("OK"),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    ai.say(id, "Plan the trip").await.unwrap();
+    let is_done = |details: &ConversationDetails| {
+        let is_from = |name: &str| {
+            let is_it = |text: &str| text == format!("Helper “{name}” finished");
+            details.entries.iter().any(|entry| matches!(&entry.body, EntryBody::Notice { text, .. } if is_it(text)))
+        };
+        details.conversation.state == ConversationState::Idle && is_from("Flights") && is_from("Hotel")
+    };
+    let details = until(&ai, id, "both reports", is_done).await;
+    assert_eq!(messages(&details), [("Message from “Hotel”", "The hotel is by the sea")]);
+
+    let helpers = ai.helpers(id).await.unwrap();
+    let [flights, hotel] = [&helpers[0], &helpers[1]].map(|helper| helper.conversation.id);
+    let flights = until_idle(&ai, flights).await;
+    assert_eq!(messages(&flights), [("Message from “Hotel”", "When do we land?")]);
+    let details = until_idle(&ai, hotel).await;
+    assert_eq!(messages(&details), [("Message from “Flights”", "We land at nine")]);
+    let said = results(&details);
+    assert_eq!(said[0], ("There is no “Trains”. The helpers are “Flights”.".into(), true));
+    assert!(said[1].0.starts_with("“Flights” has got it, and there is something new for you."), "{said:?}");
+    let team = "You are the helper “Hotel”. The others have parts of their own: “Flights”.";
+    assert!(model.seen.lock().iter().any(|seen| seen.to_string().contains(team)));
+
+    // News while it has nothing to do. Nothing comes of it, so there is no other report.
+    ai.say(id, "Tell them about dinner").await.unwrap();
+    let has_read = |details: &ConversationDetails| messages(details).len() == 2 && has_stopped(details);
+    until(&ai, hotel, "that it has heard about dinner", has_read).await;
+    let details = until_idle(&ai, id).await;
+    let reports = |details: &ConversationDetails| {
+        let is_report = |entry: &&Entry| matches!(&entry.body, EntryBody::Notice { text, .. } if text.ends_with("finished"));
+        details.entries.iter().filter(is_report).count()
+    };
+    assert_eq!((reports(&details), answers(&details).pop().unwrap().as_str()), (2, "They know."));
+    hub.running.stop().await.unwrap();
+}
+
+/// In one chat of a person the assistant can write to another one of theirs, and to nobody else.
+#[tokio::test]
+async fn chats_write_to_each_other() {
+    let hub = TestHub::start().await;
+    let (emil, kim) = family(&hub).await;
+    let tell = |to: String, wait: bool| call("tell", json!({ "to": to, "text": "It is on 12 June now. Does that work?", "wait": wait }));
+    model(&emil, 100_000, move |seen| {
+        let last = seen.last();
+        match () {
+            () if last.contains("Ask in ") => tell(last.split("Ask in ").nth(1).unwrap().trim().to_owned(), true),
+            () if last.contains("Does that work?") => call("tell", json!({ "to": "Wedding", "text": "They can come" })),
+            () if last.contains("“Wedding” is at work") => say(""),
+            () if last.contains("They can come") => say("The caterer can come."),
+            () if seen.last_is_result() => say(&last),
+            () => say("OK"),
+        }
+    })
+    .await;
+    let named = async |ai: &Ai, title: &str| {
+        let id = new_chat(ai).await;
+        ai.say(id, "Hello").await.unwrap();
+        until_idle(ai, id).await;
+        ai.change(id, &ConversationChange { title: Some(title.into()), ..ConversationChange::default() }).await.unwrap();
+        id
+    };
+    let ai = emil.ai();
+    let (wedding, catering) = (named(&ai, "Wedding").await, named(&ai, "Catering").await);
+    let secret = named(&kim.ai(), "Secret").await;
+
+    ai.say(wedding, "Ask in catering").await.unwrap();
+    let has_heard = |details: &ConversationDetails| answers(details).last().is_some_and(|last| last.contains("caterer"));
+    let details = until(&ai, wedding, "the answer", has_heard).await;
+    assert_eq!(messages(&details), [("Message from “Catering”", "They can come")]);
+    let details = until_idle(&ai, catering).await;
+    assert_eq!(messages(&details), [("Message from “Wedding”", "It is on 12 June now. Does that work?")]);
+    assert_eq!(answers(&details), ["OK"]);
+
+    // What was said in one chat is only for them, so the other one is careful with it from now on.
+    let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
+    let private = "select private and groups = '{}' from conversations where id = $1";
+    assert!(sqlx::query_scalar::<_, bool>(private).bind(catering).fetch_one(&mut books).await.unwrap());
+
+    let mut fails = async |to: &str| {
+        ai.say(wedding, &format!("Ask in {to}")).await.unwrap();
+        let (why, failed) = results(&until_idle(&ai, wedding).await).pop().unwrap();
+        assert!(failed, "{why}");
+        why
+    };
+    for to in ["Secret".to_owned(), secret.to_string(), wedding.to_string()] {
+        let why = fails(&to).await;
+        assert!(why.starts_with(&format!("There is no “{to}”.")) && why.contains("“Catering”, id"), "{why}");
+        assert!(!why.contains("“Secret”, id"), "{why}");
+    }
+    named(&ai, "Catering").await;
+    let why = fails("Catering").await;
+    assert!(why.starts_with("There are several") && why.contains(&catering.to_string()), "{why}");
+
+    // Two that answer each other all the time cost money and get nowhere.
+    let many = "insert into inbox (conversation_id, origin, content, notice, quiet)
+        select $1, 'person', '[{\"type\": \"text\", \"text\": \"Message from “Wedding”\\n\\nHi\"}]', true, true
+        from generate_series(1, 30)";
+    sqlx::query(many).bind(catering).execute(&mut books).await.unwrap();
+    let why = fails(&catering.to_string()).await;
+    assert!(why.contains("30 times within an hour"), "{why}");
+
+    // Whoever has sent something from outside does not get to write to other chats this way.
+    let outside = "update conversations set from_outside = true where id = $1";
+    sqlx::query(outside).bind(wedding).execute(&mut books).await.unwrap();
+    let why = fails(&catering.to_string()).await;
+    assert_eq!(why, format!("There is no “{catering}”."));
+    hub.running.stop().await.unwrap();
+}
+
 /// A helper thinks like the chat that it works for, unless it is started with something else. It can be asked again, and
 /// whoever stops one of them does not stop the chat.
 #[tokio::test]
