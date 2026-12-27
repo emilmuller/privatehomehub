@@ -6014,8 +6014,9 @@ async fn the_person_allows_other_folders_when_it_needs_them() {
     let other = home.path().canonicalize().unwrap().join("bills");
     std::fs::create_dir_all(other.join("2026")).unwrap();
     std::fs::write(other.join("may.csv"), "may,12").unwrap();
-    let path = other.to_string_lossy().into_owned();
-    let calls = path.clone();
+    // Nobody writes a path like Windows does it for itself.
+    let shown = |path: &std::path::Path| path.to_str().unwrap().trim_start_matches(r"\\?\").to_owned();
+    let calls = shown(&other);
     model(&owner, 100_000, move |seen| {
         let calls = &calls;
         let write = |name: &str| call("write_file", json!({ "path": format!("{calls}/{name}"), "text": "june,3" }));
@@ -6042,14 +6043,14 @@ async fn the_person_allows_other_folders_when_it_needs_them() {
 
     let (question, about, details) = answered("Read", Answer::Deny { text: String::new() }).await;
     assert!(question.starts_with("Read may.csv in “bills” on"), "{question}");
-    assert_eq!(about, format!("{path}/may.csv"));
+    assert_eq!(about, shown(&other.join("may.csv")));
     assert!(!results(&details).last().unwrap().0.contains("may,12"));
     let (.., details) = answered("Read", Answer::AllowInConversation).await;
     assert!(results(&details).last().unwrap().0.contains("may,12"));
     // What is in it is allowed as well, but only to look.
     ai.say(id, "List").await.unwrap();
     let details = until_idle(&ai, id).await;
-    assert!(results(&details).last().unwrap().0.starts_with(&format!("[In {path}/2026]")));
+    assert!(results(&details).last().unwrap().0.starts_with(&format!("[In {}]", shown(&other.join("2026")))));
     let (question, about, details) = answered("Write", Answer::AllowOnce).await;
     assert!(question.starts_with("Write june.csv in “2026” on") && about.ends_with("june,3"), "{question} {about}");
     let file = other.join("2026/june.csv");
@@ -6060,7 +6061,7 @@ async fn the_person_allows_other_folders_when_it_needs_them() {
         EntryBody::Result { changed_on, .. } => Some(changed_on.clone()),
         _ => None,
     });
-    assert_eq!(changed.flatten().expect("where it was").folder, format!("{path}/2026"));
+    assert_eq!(changed.flatten().expect("where it was").folder, shown(&other.join("2026")));
     app.abort();
 }
 
