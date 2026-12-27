@@ -6,7 +6,7 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use common::{TestHub, connect, family, form, hears, owner, password_link, refusal, sees};
+use common::{TestHub, connect, family, form, hears, owner, password_link, refusal, role, sees};
 use futures::StreamExt;
 use hub_client::{
     Error, Hub as FoundHub, ItIsMe, SavedSession, Session,
@@ -16,6 +16,7 @@ use hub_client::{
     },
 };
 use hub_home::rooms::Kept;
+use hub_server::{Config, Maintenance, WayBack};
 use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
@@ -371,6 +372,38 @@ async fn a_code_gets_in_on_a_shared_device() {
     other.choose_code("9876").await.unwrap();
     other.forget_code().await.unwrap();
     assert!(!other.has_code() && !other.save().has_code());
+    hub.running.stop().await.unwrap();
+}
+
+/// Somebody at the hub's computer does not disturb those who work with their assistant at that moment.
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_next_to_a_running_hub_take_no_rooms_away() {
+    let hub = TestHub::start().await;
+    let session = owner(&hub).await;
+    hub.assists(None, "create table lists (title text); insert into lists values ('Shoes')").await;
+    let admin = role(hub.folder.path(), "admin", "hub_admin").database("postgres");
+    let mut admin = connect(&admin).await;
+    let mut rooms = async || -> Vec<String> {
+        let rooms = "select format('%s %s', datname, oid) from pg_database where datname like 'room%' order by datname";
+        sqlx::query_scalar(rooms).fetch_all(&mut admin).await.unwrap()
+    };
+    let before = rooms().await;
+    assert!(before.len() > 1, "{before:?}");
+
+    let config = Config { listen: hub.running.address, ..hub.config.clone() };
+    for name in ["One", "Two", "Three"] {
+        let maintenance = Maintenance::open(&config).await.unwrap();
+        let point = maintenance.create_restore_point(name).await.unwrap();
+        assert!(matches!(maintenance.recover("emil").await.unwrap(), WayBack::Code { .. }));
+        session.add_person(name).await.unwrap();
+        maintenance.restore(point.id).await.unwrap();
+        assert!(session.people().await.unwrap().iter().all(|one| one.person.name != name));
+        maintenance.close().await.unwrap();
+    }
+    // The hub can have made more of them in the meantime.
+    let after = rooms().await;
+    assert!(before.iter().all(|room| after.contains(room)), "{before:?} {after:?}");
+    assert_eq!(hub.finds::<String>(None, "select title from lists").await, "Shoes");
     hub.running.stop().await.unwrap();
 }
 

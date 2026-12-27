@@ -413,6 +413,35 @@ impl Rooms {
     }
 }
 
+impl Home {
+    /// What this audience sees, for a command next to a hub that may be running. It only connects to what the hub has set
+    /// up. Setting it up once more would get in the way of the hub, and end the rooms that somebody is in.
+    pub fn beside(
+        admin: &PgConnectOptions,
+        password: impl Fn(&str) -> sqlx::Result<String>,
+        audience: Uuid,
+    ) -> Result<Self> {
+        let login = login(audience);
+        let secret = password(&login)?;
+        let database = Database { name: HUB, role: &login, password: &secret, max_connections: 20 };
+        Ok(Self {
+            pool: database.pool(admin),
+            needed: Arc::default(),
+            brought: Arc::default(),
+            for_people: Arc::default(),
+            unkept: Arc::default(),
+            place: Place::Seen { by: audience, rooms: None },
+            _tasks: Arc::new(Tasks::none()),
+        })
+    }
+
+    /// Whether a hub has set up its database there.
+    pub async fn is_set_up(administrator: &PgPool) -> Result<bool> {
+        let is_there = "select exists (select from pg_database where datname = $1)";
+        Ok(sqlx::query_scalar(is_there).bind(HUB).fetch_one(administrator).await?)
+    }
+}
+
 impl Template {
     /// How its tables are made. The first one who asks makes it, if it is not there yet.
     async fn shape(&self) -> Result<Arc<HubShape>> {
