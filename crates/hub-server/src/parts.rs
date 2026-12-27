@@ -188,6 +188,7 @@ impl App {
             live: live.clone(),
             journal: journal.clone(),
             only_public_web: only_public,
+            pretend_web: config.pretend_web,
             browser_folder: data.join("browser"),
             calendar_providers: calendar_providers.clone(),
             ties: contacts.ties().clone(),

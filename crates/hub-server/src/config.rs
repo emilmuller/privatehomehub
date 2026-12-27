@@ -133,6 +133,10 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_ISSUE_SERVICE", global = true, hide = true, value_name = "URL")]
     pub issue_service: Option<String>,
 
+    /// Let the AI open the made-up websites that this computer has on this port.
+    #[arg(long, env = "HOMEHUB_PRETEND_WEB", global = true, hide = true, value_name = "PORT")]
+    pub pretend_web: Option<u16>,
+
     /// Use these mail servers, as `127.0.0.1:1143/127.0.0.1:1587`, for made-up addresses such as `me@post.example`, and
     /// without encryption. The first one speaks IMAP and the second one SMTP. All other mailboxes are where they really
     /// are.
@@ -218,6 +222,7 @@ impl Config {
             logo_service,
             sign_in_service,
             issue_service,
+            pretend_web,
             mail_service,
             map,
             between_homes: _,
@@ -245,6 +250,7 @@ impl Config {
         arguments.extend(logo_service.iter().map(|address| format!("--logo-service={address}")));
         arguments.extend(sign_in_service.iter().map(|address| format!("--sign-in-service={address}")));
         arguments.extend(issue_service.iter().map(|address| format!("--issue-service={address}")));
+        arguments.extend(pretend_web.iter().map(|port| format!("--pretend-web={port}")));
         arguments.extend(mail_service.iter().map(|servers| format!("--mail-service={servers}")));
         arguments.extend(map.iter().map(|address| format!("--map={address}")));
         let switches = [
