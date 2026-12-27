@@ -184,6 +184,13 @@ public static class Hub {
         var r = e.Current.BoundingRectangle; if (r.IsEmpty) continue;
         said.AppendFormat("{0} \"{1}\" at {2},{3} {4}x{5}\n", e.Current.ControlType.ProgrammaticName.Replace("ControlType.", ""), name.Length > 90 ? name.Substring(0, 90) : name, (int)r.Left, (int)r.Top, (int)r.Width, (int)r.Height); } catch { } } }
     return said.ToString(); }
+  // What stands in the fields, and what has the keyboard.
+  public static string Fields() {
+    var said = new StringBuilder();
+    foreach (var top in Windows()) foreach (AutomationElement e in top.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.IsValuePatternAvailableProperty, true))) { try {
+      said.AppendFormat("{0}=\"{1}\"{2}; ", e.Current.Name, ((ValuePattern)e.GetCurrentPattern(ValuePattern.Pattern)).Current.Value, e.Current.HasKeyboardFocus ? " (keyboard)" : ""); } catch { } }
+    try { var f = AutomationElement.FocusedElement; said.AppendFormat("keyboard at {0} \"{1}\"", f.Current.ControlType.ProgrammaticName, f.Current.Name); } catch { }
+    return said.ToString(); }
   // The middle of the first one that is called exactly this.
   public static int[] At(string name, string title) {
     foreach (var top in Windows()) { string at; try { at = top.Current.Name; } catch { continue; } if (at.IndexOf(title, StringComparison.OrdinalIgnoreCase) < 0) continue;
@@ -197,6 +204,9 @@ function Press($name, $title = '') { $p = [Hub]::At($name, $title); if (!$p) { "
 $env:HOMEHUB_SIGN_IN = 'bob:123'
 
 # Type is Get-Content to PowerShell.
+function Note($what) { "::notice::$what" -replace "`r?`n", ' / ' }
+# Into the field with this name, whatever has the keyboard.
+function Into($name, $words) { $p = [Hub]::At($name, ''); if (!$p) { Fail "no field: $name" }; [Win]::Click($p[0], $p[1]); Wait 0.3; Keys $words }
 function Keys($words) { [System.Windows.Forms.SendKeys]::SendWait($words); Wait 0.4 }
 function Page($name) { $env:HOMEHUB_APP_DATA = "$env:RUNNER_TEMP\app"; Start-Process "$PWD\programs\homehub.exe" -ArgumentList "--open $name"; Wait 4 }
 function Log($lines = 15) { "--- log"; Get-Content "$env:RUNNER_TEMP\app.txt" -Tail $lines; "--- errors"; Get-Content "$env:RUNNER_TEMP\app-errors.txt" -Tail 8 }
@@ -219,8 +229,8 @@ function Texts { ([regex]::Matches((Says), '"([^"]*)" at') | % { $_.Groups[1].Va
 function Fail($what) {
   "::error::$what"; $what | Add-Content "$env:LOOK_OUT\failed.txt"; Shot "failed-$PID"
   $windows = ([Win]::List() -split "`n" | ? { $_ -notmatch 'Shell_|Progman|WorkerW' } | % { $_.Trim() }) -join ' / '
-  $log = (Get-Content "$env:RUNNER_TEMP\app.txt", "$env:RUNNER_TEMP\app-errors.txt" -ErrorAction SilentlyContinue | ? { $_ -match 'ERROR|panicked' } | Select-Object -Last 4) -join ' / '
-  "::notice::$(Running). In front: $([Win]::GetForegroundWindow()). Windows: $windows. Log: $log"
+  $log = (Get-Content "$env:RUNNER_TEMP\app.txt", "$env:RUNNER_TEMP\app-errors.txt" -ErrorAction SilentlyContinue | ? { $_ -match 'WARN|ERROR|panicked' -and $_ -notmatch 'not-installed|with video' } | Select-Object -Last 6) -join ' / '
+  Note "$(Running). Fields: $([Hub]::Fields()). Windows: $windows. Log: $log"
   exit 1
 }
 function Shows($words, $seconds = 15) {

@@ -1,6 +1,10 @@
 . .\look\tools.ps1
 App 'app2'; Shot 4-start
-Keys '127.0.0.1:7444{ENTER}'; Shows 'Forgot your password?'; Shot 4-sign-in
+Note "at first: $([Hub]::Fields())"
+Keys '127.0.0.1:7444'; Note "typed: $([Hub]::Fields())"
+if (!([Hub]::Fields() -match '7444')) { Into 'Invitation or address' '127.0.0.1:7444'; Note "clicked and typed: $([Hub]::Fields())" }
+Keys '{ENTER}'; Wait 3; Note "after Enter: $([Hub]::Fields())"
+Shows 'Forgot your password?'; Shot 4-sign-in
 Keys 'bob'; PressLike 'Forgot your password?'; Shows "I don't have a recovery code"; Shot 4-forgot
 PressLike "I don't have a recovery code"; Wait 2; Shot 4-help
 # A wrong code opens nothing.
