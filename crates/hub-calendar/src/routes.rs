@@ -89,6 +89,7 @@ impl From<CalendarError> for ApiError {
             CalendarError::Home(error) => error.into(),
             CalendarError::Homes(error) => error.into(),
             CalendarError::Contacts(error) => error.into(),
+            CalendarError::Attachments(error) => error.into(),
             CalendarError::Database(error) => error.into(),
         }
     }
@@ -260,9 +261,9 @@ async fn add_event(
     State(calendars): State<Calendars>,
     me: SignedIn,
     Query(place): Query<Place>,
-    Body(details): Body<EventDetails>,
+    Body(event): Body<NewEvent>,
 ) -> Result<(StatusCode, Json<Event>)> {
-    let event = calendars.add_event(viewer(&me), details, &place.zone()?).await?;
+    let event = calendars.add_event(viewer(&me), event, &place.zone()?).await?;
     Ok((StatusCode::CREATED, Json(event)))
 }
 

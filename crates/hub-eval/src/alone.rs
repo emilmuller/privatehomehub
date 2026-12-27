@@ -87,7 +87,6 @@ pub async fn event_details(
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     })
 }

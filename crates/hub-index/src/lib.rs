@@ -223,6 +223,11 @@ impl Index {
         self.0.sources.read().iter().find(|s| s.name() == name).cloned()
     }
 
+    /// What this part of the hub is called, for as long as the program runs. Nothing if there is no such part.
+    pub fn name_of(&self, source: &str) -> Option<&'static str> {
+        self.source(source).map(|source| source.name())
+    }
+
     /// The model that reads what is new.
     fn reading(&self) -> Option<Arc<dyn Model>> {
         self.0.models.read().reading.clone()

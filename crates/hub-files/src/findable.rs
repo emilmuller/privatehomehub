@@ -190,7 +190,8 @@ impl Files {
             .await?)
     }
 
-    async fn things(&self, audience: Uuid, ids: &[Uuid]) -> Result<Vec<Thing>> {
+    /// With what is written in them, or only with what they are called.
+    async fn things(&self, audience: Uuid, ids: &[Uuid], with_text: bool) -> Result<Vec<Thing>> {
         let rows: Vec<Row> = sqlx::query_as(findable!("f.*", "where f.audience = $1 and f.id = any($2)"))
             .bind(audience)
             .bind(ids)
@@ -201,7 +202,7 @@ impl Files {
              from items i join text_parts p on p.source = i.blob where i.id = any($1)
              group by i.id, p.page order by i.id, p.page",
         )
-        .bind(ids)
+        .bind(if with_text { ids } else { &[] })
         .fetch_all(&self.0.pool)
         .await?;
         let mut written: HashMap<Uuid, Vec<Part>> = HashMap::new();
@@ -313,7 +314,14 @@ impl Source for Files {
     fn read<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>> {
         Box::pin(async move {
             let Some(audience) = self.audience_for(audience).await? else { return Ok(Vec::new()) };
-            Ok(self.things(audience, ids).await?)
+            Ok(self.things(audience, ids, true).await?)
+        })
+    }
+
+    fn name_them<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>> {
+        Box::pin(async move {
+            let Some(audience) = self.audience_for(audience).await? else { return Ok(Vec::new()) };
+            Ok(self.things(audience, ids, false).await?)
         })
     }
 

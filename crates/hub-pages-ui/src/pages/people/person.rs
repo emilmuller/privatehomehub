@@ -10,10 +10,11 @@ use hub_app::{
     AccessChip, Account, AskHub, Fact as AccessFact, HomePeople, InTab, Loaded, Sign, Thing, failure,
     words::{capital, until},
 };
+use hub_attachments_ui::AttachmentList;
 use hub_calendar_ui::{With, next_with};
 use hub_client::Birthday;
 use hub_client::protocol::{
-    Audience, InviteCreated, PersonSummary, Role, about::Fact, contacts::Contacts, wiki::WikiCard,
+    Audience, InviteCreated, PersonSummary, Role, about::Fact, contacts::Contacts, search::Named, wiki::WikiCard,
 };
 use hub_elements_ui::{Additions, additions};
 use hub_files_ui::{Shown, choose_picture, photos_of};
@@ -27,7 +28,7 @@ use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
 use super::{
-    PEOPLE, TOPICS,
+    PEOPLE, TOPICS, attached,
     care::{self, Care, Change},
     child::{self, Child},
     facts, first_name,
@@ -60,6 +61,7 @@ pub struct Person {
     wiki: Loaded<Vec<WikiCard>>,
     next: Entity<With>,
     photos: Entity<Shown>,
+    attachments: Entity<AttachmentList>,
     where_is: Entity<WhereIs>,
     /// What programs of this home add to every person.
     additions: Entity<Additions>,
@@ -121,6 +123,7 @@ impl Person {
             wiki: Loaded::Loading,
             next: next_with(id, cx),
             photos: photos_of(id, cx),
+            attachments: AttachmentList::new(Named::thing(id), Audience::Home, cx),
             where_is: cx.new(|cx| WhereIs::new(id, cx)),
             additions,
             share: cx.new(|cx| ShareWith::new(id, cx)),
@@ -468,6 +471,7 @@ impl Render for Person {
                 .child(smooth("ways").in_gap(px(28.)).children(ways))
                 .child(smooth("facts").in_gap(px(28.)).children(facts))
                 .child(smooth("wiki").in_gap(px(28.)).children(wiki))
+                .child(attached(&self.attachments, cx))
                 .child(smooth("additions").in_gap(px(28.)).children(additions))
                 .child(smooth("child").in_gap(px(28.)).children(child))
                 .child(smooth("next").child(self.next.clone()))

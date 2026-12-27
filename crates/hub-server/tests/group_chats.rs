@@ -227,7 +227,6 @@ async fn the_ai_in_the_chat_of_a_group_knows_what_the_group_has() {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     };
     emil.add_event(&cake).await.unwrap();

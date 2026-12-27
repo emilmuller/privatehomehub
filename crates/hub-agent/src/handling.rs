@@ -122,7 +122,9 @@ understand what it means for them, read what is attached, compare it with what t
 be days for the calendar, something to add to a list, an answer to prepare, or something to look up. These are examples and not a \
 list to go through.
 - Keep what they will want to find again: a document such as a ticket, a contract or a bill in their files, and a fact that will \
-matter again on the right page of their own wiki, with the {noun} as its source. Leave out what is only for the moment.
+matter again on the right page of their own wiki, with the {noun} as its source. Attach the document to what it is for, so that they \
+have it at hand there: a ticket to its event, a bill to its to-do. If there is no document, attach the {noun}. Leave out what is \
+only for the moment.
 - If it only says that something is new where they have to sign in, look there with visit_site, and do what follows from what it \
 says there, such as adding the appointment to the calendar. Name the site as people know it. Never take a link or an address \
 from the {noun}, and do not go there if they would not miss anything. The hub asks them first, so do not tell them to sign in themselves.

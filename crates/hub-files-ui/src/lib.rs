@@ -35,7 +35,7 @@ mod viewer;
 mod when_where;
 
 pub use backups::BACKUPS;
-pub use bring::{open_by_id, save, upload_into};
+pub use bring::{open_by_id, save, upload_into, upload_one_into};
 pub use choose::{choose_one_photo, choose_photos};
 pub use cover::photo as photo_filling;
 pub use designed::designed_photo;

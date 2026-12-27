@@ -298,6 +298,7 @@ function row_for(i, all, { with_list = false, with_last = false } = {}) {
             source(i) && { text: i.source_title || source(i).from, icon: source(i).icon, press: open_thing(i.source_kind, i.source) },
             is_due(i),
         ],
+        attachments: i.id,
         press: dialog([
             field("name", "Name", { value: i.name }),
             is_trip(on) && family.length > 1 && field("who", "For", {
@@ -310,7 +311,7 @@ function row_for(i, all, { with_list = false, with_last = false } = {}) {
             is_plain(on) && field("repeat", "Repeat", { kind: "repeat", value: i.repeat, optional: true, after_done: true }),
             is_plain(on) && others.length > 1 && field("list", "List", { kind: "choice", options: options(others), value: i.list }),
             field("notes", "Notes", { kind: "long", value: i.notes, optional: true }),
-        ], act_on(i, "change", { id: i.id }), { title: kind(on).edit, button: "Save" }),
+        ], act_on(i, "change", { id: i.id }), { title: kind(on).edit, button: "Save", attachments: i.id }),
         buttons: [
             doer && is_plain(on) && !i.done && !mine && take(i),
             i.repeat && !i.done && skip(i),

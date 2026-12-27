@@ -122,7 +122,6 @@ pub struct Row {
     pub version: i64,
     pub updated_at: Timestamp,
     pub people: Vec<Participant>,
-    pub about: Vec<Uuid>,
     pub meeting: Option<Uuid>,
 }
 
@@ -153,7 +152,6 @@ impl Row {
             version: 1,
             updated_at: Timestamp::now(),
             people: vec![],
-            about: vec![],
             meeting: None,
         };
         row.set(details);
@@ -174,7 +172,6 @@ impl Row {
         self.status = details.status;
         self.reminders = details.reminders;
         self.people = details.people;
-        self.about = details.about;
         self.meeting = details.meeting;
     }
 
@@ -213,7 +210,6 @@ impl Row {
             reminders: self.reminders.clone(),
             people: self.people.clone(),
             guests: None,
-            about: self.about.clone(),
             meeting: self.meeting,
         }
     }
@@ -240,10 +236,7 @@ const EVENT: &str = "select e.id, to_jsonb(e) || jsonb_build_object(
             select jsonb_agg(jsonb_build_object('person', l.from_id, 'reply', coalesce(l.attributes->>'reply', 'waiting'))
                 order by l.created_at, l.id)
             from links l join entities p on p.id = l.from_id
-            where l.to_id = e.id and l.relation = 'attends' and p.kind <> 'contact'), '[]'),
-        'about', coalesce((
-            select jsonb_agg(l.to_id order by l.created_at, l.id)
-            from links l where l.from_id = e.id and l.relation = 'is about'), '[]'))
+            where l.to_id = e.id and l.relation = 'attends' and p.kind <> 'contact'), '[]'))
     from events e join entities n on n.id = e.id";
 
 const CALENDAR: &str = "select c.id, to_jsonb(c) || jsonb_build_object('name', n.name)
@@ -903,10 +896,8 @@ fn steps(change: &Change) -> (Vec<&'static str>, Value) {
     };
     let is_new = matches!(change, Change::Add(_));
     let people = if is_new { &[ADD_PEOPLE][..] } else { &[REMOVE_PEOPLE, ADD_PEOPLE] };
-    let things = if is_new { &[ADD_THINGS][..] } else { &[REMOVE_THINGS, ADD_THINGS] };
     let people = if is_new && row.people.is_empty() { &[] } else { people };
-    let things = if is_new && row.about.is_empty() { &[] } else { things };
-    ([first, people, things].concat(), json!(row))
+    ([first, people].concat(), json!(row))
 }
 
 const ADD_NAME: &str =
@@ -933,8 +924,8 @@ const CHANGE_NAME: &str =
 
 const DELETE_EVENT: &str = "delete from events where id = ($1::jsonb->>'id')::uuid";
 
-// These bring the links of an event in line with it. Links to things that do not exist are left out. Which contacts come is
-// for `guests` to say.
+// These bring the links of an event in line with it. Links to people who do not exist are left out. Which contacts come is
+// for `guests` to say, and what is attached is in `hub-attachments`.
 const REMOVE_PEOPLE: &str = "delete from links where to_id = ($1::jsonb->>'id')::uuid and relation = 'attends'
          and from_id not in (select id from entities where kind = 'contact')
          and from_id not in (select (p->>'person')::uuid from jsonb_array_elements($1::jsonb->'people') p)";
@@ -943,14 +934,6 @@ const ADD_PEOPLE: &str = "insert into links (from_id, relation, to_id, attribute
      select n.id, 'attends', ($1::jsonb->>'id')::uuid, jsonb_build_object('reply', p->>'reply')
      from jsonb_array_elements($1::jsonb->'people') p join entities n on n.id = (p->>'person')::uuid
      on conflict (from_id, relation, to_id) do update set attributes = links.attributes || excluded.attributes";
-
-const REMOVE_THINGS: &str = "delete from links where from_id = ($1::jsonb->>'id')::uuid and relation = 'is about'
-         and to_id not in (select a::uuid from jsonb_array_elements_text($1::jsonb->'about') a)";
-
-const ADD_THINGS: &str = "insert into links (from_id, relation, to_id)
-     select ($1::jsonb->>'id')::uuid, 'is about', n.id
-     from jsonb_array_elements_text($1::jsonb->'about') a join entities n on n.id = a::uuid
-     on conflict do nothing";
 
 /// An event and the changed occurrences that would be deleted with it.
 async fn whole(tx: &mut PgConnection, id: Uuid) -> Result<Whole> {

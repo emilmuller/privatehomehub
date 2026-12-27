@@ -102,7 +102,7 @@ pub fn merge(
                 (row.id, row.version, row.created_by, row.updated_at) =
                     (now.id, now.version, now.created_by, now.updated_at);
                 (row.file, row.color, row.icon) = (now.file.clone(), now.color.clone(), now.icon.clone());
-                (row.people, row.about, row.meeting) = (now.people.clone(), now.about.clone(), now.meeting);
+                (row.people, row.meeting) = (now.people.clone(), now.meeting);
                 is_same &= differences(&row, new).is_empty();
                 if place.1.is_none() {
                     events[place.0] = row.id;

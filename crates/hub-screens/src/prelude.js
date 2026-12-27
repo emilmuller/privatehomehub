@@ -161,6 +161,7 @@
         agenda: (from, until, more = {}) => ({ part: 'agenda', from, until, ...more }),
         photos: (which, more) => ({ part: 'photos', ...found(which), ...more }),
         files: (which, more) => ({ part: 'files', ...found(which), ...more }),
+        attachments: (id, more = {}) => ({ part: 'attachments', id, ...more }),
         devices: (which = {}, more) => ({ part: 'devices', ...(Array.isArray(which) ? { ids: which } : which), ...more }),
         drawing: (svg, about = '') => ({ part: 'drawing', svg, about }),
         on_device,

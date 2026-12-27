@@ -23,7 +23,11 @@ use hub_views::files::{
 use uuid::Uuid;
 
 use super::{Explorer, Renaming, keys::keys, open_document, source_of};
-use crate::{on_desktop::show_on_desktop, organizer::Organizer, pictures::{open_elsewhere, open_file}};
+use crate::{
+    on_desktop::show_on_desktop,
+    organizer::Organizer,
+    pictures::{open_elsewhere, open_file},
+};
 
 pub fn icon(deed: Deed) -> Icon {
     match deed {

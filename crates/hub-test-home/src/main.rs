@@ -6,6 +6,7 @@
 
 mod access;
 mod apps;
+mod attachments;
 mod calendar;
 mod chats;
 mod clinic;
@@ -256,6 +257,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     posts::write_all(family).await?;
     files::add(family, &data.join("papers")).await?;
     files::tell_story(&family.bob, data).await?;
+    attachments::add(family).await?;
     letters::hand_in(family, &data.join("letters")).await?;
     keepsakes::keep(family, &data.join("papers")).await?;
     mail::fill(family, post, &samples).await?;

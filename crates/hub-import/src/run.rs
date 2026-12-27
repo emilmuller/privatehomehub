@@ -17,11 +17,14 @@ use hub_client::{
     protocol::{
         Audience, Bytes, FileKind, History, NewFolder, NewNote, NewPost, NewUpload, Note, NoteStays, Post, TreeItem,
         UploadState,
+        attachments::{ChangeAttachments, WithAttachments},
         data::{ChatCopy, DataCopy},
         safe_name,
+        search::Named,
         wiki::{SaveWikiPage, WikiPage},
     },
 };
+use hub_words::count;
 use jiff::{
     Timestamp,
     civil::{Date, Time},
@@ -265,6 +268,11 @@ impl Import {
                 let brought = self.posts(posts).await;
                 self.note("Posts", brought)?;
             }
+        }
+        // These refer to all that came before.
+        for attachments in &self.found.things.attachments {
+            let brought = self.attachments(attachments).await;
+            self.note("Attachments", brought)?;
         }
         if let Err(error) = self.journal.finish() {
             tracing::debug!("The import could not tidy up: {error}");
@@ -597,11 +605,13 @@ impl Import {
         let pages: Vec<WikiPage> =
             serde_json::from_str(&self.of_a_hub(wiki.file).await?).map_err(|_| Error::Protocol)?;
         let there = patiently!(self, self.session.wiki().await)?;
-        let mut there: HashSet<(String, String)> =
-            there.into_iter().map(|card| (card.folder.to_lowercase(), card.name.to_lowercase())).collect();
+        let mut there: HashMap<(String, String), Uuid> =
+            there.into_iter().map(|card| ((card.folder.to_lowercase(), card.name.to_lowercase()), card.id)).collect();
         for page in pages {
             let card = &page.card;
-            if !there.insert((card.folder.to_lowercase(), card.name.to_lowercase())) {
+            let name = (card.folder.to_lowercase(), card.name.to_lowercase());
+            if let Some(same) = there.get(&name) {
+                self.knows(Some(card.id), Some(*same));
                 continue;
             }
             let new = SaveWikiPage {
@@ -619,7 +629,9 @@ impl Import {
                 sources: vec![],
             };
             let saved = patiently!(self, self.session.save_wiki_page(&new).await);
-            if self.note(&card.name, saved)?.is_some() {
+            if let Some(saved) = self.note(&card.name, saved)? {
+                self.knows(Some(card.id), Some(saved.page.card.id));
+                there.insert(name, saved.page.card.id);
                 self.tell(|progress| progress.outcome.pages += 1);
             }
         }
@@ -665,6 +677,30 @@ impl Import {
             if self.note(&name, written)?.is_some() {
                 self.tell(|progress| progress.outcome.posts += 1);
             }
+        }
+        Ok(())
+    }
+
+    /// Attaches again what was attached. Both have to be here for that. What gets another id here, such as an email that
+    /// this hub fetches itself, is not found.
+    async fn attachments(&self, all: &Several) -> Result<(), Error> {
+        self.tell(|progress| progress.now = "Attachments".into());
+        let all: Vec<WithAttachments> =
+            serde_json::from_str(&self.of_a_hub(all.file).await?).map_err(|_| Error::Protocol)?;
+        let mut missing = 0_u64;
+        for WithAttachments { thing, attachments } in all {
+            let to = Named { source: thing.source, id: thing.id };
+            for attachment in attachments {
+                let add = ChangeAttachments::add([attachment.what.itself()]);
+                match patiently!(self, self.session.change_attachments(&to, &add).await) {
+                    Err(error) if error.is_not_found() => missing += 1,
+                    attached => drop(self.note(&thing.title, attached)?),
+                }
+            }
+        }
+        if missing > 0 {
+            let words = format!("{} couldn't be added because the item isn't on this hub", count(missing));
+            self.tell(|progress| progress.outcome.failed.push(("Attachments".into(), words)));
         }
         Ok(())
     }

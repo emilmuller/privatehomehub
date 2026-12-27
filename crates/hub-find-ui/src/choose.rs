@@ -21,7 +21,7 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Field, Icon, Kind, Notice, Scrolls, Segmented, StyledText, Tone, close_dialog, high,
     open_dialog, progress_ring, smooth,
 };
-use hub_views::search::{SOURCES, is_address};
+use hub_views::search::{Filter, SOURCES, is_address};
 use jiff::Timestamp;
 
 use crate::line;
@@ -53,28 +53,48 @@ pub enum Chosen {
 
 type Take = Rc<dyn Fn(Chosen, &mut App) -> Task<Result<(), Error>>>;
 
-/// Asks for a source for a page of the wiki that these people read. The dialog stays until `take` is done with it, and says
-/// what went wrong.
+/// What somebody can choose from, and what for.
+#[derive(Clone, Copy)]
+pub struct Choice {
+    /// The title of the dialog.
+    pub title: &'static str,
+    /// What they can look for alone.
+    pub filters: &'static [Filter],
+    /// Only what a page of the wiki can be based on that these people read.
+    pub source_for: Option<Audience>,
+}
+
+/// Asks for a source for a page of the wiki that these people read.
 pub fn choose_source(
     page: Audience,
     take: impl Fn(Chosen, &mut App) -> Task<Result<(), Error>> + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
+    choose(Choice { title: "Add source", filters: &SOURCES, source_for: Some(page) }, take, window, cx);
+}
+
+/// Asks for one thing. The dialog stays until `take` is done with it, and says what went wrong.
+pub fn choose(
+    from: Choice,
+    take: impl Fn(Chosen, &mut App) -> Task<Result<(), Error>> + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let take: Take = Rc::new(take);
     let make = move |window: &mut Window, cx: &mut App| {
-        let choosing = cx.new(|cx| Choosing::new(page, take, window, cx));
+        let choosing = cx.new(|cx| Choosing::new(from, take, window, cx));
         let focus = choosing.read(cx).words.focus_handle(cx);
         Asked::focused(choosing, focus)
     };
-    open_dialog("Add source", WIDTH, make, window, cx);
+    open_dialog(from.title, WIDTH, make, window, cx);
 }
 
 struct Choosing {
-    page: Audience,
+    from: Choice,
     take: Take,
     words: Entity<InputState>,
-    /// Which of the [`SOURCES`].
+    /// Which of the filters.
     filter: usize,
     found: Finds,
     is_loading: bool,
@@ -89,7 +109,7 @@ struct Choosing {
 }
 
 impl Choosing {
-    fn new(page: Audience, take: Take, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(from: Choice, take: Take, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let words = cx.new(|cx| InputState::new(window, cx).placeholder("Search, or paste a web address"));
         cx.subscribe_in(&words, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => this.look(cx),
@@ -98,7 +118,7 @@ impl Choosing {
         })
         .detach();
         let mut this = Self {
-            page,
+            from,
             take,
             words,
             filter: 0,
@@ -125,11 +145,11 @@ impl Choosing {
         let is_empty = text.is_empty();
         Find {
             text,
-            kinds: SOURCES[self.filter].kinds(),
+            kinds: self.from.filters[self.filter].kinds(),
             until: is_empty.then(Timestamp::now),
             is_newest_first: is_empty,
             most: AT_FIRST,
-            source_for: Some(self.page),
+            source_for: self.from.source_for,
             ..Find::default()
         }
     }
@@ -228,7 +248,7 @@ impl Choosing {
         if is_taken {
             hit.note = "Adding…".into();
         }
-        line(("source", at), &hit, self.at == at, &self.shelf, cx)
+        line(("thing", at), &hit, self.at == at, &self.shelf, cx)
             .cursor_pointer()
             .when(self.taking.is_some() && !is_taken, |this| this.opacity(0.5))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
@@ -265,7 +285,7 @@ impl Choosing {
                 .child(more.disabled(self.is_loading).on_click(cx.listener(|this, _, _, cx| this.find_more(cx))))
         });
         div()
-            .id("sources")
+            .id("things")
             .h(high(HEIGHT))
             .mx(px(-12.))
             .flex()
@@ -281,8 +301,8 @@ impl Choosing {
 impl Render for Choosing {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.weak_entity();
-        let names = SOURCES.iter().map(|filter| filter.name.into()).collect();
-        let filters = Segmented::of("source-kinds", names, self.filter, move |filter, _, cx| {
+        let names = self.from.filters.iter().map(|filter| filter.name.into()).collect();
+        let filters = Segmented::of("kinds", names, self.filter, move |filter, _, cx| {
             let _ = this.update(cx, |this, cx| {
                 (this.filter, this.found) = (filter, Finds::default());
                 this.look(cx);
@@ -298,7 +318,7 @@ impl Render for Choosing {
             .gap(px(12.))
             .child(Field::new(&self.words, "Search").bare().icon(Icon::Search))
             .child(div().flex().child(filters))
-            .child(smooth("source-trouble").in_gap(px(12.)).children(trouble))
+            .child(smooth("choose-trouble").in_gap(px(12.)).children(trouble))
             .child(self.list(cx))
     }
 }

@@ -173,7 +173,11 @@ impl Trouble {
         Self { words: words.into(), tone, is_known: false }
     }
 
-    fn canceled() -> Self {
+    pub fn of(error: &Error, cx: &mut App) -> Self {
+        Self::new(failure(error, cx), Tone::Critical)
+    }
+
+    pub fn canceled() -> Self {
         Self { is_known: true, ..Self::new("Canceled", Tone::Caution) }
     }
 

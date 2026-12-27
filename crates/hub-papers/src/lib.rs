@@ -27,14 +27,17 @@ use std::{panic::AssertUnwindSafe, sync::Arc, time::Duration};
 use anyhow::anyhow;
 use futures::{FutureExt, StreamExt, TryStreamExt, stream::FuturesUnordered};
 use hub_ai::{Message, Reply, ToolDefinition};
+use hub_attachments::{Attachments, AttachmentsError};
 use hub_calendar::{CalendarError, Calendars, Viewer};
 use hub_files::{Files, FilesError};
 use hub_home::{Asking, Home, HomeError, PrivateHomes};
 use hub_protocol::{
     Audience, ChangeFile, Destination, FileKind, NewFolder,
-    calendar::{DeleteEvent, EditEvent, EventDetails, Scope},
+    attachments::{Attachable, ChangeAttachments},
+    calendar::{DeleteEvent, Scope},
     notices::{Thing, ThingKind},
     papers::{Accept, Original, Page, Paper, PaperState, Proposal, ProposalState, Suggested},
+    search::Named,
     to_dos::{NewTask, Source},
 };
 use hub_to_dos::{ToDoError, ToDos};
@@ -76,6 +79,8 @@ pub enum PapersError {
     #[error(transparent)]
     ToDo(#[from] ToDoError),
     #[error(transparent)]
+    Attachments(#[from] AttachmentsError),
+    #[error(transparent)]
     Home(#[from] HomeError),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
@@ -97,6 +102,10 @@ impl Reader {
 
     fn asking(self) -> Asking {
         Asking { user: self.user, person: self.person }
+    }
+
+    fn index(self) -> hub_index::Reader {
+        hub_index::Reader::now(self.user, self.person)
     }
 }
 
@@ -120,6 +129,7 @@ struct Inner {
     files: Files,
     calendars: Calendars,
     to_dos: ToDos,
+    attachments: Attachments,
     ask: Box<AskFor>,
     jobs: mpsc::UnboundedSender<Job>,
     waiting: Mutex<mpsc::UnboundedReceiver<Job>>,
@@ -127,8 +137,6 @@ struct Inner {
 
 enum Job {
     Read(Reader, Uuid),
-    /// Lets everybody open the originals from the events in the calendar of the family.
-    Connect(Reader, Uuid),
 }
 
 impl Papers {
@@ -138,10 +146,12 @@ impl Papers {
         files: Files,
         calendars: Calendars,
         to_dos: ToDos,
+        attachments: Attachments,
         ask: Box<AskFor>,
     ) -> Self {
         let (jobs, waiting) = mpsc::unbounded_channel();
-        Self(Arc::new(Inner { home, private, files, calendars, to_dos, ask, jobs, waiting: Mutex::new(waiting) }))
+        let waiting = Mutex::new(waiting);
+        Self(Arc::new(Inner { home, private, files, calendars, to_dos, attachments, ask, jobs, waiting }))
     }
 
     async fn store(&self, reader: Reader) -> Result<Store> {
@@ -249,7 +259,6 @@ impl Papers {
     async fn run(&self, job: Job) {
         let done = match job {
             Job::Read(reader, paper) => self.read(reader, paper).await,
-            Job::Connect(reader, paper) => self.connect(reader, paper).await,
         };
         if let Err(error) = done {
             tracing::error!("A letter could not be taken care of: {error}");
@@ -418,7 +427,13 @@ impl Papers {
         let (mut added, mut result) = (Vec::new(), Ok(()));
         for (proposal, what) in wanted.into_iter().filter(|(proposal, _)| taken.contains(proposal)) {
             match self.add(reader, &row, &what).await {
-                Ok(thing) => added.push((proposal, what, thing)),
+                Ok(thing) => {
+                    if let Err(error) = self.attach_originals(reader, &row, thing).await {
+                        // It is there all the same, and nobody should add it twice.
+                        tracing::warn!("The originals could not be attached to what came of them: {error}");
+                    }
+                    added.push((proposal, what, thing));
+                }
                 Err(error) => {
                     result = Err(error);
                     break;
@@ -438,31 +453,27 @@ impl Papers {
     async fn add(&self, reader: Reader, paper: &PaperRow, what: &Suggested) -> Result<Uuid> {
         match what {
             Suggested::Event(details) => {
-                let mut details = details.clone();
-                self.add_originals(reader, paper, &mut details).await?;
-                Ok(self.0.calendars.add_event(reader.viewer(), details, &self.zone().await).await?.id)
+                Ok(self.0.calendars.add_event(reader.viewer(), details.clone(), &self.zone().await).await?.id)
             }
             Suggested::Task(task) => self.add_task(reader, paper, task).await,
         }
     }
 
-    /// Connects an event to the originals that everybody who sees it may open too.
-    async fn add_originals(&self, reader: Reader, paper: &PaperRow, details: &mut EventDetails) -> Result<bool> {
-        let calendars = self.0.calendars.calendars(reader.viewer()).await?;
-        let calendar = calendars.iter().find(|calendar| calendar.id == details.calendar);
-        let space = match calendar.map(|calendar| calendar.audience) {
-            Some(Audience::Home) => Audience::Home,
-            _ => Audience::Private,
-        };
+    /// Attaches the originals to what came of them. Only those who can open them see that they are there.
+    async fn attach_originals(&self, reader: Reader, paper: &PaperRow, to: Uuid) -> Result<()> {
         let me = self.0.files.viewer(reader.user, reader.person, false).await?;
-        let before = details.about.len();
+        let mut originals = Vec::new();
         for id in &paper.files {
-            let file = self.0.files.file(&me, *id).await;
-            if file.is_ok_and(|file| file.space == space) && !details.about.contains(id) {
-                details.about.push(*id);
+            match self.0.files.file(&me, *id).await {
+                Ok(file) => originals.push(Attachable::file(file.id)),
+                Err(FilesError::NotFound) => {}
+                Err(error) => return Err(error.into()),
             }
         }
-        Ok(details.about.len() > before)
+        let change = ChangeAttachments::add(originals);
+        let attachments = &self.0.attachments;
+        attachments.change(&reader.index(), Some(reader.user), &hub_attachments::thing(to), &change).await?;
+        Ok(())
     }
 
     /// The letter stays with the reader, also if everyone at home sees the list.
@@ -508,7 +519,7 @@ impl Papers {
         self.paper(reader, paper).await
     }
 
-    /// Lets everybody at home open the originals, also from the events in the family's calendars.
+    /// Lets everybody at home open the originals, also where they are attached to something that everybody sees.
     pub async fn share(&self, reader: Reader, paper: Uuid) -> Result<Paper> {
         let row = self.store(reader).await?.paper(paper).await?.ok_or(PapersError::NotFound)?;
         let to = self.folder(reader, Audience::Home).await?;
@@ -522,44 +533,11 @@ impl Papers {
                 Err(error) => return Err(error.into()),
             }
         }
-        self.do_later(Job::Connect(reader, paper));
         self.paper(reader, paper).await
     }
 
-    async fn connect(&self, reader: Reader, paper: Uuid) -> Result<()> {
-        let store = self.store(reader).await?;
-        let Some(row) = store.paper(paper).await? else { return Ok(()) };
-        // An event can only be connected to a file that the home database knows, and it hears of files a little later.
-        for _ in 0..40 {
-            let known: i64 = sqlx::query_scalar("select count(*) from entities where id = any($1)")
-                .bind(&row.files)
-                .fetch_one(&mut *self.0.home.connection().await?)
-                .await?;
-            if known >= row.files.len() as i64 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        for proposal in store.proposals(&[paper]).await? {
-            let (ProposalState::Added { thing }, Suggested::Event(_)) = (proposal.state(), &proposal.what.0) else {
-                continue;
-            };
-            let event = match self.0.calendars.event(reader.viewer(), thing).await {
-                Ok(event) => event,
-                Err(CalendarError::NotFound) => continue,
-                Err(error) => return Err(error.into()),
-            };
-            let mut details = event.details;
-            if self.add_originals(reader, &row, &mut details).await? {
-                let edit = EditEvent { version: event.version, scope: Scope::All, original: None, undo: None, details };
-                self.0.calendars.change_event(reader.viewer(), thing, edit, &self.zone().await).await?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Forgets a paper and puts its originals in the trash, unless they are kept somewhere else or shared. What was added
-    /// because of it stays.
+    /// Forgets a paper and puts its originals in the trash, unless they are kept somewhere else, shared, or attached to
+    /// something. What was added because of it stays.
     pub async fn remove(&self, reader: Reader, paper: Uuid) -> Result<()> {
         let store = self.store(reader).await?;
         let row = store.paper(paper).await?.ok_or(PapersError::NotFound)?;
@@ -568,7 +546,10 @@ impl Papers {
         for id in &row.files {
             match self.0.files.file(&me, *id).await {
                 Ok(file) if file.space == place.space && file.parent == place.parent => {
-                    self.0.files.move_to_trash(&me, *id, None, false).await?;
+                    let key = hub_attachments::key(&Named::file(file.id));
+                    if self.0.attachments.attached_to(&reader.index(), &key).await?.is_empty() {
+                        self.0.files.move_to_trash(&me, *id, None, false).await?;
+                    }
                 }
                 Ok(_) | Err(FilesError::NotFound) => {}
                 Err(error) => return Err(error.into()),
