@@ -8460,16 +8460,19 @@ dependencies = [
  "anyhow",
  "aws-lc-rs",
  "axum",
+ "data-encoding",
  "futures",
  "hub-bridge",
  "hub-crypto",
  "hub-home",
  "hub-live",
  "hub-migrations",
+ "hub-primitives",
  "hub-protocol",
  "hub-tls",
  "hub-vault",
  "hub-web",
+ "hub-web-address",
  "hub-words",
  "jiff 1.1.1",
  "jiff-sqlx",
@@ -8482,6 +8485,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -8741,6 +8745,31 @@ dependencies = [
  "str0m",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "hub-links"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "axum",
+ "bytes",
+ "data-encoding",
+ "futures",
+ "hub-homes",
+ "hub-icons",
+ "hub-primitives",
+ "hub-web",
+ "hub-web-pages",
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
+ "thumbhash",
+ "tokio",
+ "tower",
+ "tracing",
+ "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -9929,6 +9958,7 @@ dependencies = [
  "hub-libraries",
  "hub-licenses",
  "hub-line",
+ "hub-links",
  "hub-live",
  "hub-local",
  "hub-logos",

@@ -4,7 +4,13 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Audience, Person, ai::AiChoice, changes::How, homes::SharedWith, search::Named};
+use crate::{
+    Audience, Person,
+    ai::AiChoice,
+    changes::How,
+    homes::{OpenLink, SharedWith},
+    search::Named,
+};
 
 /// Something that the assistant has saved, changed or deleted, wherever in the hub it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +68,9 @@ pub struct Standing {
     /// Other homes that can see it, also because of what it is in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub homes: Vec<Uuid>,
+    /// Whether anybody with a link can open it, also because of what it is in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_link: bool,
     /// How many things are attached to it that whoever asks can see.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub attachments: usize,
@@ -87,6 +96,9 @@ pub struct Access {
     /// Other homes that can see it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub homes: Vec<SeenElsewhere>,
+    /// Links with which anybody can open it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<SeenByLink>,
     /// `None` if there is no assistant in this home.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assistant: Option<AssistantMay>,
@@ -120,6 +132,16 @@ pub struct SeenElsewhere {
     #[serde(flatten)]
     pub with: SharedWith,
     /// What it is in that they can see, such as its calendar. `None` if somebody has shared the thing itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through: Option<Through>,
+}
+
+/// A link that opens something.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenByLink {
+    #[serde(flatten)]
+    pub link: OpenLink,
+    /// What the link is for, if that is something that it is in, such as an album.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub through: Option<Through>,
 }
@@ -194,12 +216,22 @@ pub struct Added {
     pub at: Timestamp,
 }
 
-/// Who gets to see something: people at home, and other homes.
+/// Who gets to see something: people at home, other homes, and whoever has a link.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reach {
     pub audience: Audience,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub homes: Vec<Uuid>,
+    /// Whether anybody with a link can open it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_link: bool,
+}
+
+impl Reach {
+    /// Only these people at home.
+    pub fn at_home(audience: Audience) -> Self {
+        Self { audience, homes: Vec::new(), by_link: false }
+    }
 }
 
 /// Something that somebody is about to show to others. The AI has a look at whether that fits, before it goes out.
@@ -293,7 +325,7 @@ mod tests {
         };
         let written = json!({ "source": "home", "id": id, "kind": "event", "name": "Dentist", "how": "added", "audience": "home" });
         assert_eq!(serde_json::to_value(&saved).unwrap(), written);
-        let better = Better::Reach(Reach { audience: Audience::Home, homes: vec![] });
+        let better = Better::Reach(Reach::at_home(Audience::Home));
         assert_eq!(serde_json::to_value(&better).unwrap(), json!({ "is": "reach", "audience": "home" }));
         let place = Kept { place: KeptIn::Database, backups: vec![] };
         assert_eq!(serde_json::to_value(&place).unwrap(), json!({ "place": { "in": "database" } }));

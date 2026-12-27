@@ -195,7 +195,7 @@ impl Composer {
             let composer = cx.new(|cx| {
                 let mut this = Self::at(Place::Dialog, what, window, cx);
                 this.shots = post.photos.iter().cloned().map(Shot::Hub).collect();
-                this.reach = Reach { audience: post.audience, homes: post.homes.clone() };
+                this.reach = Reach { homes: post.homes.clone(), ..Reach::at_home(post.audience) };
                 this.color = post.note.as_ref().map(|note| note.color.clone());
                 this.set_words(post.text.clone(), window, cx);
                 this.changes = Some(post);
@@ -339,7 +339,7 @@ impl Composer {
                         let (text, photos, session) = (Some(text), Some(ids(&this.shots)), Account::session(cx));
                         match this.what {
                             What::Post => {
-                                let Reach { audience, homes } = this.reach.clone();
+                                let Reach { audience, homes, .. } = this.reach.clone();
                                 let (audience, homes) = (Some(audience), Some(homes));
                                 let change = ChangePost { text, audience, photos, homes };
                                 online(cx, async move { session.change_post(post, &change).await })
@@ -596,7 +596,7 @@ impl Composer {
     /// Who will see it: everyone at home or a group, and other homes if somebody chooses them too. It is one button, however
     /// much there is to choose from, so that the line stays one.
     fn audience(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Reach { audience, homes: chosen } = &self.reach;
+        let Reach { audience, homes: chosen, .. } = &self.reach;
         let friends = self.friends.read(cx);
         let (names, here) = (friends.names(chosen), seen_by(*audience, cx));
         let (words, icon) = match names.is_empty() {

@@ -167,7 +167,8 @@ fn is_for_helpers(path: &str) -> bool {
 /// assistant do from there, see [`SignedIn::may_allow`].
 pub fn is_lasting(method: &str, path: &str) -> bool {
     let parts: Vec<_> = path.split('/').skip(2).collect();
-    if parts[..] == ["backups", "recovery-key"] {
+    // Whoever has read a link once can always open it, just as with the key of the backups.
+    if parts[..] == ["backups", "recovery-key"] || matches!(parts[..], ["shares", _, _, "link"]) && method != "DELETE" {
         return true;
     }
     ["POST", "PUT", "PATCH"].contains(&method)

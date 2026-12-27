@@ -10,6 +10,7 @@ use hub_protocol::{
     PhotoSort, Tagged,
     ai::Area,
     changes::{ChangedThing, Field, How, Said},
+    renamed,
     search::Named,
 };
 use hub_words::{shortened, size};
@@ -687,7 +688,8 @@ struct Files<'a> {
 impl Files<'_> {
     async fn rename(&mut self, file: File, name: &str) -> Result<File, Failure> {
         let files = &self.work.account.hub.files;
-        let change = ChangeFile { name: Some(name.into()), ..ChangeFile::default() };
+        let name = if file.kind == FileKind::Folder { name.to_owned() } else { renamed(&file.name, name.trim()) };
+        let change = ChangeFile { name: Some(name), ..ChangeFile::default() };
         let renamed = files.change(self.viewer, file.id, change).await?;
         let told = told(How::Changed, &renamed).with("Name", Said::from(&*file.name), Said::from(&*renamed.name));
         let back = Back::RenameFile { id: file.id, name: file.name, now: Some(renamed.name.clone()) };
