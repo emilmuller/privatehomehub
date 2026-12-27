@@ -2482,6 +2482,12 @@ fn line_with(question: &str, words: &str) -> Option<String> {
     Some(new.lines().find(|line| line.contains(words))?.split(' ').next()?.to_owned())
 }
 
+/// The answer of a model that finds nothing wrong with the sentences in a second look.
+fn as_they_are(question: &str) -> String {
+    let sentences = question.split_once("<sentences>\n").and_then(|(_, rest)| rest.split_once("</sentences>"));
+    sentences.map(|(sentences, _)| sentences.to_owned()).unwrap_or_default()
+}
+
 #[tokio::test]
 async fn it_keeps_what_people_write_at_home_and_puts_it_on_their_lists() {
     let hub = TestHub::start().await;
@@ -2499,9 +2505,8 @@ async fn it_keeps_what_people_write_at_home_and_puts_it_on_their_lists() {
         }
         last if last.contains("have to do because of the new messages?") => say(&line_with(&last, "call the plumber")
             .map_or("none".into(), |at| format!("{at} | Anna | - | Call the plumber"))),
-        last if last.contains("Do the messages say that?") || last.contains("Does Anna have to do that?") => {
-            say("Yes.")
-        }
+        last if last.contains("What do the messages say?") => say(&as_they_are(&last)),
+        last if last.contains("Does Anna have to do that?") => say("Yes."),
         _ => say("nothing"),
     })
     .await;
@@ -5053,7 +5058,7 @@ async fn an_answer_that_is_cut_off_does_not_pass_for_a_no() {
                 false => Say { missing: Some(0), ..Say::default() },
             }
         }
-        last if last.contains("Do the messages say that?") => say("yes"),
+        last if last.contains("What do the messages say?") => say(&as_they_are(&last)),
         last if last.contains("Should the AI speak?") => Say { missing: Some(0), ..Say::default() },
         _ => say("Good to know."),
     })

@@ -77,7 +77,7 @@ pub use files::{Brought, Known, PageFile};
 pub use filing::{Changes, Folders, Unfiled, repeats};
 pub use finds::{MEMOS, PAGES, add_to};
 pub use instructions::{Ended, FOLDER as INSTRUCTIONS, Order, Orders, Told, Topics};
-pub use keeper::{Cite, Due, Evidence, Place, Step, Voucher, Write, Written};
+pub use keeper::{Cite, Due, Evidence, Other, Place, Step, Voucher, Write, Written};
 pub use mind::{InMind, Open};
 pub use overtaken::{Changed, Overtaken};
 pub use page::Sight;
