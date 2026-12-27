@@ -481,6 +481,8 @@ struct Waiting {
     count: usize,
     /// How much of that is in what can have a window of its own, by its key.
     within: HashMap<SharedString, usize>,
+    /// How many times something came in since the app was opened.
+    news: usize,
 }
 
 impl Waiting {
@@ -507,6 +509,12 @@ impl Badges {
 
     pub fn of(section: &'static str, cx: &App) -> usize {
         cx.try_global::<Self>().and_then(|badges| badges.0.get(section)).map_or(0, |waiting| waiting.count)
+    }
+
+    /// How many times something came in there since the app was opened. When this is more than before, it happened just now.
+    /// What was there already, or came while the app was closed, doesn't count.
+    pub fn news(section: &'static str, cx: &App) -> usize {
+        cx.try_global::<Self>().and_then(|badges| badges.0.get(section)).map_or(0, |waiting| waiting.news)
     }
 
     /// How many of them are in the thing with this key.
@@ -538,21 +546,30 @@ pub fn on_badges<V: 'static>(cx: &mut Context<V>, then: impl Fn(&mut V, &mut Con
 
 /// Says how many things in a section somebody has not seen yet.
 pub fn set_badge(section: &'static str, count: usize, cx: &mut App) {
-    set_waiting(section, Waiting { count, ..Waiting::default() }, cx);
+    set_waiting(section, Waiting { count, ..Waiting::default() }, true, cx);
 }
 
 /// The same for a section whose things can have windows of their own, such as chats. `each` is where something waits:
 /// the key of its window, or nothing if it has none, and how much that is. The same key may come more than once.
 pub fn set_badges(section: &'static str, each: impl IntoIterator<Item = (Option<SharedString>, usize)>, cx: &mut App) {
-    set_waiting(section, Waiting::new(each), cx);
+    set_waiting(section, Waiting::new(each), true, cx);
 }
 
-fn set_waiting(section: &'static str, waiting: Waiting, cx: &mut App) {
+/// The same while the section still finds out what came in before, so that nobody takes that for news.
+pub fn catch_up(section: &'static str, each: impl IntoIterator<Item = (Option<SharedString>, usize)>, cx: &mut App) {
+    set_waiting(section, Waiting::new(each), false, cx);
+}
+
+fn set_waiting(section: &'static str, mut waiting: Waiting, is_news: bool, cx: &mut App) {
     let badges = cx.default_global::<Badges>();
-    // Whoever follows it only hears of what is really new.
-    if badges.0.get(section).is_none_or(|before| *before != waiting) {
-        badges.0.insert(section, waiting);
+    if let Some(before) = badges.0.get(section) {
+        waiting.news = before.news + usize::from(is_news && waiting.count > before.count);
+        // Whoever follows it only hears of what is different.
+        if *before == waiting {
+            return;
+        }
     }
+    badges.0.insert(section, waiting);
 }
 
 fn go(goal: Goal, then: Option<Then>, cx: &mut App) {

@@ -25,8 +25,9 @@ pub struct Entry {
     /// What it is for, in a few words.
     pub about: SharedString,
     pub icon: Icon,
-    /// How many new things are in it.
+    /// How many new things are in it, and how many times something came in since the app was opened.
     pub waiting: usize,
+    pub news: usize,
     /// How to make something new in it, with the section that does.
     pub create: Option<(&'static str, Create)>,
     /// Whether it can have a window more. What is a part of something else can't.
@@ -40,6 +41,7 @@ impl Entry {
         let section = place.section();
         Self {
             waiting: section.map_or(0, |section| Badges::of(section.id, cx)),
+            news: section.map_or(0, |section| Badges::news(section.id, cx)),
             create: section.and_then(|section| Some((section.id, creates(section, cx)?))),
             is_whole: match place.is {
                 Is::Ours(section) => section.within.is_none(),

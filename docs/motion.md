@@ -67,6 +67,7 @@ Ours is `home/dock.rs` in `hub-pages-ui`. `wave.rs` beside it has the sizes, and
 | Icon, pressed | Gets darker at once | |
 | App opens | Its icon jumps for 700 ms, a quarter of the way to the next icon high, again and again until the app is there. The name goes up with it | `Why::Opens` |
 | App wants attention | Three jumps in one second, each half as high as the one before: 505, 328 and 214 ms. The first is as high as the way to the next icon | `Why::News` |
+| Menu of an icon | At once, above the icon, with an arrow to its middle. The name goes at once. The icon stays dark and all of them stay as large as they are until it's closed | `open_menu_above` |
 | Dot under an open app | Fades in and out in 490 ms, slowly at both ends | `DOT` |
 | Badge | At once | |
 
@@ -74,7 +75,7 @@ A jump is a parabola, as that of a ball.
 
 **What grows** is worked out from the places between the icons. A place that is `x` from the pointer moves away from it by `sin(90° · x / r) · m`, where `r` is as wide as three icons, and everything further away moves by `m`. An icon is as wide as what is between its two places then, and it grows from its lower edge. `m` is as large as it has to be for the icon with the pointer in its middle to get the size that was chosen in System Settings. How high the pointer is on the bar doesn't matter. The Dock tells programs for people who can't see where its icons are, so this is exact to 0.05 points in all 71 places where we had the pointer.
 
-**Sizes**, for icons that stand on tiles of `s` points (64 on a new Mac): from one to the next `s + 4`, the bar `s + 20` high and 5 above the edge of the screen, its corners `0.34 · s + 3.4` round, the icon that one sees `0.8125 · s` large. The dot is 4 large and 4 above the lower edge. The name is 28 high, and the tip of its arrow is 10 above the icon. A badge is 0.42 of the icon + 2.7 high, and reaches 0.13 of the icon above it and 0.11 beside it. Two digits fit into the circle, and a longer number reaches further to the left.
+**Sizes**, for icons that stand on tiles of `s` points (64 on a new Mac): from one to the next `s + 4`, the bar `s + 20` high and 5 above the edge of the screen, its corners `0.34 · s + 3.4` round, the icon that one sees `0.8125 · s` large. The dot is 4 large and 4 above the lower edge. The name is 28 high, and the tip of its arrow is 10 above the icon. A badge is 0.42 of the icon + 2.7 high, and reaches 0.13 of the icon above it and 0.11 beside it. Two digits fit into the circle, and a longer number reaches further to the left. The arrow of a menu ends 14 above the tile of its icon, and the menu begins at the left edge of the icon.
 
 On a new Mac nothing grows until somebody turns on magnification. We have it on from the start, up to 1.5 times and never more than there is room for. The setting has the same name.
 

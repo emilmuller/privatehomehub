@@ -85,8 +85,8 @@ struct Moves {
     jump: Jump,
     /// How much of its dot can be seen, which is there while a window shows it.
     dot: Moving,
-    /// How many new things were in it.
-    waiting: usize,
+    /// How many times something came in, as in [`Entry::news`].
+    news: usize,
 }
 
 /// What somebody is dragging, and in whose place it is.
@@ -202,18 +202,18 @@ impl Dock {
         let mut drawn = Vec::with_capacity(entries.len());
         for (index, entry) in entries.into_iter().enumerate() {
             let to = fit.slot * index as f32;
-            let (waiting, dot) = (entry.waiting, if entry.is_open { 1. } else { 0. });
+            let (news, dot) = (entry.news, if entry.is_open { 1. } else { 0. });
             let moves = self.icons.entry(entry.key.clone()).or_insert_with(|| Moves {
                 left: Spring::at(to),
                 light: Spring::at(light),
                 jump: Jump::default(),
                 dot: Moving::at_rest(dot),
-                waiting,
+                news,
             });
             if moves.left.now().is_nan() {
                 moves.left = Spring::at(to);
             }
-            if waiting > std::mem::replace(&mut moves.waiting, waiting) {
+            if news > std::mem::replace(&mut moves.news, news) {
                 moves.jump.begin(Why::News);
             }
             if dot > moves.dot.target() {

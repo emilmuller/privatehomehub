@@ -24,6 +24,7 @@ pub(super) fn all(cx: &mut App) -> Vec<Entry> {
         about: "Your day at a glance".into(),
         icon: Icon::Home,
         waiting: 0,
+        news: 0,
         create: None,
         is_whole: false,
         is_open: false,
