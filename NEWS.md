@@ -20,6 +20,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Share with any groups and people together, such as “Football, Parents and Emma”. The app shows by name who can see it in the end, and people who join one of the groups later can see it too.
 - Photos, videos, email attachments and pictures from chats open in a window of their own, with all the others from the same place next to them. Close it, and you're back where you were.
 - Browser access: use your hub on a phone or a computer without the app. Turn it on in Settings > Your home, then sign in with a passkey or approve the sign-in on another device. Chats and calls aren't available in a browser yet.
+- Safer installing: if you install another version over your hub, it backs up your data and checks that the version works. If it doesn't, the hub returns to the previous one.
 - One page for your computers: Settings > Computers shows which ones the assistant can work on, which folders it uses there, and what is running. Share a computer with a group or everyone at home, and each person's assistant gets a separate space there. Nobody can get to your files.
 
 ## 0.4.0
