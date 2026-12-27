@@ -155,10 +155,14 @@ pub async fn bring_friends(friends: SocketAddr, family: SocketAddr, data: &Path)
         }
     }
     if lacks(data, REQUESTS)? {
-        let (bob, emma, nils) =
-            (sign_in(family, "bob").await?, sign_in(family, "emma").await?, sign_in(friends, "nils").await?);
-        children::ask(&emma, &bob, &nils, data.parent().unwrap_or(data)).await?;
-        for session in [bob, emma, nils] {
+        let (bob, emma, rose, nils) = (
+            sign_in(family, "bob").await?,
+            sign_in(family, "emma").await?,
+            sign_in(family, "rose").await?,
+            sign_in(friends, "nils").await?,
+        );
+        children::ask(&emma, &bob, &rose, &nils, data.parent().unwrap_or(data)).await?;
+        for session in [bob, emma, rose, nils] {
             session.sign_out().await?;
         }
     }
