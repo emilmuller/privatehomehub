@@ -233,7 +233,7 @@ impl Home {
         }
         const INSIDE: Pixels = px(16.);
         let width = NOTICES.min(room.width);
-        self.whole.update(cx, |all, _| all.set_width(width - INSIDE * 2.));
+        self.whole.aside(cx, |all, cx| all.set_width(width - INSIDE * 2., cx));
         // A click beside them closes them, and does nothing else.
         let close = cx.listener(|this, _, window, cx| this.show_notices(false, window, cx));
         let beside = div().id("beside").absolute().inset_0().occlude().on_click(close);
@@ -304,7 +304,7 @@ impl Render for Home {
         let is_on_picture = self.is_on_picture(cx);
         let is_over_page = self.scroll.max_offset().y + self.scroll.offset().y > px(2.);
         let stands = Stands { room: width - edge * 2., is_on_picture, is_over_page };
-        let dock = self.dock.update(cx, |dock, cx| dock.stand(stands, cx)) + UNDER + OVER;
+        let dock = self.dock.aside(cx, |dock, cx| dock.stand(stands, cx)) + UNDER + OVER;
         keep_clear(dock, window, cx);
         let page = match is_on_picture {
             // It is dark behind all of it, whether the app is light or dark.

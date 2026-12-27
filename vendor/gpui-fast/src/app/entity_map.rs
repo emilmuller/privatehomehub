@@ -609,6 +609,11 @@ impl<T: 'static> Entity<T> {
     /// Lends this entity to a view that is drawn, without the view depending on it. That is for something that many views
     /// share, such as a store of pictures, where each of them only needs a little. Whoever takes something out of it has to
     /// be notified when just that changes.
+    ///
+    /// It's also how a view tells one of the views in it something as it's built, such as how much room there is. With
+    /// [`Entity::update`] it would depend on that view, and both would be built again whenever one of them is. The view
+    /// in it says with [`Context::notify`] whether it has to be built again for what it was told.
+    #[track_caller]
     pub fn aside<R>(&self, cx: &mut App, take: impl FnOnce(&mut T, &mut Context<T>) -> R) -> R {
         let outer = cx.entities.access_log.aside.replace(self.entity_id());
         let taken = self.update(cx, take);
