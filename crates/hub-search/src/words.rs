@@ -17,20 +17,6 @@ pub fn words(text: &str) -> Vec<String> {
     folded.split(' ').filter(|word| !word.is_empty()).map(|word| cut(word).to_owned()).collect()
 }
 
-/// The words of a question. In “Mum's birthday”, the “s” is no word of its own, and it would be found in every text.
-pub fn asked(text: &str) -> Vec<String> {
-    let (mut bare, mut rest) = (String::with_capacity(text.len()), text);
-    while let Some((before, after)) = rest.split_once(['\'', '’']) {
-        let ending = after.strip_prefix(['s', 'S']).filter(|after| !after.starts_with(char::is_alphanumeric));
-        bare.push_str(before);
-        if ending.is_none() {
-            bare.push('\'');
-        }
-        rest = ending.unwrap_or(after);
-    }
-    words(&(bare + rest))
-}
-
 fn cut(word: &str) -> &str {
     &word[..word.floor_char_boundary(LONGEST)]
 }
@@ -87,13 +73,5 @@ mod tests {
     #[test]
     fn words_are_simple() {
         assert_eq!(words("Kjøleskap, ÅPENT 1 234,50 kr"), ["kjoleskap", "apent", "1234", "50", "kr"]);
-    }
-
-    #[test]
-    fn whose_it_is_is_no_word() {
-        assert_eq!(asked("Mum's birthday"), ["mum", "birthday"]);
-        assert_eq!(asked("Leo’s"), ["leo"]);
-        assert_eq!(asked("the 1990's songs"), ["the", "1990", "songs"]);
-        assert_eq!(asked("Joe's sister's d'Or"), [words("Joe sister"), words("d'Or")].concat());
     }
 }

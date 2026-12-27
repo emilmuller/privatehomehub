@@ -43,12 +43,10 @@ fn thing(row: &Row) -> Option<ChangedThing> {
             let album = ChangedThing { id: row.album, how: How::Added, ..photos("album", name) };
             album.with("Photos", None, Said::from(count.to_string()))
         }
-        DeedKind::Screenshots => moved(photos("photos", some("screenshot", "screenshots")), "Screenshots"),
-        DeedKind::Papers => moved(photos("photos", some("photo", "photos")), "Documents"),
-        DeedKind::Alike => grouped(photos("photos", some("similar photo", "similar photos")), "Behind the best one"),
-        DeedKind::Copies => {
-            grouped(photos("photos", some("duplicate photo", "duplicate photos")), "Behind the original")
-        }
+        DeedKind::Screenshots => moved(photos("photo", some("screenshot", "screenshots")), "Screenshots"),
+        DeedKind::Papers => moved(photos("photo", some("photo", "photos")), "Documents"),
+        DeedKind::Alike => grouped(photos("photo", some("similar photo", "similar photos")), "Behind the best one"),
+        DeedKind::Copies => grouped(photos("photo", some("duplicate", "duplicates")), "Behind the original"),
     })
 }
 

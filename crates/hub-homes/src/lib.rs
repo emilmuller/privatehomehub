@@ -10,6 +10,8 @@
 //! - exports a router whose handlers take [`FromHome`], and asks [`Homes::given`] in every one of them,
 //! - shows what [`Homes::got`] says that others share, and looks again at [`HomeNews::Shared`].
 //!
+//! People without a hub can get a link that opens a thing in their browser, see [`links`].
+//!
 //! What is not a thing of its own, such as who can be found, uses [`Homes::share`] and [`Homes::stop_sharing`] directly.
 //!
 //! To talk to another home it has
@@ -35,6 +37,7 @@ mod activity;
 mod ask;
 mod door;
 mod learn;
+pub mod links;
 mod routes;
 mod sharing;
 mod store;
@@ -67,6 +70,7 @@ use hub_protocol::{
 };
 use hub_tls::HubIdentity;
 use hub_vault::Vault;
+use hub_web_address::WebAddress;
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::{Mutex, RwLock};
 use sqlx::PgPool;
@@ -74,8 +78,9 @@ use tokio::sync::{Notify, broadcast};
 use uuid::Uuid;
 
 pub use activity::{Content, Gave, Parcel};
-pub use door::{About, FromHome, Told, between_homes};
+pub use door::{About, FromHome, Told, WithLink, between_homes};
 pub use hub_bridge::{Chosen, Flow, FlowSender, Reach as HowFar, Relays, is_relay};
+pub use links::{Opens, Outsider};
 pub use routes::router;
 pub use sharing::{Around, Extent, Given, Got, Shareable, Shared, Sharer, Thing, stays_here};
 
@@ -191,6 +196,8 @@ struct Inner {
     /// What the network layer knows this hub by.
     secret: [u8; 32],
     reach: Reach,
+    /// Where links lead to.
+    address: WebAddress,
     /// Taken away when the hub stops, because it holds on to everything that answers.
     router: RwLock<Option<Router>>,
     /// The parts of the hub with things that can be shared, by their areas. Taken away like the router.
@@ -267,6 +274,7 @@ impl Homes {
         identity: HubIdentity,
         secret: [u8; 32],
         reach: Reach,
+        address: WebAddress,
     ) -> anyhow::Result<Self> {
         hub_migrations::update(sqlx::migrate!(), &pool).await?;
         let homes = Self(Arc::new(Inner {
@@ -279,6 +287,7 @@ impl Homes {
             identity: Arc::new(identity),
             secret,
             reach,
+            address,
             router: RwLock::default(),
             kinds: RwLock::default(),
             bridge: RwLock::default(),
@@ -442,14 +451,14 @@ impl Homes {
                 tracing::info!("Something that was restored could not be shared with another home again: {error}");
             }
         }
-        Ok(())
+        self.link_again(things, deleted_at).await
     }
 
     /// For something that is gone.
     pub async fn stop_sharing_everywhere(&self, area: &str, item: &str) -> Result<()> {
         let stopped = self.0.store.stop_sharing(None, area, item, true).await?;
         self.note_all_stopped(stopped, true).await;
-        Ok(())
+        self.end_link_of(area, item).await
     }
 
     async fn note_all_stopped(&self, stopped: Vec<ShareRow>, is_gone: bool) {
@@ -585,13 +594,14 @@ impl Homes {
         let family: Vec<Uuid> = self.0.home.people().await?.into_iter().map(|person| person.id).collect();
         let mine = self.0.vault.decides_for(viewer.account, &family).await?;
         let mut shares: HashMap<Uuid, Vec<_>> = HashMap::new();
-        let sees = |share: &ShareRow| match share.audience {
+        let sees = |audience: Audience, by: Uuid| match audience {
             Audience::Home => true,
-            Audience::Private => share.by == viewer.account,
+            Audience::Private => by == viewer.account,
             // Also not whoever shared it, once they are not in there any more.
             Audience::Circle(id) => self.0.circles.for_person(id, viewer.person).is_some(),
         };
-        for share in all_shares.into_iter().filter(sees) {
+        let links = self.all_links().await?.into_iter().filter(|(audience, by, _)| sees(*audience, *by));
+        for share in all_shares.into_iter().filter(|share| sees(share.audience, share.by)) {
             // Whether somebody can be found is their own decision, also if the owner of the hub looks.
             let is_mine = match share.area.as_str() {
                 PEOPLE => share.item.parse().is_ok_and(|person: Uuid| mine.contains(&person)),
@@ -639,6 +649,7 @@ impl Homes {
         }
         Ok(hub_protocol::homes::Homes {
             homes,
+            links: links.map(|(_, _, link)| link).collect(),
             invitations,
             decides_for: family.into_iter().filter(|person| mine.contains(person)).collect(),
             number: self.0.identity.key().short(),

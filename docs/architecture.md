@@ -45,6 +45,8 @@ flowchart LR
     call --> line[hub-line]
     relay[hub-relay] --> line
     messages --> guests[hub-guests]
+    server --> links[hub-links]
+    links --> homes
     guests --> relay
     guests --> meet[hub-meet]
     messenger --> meet
@@ -303,6 +305,7 @@ flowchart LR
 | `hub-own-relay` | `homehub-relay`: the relay that a home runs itself on a small server, through which its hub is found from anywhere |
 | `hub-relay` | The calls of groups on the hub: gives `hub-line` a thread and sockets for as long as somebody talks |
 | `hub-meet` | Meeting links: the keys that come from one, and what a guest, the hub and the devices of a chat tell each other. No I/O. |
+| `hub-links` | What somebody sees who opens a link to an album, a folder or a file: the way to it, sealed, and `page`, which shows it |
 | `hub-guests` | Guests of meetings on the hub: who is at the door, and the way to their browsers. `page` is what they open. |
 | `hub-call` | Calls: carries voices and pictures over good and bad networks, sealed from end to end. No I/O. |
 | `hub-audio` | Microphones and speakers |
@@ -2009,7 +2012,7 @@ To try it, `hub-in-browser/try/try.sh` starts a test home that serves the page, 
 
 ### The web address
 
-Everything that isn't one of our own apps needs an address that leads to the hub from the internet: a browser on a borrowed computer, somebody who joins a meeting with a link, another AI app. There is one for all of them (`hub-web-address`, `web_address.rs` in `hub-server`), and an administrator sets it up under **Your home**. The hub then answers there on the port for other apps (`hub-apps`), and everything that is behind it asks for a sign-in of its own.
+Everything that isn't one of our own apps needs an address that leads to the hub from the internet: a browser on a borrowed computer, somebody who opens a link to an album or joins a meeting with one, another AI app. There is one for all of them (`hub-web-address`, `web_address.rs` in `hub-server`), and an administrator sets it up under **Your home**. The hub then answers there on the port for other apps (`hub-apps`), and everything that is behind it asks for a sign-in of its own.
 
 - *With Tailscale*, for whoever has no domain. The hub becomes a device in somebody's Tailscale network, and Funnel leads the internet to that device and to nothing else. There is nothing to install and nothing to change on the router. Tailscale is written in Go, so this part is as well: `homehub-funnel` is a small program beside the hub, built on `tsnet` (`helper/`). The hub starts it, it says in lines of JSON how far it is, and it ends with the hub. The first sign-in and the permission for Funnel happen on pages of Tailscale, which the app opens one after the other. The free plan is enough. Logs to Tailscale are left out when it is built.
 - *With an address of one's own*, such as a tunnel of Cloudflare or a reverse proxy. The hub says where to lead it.
@@ -2108,6 +2111,21 @@ Where somebody was is nobody's business:
 - Formats in which nobody can tell are only shown small. So are PNG files that say where they are from, because their checksums would not be right any more.
 
 `cargo test-home --friends` starts a second home on the same computer, connected with the first. Test homes only look for others on the same computer (`--homes-only-here`), unless they are started with `--online`. Meeting links from them work everywhere.
+
+## Links for everybody
+
+Grandparents without a hub should see the photos, too. So there can be a link to an album, a folder or a file, and whoever has it can look at it in any browser and download it, without an account.
+
+**One link for each thing**, whoever made it (`links.rs` in `hub-homes`, the table `links`). It is a part of what the Share dialog asks for anyway (`Sharing::link`). Everybody at home who sees the thing sees that there is one, can copy it, set when it ends, or turn it off. Children ask a parent. Nobody creates or reads one in a browser session, because a link lets somebody in for longer than that session lasts (`hub_web::is_lasting`). A kind of thing takes part with `Shareable::opens_in_browsers`, and with routes that take an `Outsider`.
+
+- *An outsider* (`hub_homes::Outsider`) is another home or somebody with a link. Both ask with the same routes (`to_look_at` in `hub-files/src/routes.rs`) and get past the same check: `Homes::given` looks the thing up again each time, on behalf of whoever shared it. So a link opens exactly this one thing, and what is in it. It never says where a photo was taken, and whoever has one can only look.
+- *The secret* is behind the `#` of the address, which browsers never send. The hub works it out from the id of the link and a key that is not in the database, so the link can be copied again, but a copy of the database opens nothing. Two things come from it: what the page asks the hub for, and the key.
+- *Every answer is sealed* with that key (`hub-links/src/seal.rs` and `page/seal.js`): AES-256-GCM in pieces of 64 KB, with a key of its own for each answer that also depends on what was asked for. Whatever leads to the [web address](#the-web-address), such as a tunnel of Cloudflare, opens the encryption of the connection, and still only sees that somebody gets something. It could give people another page, though, as with every website, so this is for sharing and not for secrets: those are safer in the app.
+- *When it ends.* At a time that somebody chose, when it is turned off, when the thing is deleted or whoever shared it can't see it any more. A new link for the same thing is another one. Restoring a deleted album brings its link back, like the shares with other homes.
+- *What people see of it.* The sign that says who can see something has a link on it (`Standing::by_link`), and its card says which link opens the thing, also if that is the one of the album it is in. **Settings > Privacy** lists all of them, with how often and when they were opened. Activity has a line for each link that was created, turned off or opened.
+- *The page* (`hub-links/page`) is plain files without a build, like the one for guests. It only draws the photos near the window, so an album can have thousands. Videos and downloads go through a service worker (`through.js`): it asks for them in parts, opens them and hands them to the browser, so a large film never has to be in memory. All files of an album come as one ZIP file, which the browser puts together itself (`zip.js`). Where there is no service worker, such as in the browser inside another app, everything goes through memory. On an iPhone, a photo is saved with the share sheet, because only that puts it into the library.
+
+`hub-links/tests/page.rs` compares the scripts of the page with the hub, and `hub-server/tests/links.rs` lets them open links of a complete one. Both need Node.js. To see the page, set any address of your own as the web address of a test home, and open the link on `http://localhost:7481/shared/` instead.
 
 ## Posts and comments
 
@@ -2227,6 +2245,7 @@ Apps that somebody else made come in through a door of their own: a second addre
 | Everything between apps and hub | X25519 and ML-KEM-768 together, AES-256 | Yes, both would have to be broken |
 | Proof that the hub is the real one | ML-DSA-65 | Yes |
 | Stored data, account key, backups | AES-256 and other symmetric ciphers | Yes |
+| What a link opens | AES-256, with a key that is in the link | Yes. Whoever has the link can open it, so it is as safe as the way it was sent |
 | Other apps, on the hub's computer | They never leave it | Yes |
 | Other apps, elsewhere | Whatever stands in front of the door, such as Tailscale | Depends on it and on the app. Most cannot yet |
 | Password sign-in | OPAQUE on Ristretto255 | Not by itself. It only travels inside the connection above. `opaque-ke` 5 adds ML-KEM; switch when it is released |
@@ -2256,6 +2275,8 @@ New encryption has to follow the same rule: ML-KEM next to a classic method for 
 **Other homes** are strangers with a key: see [Other homes](#other-homes).
 
 **Guests of meetings** have the same encryption as everybody in the call, and neither the hub nor a relay can listen. Two things are different from a call without guests. Whoever serves the page could change it, and a changed page could give away the meetings that are joined with it. That is the hub, and whatever leads to it from the internet and sees what passes through, such as a tunnel of Cloudflare. With Tailscale, only the hub has the key of the address. Apps have no such weak spot, because they check who made an update. And nobody vouches for a guest: the name is what they typed, so the app always shows that somebody is a guest, and a person has to admit them.
+
+**Links to albums and files** have the same weak spot: a changed page could give away what is behind the links that are opened with it, and nothing else. See [Links for everybody](#links-for-everybody).
 
 **Browsers** have the weak spot of the page for guests: whoever serves the page could change it, and a changed page could read what somebody opens with it, and their password. So could a program on the computer that watches the keyboard. The first is the hub itself, or whoever can get at the key of its address. The second is why nothing on the web can give lasting access, and why *Approve on another device* is there. It is for when the app is not there, and it is off until an administrator turns it on.
 

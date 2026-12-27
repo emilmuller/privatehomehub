@@ -11,7 +11,7 @@ use hub_app::{
 };
 use hub_client::{
     Error, FilesDone, Session,
-    protocol::{Destination, File, FileKind, free_name, homes::FILES, renamed, split_name},
+    protocol::{Destination, File, FileKind, free_name, homes::FILES, split_name},
 };
 use hub_ui::{Icon, Picked, Sure, on_desktop::has_place};
 use hub_views::files::{
@@ -587,7 +587,6 @@ impl Explorer {
         cx.notify();
         let name = renaming.input.read(cx).value().trim().to_owned();
         let file = self.files().iter().find(|file| file.id == renaming.id)?;
-        let name = if file.kind == FileKind::Folder || name.is_empty() { name } else { renamed(&file.name, &name) };
         if !keep || name.is_empty() || name == file.name {
             return None;
         }

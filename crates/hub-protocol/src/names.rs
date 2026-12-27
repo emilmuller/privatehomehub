@@ -63,18 +63,6 @@ pub fn split_name(name: &str, is_folder: bool) -> (&str, &str) {
     }
 }
 
-/// What a file is called after somebody typed a new name for it. If they left out the ending, it keeps the one it has,
-/// because without it no program knows what kind of file it is. Who takes away only the ending wants that.
-pub fn renamed(old: &str, new: &str) -> String {
-    let (stem, ending) = split_name(old, false);
-    let is_ending = |ending: &str| {
-        let ending = ending.trim_start_matches('.');
-        ending.chars().all(char::is_alphanumeric) && ending.chars().any(char::is_alphabetic)
-    };
-    let has_one = is_ending(split_name(new, false).1);
-    if has_one || new == stem || !is_ending(ending) { new.to_owned() } else { format!("{new}{ending}") }
-}
-
 /// `Letter.pdf`, `Letter (2).pdf`, `Letter (3).pdf` and so on.
 pub fn numbered(name: &str, is_folder: bool) -> impl Iterator<Item = String> + use<> {
     /// As long as file systems allow. A very long name gives up its end for the number.
@@ -130,21 +118,6 @@ mod tests {
             ("com¹", "_com¹"),
         ] {
             assert_eq!(file_name(name), file);
-        }
-    }
-
-    #[test]
-    fn a_new_name_keeps_the_ending() {
-        for (old, new, called) in [
-            ("New note.md", "Letter to the school", "Letter to the school.md"),
-            ("New note.md", "Letter.txt", "Letter.txt"),
-            ("New note.md", "Dr. Moe", "Dr. Moe.md"),
-            ("New note.md", "Version 2.0", "Version 2.0.md"),
-            ("Makefile.txt", "Makefile", "Makefile"),
-            ("Makefile", "Build", "Build"),
-            (".env", "env", "env"),
-        ] {
-            assert_eq!(renamed(old, new), called);
         }
     }
 

@@ -1,0 +1,33 @@
+[package]
+name = "hub-links"
+description = "The page that opens what somebody shares with a link, and the way to it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs.workspace = true
+axum.workspace = true
+bytes.workspace = true
+futures.workspace = true
+hub-homes.workspace = true
+hub-primitives.workspace = true
+hub-web.workspace = true
+hub-web-pages.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tower.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+data-encoding.workspace = true
+hub-icons.workspace = true
+thumbhash.workspace = true
+zip.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true

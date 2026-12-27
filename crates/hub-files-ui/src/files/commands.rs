@@ -35,7 +35,7 @@ impl Explorer {
     pub fn with_tools(&self, toolbar: Toolbar, room: f32, cx: &mut Context<Self>) -> Toolbar {
         let has_room = room >= wide(ROOM_FOR_ALL).as_f32();
         let shows_views = self.here == Where::Trash || room >= wide(ROOM_FOR_VIEWS).as_f32();
-        let views = shows_views.then(|| Tools::new().tool(self.view_menu(!has_room, cx)));
+        let views = shows_views.then(|| Tools::new().tool(self.view_menu(cx)));
         let views = views.map(|views| if has_room { views.tool(self.sort_menu(cx)) } else { views });
         let toolbar = views.into_iter().fold(toolbar, Toolbar::right);
         // While a frame is drawn, they would only flicker.
@@ -87,9 +87,9 @@ impl Explorer {
         menu("add-menu", button, Anchor::TopLeft, options, pick)
     }
 
-    fn sorts(&self, cx: &App) -> impl Iterator<Item = Picked> + use<> {
+    fn sort_menu(&self, cx: &mut Context<Self>) -> Menu {
         let look = self.look(cx);
-        SORTS.into_iter().map(move |(name, column)| {
+        let options = SORTS.into_iter().map(|(name, column)| {
             let picked = Picked::from(name);
             match look.by {
                 Some(by) if by == column => {
@@ -97,32 +97,24 @@ impl Explorer {
                 }
                 _ => picked.icon(Icon::Named("sort")),
             }
-        })
-    }
-
-    fn sort_menu(&self, cx: &mut Context<Self>) -> Menu {
+        });
         let page = cx.weak_entity();
         let pick = move |index: usize, _: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| page.sort_by(SORTS[index].1, cx));
         };
         let button = Button::icon_only("sort", Icon::Named("sort"), "Sort");
-        menu("sort-menu", button, Anchor::TopLeft, self.sorts(cx).collect(), pick)
+        menu("sort-menu", button, Anchor::TopLeft, options.collect(), pick)
     }
 
     /// How the files are shown, and whether there are details of the chosen one beside them.
-    fn view_menu(&self, with_sorts: bool, cx: &mut Context<Self>) -> Menu {
-        let (now, views, pick) = self.views(with_sorts, cx);
+    fn view_menu(&self, cx: &mut Context<Self>) -> Menu {
+        let (now, views, pick) = self.views(cx);
         let button = Button::icon_only("view", VIEWS[now].2, "View");
         menu("view-menu", button, Anchor::TopLeft, views, pick)
     }
 
-    /// Which view it is now, all of them, and what happens when somebody selects one. Without room for a menu of their
-    /// own, the ways to sort come after them.
-    fn views(
-        &self,
-        with_sorts: bool,
-        cx: &mut Context<Self>,
-    ) -> (usize, Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + use<>) {
+    /// Which view it is now, all of them, and what happens when somebody selects one.
+    fn views(&self, cx: &mut Context<Self>) -> (usize, Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + use<>) {
         let look = self.look(cx);
         let now = View::ALL.iter().position(|view| *view == look.view).unwrap_or(1);
         let views = VIEWS.into_iter().enumerate().map(|(index, (name, shortcut, icon))| {
@@ -133,23 +125,14 @@ impl Explorer {
             .keys(keys("Alt+P"))
             .chosen(self.habits.read(cx).aside())
             .divided();
-        let mut options: Vec<Picked> = views.chain([aside]).collect();
-        let before = options.len();
-        if with_sorts {
-            let mut sorts = self.sorts(cx);
-            options.extend(sorts.next().map(|first| first.heading("Sort by")));
-            options.extend(sorts);
-        }
         let page = cx.weak_entity();
         let pick = move |index: usize, _: &mut Window, cx: &mut App| {
-            let sort = index.checked_sub(before).and_then(|sort| SORTS.get(sort));
-            let _ = page.update(cx, |page, cx| match (View::ALL.get(index), sort) {
-                (Some(view), _) => page.look_as(*view, cx),
-                (None, Some((_, column))) => page.sort_by(*column, cx),
-                (None, None) => page.turn_aside(cx),
+            let _ = page.update(cx, |page, cx| match View::ALL.get(index) {
+                Some(view) => page.look_as(*view, cx),
+                None => page.turn_aside(cx),
             });
         };
-        (now, options, pick)
+        (now, views.chain([aside]).collect(), pick)
     }
 
     fn more_menu(&self, with_views: bool, cx: &mut Context<Self>) -> Menu {
@@ -158,7 +141,7 @@ impl Explorer {
             false => self.offers_of_chosen(cx),
         };
         let before = options.len();
-        let (_, mut views, look_as) = self.views(true, cx);
+        let (_, mut views, look_as) = self.views(cx);
         if with_views {
             views[0] = views[0].clone().heading("View");
             options.extend(views);

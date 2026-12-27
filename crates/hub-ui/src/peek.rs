@@ -104,17 +104,11 @@ impl Peeking {
                 return;
             }
         };
-        let front = |cx: &App| cx.active_window().map(|window| window.window_id());
-        let before = front(cx);
         self._next = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if is_near {
-                    // A window that has come in the meantime, such as from a menu that was over this, is what the pointer
-                    // is on now.
-                    if front(cx) == before {
-                        this.open(Stage::Glance, window, cx);
-                    }
+                    this.open(Stage::Glance, window, cx);
                 } else if !is_menu_open(window, cx) {
                     this.close(cx);
                 }

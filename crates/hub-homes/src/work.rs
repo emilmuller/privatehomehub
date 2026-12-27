@@ -45,6 +45,12 @@ impl Homes {
         let rounds = async {
             loop {
                 self.tend().await;
+                match self.0.store.forget_links().await {
+                    // One that is over disappears from the screen.
+                    Ok(true) => self.changed(),
+                    Ok(false) => {}
+                    Err(error) => tracing::warn!(%error, "links that are over could not be thrown away"),
+                }
                 tokio::time::sleep(ROUND).await;
             }
         };

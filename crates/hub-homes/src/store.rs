@@ -263,6 +263,16 @@ impl Store {
         Ok(changed.rows_affected() > 0)
     }
 
+    /// Only these people at home read in a list from now on that something is shared, with other homes or with a link.
+    pub async fn show_shared_to(&self, area: &str, item: &str, audience: Audience) -> Result<()> {
+        let shown = sqlx::query(
+            "with link as (update links set audience = $3 where area = $1 and item = $2)
+             update shares set audience = $3 where area = $1 and item = $2",
+        );
+        shown.bind(area).bind(item).bind(audience.to_string()).execute(&self.0).await?;
+        Ok(())
+    }
+
     /// Whether this is new.
     pub async fn share(&self, home: Uuid, share: &crate::Share<'_>) -> Result<bool> {
         let shared = sqlx::query(

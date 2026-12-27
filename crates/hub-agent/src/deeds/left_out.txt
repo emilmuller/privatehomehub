@@ -230,6 +230,7 @@ GET /posts/{id}
 
 # With the tool use_sharing
 POST /calendars/{id}/share
+GET /shares/{area}/{item}/link
 DELETE /shares/{area}/{item}/homes/{home}
 
 # With the tool use_to_dos
@@ -468,6 +469,7 @@ GET /screens/showing/{thing}
 GET /screens/widgets
 POST /search/closest
 POST /uploads
+PUT /folders
 GET,PATCH,DELETE /uploads/{id}
 POST /uploads/{id}/finish
 POST /wiki/pages/bring
