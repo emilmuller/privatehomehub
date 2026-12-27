@@ -31,7 +31,7 @@ jobs:
         with:
           path: programs
           # Another name builds them again.
-          key: helpers-2
+          key: helpers-3
 
       - name: Build the app and the test home
         if: hashFiles('programs/homehub.exe') == ''
