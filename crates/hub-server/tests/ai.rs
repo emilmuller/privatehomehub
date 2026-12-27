@@ -2778,8 +2778,11 @@ async fn a_first_message_is_small() {
     for tool in seen.0["tools"].as_array().unwrap() {
         parts.push((format!("Tool {}", tool["function"]["name"].as_str().unwrap()), tool.to_string().len()));
     }
+    // What this computer is called doesn't count, because some have a long name.
+    let quoted = |message| Some(Seen::text(message).split_once(", on “")?.1.split_once('”')?.0.to_owned());
+    let computer = seen.messages().iter().find_map(quoted).unwrap();
     for message in seen.messages() {
-        let (role, text) = (message["role"].as_str().unwrap(), Seen::text(message));
+        let (role, text) = (message["role"].as_str().unwrap(), Seen::text(message).replace(&computer, ""));
         let sections = text.split("\n# ").flat_map(|part| part.split("\n## "));
         parts.extend(sections.map(|part| (format!("{role}: {}", part.lines().next().unwrap_or_default()), part.len())));
     }
