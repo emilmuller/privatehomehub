@@ -145,7 +145,7 @@ fn say_for(guest: &Guest, event: Uuid, now: Option<&'static str>) -> impl IntoEl
 /// Opens the contact, if the app can.
 pub fn way_to(guest: &Guest, cx: &App) -> Option<Go> {
     let (source, kind) = ("home".into(), "contact".into());
-    Reference { source, id: guest.contact, kind, part: None, at: None, audience: guest.audience }.way(cx)
+    Reference { source, id: guest.contact, kind, part: None, at: None, audience: guest.audience, spot: None }.way(cx)
 }
 
 /// What somebody should know before they save an event in this calendar: who of those who see it does not see everybody in

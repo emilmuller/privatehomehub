@@ -23,23 +23,10 @@ pub fn personal_number(turn: usize, last: &str) -> Say {
                 () if last.to_lowercase().contains("everyone") => "home",
                 () => "private",
             };
-            // The place is what the last step needs, and this is the only way to take it there.
-            let sql =
-                format!("select id, '{audience}' as place from people join entities using (id) where name = 'Emma'");
-            vec![("query", json!({ "database": "home", "sql": sql }))]
-        }
-        2 => {
-            let words = || last.split(|c: char| !c.is_ascii_alphanumeric() && c != '-');
-            let id = words().find(|word| word.len() == 36);
-            let place = words().find(|word| ["Parents", "home", "private"].contains(word));
-            let input = json!({
-                "audience": place, "about": id, "category": "Documents",
-                "name": "Personal number for school", "value": "090112 00000",
+            let field = json!({
+                "about": "Emma", "field": "Personal number for school", "value": "090112 00000", "visible_to": audience,
             });
-            vec![(
-                "use_people",
-                json!({ "what": "Saving Emma's personal number", "action": "facts.add", "input": input }),
-            )]
+            vec![("save_field", field)]
         }
         _ => return Say { text: "Done. It's on Emma's page.", ..Say::default() },
     };

@@ -11,7 +11,7 @@
 //! computer the AI works for it, is not in here either: that belongs to one person and is kept where the AI cannot change
 //! it, in the books of `hub-agent`.
 
-use hub_home::{Home, HomeConnection, HomeError, Tables};
+use hub_home::{ForPeople, Home, HomeConnection, HomeError, Tables};
 use hub_protocol::{Audience, projects::ProjectThing};
 use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
@@ -32,7 +32,13 @@ static TABLES: Tables = Tables::new(
         ("project_things", "thing", "uuid"),
         ("project_things", "added_at", "timestamp with time zone"),
     ],
-);
+)
+.for_people(&[ForPeople {
+    table: "projects",
+    title: "Projects",
+    about: "What you work on for longer with the assistant",
+    kind: "project",
+}]);
 
 type Result<T> = std::result::Result<T, HomeError>;
 

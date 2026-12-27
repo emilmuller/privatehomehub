@@ -31,7 +31,7 @@ use crate::{
     chat::Chat,
     clock,
     computers::Computers,
-    filing,
+    documents, filing,
     groups::{Group, Groups},
     handling, happenings, initiative, minutes,
     own::Own,
@@ -91,6 +91,8 @@ pub struct Account {
     pub something_happened: Notify,
     /// Something came in that the AI handles, or it is done with something.
     pub something_arrived: Notify,
+    /// Something came in that can be a long document, see [`documents`].
+    pub something_to_read: Notify,
     /// Somebody has said something, or written it for everyone at home.
     pub somebody_spoke: Notify,
     /// What needs a task may be different now for another reason than that somebody changed their instructions.
@@ -188,6 +190,7 @@ impl Account {
             standing: tokio::sync::Mutex::default(),
             something_happened: Notify::new(),
             something_arrived: Notify::new(),
+            something_to_read: Notify::new(),
             somebody_spoke: Notify::new(),
             looking_around: tokio::sync::Mutex::default(),
             autonomy: RwLock::default(),
@@ -214,6 +217,7 @@ impl Account {
             tokio::spawn(standing::run(account.clone())),
             tokio::spawn(initiative::run(account.clone())),
             tokio::spawn(tidy::run(account.clone())),
+            tokio::spawn(documents::run(account.clone())),
             tokio::spawn(filing::run(account.clone())),
             tokio::spawn(minutes::run(account.clone())),
             tokio::spawn(served::run(account.clone(), news_of_connectors)),

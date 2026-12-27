@@ -18,6 +18,7 @@ use hub_app::{
     on_any_change, on_change, online, own_folder, search_field,
 };
 use hub_client::protocol::{Audience, Person, calendar::*, colors::GRAY, to_dos::Source, weather::Forecast};
+use hub_fields_ui::add_to;
 use hub_files_ui::Shelf;
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Icon, Menu, Notice, Picked, Picture, Segmented, Tone, Toolbar, Tools, apart,
@@ -621,6 +622,7 @@ impl CalendarPage {
             Open,
             ShowDay,
             AddToDo(Source),
+            AddDetail(Uuid),
             Delete,
         }
         let mut options = vec![];
@@ -635,6 +637,9 @@ impl CalendarPage {
         if let Some(source) = source_of(occurrence, &self.known().calendars) {
             options.push((Do::AddToDo(source), Picked::from("Add to To-do").icon(Icon::Named("chores"))));
         }
+        if let Some(event) = occurrence.event {
+            options.push((Do::AddDetail(event), Picked::from("Add detail").icon(Icon::Add)));
+        }
         if self.is_editable(occurrence) {
             options.push((Do::Delete, Picked::from("Delete").icon(Icon::Delete).divided()));
         }
@@ -646,6 +651,7 @@ impl CalendarPage {
                 Do::Open => this.open(&occurrence, window, cx),
                 Do::ShowDay => this.open_day(this.zone.to_datetime(occurrence.starts_at).date(), cx),
                 Do::AddToDo(source) => add_to_do(source.clone(), occurrence.title.clone(), window, cx),
+                Do::AddDetail(event) => add_to(*event, occurrence.title.clone(), window, cx),
                 Do::Delete if occurrence.original.is_some() => {
                     let gone = occurrence.clone();
                     let then = move |this: &mut Self, scope, _: &mut Window, cx: &mut Context<Self>| {

@@ -10,6 +10,7 @@ use hub_client::{
     protocol::{calendar::*, mail::TellGuests, search::Named},
 };
 use hub_elements_ui::{Additions, additions};
+use hub_fields_ui::Details as Fields;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, LEAST_FACE, Notice, Picture, StyledText, Sure, Tone, close_dialog,
     dialog_buttons, open_beside, region, smooth,
@@ -45,6 +46,8 @@ pub struct Details {
     invites: bool,
     /// What programs of this home add to every event. Only for one that is in a calendar here.
     additions: Option<Entity<Additions>>,
+    /// What people and the assistant have added to it.
+    fields: Option<Entity<Fields>>,
     /// What people have to do because of it.
     tasks: Option<Entity<TasksOf>>,
     known: Known,
@@ -95,12 +98,18 @@ impl Details {
             if let Some(additions) = &additions {
                 cx.observe(additions, |_, _, cx| cx.notify()).detach();
             }
+            let title = occurrence.title.clone();
+            let fields = occurrence.event.map(|event| cx.new(|cx| Fields::new(event, title, cx).quiet()));
+            if let Some(fields) = &fields {
+                cx.observe(fields, |_, _, cx| cx.notify()).detach();
+            }
             let tasks = source_of(&occurrence, &known.calendars).map(|source| TasksOf::new(source.thing, cx));
             Self {
                 occurrence,
                 now: Loaded::Loading,
                 sky,
                 additions,
+                fields,
                 tasks,
                 event: Loaded::Loading,
                 inviting,
@@ -411,6 +420,7 @@ impl Render for Details {
                 // Under the words of the facts, which have an icon before them.
                 div().pl(px(30.)).child(additions)
             }))
+            .children(self.fields.clone().filter(|fields| !fields.read(cx).is_empty()))
             .when(self.elsewhere, |this| {
                 let day = self.shown().when.start().date();
                 this.child(div().flex().child(

@@ -18,7 +18,6 @@ use hub_connectors::Connectors;
 use hub_contacts::Contacts;
 use hub_crypto::password::PasswordServer;
 use hub_day::Days;
-use hub_facts::Facts;
 use hub_features::Features;
 use hub_files::Files;
 use hub_front::Fronts;
@@ -42,6 +41,7 @@ use hub_screens::Screens;
 use hub_search_models::Models;
 use hub_skills::Skills;
 use hub_sources::Sources;
+use hub_tables::Things;
 use hub_to_dos::ToDos;
 use hub_updates::Updates;
 use hub_vault::{DEVICES, SignedInDevice, Vault};
@@ -78,7 +78,6 @@ pub struct App {
     /// The accounts that people have elsewhere, with everything the hub does with them.
     pub connections: Connections,
     pub contacts: Contacts,
-    pub facts: Facts,
     pub features: Features,
     pub history: History,
     pub screens: Screens,
@@ -87,6 +86,7 @@ pub struct App {
     pub chat_ai: ChatAi,
     pub papers: Papers,
     pub to_dos: ToDos,
+    pub things: Things,
     pub mail: Mail,
     pub posts: Posts,
     pub notices: Notices,
@@ -198,7 +198,7 @@ pub fn router(app: &App) -> Router {
     let small_requests = own
         .merge(hub_contacts::router(gate.clone(), app.contacts.clone()))
         .merge(hub_features::router(gate.clone(), app.features.clone()))
-        .merge(hub_facts::router(gate.clone(), app.facts.clone()))
+        .merge(hub_tables::router(gate.clone(), app.home.clone(), app.things.clone()))
         .merge(hub_changes::router(gate.clone(), app.history.clone()))
         .merge(hub_weather::router(
             gate.clone(),

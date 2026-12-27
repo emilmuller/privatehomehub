@@ -41,6 +41,8 @@ pub enum Deed {
     OnHome,
     /// Asks what somebody has to do because of it.
     AddToDo,
+    /// Has the assistant read it, and put what matters into the wiki.
+    AddToWiki,
     /// Photos in a folder are not among the photos, or are again.
     OutOfPhotos,
     IntoPhotos,
@@ -75,6 +77,7 @@ impl Deed {
             Self::OnDesktop => "Show on desktop",
             Self::OnHome => "Show on Home",
             Self::AddToDo => "Add to To-do",
+            Self::AddToWiki => "Add to wiki",
             Self::OutOfPhotos => "Hide from Photos",
             Self::IntoPhotos => "Show in Photos",
             Self::About => "Details",
@@ -177,6 +180,9 @@ impl Setting<'_> {
         }
         if !is_folder {
             deeds.push(Deed::AddToDo);
+        }
+        if file.kind == FileKind::File {
+            deeds.push(Deed::AddToWiki);
         }
         deeds.extend([Deed::Trash, Deed::About]);
         deeds

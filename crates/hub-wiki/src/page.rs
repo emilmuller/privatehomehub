@@ -190,6 +190,8 @@ pub(crate) struct Source {
     pub private: bool,
     pub outside: bool,
     pub added_at: SqlTimestamp,
+    /// The version of the page with which somebody wrote it there.
+    pub came_with: Option<i32>,
 }
 
 pub(crate) const PAGE: &str =
@@ -200,7 +202,9 @@ pub(crate) const LINE: &str = "id, page, number, place, about, text, gap, by_per
                                            'source', source, 'quote', quote, 'version', version) order by nth), '[]')
                                 from line_sources where line = lines.id) as cites";
 pub(crate) const SOURCE: &str = "id, kind, part, thing, address, title, text, quote, said_by, said_by_name, \
-                                 said_at, talk, message, said_in, private, outside, added_at";
+                                 said_at, talk, message, said_in, private, outside, added_at, \
+                                 (select min(version) from edit_sources
+                                  where source = sources.id and sources.kind = 'hand') as came_with";
 
 impl Source {
     /// What the search calls it, for what another part of the hub keeps.
@@ -247,6 +251,7 @@ impl Source {
             message: self.message,
             said_in: self.said_in,
             outside: self.outside,
+            version: self.came_with.map(|version| version as u32),
         }
     }
 }
