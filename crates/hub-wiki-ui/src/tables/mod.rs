@@ -11,8 +11,8 @@ use gpui_kit::{AnyElement, App, Context, EventEmitter, Role, SharedString, Windo
 use hub_app::{AccessChip, Fact, Loaded, seen_by, seen_by_option, seen_by_whom, words::many};
 use hub_client::protocol::{Audience, tables::TableCard};
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Icon, Kind, PAGE_EDGE, Reachable, Scrolls, StyledText, Toolbar, page_column,
-    screen, section, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, Choice, Icon, Kind, PAGE_EDGE, Reachable, Scrolls, StyledText, Toolbar,
+    intro, page_column, screen, section, smooth,
 };
 
 pub use table::TablePage;
@@ -111,7 +111,7 @@ impl AllTables {
                 this.has_all = !this.has_all;
                 cx.notify();
             }));
-            div().flex().ml(px(-10.)).child(turn)
+            div().flex().ml(CARD_EDGE - Button::EDGE).child(turn)
         });
         div()
             .flex()
@@ -127,8 +127,6 @@ impl AllTables {
 
 impl Render for AllTables {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let c = &style.colors;
         let body = match self.tables.ready() {
             Some(tables) => {
                 let tables = tables.clone();
@@ -138,12 +136,14 @@ impl Render for AllTables {
         };
         let about = "What your assistant keeps in rows and columns, such as services, payments or readings. Each table is \
                      here once, and its rows say who can see them. You can also show a table or a chart of it on a page.";
-        let content = div().id("wiki-tables").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(48.)).child(
-            page_column()
-                .gap(px(14.))
-                .child(div().text_body(&style).text_color(c.text_secondary).child(about))
-                .child(body),
-        );
+        let content = div()
+            .id("wiki-tables")
+            .size_full()
+            .scrolls()
+            .px(PAGE_EDGE)
+            .pt(px(18.))
+            .pb(px(48.))
+            .child(page_column().gap(px(14.)).child(intro(about, cx)).child(body));
         screen(Toolbar::new("Tables").inner(), content, cx)
     }
 }

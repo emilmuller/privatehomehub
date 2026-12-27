@@ -314,8 +314,6 @@ impl TableDelegate for Grid {
         {
             return self.field(editing, cx).into_any_element();
         }
-        let style = cx.style();
-        let c = &style.colors;
         let is_number = self.columns[at].kind == ColumnKind::Number;
         let said = |(at, said): (usize, &TableCell)| {
             // One line is enough to know it again.
@@ -331,8 +329,7 @@ impl TableDelegate for Grid {
             let keep = move |bounds: Bounds<Pixels>, _: &mut Window, _: &mut App| place.set(bounds.bottom_left());
             canvas(keep, |_, (), _, _| {}).absolute().inset_0()
         });
-        cell.text_body(&style)
-            .when(at > 0 && !is_number, |this| this.text_color(c.text_secondary))
+        cell.text_body(&cx.style())
             .when(is_number, |this| this.justify_end())
             .children(values)
             .children(below)

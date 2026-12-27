@@ -36,13 +36,14 @@ pub fn hour_high() -> f32 {
     pt(48.).into()
 }
 
+/// The room for the hours, and for the time now, which can be `12:39 pm`.
 pub fn hours_wide() -> f32 {
-    pt(56.).into()
+    pt(if region().clock_24 { 56. } else { 72. }).into()
 }
 
-/// The same for a place elsewhere.
+/// The same for a place elsewhere, where a full hour here can be `12:30 pm`.
 fn elsewhere_wide() -> f32 {
-    pt(54.).into()
+    pt(if region().clock_24 { 54. } else { 72. }).into()
 }
 
 /// A day has to be this wide to show from when to when something is.
@@ -257,6 +258,7 @@ fn hours_elsewhere(page: &CalendarPage, index: usize, day: Date, cx: &mut Contex
             .absolute()
             .top(px(hour as f32 * hour_high() - 8.))
             .right(px(16.))
+            .whitespace_nowrap()
             .text_fine(&style)
             .text_color(c.text_secondary)
             .when(is_late, |this| this.text_color(c.text_tertiary))
@@ -425,6 +427,8 @@ fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarP
                     .px(px(5.))
                     .py(px(1.))
                     .rounded_full()
+                    // Some times are a little wider than the hours, such as 09:09.
+                    .whitespace_nowrap()
                     .bg(style.colors.today)
                     .text_fine(&style)
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)

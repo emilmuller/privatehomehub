@@ -125,10 +125,7 @@ impl Line {
             kind if places.is_empty() => kind_in_words(kind),
             _ => places.join(", "),
         });
-        note.extend(found.at.map(|at| match found.kind.as_str() {
-            "event" => on(at, now, region),
-            _ => region.ago(at, now),
-        }));
+        note.extend(when(found, now, region));
         let picture = matches!(found.kind.as_str(), "photo" | "video" | "picture").then_some(found.id);
         let mut line = Self { title: title.clone(), note: note.join(" · "), picture, ..Self::default() };
         // The words are often only the title once more.
@@ -176,6 +173,13 @@ pub fn plain(text: &str, marks: &[(u32, u32)]) -> (String, Vec<Range<usize>>) {
     };
     let marks = marks.iter().filter_map(moved).collect();
     (plain, marks)
+}
+
+/// When it is, or when somebody wrote or changed it last.
+pub fn when(found: &Found, now: &ZonedDateTime, region: &Region) -> Option<String> {
+    // What the database keeps can be a day that is still to come, such as the one that a task is due.
+    let is_planned = found.kind == "event" || found.source == "home";
+    found.at.map(|at| if is_planned { on(at, now, region) } else { region.ago(at, now) })
 }
 
 /// Such as `Fri 14 Feb 2027, 18:00`. The year is only there if it is another one, and the time if there is one.
@@ -274,6 +278,22 @@ mod tests {
         };
         assert!(says_more("Sports"));
         assert!(!says_more("Leo") && !says_more("Kids"));
+    }
+
+    #[test]
+    fn a_day_that_something_is_due_is_only_a_day() {
+        let now: ZonedDateTime = "2026-12-27T10:00[Europe/Oslo]".parse().unwrap();
+        let when = |source: &str, at: &str| {
+            let at = at.parse::<ZonedDateTime>().unwrap().timestamp();
+            let found = json!({
+                "source": source, "id": Uuid::nil(), "kind": "to_dos", "title": "Paint", "at": at, "score": 1.0,
+            });
+            super::when(&serde_json::from_value(found).unwrap(), &now, &Region::from_locale("nb-NO")).unwrap()
+        };
+        assert_eq!(when("home", "2026-12-26T00:00[Europe/Oslo]"), "Sat 26 Dec");
+        assert_eq!(when("home", "2027-01-12T00:00[Europe/Oslo]"), "Tue 12 Jan 2027");
+        assert_eq!(when("home", "2026-12-28T09:00[Europe/Oslo]"), "Mon 28 Dec, 09:00");
+        assert_eq!(when("files", "2026-12-26T09:00[Europe/Oslo]"), "yesterday at 09:00");
     }
 
     #[test]

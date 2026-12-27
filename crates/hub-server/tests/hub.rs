@@ -599,18 +599,17 @@ async fn a_child_is_looked_after_until_it_has_an_account() {
 async fn a_private_database_is_never_opened_while_it_is_deleted() {
     let hub = TestHub::start().await;
     let homes = hub.running.private_homes().clone();
-    let account = Uuid::now_v7();
-    homes.open(account).await.unwrap();
     for _ in 0..3 {
+        let account = Uuid::now_v7();
+        homes.open(account).await.unwrap().home.people().await.unwrap();
         let (_, removed, there, _) =
             tokio::join!(homes.open(account), homes.remove(account), homes.open_if_there(account), homes.open(account));
         removed.unwrap();
         there.unwrap();
-        // Whoever comes afterwards gets one that is really there.
-        homes.open(account).await.unwrap().home.people().await.unwrap();
+        // Whoever comes afterwards does not bring it back.
+        assert!(homes.open(account).await.is_err());
+        assert!(!homes.is_there(account).await.unwrap() && homes.open_if_there(account).await.unwrap().is_none());
     }
-    homes.remove(account).await.unwrap();
-    assert!(!homes.is_there(account).await.unwrap() && homes.open_if_there(account).await.unwrap().is_none());
     hub.running.stop().await.unwrap();
 }
 

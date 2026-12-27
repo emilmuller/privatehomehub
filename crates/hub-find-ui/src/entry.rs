@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{AccessChip, Account, Go, Loaded, Reference, go_to_screen, online, window_used_last, words::ago};
+use hub_app::{AccessChip, Account, Go, Loaded, Reference, go_to_screen, online, window_used_last};
 use hub_client::protocol::search::{Entry, EntryPart, Find, Found, Named};
 use hub_elements_ui::{Screens, go_to_screen_at};
 use hub_fields_ui::Details;
@@ -13,8 +13,14 @@ use hub_ui::{
     ActiveStyle, Button, Icon, Reachable, Region, StyledText, close_dialog, dialog_buttons, dialog_content,
     open_one_beside, region,
 };
-use hub_views::kinds::{kind_in_words, places_in_words};
-use jiff::civil::{Date, DateTime};
+use hub_views::{
+    kinds::{kind_in_words, places_in_words},
+    search::when,
+};
+use jiff::{
+    ZonedDateTime,
+    civil::{Date, DateTime},
+};
 use serde_json::{Map, json};
 use uuid::Uuid;
 
@@ -114,7 +120,11 @@ impl Shown {
         // What it has to do with others is below.
         let is_new = |one: &&str| !parts.iter().any(|part| part.text == *one);
         let within = places_in_words(&about.kind, &about.within).filter(is_new);
-        let place = within.map(str::to_owned).chain(about.at.map(ago)).collect::<Vec<_>>().join(" · ");
+        let place = within
+            .map(str::to_owned)
+            .chain(when(about, &ZonedDateTime::now(), region()))
+            .collect::<Vec<_>>()
+            .join(" · ");
         let seen =
             AccessChip::new("entry-access", Named { source: about.source.clone(), id: about.id }, about.audience);
         div()

@@ -265,7 +265,8 @@ async fn one_page_has_everything_that_somebody_has_to_do() {
 async fn a_task_leads_back_to_what_it_is_about() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
-    let own = to_do(&emil).await.mine().unwrap();
+    let page = to_do(&emil).await;
+    let (home, own) = (page.id, page.mine().unwrap());
     let today = ZonedDateTime::now().date();
     let lists = emil.task_lists().await.unwrap();
     let named: Vec<_> = lists.iter().map(|list| (list.name.as_str(), list.audience)).collect();
@@ -303,15 +304,23 @@ async fn a_task_leads_back_to_what_it_is_about() {
 
     // On somebody's own page it is there although nothing of it is due soon, with the way back.
     let seen = look(&emil, own).await;
-    let later = below(&seen, "Later");
-    assert!(names(&later).contains(&"Buy a hinge"), "{:?}", names(&later));
-    let tag = later.iter().find(|item| item.title == "Buy a hinge").unwrap().tags.first().unwrap();
+    let (later, undated) = (below(&seen, "Later"), below(&seen, "No date"));
+    assert!(names(&undated).contains(&"Buy a hinge"), "{:?}", names(&undated));
+    let tag = undated.iter().find(|item| item.title == "Buy a hinge").unwrap().tags.first().unwrap();
     assert_eq!((tag.text.as_str(), tag.press.is_some()), ("Broken gate.jpg", true));
     let gate = later.iter().find(|item| item.title == "Fix the gate").unwrap();
     assert_eq!(gate.person, None, "what is there is for whoever looks at it");
-    let paint = later.iter().find(|item| item.title == "Paint the gate").unwrap();
+    let paint = undated.iter().find(|item| item.title == "Paint the gate").unwrap();
     let text = paint.text.as_deref().unwrap_or_default();
     assert!(text.contains("Not assigned to anyone"), "{text}");
+
+    // What somebody adds without a day is there as well, but not what anyone at home could do some day.
+    emil.add_task(&NewTask { name: "Buy a kettle".into(), ..NewTask::default() }).await.unwrap();
+    let cellar = NewTask { name: "Tidy up the cellar".into(), list: Some(lists[1].id), ..NewTask::default() };
+    emil.add_task(&cellar).await.unwrap();
+    let undated = names(&below(&look(&emil, own).await, "No date")).join(", ");
+    assert_eq!(undated, "Buy a kettle, Paint the gate, Buy a hinge");
+    assert!(names(&below(&look(&emil, home).await, "No date")).contains(&"Tidy up the cellar"));
 
     // Only those who see a task can change it.
     let secret = emil.tasks_of(&photo).await.unwrap().into_iter().find(|one| one.audience == Audience::Private);

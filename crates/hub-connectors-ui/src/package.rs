@@ -200,7 +200,7 @@ impl Review {
         let icon = if has_warnings {
             Icon::Warning.size(px(20.)).text_color(style.colors.waiting_text)
         } else {
-            Icon::Idea.size(px(20.)).text_color(style.colors.accent_text)
+            Icon::Idea.size(px(20.)).text_color(style.colors.text)
         };
         let to_open = path.to_owned();
         // It has clicks of its own.

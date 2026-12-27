@@ -26,6 +26,12 @@ struct Log {
     notified: FxHashMap<EntityId, &'static Location<'static>>,
     /// The type of each entity that was updated.
     types: FxHashMap<EntityId, &'static str>,
+    /// Where the next update comes from.
+    updating: Option<&'static Location<'static>>,
+    /// Where each entity was updated last while no view was built.
+    updated: FxHashMap<EntityId, &'static Location<'static>>,
+    /// Where each entity was updated last while a view was built.
+    written: FxHashMap<EntityId, &'static Location<'static>>,
     /// The names of the globals that were written.
     globals: FxHashMap<TypeId, &'static str>,
     /// Where a whole window was refreshed last.
@@ -69,9 +75,25 @@ pub(crate) fn note_global<G: 'static>() {
 }
 
 #[inline(always)]
-pub(crate) fn note_updated(entity: EntityId, entity_type: &'static str) {
+pub(crate) fn note_updating(from: &'static Location<'static>) {
     if trace_enabled() {
-        LOG.with_borrow_mut(|log| log.types.insert(entity, entity_type));
+        LOG.with_borrow_mut(|log| log.updating = Some(from));
+    }
+}
+
+#[inline(always)]
+pub(crate) fn note_updated(entity: EntityId, entity_type: &'static str, is_drawing: bool) {
+    if trace_enabled() {
+        LOG.with_borrow_mut(|log| {
+            log.types.insert(entity, entity_type);
+            if let Some(from) = log.updating.take() {
+                let log = match is_drawing {
+                    true => &mut log.written,
+                    false => &mut log.updated,
+                };
+                log.insert(entity, from);
+            }
+        });
     }
 }
 
@@ -154,13 +176,15 @@ fn reason(entity: EntityId, id: &GlobalElementId, window: &Window, cx: &App) -> 
 
 /// What a kind of state that views read is called.
 pub(crate) fn name_of(global: TypeId) -> &'static str {
-    use crate::fast::dependencies::ambient::{Hovered, Keys, Pointer};
+    use crate::fast::dependencies::ambient::{Hovered, Keys, Place, Pointer};
     if global == TypeId::of::<Pointer>() {
         "where the pointer is"
     } else if global == TypeId::of::<Keys>() {
         "the keys that are held"
     } else if global == TypeId::of::<Hovered>() {
         "whether the pointer is in the window"
+    } else if global == TypeId::of::<Place>() {
+        "where the window is"
     } else {
         LOG.with_borrow(|log| log.globals.get(&global).copied())
             .unwrap_or("a global")
@@ -171,9 +195,21 @@ pub(crate) fn name_of(global: TypeId) -> &'static str {
 pub(crate) fn notified_from(entity: EntityId) -> String {
     LOG.with_borrow(|log| {
         let what = log.types.get(&entity).copied().unwrap_or("something");
-        match log.notified.get(&entity) {
-            Some(from) => format!("it read {what}, notified by {from}"),
-            None => format!("it read {what}, which was updated"),
+        match (log.notified.get(&entity), log.updated.get(&entity)) {
+            (Some(from), _) => format!("it read {what}, notified by {from}"),
+            (None, Some(from)) => format!("it read {what}, updated by {from}"),
+            (None, None) => format!("it read {what}, which was updated"),
+        }
+    })
+}
+
+/// Where `entity` was updated last while another view was built, in words.
+pub(crate) fn written_from(entity: EntityId) -> String {
+    LOG.with_borrow(|log| {
+        let what = log.types.get(&entity).copied().unwrap_or("something");
+        match log.written.get(&entity) {
+            Some(from) => format!("it read {what}, updated while the window drew by {from}"),
+            None => format!("it read {what}, which was updated while the window drew"),
         }
     })
 }

@@ -84,11 +84,13 @@ impl Daylight {
         };
         let sun: [f64; 25] = std::array::from_fn(|hour| at(hour as i64 * 60).sun_altitude);
         // The upper edge of the sun shows a little before its centre is level with the horizon.
-        const EDGE: f64 = -0.83;
+        const EDGE: f64 = -0.833;
         let crossing = |up: bool| {
             let is_up = |altitude: f64| altitude > EDGE;
             let hour = (0..24).find(|hour| is_up(sun[*hour]) != up && is_up(sun[hour + 1]) == up)?;
-            let minutes = (0..60).find(|minute| is_up(at(hour as i64 * 60 + minute).sun_altitude) == up).unwrap_or(59);
+            // The minute in which it happens, as Weather has it, and not the first full one after that.
+            let is_over = |minute: &i64| is_up(at(hour as i64 * 60 + minute + 1).sun_altitude) == up;
+            let minutes = (0..60).find(is_over).unwrap_or(59);
             Time::new(hour as i8, minutes as i8, 0, 0).ok()
         };
         let noon = at(12 * 60);

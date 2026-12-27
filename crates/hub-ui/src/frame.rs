@@ -60,9 +60,13 @@ struct Corners(HashMap<WindowId, Sign>);
 
 impl Global for Corners {}
 
-/// Puts a sign on the button in the corner of a window, instead of the one of the app.
+/// Puts a sign on the button in the corner of a window, instead of the one of the app. Each page draws its corner itself and
+/// is drawn again for a change, so a sign that is there already isn't written.
 pub fn set_corner(sign: Sign, window: &Window, cx: &mut App) {
-    cx.default_global::<Corners>().0.insert(window.window_handle().window_id(), sign);
+    let id = window.window_handle().window_id();
+    if cx.try_global::<Corners>().and_then(|corners| corners.0.get(&id)) != Some(&sign) {
+        cx.default_global::<Corners>().0.insert(id, sign);
+    }
 }
 
 impl Global for Windows {}

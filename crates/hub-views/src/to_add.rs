@@ -11,7 +11,7 @@ use hub_protocol::{
     to_dos::{ListKind, NewTask, TaskList},
 };
 use hub_words::{Region, listed};
-use jiff::ZonedDateTime;
+use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
 use crate::{
@@ -90,6 +90,15 @@ impl ToDo {
             !says_more && list.is_some_and(|list| self.things(list).iter().all(|name| is_open(name, list)))
         };
         self.whole.is_clear && !is_question(words) && !is_there()
+    }
+
+    pub fn day(&self) -> Option<Date> {
+        self.whole.day
+    }
+
+    /// Whether it says what to do, and not only when or who.
+    pub fn has_title(&self) -> bool {
+        !self.whole.title.is_empty() && !self.own.title.is_empty()
     }
 
     /// The one it belongs on, because of what it is and who does it.

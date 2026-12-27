@@ -472,7 +472,7 @@ impl AttachmentList {
         let button = Button::new("add-attachment", ADD).icon(Icon::Add).kind(Kind::Subtle);
         let add = self.menu(cx.weak_entity(), button, Anchor::TopLeft, cx);
         // Its words begin where the names do.
-        div().flex().ml(px(-10.)).child(add).into_any_element()
+        div().flex().ml(-Button::EDGE).child(add).into_any_element()
     }
 }
 

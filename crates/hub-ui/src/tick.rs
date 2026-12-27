@@ -79,7 +79,8 @@ pub(crate) fn check_box(is_on: bool, style: &Style) -> Div {
     let mark = div().flex().flex_none().items_center().justify_center().size(CHECK_BOX).rounded(CHECK_BOX_CORNER);
     match is_on {
         true => mark.bg(c.accent_ground).child(Icon::Check.size(CHECK_BOX * 0.65).text_color(c.on_accent)),
-        false => mark.bg(c.control_hover),
+        // Like the round one. A fill alone is hard to see in the dark.
+        false => mark.border(px(1.5)).border_color(c.text_disabled),
     }
 }
 

@@ -3,16 +3,13 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
-use hub_app::{
-    Account, AskHub, Connected, IsFor, Loaded, Meant, ToConnect, every_minute, failure, icon_on_plate, words::ago,
-};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, SharedString, Window, div, px};
+use hub_app::{Connected, IsFor, Loaded, Meant, ToConnect, every_minute, icon_on_plate, words::ago};
 use hub_client::protocol::apps::{AreaInfo, ConnectedApp, ConnectedApps};
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, Copyable, Icon, Kind, LineAbove, Notice, StyledText, Sure, Tone,
-    close_dialog, dialog_buttons, in_order, letter_tile, open_dialog, plate, row, section, smooth,
+    ActiveStyle, Button, Card, Copyable, FormGroup, Icon, StyledText, close_dialog, dialog_buttons, in_order, leads_to,
+    letter_tile, open_dialog, plate, row, section,
 };
-use uuid::Uuid;
 
 use crate::{
     decide::{About, Decide},
@@ -27,7 +24,6 @@ const KIND: &str = "Apps that use your hub";
 
 pub struct AppList {
     connected: Loaded<ConnectedApps>,
-    trouble: Option<SharedString>,
 }
 
 impl AppList {
@@ -39,91 +35,34 @@ impl AppList {
             |session| async move { session.connected_apps().await },
         );
         every_minute(cx);
-        Self { connected: Loaded::Loading, trouble: None }
+        Self { connected: Loaded::Loading }
     }
 
-    fn disconnect(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        self.trouble = None;
-        let session = Account::session(cx);
-        cx.ask(async move { session.disconnect_app(id).await }, |this, answer, cx| {
-            if let Err(error) = answer {
-                this.trouble = Some(failure(&error, cx));
+    /// It opens what the app may do, where it can be disconnected too.
+    fn app(&self, app: &ConnectedApp, areas: &[AreaInfo], first: bool, cx: &mut Context<Self>) -> AnyElement {
+        let used = app.last_used_at.map_or_else(|| "Never used".into(), |moment| format!("Last used {}", ago(moment)));
+        let from = app.website.iter().map(ToString::to_string);
+        let text = from.chain(permissions(&app.allowed, areas)).chain([used]).collect::<Vec<_>>().join(" · ");
+        let line = row(letter_tile(&app.name, px(36.), cx), app.name.clone(), text, vec![], first, cx);
+        let known = app.clone();
+        let open = cx.listener(move |this, _, window, cx| {
+            if let Some(connected) = this.connected.ready() {
+                decide(About::Known(known.clone()), connected, window, cx);
             }
-            cx.notify();
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn app(
-        &self,
-        app: &ConnectedApp,
-        areas: &[AreaInfo],
-        first: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let style = cx.style();
-        let id = app.id;
-        let used = match app.last_used_at {
-            Some(moment) => format!("last used {}", ago(moment)),
-            None => "never used".into(),
-        };
-        let text = match &app.website {
-            Some(website) => format!("{website}, {used}"),
-            None => format!("App password, {used}"),
-        };
-        let (known, name) = (app.clone(), app.name.clone());
-        let edit = Button::new(SharedString::from(format!("change-{id}")), "Edit").on_click(cx.listener(
-            move |this, _, window, cx| {
-                if let Some(connected) = this.connected.ready() {
-                    decide(About::Known(known.clone()), connected, window, cx);
-                }
-            },
-        ));
-        let leave = Button::new(SharedString::from(format!("disconnect-{id}")), "Disconnect")
-            .kind(Kind::Danger)
-            .on_click(cx.listener(move |_, _, window, cx| {
-                let words = "It loses access immediately. Data it already downloaded isn't deleted.";
-                let then = Sure::then(move |this: &mut Self, _, cx| this.disconnect(id, cx), window, cx);
-                Sure::lose(format!("Disconnect {name}?"), words, "Disconnect", then, window, cx);
-            }));
-        div()
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .px(CARD_EDGE)
-            .py(px(12.))
-            .when(!first, |this| this.line_above(&style))
-            .child(letter_tile(&app.name, px(36.), cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_body(&style).truncate().child(app.name.clone()))
-                    .child(div().text_caption(&style).child(text))
-                    .child(div().pt(px(8.)).child(permissions(&app.allowed, areas, cx))),
-            )
-            .child(edit)
-            .child(leave)
+        });
+        leads_to(line, SharedString::from(format!("app-{}", app.id)), app.name.clone(), open, cx).into_any_element()
     }
 
     fn list(&self, connected: &ConnectedApps, cx: &mut Context<Self>) -> AnyElement {
         let apps = connected.apps.iter().enumerate();
-        let apps =
-            apps.map(|(index, app)| (app.id, self.app(app, &connected.areas, index == 0, cx).into_any_element()));
+        let apps = apps.map(|(index, app)| (app.id, self.app(app, &connected.areas, index == 0, cx)));
         let apps: Vec<_> = apps.collect();
         let known = connected.clone();
-        let view = Button::new("addresses", "View").on_click(move |_, window, cx| show_addresses(&known, window, cx));
-        let addresses = row(
-            plate(Icon::Server.size(px(18.)).text_color(cx.style().colors.accent_text), cx.style().colors.subtle_hover),
-            ADDRESSES,
-            "For apps that ask for your hub's address.",
-            vec![view.into_any_element()],
-            false,
-            cx,
-        );
+        let c = &cx.style().colors;
+        let sign = plate(Icon::Server.size(px(18.)).text_color(c.text), c.subtle_hover);
+        let addresses = row(sign, ADDRESSES, "For apps that ask for your hub's address.", vec![], false, cx);
+        let open = move |_: &ClickEvent, window: &mut Window, cx: &mut App| show_addresses(&known, window, cx);
+        let addresses = leads_to(addresses, "addresses", ADDRESSES, open, cx);
         Card::new().flush().child(in_order("apps", px(0.), apps)).child(addresses).into_any_element()
     }
 }
@@ -215,14 +154,9 @@ impl Render for Addresses {
         let style = cx.style();
         let hub = self.0.addresses.first().cloned().unwrap_or_default();
         let known = self.0.areas.iter().filter_map(|area| Some((area, area.path.as_ref()?)));
-        let rows = known.enumerate().map(|(index, (area, path))| {
-            div().when(index > 0, |this| this.line_above(&style)).child(Copyable::new(
-                ("address", index),
-                area.name.clone(),
-                format!("{hub}{path}"),
-            ))
-        });
-        let rows: Vec<_> = rows.collect();
+        let rows = known.enumerate();
+        let rows = rows
+            .map(|(index, (area, path))| Copyable::new(("address", index), area.name.clone(), format!("{hub}{path}")));
         let only_here = hub
             .starts_with("http://")
             .then_some("They only work on the hub's computer until HTTPS is set up. An administrator can do that.");
@@ -238,7 +172,7 @@ impl Render for Addresses {
             .flex_col()
             .gap(px(16.))
             .child(div().text_body(&style).child(words))
-            .child(Card::new().flush().children(rows))
+            .child(FormGroup::new().children(rows))
             .child(dialog_buttons(done, div(), None, cx))
     }
 }
@@ -249,10 +183,7 @@ impl Render for AppList {
             Loaded::Ready(connected) => self.list(connected, cx),
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
-        let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
-        section(KIND, "They only get the access you allow, and only to your account.", cx)
-            .child(smooth("trouble").children(trouble))
-            .child(list)
+        section(KIND, "They only get the access you allow, and only to your account.", cx).child(list)
     }
 }
 

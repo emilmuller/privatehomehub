@@ -259,7 +259,8 @@ pub(crate) fn note_wheel(window: &mut Window, cx: &mut App, event: &ScrollEvent)
                 .await;
             cx.update(|window, _| {
                 if !frozen(window) {
-                    window.refresh();
+                    // Whatever is under the pointer now reads that, and is built.
+                    window.draw_changed();
                 }
             })
             .ok();
@@ -289,7 +290,7 @@ pub(crate) fn note_pointer(window: &mut Window, event: &PlatformInput) {
         // A pointer that stays over the same hitboxes dirties nothing, and only
         // a frame drawn now tells the listeners scrolled away that hover ended.
         if ended {
-            window.refresh();
+            window.draw_changed();
         }
     }
 }

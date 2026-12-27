@@ -508,7 +508,7 @@ impl NewProjectForm {
         })
         .detach();
         let about = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder("For example: We travel with two kids and don't eat fish.")
+            TextareaState::new(window, cx).placeholder("Such as: We travel with two kids and don't eat fish.")
         });
         cx.subscribe(&assistant, |this, _, Trouble(words), cx| {
             if this.is_busy {

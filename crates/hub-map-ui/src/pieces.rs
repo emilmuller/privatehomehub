@@ -57,12 +57,18 @@ impl Pieces {
         !self.failed.is_empty()
     }
 
-    /// Fetches what these tiles are in. Where they are is already known, so the last ones are the most urgent.
-    pub fn want(&mut self, tiles: impl IntoIterator<Item = Tile>, cx: &mut Context<Self>) {
+    /// Fetches what these tiles are in, and says whether something of it isn't there yet. Where they are is already known,
+    /// so the last ones are the most urgent.
+    pub fn want(&mut self, tiles: impl IntoIterator<Item = Tile>, cx: &mut Context<Self>) -> bool {
+        let mut lacks = false;
         for tile in tiles {
             let piece = Piece::with(tile.above(Tile::CLOSEST));
+            if self.map.has(piece) {
+                continue;
+            }
+            lacks = true;
             let is_waiting = self.failed.get(&piece).is_some_and(|at| at.elapsed() < PATIENCE);
-            if self.map.has(piece) || self.loading.contains(&piece) || is_waiting {
+            if self.loading.contains(&piece) || is_waiting {
                 continue;
             }
             self.wanted.retain(|other| *other != piece);
@@ -72,13 +78,19 @@ impl Pieces {
         let extra = self.wanted.len().saturating_sub(12);
         self.wanted.drain(..extra);
         self.load(cx);
+        lacks
     }
 
-    /// Fetches the houses around these tiles.
-    pub fn want_towns(&mut self, tiles: impl IntoIterator<Item = Tile>, cx: &mut Context<Self>) {
+    /// Fetches the houses around these tiles, and says whether some of them are on their way.
+    pub fn want_towns(&mut self, tiles: impl IntoIterator<Item = Tile>, cx: &mut Context<Self>) -> bool {
+        let mut lacks = false;
         for square in tiles.into_iter().map(|tile| tile.above(Town::LEVEL)) {
             let is_waiting = |failed: &Option<Instant>| failed.is_none_or(|at| at.elapsed() < 4 * PATIENCE);
-            if self.map.town(square).is_some() || self.towns.get(&square).is_some_and(is_waiting) {
+            if self.map.town(square).is_some() {
+                continue;
+            }
+            lacks = true;
+            if self.towns.get(&square).is_some_and(is_waiting) {
                 continue;
             }
             self.towns.insert(square, None);
@@ -97,6 +109,7 @@ impl Pieces {
             })
             .detach();
         }
+        lacks
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {

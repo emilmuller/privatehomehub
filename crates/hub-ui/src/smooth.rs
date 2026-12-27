@@ -15,6 +15,7 @@ use web_time::Instant;
 use crate::{
     motion::{Glide, Moving, ROOM, USUAL},
     pull::pulls,
+    turn::came_with_page,
 };
 
 /// What is this close is there.
@@ -180,7 +181,8 @@ impl Element for Smooth {
                 (height.clone(), height)
             })
         });
-        let height = height.filter(|height| height.room == room(window, cx) && !cx.reduce_motion());
+        let height =
+            height.filter(|height| height.room == room(window, cx) && !cx.reduce_motion() && !came_with_page());
         let moving = height.as_ref().is_some_and(|height| height.moving.moves());
         if self.is_folded && !moving && height.as_ref().is_none_or(|height| height.to() == px(0.)) {
             self.children.clear();
