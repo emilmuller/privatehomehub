@@ -148,7 +148,7 @@ impl Permissions {
                 });
             })
         });
-        let mut list = |all: Vec<Asked>, is_new: bool, cx: &mut Context<Self>| {
+        let list = |all: Vec<Asked>, is_new: bool, cx: &mut Context<Self>| {
             let mut rows = Vec::new();
             for (index, asked) in all.into_iter().enumerate() {
                 rows.push(self.request(asked, is_new, index == 0, cx));

@@ -292,6 +292,28 @@ impl World {
         self.say(chat, &(skill.unwrap_or_default() + text)).await
     }
 
+    /// Somebody else says something in a new conversation. Whatever the AI asks stays without an answer.
+    pub async fn ask_as(&mut self, who: &Session, text: &str) -> anyhow::Result<String> {
+        let (ai, began) = (who.ai(), Instant::now());
+        let chat = ai.start(&NewConversation::default()).await?.id;
+        let content = vec![Content::Text { text: text.into() }];
+        ai.send(chat, &NewMessage { content, time_zone: Some(TIME_ZONE.into()), ..NewMessage::default() }).await?;
+        loop {
+            let details = ai.conversation(chat).await?;
+            match details.conversation.state {
+                ConversationState::Idle | ConversationState::Waiting if details.queued.is_empty() => {
+                    self.waited += began.elapsed();
+                    self.did = actions(&details);
+                    return Ok(last_texts(&details).join("\n\n"));
+                }
+                ConversationState::Failed => {
+                    bail!("the AI gave up: {}", details.conversation.problem.unwrap_or_default())
+                }
+                _ => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
+    }
+
     /// Says something and returns everything the AI writes until it is done.
     pub async fn say(&mut self, chat: Uuid, text: &str) -> anyhow::Result<String> {
         self.begin(chat, text).await?;
