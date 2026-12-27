@@ -719,7 +719,9 @@ async fn ask(account: &Account, new: &[Row]) -> anyhow::Result<Answer> {
     let zone = clock::zone(&account.time_zone().await?);
     let instructions = account.instructions(topic).await?;
     let known = knowledge::always_known(account).await?.join("\n");
-    let mut question = format!("Now it is {}.\n\n<instructions>\n", clock::written(Timestamp::now(), &zone));
+    let now = Timestamp::now();
+    let (today, days) = (clock::written(now, &zone), clock::coming_days(now, &zone));
+    let mut question = format!("Now it is {today}.\nThe next seven days: {days}\n\n<instructions>\n");
     question += match instructions.trim() {
         "" => "They have not written any.",
         some => some,

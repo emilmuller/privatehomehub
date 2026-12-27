@@ -25,7 +25,7 @@ use crate::{
 pub const DEVICES: &str = "Devices of this person";
 
 const WHERE_THEY_WRITE: &str = "\
-The hub shows the same on all of them. Each message says which one it was written on. Say so when a file is on another one.";
+All show the same hub. Each message says which one it was written on. Say so when a file is on another one.";
 
 const CHOOSING: &str = "\
 Name one in `computer` to do a part of the work there. Where you have no folder yet, you get one the first time. Stay where \

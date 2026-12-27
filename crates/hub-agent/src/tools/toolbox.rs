@@ -66,7 +66,9 @@ impl Group {
                 true => self.name == FILES,
                 false => [EVENTS, FILES, WIKI].contains(&self.name),
             })
-            || self.name == DATA && is_idea
+            // Most of what it does by itself belongs into one of these. With only the databases at hand, small models write
+            // events and tasks with SQL, which they rarely get right.
+            || [DATA, EVENTS, TO_DOS].contains(&self.name) && is_idea
             // Setting up a task means changing it.
             || self.name == TASKS && talk.shown.task.is_some() && !talk.is_run()
             || self.name == PROJECTS && talk.shown.project.is_some()
@@ -88,7 +90,7 @@ pub const HELPERS: &str = "helpers";
 pub const FEATURES: &str = "feature_requests";
 pub const EVENTS: &str = "events";
 pub const CALENDARS: &str = "calendars";
-const TO_DOS: &str = "to_dos";
+pub const TO_DOS: &str = "to_dos";
 const PEOPLE: &str = "people";
 const FILES: &str = "files";
 const TASKS: &str = "tasks";
@@ -107,15 +109,14 @@ const fn of(part: usize) -> &'static str {
 const GROUPS: &[Group] = &[
     Group {
         name: PYTHON,
-        about: "run Python: work out what is in any file, calculate with data, and make files such as charts, documents, \
-            spreadsheets and sounds",
+        about: "run Python: read any file, calculate with data, and make charts, documents, spreadsheets and other files",
         tools: super::ON_THE_HUB,
         guides: &[Guide::Making],
         kinds: &[],
     },
     Group {
         name: COMPUTER,
-        about: "make websites, apps and programs, and run any command on a computer of the person",
+        about: "make websites, apps and programs, and run any command on their computers",
         tools: &[
             <computer::ListFiles as Job>::NAME,
             <computer::ReadFile as Job>::NAME,
@@ -160,7 +161,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: CALENDARS,
-        about: "whole calendars: add, follow, combine, holidays. Also adds guests to events that are there",
+        about: "whole calendars: add, follow, combine, holidays. Also guests of events",
         tools: &[of(deeds::CALENDARS)],
         guides: &[Guide::Audience],
         kinds: &[],
@@ -181,7 +182,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "sharing",
-        about: "show a calendar, album, file, screen, list or page to others at home or in another home",
+        about: "share a calendar, album, file, screen, list or page, at home or with another home",
         tools: &[of(deeds::SHARING)],
         guides: &[Guide::Audience],
         kinds: &[],
@@ -209,7 +210,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "assistant",
-        about: "yourself: your name, models and what they cost, what you do unasked, renaming and deleting conversations",
+        about: "yourself: name, models and costs, what you do unasked, renaming and deleting conversations",
         tools: &[of(deeds::ASSISTANT)],
         guides: &[],
         kinds: &[],
@@ -224,7 +225,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: TASKS,
-        about: "reminders, and whatever you do later, regularly or when something happens. Also changes what you do already",
+        about: "reminders, and whatever you do later, regularly or when something happens, and changes to that",
         tools: &[<schedule::CreateSchedule as Job>::NAME, <schedule::ChangeSchedule as Job>::NAME],
         guides: &[Guide::LaterWork],
         kinds: &[],
@@ -318,8 +319,8 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: BROWSER,
-        about: "a real browser: look things up, order, book and fill in forms on websites, also in their own accounts, such \
-            as those with their health service, bank, school or shop, and pages that open cannot read",
+        about: "a real browser: order, book and fill in forms on websites, also in their own accounts, such as health \
+            service, bank, school or shop, and read pages that open cannot",
         tools: &[
             <visit::VisitSite as Job>::NAME,
             <browser::BrowserOpen as Job>::NAME,

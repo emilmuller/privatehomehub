@@ -17,6 +17,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - When a program that the assistant started prints something it waits for, such as an error of a server, the assistant reacts to it right away.
 - When a letter, post or note names several dates and only some of them are in the calendar, the assistant now notices more often which ones are missing.
 - When an assistant with a small AI model keeps repeating itself after its work is done, it now stops soon instead of after hundreds of steps.
+- With a small AI model, “on Friday” now ends up on the right day more often, and the assistant adds events and tasks that follow from a note or an email with fewer mistakes.
 - When you ask the assistant in December to add something on “Monday 11 January”, it checks the year first, so that the event isn't put into the past by mistake. If an event or a task is in the past, the preview says so.
 - If a message to the assistant can't be sent, such as without a connection, it's back in the text field. Before, it was lost in chats that had already begun.
 - Calendar: choose the time zone of an event with the globe next to its start, such as for a call with someone in Jaipur or a flight that lands in Lisbon. The event shows your own time and the time there.

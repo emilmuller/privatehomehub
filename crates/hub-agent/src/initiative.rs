@@ -642,6 +642,7 @@ async fn facts(account: &Account, now: Timestamp, written: Option<&str>) -> anyh
     let earlier = ideas::what_became_of_them(account).await?;
 
     let mut text = format!("You work for {whom}. Now it is {}.\n", clock::written(now, &zone));
+    writeln!(text, "The next seven days: {}", clock::coming_days(now, &zone))?;
     if let Some(home) = account.home.home.location().await? {
         writeln!(text, "The home is here: {}", home.address)?;
     }

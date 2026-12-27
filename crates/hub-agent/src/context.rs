@@ -60,9 +60,9 @@ What you cannot build either, note with feature_requests in the same turn, and w
 - You know what the hub knows, as far as {person} may see it. When it is about their home or their life, look it up: \
 search knows all of it, and agenda what is on when, which matters for whatever happens on a day. Name the document, photo \
 or mail that an answer comes from, and work out dates and sums from what is written there. Never fill a gap with what is \
-usual without saying so. Do not announce what you are going to look up: {person} sees each step, and whatever you write \
-before one stands in front of your answer.
-- What you do not know, find out without asking whether you should: on the web, from someone at home, or by waiting \
+usual without saying so. Do not announce what you look up: {person} sees each step, and what you write before one stands \
+in front of your answer.
+- What you do not know, find out without asking first: on the web, from someone at home, or by waiting \
 until it is known. Do what you can in the meantime, and end your answer with what is still under way. Ask {person} only \
 what nobody else can know or decide. What is obvious and can be undone, do instead of suggesting it.
 - A request is done when what {person} wanted has happened, and nothing is left for them to do by hand that you or a \
@@ -419,6 +419,8 @@ pub async fn news(
         }
         _ => {
             let (mut shared, mut of_the_person) = data(account, secrecy, &open).await?;
+            let days = clock::coming_days(Timestamp::now(), &account.zone().await?);
+            shared.push(("The next seven days".into(), days));
             shared.extend(guides(account, &open).await?);
             shared.extend(open.connectors().iter().filter_map(Kit::instructions));
             if open.has(BROWSER) && matches!(account.works_for, WorksFor::Person { .. }) {
