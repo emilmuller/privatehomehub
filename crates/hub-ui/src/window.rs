@@ -8,8 +8,8 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Point, Role,
-    SharedString, Size, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
+    AnyElement, App, Bounds, Decorations, Div, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Point,
+    Role, SharedString, Size, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
     WindowDecorations, WindowId, WindowKind, WindowOptions, div, point, px, rgb, white,
 };
 
@@ -695,7 +695,9 @@ fn offered<'a>(controls: &'a [Control], window: &Window, cx: &App) -> impl Itera
     let offers = window.window_controls();
     // A tab in a browser has none of these, but the windows in it do. On a phone, those fill the page.
     let is_tab = cfg!(target_family = "wasm") && !offers.maximize && !window.is_maximized();
-    let has_any = cx.style().platform != Platform::MacOs && !is_tab;
+    // Some desktops of Linux put a bar with the same buttons above every window.
+    let has_bar = cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Server);
+    let has_any = cx.style().platform != Platform::MacOs && !is_tab && !has_bar;
     controls.iter().filter(move |control| {
         has_any
             && match control {
