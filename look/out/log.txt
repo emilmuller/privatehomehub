@@ -8,3 +8,4 @@
 15:57:28 did 5-skills.ps1: 0
 15:58:01 did 6-find.ps1: 0
 15:58:22 did 7-find.ps1: 0
+15:58:49 did 8-file.ps1: 0
