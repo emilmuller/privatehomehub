@@ -14,8 +14,8 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, DetailRows, Details, Field, FormGroup, FormOption, Icon, Kind, Notice, Segmented,
-    StyledText, Sure, Tone, close_dialog, dialog_buttons, dialog_content, form_block, heading, in_order,
-    motion::Appears, open_dialog, page, page_width, paper, progress_ring, region, row, row_icon, smooth,
+    StyledText, Sure, Tone, close_dialog, close_dialog_then, dialog_buttons, dialog_content, form_block, heading,
+    in_order, motion::Appears, open_dialog, page, page_width, paper, progress_ring, region, row, row_icon, smooth,
 };
 use hub_views::backups::{
     self, Sign, Station, Verdict,
@@ -467,12 +467,10 @@ fn finish<V: 'static>(
     cx.spawn_in(window, async move |this: WeakEntity<V>, cx| {
         let done = done.await;
         this.update_in(cx, |this, window, cx| match done {
-            Ok(next) => {
-                if matches!(next, Next::SaveKey) && is_owner(cx) {
-                    recovery_key::show(true, window, cx);
-                }
-                close_dialog(window, cx);
+            Ok(Next::SaveKey) if is_owner(cx) => {
+                close_dialog_then(window, cx, |window, cx| recovery_key::show(true, window, cx));
             }
+            Ok(_) => close_dialog(window, cx),
             Err(error) => {
                 let words = failure(&error, cx);
                 failed(this, words);
@@ -522,26 +520,20 @@ impl Render for HomeForm {
         let now = self.now;
         let disk = choice(1, Icon::Disk, "Another disk", "A larger disk or a network drive").on_click(cx.listener(
             |_, _, window, cx| {
-                open_dialog(
-                    "Move files to another disk",
-                    px(540.),
-                    move |window, cx| cx.new(|cx| DiskForm::new(Purpose::Home, window, cx)),
-                    window,
-                    cx,
-                );
-                close_dialog(window, cx);
+                close_dialog_then(window, cx, |window, cx| {
+                    let make =
+                        |window: &mut Window, cx: &mut App| cx.new(|cx| DiskForm::new(Purpose::Home, window, cx));
+                    open_dialog("Move files to another disk", px(540.), make, window, cx);
+                });
             },
         ));
         let service = choice(2, Icon::Cloud, "Cloud service", "Unlimited space for a monthly fee").on_click(
             cx.listener(move |_, _, window, cx| {
-                open_dialog(
-                    "Move files to a cloud service",
-                    px(600.),
-                    move |_, cx| cx.new(|cx| ServiceForm::new(Purpose::Home, now, cx)),
-                    window,
-                    cx,
-                );
-                close_dialog(window, cx);
+                close_dialog_then(window, cx, move |window, cx| {
+                    let make =
+                        move |_: &mut Window, cx: &mut App| cx.new(|cx| ServiceForm::new(Purpose::Home, now, cx));
+                    open_dialog("Move files to a cloud service", px(600.), make, window, cx);
+                });
             }),
         );
         let home = (!self.own).then(|| {
