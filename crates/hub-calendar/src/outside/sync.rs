@@ -71,9 +71,10 @@ impl Calendars {
             return Ok(());
         }
         let can_write = found.details.content.can_change();
-        let mut account = account.clone();
         let mut is_again = false;
         let (pair, went) = loop {
+            // Another calendar of this account may just have got the next key.
+            let account = self.accounts.get(account.user, account.id).map_err(CalendarError::from)?;
             let key = match self.accounts.key(&account).await {
                 Ok(key) => key,
                 Err(error) => {
@@ -90,7 +91,6 @@ impl Calendars {
             let is_refused = matches!(went, Err(Failed::There(Trouble::SignIn(_))));
             if is_refused && !is_again && self.accounts.was_refused(&account).map_err(CalendarError::from)? {
                 is_again = true;
-                account = self.accounts.get(account.user, account.id).map_err(CalendarError::from)?;
                 continue;
             }
             break (pair, went);
