@@ -10,3 +10,4 @@
 00:06:52 did 7-below.ps1: 0
 00:07:25 did 8-add.ps1: 0
 00:07:47 did 9-list.ps1: 0
+00:08:10 did 10-pick.ps1: 0
