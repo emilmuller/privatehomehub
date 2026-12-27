@@ -16,8 +16,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, FRONT, Icon, Kind, Notice, Picked, Sure, Tick, Tone, empty_page, heading, menu,
-    progress_ring, row, smooth,
+    ActiveStyle, Button, Card, FRONT, Icon, Kind, Notice, Picked, Sure, Tick, Tone, empty_page, heading, in_order,
+    menu, progress_ring, row, smooth,
 };
 
 use crate::{settings, who};
@@ -225,14 +225,17 @@ impl Render for Subscriptions {
                 ];
                 let is_plain = groups.iter().all(|(name, all)| *name == "Others" || all.is_empty());
                 let groups = groups.into_iter().filter(|(_, all)| !all.is_empty()).map(|(name, all)| {
-                    let rows = all.iter().enumerate().map(|(at, (index, one))| self.line(one, *index, at == 0, cx));
+                    let rows = all
+                        .iter()
+                        .enumerate()
+                        .map(|(at, (index, one))| (one.from.address.clone(), self.line(one, *index, at == 0, cx)));
                     let rows: Vec<_> = rows.collect();
                     let heading = (!is_plain).then(|| heading(format!("{name} ({})", all.len()), "", cx));
-                    let rows = Card::new().flush().children(rows);
-                    div().flex().flex_col().gap(px(7.)).children(heading).child(rows)
+                    let rows = Card::new().flush().child(in_order(name, px(0.), rows));
+                    (name, div().flex().flex_col().gap(px(7.)).children(heading).child(rows))
                 });
                 let groups: Vec<_> = groups.collect();
-                div().flex().flex_col().gap(px(20.)).children(groups).into_any_element()
+                in_order("groups", px(20.), groups).into_any_element()
             }
         };
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));

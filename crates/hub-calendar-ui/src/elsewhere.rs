@@ -344,7 +344,7 @@ impl Render for Elsewhere {
             Step::GetLink { service } => self.get_link(service, cx),
             Step::Account(steps) => return div().child(steps.clone()),
         };
-        let content = div().child(content).appears(("step", self.turn));
+        let content = div().id(("step", self.turn)).child(content);
         div()
             .flex()
             .flex_col()

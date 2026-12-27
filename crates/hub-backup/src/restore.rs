@@ -13,7 +13,8 @@ use std::{
 
 use anyhow::{Context, bail, ensure};
 use hub_blobs::{Catalogue, Error, Key, Trouble};
-use hub_protocol::{PlaceConfig, Restored};
+use hub_postgres::{Contents, Engine};
+use hub_protocol::{PlaceConfig, RestoreTest, Restored};
 use jiff::Timestamp;
 
 use crate::{
@@ -29,10 +30,22 @@ const COMPLETE: &str = "complete";
 /// What a hub makes for itself and what does not go with the databases of another one.
 const OF_THIS_HUB: &[&str] = &["files", "uploads", "cache", "ai-chats", "weather", "backup", "setup-link.txt"];
 
+/// Folders with something of the home next to programs of this computer, which stay where they are.
+const MIXED: &[&str] = &["postgres", "updates"];
+
+/// What it takes to start the databases of a backup.
+pub struct Opener {
+    /// Where the programs of PostgreSQL are.
+    pub programs: PathBuf,
+    /// Finds the administrator's password among the secrets of a hub.
+    pub password: fn(&Path) -> anyhow::Result<String>,
+}
+
 /// Gathers the hub of a backup next to the one in `data`. Until [`finish`], nothing changes for that one.
 ///
-/// Takes the newest snapshot that is not damaged. Fails with [`Error::WrongKey`] if there is none that this key opens.
-pub async fn prepare(data: &Path, mut place: PlaceConfig, key: Key) -> anyhow::Result<Restored> {
+/// Takes the newest snapshot that is not damaged, and whose databases start and can be read. Fails with
+/// [`Error::WrongKey`] if there is none that this key opens.
+pub async fn prepare(data: &Path, mut place: PlaceConfig, key: Key, opener: &Opener) -> anyhow::Result<Restored> {
     if let PlaceConfig::Folder(folder) = &mut place {
         ensure!(folder.path.is_absolute(), "Enter the full path of the folder");
         disks::take(&folder.path).await?;
@@ -44,16 +57,16 @@ pub async fn prepare(data: &Path, mut place: PlaceConfig, key: Key) -> anyhow::R
     let work = data.join(WORK);
     remove(&work)?;
     fs::create_dir_all(&work).with_context(|| format!("{} can't be created", work.display()))?;
-    let restored = gather(&work, place, key).await;
+    let restored = gather(&work, place, key, opener).await;
     if restored.is_err() {
         remove(&work)?;
     }
     restored
 }
 
-async fn gather(work: &Path, place: PlaceConfig, key: Key) -> anyhow::Result<Restored> {
+async fn gather(work: &Path, place: PlaceConfig, key: Key, opener: &Opener) -> anyhow::Result<Restored> {
     let hub = work.join("hub");
-    let (about, damaged) = unpack_newest(work, &hub, &place, key).await?;
+    let (about, contents, damaged) = unpack_newest(work, &hub, &place, key, opener).await?;
 
     let mut settings = Settings::load(&hub)?;
     // Whoever is here has the recovery key, and has found this place.
@@ -70,7 +83,18 @@ async fn gather(work: &Path, place: PlaceConfig, key: Key) -> anyhow::Result<Res
         // The hub this one takes over from may still run.
         target.is_chosen = false;
         target.revision.clear();
-        used.extend(is_this.then_some(target.id));
+        if is_this {
+            used.push(target.id);
+            // No test could show better that this backup works.
+            target.note_test(RestoreTest {
+                at: Timestamp::now(),
+                made: about.made,
+                tables: contents.tables,
+                rows: contents.rows,
+                files: 0,
+                problem: None,
+            });
+        }
     }
     settings.note_copy(Timestamp::now(), used);
     settings.save(&hub)?;
@@ -88,12 +112,13 @@ async fn unpack_newest(
     hub: &Path,
     place: &PlaceConfig,
     key: Key,
-) -> anyhow::Result<(snapshot::About, u32)> {
+    opener: &Opener,
+) -> anyhow::Result<(snapshot::About, Contents, u32)> {
     let catalogue = Catalogue::open(place, key).await?;
     let names = snapshot::names(&catalogue).await?;
     ensure!(!names.is_empty(), "There's no complete backup in this place yet");
     let file = work.join("snapshot");
-    let (mut damaged, mut other_key) = (0u32, 0u32);
+    let (mut damaged, mut other_key, mut unreadable) = (0u32, 0u32, 0u32);
     for name in names.iter().rev() {
         let about = match catalogue.get(&name.to_string(), &file).await {
             Ok(()) => snapshot::about(&file),
@@ -112,14 +137,20 @@ async fn unpack_newest(
                 about.version,
                 hub_release::version()
             ),
-            Ok(about) => snapshot::unpack(file.clone(), hub.to_owned()).await.map(|()| about),
+            Ok(about) => match snapshot::unpack(file.clone(), hub.to_owned()).await {
+                Ok(()) => {
+                    // Otherwise, a disk may be full of what is in there twice.
+                    fs::remove_file(&file)?;
+                    let opened = open(hub, opener).await;
+                    unreadable += u32::from(opened.is_err());
+                    opened.map(|contents| (about, contents))
+                }
+                Err(error) => Err(error),
+            },
             Err(error) => Err(error),
         };
         match unpacked {
-            Ok(about) => {
-                fs::remove_file(&file)?;
-                return Ok((about, damaged));
-            }
+            Ok((about, contents)) => return Ok((about, contents, damaged)),
             // It says nothing about the snapshot.
             Err(error) if Trouble::of(error.as_ref()) == Some(Trouble::Full) => {
                 bail!("The hub's own disk is full. Free up some space there, then try again")
@@ -136,7 +167,19 @@ async fn unpack_newest(
             "This recovery key doesn't open the backup. Either it's from a different hub, or the backup is damaged",
         );
     }
+    // That can also be about this computer.
+    ensure!(unreadable == 0, "The databases in the backup don't start on this computer. The hub's log says why");
     bail!("The backup is damaged")
+}
+
+/// Starts the databases of a hub that was just unpacked, and reads everything in them.
+async fn open(hub: &Path, opener: &Opener) -> anyhow::Result<Contents> {
+    let databases = hub.join("postgres");
+    // This hub had a PostgreSQL that somebody else takes care of.
+    if !databases.exists() {
+        return Ok(Contents::default());
+    }
+    Engine::try_out(&databases, &opener.programs, &(opener.password)(hub)?).await
 }
 
 /// Where a hub that [`prepare`] has gathered waits.
@@ -155,7 +198,7 @@ pub fn finish(data: &Path) -> anyhow::Result<bool> {
         remove(&data.join(name))?;
     }
     let hub = prepared(data);
-    for inside in ["postgres", "."] {
+    for inside in MIXED.iter().chain(&["."]) {
         let (from, to) = (hub.join(inside), data.join(inside));
         if !from.exists() {
             continue;
@@ -163,8 +206,7 @@ pub fn finish(data: &Path) -> anyhow::Result<bool> {
         fs::create_dir_all(&to)?;
         for entry in fs::read_dir(&from)? {
             let name = entry?.file_name();
-            // The programs of PostgreSQL stay where they are.
-            if name != "postgres" {
+            if !MIXED.iter().any(|mixed| name == *mixed) {
                 remove(&to.join(&name))?;
                 fs::rename(from.join(&name), to.join(&name))?;
             }
@@ -218,7 +260,10 @@ mod tests {
             let noise: Vec<u8> = (0..40_000).flat_map(|_| Uuid::new_v4().into_bytes()).collect();
             fs::write(home.path().join("secrets/noise"), noise).unwrap();
             fs::create_dir_all(home.path().join("tailscale/certs")).unwrap();
-            for file in ["tailscale/tailscaled.state", "tailscale/certs/home.crt", "tailscale/tailscaled.log1.txt"] {
+            fs::create_dir(home.path().join("updates")).unwrap();
+            let web_address =
+                ["tailscale/tailscaled.state", "tailscale/certs/home.crt", "tailscale/tailscaled.log1.txt"];
+            for file in web_address.iter().chain(&["updates/book.json", "updates/this.json"]) {
                 fs::write(home.path().join(file), file).unwrap();
             }
             fs::write(home.path().join("secrets/.tmp1"), "half of it").unwrap();
@@ -247,6 +292,11 @@ mod tests {
         }
     }
 
+    /// There are no databases here.
+    fn opener() -> Opener {
+        Opener { programs: PathBuf::new(), password: |_| Ok(String::new()) }
+    }
+
     fn day(data: &Path) -> String {
         fs::read_to_string(data.join("secrets/day")).unwrap()
     }
@@ -255,23 +305,32 @@ mod tests {
     async fn the_newest_backup_that_is_not_damaged_comes_back() {
         let backup = Backup::of(&["2026-12-22", "2026-12-23", "2026-12-24"]).await;
         let data = tempfile::tempdir().unwrap();
+        fs::create_dir(data.path().join("updates")).unwrap();
+        for file in ["updates/book.json", "updates/newest.json"] {
+            fs::write(data.path().join(file), "from the new hub").unwrap();
+        }
         let restore = async |key: &Key| {
-            let restored = prepare(data.path(), backup.place(), key.clone()).await.map_err(|error| error.to_string());
+            let restored =
+                prepare(data.path(), backup.place(), key.clone(), &opener()).await.map_err(|error| error.to_string());
             assert_eq!(finish(data.path()).unwrap(), restored.is_ok());
             assert!(!data.path().join(WORK).exists());
             restored
         };
         assert_eq!(restore(&backup.key).await.unwrap().damaged, 0);
         assert_eq!(day(data.path()), "2026-12-24");
-        // It keeps its address on the internet, and nothing that is only of use on the old computer.
+        // It keeps its address on the internet and whether it updates by itself, and nothing that is only of use on the old
+        // computer.
         for (file, is_back) in [
             ("tailscale/tailscaled.state", true),
             ("tailscale/certs/home.crt", true),
             ("tailscale/tailscaled.log1.txt", false),
             ("secrets/.tmp1", false),
+            ("updates/book.json", true),
+            ("updates/this.json", false),
         ] {
             assert_eq!(fs::read_to_string(data.path().join(file)).ok(), is_back.then(|| file.to_owned()));
         }
+        assert!(data.path().join("updates/newest.json").exists(), "the new computer keeps its programs");
         // The disk has another name here, and everyone can tell that the hub went back.
         let settings = Settings::load(data.path()).unwrap();
         assert!(settings.targets[0].place.is_same_as(&backup.place()) && !settings.targets[0].is_chosen);
@@ -301,7 +360,7 @@ mod tests {
                 fs::write(data.path().join(old).join("old"), "").unwrap();
             }
             fs::create_dir_all(data.path().join("postgres/programs")).unwrap();
-            prepare(data.path(), backup.place(), backup.key.clone()).await.unwrap();
+            prepare(data.path(), backup.place(), backup.key.clone(), &opener()).await.unwrap();
             fs::create_dir_all(prepared(data.path()).join("postgres/data-19")).unwrap();
             fs::write(prepared(data.path()).join("postgres/data-19/new"), "").unwrap();
         };

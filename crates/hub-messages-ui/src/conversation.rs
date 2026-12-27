@@ -24,7 +24,7 @@ use hub_chat_ui::{
     bubble::{self, Side, WIDTH},
     days::between,
     mood,
-    motion::{Held, appear},
+    motion::{Held, appear, is_new},
     written::Writings,
 };
 use hub_client::{
@@ -43,7 +43,7 @@ use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, MenuRows, Mood, OnGlass, Picked, PickedEmoji, Picture,
     Reachable, StyledText, cheer, emoji_row, floats_below, foremost, glass, high, in_message, messages,
-    motion::{Appears, Moves as _, USUAL, pop},
+    motion::{Appears, Moves as _, SHINES, USUAL, again_after},
     pt, region, smooth,
 };
 use hub_views::chat::{
@@ -69,11 +69,9 @@ use crate::{
 pub const FACE: Pixels = px(32.);
 /// Between a face and the bubbles next to it.
 const GAP: Pixels = px(10.);
-/// How long a message shines after somebody was led to it.
-const SHINING: Duration = Duration::from_millis(1600);
 /// How large an emoji is that somebody sent alone.
 pub const LONE_EMOJI: f32 = 54.;
-/// How long an emoji takes to come out of a message.
+/// After this long an emoji is no longer new on its message.
 const POP: Duration = Duration::from_millis(420);
 
 pub struct Conversation {
@@ -262,7 +260,7 @@ impl Conversation {
             // Those of a message that is new come along with it.
             let came = now.difference(&before).filter(|(message, _)| known.contains(&Key::Message(*message)));
             let came: Vec<_> = came.map(|(message, emoji)| ((*message, (*emoji).to_owned()), Instant::now())).collect();
-            self.reacted.retain(|_, since| since.elapsed() < POP * 2);
+            self.reacted.retain(|_, since| since.elapsed() < POP);
             self.reacted.extend(came);
         }
         let is_same_length = old_end == new_end && {
@@ -349,6 +347,7 @@ impl Conversation {
             self.scroller.update(cx, |scroller, cx| scroller.scroll_to_item(place.saturating_sub(2), cx));
             self.shining = Some((message, Instant::now()));
             cx.notify();
+            again_after(SHINES, cx);
         }
     }
 
@@ -457,6 +456,8 @@ impl Conversation {
             _ => 12.,
         };
         let born = key(&row).and_then(|key| self.born.get(&key).copied());
+        // The place of a row changes when older ones come in.
+        let id = row.message().map_or(index as u64, |message| number(message.id));
         let content = match row {
             Row::Beginning => self.beginning(cx),
             Row::Day(day) => between(day.into(), cx),
@@ -474,7 +475,9 @@ impl Conversation {
         };
         let line = div().w_full().flex().justify_center().px(px(24.)).pt(px(gap));
         let block = div().w_full().max_w(px(WIDTH)).child(content);
-        line.when(is_last, |this| this.pb(px(18.))).child(appear(block, born, window, cx)).into_any_element()
+        let line = line.when(is_last, |this| this.pb(px(18.))).child(appear(id, block, born));
+        // What comes at the end pushes the others up. In between, it makes room for itself.
+        smooth(("line", id)).as_list().opens(is_new(born) && !is_last).child(line).into_any_element()
     }
 
     fn beginning(&self, cx: &Context<Self>) -> AnyElement {
@@ -543,7 +546,7 @@ impl Conversation {
             Body::Text { reactions, answers, .. } => (reactions.as_slice(), answers.as_ref()),
             _ => (&[][..], None),
         };
-        let reactions = (!reactions.is_empty()).then(|| self.reactions(message, reactions, window, cx));
+        let reactions = (!reactions.is_empty()).then(|| self.reactions(message, reactions, cx));
         let quote = answers.map(|quote| self.quote(quote, id, false, cx));
         let whole = transcript.update(cx, |this, cx| {
             this.goes_on_with(next);
@@ -558,7 +561,7 @@ impl Conversation {
                 this.open_popup(&message, event.position, false, cx);
             })
         };
-        let lit = self.lit(message.id, window);
+        let is_lit = self.is_lit(message.id);
         let name = said.is_named.then(|| {
             div()
                 .h(high(22.))
@@ -583,9 +586,9 @@ impl Conversation {
             .min_w_0()
             .max_w(bubble::widest(&style) + px(60.))
             .on_mouse_down(MouseButton::Right, open)
-            .when(lit > 0., |this| {
-                let glow = style.colors.selected.opacity(lit);
-                this.child(div().absolute().inset(px(-8.)).rounded(px(18.)).bg(glow))
+            .when(is_lit, |this| {
+                let light = div().absolute().inset_0().rounded(px(18.)).bg(style.colors.selected);
+                this.child(div().absolute().inset(px(-8.)).child(light.shines("light", cx)))
             })
             .children(quote.map(|quote| div().max_w(px(420.)).ml(px(-6.)).pb(px(6.)).child(quote)))
             .child(whole);
@@ -600,15 +603,9 @@ impl Conversation {
         message.home.as_ref().map_or(c.accent_text, |home| c.of_name(home))
     }
 
-    /// How much a message shines that somebody was led to.
-    fn lit(&self, message: Uuid, window: &Window) -> f32 {
-        match self.shining {
-            Some((shining, since)) if shining == message && since.elapsed() < SHINING => {
-                window.request_animation_frame();
-                1. - since.elapsed().as_secs_f32() / SHINING.as_secs_f32()
-            }
-            _ => 0.,
-        }
+    /// Whether somebody was just led to this message.
+    fn is_lit(&self, message: Uuid) -> bool {
+        self.shining.is_some_and(|(shining, since)| shining == message && since.elapsed() < SHINES)
     }
 
     fn said(&mut self, said: &Said, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -628,7 +625,7 @@ impl Conversation {
             Body::Text { reactions, kept, .. } => (reactions.as_slice(), kept.as_slice()),
             _ => (&[][..], &[][..]),
         };
-        let reactions = (!reactions.is_empty()).then(|| self.reactions(message, reactions, window, cx));
+        let reactions = (!reactions.is_empty()).then(|| self.reactions(message, reactions, cx));
         let has_reactions = reactions.is_some();
         // On the side of the bubble, and what comes next makes room for them.
         let is_mine = message.is_mine;
@@ -748,7 +745,7 @@ impl Conversation {
         let message = &said.message;
         let id = number(message.id);
         let corners = bubble::corners(side, said.opens, said.closes);
-        let lit = self.lit(message.id, window);
+        let is_lit = self.is_lit(message.id);
         let is_mine = side == Side::Mine;
         let open = {
             let message = message.clone();
@@ -773,7 +770,8 @@ impl Conversation {
                 let is_on_its_way = message.number.is_none();
                 return frame
                     .relative()
-                    .child(bubble::background(side, corners, lit, cx))
+                    .children(is_lit.then(|| bubble::light(corners, cx)))
+                    .child(bubble::background(side, corners, cx))
                     .when(is_on_its_way, |this| this.opacity(0.7))
                     .child(div().relative().child(card))
                     .into_any_element();
@@ -795,7 +793,8 @@ impl Conversation {
                 });
                 return frame
                     .relative()
-                    .child(bubble::background(side, corners, lit, cx))
+                    .children(is_lit.then(|| bubble::light(corners, cx)))
+                    .child(bubble::background(side, corners, cx))
                     .px(px(14.))
                     .py(px(8.))
                     .text_body(&style)
@@ -869,7 +868,8 @@ impl Conversation {
         frame
             .relative()
             .on_click(love)
-            .child(bubble::background(side, corners, lit, cx))
+            .children(is_lit.then(|| bubble::light(corners, cx)))
+            .child(bubble::background(side, corners, cx))
             .when(is_on_its_way, |this| this.opacity(0.7))
             .child(says)
             .into_any_element()
@@ -952,7 +952,6 @@ impl Conversation {
         &self,
         message: &Message,
         reactions: &[(String, Vec<hub_client::messenger::Address>)],
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let style = cx.style();
@@ -962,22 +961,12 @@ impl Conversation {
             let is_mine = me.is_some_and(|me| people.contains(&me));
             let id = number(message.id).wrapping_add(index as u64);
             // It goes by the time, because the list forgets what is out of view.
-            let since = self.reacted.get(&(message.id, emoji.clone())).map(Instant::elapsed);
-            let t = since.filter(|_| !cx.reduce_motion()).map_or(1., |since| since.as_secs_f32() / POP.as_secs_f32());
-            if t < 1. {
-                window.request_animation_frame();
-            }
-            let cheers = cheer(Cheer::Hearts, usize::from(t < 1.5 && emoji == QUICK[0]), pt(18.));
-            let sign = div()
-                .relative()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(pt(18.))
-                .child(
-                    Picture::as_sent(emoji).size(pt(16.)).grown(pop(t.min(1.))).flex().items_center().justify_center(),
-                )
-                .children(cheers);
+            let is_new = self.reacted.get(&(message.id, emoji.clone())).is_some_and(|since| since.elapsed() < POP);
+            let cheers = cheer(Cheer::Hearts, usize::from(is_new && emoji == QUICK[0]), pt(18.));
+            let picture = Picture::as_sent(emoji).size(pt(16.)).flex().items_center().justify_center();
+            let picture = if is_new { picture.pops("emoji") } else { posed("emoji", picture) };
+            let sign =
+                div().relative().flex().items_center().justify_center().size(pt(18.)).child(picture).children(cheers);
             let (message, chosen) = (message.clone(), emoji.clone());
             let names = people.iter().filter_map(|person| Some(first_name(&self.chat.as_ref()?.member(*person)?.name)));
             let names: Vec<&str> = names.collect();
@@ -1109,7 +1098,7 @@ impl Conversation {
                     .relative()
                     .px(px(16.))
                     .py(px(10.))
-                    .child(bubble::background(side, bubble::corners(side, true, true), 0., cx))
+                    .child(bubble::background(side, bubble::corners(side, true, true), cx))
                     .child(div().relative().child(bubble::dots(style.colors.text_secondary))),
             )
             .child(div().text_caption(&style).text_color(style.colors.text_tertiary).child(words))
@@ -1231,7 +1220,7 @@ impl Conversation {
                 None => this.child(bar).when(!only_emoji, |this| this.child(menu)),
             })
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_popup(cx)))
-            .appears(("popup", number(message.id)));
+            .fades_out(("popup", number(message.id)));
         // One's own messages are at the right edge, so theirs opens to the left.
         let anchor = if message.is_mine { gpui_kit::Anchor::TopRight } else { gpui_kit::Anchor::TopLeft };
         let _ = window;

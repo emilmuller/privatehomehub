@@ -12,8 +12,8 @@ use hub_client::protocol::{
     wiki::{NewWikiMemo, WikiQuestion},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, Tone, Toolbar, empty_page, intro,
-    page_column, row, row_icon, screen, section, smooth,
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Scrolls, Tone, Toolbar, empty_page, in_order,
+    intro, page_column, row, row_icon, screen, section, smooth,
 };
 use hub_views::{models::picker::Place, wiki::subjects::Subject};
 use uuid::Uuid;
@@ -153,12 +153,12 @@ impl Overview {
         }
         Some(
             section("Needs review", "Your answers are added to the wiki.", cx)
-                .child(Card::new().flush().children(rows))
+                .child(Card::new().flush().child(in_order("to-review", px(0.), rows)))
                 .into_any_element(),
         )
     }
 
-    fn conflicts(&self, subjects: &[Subject], cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn conflicts(&self, subjects: &[Subject], cx: &mut Context<Self>) -> Vec<(Uuid, AnyElement)> {
         let style = cx.style();
         let open = subjects
             .iter()
@@ -169,13 +169,13 @@ impl Overview {
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::To(of, id))));
             let front = row_icon(Icon::Warning, cx).text_color(style.colors.waiting_text);
             let about = place(of, Some(&subject.main().name), cx);
-            row(front, "Conflicting information", about, vec![review.into_any_element()], at == 0, cx)
-                .into_any_element()
+            let row = row(front, "Conflicting information", about, vec![review.into_any_element()], at == 0, cx);
+            (id, row.into_any_element())
         });
         rows.collect()
     }
 
-    fn questions(&self, is_first: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn questions(&self, is_first: bool, cx: &mut Context<Self>) -> Vec<(Uuid, AnyElement)> {
         let style = cx.style();
         let questions = self.questions.ready().map_or(&[][..], |questions| questions);
         let rows = questions.iter().enumerate().map(|(at, question)| {
@@ -222,10 +222,10 @@ impl Overview {
                 Some(instruction) => place(of, Some(&instruction.text), cx),
                 None => place(of, question.page.as_deref(), cx),
             };
-            div()
+            let row = div()
                 .child(row(front, question.question.clone(), about, actions, is_first && at == 0, cx))
-                .child(smooth(("answer-to", at)).children(field))
-                .into_any_element()
+                .child(smooth("answer-to").children(field));
+            (id, row.into_any_element())
         });
         rows.collect()
     }
@@ -266,10 +266,11 @@ impl Render for Overview {
         let subjects = self.pages.read(cx).subjects();
         let is_there = self.pages.read(cx).loaded().ready().is_some();
         let body = if is_there {
-            let mut parts: Vec<_> = self.review(&subjects, cx).into_iter().collect();
-            if subjects.is_empty() && parts.is_empty() && trouble.is_none() {
+            let review = self.review(&subjects, cx);
+            if subjects.is_empty() && review.is_none() && trouble.is_none() {
                 return screen(Toolbar::new("Overview").inner(), empty(cx), cx).into_any_element();
             }
+            let mut parts = vec![smooth("review").in_gap(px(16.)).children(review).into_any_element()];
             if !subjects.is_empty() {
                 parts.push(self.models(cx));
                 parts.push(section("Activity", "", cx).child(self.activity.clone()).into_any_element());

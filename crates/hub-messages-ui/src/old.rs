@@ -322,7 +322,7 @@ impl OldTalk {
                 });
                 div().relative().flex().flex_col().children(files).children(left_out).children(words)
             });
-            let ground = bubble::background(side, bubble::corners(side, opens, closes), 0., cx);
+            let ground = bubble::background(side, bubble::corners(side, opens, closes), cx);
             frame.relative().child(ground).child(says)
         };
         let time = closes.then(|| {

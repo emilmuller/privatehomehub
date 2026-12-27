@@ -28,7 +28,7 @@ pub use disks::{connect_disks, take_disk};
 #[cfg(unix)]
 pub use system::become_the_hub;
 #[cfg(windows)]
-pub use system::{Elevated, WAS_REFUSED, start_as_administrator};
+pub use system::{Elevated, WAS_REFUSED, own_what_it_creates, start_as_administrator};
 pub use system::{
     IS_POSSIBLE, enter, give_data, give_programs, is_administrator, programs_folder, set_automatic, start,
     starts_automatically, state, stop, take_away,

@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use std::{path::Path, sync::Arc, time::UNIX_EPOCH};
 
 use anyhow::{Context, ensure};

@@ -16,8 +16,8 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Choice, Field, FormGroup, Icon, Link, Notice, Picked, StyledText, Tone,
-    close_dialog, dialog_buttons, dialog_content, empty_page, form_block, menu, on_off, open_dialog, row, row_icon,
-    smooth, switch,
+    close_dialog, dialog_buttons, dialog_content, empty_page, form_block, in_order, menu, on_off, open_dialog, row,
+    row_icon, smooth, switch,
 };
 use hub_views::mail;
 use uuid::Uuid;
@@ -191,9 +191,10 @@ impl Render for Rules {
                 page.child(empty.child(div().mt(px(16.)).child(new)))
             }
             false => {
-                let rows = rules.iter().enumerate().map(|(index, rule)| self.line(rule, index, cx));
+                let rows = rules.iter().enumerate().map(|(index, rule)| (rule.id, self.line(rule, index, cx)));
                 let rows: Vec<_> = rows.collect();
-                page.child(settings::head(words, Some(new), cx)).child(Card::new().flush().children(rows))
+                let rows = Card::new().flush().child(in_order("rules", px(0.), rows));
+                page.child(settings::head(words, Some(new), cx)).child(rows)
             }
         };
         page.children(blocked).into_any_element()

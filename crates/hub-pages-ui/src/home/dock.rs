@@ -13,7 +13,8 @@ use gpui_kit::{
 };
 use hub_app::{arrange, is_arranged};
 use hub_ui::{
-    ActiveStyle, AppIcon, Launcher, Pose, Spring, Springs, StyledText, motion::USUAL_SPRING, open_menu, over_photo,
+    ActiveStyle, AppIcon, Launcher, Pose, Spring, Springs, StyledText, came_with_page, motion::USUAL_SPRING, open_menu,
+    over_photo,
 };
 
 use super::ground;
@@ -37,10 +38,6 @@ const GOES: SpringConfig = SpringConfig::new(620., 48., 1.);
 /// It bounces twice, and that is it.
 const HOPS: SpringConfig = SpringConfig::new(420., 14., 1.);
 const HOP: f32 = 330.;
-const COMES: SpringConfig = SpringConfig::new(260., 25., 1.);
-/// Between one icon and the next when the bar comes.
-const WAVE: f32 = 0.022;
-const BELOW: f32 = 26.;
 
 pub(super) struct Dock {
     /// What the page says about it, see [`Self::stand`].
@@ -72,7 +69,6 @@ struct Moves {
     left: Spring,
     lift: Spring,
     light: Spring,
-    waits: f32,
     /// How many new things were in it.
     waiting: usize,
 }
@@ -143,7 +139,8 @@ impl Dock {
 
     /// Goes on to this moment, and tells how each of them is drawn.
     fn go_on(&mut self, entries: &[Entry], fit: Fit, window: &Window, cx: &App) -> Vec<(Pose, Pixels, f32)> {
-        let is_first = self.icons.is_empty();
+        // The first ones come with the page.
+        let light = if self.icons.is_empty() && came_with_page() { 1. } else { 0. };
         let springs = &mut self.springs;
         springs.begin(cx);
         let slot = fit.slot.as_f32();
@@ -153,8 +150,7 @@ impl Dock {
             let moves = self.icons.entry(entry.key.clone()).or_insert_with(|| Moves {
                 left: Spring::at(to),
                 lift: Spring::at(0.),
-                light: Spring::at(0.),
-                waits: if is_first { WAVE * index as f32 } else { 0. },
+                light: Spring::at(light),
                 waiting: entry.waiting,
             });
             if moves.left.now().is_nan() {
@@ -166,15 +162,8 @@ impl Dock {
             // An icon between two pixels is not sharp.
             let left = springs.send(&mut moves.left, to.round(), USUAL_SPRING, 0.2);
             let lift = springs.send(&mut moves.lift, 0., HOPS, 0.3);
-            moves.waits = if springs.is_still() { 0. } else { (moves.waits - springs.since()).max(0.) };
-            let light = if moves.waits > 0. {
-                springs.go_on();
-                0.
-            } else {
-                springs.send(&mut moves.light, 1., COMES, 0.004).clamp(0., 1.)
-            };
-            let lift = px(lift.max(0.) - BELOW * (1. - light));
-            let pose = Pose { size: size(fit.slot, fit.height()), plate: fit.icon, lift };
+            let light = springs.send(&mut moves.light, 1., USUAL_SPRING, 0.004).clamp(0., 1.);
+            let pose = Pose { size: size(fit.slot, fit.height()), plate: fit.icon, lift: px(lift.max(0.)) };
             poses.push((pose, px(left), light));
         }
         // What is gone comes back as new.

@@ -73,6 +73,8 @@ pub struct Page {
     /// Those that were opened since the window is there, so that going back to one is instant.
     known: HashMap<Uuid, Entity<Transcript>>,
     pub(crate) composer: Option<Entity<Composer>>,
+    /// Whether people want to write here as soon as there is a field.
+    writes: bool,
     /// What the field was told last.
     told: Option<composer::Now>,
     jobs: Option<Entity<Jobs>>,
@@ -273,6 +275,8 @@ impl Page {
             shown: Shown::Start(None),
             known: HashMap::new(),
             composer: None,
+            // Beside another chat, people may be writing in that one.
+            writes: !matches!(place, Place::Beside(_)),
             told: None,
             jobs: None,
             setup: None,
@@ -526,8 +530,9 @@ impl Page {
     }
 
     pub fn write(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(composer) = &self.composer {
-            composer.update(cx, |composer, cx| composer.focus(window, cx));
+        match &self.composer {
+            Some(composer) => composer.update(cx, |composer, cx| composer.focus(window, cx)),
+            None => self.writes = true,
         }
         cx.notify();
     }
@@ -968,8 +973,7 @@ impl Page {
                 }));
                 self.subscriptions.push(cx.observe(&composer, Self::listen_to));
                 self.composer = Some(composer.clone());
-                // Beside another chat, people may be writing in that one.
-                if !matches!(self.place, Place::Beside(_)) {
+                if std::mem::take(&mut self.writes) {
                     composer.update(cx, |composer, cx| composer.focus(window, cx));
                 }
                 (composer, false)

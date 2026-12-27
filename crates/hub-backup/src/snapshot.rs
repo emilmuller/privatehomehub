@@ -20,9 +20,12 @@ const WINDOW_LOG: u32 = 27;
 
 const ABOUT: &str = "about.json";
 const SECRETS: &str = "secrets";
-/// Which device of the Tailscale network the hub is, and the certificates for its address. With them a restored hub has the
-/// same address on the internet, and links that people have sent go on working. What else is in that folder is a log.
-const WEB_ADDRESS: &[&str] = &["tailscale/tailscaled.state", "tailscale/certs"];
+/// What else belongs to the home, and not to this computer.
+///
+/// - Which device of the Tailscale network the hub is, and the certificates for its address. With them a restored hub has
+///   the same address on the internet, and links that people have sent go on working. The rest of that folder is a log.
+/// - Whether the hub installs updates by itself. The rest of that folder is programs.
+const ALSO: &[&str] = &["tailscale/tailscaled.state", "tailscale/certs", "updates/book.json"];
 /// How a snapshot's name says when it was made, in UTC. The names sort by it.
 const TIME: &str = "%Y-%m-%dT%H-%M-%S";
 
@@ -87,8 +90,8 @@ pub async fn make(
     add(&mut archive, Path::new(ABOUT), &serde_json::to_vec(&about)?)?;
     ensure!(data.join(SECRETS).is_dir(), "the folder with the hub's secrets is missing");
     keep(&mut archive, data, Path::new(SECRETS))?;
-    for part in WEB_ADDRESS {
-        // Somebody can set the address up again, but not what is in the databases.
+    for part in ALSO {
+        // Somebody can set this up again, but not what is in the databases.
         if let Err(error) = keep(&mut archive, data, Path::new(part)) {
             tracing::error!("The snapshot doesn't have {part}: {error}");
         }
@@ -148,6 +151,9 @@ pub fn about(snapshot: &Path) -> anyhow::Result<About> {
 
 /// Everything ends up in `folder`, and stays there if the power goes out right after this.
 pub async fn unpack(snapshot: PathBuf, folder: PathBuf) -> anyhow::Result<()> {
+    // PostgreSQL gives up the rights of an administrator when it starts, and still has to write to what is in there.
+    #[cfg(windows)]
+    hub_service::own_what_it_creates()?;
     tokio::task::spawn_blocking(move || {
         open(&snapshot)?.unpack(&folder)?;
         fs::remove_file(folder.join(ABOUT))?;

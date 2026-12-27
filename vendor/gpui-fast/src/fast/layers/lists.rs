@@ -1962,7 +1962,7 @@ fn list_id_tail(version: &StateVersion) -> ElementId {
 
 /// The id a `list` whose state `version` counts changes of has: the id of
 /// the elements around it, and its state.
-fn list_id(window: &Window, version: &StateVersion) -> GlobalElementId {
+pub(crate) fn list_id(window: &Window, version: &StateVersion) -> GlobalElementId {
     let mut path: Vec<ElementId> = window.element_id_stack.to_vec();
     path.push(list_id_tail(version));
     GlobalElementId::new(&path)

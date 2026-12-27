@@ -1744,6 +1744,22 @@ async fn a_helper_can_begin_with_everything_that_the_chat_knows() {
         team.messages.iter().filter(|said| said.to == one).map(|said| said.text.as_str()).collect::<Vec<_>>()
     };
     assert_eq!(told(friend.conversation.id), ["say the code word"]);
+
+    // In another hub, it still knows the same.
+    let copy = ai.copy_conversation(id).await.unwrap();
+    let new = TestHub::start().await;
+    let emil = owner(&new).await;
+    let model = self::model(&emil, 100_000, |_| say("Zanzibar")).await;
+    let ai = emil.ai();
+    assert!(ai.bring_conversation(&copy).await.unwrap());
+    let moved = ai.conversation(friend.conversation.id).await.unwrap();
+    assert_eq!(moved.entries.len(), friend.entries.len());
+    ai.say(friend.conversation.id, "Which word was it?").await.unwrap();
+    until_idle(&ai, friend.conversation.id).await;
+    let is_asked = |seen: &&Value| Seen((*seen).clone()).last().contains("Which word was it?");
+    let asked = model.seen.lock().iter().find(is_asked).unwrap().to_string();
+    assert!(asked.contains("The code word is Zanzibar") && asked.contains("say the code word"), "{asked}");
+    new.running.stop().await.unwrap();
     hub.running.stop().await.unwrap();
 }
 

@@ -6,7 +6,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{HomeAssistant, ModelPicker};
 use hub_chat_ui::tasks::{ShowChat, Tasks};
 use hub_client::protocol::{ai::AiUse, mail::MAIL};
-use hub_ui::{PAGE_EDGE, PAGE_WIDTH, Scrolls, Segmented, Toolbar, intro, motion::Appears, screen};
+use hub_ui::{PAGE_EDGE, PAGE_WIDTH, Scrolls, Segmented, Toolbar, intro, screen};
 use hub_views::models::picker::Place;
 
 use crate::{access::AUTONOMY, automatic::Automatic, overview::Overview};
@@ -113,8 +113,7 @@ impl Render for Assistant {
             .gap(px(22.))
             .max_w(PAGE_WIDTH)
             .child(div().flex().child(Segmented::of("assistant-parts", names.into(), here, pick)))
-            .child(div().child(part).appears(("assistant-part", here)))
-            .appears("mail-assistant");
+            .child(part);
         let page = div().id("mail-assistant").size_full().scrolls().px(PAGE_EDGE).pt(px(6.)).pb(px(36.));
         let model = if self.part == Part::Tasks { &self.does_tasks } else { &self.reads };
         let toolbar = Toolbar::new(HomeAssistant::name(cx)).inner().right(model.clone());

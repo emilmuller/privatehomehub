@@ -10,7 +10,7 @@ use hub_vault::Vault;
 use hub_words::listed;
 use jiff::{SignedDuration, fmt::strtime};
 
-use crate::Backups;
+use crate::{Backups, settings::Target};
 
 /// Nobody thinks of backups on the first evening. After that, there is something to lose.
 const SETTLED: SignedDuration = SignedDuration::from_hours(3 * 24);
@@ -32,6 +32,14 @@ fn failing(backup: &Backup, asked: &Asked) -> Option<Notice> {
         None => format!("The backup to {} doesn't work", backup.name),
     };
     Some(notice(format!("failing:{}", backup.id), "failing", title, format!("{problem}.")))
+}
+
+/// After several tries, because each time the hub makes a new one.
+fn unusable(target: &Target) -> Option<Notice> {
+    let problem = target.state.tested.as_ref()?.problem.as_ref()?;
+    let title = format!("The backup to {} can't be restored", target.name);
+    let text = format!("{problem}. New backups don't work either. Back up to another disk or a cloud service.");
+    (target.failed_tests >= 3).then(|| notice(format!("unusable:{}", target.id), "unusable", title, text))
 }
 
 fn missing() -> Notice {
@@ -107,6 +115,7 @@ impl Watch {
         }
         let (copy, since) = {
             let settings = self.backups.settings();
+            found.extend(settings.targets.iter().filter_map(unusable));
             (settings.key_copy(), settings.unsaved_since())
         };
         // Only the owner may see the key.

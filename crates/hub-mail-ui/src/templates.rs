@@ -10,7 +10,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     Asked, Button, Card, Field, FormGroup, Icon, LongField, Notice, Tone, close_dialog, dialog_buttons, dialog_content,
-    empty_page, open_dialog, row, row_icon, smooth,
+    empty_page, in_order, open_dialog, row, row_icon, smooth,
 };
 use uuid::Uuid;
 
@@ -77,9 +77,9 @@ impl Render for Templates {
                     .on_click(move |_, _, cx| drop(this.update(cx, |this, cx| this.remove(gone.clone(), cx))));
                 let front = row_icon(Icon::Notes, cx);
                 let actions = vec![edit.into_any_element(), delete.into_any_element()];
-                row(front, template.content.name.clone(), beginning, actions, index == 0, cx)
+                (template.id, row(front, template.content.name.clone(), beginning, actions, index == 0, cx))
             });
-            let rows = Card::new().flush().children(rows.collect::<Vec<_>>());
+            let rows = Card::new().flush().child(in_order("templates", px(0.), rows));
             div()
                 .flex()
                 .flex_col()

@@ -20,8 +20,8 @@ use hub_client::protocol::{
     arrival::{ARRIVING, ArrivingComputer},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Copyable, Icon, Notice, Picked, Reachable, Sure, Tone, menu, page, row, row_icon,
-    section, smooth,
+    ActiveStyle, Button, Card, Copyable, Icon, Notice, Picked, Reachable, Sure, Tone, in_order, menu, page, row,
+    row_icon, section, smooth,
 };
 use hub_views::{chat::first_name, conversations::system_name};
 use uuid::Uuid;
@@ -96,9 +96,10 @@ impl Computers {
         let all = KnownComputer::each_once(if lent { known } else { &own }, |id| id == here);
         let all: Vec<_> = all.into_iter().filter(|computer| computer.lent_by.is_some() == lent).collect();
         let last = all.len().checked_sub(1)?;
-        let rows = all.iter().enumerate().map(|(index, computer)| line(computer, index == 0, index == last, cx));
-        let rows = rows.collect::<Vec<_>>();
-        Some(section(title, words, cx).child(Card::new().flush().children(rows)).into_any_element())
+        let rows = all.iter().enumerate();
+        let rows = rows.map(|(index, computer)| (computer.id, line(computer, index == 0, index == last, cx)));
+        let rows = in_order(if lent { "lent" } else { "own" }, px(0.), rows);
+        Some(section(title, words, cx).child(Card::new().flush().child(rows)).into_any_element())
     }
 
     /// Those that ask for it on the network right now, and how others get to ask.
