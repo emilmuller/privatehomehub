@@ -4,3 +4,4 @@ round 1 cancelled: responds True, dialog , field 1556 1040 1732 1072
 round 2 open: responds True, dialog 672 8 960 540, field 1524 1040 1700 1072
 round 2 cancelled: responds True, dialog , field 1556 1040 1732 1072
 round 3 open: responds True, dialog 672 8 960 540, field 1524 1040 1700 1072
+round 3 cancelled: responds True, dialog , field 1556 1040 1732 1072

@@ -16,3 +16,4 @@
 00:13:54 did 12-watch.ps1: 0 after 102 s
 00:14:18 did 13-folder.ps1: 0 after 22 s
 00:15:18 did 14-busy.ps1: 0 after 53 s
+00:21:24 did 15-close.ps1: 0 after 25 s
