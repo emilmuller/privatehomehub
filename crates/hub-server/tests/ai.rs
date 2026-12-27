@@ -474,7 +474,8 @@ async fn it_builds_something_for_the_family_and_everything_is_shown_live() {
     let seen = model.seen.lock().iter().filter(|seen| !Seen((*seen).clone()).is_title()).last().unwrap().clone();
     let seen = Seen(seen);
     assert!(seen.all().contains("groceries: What to buy. The name is in entities."), "{}", seen.all());
-    assert!(seen.all().contains("id uuid not null default uuidv7()"), "{}", seen.all());
+    // What people had it make stays in full next to the tables of the hub, which are shortened.
+    assert!(seen.all().contains("\n  amount text"), "{}", seen.all());
     // Nobody has opened the calendar yet, but the AI has to know about it before it makes one of its own.
     assert!(seen.all().contains("\nevents: Events."), "{}", seen.all());
     let private = seen.all();
@@ -9317,6 +9318,14 @@ async fn works(session: &Session, mailbox: &Mailbox, level: Autonomy) {
     session.ai().choose_level(mailbox.topic(), Some(level)).await.unwrap();
 }
 
+/// Puts the home on the open sea where it is noon right now, for what waits for the morning.
+async fn live_where_it_is_noon(session: &Session) {
+    let hour = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::UTC).hour();
+    let longitude = f64::from(12 - hour) * 15.0;
+    let sea = Location { address: "At sea".into(), latitude: -60.0, longitude, country: None };
+    session.set_location(&sea).await.unwrap();
+}
+
 /// Waits until so many conversations are in the inbox.
 async fn inbox(session: &Session, count: usize) -> Vec<ThreadLine> {
     let find = FindThreads { place: Place::Inbox(None), ..FindThreads::default() };
@@ -10403,7 +10412,7 @@ async fn it_notices_what_nobody_has_answered() {
             let mails = last.split("<mail number=").skip(1).enumerate().map(|(index, mail)| {
                 // One that it does not mention is not asked for again.
                 let waits = mail.contains("?");
-                let day = if mail.contains("Friday") { "2020-01-01" } else { "in a while" };
+                let day = if mail.contains("Does Friday work") { "2020-01-01" } else { "in a while" };
                 json!({ "number": index + 1, "waits": waits, "what": "You asked whether Friday works", "remind_on": day })
             });
             call("check_sent", json!({ "mails": mails.collect::<Vec<_>>() }))
@@ -10417,6 +10426,7 @@ async fn it_notices_what_nobody_has_answered() {
         let day = day.strftime("%a, %d %b %Y %H:%M:%S +0000");
         format!("{from}\nSubject: {id}\nMessage-ID: <{id}@post.example>\nDate: {day}\n\n{text}\n")
     };
+    live_where_it_is_noon(&emil).await;
     let own = add_mailbox(&service, &emil, "emil@post.example").await;
     let put = |id: &str, days: i64, text: &str| {
         service.put("emil@post.example", "Sent", &sent(id, days, text), &["\\Seen"], jiff::Timestamp::now());
