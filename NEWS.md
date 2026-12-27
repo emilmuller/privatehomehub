@@ -4,6 +4,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 ## 0.5.0
 
+- Choosing how something repeats is easier: press the days, such as Mon, or type “every other Friday” or “3 months after it was last done”. The date changes to the first day that matches. It's the same for tasks and events.
 - Pictures for contacts, and the logos of companies in Mail. A picture that you choose comes first, then the one that someone chose in their own home. The assistant can find missing ones online if you ask it to. A logo is only shown if the email really comes from that company.
 - Python on your hub: the assistant can write a script to analyze a file or make a new one, also when you ask from your phone and your PC is off. Scripts have no internet and only see the files of their chat.
 - Large documents and data files: the assistant reads the beginning and an outline first, then opens the parts it needs.

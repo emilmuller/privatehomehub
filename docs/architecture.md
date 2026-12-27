@@ -366,7 +366,7 @@ flowchart LR
 | `hub-import-ui` | The page where people bring things along, from files, folders and other systems |
 | `hub-files-ui` | The screens for photos, files and backups |
 | `hub-viewer-ui` | Looking at one thing after the other in a window of its own: pictures and pages that come from anywhere, and what the window of a photo has in common with that |
-| `hub-repeat-ui` | The field for how something repeats, for events, tasks and every form of a screen, with the window for custom repeats and the list of special days |
+| `hub-repeat-ui` | The field for how something repeats, for events, tasks and every form of a screen, with everything there is to choose in one place: the days, how many weeks are between them, and the list of special days |
 | `hub-calendar-ui` | The screens of the calendar |
 | `hub-weather-ui` | The window with the weather: the sky, the days and hours in front of it, the table and the chart of three weeks |
 | `hub-widgets-ui` | The widgets on the desktop and on Home: what they show, where they are, and the window to choose them |

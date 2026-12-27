@@ -31,12 +31,12 @@ pub use describe::{describe, weekday_name};
 pub use heaven::{Moon, Stand, moon_stands, sun_stands};
 pub use lights::{NightLights, is_dark, night_lights};
 pub use repeat::{
-    Happening, check_repeat, check_when, end_on, expand, happens_at, move_rule, next, rule_for_files, stop_before,
-    tidy_rule, without_end,
+    Happening, begin_rule, check_repeat, check_when, end_on, expand, happens_at, move_rule, next, rule_for_files,
+    stop_before, tidy_rule, without_end,
 };
 pub use sky::{moon_phases, sun_turn};
 pub use sun::{sun_height, sun_on, sun_over};
-pub use tasks::{common_repeats, days_due, describe_task, first_due, next_due};
+pub use tasks::{days_due, describe_task, first_due, next_due};
 
 use jiff::{
     Timestamp,
