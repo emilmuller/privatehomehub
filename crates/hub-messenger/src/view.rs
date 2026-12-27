@@ -1,7 +1,7 @@
 //! What a person gets to see: letters put together into messages with their edits, reactions and answers.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -14,7 +14,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
-    content::{AiMark, AiModels, Attachment, CallEnd, Content, Event, Item, What},
+    content::{AiMark, AiModels, Attachment, CallEnd, Content, Event, Item, Poll, What},
     core::{ChatRow, Job, Task},
     growing::Growing,
     identity::Address,
@@ -240,6 +240,8 @@ pub enum Body {
         answer: Option<Arc<ChatAnswer>>,
         /// Every emoji with those who chose it.
         reactions: Vec<(String, Vec<Address>)>,
+        /// What people can choose, if it asks them.
+        poll: Option<PollView>,
         /// What the AIs keep of it.
         kept: Vec<Kept>,
         /// What is said in its voice messages, by the id of the file, once an AI has written it down.
@@ -271,6 +273,63 @@ pub enum Body {
     Unreadable,
     /// Something that this version does not know, and its app did not say what it is.
     Unknown,
+}
+
+/// A poll as it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PollView {
+    /// Each with those who chose it.
+    pub options: Vec<(String, Vec<Address>)>,
+    /// Whether everybody can choose more than one.
+    pub several: bool,
+}
+
+impl PollView {
+    fn new(Poll { options, several }: Poll) -> Self {
+        Self { options: options.into_iter().map(|option| (option, Vec::new())).collect(), several }
+    }
+
+    /// The places of what somebody chose.
+    pub fn chosen_by(&self, who: Address) -> Vec<usize> {
+        let mine = self.options.iter().enumerate().filter(|(_, (_, people))| people.contains(&who));
+        mine.map(|(place, _)| place).collect()
+    }
+
+    /// What somebody has chosen after a click on one of the options. The same one again takes it away.
+    pub fn after_click(&self, who: Address, place: usize) -> Vec<usize> {
+        let mut chosen = self.chosen_by(who);
+        match chosen.iter().position(|other| *other == place) {
+            Some(at) => drop(chosen.remove(at)),
+            None if self.several => chosen.push(place),
+            None => chosen = vec![place],
+        }
+        chosen
+    }
+
+    /// How many people have voted.
+    pub fn voters(&self) -> usize {
+        self.options.iter().flat_map(|(_, people)| people).collect::<HashSet<_>>().len()
+    }
+
+    /// A line for each option, with who chose it.
+    pub fn in_words(&self, chat: &ChatView) -> String {
+        let name = |who: &Address| chat.member(*who).map_or("someone who left", |member| member.name.as_str());
+        let lines = self.options.iter().map(|(option, people)| match people.as_slice() {
+            [] => format!("• {option}"),
+            people => format!("• {option}: {}", people.iter().map(name).collect::<Vec<_>>().join(", ")),
+        });
+        lines.collect::<Vec<_>>().join("\n")
+    }
+
+    fn vote(&mut self, who: Address, options: &[usize]) {
+        let most = if self.several { options.len() } else { 1 };
+        for (place, (_, people)) in self.options.iter_mut().enumerate() {
+            people.retain(|person| *person != who);
+            if options.iter().take(most).any(|option| *option == place) {
+                people.push(who);
+            }
+        }
+    }
 }
 
 /// Something that an AI has made a memo of.
@@ -563,6 +622,9 @@ impl Folding<'_> {
         match content {
             Content::Text(said) => {
                 let answers = said.answers.and_then(|message| self.quote(message));
+                let mut extras = Extra::checked(said.extras.clone());
+                let place = extras.iter().position(|extra| Poll::read(extra).is_some());
+                let poll = place.and_then(|place| Poll::read(&extras.remove(place))).map(PollView::new);
                 let body = Body::Text {
                     text: said.text.clone(),
                     edited: false,
@@ -570,9 +632,10 @@ impl Folding<'_> {
                     files: said.files.clone(),
                     answer: None,
                     reactions: Vec::new(),
+                    poll,
                     kept: Vec::new(),
                     heard: Vec::new(),
-                    unknown: Extra::checked(said.extras.clone()).into_iter().map(|extra| extra.text).collect(),
+                    unknown: extras.into_iter().map(|extra| extra.text).collect(),
                     delivery,
                 };
                 self.push(id, number, at, from, body);
@@ -604,6 +667,11 @@ impl Folding<'_> {
                         }
                     }
                     reactions.retain(|(_, people)| !people.is_empty());
+                }
+            }
+            Content::Vote { message, options, .. } => {
+                if let Some(Body::Text { poll: Some(poll), .. }) = self.body_of(*message, None) {
+                    poll.vote(from, options);
                 }
             }
             Content::Location(_) => self.location(id, id, number, at, from, delivery),
@@ -664,6 +732,7 @@ impl Folding<'_> {
                         files: Vec::new(),
                         answer: None,
                         reactions: Vec::new(),
+                        poll: None,
                         kept: Vec::new(),
                         heard: Vec::new(),
                         unknown: vec![words.into()],
@@ -734,6 +803,7 @@ fn replied(answers: Option<Quote>, reply: &ChatAnswer, delivery: Delivery) -> Bo
         files: Vec::new(),
         answer: Some(Arc::new(reply.clone())),
         reactions: Vec::new(),
+        poll: None,
         kept: Vec::new(),
         heard: Vec::new(),
         unknown: Vec::new(),

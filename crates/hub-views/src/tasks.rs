@@ -75,7 +75,8 @@ fn soon(at: Timestamp, now: Timestamp, zone: &TimeZone, region: &Region) -> Stri
         ..=0 => format!("today at {time}"),
         1 => format!("tomorrow at {time}"),
         2..=6 => format!("on {} at {time}", then.strftime("%A")),
-        _ => format!("on {} at {time}", then.strftime("%-d %B")),
+        _ if then.year() == today.year() => format!("on {} at {time}", then.strftime("%-d %B")),
+        _ => format!("on {} at {time}", then.strftime("%-d %B %Y")),
     }
 }
 
@@ -162,5 +163,17 @@ mod tests {
         assert_eq!(cron("*/30 * * * *"), "Every 30 minutes");
         assert_eq!(cron("0 9 * 1-3 FRI#2"), "");
         assert_eq!(often(When::EveryMinutes(180)), "Every 3 hours");
+    }
+
+    #[test]
+    fn days_that_are_far_away_have_a_year() {
+        let region = Region::from_locale("nb-NO");
+        let soon = |at: &str| {
+            let (at, now) = (at.parse().unwrap(), "2026-12-27T10:00:00Z".parse().unwrap());
+            soon(at, now, &TimeZone::UTC, &region)
+        };
+        assert_eq!(soon("2026-12-28T07:00:00Z"), "tomorrow at 07:00");
+        assert_eq!(soon("2027-01-02T07:00:00Z"), "on Saturday at 07:00");
+        assert_eq!(soon("2027-05-01T07:00:00Z"), "on 1 May 2027 at 07:00");
     }
 }

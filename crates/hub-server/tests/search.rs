@@ -11,7 +11,7 @@ use hub_client::{
     protocol::{
         Audience, ChangeFile, Destination, File, NewAlbum, NewFolder, NewTag, ProblemCode, RestorePointReason, Tagged,
         calendar::*,
-        search::{EmbeddingModel, Find, Finds, Found, ModelServer, SearchModels, SearchStage},
+        search::{Closest, EmbeddingModel, Find, Finds, Found, ModelServer, SearchModels, SearchStage},
     },
 };
 use hub_home::PrivateHome;
@@ -464,6 +464,11 @@ async fn the_owner_chooses_models_that_run_at_home() {
     soon(&anna, "vet", &["Cat to the vet"]).await;
     assert!(titles(&anna, "feline").await.is_empty());
     assert_eq!(emil.search_models().await.unwrap().stage, SearchStage::Off);
+    let pages = Closest {
+        text: "feline".into(),
+        among: vec![vec!["Dogs".into()], vec!["Pets".into(), "cat".into()], vec!["Swimming".into()]],
+    };
+    assert!(anna.closest(&pages).await.unwrap().is_empty());
     assert_eq!(refusal(anna.search_models().await.unwrap_err()), ProblemCode::NotAllowed);
 
     // Only what runs at home, answers, takes the key and can do the job.
@@ -503,6 +508,9 @@ async fn the_owner_chooses_models_that_run_at_home() {
         panic!("{:?}", session.search_models().await);
     };
     ready(&emil).await;
+    // An app can compare its own pages with what somebody types.
+    let close = anna.closest(&pages).await.unwrap();
+    assert!(close[1] > 0.5 && close[0] < 0.5 && close[2] < 0.5, "{close:?}");
 
     // The reranker likes what is best, and does not get to see what is not found.
     emil.add_event(&event(shared, "Water", "The best swimming lesson")).await.unwrap();
@@ -543,6 +551,7 @@ async fn the_owner_chooses_models_that_run_at_home() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(titles(&anna, "swimming lesson").await, before);
+    assert!(anna.closest(&pages).await.unwrap().is_empty());
     let status = emil.search_models().await.unwrap();
     assert!(status.problem.unwrap().contains("Can't connect"));
     assert!(status.reranker_problem.unwrap().contains("Can't connect"));

@@ -277,6 +277,13 @@ fn how_close(weights: &Weights, close: f32) -> f32 {
     SAME + (1.0 - SAME) * ((close - high) / (1.0 - high)).min(1.0)
 }
 
+/// How good something is that a model finds so close to a question, on the same scale as [`Hit::score`]. For what stands on
+/// no shelf and wants to be compared with what does.
+pub fn how_good(close: f32) -> f32 {
+    let weights = Weights::default();
+    together(&weights, 0.0, how_close(&weights, close), None)
+}
+
 /// How much of the question the words of a piece answer, from 0 to 1, with and without where it belongs.
 fn how_well(weights: &Weights, card: &Card, wanted: &[Wanted], worth: &[f32]) -> (f32, f32) {
     let title = Text::new(&card.title);

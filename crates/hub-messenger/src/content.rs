@@ -37,6 +37,15 @@ pub enum Content {
         message: Uuid,
         emoji: Option<String>,
     },
+    /// What somebody chooses in a [`Poll`], by the places of the options. It replaces what they chose before, and with none
+    /// they take their vote away.
+    Vote {
+        message: Uuid,
+        options: Vec<usize>,
+        /// Always empty: apps that do not know polls show nothing for each vote.
+        #[serde(default)]
+        text: String,
+    },
     /// Begins to share where this person is. The id of the letter becomes the id of the share.
     Location(Share),
     /// The same share with another key, for other people or because somebody left. Whoever has not heard of the share
@@ -131,6 +140,41 @@ pub struct Text {
     /// Something that not every app knows, such as a poll.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "all_known")]
     pub extras: Vec<Extra>,
+}
+
+impl Text {
+    /// A question to everybody in the chat, with what they can choose.
+    pub fn poll(question: String, poll: &Poll) -> Self {
+        let options = poll.options.iter().map(|option| format!("\n• {option}")).collect::<String>();
+        let data = serde_json::to_value(poll).expect("a poll is only words");
+        let extra = Extra { name: POLL.into(), text: format!("Poll{options}"), data };
+        Self { text: question, extras: vec![extra], ..Self::default() }
+    }
+}
+
+/// What a [`Poll`] is called among the extras of a message.
+pub const POLL: &str = "poll";
+/// So many options one has at most.
+pub const MOST_OPTIONS: usize = 12;
+/// So long an option is at most, in letters.
+pub const LONGEST_OPTION: usize = 100;
+
+/// What people can choose, in a message that asks them something. The question is the text of the message.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Poll {
+    pub options: Vec<String>,
+    /// Whether everybody can choose more than one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub several: bool,
+}
+
+impl Poll {
+    /// The one in an extra of a message, unless somebody sent nonsense. It is the text of the extra that people read then.
+    pub fn read(extra: &Extra) -> Option<Self> {
+        let poll = Self::deserialize(&extra.data).ok().filter(|_| extra.name == POLL)?;
+        let is_fine = |option: &String| !option.trim().is_empty() && option.chars().count() <= LONGEST_OPTION;
+        ((2..=MOST_OPTIONS).contains(&poll.options.len()) && poll.options.iter().all(is_fine)).then_some(poll)
+    }
 }
 
 impl From<&str> for Content {
