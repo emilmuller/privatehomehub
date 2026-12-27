@@ -11,8 +11,8 @@ use futures::{channel::oneshot, future::BoxFuture};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, AsyncApp, ClipboardItem, Context, Entity, Pixels, Point, ScrollHandle, SharedString, Size, Task,
-    Window, div, px,
+    AnyView, AnyWindowHandle, App, AsyncApp, ClipboardItem, Context, Entity, Pixels, Point, ScrollHandle, SharedString,
+    Size, Task, Window, div, px,
 };
 use hub_app::{
     Account, Loaded, ToShare, failure, go_to_screen_called, gone, on_any_change, on_fetch_again, online, open_address,

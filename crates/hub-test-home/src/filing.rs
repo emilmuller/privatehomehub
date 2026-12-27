@@ -42,7 +42,10 @@ pub async fn fill(bob: &Session, scratch: &Path) -> anyhow::Result<()> {
     }
     for _ in 0..60 {
         let handling = bob.ai().handling(&Topic::files()).await?;
-        let runs: Vec<_> = handling.handled.iter().filter_map(|one| one.run.as_ref()).collect();
+        // It also puts away what came by mail.
+        let is_uploaded = |title: &str| UPLOADED.iter().any(|(name, _)| *name == title);
+        let uploaded = handling.handled.iter().filter(|one| is_uploaded(&one.title));
+        let runs: Vec<_> = uploaded.filter_map(|one| one.run.as_ref()).collect();
         if runs.len() == UPLOADED.len() && runs.iter().all(|run| run.state != ConversationState::Working) {
             return Ok(());
         }

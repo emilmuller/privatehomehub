@@ -1797,8 +1797,10 @@ mod tests {
             ("slider('look', { least: 1, most: 9 })", r#"{"look":9}"#),
             ("row(button('More', set({ look: 'all', page: undefined })))", r#"{"look":"all"}"#),
         ] {
-            let program = format!("const view = s => [{pick}, s.look === 9 || s.look === 'all' ? oops() : 'fine'];
-                const actions = {{ say() {{}} }};");
+            let program = format!(
+                "const view = s => [{pick}, s.look === 9 || s.look === 'all' ? oops() : 'fine'];
+                const actions = {{ say() {{}} }};"
+            );
             let wrong = look(&program).unwrap_err();
             assert!(wrong.contains(way) && wrong.contains("oops"), "{wrong}");
         }

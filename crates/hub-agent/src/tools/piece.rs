@@ -17,7 +17,9 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{AnswerFor, Failure, Job, Output, Place, REPORT, Request, SUGGEST, Spot, Work, cut, element, screen, sharing};
+use super::{
+    AnswerFor, Failure, Job, Output, Place, REPORT, Request, SUGGEST, Spot, Work, cut, element, screen, sharing,
+};
 use crate::{
     account::Account,
     books::{Body, Entry, Talk},
