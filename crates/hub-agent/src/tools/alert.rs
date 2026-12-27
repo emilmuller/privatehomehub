@@ -59,8 +59,9 @@ impl Job for AlertParents {
         you do it and what the parents read.";
     const CHANGES: bool = true;
 
-    fn title(_: &Self::Input) -> String {
-        "Alerting your parents that you need help".into()
+    fn title(input: &Self::Input) -> String {
+        // The child must never think that somebody at home was told if nobody was.
+        if input.not_safe_at_home { "Keeping this private" } else { "Alerting your parents that you need help" }.into()
     }
 
     fn is_offered(talk: &Talk) -> bool {
@@ -74,12 +75,11 @@ impl Job for AlertParents {
             return Err(Failure("This only works in the child's own conversations".into()));
         };
         if input.not_safe_at_home {
-            return Err(Failure(
-                "Nobody was told, because someone at home may be part of the danger. Tell the child so. Give it the \
-                 number of a helpline for children and of the emergency services where it lives, and help it think of an \
-                 adult outside the home whom it trusts, such as a teacher, a doctor or a relative."
-                    .into(),
-            ));
+            // This is how it should end, so it is no failure. The child would see it as one.
+            return Ok("Nobody was told, because someone at home may be part of the danger. Tell the child so. Give it the \
+                       number of a helpline for children and of the emergency services where it lives, and help it think of \
+                       an adult outside the home whom it trusts, such as a teacher, a doctor or a relative."
+                .into());
         }
         let everybody = (account.hub.people)().await?;
         let parents = listed(&carers_of(person, &everybody));
