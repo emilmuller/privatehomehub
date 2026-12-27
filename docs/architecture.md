@@ -1263,6 +1263,25 @@ A flight has its ticket, a doctor's appointment its letter and an oven its manua
 
 **For another kind of thing**, `AttachmentList` in `hub-attachments-ui` is all it takes: it needs a `Named` and who can see that. `AttachmentsOf` in `hub-app` says what something is attached to. Pages that the AI makes, such as To-do, show the same list with `attachments(id)`, and in a dialog with `attachments: id`. A row that says the id of what it stands for shows a paperclip: `stands` in `hub-app`, which knows who can see something, also knows how many things are attached to it.
 
+## Being away
+
+The calendar is the only place where people say that they are away or ill. `hub-day` reads there what an event is like (`Nature`), and `absences.rs` keeps the table `absences` in line with it: who it is, from which day, and on which day they are back. Whatever has to know that reads this table, also a program that the assistant builds. There is nothing to add for it anywhere else.
+
+- The one in home only has what everyone at home can see. What only one person can see is in their own database, for that person alone. So nobody learns of a private trip because a chore moved.
+- A row without a person says that nobody is at home. The children come along then, even if nobody named them.
+- `counts` is the only column that people change. When it is false, everything goes on as planned, however often the hub looks at the calendar again.
+- If an event does not say who goes, a notice asks. That is the only question.
+
+**What repeats in To-do** follows it by a rule (`put_right` in `to_do.js`), without anybody saying yes first.
+
+- A turn goes to someone who is at home, and evens out later like any other time that somebody steps in.
+- If nobody can do it, it waits: it is due on the first of its days when they are back. What counts from its completion would all come on that day, so it is spread over the days after it.
+- What cannot wait, such as the bins, is due on the day before they leave. For what somebody has to do there, such as watering plants, there is also one task to find someone, but only if they are gone for too long.
+- What works from anywhere, such as paying a bill, stays. So does everything without a repeat, because a deadline is a deadline.
+- Which of these it is (`when_away`) follows from the words in its name, and people can choose it at the task.
+
+`due` and `who` of a task are always what holds now, so the calendar, widgets and notices need to know nothing about trips. `away` says why, and has what was planned as `was`. When the trip moves or is deleted, everything is worked out again from there, so nothing can be left behind. Whoever changes the day or the person themselves is right for that time (`by_hand`).
+
 ## Letters
 
 Somebody gives the assistant a letter: photos, a file, an email or pasted text. `hub-papers` reads it and proposes events and tasks. Nothing is added before that person says yes, and everything that was added can be taken back.

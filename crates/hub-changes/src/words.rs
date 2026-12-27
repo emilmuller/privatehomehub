@@ -66,6 +66,8 @@ const HIDDEN: &[&str] = &[
     "first_due",
     "moved_from",
     "turn_of",
+    "away",
+    "by_hand",
     "repeat_of",
     "copy_of",
     "screen",
@@ -76,7 +78,8 @@ const HIDDEN: &[&str] = &[
 ];
 
 /// What the hub remembers for itself about something. It is undone with the rest, but tells people nothing.
-const UNSAID: &[&str] = &["followed_calendars", "imported_events", "connected_calendars", "connected_events"];
+const UNSAID: &[&str] =
+    &["followed_calendars", "imported_events", "connected_calendars", "connected_events", "to_do_trips"];
 
 /// The page for documents has its own way to delete them, and does so with what came out of them.
 const ELSEWHERE: &str = "paper";

@@ -211,7 +211,7 @@ async fn waits_until_it_happens(world: &mut World) -> anyhow::Result<()> {
 }
 
 /// Tables that the hub fills by itself, such as when somebody looks at the calendar for the first time.
-const OF_THE_HUB: &[&str] = &["public.calendars", "public.offered_calendars", "public.plan_natures"];
+const OF_THE_HUB: &[&str] = &["public.absences", "public.calendars", "public.offered_calendars", "public.plan_natures"];
 
 /// What the family has put into the hub, or the AI for them.
 pub async fn kept(world: &World) -> anyhow::Result<HashMap<String, Vec<Value>>> {

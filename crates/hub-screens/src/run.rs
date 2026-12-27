@@ -1749,7 +1749,7 @@ mod tests {
     fn a_program_makes_parts_and_runs_actions() {
         let looks = look(
             "const view = state => [`Hi ${me.name}`, null, [list(sql`select`.map(r => ({ title: r.name, press: 'say' })))],
-                day(today), day('2026-12-26'), day('2027-02-01'), state.said];
+                day(today), day('2026-12-26'), day('2027-02-01'), day('2027-08-01'), state.said];
              const actions = { say(input, state) { state.said = 'yes'; return 'Done' } };",
         )
         .unwrap();
@@ -1757,7 +1757,7 @@ mod tests {
             let parts = look["parts"].as_array().unwrap().iter();
             parts.filter_map(|part| part["text"].as_str().map(str::to_owned)).collect::<Vec<_>>()
         };
-        assert_eq!(texts(&looks[0]), ["Hi Emil", "Today", "Saturday", "1 Feb 2027"]);
+        assert_eq!(texts(&looks[0]), ["Hi Emil", "Today", "Saturday", "1 Feb", "1 Aug 2027"]);
         assert_eq!(texts(&looks[1]).last().unwrap(), "yes");
         assert_eq!(looks[1]["say"], "Done");
         assert_eq!(looks[0]["parts"][1]["items"][0]["press"]["run"]["action"], "say");
