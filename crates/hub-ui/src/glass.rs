@@ -32,6 +32,7 @@ pub struct Glass {
     height: f32,
     tint: Option<Hsla>,
     is_clear: bool,
+    is_wordless: bool,
     touch: Option<Touch>,
     points_at: Option<Bounds<Pixels>>,
 }
@@ -41,10 +42,10 @@ const EDGE: Edge = Edge { width: 16., most: 0.4, bends: 20., apart: 0.06, shine:
 /// A lens is hollow, so that what is behind it looks smaller. Measured on the switch of macOS 27 while it's pressed.
 const LENS: Edge = Edge { width: 12., most: 0.75, bends: -8.5, apart: 0., shine: 1. };
 
-/// How far an arrow reaches out of the glass, and how much room it needs to each side of its tip. Measured on a popover of
-/// macOS 27.
+/// How far an arrow reaches out of the glass, and how much room it needs to each side of its tip, compared with that.
+/// Measured on a popover of macOS 27.
 const ARROW: f32 = 10.5;
-const BESIDE_ARROW: f32 = 16.;
+const BESIDE_ARROW: f32 = 1.5;
 
 /// Where somebody touches the glass, from its upper left corner, and how much, from 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,13 +57,28 @@ pub struct Touch {
 /// A pane with corners this round.
 pub fn glass(radius: impl Into<Pixels>) -> Glass {
     let corners = Corners::all(radius.into());
-    Glass { corners, thickness: 0.5, height: 1., tint: None, is_clear: false, touch: None, points_at: None }
+    Glass {
+        corners,
+        thickness: 0.5,
+        height: 1.,
+        tint: None,
+        is_clear: false,
+        is_wordless: false,
+        touch: None,
+        points_at: None,
+    }
 }
 
-/// The clearest there is, for what lies on a photo: one recognizes what is behind it, and its edge bends that like a thick
-/// lens. As the Dock and the widgets of macOS.
+/// The clearest there is for words that lie on a photo: one recognizes what is behind it, and its edge bends that like a
+/// thick lens. As the widgets of macOS.
 pub fn clear_glass(radius: impl Into<Pixels>) -> Glass {
     glass(radius).thick(0.).high(0.)
+}
+
+/// Clearer still, for a bar that has only icons on it. It leaves more of the light and all colors of what is behind it,
+/// because nobody has to read anything there. As the Dock of macOS.
+pub fn dock_glass(radius: impl Into<Pixels>) -> Glass {
+    Glass { is_wordless: true, ..clear_glass(radius) }
 }
 
 /// For buttons that float over a page, such as those of a toolbar. What belongs together shares one.
@@ -135,9 +151,14 @@ impl Glass {
             Side::Left => (place.center().y - pane.top(), pane.size.height, round.top_left, round.bottom_left),
             Side::Right => (place.center().y - pane.top(), pane.size.height, round.top_right, round.bottom_right),
         };
-        let (first, last) = (before.as_f32() + BESIDE_ARROW, (long - after).as_f32() - BESIDE_ARROW);
+        let beside = high * BESIDE_ARROW;
+        let (first, last) = (before.as_f32() + beside, (long - after).as_f32() - beside);
+        // What the renderer knows about a pane is made again when the arrow is somewhere else on it. So a pane that moves
+        // together with its place has to come out the same each time.
+        let even = |length: f32| (length * 8.).round() / 8.;
         // Without any room it would be a dent in the edge.
-        (high >= 3. && first <= last).then(|| Arrow { side, at: at.as_f32().clamp(first, last), high })
+        let is_there = high >= 3. && first <= last;
+        is_there.then(|| Arrow { side, at: even(at.as_f32().clamp(first, last)), high: even(high) })
     }
 
     /// What the renderer needs to know, on a screen with this many pixels for each of ours.
@@ -161,7 +182,7 @@ impl Glass {
             None if style.dark => ground.opacity(0.),
             None => ground.opacity(share),
         };
-        let range = match (self.is_clear, self.tint.is_some(), style.dark) {
+        let range = match (self.is_clear || self.is_wordless, self.tint.is_some(), style.dark) {
             (true, ..) => Range::Whole,
             // Its words have a color of their own, that goes with the tint.
             (_, true, true) => Range::AtMost(0.1),
@@ -172,6 +193,9 @@ impl Glass {
         let corners = self.corners.map(|corner| corner.as_f32() * unit);
         let through = match self.is_clear {
             true => Through::vivid(1.05),
+            // Measured over black, grey, white and all colors of the rainbow.
+            false if self.is_wordless && style.dark => Through { light: 0.64, color: [1.1; 3], toward: 0.24 },
+            false if self.is_wordless => Through { light: 0.75, color: [1.25; 3], toward: 0.6 },
             // Measured over black, two grays, water and a sky: it is lighter than all of them, so that one sees the glass,
             // and leaves most of the difference between them. The clearest has less light to hold a color, so the same color
             // would look much stronger there.

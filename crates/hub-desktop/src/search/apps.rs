@@ -88,8 +88,7 @@ pub(super) fn tile(
         count => format!("{}, {count} new", entry.name).into(),
     };
     let (key, about) = (entry.key.clone(), entry.about.clone());
-    let badge = (entry.waiting > 0)
-        .then(|| div().absolute().top(px(-6.)).left(grid.icon - px(13.)).child(icon_badge(entry.waiting, &style)));
+    let badge = (entry.waiting > 0).then(|| icon_badge(entry.waiting, grid.icon, &style));
     // As round as the icon is, with the room around that.
     let light = is_chosen.then(|| div().absolute().inset_0().mx(px(4.)).rounded(px(20.)).bg(c.selected));
     div()

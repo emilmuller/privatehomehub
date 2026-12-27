@@ -11,7 +11,7 @@ use hub_ui::{
     smooth, switch,
 };
 
-use crate::look;
+use crate::look::{self, Magnification};
 
 pub const APPEARANCE: Section = Section::new("appearance", "Appearance", Icon::Named("art"), |window, cx| {
     cx.new(|cx| AppearancePage::new(window, cx)).into()
@@ -24,6 +24,7 @@ pub const APPEARANCE: Section = Section::new("appearance", "Appearance", Icon::N
         .titled("Mode")
         .also("night mode, light mode, black background, white background, too bright, mørk modus, nattmodus"),
     Part::of("Icon style", Icon::Named("large-icons")),
+    Part::of("Magnification", Icon::Named("zoom-in")).also("dock, larger icons, bigger icons, icons grow, forstørring"),
     Part::of("Accent color", Icon::Named("art")).also("color of the buttons, theme color, farge"),
     Part::of("Window transparency", Icon::Panel).also("see through windows, glass, blur"),
     Part::of("Text size", Icon::Named("text-size")).also(
@@ -43,6 +44,7 @@ impl AppearancePage {
         Trouble::observe(cx, |_, cx| cx.notify()).detach();
         cx.observe_global::<ReadingFont>(|_, cx| cx.notify()).detach();
         cx.observe_global::<AccentColor>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<Magnification>(|_, cx| cx.notify()).detach();
         let system = cx.text_system().clone();
         let fonts = cx.background_spawn(async move { ReadingFont::installed(&system) });
         cx.spawn(async move |this, cx| {
@@ -97,7 +99,20 @@ impl AppearancePage {
             look::set_icon_style(STYLES[index].0, cx);
         });
         let notes = ["Full color", "Color on black", "No color", "Your accent color"];
-        section("Icon style", "", cx).child(pick.at_least(px(150.)).notes(notes))
+        let grows = *cx.global::<Magnification>() == Magnification::On;
+        let set = |on, _: &mut Window, cx: &mut App| {
+            look::set_magnification(if on { Magnification::On } else { Magnification::Off }, cx);
+        };
+        let grows = row(
+            row_icon(Icon::Named("zoom-in"), cx),
+            "Magnification",
+            "Icons at the bottom of Home get larger under the pointer.",
+            vec![switch("magnification", if grows { "On" } else { "Off" }, grows, cx, set).into_any_element()],
+            true,
+            cx,
+        );
+        let grows = Card::new().flush().child(grows);
+        section("Icon style", "", cx).child(pick.at_least(px(150.)).notes(notes)).child(grows)
     }
 
     fn windows(&self, window: &Window, cx: &mut Context<Self>) -> Card {

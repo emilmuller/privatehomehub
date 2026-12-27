@@ -121,8 +121,8 @@ pub use cancel::{cancel, go_back, leads_back};
 pub use chat::{floats_below, height_below, messages, stays_above};
 pub use cheer::{Cheer, cheer};
 pub use choose::{
-    Choice, DateField, Menu, MenuRows, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, Shown, date_state, floats,
-    is_menu_open, menu, menu_at, menu_layer, on_off, open_menu, options, switch,
+    Choice, DateField, Menu, MenuRows, ON_OFF, Opened, Picked, Pictured, RightClickMenu, Segmented, Shown, date_state,
+    floats, is_menu_open, menu, menu_at, menu_layer, on_off, open_menu, open_menu_above, options, switch,
 };
 pub use chosen::{Chosen, choose_button, chosen_bar};
 pub use code_colors::code_colors;
@@ -162,8 +162,8 @@ pub use frame::{
     window_menu_button, with_title_sign,
 };
 pub use glass::{
-    FLOATING_SHADOW, Glass, OnGlass, Touch, capsule, clear_glass, floating_sheet, glass, is_glass, pane, paper, raised,
-    sheet, well,
+    FLOATING_SHADOW, Glass, OnGlass, Touch, capsule, clear_glass, dock_glass, floating_sheet, glass, is_glass, pane,
+    paper, raised, sheet, well,
 };
 pub use glide::{glides, takes_steps};
 pub use ground::{ground, ground_for};
@@ -197,7 +197,7 @@ pub use page::{
 };
 pub use painting::Painting;
 pub use parts::{
-    Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, behind_lines, details_row, edges, fold_arrow, front,
+    Card, Door, FRONT, Launcher, Notice, Stand, Tile, Tone, badge, behind_lines, details_row, edges, fold_arrow, front,
     head, icon_badge, letter_tile, name_and_time, plate, progress_ring, progress_ring_on, quiet_badge, two_lines,
     words_below,
 };

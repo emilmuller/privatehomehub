@@ -38,8 +38,6 @@ A curve has four numbers, as in CSS. A spring has its response in seconds and it
 | Focus ring | Closes in around the field in 250 ms | `FOCUS` |
 | Text cursor | Shown for 0.65 s, away for 0.35 s, and fades for 150 ms in between | |
 | Progress bar | 500 ms, curve 0.42 0 0.58 1 | `PROGRESS` |
-| Icon in the Dock, pointer comes | Grows within 150 ms, and then follows the pointer at once. Its name is there at once | |
-| Icon in the Dock, pointer leaves | Shrinks in 150 ms, and the name is gone after 290 ms | |
 
 ### What opens above a window
 
@@ -55,6 +53,30 @@ A curve has four numbers, as in CSS. A spring has its response in seconds and it
 | Preview with the space key | Grows out of its small picture, 250 ms, slower at the end | Goes back into it, 230 ms, curve 0.42 0 0.58 1 | `PHOTO_OPENS`, `PHOTO_CLOSES` |
 | Tooltip | At once, after 1.5 s | After 0.6 s, fades for 400 ms. With a press at once | `TOOLTIPS` |
 | Tooltip of the next button, while the last one is there | At once, after 350 ms, and the last one is there until then | | `TOOLTIPS` |
+
+### The Dock
+
+Ours is `home/dock.rs` in `hub-pages-ui`. `wave.rs` beside it has the sizes, and `jump.rs` the jumps.
+
+| What | How it moves | Name |
+| --- | --- | --- |
+| Pointer comes over the bar | The icons around it grow in 90 to 160 ms, longer the more they grow, slowly at both ends | `GROWS` |
+| Pointer goes along the bar | They follow it at once | |
+| Pointer leaves | They shrink in the same time, and still go along with the pointer meanwhile | `GROWS` |
+| Name of the icon under the pointer | At once, also from one icon to the next. After the pointer has left, it fades for 300 ms | `NAME_GOES` |
+| Icon, pressed | Gets darker at once | |
+| App opens | Its icon jumps for 700 ms, a quarter of the way to the next icon high, again and again until the app is there. The name goes up with it | `Why::Opens` |
+| App wants attention | Three jumps in one second, each half as high as the one before: 505, 328 and 214 ms. The first is as high as the way to the next icon | `Why::News` |
+| Dot under an open app | Fades in and out in 490 ms, slowly at both ends | `DOT` |
+| Badge | At once | |
+
+A jump is a parabola, as that of a ball.
+
+**What grows** is worked out from the places between the icons. A place that is `x` from the pointer moves away from it by `sin(90° · x / r) · m`, where `r` is as wide as three icons, and everything further away moves by `m`. An icon is as wide as what is between its two places then, and it grows from its lower edge. `m` is as large as it has to be for the icon with the pointer in its middle to get the size that was chosen in System Settings. How high the pointer is on the bar doesn't matter. The Dock tells programs for people who can't see where its icons are, so this is exact to 0.05 points in all 71 places where we had the pointer.
+
+**Sizes**, for icons that stand on tiles of `s` points (64 on a new Mac): from one to the next `s + 4`, the bar `s + 20` high and 5 above the edge of the screen, its corners `0.34 · s + 3.4` round, the icon that one sees `0.8125 · s` large. The dot is 4 large and 4 above the lower edge. The name is 28 high, and the tip of its arrow is 10 above the icon. A badge is 0.42 of the icon + 2.7 high, and reaches 0.13 of the icon above it and 0.11 beside it. Two digits fit into the circle, and a longer number reaches further to the left.
+
+On a new Mac nothing grows until somebody turns on magnification. We have it on from the start, up to 1.5 times and never more than there is room for. The setting has the same name.
 
 ### Lists and pages
 

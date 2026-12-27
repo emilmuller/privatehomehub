@@ -26,6 +26,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Wiki: when two sources contradict each other, such as two dates for the same repair, the assistant now notices more often and asks you which one is right.
 - Wiki: the assistant no longer saves passwords, codes and card numbers on pages, in memories or in the details of people and things.
 - Animations are smoother. Chats glide to a new message, photos zoom in and out smoothly, and when you delete something from a list, the rest closes the gap. Pages also scroll more smoothly, above all Photos, and chats glide when you turn the mouse wheel. The map stays sharp while you zoom, and one step of the wheel zooms as much as the + button. Over a long message that you're writing, the wheel scrolls your text and not the chat behind it.
+- Home: the bar with the apps now looks and moves like the Dock in the newest macOS. The icons grow around the pointer, and an icon bounces when something new arrives or its window opens. If you don't want that, turn off “Magnification” in Settings > Appearance.
 - Calendar: changes show sooner, and an event that you delete is gone right away.
 - On computers without a graphics card, Weather runs more smoothly, and Settings explains why some effects are off there.
 - Restore tests: once a week, your hub restores the latest backup on a disk next to itself and checks that all databases can be read. For backups in the cloud, it does this once a month. Settings > Storage and backup shows when the last test was and what it found.

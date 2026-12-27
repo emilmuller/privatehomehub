@@ -43,7 +43,12 @@ const FACE_ROW: f32 = 36.;
 
 /// What everything small that floats is drawn on.
 pub fn floats() -> Div {
-    div().rounded(MENU_RADIUS).on_glass(glass(MENU_RADIUS).thick(0.6))
+    points_at(None)
+}
+
+/// The same with an arrow to this place.
+fn points_at(place: Option<Bounds<Pixels>>) -> Div {
+    div().rounded(MENU_RADIUS).on_glass(glass(MENU_RADIUS).thick(0.6).points_at(place))
 }
 
 /// Whether something that hangs by this corner stands above what opened it.
@@ -658,7 +663,12 @@ enum Place {
         at: Point<Pixels>,
         width: Pixels,
     },
+    /// Above something, with an arrow to the middle of it.
+    Above(Bounds<Pixels>),
 }
+
+/// How far a menu with an arrow is from what that points at. Measured on the Dock of macOS 27.
+const ABOVE: Pixels = px(9.5);
 
 /// How far from the left of a list with check marks its words begin.
 const LIST_WORDS: f32 = 31.;
@@ -717,6 +727,7 @@ impl Place {
             Self::Over { at, .. } => {
                 at.x >= MARGIN && at.y >= MARGIN && at.x + width <= window.width && at.y + height <= window.height
             }
+            Self::Above(target) => target.top() - ABOVE >= height && width <= window.width,
             Self::By { target, anchor, .. } => {
                 let has_height = match goes_up(anchor) {
                     true => target.top() >= height,
@@ -855,7 +866,8 @@ fn list_at(
     // Nobody knows yet how wide the words are.
     let about = if search.is_some() { WIDEST } else { px(210.) };
     let has_room = place.has_room(options, about.max(width), &style, window);
-    let list = floats().id(("menu-at", turn)).role(Role::Menu).map(|this| {
+    let ground = points_at(if let Place::Above(target) = place { Some(*target) } else { None });
+    let list = ground.id(("menu-at", turn)).role(Role::Menu).map(|this| {
         let list = div()
             .id("options")
             .flex()
@@ -885,6 +897,9 @@ fn list_at(
     let list = list.fades_out(("menu", turn));
     let at = match *place {
         Place::At(place) | Place::Over { at: place, .. } => anchored().position(place),
+        Place::Above(target) => {
+            anchored().attach(target, Anchor::TopLeft).anchor(Anchor::BottomLeft).offset(point(px(0.), -ABOVE))
+        }
         Place::By { target, anchor, .. } => {
             let (corner, down) = match anchor {
                 Anchor::TopLeft => (Anchor::BottomLeft, 1.),
@@ -1010,6 +1025,29 @@ pub fn open_menu(
     cx: &mut App,
 ) {
     put_up(OpenMenu::new(Place::At(place), options, Rc::new(on_pick)), window, cx);
+}
+
+/// A menu that somebody opened, for whatever has to look different until it's closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opened(usize);
+
+impl Opened {
+    pub fn is_open(self, window: &Window, cx: &App) -> bool {
+        let id = window.window_handle().window_id();
+        cx.try_global::<OpenMenus>().and_then(|menus| menus.open.get(&id)).is_some_and(|menu| menu.turn == self.0)
+    }
+}
+
+/// The same above something in the window, with an arrow to the middle of it, as in the Dock of macOS.
+pub fn open_menu_above(
+    target: Bounds<Pixels>,
+    options: Vec<Picked>,
+    on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Opened {
+    put_up(OpenMenu::new(Place::Above(target), options, Rc::new(on_pick)), window, cx);
+    Opened(cx.default_global::<OpenMenus>().turns)
 }
 
 /// A line around the row that an open menu is about, for a child of the row. The menu lies beside it and doesn't say it.
