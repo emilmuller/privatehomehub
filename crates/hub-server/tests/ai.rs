@@ -10059,7 +10059,7 @@ async fn a_surprise_stays_with_those_who_share_it() {
 
     // Whoever is in it may go on there, and nobody else hears of it without a yes.
     let (emils, annas) = (new_chat(&emil.ai()).await, new_chat(&anna.ai()).await);
-    let (text, failed) = next(&emil, emils, "query", look("Everyone except Leo")).await.unwrap();
+    let (text, failed) = next(&emil, emils, "query", look("Everyone at home except Leo")).await.unwrap();
     assert!(!failed && text.contains(WORD), "{text}");
     let (text, failed) = next(&anna, annas, "search", json!({ "query": WORD })).await.unwrap();
     assert!(!failed && text.contains("only in “Emil"), "{text}");

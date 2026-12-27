@@ -7,8 +7,8 @@ use gpui_kit::{
     transparent_black,
 };
 use hub_app::{
-    OtherHomes, ToShare, app_settings, audiences, faces, group_deeds, hide_shared, named_group, search_field, seen_by,
-    seen_by_picture, share,
+    OtherHomes, ToShare, app_settings, audiences, group_deeds, hide_shared, named_group, search_field, seen_by_picture,
+    seen_by_whom, share,
 };
 use hub_client::protocol::{
     Circle,
@@ -48,18 +48,15 @@ fn content(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>)
     let sign = |icon: Icon| icon.size(px(14.)).flex_none().into_any_element();
     let mut groups: Vec<AnyElement> = Vec::new();
     // What each of them is called, and the menu of a group.
-    let mut kinds: Vec<(SharedString, AnyElement, Option<AnyElement>, Option<Circle>, Vec<&Calendar>)> = Vec::new();
+    let mut kinds: Vec<(SharedString, AnyElement, Option<Circle>, Vec<&Calendar>)> = Vec::new();
     for audience in audiences(cx) {
         let seen = page.calendars.iter().filter(|calendar| calendar.audience == audience);
         let seen = seen.filter(|calendar| !is_combined(calendar) && !is_theirs(calendar)).collect();
         let group = named_group(audience, cx).cloned();
-        // Without a name of its own, it is already called after those in it.
-        let faces = group.as_ref().and_then(|_| faces(audience, 14., style.colors.window, cx));
-        let faces = faces.map(IntoElement::into_any_element);
-        kinds.push((seen_by(audience, cx), seen_by_picture(audience, px(14.), cx), faces, group, seen));
+        kinds.push((seen_by_whom(audience, cx), seen_by_picture(audience, px(14.), cx), group, seen));
     }
     let combined = page.calendars.iter().filter(|calendar| is_combined(calendar)).collect();
-    kinds.push(("Combined".into(), sign(Icon::Eye), None, None, combined));
+    kinds.push(("Combined".into(), sign(Icon::Eye), None, combined));
     // After our own, those of each home that shares some.
     let mut theirs: BTreeMap<(SharedString, Uuid), Vec<&Calendar>> = BTreeMap::new();
     for calendar in page.calendars.iter() {
@@ -67,8 +64,8 @@ fn content(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>)
             theirs.entry((OtherHomes::name(home, cx), home)).or_default().push(calendar);
         }
     }
-    kinds.extend(theirs.into_iter().map(|((name, _), list)| (name, sign(Icon::Named("homes")), None, None, list)));
-    for (index, (name, icon, faces, group, list)) in kinds.into_iter().enumerate() {
+    kinds.extend(theirs.into_iter().map(|((name, _), list)| (name, sign(Icon::Named("homes")), None, list)));
+    for (index, (name, icon, group, list)) in kinds.into_iter().enumerate() {
         if list.is_empty() {
             continue;
         }
@@ -90,8 +87,7 @@ fn content(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>)
                         .pb(px(4.))
                         .text_caption(&style)
                         .child(icon)
-                        .child(div().flex_1().min_w_0().truncate().child(name))
-                        .children(faces),
+                        .child(div().flex_1().min_w_0().truncate().child(name)),
                 )
                 .child(rows)
                 .into_any_element(),

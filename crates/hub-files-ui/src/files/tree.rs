@@ -251,7 +251,8 @@ impl Explorer {
                 self.tree_keys.item_with(id, FileIcon::folder(), name, None, is_here, cx).children(sign)
             }
             Where::Top(Audience::Circle(id_of_circle)) if let Some(circle) = Circles::get(id_of_circle, cx) => {
-                self.tree_keys.item_with(id, group_face(circle, px(18.), cx), name, None, is_here, cx)
+                let face = div().text_color(c.accent_sign).child(group_face(circle, px(18.), cx));
+                self.tree_keys.item_with(id, face, name, None, is_here, cx)
             }
             _ => self.tree_keys.item(id, icon(&place), name, is_here, cx),
         };
