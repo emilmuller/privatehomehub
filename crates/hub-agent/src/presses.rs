@@ -146,6 +146,10 @@ impl Thing {
     }
 }
 
+fn only_by_asking(name: &str) -> String {
+    format!("“{name}” is only for you yourself. Let the press ask(…) you to do it")
+}
+
 /// What it is called in the settings and in questions, whatever the program calls it.
 fn called(name: &str) -> String {
     match name.split_once('.') {
@@ -219,6 +223,7 @@ impl<'a> Presses<'a> {
         let gone = || format!("“{}” isn't available here", called(name));
         let deed = deeds::find(name);
         let thing = match deed {
+            Some(deed) if deed.is_lasting() => return Err(only_by_asking(name)),
             Some(deed) => {
                 let title = what.title.clone().unwrap_or_else(|| called(name));
                 let input = json!({ "what": title, "action": deed.name, "input": what.input });
@@ -226,7 +231,7 @@ impl<'a> Presses<'a> {
                 Thing { tool, input, deed: Some((deed, what.input.clone())) }
             }
             None if ONLY_THE_ASSISTANT.contains(&name) => {
-                return Err(format!("“{name}” is only for you yourself. Let the press ask(…) you to do it"));
+                return Err(only_by_asking(name));
             }
             None => {
                 let tool = tools::find(&self.account, name).ok_or_else(|| match self.trial {

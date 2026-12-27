@@ -100,8 +100,8 @@ impl Gate {
         if device.kind == DeviceKind::Helper && !is_for_helpers(uri(parts).path()) {
             return Err(ApiError::new(ProblemCode::NotAllowed, "This computer can only work for the assistant"));
         }
-        if device.kind == DeviceKind::Browser && is_lasting(&parts.method, uri(parts).path()) {
-            return Err(ApiError::new(ProblemCode::NotAllowed, "Use the app on one of your own devices for this"));
+        if device.kind == DeviceKind::Browser && is_lasting(parts.method.as_str(), uri(parts).path()) {
+            return Err(only_on_own_devices());
         }
         let device = match header(parts, &EMERGENCY) {
             Some(person) => self.in_an_emergency(&device, person, parts).await?,
@@ -163,24 +163,29 @@ fn is_for_helpers(path: &str) -> bool {
 }
 
 /// What would let somebody in for longer than a browser stays signed in, or a program or another home. It may be on a
-/// computer that others use too, so nothing that is done there may outlive it.
-fn is_lasting(method: &Method, path: &str) -> bool {
+/// computer that others use too, so nothing that is done there may outlive it. The same goes for what somebody lets the
+/// assistant do from there, see [`SignedIn::may_allow`].
+pub fn is_lasting(method: &str, path: &str) -> bool {
     let parts: Vec<_> = path.split('/').skip(2).collect();
     if parts[..] == ["backups", "recovery-key"] {
         return true;
     }
-    [Method::POST, Method::PUT, Method::PATCH].contains(method)
+    ["POST", "PUT", "PATCH"].contains(&method)
         && matches!(
             parts[..],
             ["apps" | "connectors" | "packages" | "passkeys" | "plugins", ..]
-                | ["auth", "browser"]
-                | ["auth", "code" | "password", ..]
+                | ["auth", "browsers" | "code" | "password", ..]
                 | ["computers", "arriving", _, "allow"]
                 | ["emergency-access", "contacts", _]
-                | ["homes", "invitations" | "received", ..]
-                | ["hub", "away"]
+                | ["homes", ..]
+                | ["hub", "away" | "relay" | "web-address"]
+                | ["notices", "kinds"]
                 | ["people", _, "invite" | "password-link"]
         )
+}
+
+fn only_on_own_devices() -> ApiError {
+    ApiError::new(ProblemCode::NotAllowed, "Use the app on one of your own devices for this")
 }
 
 /// What `hub-export` asks for in an emergency: files, calendars, contacts and the wiki. Emails, messages and chats with
@@ -210,6 +215,19 @@ pub struct SignedIn {
     pub device: SignedInDevice,
     /// The assistant asks for them. It may do what they can, except where they have allowed it less.
     pub is_assistant: bool,
+}
+
+impl SignedIn {
+    /// Whether it is somebody on a device of their own: not in a browser, which may be anybody's, and not the assistant,
+    /// which does what somebody in a browser says too.
+    pub fn is_on_own_device(&self) -> bool {
+        self.device.kind != DeviceKind::Browser && !self.device.device_id.is_nil()
+    }
+
+    /// Refuses a yes to something that they couldn't do themselves with this device.
+    pub fn may_allow(&self, is_lasting: bool) -> Result<(), ApiError> {
+        if is_lasting && self.device.kind == DeviceKind::Browser { Err(only_on_own_devices()) } else { Ok(()) }
+    }
 }
 
 impl Deref for SignedIn {

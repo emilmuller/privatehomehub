@@ -21,5 +21,7 @@ pub fn router(gate: Gate, days: Days) -> Router {
 }
 
 async fn day(State(days): State<Days>, me: SignedIn, Query(here): Query<Here>) -> Result<Json<Day>, ApiError> {
-    Ok(Json(days.day(&here.asked(&me)?).await.map_err(DayError)?))
+    let mut day = days.day(&here.asked(&me)?).await.map_err(DayError)?;
+    days.0.setup.notices.keep_for(&me, &mut day.notices);
+    Ok(Json(day))
 }

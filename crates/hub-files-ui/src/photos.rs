@@ -1564,7 +1564,8 @@ impl Photos {
     fn missing<T>(&self, what: &Loaded<T>, couldnt: &'static str, cx: &mut Context<Self>) -> AnyElement {
         match what {
             Loaded::Failed(why) => failed(couldnt, why),
-            Loaded::Ready(_) if !matches!(self.showing, Showing::Timeline) || self.shown.is_some() => self.nothing(cx),
+            // Everything else shows photos, which come after the wall does.
+            Loaded::Ready(_) if matches!(self.showing, Showing::Albums | Showing::People) => self.nothing(cx),
             _ => {
                 let ring = progress_ring("loading", px(28.), cx);
                 div().flex().justify_center().pt(px(120.)).child(ring).into_any_element()
