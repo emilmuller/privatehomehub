@@ -313,3 +313,63 @@ fn a_row_of_buttons_is_called_what_they_are(cx: &mut TestAppContext) {
         .unwrap();
     assert_eq!(rows, ["An answer", "Details, Try again"]);
 }
+
+/// A long list that is on its way to a row and doesn't draw it yet.
+struct Glides {
+    focus: FocusHandle,
+    at: Option<&'static str>,
+    drawn: Vec<&'static str>,
+}
+
+impl Render for Glides {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let rows = self.drawn.iter().map(|name| {
+            let row = div().id(*name).role(Role::ListItem).child(*name);
+            match self.at == Some(*name) {
+                true => row.aria_active_descendant_of(&self.focus),
+                false => row,
+            }
+        });
+        let list = div().id("messages").role(Role::List).track_focus(&self.focus);
+        list.aria_stays_at_row(self.at.is_some()).children(rows)
+    }
+}
+
+#[crate::test]
+fn a_list_stays_at_its_row_until_the_next_one_is_drawn(cx: &mut TestAppContext) {
+    let window = cx.add_window(|_, cx| Glides {
+        focus: cx.focus_handle(),
+        at: Some("first"),
+        drawn: vec!["first", "second"],
+    });
+    let focused = |cx: &mut TestAppContext, at: Option<&'static str>, drawn: &[&'static str]| {
+        window
+            .update(cx, |page, window, cx| {
+                page.at = at;
+                page.drawn = drawn.to_vec();
+                window.set_a11y_active_for_tests(true);
+                window.focus(&page.focus, cx);
+                cx.notify();
+            })
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let tree = crate::fast::a11y::last_tree(window).unwrap();
+            let node = tree.nodes.iter().find(|(id, _)| *id == tree.focus);
+            let (id, node) = node.unwrap();
+            assert!(tree.nodes.iter().any(|(_, node)| node.children().contains(id)));
+            node.label().unwrap_or("the list").to_owned()
+        })
+        .unwrap()
+    };
+    assert_eq!(focused(cx, Some("first"), &["first", "second"]), "first");
+    // On the way to the last one, the first is still there and then it isn't.
+    assert_eq!(focused(cx, Some("last"), &["first", "second"]), "first");
+    assert_eq!(focused(cx, Some("last"), &["second"]), "first");
+    assert_eq!(focused(cx, Some("last"), &["second"]), "first");
+    assert_eq!(focused(cx, Some("last"), &["last"]), "last");
+    // It was drawn for one frame, before the list began to glide there.
+    assert_eq!(focused(cx, Some("last"), &["second"]), "last");
+    assert_eq!(focused(cx, None, &["second"]), "the list");
+    assert_eq!(focused(cx, Some("first"), &["second"]), "the list");
+}

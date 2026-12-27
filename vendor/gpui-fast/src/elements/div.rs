@@ -1492,6 +1492,16 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// For the list itself, while the keyboard is at one of its rows: assistive
+    /// technology stays at the row it was at in frames in which the one with
+    /// [`aria_active_descendant_of`][Self::aria_active_descendant_of] isn't
+    /// drawn, such as those in which the list still glides there. Otherwise it
+    /// would go to the list and back, and read both again.
+    fn aria_stays_at_row(mut self, stays: bool) -> Self {
+        self.interactivity().aria.stays_at_row = stays;
+        self
+    }
+
     /// Tells assistive technology that this is focused, wherever the focus of
     /// the window is. It is for what takes the keys before they get there, such
     /// as the entry of an open menu. Of several, the last one is meant.
@@ -2331,6 +2341,7 @@ pub(crate) struct AriaProperties {
     pub(crate) row_count: Option<usize>,
     pub(crate) column_count: Option<usize>,
     pub(crate) active_descendant_of: Option<crate::FocusId>,
+    pub(crate) stays_at_row: bool,
     pub(crate) focused: bool,
 }
 
@@ -2591,6 +2602,12 @@ impl Interactivity {
                     .a11y
                     .set_active_descendant(global_id.accesskit_node_id());
             }
+        }
+        if self.aria.stays_at_row
+            && let Some(global_id) = global_id
+            && window.a11y.is_active()
+        {
+            crate::fast::a11y::stays_at_row(&mut window.a11y, global_id.accesskit_node_id());
         }
         let list = self.aria.active_descendant_of;
         if (self.aria.focused || list.is_some())
