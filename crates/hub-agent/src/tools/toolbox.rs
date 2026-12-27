@@ -344,8 +344,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: HELPERS,
-        about: "helpers that do big independent parts of the work at the same time, also with another model, and messages to \
-                them and to you in other conversations",
+        about: "helpers for big parts of the work, also with another model, and messages to other chats",
         tools: &[<delegate::Delegate as Job>::NAME, <tell::Tell as Job>::NAME],
         guides: &[],
         kinds: &[],
