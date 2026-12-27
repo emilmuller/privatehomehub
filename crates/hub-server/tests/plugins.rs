@@ -218,6 +218,8 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
     while let Ok(Some(changed)) = tokio::time::timeout(Duration::from_millis(300), news.next()).await {
         heard.extend(changed.topics.expect("nothing was missed"));
     }
+    // Calendars look for photos some time after the hub has started, which has nothing to do with the house.
+    heard.remove("calendars");
     assert_eq!(heard, BTreeSet::from([HOUSE.to_owned(), "visits".to_owned()]));
 
     // While the plugin rests, nobody knows how the lamps are.
