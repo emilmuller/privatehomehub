@@ -21,7 +21,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - When the assistant adds an event from a document, such as a flight from a PDF, it saves the document in Files and attaches it.
 - PDFs open in the app when you click them in an attachment, a chat or the search. “Show in folder” takes you to the file.
 - “Organize automatically” does the same for files and folders that are on your hub already. Right-click them in Files.
-- Documents from email, chats, letters and websites are organized the same way when the assistant saves them. If a document is in your files already, it isn't added again.
+- Documents from email, chats, letters and websites are organized the same way when the assistant saves them, and so are files that you attach to a message to the assistant. If a document is in your files already, it isn't added again.
 - Version history: a newer version of a document, such as a changed ticket, takes the place of the older one. Earlier versions are in the details of the file, where you can restore them.
 - Pictures for contacts, and the logos of companies in Mail. A picture that you choose comes first, then the one that someone chose in their own home. The assistant can find missing ones online if you ask it to. A logo is only shown if the email really comes from that company.
 - Python on your hub: the assistant can write a script to analyze a file or make a new one, also when you ask from your phone and your PC is off. Scripts have no internet and only see the files of their chat.

@@ -315,7 +315,7 @@ async fn what_cannot_be_read_says_why_and_can_be_tried_again() {
     let paper = hand_in(&emil, "tur.txt", b"Tur").await;
     let paper = once_read(&emil, paper.id).await;
     let PaperState::Failed { reason } = &paper.state else { panic!("{paper:?}") };
-    assert!(reason.contains("has chosen an AI yet"), "{reason}");
+    assert!(reason.contains("no AI model is available"), "{reason}");
     assert!(paper.waits());
 
     reader(&emil, trip_and_bill()).await;
