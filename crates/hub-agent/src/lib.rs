@@ -20,6 +20,7 @@ mod context;
 mod copies;
 mod deeds;
 mod deleted;
+mod devices;
 mod doubts;
 mod engines;
 mod filing;
@@ -459,7 +460,7 @@ impl Shared {
 /// Why [`Agents::ask`] has no answer.
 #[derive(Debug, thiserror::Error)]
 pub enum AskError {
-    #[error("no administrator has chosen an AI yet")]
+    #[error("no AI model is available for this")]
     NoModel,
     #[error(transparent)]
     Ai(#[from] hub_ai::Error),

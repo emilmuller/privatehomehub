@@ -506,6 +506,8 @@ pub struct Letter {
     pub private: bool,
     pub pressed: Option<String>,
     effects: Option<Json<Effects>>,
+    /// The device of the person.
+    pub written_on: Option<Uuid>,
 }
 
 impl Letter {
@@ -539,6 +541,8 @@ pub struct NewLetter {
     pub pressed: Option<String>,
     /// What a helper did, with its report.
     pub effects: Effects,
+    /// The device of the person, if they wrote it.
+    pub written_on: Option<Uuid>,
 }
 
 impl NewLetter {
@@ -555,6 +559,7 @@ impl NewLetter {
             private,
             pressed: None,
             effects: Effects::default(),
+            written_on: None,
         }
     }
 }
@@ -1375,8 +1380,8 @@ impl Books {
         let content = without_nul(&letter.content)?;
         sqlx::query_scalar(
             "insert into inbox (conversation_id, origin, content, later, replaces, schedule_id, private, notice,
-                 quiet, pressed, effects)
-             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10, $11) returning id",
+                 quiet, pressed, effects, written_on)
+             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning id",
         )
         .bind(talk)
         .bind(word(letter.origin))
@@ -1389,6 +1394,7 @@ impl Books {
         .bind(letter.quiet)
         .bind(&letter.pressed)
         .bind(Some(&letter.effects).filter(|effects| !effects.is_empty()).map(Json))
+        .bind(letter.written_on)
         .fetch_one(connection)
         .await
     }
