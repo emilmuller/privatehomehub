@@ -1,0 +1,25 @@
+button: 
+button: 1007-1051 Microsoft Edge pinned (Appid: MSEdge)
+button: 
+650-695 Start (StartButton)
+697-917 Search (SearchButton)
+919-963 Task View (TaskViewButton)
+963-1007 File Explorer pinned (Appid: Microsoft.Windows.Explorer)
+1007-1051 Microsoft Edge pinned (Appid: MSEdge)
+1051-1095 Terminal - 1 running window (Appid: Microsoft.WindowsTerminal_8wekyb3d8bbwe!App)
+1095-1139 Private Home Hub - 1 running window (Appid: D:\a\privatehomehub\privatehomehub\target\debug\homehub.exe)
+1139-1183 Photos - 1 running window (Appid: PrivateHomeHub.Test.photos)
+1183-1227 Settings - 1 running window (Appid: PrivateHomeHub.Test.settings)
+1227-1271 Microsoft Edge - 1 running window (Appid: MSEdge.edge.Default)
+1686-1718 Show Hidden Icons (SystemTrayIcon)
+1718-1750 Azure Arc (NotifyItemIcon)
+1750-1778 Network Network
+Internet access
+
+Ethernet 4
+No internet access (SystemTrayIcon)
+1778-1806 Volume No audio device is installed (SystemTrayIcon)
+1806-1880 Clock 5:34 AM
+‎12/‎27/‎2026 (SystemTrayIcon)
+1880-1908 Notifications 2 new notifications (Do not disturb on) (SystemTrayIcon)
+1908-1920 Show Desktop (SystemTrayIcon)
