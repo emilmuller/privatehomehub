@@ -90,7 +90,15 @@ impl Settings {
         Self { section, page: (section.open)(window, cx), keys, search, part: None, leaves: (device().leaves)() }
     }
 
+    /// Opens a page from somewhere else in the app.
     pub fn open(&mut self, section: &'static Section, window: &mut Window, cx: &mut Context<Self>) {
+        // The list on the left shows where it is, and not what somebody looked for before.
+        self.search.update(cx, |search, cx| search.set_value("", window, cx));
+        self.part = None;
+        self.show(section, window, cx);
+    }
+
+    fn show(&mut self, section: &'static Section, window: &mut Window, cx: &mut Context<Self>) {
         if section.id != self.section.id {
             (self.section, self.page) = (section, (section.open)(window, cx));
             self.keys.reveal();
@@ -100,7 +108,7 @@ impl Settings {
     }
 
     fn go(&mut self, line: Line, window: &mut Window, cx: &mut Context<Self>) {
-        self.open(line.section, window, cx);
+        self.show(line.section, window, cx);
         self.part = line.part.map(|part| part.name);
         if let Some(part) = line.part {
             scroll_to_place(part.title, cx);
