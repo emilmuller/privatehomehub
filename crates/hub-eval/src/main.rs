@@ -16,6 +16,7 @@ mod board;
 mod builds;
 mod chats;
 mod coding;
+mod decisions;
 mod designs;
 mod features;
 mod how_to;
@@ -69,6 +70,11 @@ struct Args {
     /// Which tasks to run when none are named.
     #[arg(long, value_enum, default_value = "practice")]
     set: Set,
+
+    /// Asks the model only the small questions that let something happen without a question to people, such as whether
+    /// something is private. That needs no hub and costs next to nothing.
+    #[arg(long)]
+    decisions: bool,
 
     /// Runs every task this often. Models do not do the same thing every time.
     #[arg(long, default_value_t = 1)]
@@ -131,6 +137,9 @@ async fn start() -> anyhow::Result<()> {
     tracing_subscriber::fmt().with_env_filter(log).with_writer(std::io::stderr).init();
     let args = Args::parse();
     let models = Arc::new(args.model.read(args.out.join("models"))?);
+    if args.decisions {
+        return decisions::run(&models.judge, args.budget, args.at_once).await;
+    }
     // All hubs use the same ones, so they have to be there before they start.
     hub_vision::Words::open(&models.at_home).await?;
     if !models.no_search_model {

@@ -95,13 +95,22 @@ static TRIAL: Trial = Trial {
     otherwise: "unsure",
 };
 
+/// Whether somebody has to say yes before this button is pressed, with the instructions for whoever answers.
+pub(crate) fn does_it_count(website: &str, page: &str, name: &str) -> (&'static str, Asks) {
+    (DOES_IT_COUNT, asks(asked(website, page, "button", name, "", "Clicks it")))
+}
+
+fn asks(question: String) -> Asks {
+    Asks::among(question, &["book", "send", "yes", "no", "unsure"]).after(&TRIAL)
+}
+
 async fn judged(work: &Work, question: String) -> Counts {
     let known = &work.account.judged_steps;
     if let Some(counts) = known.lock().get(&question) {
         return *counts;
     }
     let (job, title) = ("whether a step needs a yes", "Checked whether a step needs approval");
-    let asks = Asks::among(question.clone(), &["book", "send", "yes", "no", "unsure"]).after(&TRIAL);
+    let asks = asks(question.clone());
     let answer = chat::ask_beside(&work.account, &work.talk.shown, job, title, DOES_IT_COUNT, asks);
     let counts = match answer.await {
         Ok(answer) => match answer.trim_matches(|c: char| !c.is_alphabetic()) {

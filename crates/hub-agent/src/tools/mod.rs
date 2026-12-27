@@ -38,7 +38,7 @@ mod mail_invitation;
 mod map;
 mod memory;
 mod message;
-mod needs_yes;
+pub mod needs_yes;
 mod open;
 pub mod other_folder;
 mod page;
@@ -358,6 +358,9 @@ pub struct Exactly {
     pub details: String,
     /// Exactly what would run, for those who want to know.
     pub code: String,
+    /// What of it is there already for everyone who will see it, and what would be different. Only the check whether somebody
+    /// wants it reads this.
+    pub already_there: String,
 }
 
 impl From<String> for Exactly {
@@ -1223,7 +1226,7 @@ fn reaching_homes(
         ([], homes) => format!("Change something that {} can see?", listed(homes)),
         (homes, _) => format!("Send this to {}?", listed(homes)),
     };
-    let Exactly { details, code } = exactly.into();
+    let Exactly { details, code, .. } = exactly.into();
     Some(Request { question, details, code, ..Request::default() })
 }
 
@@ -1235,7 +1238,7 @@ async fn sharing(
     question: impl FnOnce(&str) -> String,
     exactly: impl Into<Exactly>,
 ) -> Result<Option<Request>, Failure> {
-    let Exactly { details, code } = exactly.into();
+    let Exactly { details, code, already_there } = exactly.into();
     let account = &work.account;
     let (knows_more, others) = news(work, to);
     // Whoever may tell everyone at home here may also tell some of them.
@@ -1248,8 +1251,8 @@ async fn sharing(
     }
     let who = listed(&who);
     let question = question(&who);
-    let plan =
-        consent::Plan { who: &who, what: &format!("{question}\n{details}\n{code}"), is_question: false, knows_more };
+    let what = format!("{question}\n{details}\n{code}");
+    let plan = consent::Plan { who: &who, what: &what, already_there: &already_there, is_question: false, knows_more };
     if consent::is_wanted(work, to, &plan).await? {
         return Ok(None);
     }

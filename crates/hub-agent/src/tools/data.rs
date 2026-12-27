@@ -18,6 +18,7 @@ use hub_home::{
 use hub_protocol::{
     Audience,
     ai::{Area, Preview, WaitsFor},
+    changes::How,
     wiki_data::{LiveBlock, live_values},
 };
 use hub_screens::{Asked, Broken, OnPage, Reach, ScreenError, Viewer, Watch};
@@ -29,7 +30,7 @@ use serde_json::{Map, Value};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
 use super::{
-    Exactly, Failure, Job, NOTHING_YET, Output, Place, Request, Shown, Spot, Work,
+    Exactly, Failure, Job, NOTHING_YET, Output, Place, Request, Shown, Spot, Work, consent,
     elsewhere::{Elsewhere, Reached},
     news,
     page::{self, SourceInput},
@@ -372,29 +373,40 @@ impl Change {
         if self.mode != Mode::Now {
             return Ok(None);
         }
-        let request = match self.for_other_homes(work).await? {
-            Some(request) => Some(request),
-            None => {
-                let question = |who: &str| format!("Share this with {who}? {}", self.summary);
-                sharing(work, std::slice::from_ref(&self.spot), question, self.exactly()).await?
-            }
-        };
-        let Some(request) = request else { return Ok(None) };
-        if work.is_tidying() {
-            return Err(Failure("Only the person can decide that, and nobody is there now. Do without".into()));
+        let spots = std::slice::from_ref(&self.spot);
+        let for_other_homes = self.for_other_homes(work).await?;
+        if for_other_homes.is_none() && news(work, spots).1.is_empty() {
+            return Ok(None);
         }
         // They see each thing that would be there or different, and not only what the AI says about it.
         let preview = match self.spot {
             Spot::There(place) => foresee(work, place, &self.statements).await,
             Spot::New(_) => None,
         };
+        let request = match for_other_homes {
+            Some(request) => Some(request),
+            None => {
+                let is_there = |preview: &Preview| {
+                    let things = &preview.things;
+                    preview.more == 0 && !things.is_empty() && things.iter().all(|thing| thing.how != How::Added)
+                };
+                let verb = if preview.as_ref().is_some_and(is_there) { "Change this for" } else { "Share this with" };
+                let question = |who: &str| format!("{verb} {who}? {}", self.summary);
+                let already_there = preview.as_ref().map(consent::already_there).unwrap_or_default();
+                sharing(work, spots, question, Exactly { already_there, ..self.exactly() }).await?
+            }
+        };
+        let Some(request) = request else { return Ok(None) };
+        if work.is_tidying() {
+            return Err(Failure("Only the person can decide that, and nobody is there now. Do without".into()));
+        }
         Ok(Some(Request { preview: preview.filter(|preview| !preview.things.is_empty()).map(Box::new), ..request }))
     }
 
     fn exactly(&self) -> Exactly {
         let shows = self.from_page.iter().map(|from| from.instead.clone());
         let code: Vec<String> = self.statements.iter().cloned().chain(shows).collect();
-        Exactly { details: self.details.clone(), code: code.join(";\n\n") }
+        Exactly { details: self.details.clone(), code: code.join(";\n\n"), ..Exactly::default() }
     }
 
     async fn for_other_homes(&self, work: &Work) -> Result<Option<Request>, Failure> {
@@ -417,7 +429,7 @@ impl Change {
             return Err(Failure("There is nothing to show, because this changes nothing that people would see".into()));
         }
         let reaches = whom_it_reaches(work, database, tried.reached).await?;
-        let Exactly { details, code } = self.exactly();
+        let Exactly { details, code, .. } = self.exactly();
         let (summary, details) = (self.summary.clone(), if details.is_empty() { code } else { details });
         Ok(Some(Shown { card: WaitsFor::Preview { summary, preview, details, reaches }, planned: tried.planned }))
     }

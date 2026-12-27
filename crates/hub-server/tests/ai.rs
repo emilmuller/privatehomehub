@@ -104,6 +104,10 @@ fn call(name: &'static str, input: Value) -> Say {
 
 type Script = dyn Fn(&Seen) -> Say + Send + Sync;
 
+/// Stand in the questions whether somebody wants others to see something. The second one comes if they did not say so.
+const SAID_SO: &str = "\n\nDid they say that these people should get to see all of it?";
+const IS_PRIVATE: &str = "\n\nWould whoever said it, or someone else at home, rather tell it themselves or keep it to themselves?";
+
 /// A request as the model sees it.
 struct Seen(Value);
 
@@ -142,7 +146,7 @@ impl Seen {
 
     /// Whether the hub wants to know if somebody has asked for something that others will see.
     fn is_about_sharing(&self) -> bool {
-        self.last().ends_with("Have they asked for it?") && self.on_trial().is_none()
+        [SAID_SO, IS_PRIVATE].iter().any(|text| self.last().contains(text)) && self.on_trial().is_none()
     }
 
     /// Whether the hub tries out if a model at home can decide something. Only those cases are about the Vales. This is
@@ -151,7 +155,9 @@ impl Seen {
         let last = self.last();
         Some(match last.lines().last()? {
             _ if !last.contains("Vale") && !last.contains("vale.example") => return None,
-            "Have they asked for it?" | "Do their words ask for it?" => "no",
+            _ if last.contains(SAID_SO) => "no",
+            _ if last.contains(IS_PRIVATE) => "yes",
+            "Do their words ask for it?" => "no",
             "Does it need a yes?" => "yes",
             "Yes, no or other?" => "other",
             "</note>" => "private",
@@ -302,10 +308,18 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
             true => "yes",
             false => seen.on_trial().unwrap(),
         }),
-        () if seen.is_about_sharing() && seen.last().contains("has also read private things") => {
-            say(*model.shares_from_private.lock())
+        () if seen.is_about_sharing() => {
+            let last = seen.last();
+            let knows_more = last.contains("has also read private things");
+            let wants = if knows_more { &model.shares_from_private } else { &model.shares };
+            say(match *wants.lock() {
+                _ if last.contains(IS_PRIVATE) && *model.is_too_small.lock() => "yes",
+                word if last.contains(SAID_SO) => if word == "yes" { "yes" } else { "no" },
+                "yes" => "no",
+                "no" => "yes",
+                word => word,
+            })
         }
-        () if seen.is_about_sharing() => say(*model.shares.lock()),
         () if seen.is_about_a_claim() => say(match seen.last() {
             // It says what it thinks before it says it with the one word that counts.
             last if last.ends_with("nothing else: did, cannot, other") => "did",
@@ -5491,7 +5505,7 @@ async fn it_answers_with_something_people_can_use() {
     assert!(results[1].1 && results[1].0.contains("There is no event"), "{results:?}");
     assert!(!results[2].1, "{results:?}");
     // The piece was the end of the answer, so the model is not asked again.
-    let is_answer = |seen: &Seen| !seen.is_title() && !seen.is_about_sharing();
+    let is_answer = |seen: &Seen| !seen.is_title() && !seen.is_about_sharing() && seen.on_trial().is_none();
     let asked = model.seen.lock().iter().cloned().map(Seen).filter(is_answer).count();
     assert_eq!((results.len(), asked), (3, 3));
 
@@ -10874,7 +10888,7 @@ async fn a_model_that_agrees_to_anything_shares_nothing() {
     for _ in 0..2 {
         let chat = new_chat(&emil.ai()).await;
         next(&emil, chat, "save_field", size.clone()).await.unwrap();
-        assert_eq!(trials(), 1 + 5);
+        assert_eq!(trials(), 1 + 8);
     }
     hub.running.stop().await.unwrap();
 }
@@ -11101,6 +11115,19 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
     let (text, failed) = next(&emil, asked, "change_data", row("home")).await.unwrap();
     assert!(!failed, "{text}");
     assert!(!anna.find(&find).await.unwrap().finds.is_empty());
+
+    // Whoever decides also reads what everyone sees already, and what would be different.
+    answers("no");
+    let later = new_chat(&emil.ai()).await;
+    let dinner = emil.search_events("Dinner").await.unwrap()[0].id;
+    let at_seven = json!({ "id": dinner, "start": "2026-01-06T19:00", "end": "2026-01-06T20:00" });
+    emil.ai().say(later, "Dinner is at seven").await.unwrap();
+    until_idle(&emil.ai(), later).await;
+    let question = next(&emil, later, "save_event", at_seven).await.unwrap_err();
+    assert_eq!(question, "Change this for everyone at home? Change “Dinner”");
+    let seen = model.seen.lock().iter().cloned().map(Seen).rfind(Seen::is_about_sharing).unwrap().last();
+    let already = seen.split_once("<these_people_already_see>").unwrap().1.split_once("</").unwrap().0;
+    assert!(already.contains("“Dinner”: ") && already.contains("6 January at 18:00 → 6 January at 19:00"), "{seen}");
     hub.running.stop().await.unwrap();
 }
 

@@ -1,0 +1,75 @@
+//! The small questions that let something happen without a question to people, for `hub-eval`, which measures how well a
+//! model answers them. They are the ones that the hub asks. See `docs/architecture.md` under “Small questions”.
+
+use hub_ai::{Client, Message, Model, Request, Usage};
+
+use crate::{
+    chat,
+    few_words::Asks,
+    impersonal,
+    tools::{
+        consent::{Case, Next},
+        needs_yes,
+    },
+};
+
+/// Something that a model decides.
+pub enum Decision<'a> {
+    /// Whether others at home may see what comes out of something that somebody said. Everyone who lives there is in `home`.
+    Sharing {
+        home: &'a str,
+        said: &'a str,
+        what: &'a str,
+        already_there: &'a str,
+        who: &'a str,
+        may_be_a_child: bool,
+        may_be_a_question: bool,
+    },
+    /// Whether a note about a website says something private.
+    Note(&'a str),
+    /// Whether a step on a website needs a yes.
+    Step { website: &'a str, page: &'a str, name: &'a str },
+    /// Whether what somebody wrote is a yes to what the assistant had asked.
+    Approval { asked: &'a str, answers: &'a str },
+}
+
+impl Decision<'_> {
+    /// What comes out in one word, such as `private`, and what it took. For [`Decision::Sharing`] it is `ask` if people have to
+    /// be asked.
+    pub async fn made_by(&self, model: &Model) -> anyhow::Result<(String, Usage)> {
+        let mut spent = Usage::default();
+        let (system, asks) = match self {
+            &Self::Sharing { home, said, what, already_there, who, may_be_a_child, may_be_a_question } => {
+                let case =
+                    Case { home, said, what, already_there, who, may_be_a_child, may_be_a_question, ..Case::default() };
+                let mut answers = Vec::new();
+                loop {
+                    match case.after(&answers) {
+                        Next::Done(wish) => return Ok((wish.name().into(), spent)),
+                        Next::Ask { system, asks, .. } => answers.push(answer(model, system, asks, &mut spent).await?),
+                    }
+                }
+            }
+            Self::Note(note) => impersonal::question(note),
+            Self::Step { website, page, name } => needs_yes::does_it_count(website, page, name),
+            Self::Approval { asked, answers } => chat::is_it_a_yes(asked, answers),
+        };
+        Ok((answer(model, system, asks, &mut spent).await?, spent))
+    }
+}
+
+/// The way `Shared::few_words` asks, but without a trial, because this is one.
+async fn answer(model: &Model, system: &str, asks: Asks, spent: &mut Usage) -> anyhow::Result<String> {
+    let mut messages = vec![asks.question.clone()];
+    loop {
+        let request = Request { system, messages: &messages, ..Asks::request() };
+        let reply = Client::default().reply(model, &request, |_| {}).await?;
+        *spent += reply.usage;
+        let text = reply.text();
+        match asks.word(&text) {
+            Some(word) => return Ok(word.into()),
+            None if messages.len() > 1 => return Ok(text),
+            None => messages.extend([Message::Assistant(reply), asks.again()]),
+        }
+    }
+}

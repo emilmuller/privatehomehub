@@ -223,7 +223,8 @@ impl Job for SendMessage {
                 Way::Assistant(neighbour) => vec![Spot::New(Chosen::people([neighbour.person]))],
             };
             let what = format!("A message to {name}: {}", input.text);
-            let plan = consent::Plan { who: name, what: &what, is_question: input.answer.is_some(), knows_more };
+            let is_question = input.answer.is_some();
+            let plan = consent::Plan { who: name, what: &what, already_there: "", is_question, knows_more };
             if consent::is_wanted(work, &to, &plan).await? {
                 return Ok(None);
             }
