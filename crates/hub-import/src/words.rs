@@ -16,6 +16,7 @@ impl Found {
             || (!choices.without_wiki && !things.wiki.is_empty())
             || (!choices.without_assistant && !things.assistant.is_empty())
             || (!choices.without_tasks && !things.tasks.is_empty())
+            || (!choices.without_mail && !things.mail.is_empty())
             || (choices.with_posts && !things.posts.is_empty())
     }
 }
@@ -75,6 +76,7 @@ impl Outcome {
             (self.pages, "new wiki page", "new wiki pages"),
             (self.assistant, "chat with the assistant", "chats with the assistant"),
             (self.tasks, "scheduled task (paused)", "scheduled tasks (paused)"),
+            (self.mail, "label, rule or template for email", "labels, rules and templates for email"),
             (self.posts, "post", "posts"),
         ];
         counted(counts).unwrap_or_else(|| "No new items. Everything was already imported".into())

@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, HashMap};
 use hub_client::protocol::{
     Audience, Post,
     ai::Schedule,
-    data::{ASSISTANT, DATA, DataCopy, FILES, FOR_ANOTHER_HUB, FilesCopy, POSTS, TASKS, WIKI, WIKI_FILES},
+    data::{
+        ASSISTANT, DATA, DataCopy, FILES, FOR_ANOTHER_HUB, FilesCopy, MAIL, MailCopy, POSTS, TASKS, WIKI, WIKI_FILES,
+    },
     wiki::WikiPage,
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -17,7 +19,7 @@ use crate::{Bundle, Hints, Id, Photo, Reader, Taken, Things};
 pub struct Hub;
 
 /// The folders of an export that people read. All of it is in the other one as well.
-const TO_READ: [&str; 6] = ["Calendars/", "Contacts/", "Wiki/", "Assistant/", "Posts/", "Data/"];
+const TO_READ: [&str; 7] = ["Calendars/", "Contacts/", "Wiki/", "Assistant/", "Mail/", "Posts/", "Data/"];
 
 /// The tables with what some people shared.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,6 +138,12 @@ fn read(bundle: &Bundle, (container, top): &(String, String), taken: &mut Taken,
         && let Some(tasks) = parsed::<Vec<Schedule>>(bundle, id, things)
     {
         things.tasks.push(Several { count: tasks.len(), file: id });
+    }
+    if let Some(id) = exact(MAIL)
+        && let Some(mail) = parsed::<MailCopy>(bundle, id, things)
+    {
+        let count = mail.labels.len() + mail.rules.len() + mail.templates.len();
+        things.mail.push(Several { count, file: id });
     }
     if let Some(id) = exact(POSTS)
         && let Some(posts) = parsed::<Vec<Post>>(bundle, id, things)

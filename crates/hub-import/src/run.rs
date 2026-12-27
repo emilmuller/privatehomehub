@@ -18,11 +18,12 @@ use hub_client::{
         Audience, Bytes, FileKind, History, NewFolder, NewNote, NewPost, NewUpload, Note, NoteStays, Post, TreeItem,
         UploadState,
         ai::{Schedule, When},
-        data::{ChatCopy, DataCopy},
+        data::{ChatCopy, DataCopy, LeftOut, MailCopy},
         safe_name,
         wiki::{BringWikiPage, SaveWikiPage, WikiFileCopy, WikiPage},
     },
 };
+use hub_words::capital;
 use jiff::{
     Timestamp,
     civil::{Date, Time},
@@ -73,6 +74,8 @@ pub struct Choices {
     /// Chats with the assistant.
     pub without_assistant: bool,
     pub without_tasks: bool,
+    /// Labels, rules and templates for email.
+    pub without_mail: bool,
     /// Everyone at home sees a post, so they only come along if somebody wants that.
     pub with_posts: bool,
 }
@@ -125,6 +128,8 @@ pub struct Outcome {
     pub assistant: usize,
     /// Scheduled tasks that are new here. They are paused.
     pub tasks: usize,
+    /// Labels, rules and templates for email that are new here.
+    pub mail: usize,
     pub posts: usize,
     /// What did not work, and why. Everything else is here.
     pub failed: Vec<(String, String)>,
@@ -268,6 +273,12 @@ impl Import {
             for tasks in &self.found.things.tasks {
                 let brought = self.tasks(tasks).await;
                 self.note("Scheduled tasks", brought)?;
+            }
+        }
+        if !self.choices.without_mail {
+            for mail in &self.found.things.mail {
+                let brought = self.mail(mail).await;
+                self.note("Mail", brought)?;
             }
         }
         if self.choices.with_posts {
@@ -668,6 +679,19 @@ impl Import {
             let is_new = self.note(&task.title, brought)?.unwrap_or_default();
             self.tell(|progress| progress.outcome.tasks += usize::from(is_new));
         }
+        Ok(())
+    }
+
+    /// What the person has set up for their email. The hub knows all of it again.
+    async fn mail(&self, mail: &Several) -> Result<(), Error> {
+        self.tell(|progress| progress.now = "Mail".into());
+        let copy: MailCopy = serde_json::from_str(&self.of_a_hub(mail.file).await?).map_err(|_| Error::Protocol)?;
+        let brought = patiently!(self, self.session.bring_mail(&copy).await)?;
+        self.tell(|progress| {
+            progress.outcome.mail += brought.new as usize;
+            let left_out = brought.left_out.into_iter().map(|LeftOut { what, why }| (capital(&what), why));
+            progress.outcome.failed.extend(left_out);
+        });
         Ok(())
     }
 

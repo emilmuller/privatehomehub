@@ -225,6 +225,16 @@ fn from_a_hub(found: &Found, choices: &Choices, rows: &mut Rows) {
             Some((!choices.without_tasks, Box::new(|choices, on| choices.without_tasks = !on))),
         );
     }
+    let mail: usize = things.mail.iter().map(|mail| mail.count).sum();
+    if mail > 0 {
+        rows.add(
+            Icon::Named("mail"),
+            words::many(mail, "label, rule or template for email", "labels, rules and templates for email"),
+            "Rules for a single mailbox can only be imported after you connect it in Mail",
+            None,
+            Some((!choices.without_mail, Box::new(|choices, on| choices.without_mail = !on))),
+        );
+    }
     let posts: usize = things.posts.iter().map(|posts| posts.count).sum();
     if posts > 0 {
         rows.add(

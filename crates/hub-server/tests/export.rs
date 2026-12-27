@@ -10,14 +10,17 @@ use hub_client::{
     messenger::{Attachment, ChatKind, Content, Text},
     protocol::{
         Audience, Bytes, NewAlbum, NewFolder, NewNote, NewPost, NoteStays, ProblemCode,
+        accounts::NewAccount,
         ai::{Content as Said, EntryBody, ScheduleChange, When as Rhythm},
         calendar::{EventDetails, EventStatus, When},
         contacts::{Contact, Way, Ways},
+        mail::{Change, Fits, FolderRole, NewLabel, NewRule, RuleDetails, TemplateContent},
         wiki::{AppliesTo, BringWikiPage, SaveWikiPage, WikiFileCopy},
     },
 };
 use hub_export::{Outcome, Part, Wanted, export};
 use hub_import::{Choices, Hints, Import, look};
+use hub_pretend_mail::{PretendMail, Skills};
 use jiff::civil::date;
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -455,4 +458,73 @@ async fn everything_comes_along_to_another_hub() {
     assert_eq!(refusal(there.take_data(circle).await.unwrap_err()), ProblemCode::NotFound);
     let (old, new) = tokio::join!(old.running.stop(), new.running.stop());
     old.and(new).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn labels_rules_and_templates_for_email_come_along() {
+    const EMIL: &str = "emil@post.example";
+    let service = PretendMail::start(Skills::default()).await.unwrap();
+    service.add_mailbox(EMIL, "abcd efgh");
+    let start = || TestHub::start_with(|config| config.mail_service = Some(service.address().to_owned()));
+    let (old, new) = tokio::join!(start(), start());
+    let (emil, there) = tokio::join!(owner(&old), owner(&new));
+
+    let mailbox = emil.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let bills = emil.add_mail_label(&NewLabel { name: "Bills".into(), color: Some("#0088FF".into()) }).await.unwrap();
+    let from = |who: &str| Fits { from: vec![who.into()], ..Fits::default() };
+    let label = vec![Change::Label { label: bills.id, on: true }, Change::Move(FolderRole::Archive)];
+    let everywhere = RuleDetails { mailbox: None, fits: from("@power.example"), changes: label, is_on: true };
+    let read = vec![Change::Read(true)];
+    let only_here = RuleDetails { mailbox: Some(mailbox.id), fits: from("@news.example"), changes: read, is_on: false };
+    for details in [everywhere, only_here] {
+        emil.add_mail_rule(&NewRule { details, also_old: false, task: None }).await.unwrap();
+    }
+    let thanks = TemplateContent { name: "Thanks".into(), subject: "Thank you".into(), text: "Dear all".into() };
+    emil.add_mail_template(&thanks).await.unwrap();
+
+    let folder = tempfile::tempdir().unwrap();
+    let wanted = Wanted { folder: folder.path().join("out"), shared: true };
+    export(&emil, &[], &wanted, |_| {}).await.unwrap();
+    let text = std::fs::read_to_string(wanted.folder.join("Mail/Labels, rules and templates.md")).unwrap();
+    let all = "## Labels\n\n- Bills\n\n## Rules\n\n- From @power.example: label “Bills”, archive\n\
+               - From @news.example: mark as read (only in emil@post.example, turned off)\n\n\
+               ## Templates\n\n### Thanks\n\nThank you\n\nDear all\n";
+    assert_eq!(text, all);
+
+    let hints = Hints { names: vec![], today: jiff::ZonedDateTime::now().date(), month_first: false };
+    let bring = async || {
+        let found = look(vec![wanted.folder.clone()], &hints);
+        assert_eq!((found.things.mail[0].count, found.things.left_out.len()), (4, 0));
+        let import = Import::new(there.clone(), found, Choices::default(), &folder.path().join("import")).unwrap();
+        import.run().await.unwrap()
+    };
+    // Without the mailbox, everything comes along that does not need it. The rest says what to do.
+    let first = bring().await;
+    assert_eq!(first.mail, 3);
+    let why = "Connect emil@post.example in Mail, and then import again";
+    assert_eq!(first.failed, [("From @news.example".to_owned(), why.to_owned())]);
+    let mailbox = there.add_mailbox(&NewAccount::mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let second = bring().await;
+    assert_eq!((second.mail, second.failed), (1, vec![]));
+    let labels = there.mail_labels().await.unwrap();
+    let bills = labels.iter().find(|label| label.name == "Bills").unwrap();
+    assert_eq!(bills.color, "#0088FF");
+    let rules = there.mail_rules().await.unwrap();
+    let [everywhere, only_here] = rules.as_slice() else { panic!("{rules:?}") };
+    assert_eq!(everywhere.details.changes[0], Change::Label { label: bills.id, on: true });
+    assert!(everywhere.details.is_on && !only_here.details.is_on);
+    assert_eq!((everywhere.details.mailbox, only_here.details.mailbox), (None, Some(mailbox.id)));
+    let templates = there.mail_templates().await.unwrap();
+    assert_eq!(templates[0].content, thanks);
+
+    // What somebody has changed or deleted here stays that way.
+    let changed = RuleDetails { is_on: true, fits: from("@paper.example"), ..only_here.details.clone() };
+    there.change_mail_rule(only_here.id, &changed).await.unwrap();
+    there.remove_mail_rule(everywhere.id).await.unwrap();
+    there.remove_mail_template(templates[0].id).await.unwrap();
+    let third = bring().await;
+    assert_eq!((third.mail, third.failed), (0, vec![]));
+    let rules = there.mail_rules().await.unwrap();
+    assert_eq!(rules.iter().map(|rule| &rule.details).collect::<Vec<_>>(), [&changed]);
+    assert_eq!(there.mail_templates().await.unwrap(), []);
 }

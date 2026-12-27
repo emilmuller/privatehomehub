@@ -85,6 +85,8 @@ pub struct Things {
     pub assistant: Vec<Id>,
     /// Scheduled tasks of the assistant.
     pub tasks: Vec<Several>,
+    /// Labels, rules and templates for email.
+    pub mail: Vec<Several>,
     /// Those that the person wrote.
     pub posts: Vec<Several>,
     /// Photos that were in the trash there. They stay behind.
@@ -108,6 +110,7 @@ impl Things {
             && self.wiki.is_empty()
             && self.assistant.is_empty()
             && self.tasks.is_empty()
+            && self.mail.is_empty()
             && self.posts.is_empty()
     }
 

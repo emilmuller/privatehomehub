@@ -6,12 +6,17 @@
 //! An export has everything twice: in files that people and other programs can open, and once more in the folder
 //! [`FOR_ANOTHER_HUB`], where nothing gets lost. `hub-export` writes both, and `hub-import` reads the second.
 
+use std::collections::BTreeMap;
+
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use uuid::Uuid;
 
-use crate::{Audience, Bytes, History};
+use crate::{
+    Audience, Bytes, History,
+    mail::{Label, Rule, Template},
+};
 
 /// Grows when a hub that only knows the ones before could not read a copy any more.
 pub const DATA_FORMAT: u32 = 1;
@@ -22,7 +27,7 @@ pub const FOR_ANOTHER_HUB: &str = "For another hub";
 /// What is in that folder: a [`DataCopy`] for each group of people in the folder [`DATA`], a [`ChatCopy`] for each chat
 /// with the assistant in the folder [`ASSISTANT`], [`FilesCopy`], a list of [`WikiPage`](crate::wiki::WikiPage)s, what
 /// belongs to a page as a list of [`WikiFileCopy`](crate::wiki::WikiFileCopy)s for each in the folder [`WIKI_FILES`], a
-/// list of [`Post`](crate::Post)s, and a list of [`Schedule`](crate::ai::Schedule)s.
+/// list of [`Post`](crate::Post)s, a list of [`Schedule`](crate::ai::Schedule)s, and a [`MailCopy`].
 pub const DATA: &str = "Data";
 pub const ASSISTANT: &str = "Assistant";
 pub const FILES: &str = "Files.json";
@@ -30,6 +35,7 @@ pub const WIKI: &str = "Wiki.json";
 pub const WIKI_FILES: &str = "Wiki files";
 pub const POSTS: &str = "Posts.json";
 pub const TASKS: &str = "Scheduled tasks.json";
+pub const MAIL: &str = "Mail.json";
 
 /// The files of an export, with what the hub knows about them that they do not say themselves.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -138,6 +144,26 @@ pub struct KeptCopy {
     pub content: Bytes,
 }
 
+/// What somebody has set up for their email. The email itself stays with whoever they have their mailboxes at.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MailCopy {
+    pub labels: Vec<Label>,
+    /// In the order in which they were made.
+    pub rules: Vec<Rule>,
+    pub templates: Vec<Template>,
+    /// Rules know mailboxes and folders by ids that mean nothing in another hub.
+    pub mailboxes: Vec<MailboxCopy>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailboxCopy {
+    pub id: Uuid,
+    pub address: String,
+    #[serde(default)]
+    pub folders: BTreeMap<Uuid, String>,
+}
+
 /// What came of bringing a [`DataCopy`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BroughtData {
@@ -146,4 +172,20 @@ pub struct BroughtData {
     /// What stayed behind, in words for the person.
     #[serde(default)]
     pub left_out: Vec<String>,
+}
+
+/// What came of bringing a [`MailCopy`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BroughtMail {
+    /// Labels, rules and templates that are new here.
+    pub new: u64,
+    #[serde(default)]
+    pub left_out: Vec<LeftOut>,
+}
+
+/// Something that stayed behind, in words for the person.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftOut {
+    pub what: String,
+    pub why: String,
 }

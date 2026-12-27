@@ -16,7 +16,7 @@ use crate::{
 const GAP: Pixels = px(16.);
 
 /// What is in the copy, and as what.
-const WHAT: [(Icon, &str, &str); 9] = [
+const WHAT: [(Icon, &str, &str); 10] = [
     (Icon::Photos, "Photos, videos and files", "In the same folders as here"),
     (Icon::Calendar, "Calendars", "Calendar files (.ics)"),
     (Icon::Phone, "Contacts", "vCard files (.vcf)"),
@@ -25,6 +25,7 @@ const WHAT: [(Icon, &str, &str); 9] = [
     (Icon::Assistant, "Chats with the assistant", "Text files (.md)"),
     (Icon::Clock, "Scheduled tasks", "A text file (.md)"),
     (Icon::Named("book"), "Wiki and skills", "Text files (.md), with links and sources"),
+    (Icon::Named("mail"), "Labels, rules and templates for email", "A text file (.md)"),
     (Icon::Named("posts"), "Posts and notes", "Text files (.md), with photos, hearts and comments"),
 ];
 
@@ -71,9 +72,9 @@ impl Page {
             .child(Card::new().flush().children(rows))
             .child(Card::new().flush().child(everyone))
             .child(div().px(CARD_EDGE).text_caption(&style).text_color(style.colors.text_secondary).child(
-                "You can import the export into another hub. Not included: connected accounts and homes, groups, \
-                 settings, and the labels, rules and templates in Mail. Email stays with your email provider. The \
-                 files aren't encrypted, so save them somewhere safe.",
+                "You can import the export into another hub. Not included: connected accounts and homes, groups and \
+                 settings. Email stays with your email provider. The files aren't encrypted, so save them somewhere \
+                 safe.",
             ))
             .child(div().flex().child(save))
             .into_any_element()

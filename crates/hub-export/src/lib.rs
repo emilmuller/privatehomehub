@@ -5,6 +5,7 @@
 //! - `data` are the tables: lists, projects, details about people, and whatever the assistant made.
 //! - `posts` are the posts, with what others said about them.
 //! - `wiki` are the pages of the wiki, in a format that other programs and AI agents read.
+//! - `mail` is what somebody has set up for their email: labels, rules and templates.
 //! - `chats` are the messages. Only the app can read those, so all of this runs there and not on the hub.
 //!
 //! `hub-import` reads all of it again, so somebody can take everything to another hub. For most things, files that other
@@ -17,6 +18,7 @@
 mod chats;
 mod data;
 mod files;
+mod mail;
 mod names;
 mod posts;
 mod texts;
@@ -99,6 +101,7 @@ pub async fn export(
     let exact = wanted.folder.join(tops.folder(FOR_ANOTHER_HUB));
     export.assistant(&wanted.folder.join(&assistant), &exact.join(ASSISTANT)).await?;
     export.tasks(&wanted.folder.join(assistant), &exact).await?;
+    export.mail(&wanted.folder.join(tops.folder("Mail")), &exact).await?;
     for (page, files) in pages.iter().filter(|(_, files)| !files.is_empty()) {
         export.write(exact.join(WIKI_FILES).join(format!("{}.json", page.card.id)), json(files)?).await?;
     }

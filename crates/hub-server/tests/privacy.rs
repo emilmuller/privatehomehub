@@ -1473,6 +1473,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/ai/conversations/bring",
     "/ai/schedules",
     "/ai/schedules/bring",
+    "/mail/bring",
     "/connectors",
     "/connectors/look",
     "/packages/look",

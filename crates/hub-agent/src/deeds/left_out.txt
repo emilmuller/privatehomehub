@@ -439,6 +439,7 @@ PUT /hub/way
 GET /libraries/{bundle}/{file}
 POST /links/inspect
 GET /live
+POST /mail/bring
 GET /mail/counts
 GET /mail/drafts/{id}/original
 GET /mail/drafts/{id}/original/pictures/{number}
