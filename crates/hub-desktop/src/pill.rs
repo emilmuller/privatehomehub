@@ -15,7 +15,7 @@ use gpui_kit::{
     img, point, px, size,
 };
 use hub_app::{
-    Deed, Front, Line, Live, Shown, all_live, close_live, end_live, is_test_copy, on_live, reveals, when_live,
+    Deed, Front, Line, Live, Shown, all_live, close_live, end_live, has_live, is_test_copy, on_live, reveals, when_live,
 };
 use hub_ui::{
     ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Picture, Style, StyledText, drag_picture, floating_options,
@@ -66,7 +66,7 @@ pub fn init(cx: &mut App) {
 /// Opens it when something begins, and closes it when there is nothing any more.
 fn look(cx: &mut App) {
     let shown = all_live(cx);
-    if shown.is_empty() {
+    if !has_live(cx) {
         cx.global_mut::<There>().clock = None;
     } else if cx.global::<There>().clock.is_none() {
         let clock = cx.spawn(async |cx| {

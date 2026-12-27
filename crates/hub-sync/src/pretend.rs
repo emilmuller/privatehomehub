@@ -602,6 +602,7 @@ fn as_file(item: &TreeItem) -> File {
         uploaded_by: Uuid::nil(),
         added_at: item.taken_at,
         trashed_at: None,
+        became: None,
     }
 }
 

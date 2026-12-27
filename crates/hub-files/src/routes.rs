@@ -68,6 +68,7 @@ pub fn router(gate: Gate, files: Files) -> Router {
         .route("/files/{id}/pages", get(pages))
         .route("/files/{id}/pages/{page}", get(page))
         .route("/files/{id}/details", get(details))
+        .route("/files/{id}/versions/{version}/restore", post(restore_version))
         .route("/files/{id}/edit", put(edit))
         .route("/files/{id}/tags", get(tags).post(add_tag))
         .route("/files/{id}/tags/{tag}", axum::routing::delete(remove_tag))
@@ -184,6 +185,10 @@ struct TownQuery {
 
 async fn find_towns(As(files, me): As, Query(q): Query<TownQuery>) -> Reply<Vec<Location>> {
     Ok(Json(files.find_towns(&me, &q.q, q.near).await?))
+}
+
+async fn restore_version(As(files, me): As, Path((id, version)): Path<(Uuid, Uuid)>) -> Reply<File> {
+    Ok(Json(files.restore_version(&me, id, version).await?))
 }
 
 async fn details(As(files, me): As, Path(id): Path<Uuid>) -> Reply<FileDetails> {

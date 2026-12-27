@@ -1176,9 +1176,9 @@ fn menu_row(
         )
 }
 
-/// The closed state of a [`Choice`].
+/// The closed state of a [`Choice`], also for what opens something else than a list, such as a [`flyout`](crate::flyout).
 #[derive(IntoElement)]
-struct Shown {
+pub struct Shown {
     id: ElementId,
     name: SharedString,
     text: SharedString,
@@ -1187,6 +1187,20 @@ struct Shown {
     /// Whether it stands in a form, under what it is called. Otherwise it is the last thing in a row that says so already.
     is_field: bool,
     open: bool,
+}
+
+impl Shown {
+    /// `name` is what it is about, and `text` what is chosen. It stands at the end of a row that says its name.
+    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
+        let (id, name, text) = (id.into(), name.into(), text.into());
+        Self { id, name, text, color: None, emoji: None, is_field: false, open: false }
+    }
+
+    /// Beside other fields of a form, and as wide as there is room.
+    pub fn in_form(mut self) -> Self {
+        self.is_field = true;
+        self
+    }
 }
 
 impl Selectable for Shown {

@@ -23,7 +23,7 @@ use hub_client::{
     protocol::{
         Problem, ProblemCode,
         homes::THINGS,
-        screens::{Act, Agreed, Button as ButtonPart, Doing, Look, Part, Question, Shares, Subject, Touch},
+        screens::{Act, Agreed, Button as ButtonPart, Doing, FieldKind, Look, Part, Question, Shares, Subject, Touch},
     },
 };
 use hub_runner_ui::Runner;
@@ -619,6 +619,9 @@ impl Live {
                 let title = form.title.clone().or_else(|| form.button.clone()).unwrap_or_default();
                 let page = cx.weak_entity();
                 let form = (**form).clone();
+                // The days to repeat something on lie beside each other.
+                let repeats = form.fields.iter().any(|field| field.kind == FieldKind::Repeat);
+                let width = if repeats { 490. } else { 440. };
                 let make = move |window: &mut Window, cx: &mut App| {
                     let view = cx.new(|cx| FormView::new(form, Place::Dialog, page, window, cx));
                     match view.read(cx).focus(cx) {
@@ -626,7 +629,7 @@ impl Live {
                         None => view.into(),
                     }
                 };
-                open_dialog(title, px(440.), make, window, cx);
+                open_dialog(title, px(width), make, window, cx);
             }
             Act::Ask(words) => {
                 let on = label.map(String::from).unwrap_or_default();
