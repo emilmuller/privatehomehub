@@ -62,6 +62,13 @@ pub struct Standing {
     /// Other homes that can see it, also because of what it is in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub homes: Vec<Uuid>,
+    /// How many things are attached to it that whoever asks can see.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub attachments: usize,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// Everything about who can see one thing and where it is.

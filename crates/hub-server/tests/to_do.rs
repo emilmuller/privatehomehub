@@ -127,7 +127,6 @@ async fn each_trip_has_a_list() {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     };
     emil.add_event(&trip).await.unwrap();

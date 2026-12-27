@@ -11,8 +11,10 @@ use hub_client::{
     protocol::{
         Audience, NewAlbum, NewFolder, NewNote, NewPost, NoteStays, ProblemCode,
         ai::{Content as Said, EntryBody},
+        attachments::{Attachable, ChangeAttachments},
         calendar::{EventDetails, EventStatus, When},
         contacts::{Contact, Way, Ways},
+        search::Named,
         wiki::SaveWikiPage,
     },
 };
@@ -54,7 +56,6 @@ fn dentist(calendar: Uuid) -> EventDetails {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     }
 }
@@ -251,7 +252,8 @@ async fn everything_comes_along_to_another_hub() {
     let new_folder =
         NewFolder { space: Audience::Private, parent: None, name: "Taxes".into(), keep_out_of_photos: false };
     let taxes = emil.create_folder(&new_folder).await.unwrap();
-    emil.upload(&on_disk("letter.txt", b"Dear Emil"), Audience::Private, Some(taxes.id), |_| {}).await.unwrap();
+    let letter = on_disk("letter.txt", b"Dear Emil");
+    let letter = emil.upload(&letter, Audience::Private, Some(taxes.id), |_| {}).await.unwrap();
     let lake = emil.upload(&on_disk("lake.jpg", &photo(7)), Audience::Private, None, |_| {}).await.unwrap();
     let sea = emil.upload(&on_disk("sea.jpg", &photo(9)), Audience::Private, None, |_| {}).await.unwrap();
     let album = NewAlbum { space: Audience::Private, name: "Summer".into() };
@@ -263,7 +265,7 @@ async fn everything_comes_along_to_another_hub() {
     let personal = emil.calendars().await.unwrap().into_iter().find(|it| it.audience == Audience::Private).unwrap();
     let mut dentist = dentist(personal.id);
     dentist.notes = "Bring the card".into();
-    emil.add_event(&dentist).await.unwrap();
+    let dentist = emil.add_event(&dentist).await.unwrap().id;
     let phones = vec![Way { label: "Work".into(), value: "+47 00 00 05 60".into() }];
     let plumber = Contact { name: "Plumber".into(), ways: Ways { phones, ..Ways::default() }, ..Contact::new() };
     emil.save_contact(&plumber).await.unwrap();
@@ -316,6 +318,13 @@ async fn everything_comes_along_to_another_hub() {
         sources: vec![],
     };
     emil.save_wiki_page(&page).await.unwrap();
+    let page = |address: &str| Attachable::Web { address: address.into(), title: "How to get there".into() };
+    for (to, what) in [
+        (Named::thing(dentist), vec![Attachable::file(letter.id), page("https://example.com/map")]),
+        (Named::thing(plumber.id), vec![Attachable::file(lake.id)]),
+    ] {
+        emil.change_attachments(&to, &ChangeAttachments::add(what)).await.unwrap();
+    }
     let swim = NewPost { text: "What a day".into(), photos: vec![sea.id], ..NewPost::default() };
     let swim = emil.write_post(&swim).await.unwrap();
     anna.add_comment(Topic::Post(swim.id), "Lovely").await.unwrap();
@@ -337,6 +346,9 @@ async fn everything_comes_along_to_another_hub() {
     assert_eq!(read("Data/Private/Plants.csv"), "\u{feff}Name,Photo\r\nRose,lake.jpg\r\n");
     let photos = read("Data/Photos.csv");
     assert!(photos.contains(",Summer,,Emil Müller,Emil Müller: The first swim\r\n"), "{photos}");
+    let attached = "Attached to,Attachment,Location\r\nDentist,letter.txt,Private/Taxes/letter.txt\r\n\
+                    Dentist,How to get there,https://example.com/map\r\nPlumber,lake.jpg,Private/lake.jpg\r\n";
+    assert_eq!(read("Data/Attachments.csv").trim_start_matches('\u{feff}'), attached);
     let post = all.iter().find(|name| name.starts_with("Posts/") && name.ends_with("What a day.md")).unwrap();
     let post = read(post);
     assert!(post.contains("\nWhat a day\n") && post.contains("sea.jpg)") && post.contains("\nLovely\n"), "{post}");
@@ -391,6 +403,15 @@ async fn everything_comes_along_to_another_hub() {
     assert_eq!(details.talk.comments[0].text, "The first swim");
     let pages = there.wiki().await.unwrap();
     assert!(pages.iter().any(|page| page.folder == "House" && page.name == "Boiler" && page.of == Audience::Private));
+    let attached = there.all_attachments().await.unwrap();
+    let attached =
+        attached.iter().flat_map(|with| with.attachments.iter().map(|it| (&*with.thing.title, it.what.itself())));
+    let wanted = [
+        ("Dentist", Attachable::file(letter.id)),
+        ("Dentist", page("https://example.com/map")),
+        ("Plumber", Attachable::file(lake.id)),
+    ];
+    assert_eq!(attached.collect::<Vec<_>>(), wanted);
     let posts = there.all_posts().await.unwrap();
     assert_eq!((posts.len(), posts[0].text.as_str(), posts[0].at), (1, "What a day", swim.at));
     assert_eq!(posts[0].photos[0].id, sea.id);

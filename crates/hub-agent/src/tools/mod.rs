@@ -5,6 +5,7 @@
 //! it out of it.
 
 mod ask;
+mod attach;
 mod browser;
 mod calendar;
 mod carry;
@@ -663,6 +664,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<calendar::LookAtAgenda>(),
         hidden::<event::SaveEvent>(),
         hidden::<event::DeleteEvent>(),
+        hidden::<attach::Attach>(),
         hidden::<whereabouts::WhereAreThey>(),
         hidden::<map::FindPlaces>(),
         hidden::<loose::KeepFile>(),
@@ -1266,6 +1268,7 @@ mod tests {
         "change_schedule",
         "save_event",
         "delete_event",
+        "attach",
         "use_people",
         "use_calendars",
         "use_posts",

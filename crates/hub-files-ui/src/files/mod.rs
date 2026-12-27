@@ -28,8 +28,8 @@ use gpui_kit::{
     NavigationDirection, Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
-    Account, Create, DraggedFiles, InTab, Loaded, Section, Seen, Taker, TasksOf, Thing, Turns, failure, keep_in,
-    kept_in, on_change, online, open, open_tab, open_window, show, show_and, soon,
+    Account, AttachmentsOf, Create, DraggedFiles, InTab, Loaded, Section, Seen, Taker, TasksOf, Thing, Turns, failure,
+    keep_in, kept_in, on_change, online, open, open_tab, open_window, show, show_and, soon,
 };
 use hub_client::{
     Error, Session,
@@ -186,6 +186,8 @@ pub struct Explorer {
     all_enclosed: bool,
     /// What people have to do because of the file that is shown at the side.
     tasks: Option<Entity<TasksOf>>,
+    /// What the chosen file is attached to.
+    attachments: Option<Entity<AttachmentsOf>>,
     /// What the window with one of these pictures goes through, once there is one.
     roll: Option<Entity<Roll>>,
     /// The file that is shown large above the others.
@@ -263,6 +265,7 @@ impl Explorer {
             versions: Vec::new(),
             all_enclosed: false,
             tasks: None,
+            attachments: None,
             roll: None,
             preview: None,
             search,

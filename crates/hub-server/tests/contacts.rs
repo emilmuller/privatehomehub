@@ -54,7 +54,6 @@ fn plain_event(calendar: Uuid, title: &str, day: jiff::civil::Date) -> EventDeta
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     }
 }
@@ -343,7 +342,14 @@ async fn a_contact_at_an_event_is_for_those_who_see_both() {
     let edit = |event: &Event, scope, original, change: &dyn Fn(&mut EventDetails)| {
         let mut details = event.details.clone();
         change(&mut details);
-        EditEvent { version: event.version, scope, original, undo: Some(Uuid::now_v7()), details }
+        EditEvent {
+            version: event.version,
+            scope,
+            original,
+            undo: Some(Uuid::now_v7()),
+            details,
+            attachments: Default::default(),
+        }
     };
     let there = anna.event(climbing.id).await.unwrap();
     let guess = edit(&there, Scope::All, None, &|details| details.guests = Some(vec![guest(&maja)]));

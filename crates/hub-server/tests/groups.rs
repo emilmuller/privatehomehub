@@ -60,7 +60,6 @@ fn event(calendar: Uuid, title: &str) -> EventDetails {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     }
 }

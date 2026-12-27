@@ -80,6 +80,8 @@ pub struct Things {
     pub assistant: Vec<Id>,
     /// Those that the person wrote.
     pub posts: Vec<Several>,
+    /// What was attached to something. They only say so, and what they are about is among the others.
+    pub attachments: Vec<Several>,
     /// Photos that were in the trash there. They stay behind.
     pub in_trash: usize,
     pub unreadable: Vec<Unreadable>,

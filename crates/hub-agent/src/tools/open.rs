@@ -13,7 +13,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::{
-    Failure, Job, Output, Request, Sent, Work,
+    Failure, Job, Output, Request, Sent, Work, attach,
     library::{self, Part},
     loose::{self, FileId},
     mail::{self, Where},
@@ -413,10 +413,21 @@ async fn open(work: &Work, what: &str, asked: &Asked<'_>) -> Result<Opened, Fail
         // What strangers write must not get onto a page by itself, and other apps have a way of their own to the web.
         What::Web(_) if work.is_tidying() || work.is_elsewhere() => Err(Failure("Web pages don't open here".into())),
         What::Web(address) => web::read(work, address, asked).await,
-        What::Id(id) => by_id(work, id, asked).await,
+        What::Id(id) => with_attachments(work, id, by_id(work, id, asked).await?).await,
         What::Place(place) if place.is_there(&work.account, &work.talk) => list(work, place, asked).await,
         What::Place(_) | What::Name(_) => by_name(work, what.trim(), asked).await,
     }
+}
+
+/// With what is attached to it, and what it is attached to itself.
+async fn with_attachments(work: &Work, id: FileId, mut opened: Opened) -> Result<Opened, Failure> {
+    if let FileId::Id(id) = id
+        && let Some((around, known_to)) = attach::around(work, id).await?
+    {
+        opened.text += &format!("\n{around}");
+        opened.secrecy = opened.secrecy.and(known_to);
+    }
+    Ok(opened)
 }
 
 /// People call things by their names, and so does the AI after it has seen them in a list. Pages come first, as they say

@@ -732,7 +732,14 @@ impl CalendarPage {
             async move {
                 let event = session.event(id).await?;
                 let details = EventDetails { when, ..event.details };
-                let edit = EditEvent { version: event.version, scope, original, undo: Some(undo), details };
+                let edit = EditEvent {
+                    version: event.version,
+                    scope,
+                    original,
+                    undo: Some(undo),
+                    details,
+                    attachments: Default::default(),
+                };
                 session.change_event(id, &edit).await
             },
             move |this, answer, cx| {

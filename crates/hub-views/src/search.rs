@@ -36,6 +36,7 @@ const PHOTOS: Filter = Filter { name: "Photos", kinds: &["photo", "video", "pict
 const EMAIL: Filter = Filter { name: "Email", kinds: &["mail"] };
 const EVENTS: Filter = Filter { name: "Events", kinds: &["event"] };
 const PEOPLE: Filter = Filter { name: "People", kinds: &["person"] };
+const WIKI: Filter = Filter { name: "Wiki", kinds: &["wiki", "skill", "memo"] };
 
 /// For a search of everything.
 pub const FILTERS: [Filter; 9] = [
@@ -45,7 +46,7 @@ pub const FILTERS: [Filter; 9] = [
     EMAIL,
     EVENTS,
     PEOPLE,
-    Filter { name: "Wiki", kinds: &["wiki", "skill", "memo"] },
+    WIKI,
     Filter { name: "Posts", kinds: &["post", "note"] },
     Filter { name: "Assistant", kinds: &["conversation", "scheduled_task"] },
 ];
@@ -53,6 +54,9 @@ pub const FILTERS: [Filter; 9] = [
 /// What a page of the wiki can be based on.
 pub const SOURCES: [Filter; 7] =
     [ALL, FILES, PHOTOS, EMAIL, EVENTS, PEOPLE, Filter { name: "Memories", kinds: &["memo"] }];
+
+/// What can be attached to something. A search of everything finds the rest.
+pub const ATTACHABLE: [Filter; 7] = [ALL, FILES, PHOTOS, EMAIL, WIKI, EVENTS, PEOPLE];
 
 /// Something that the hub found, as one line of a list.
 #[derive(Debug, Clone, Default, PartialEq)]

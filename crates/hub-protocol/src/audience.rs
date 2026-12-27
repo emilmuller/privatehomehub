@@ -69,6 +69,16 @@ impl Audience {
         self == other || self == Self::Private || other == Self::Home
     }
 
+    /// Who can see something that says something about two things, such as that a contact comes to an event. Of two circles,
+    /// nobody outside of the first.
+    pub fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Home, other) => other,
+            (_, Self::Private) => Self::Private,
+            (one, _) => one,
+        }
+    }
+
     /// The same for whoever knows the circles that they are in. Everyone at home is more than all who are here now.
     pub fn is_within_as_known(self, other: Self, circles: &[Circle]) -> bool {
         let people = |id| circles.iter().find(|circle| circle.id == id).map(|circle| &circle.people);
@@ -304,6 +314,23 @@ mod tests {
             assert_eq!(audience.to_string().parse(), Ok(audience));
         }
         assert!("family".parse::<Audience>().is_err());
+    }
+
+    #[test]
+    fn only_those_who_see_both() {
+        let (one, other) = (Audience::Circle(Uuid::from_u128(1)), Audience::Circle(Uuid::from_u128(2)));
+        for (event, file, seen_by) in [
+            (Audience::Home, Audience::Home, Audience::Home),
+            (Audience::Home, Audience::Private, Audience::Private),
+            (Audience::Private, Audience::Home, Audience::Private),
+            (Audience::Home, one, one),
+            (one, Audience::Home, one),
+            (one, Audience::Private, Audience::Private),
+            (Audience::Private, one, Audience::Private),
+            (one, other, one),
+        ] {
+            assert_eq!(event.and(file), seen_by, "{event:?} and {file:?}");
+        }
     }
 
     #[test]

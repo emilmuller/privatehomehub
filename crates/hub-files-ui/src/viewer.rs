@@ -19,9 +19,9 @@ use gpui_kit::{
     hsla, point, px, size, white,
 };
 use hub_app::{
-    AccessChip, Account, AddWho, AskHub, Asks, FindWho, HomeBackground, InTab, Loaded, TasksOf, Thing, ToShare,
-    WhoPicked, add_to_do, add_to_do_button, ask_where_to, did_not_work, failure, on_change, online, online_aside,
-    open_window, share, show, show_on_desktop_words, words,
+    AccessChip, Account, AddWho, AskHub, Asks, AttachmentsOf, FindWho, HomeBackground, InTab, Loaded, TasksOf, Thing,
+    ToShare, WhoPicked, add_to_do, add_to_do_button, ask_where_to, did_not_work, failure, on_change, online,
+    online_aside, open_window, share, show, show_on_desktop_words, words,
 };
 use hub_client::{
     Error, Session, Topic,
@@ -99,6 +99,8 @@ pub struct Viewer {
     details: Loaded<FileDetails>,
     /// What people have to do because of it.
     tasks: Option<Entity<TasksOf>>,
+    /// What the photo is attached to.
+    attachments: Option<Entity<AttachmentsOf>>,
     /// The details are still those of the photo before.
     stale: bool,
     opened: Instant,
@@ -189,6 +191,7 @@ impl Viewer {
             albums: Loaded::Loading,
             details: Loaded::Loading,
             tasks: None,
+            attachments: None,
             stale: false,
             opened: Instant::now(),
             along: Moving::at_rest(index as f32),
@@ -285,6 +288,7 @@ impl Viewer {
     fn load(&mut self, cx: &mut Context<Self>) {
         let (session, id) = (Account::session(cx), self.current());
         TasksOf::turn_to(&mut self.tasks, about(id), cx);
+        AttachmentsOf::turn_to(&mut self.attachments, Named::file(id), cx);
         cx.ask(async move { session.details(id).await }, move |this, answer, cx| {
             // Somebody may have gone on to the next one by now.
             if this.current() == id {
@@ -1371,6 +1375,10 @@ impl Viewer {
             let access = AccessChip::new("photo-access", Named::file(file.id), file.space).plain();
             let source = source_of_photo(&self.photos[self.index]);
             let tasks = self.tasks.as_ref().map(|tasks| TasksOf::lines(tasks, |_| true, cx)).unwrap_or_default();
+            let around = self.attachments.as_ref().map(|around| around.read(cx).attached_to(cx));
+            let attached_to = around
+                .filter(|lines| !lines.is_empty())
+                .map(|lines| div().child(part("Attached to")).child(div().flex().flex_col().children(lines)));
             let what = if self.photos[self.index].video { "video" } else { "photo" };
             let to_share = ToShare::all(FILES, [(file.id, file.space)], what);
             let facts = [
@@ -1430,6 +1438,7 @@ impl Viewer {
                         .child(smooth("tasks").in_gap(px(10.)).children(tasks))
                         .child(div().mt(px(6.)).ml(px(-10.)).flex().child(add_to_do_button(source, ""))),
                 )
+                .children(attached_to)
                 .child(self.said(&style))
                 .child(
                     div()

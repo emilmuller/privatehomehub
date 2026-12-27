@@ -6,7 +6,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{Audience, accounts::Service, homes::Access, sky::SkyScene};
+use crate::{
+    Audience,
+    accounts::Service,
+    attachments::{Attachable, ChangeAttachments},
+    homes::Access,
+    sky::SkyScene,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Calendar {
@@ -443,9 +449,6 @@ pub struct EventDetails {
     /// and so does everybody whom they cannot see.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guests: Option<Vec<Guest>>,
-    /// Anything else in the hub it has to do with: a person, a photo, a list.
-    #[serde(default)]
-    pub about: Vec<Uuid>,
     /// The chat in which people have a video meeting about it. Whoever is not in that chat needs its meeting link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meeting: Option<Uuid>,
@@ -503,6 +506,24 @@ pub struct EditEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<Uuid>,
     pub details: EventDetails,
+    /// Belongs to the same change, and to the same occurrences.
+    #[serde(default, skip_serializing_if = "ChangeAttachments::is_empty")]
+    pub attachments: ChangeAttachments,
+}
+
+/// An event to add, with what is attached to it from the start.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewEvent {
+    #[serde(flatten)]
+    pub details: EventDetails,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachable>,
+}
+
+impl From<EventDetails> for NewEvent {
+    fn from(details: EventDetails) -> Self {
+        Self { details, attachments: Vec::new() }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

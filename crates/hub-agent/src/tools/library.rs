@@ -662,6 +662,17 @@ impl Tally {
     }
 }
 
+/// What happened to a file, for people.
+pub(super) fn told(how: How, file: &File) -> ChangedThing {
+    let kind = match file.kind {
+        FileKind::Photo => "photo",
+        FileKind::Video => "video",
+        FileKind::Folder => "folder",
+        _ => "file",
+    };
+    ChangedThing::new(how, kind, file.id, &*file.name)
+}
+
 /// What changes about one file, and how it goes back.
 struct Files<'a> {
     work: &'a Work,
@@ -672,22 +683,11 @@ struct Files<'a> {
 }
 
 impl Files<'_> {
-    fn thing(how: How, file: &File) -> ChangedThing {
-        let kind = match file.kind {
-            FileKind::Photo => "photo",
-            FileKind::Video => "video",
-            FileKind::Folder => "folder",
-            _ => "file",
-        };
-        ChangedThing::new(how, kind, file.id, &*file.name)
-    }
-
     async fn rename(&mut self, file: File, name: &str) -> Result<File, Failure> {
         let files = &self.work.account.hub.files;
         let change = ChangeFile { name: Some(name.into()), ..ChangeFile::default() };
         let renamed = files.change(self.viewer, file.id, change).await?;
-        let told =
-            Self::thing(How::Changed, &renamed).with("Name", Said::from(&*file.name), Said::from(&*renamed.name));
+        let told = told(How::Changed, &renamed).with("Name", Said::from(&*file.name), Said::from(&*renamed.name));
         let back = Back::RenameFile { id: file.id, name: file.name, now: Some(renamed.name.clone()) };
         self.work.can_go_back(back, vec![told]).await?;
         self.tally.renamed += 1;
@@ -698,7 +698,7 @@ impl Files<'_> {
         let change = ChangeFile { about: Some(about.into()), ..ChangeFile::default() };
         let described = self.work.account.hub.files.change(self.viewer, file.id, change).await?;
         let before = (!file.about.is_empty()).then(|| Said::from(&*file.about));
-        let told = Self::thing(How::Changed, &described).with("Description", before, Said::from(&*described.about));
+        let told = told(How::Changed, &described).with("Description", before, Said::from(&*described.about));
         let back = Back::DescribeFile { id: file.id, about: file.about, now: described.about.clone() };
         self.work.can_go_back(back, vec![told]).await?;
         self.tally.described += 1;
@@ -727,7 +727,7 @@ impl Files<'_> {
                 let was = Destination { space: file.space, parent: file.parent };
                 let folder = |place: Destination| Said::from(self.tree.path(place.parent));
                 let who = |place: Destination| Said::from(capital(&self.names.who(place.space)));
-                let told = Self::thing(How::Changed, &file).with("Folder", folder(was), folder(to)).with(
+                let told = told(How::Changed, &file).with("Folder", folder(was), folder(to)).with(
                     "Visible to",
                     who(was),
                     who(to),
@@ -749,7 +749,7 @@ impl Files<'_> {
             FileChange::Copy => {
                 let to = self.destination(step, spot, &file).await?;
                 let mut copy = files.copy_beside(viewer, id, to).await?;
-                let told = Self::thing(How::Added, &copy).with("Folder", None, Said::from(self.tree.path(to.parent)));
+                let told = told(How::Added, &copy).with("Folder", None, Said::from(self.tree.path(to.parent)));
                 work.can_go_back(Back::ToTrash { id: copy.id }, vec![told]).await?;
                 if let Some(name) = step.name.as_deref().filter(|name| *name != copy.name) {
                     copy = self.rename(copy, name).await?;
@@ -759,13 +759,13 @@ impl Files<'_> {
             }
             FileChange::Trash => {
                 files.move_to_trash_as_part(viewer, id).await?;
-                work.can_go_back(Back::FromTrash { id }, vec![Self::thing(How::Deleted, &file)]).await?;
+                work.can_go_back(Back::FromTrash { id }, vec![told(How::Deleted, &file)]).await?;
                 self.tally.trashed += 1;
                 file
             }
             FileChange::BringBack => {
                 let back = files.bring_back(viewer, id).await?;
-                work.can_go_back(Back::ToTrash { id }, vec![Self::thing(How::Added, &back)]).await?;
+                work.can_go_back(Back::ToTrash { id }, vec![told(How::Added, &back)]).await?;
                 self.tally.restored += 1;
                 back
             }
@@ -780,7 +780,7 @@ impl Files<'_> {
                     files.change(viewer, id, change).await?;
                 }
                 let (updated, version) = files.become_version(viewer, id, older.id).await?;
-                let told = Self::thing(How::Changed, &updated).with(
+                let told = told(How::Changed, &updated).with(
                     "Content",
                     Said::from(size(older.size as i64)),
                     Said::from(size(updated.size as i64)),

@@ -291,6 +291,7 @@ flowchart LR
 | `hub-talk` | Hearts and comments about anything, at home and between homes. The features bring the things. |
 | `hub-posts` | Posts of the family, and those that friends show them, and the wall with notes for everybody at home |
 | `hub-to-dos` | What somebody has to do because of an email, a letter, a chat, a photo or anything else: puts it on a list of To-do, remembers where it came from, and says when somebody has changed it |
+| `hub-attachments` | What is attached to anything: files, photos, emails, pages of the wiki and of the web. Knows only which two things belong together, and shows that to whoever sees both |
 | `hub-notice` | The one place for what any part of the hub notices: asks them all, puts what matters first, remembers what somebody does not want to hear |
 | `hub-front` | Chooses what is on each person's Home: asks all parts of the hub what they have for it, and the assistant what of it is worth a look now |
 | `hub-day` | Each person's day: what to think of in the days ahead, and the day in one or two sentences |
@@ -372,6 +373,7 @@ flowchart LR
 | `hub-house-ui` | The page with the house, devices anywhere else, and the page where administrators add plugins |
 | `hub-papers-ui` | What came out of a letter, with the buttons to decide, for every page that shows one. |
 | `hub-find-ui` | What the hub has found, for every page that shows it: a line for each hit, the dialog that chooses a source, and an entry of the database that no page shows |
+| `hub-attachments-ui` | The attachments of anything, for every page that shows it: adding, dropping, opening and removing them, at once or with a form |
 | `hub-instructions-ui` | What people want the assistant to do about one thing, such as a mail account, a project or a table, for the page where that is set up |
 | `hub-wiki-ui` | The wiki: the list of its pages, a page with its sources and earlier versions, the editor, the memories, and the tables of the databases (`tables`). |
 | `hub-mail-ui` | The mail of whoever is signed in: conversations, writing, and letting the hub into a mailbox |
@@ -1115,6 +1117,7 @@ With **Settings**, then **File Explorer**, everything from Files is a folder in 
 - **Tables** come along by themselves, also those that the assistant has made: a copy says how each table is made (`hub_home::take`), and the other hub makes what it does not have (`hub_home::bring`). Rows keep their ids, so doing it again adds nothing, and what is there stays as it is. It only runs statements that make tables, rules and views. `hub-server/src/data.rs` knows what stays behind and who is who: whoever brings a copy is whoever took it, people with the same name are the same, and the others become contacts.
 - **Files** get new ids, and the importer puts those into everything that refers to them. So files come first.
 - **Chats with the assistant** (`hub-agent/src/moving.rs`) go on in the other hub. Their instructions stay behind, and so do the thoughts that only the account of the provider can read. They count as private, because nobody there knows what was read in them.
+- **Attachments** (`Attachments.json`) come last, because they only say which of the others belong together. An attachment is left out when either of the two isn't there, such as an email, which the other hub fetches itself and knows by another id. For people, `Data/Attachments.csv` says where in the export each of them is.
 - **Wiki pages and posts** are written again. A post keeps its date, and posts only come along if somebody wants that, because everyone at home sees them. Notes that are on the wall come along with them.
 - **A new feature is only finished when its things are in the export.** What is in a table of `home` or of a private database is there by itself. Everything else needs a part in `hub-export` and in `hub-import`. The page in the app says what is still missing.
 
@@ -1225,6 +1228,21 @@ Whatever somebody has to do is a task in To-do, no matter who found it: they wro
 - The chat remembers only what was said in it (`asked_in_chats`), never what the person has made of the task since, because everyone's messages come together there.
 
 **My tasks** is the first tab of To-do. It is the private program, which says `const everything = "My tasks"` and so gets the lists of the family and of every group the person is in (`Reach::elsewhere`), only to read. What somebody presses there runs in the program that the task belongs to (`Doing::at`), so the shared list is only ever changed by its own program. What a press hands over has to come from there as well. If a program puts anything else into it, people are asked first (`ask_before_telling`), because it could be private.
+
+## Attachments
+
+A flight has its ticket, a doctor's appointment its letter and an oven its manual. `hub-attachments` is one place for all of that: anything that the hub can find can be attached to anything else that it can find, as well as a page on the web (`Attachable`). An attachment refers to something and is no copy. So a file is in Files once, whatever it is attached to, and shows there what that is.
+
+- **Who sees one is never a setting.** A ticket out of somebody's mailbox can be on an event that everyone at home sees. Only those who see both the event and the ticket learn that they belong together, because an attachment is only shown after the [index](#finding-things) has found both for whoever asks. It lets nobody see more than before, and nobody hears that there is something they can't see. The app shows next to each one who can see it. That is where a person lets others see it, and nothing else does.
+- **It is in a database of its own** that only the server reads, with ids and nothing about what they stand for. Neither the shared nor the private databases say that the two have to do with each other.
+- **Nothing has to follow** when something is renamed, moved or shared. What is in the trash isn't shown, and it is attached again when somebody restores it. What is gone for good is cleaned up after 30 days (`tidy`). If a newer version of a file takes the place of an older one, `became` carries over what referred to that.
+- **Events** say with a change which times of a repeating event it is for, so `EditEvent` and `NewEvent` have the attachments with them, and one Undo is for all of it. A time that becomes an event of its own keeps what all of them have.
+- **Files from this computer** go to "Attachments" in Files, for the people who see what they are attached to. The app says so before.
+- **The assistant** saves a document that it makes something out of, such as the PDF of a flight, and attaches it (`tools/attach.rs`). It saves for the person alone and asks before others see something new. When it opens something, it reads what is attached. A letter is attached to the events and tasks that come out of it.
+- Changes are in [Activity](#activity) for whoever sees both.
+- **Other homes** hear nothing of attachments yet, also when the event itself is shared with them.
+
+**For another kind of thing**, `AttachmentList` in `hub-attachments-ui` is all it takes: it needs a `Named` and who can see that. `AttachmentsOf` in `hub-app` says what something is attached to. Pages that the AI makes, such as To-do, show the same list with `attachments(id)`, and in a dialog with `attachments: id`. A row that says the id of what it stands for shows a paperclip: `stands` in `hub-app`, which knows who can see something, also knows how many things are attached to it.
 
 ## Letters
 
