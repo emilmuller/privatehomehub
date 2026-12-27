@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    Audience,
+    Audience, Bytes,
     posts::POSTS,
     wiki_data::{fence, live_values},
 };
@@ -616,6 +616,22 @@ pub struct SaveWikiPage {
     pub shown: Vec<u32>,
     #[serde(default)]
     pub sources: Vec<Uuid>,
+}
+
+/// A page from another hub, with what belongs to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BringWikiPage {
+    pub page: SaveWikiPage,
+    pub files: Vec<WikiFileCopy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<WikiOrigin>,
+}
+
+/// A [`WikiFile`] with what is in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiFileCopy {
+    pub path: String,
+    pub content: Bytes,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

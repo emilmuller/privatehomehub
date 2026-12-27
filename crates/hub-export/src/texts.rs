@@ -5,10 +5,13 @@ use hub_client::{
     Error,
     protocol::{
         Audience,
-        ai::{AiPart, Content, Conversation, EntryBody},
+        ai::{AiPart, Content, Conversation, EntryBody, Schedule, Watch, When},
         calendar::CalendarContent,
+        data::TASKS,
     },
 };
+use hub_views::tasks;
+use hub_words::Region;
 use jiff::{Timestamp, tz::TimeZone};
 
 use crate::{Export, Part, names::Names};
@@ -61,6 +64,18 @@ impl Export<'_> {
         Ok(())
     }
 
+    /// What it does by itself, in one file. Another hub gets it exactly.
+    pub async fn tasks(&mut self, to: &Path, exact: &Path) -> Result<(), Error> {
+        let mut tasks = self.session.ai().schedules().await?;
+        tasks.retain(comes_along);
+        if tasks.is_empty() {
+            return Ok(());
+        }
+        let text: String = tasks.iter().map(task_in_words).collect();
+        self.write(to.join("Scheduled tasks.md"), format!("# Scheduled tasks\n{text}")).await?;
+        self.write(exact.join(TASKS), crate::json(&tasks)?).await
+    }
+
     async fn conversation(
         &mut self,
         to: &Path,
@@ -107,6 +122,27 @@ impl Export<'_> {
         let name = names.file(&format!("{} {}.md", day(conversation.created_at), conversation.title));
         self.write(to.join(name), text).await
     }
+}
+
+/// Whether another hub can do something with a task.
+fn comes_along(task: &Schedule) -> bool {
+    // The other hub finds the instruction in the wiki and makes a task for it by itself.
+    let is_for_an_instruction = task.instruction.is_some();
+    let waits_for_an_answer = matches!(task.watches, Some(Watch::Answer(_)));
+    let is_over = !task.enabled && matches!(task.when, When::Once(_));
+    task.is_ready && !is_for_an_instruction && !waits_for_an_answer && !is_over
+}
+
+/// A task with everything that somebody needs to give it to somebody else.
+fn task_in_words(task: &Schedule) -> String {
+    // Nobody knows when somebody reads this. So it has days with their year instead of “tomorrow”, and not what comes next.
+    let long_ago = Timestamp::UNIX_EPOCH.to_zoned_datetime(TimeZone::system());
+    let next_at = task.next_at.filter(|_| matches!(task.when, When::Once(_)));
+    // Like the other times in the files, these do not go by what is usual somewhere.
+    let when = tasks::when(&Schedule { next_at, ..task.clone() }, &long_ago, &Region::from_locale("en-GB"));
+    let mut texts = vec![when.as_str(), task.words.trim(), task.instructions.trim()];
+    texts.retain(|text| !text.is_empty());
+    format!("\n## {}\n\n{}\n", task.title, texts.join("\n\n"))
 }
 
 pub fn day(at: Timestamp) -> String {

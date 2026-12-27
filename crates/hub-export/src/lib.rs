@@ -1,11 +1,12 @@
 //! Copies everything that belongs to somebody out of the hub, into a folder with files that other programs can open.
 //!
 //! - `files` are the photos, videos and files, in the same folders as in Explorer.
-//! - `texts` are the calendars, the contacts and what was said with the assistant.
+//! - `texts` are the calendars, the contacts, what was said with the assistant, and what it does by itself.
 //! - `data` are the tables: lists, projects, details about people, and whatever the assistant made.
 //! - `posts` are the posts, with what others said about them.
 //! - `attachments` say which of all these belong together.
 //! - `wiki` are the pages of the wiki, in a format that other programs and AI agents read.
+//! - `mail` is what somebody has set up for their email: labels, rules and templates.
 //! - `chats` are the messages. Only the app can read those, so all of this runs there and not on the hub.
 //!
 //! `hub-import` reads all of it again, so somebody can take everything to another hub. For most things, files that other
@@ -19,6 +20,7 @@ mod attachments;
 mod chats;
 mod data;
 mod files;
+mod mail;
 mod names;
 mod posts;
 mod texts;
@@ -30,7 +32,7 @@ use std::{path::PathBuf, sync::Arc};
 use hub_client::{
     Error, Session,
     messenger::ChatView,
-    protocol::data::{ASSISTANT, FILES, FOR_ANOTHER_HUB, WIKI},
+    protocol::data::{ASSISTANT, FILES, FOR_ANOTHER_HUB, WIKI, WIKI_FILES},
 };
 
 use names::Names;
@@ -96,12 +98,18 @@ pub async fn export(
     let notes = export.memos(&wiki).await?;
     let pages = export.wiki(&wiki, &notes).await?;
     let assistant = tops.folder(ASSISTANT);
-    export.messages(chats, &wanted.folder.join(tops.folder("Messages"))).await?;
+    let messages = tops.folder("Messages");
     let (data, posts) = (tops.folder("Data"), tops.folder("Posts"));
     let exact = wanted.folder.join(tops.folder(FOR_ANOTHER_HUB));
-    export.assistant(&wanted.folder.join(assistant), &exact.join(ASSISTANT)).await?;
+    export.messages(chats, &messages, &exact).await?;
+    export.assistant(&wanted.folder.join(&assistant), &exact.join(ASSISTANT)).await?;
+    export.tasks(&wanted.folder.join(assistant), &exact).await?;
+    export.mail(&wanted.folder.join(tops.folder("Mail")), &exact).await?;
+    for (page, files) in pages.iter().filter(|(_, files)| !files.is_empty()) {
+        export.write(exact.join(WIKI_FILES).join(format!("{}.json", page.card.id)), json(files)?).await?;
+    }
     if !pages.is_empty() {
-        export.write(exact.join(WIKI), json(&pages)?).await?;
+        export.write(exact.join(WIKI), json(&pages.iter().map(|(page, _)| page).collect::<Vec<_>>())?).await?;
     }
     let layout = export.layout().await?;
     let files = export.files(&wanted.folder, &layout).await?;
