@@ -4470,12 +4470,19 @@ async fn it_hears_once_that_two_things_on_a_page_contradict_each_other() {
     let each = |text: &str, source: &Value| json!({ "do": "add", "text": text, "sources": [source] });
     let first = each("Serviced in October", &sources[0]);
     let mut second = each("Serviced in September", &sources[1]);
-    second["against"] = "Serviced in October".into();
+    // It has no number yet, and there is only one that this can mean.
+    second["against"] = 1.into();
     let asked =
         || model.seen.lock().iter().filter(|seen| seen.to_string().contains("You look for contradictions")).count();
-    let (text, failed) = write("Boiler", json!([first, second])).await;
+    let question = json!({ "do": "add", "text": "Which month is right?" });
+    let (text, failed) = write("Boiler", json!([first, second, question])).await;
     assert!(!failed && text.starts_with("Written"), "{text}");
     assert_eq!(asked(), 1, "nothing is left to compare when both say that they disagree");
+    let boiler = emil.wiki().await.unwrap().into_iter().find(|card| card.name == "Boiler").unwrap();
+    let lines = emil.wiki_page(boiler.of, boiler.id).await.unwrap().lines;
+    assert!(lines.iter().any(|line| line.text == "Serviced in September" && line.against.is_some()), "{lines:#?}");
+    let questions = emil.wiki_questions().await.unwrap();
+    assert!(questions.iter().any(|question| question.question == "Which month is right?"), "{questions:#?}");
 
     // It can be wrong about that, so whoever writes has the last word.
     let (text, failed) = write("Rune", one).await;
