@@ -1,0 +1,52 @@
+[Boiler service]
+Hyperlink "Boiler photo.jpg" at 1036,596 302x36
+Button "Remove Boiler photo.jpg" at 1362,602 24x24
+[Private Home Hub]
+[Needs attention]
+[For you]
+[Upcoming events]
+[Weather]
+
+[Boiler service]
+TitleBar "Boiler service" at 984,312 420x23
+MenuBar "System Menu Bar" at 984,312 22x22
+MenuItem "System" at 984,312 22x22
+Window "Boiler service" at 984,304 420x576
+Button "Close" at 1358,304 46x42
+Hyperlink "Boiler manual.pdf" at 1036,420 302x36
+Button "Visible to: Everyone at home" at 1344,432 12x12
+Button "Remove Boiler manual.pdf" at 1362,426 24x24
+Hyperlink "Insurance 2026.pdf" at 1036,464 302x36
+Button "Visible to: Everyone at home" at 1344,476 12x12
+Button "Remove Insurance 2026.pdf" at 1362,470 24x24
+Hyperlink "Warranty.txt" at 1036,508 302x36
+Button "Visible to: Everyone at home" at 1344,520 12x12
+Button "Remove Warranty.txt" at 1362,514 24x24
+Hyperlink "Plumber" at 1036,552 302x36
+Button "Visible to: Everyone at home" at 1344,564 12x12
+Button "Remove Plumber" at 1362,558 24x24
+Hyperlink "Boiler photo.jpg" at 1036,596 302x36
+Button "Visible to: Everyone at home" at 1344,608 12x12
+Button "Remove Boiler photo.jpg" at 1362,602 24x24
+Button "Add attachment" at 1026,636 158x30
+Button "Add to To-do" at 1026,673 139x30
+Button "Visible to: Everyone at home" at 1036,742 138x22
+Button "Show in calendar" at 1006,778 167x30
+Button "Delete" at 1006,830 71x30
+Button "Close" at 1253,830 67x30
+Button "Edit" at 1328,830 54x30
+
+press Boiler photo.jpg at 1187 614
+--- photo
+7652 1920x48 at 0,1032 [Shell_TrayWnd] 
+6300 1296x861 at 608,171 [GpuiFast::Window] Photo, 1 April 2024 - Photos   <- in front
+6300 436x584 at 976,304 [GpuiFast::Window] Boiler service
+13996 570x600 at 0,250 [CabinetWClass] Documents - File Explorer
+6300 776x736 at 572,181 [GpuiFast::Window] Private Home Hub
+7652 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+1336 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+6300 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+6300 362x172 at 1548,564 [GpuiFast::Window] For you
+6300 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+6300 362x172 at 1548,200 [GpuiFast::Window] Weather
+7652 1920x1080 at 0,0 [Progman] Program Manager
