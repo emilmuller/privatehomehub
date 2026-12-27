@@ -275,7 +275,14 @@ impl AtAddress {
                 self.say(AddressState::Fails { leads_elsewhere: leads_here == Some(false) }, expires);
             }
             let is_new = !has_worked && began.elapsed() < NEW;
-            sleep(if leads_here == Some(true) { LOOKS } else if is_new { LOOKS_AT_FIRST } else { LOOKS_AGAIN }).await;
+            sleep(if leads_here == Some(true) {
+                LOOKS
+            } else if is_new {
+                LOOKS_AT_FIRST
+            } else {
+                LOOKS_AGAIN
+            })
+            .await;
         }
     }
 
@@ -390,5 +397,40 @@ impl Lookout for AtAddress {
 
     fn look<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Notice>> {
         Box::pin(async { self.notices(asked).await.map_err(|error| error.to_string()) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::tz::TimeZone;
+    use uuid::Uuid;
+
+    use super::*;
+
+    #[test]
+    fn administrators_hear_of_an_address_that_does_not_work() {
+        let began: Timestamp = "2027-01-10T12:00:00Z".parse().unwrap();
+        let expires = began + SignedDuration::from_hours(24 * 30);
+        let known = KnownAddress { from: None, now: Some("https://home.tail1234.ts.net".into()), before: None };
+        let said = |known: &KnownAddress, state: AddressState, minutes| {
+            let now = Now { state, since: began, expires: Some(expires) };
+            let at = began + SignedDuration::from_mins(minutes);
+            let asked = Asked { user: Uuid::nil(), person: Uuid::nil(), now: at, zone: TimeZone::UTC, clock_24: true };
+            notices(known, &now, &asked).into_iter().map(|notice| notice.title).collect::<Vec<_>>()
+        };
+        let (days, fails) = (24 * 60, || AddressState::Fails { leads_elsewhere: false });
+        assert!(said(&known, AddressState::Works, 0).is_empty());
+        // The computer with the hub may only be starting again.
+        assert!(said(&known, fails(), 10).is_empty());
+        assert_eq!(said(&known, fails(), 40), ["Your home's web address isn't working"]);
+        assert_eq!(said(&known, AddressState::Works, 25 * days), ["Sign in to Tailscale again"]);
+        let sign_in = AddressState::SignIn { url: "https://login.tailscale.com/a/1".into() };
+        assert_eq!(said(&known, sign_in.clone(), 0), ["Your home's web address has stopped working"]);
+        // Whoever sets one up for the first time sees that for themselves.
+        assert!(said(&KnownAddress { now: None, ..known.clone() }, sign_in, 0).is_empty());
+
+        let moved = KnownAddress { before: Some(("https://cottage.tail1234.ts.net".into(), began)), ..known };
+        assert_eq!(said(&moved, AddressState::Works, days), ["Your home's web address has changed"]);
+        assert!(said(&moved, AddressState::Works, 15 * days).is_empty());
     }
 }

@@ -7,9 +7,9 @@ use anyhow::Context;
 use axum::Router;
 use hub_homes::{About, Chosen, HowFar};
 use hub_messages::{ForGuests, SERVERS};
-use hub_web_address::WebAddress;
 use hub_protocol::{APPS_PORT, DEFAULT_PORT};
 use hub_release::{RELEASES, Source};
+use hub_web_address::WebAddress;
 use sqlx::postgres::PgConnectOptions;
 
 const LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), DEFAULT_PORT);
@@ -241,7 +241,13 @@ impl Config {
             return Ok(None);
         }
         let mut arguments = vec![format!("--listen={listen}"), format!("--apps-listen={apps_listen}")];
-        for (name, folder) in [("data", data), ("postgres-programs", postgres_programs), ("models", models), ("funnel", funnel), ("site", site)] {
+        for (name, folder) in [
+            ("data", data),
+            ("postgres-programs", postgres_programs),
+            ("models", models),
+            ("funnel", funnel),
+            ("site", site),
+        ] {
             if let Some(folder) = folder {
                 arguments.push(format!("--{name}={}", std::path::absolute(folder)?.display()));
             }

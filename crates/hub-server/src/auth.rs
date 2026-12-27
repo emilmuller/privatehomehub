@@ -16,8 +16,8 @@ use hub_live::To;
 use hub_protocol::{
     CodeFinish, CodeLoginStarted, CodeStart, CodeStarted, DeviceKind, InspectLink, LinkDetails, LinkPurpose,
     LoginFinish, LoginStart, LoginStarted, Me, NewDevice, NewPasswordFinish, NewPasswordStart, NewPasswordStarted,
-    PasswordState, ProblemCode, Proof, RegisterFinish, RegisterStart, RegisterStarted, Role,
-    SignedIn as SignedInReply, clean_name, normalize_username,
+    PasswordState, ProblemCode, Proof, RegisterFinish, RegisterStart, RegisterStarted, Role, SignedIn as SignedInReply,
+    clean_name, normalize_username,
 };
 use hub_vault::{NewAccount, NewPassword};
 use hub_web::{ApiError, SignedIn};
@@ -390,11 +390,7 @@ async fn login_finish(State(app): State<App>, Json(body): Json<LoginFinish>) -> 
 }
 
 /// Who it is, if they know the password or the code, and where they are.
-async fn prove(
-    app: &App,
-    body: LoginFinish,
-    counts: fn(&Waiting) -> bool,
-) -> Result<(Uuid, CheckedDevice), ApiError> {
+async fn prove(app: &App, body: LoginFinish, counts: fn(&Waiting) -> bool) -> Result<(Uuid, CheckedDevice), ApiError> {
     let waiting = app.logins.take(body.login_id).filter(counts).ok_or_else(wrong_password)?;
     waiting.login.finish(&body.finalization.0).map_err(|_| wrong_password())?;
     let user_id = waiting.user_id.ok_or_else(wrong_password)?;

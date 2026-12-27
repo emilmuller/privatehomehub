@@ -210,11 +210,7 @@ struct Owner {
     wrapped_account_key: Vec<u8>,
 }
 
-async fn check(
-    app: &App,
-    state: DiscoverableAuthentication,
-    body: PasskeyAnswer,
-) -> Result<Owner, ApiError> {
+async fn check(app: &App, state: DiscoverableAuthentication, body: PasskeyAnswer) -> Result<Owner, ApiError> {
     let FoundPasskey { id, user_id, credential, wrapped_account_key } =
         app.vault.passkey(body.person, &body.credential_id.0).await?.ok_or_else(|| {
             tracing::info!("Somebody holds up a passkey that was removed or is for another home");
@@ -232,10 +228,11 @@ async fn check(
             "signature": body.signature,
         },
     }))?;
-    let result = app.passkeys.checks.finish_discoverable_authentication_v2(&answer, state, &credential).map_err(|error| {
-        tracing::warn!("Somebody holds up a passkey that is not right: {error}");
-        no_passkey()
-    })?;
+    let result =
+        app.passkeys.checks.finish_discoverable_authentication_v2(&answer, state, &credential).map_err(|error| {
+            tracing::warn!("Somebody holds up a passkey that is not right: {error}");
+            no_passkey()
+        })?;
     credential.update_credential(&result);
     app.vault.passkey_used(id, &serde_json::to_value(&credential).map_err(ApiError::internal)?).await?;
     Ok(Owner { user_id, wrapped_account_key })

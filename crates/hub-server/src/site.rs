@@ -233,7 +233,8 @@ async fn come(
 ) -> Response {
     let place = place(from, &headers);
     let Some(visit) = behind.site.0.strangers.enter(place) else {
-        return (StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Please wait a moment and try again.").into_response();
+        return (StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Please wait a moment and try again.")
+            .into_response();
     };
     let closes = behind.site.0.open.lock().clone();
     upgrade.max_message_size(MESSAGE).max_frame_size(MESSAGE).on_upgrade(async move |web_socket| {

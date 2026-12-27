@@ -28,8 +28,7 @@ pub const YOUR_HOME: Section =
             Part::of("Location of your home", Icon::Home)
                 .titled("Name")
                 .also("our address, home address, where we live, we moved, adresse, flyttet"),
-            Part::of("Remote access", Icon::Home)
-                .also("away from home, from outside, on vacation, use anywhere, hjemmefra"),
+            Part::of("Remote access", Icon::Home).also("away from home, from outside, use anywhere, hjemmefra"),
             Part::of("Web address", Icon::Home)
                 .also("link to my home, url, domain, tailscale, funnel, cloudflare tunnel, reverse proxy, nettadresse"),
             Part::of("Browser access", Icon::Home)

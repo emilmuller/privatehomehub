@@ -66,8 +66,7 @@ use crate::{
     relay::Relay,
     restore::Restore,
     secrets::Secrets,
-    set_up,
-    sign_ins,
+    set_up, sign_ins,
     site::Site,
     space,
     start_by_itself::StartByItself,
@@ -411,12 +410,20 @@ impl App {
                 address,
                 vault: databases.vault.clone(),
                 live: live.clone(),
-                program: config.funnel.clone().or_else(|| hub_keeper::beside(&hub_keeper::file_name(hub_keeper::FUNNEL))),
+                program: config
+                    .funnel
+                    .clone()
+                    .or_else(|| hub_keeper::beside(&hub_keeper::file_name(hub_keeper::FUNNEL))),
                 folder: data.join("tailscale"),
                 listens_at: ground.apps_address,
                 given: config.apps_addresses.first().map(|address| address.trim_end_matches('/').to_owned()),
             })?,
-            site: Site::new(config.site.clone().or_else(|| hub_keeper::beside(hub_keeper::SITE)), ground.tls.clone(), databases.vault.clone(), live.clone()),
+            site: Site::new(
+                config.site.clone().or_else(|| hub_keeper::beside(hub_keeper::SITE)),
+                ground.tls.clone(),
+                databases.vault.clone(),
+                live.clone(),
+            ),
             live: live.clone(),
             files,
             backups,
@@ -488,11 +495,7 @@ impl App {
         notices.add(self.web_address.clone());
         notices.add(space::DiskSpace::new(vault.clone(), self.backups.clone()));
         notices.add(set_up::SetUp { home: self.home.clone(), vault: vault.clone() });
-        notices.add(sign_ins::SignIns {
-            vault: vault.clone(),
-            logins: self.logins.clone(),
-            live: self.live.clone(),
-        });
+        notices.add(sign_ins::SignIns { vault: vault.clone(), logins: self.logins.clone(), live: self.live.clone() });
         notices.add(emergency::EmergencyRequests { vault: vault.clone(), home: self.home.clone() });
         notices.add(hub_backup::Watch { backups: self.backups.clone(), vault: vault.clone() });
         notices.add(CrashNotices { crashes: self.crashes.clone(), vault: vault.clone() });
