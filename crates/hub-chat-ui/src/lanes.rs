@@ -168,7 +168,7 @@ impl Lanes<'_> {
     /// How much of a lane is for the name of whoever it is.
     fn names(&self) -> Pixels {
         match self.kind {
-            Kind::Whole => (self.room * 0.32).clamp(wide(148.), wide(300.)),
+            Kind::Whole => (self.room * 0.32).clamp(wide(172.), wide(300.)),
             Kind::Strip => (self.room * 0.5).clamp(wide(170.), wide(360.)),
         }
     }
