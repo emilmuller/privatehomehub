@@ -1,0 +1,33 @@
+name: Carry the web app
+
+# For one time: puts what the workflow "Web app" has built on this branch, for a computer without GitHub's own tool.
+on:
+  push:
+    branches: [claude/project-thread-yls8xs]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  carry:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: web
+          path: /tmp/web
+          run-id: 52042808468
+          github-token: ${{ github.token }}
+      - run: |
+          ls -lR /tmp/web
+          mkdir web
+          cp "$(find /tmp/web -name homehub-site.tar | head -1)" web/
+          cp "$(find /tmp/web -path '*x86_64-pc-windows-msvc*' -name homehub-funnel.exe | head -1)" web/
+          sha256sum web/*
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add -f web
+          git commit -m "Put the web app here for one time"
+          git push origin HEAD:claude/project-thread-yls8xs
