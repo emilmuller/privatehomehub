@@ -101,7 +101,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use futures::future::BoxFuture;
@@ -366,7 +366,8 @@ impl Shared {
     }
 
     /// Asks one after the other until somebody answers, for jobs that nobody watches. When none of them is there, the
-    /// first one says what is wrong. People can read what it was for, and exactly what was asked.
+    /// first one says what is wrong, after a second try if that usually passes. People can read what it was for, and exactly
+    /// what was asked.
     async fn reply_in_turn(
         &self,
         line: &[Candidate],
@@ -375,6 +376,7 @@ impl Shared {
     ) -> Result<(Candidate, Reply, Uuid), AskError> {
         let mut failed = HashSet::new();
         let mut problem = AskError::NoModel;
+        let mut has_waited = false;
         loop {
             let absence = |candidate: &Candidate| match failed.contains(&candidate.choice.name) {
                 true => Some(Absence::Failed),
@@ -384,6 +386,12 @@ impl Shared {
                 Some(turn) => turn.who,
                 None if failed.is_empty() && !line.is_empty() => &line[0],
                 None => {
+                    if let Some(moment) = a_moment(&problem).filter(|_| !has_waited) {
+                        tokio::time::sleep(moment).await;
+                        has_waited = true;
+                        failed.clear();
+                        continue;
+                    }
                     // Without any model, nothing was tried.
                     if !line.is_empty() {
                         self.note_problem(occasion, problem.to_string()).await;
@@ -466,6 +474,12 @@ pub enum AskError {
     Ai(#[from] hub_ai::Error),
     #[error("the model wrote too much, so its answer was cut off")]
     CutOff,
+}
+
+/// How long to wait before the second try. None if that would be no use, or takes too long for a short answer.
+fn a_moment(problem: &AskError) -> Option<Duration> {
+    let AskError::Ai(hub_ai::Error::Unavailable { retry_after, .. }) = problem else { return None };
+    Some(retry_after.unwrap_or(Duration::from_secs(2))).filter(|moment| *moment <= Duration::from_secs(10))
 }
 
 /// The AI of the hub, for everybody. Cheap to clone.

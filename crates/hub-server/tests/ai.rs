@@ -658,6 +658,28 @@ async fn another_model_steps_in_when_one_has_no_credit() {
     hub.running.stop().await.unwrap();
 }
 
+/// Nobody watches these, so nobody would ask again.
+#[tokio::test]
+async fn a_short_question_is_asked_again_if_the_model_was_busy() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let was_busy = AtomicBool::new(false);
+    let model = model(&emil, 100_000, move |seen| match seen.last() {
+        last if last.contains("Is there something to get ready") && !was_busy.swap(true, Ordering::SeqCst) => {
+            Say { error: Some((529, "Overloaded")), ..Say::default() }
+        }
+        _ => say("nothing"),
+    })
+    .await;
+    let looks =
+        || model.seen.lock().iter().filter(|seen| seen.to_string().contains("Is there something to get")).count();
+    let nobody = HouseholdAutonomy { shared: at(Autonomy::OnlyWhenAsked), ..HouseholdAutonomy::default() };
+    emil.ai().choose_household_autonomy(&nobody).await.unwrap();
+    assert!(!emil.ai().look_around().await.unwrap().found);
+    assert_eq!(looks(), 2);
+    hub.running.stop().await.unwrap();
+}
+
 /// Every provider has bad days. What was asked for still happens, all of it, and nothing of it twice.
 #[tokio::test]
 async fn it_gets_a_job_done_however_often_an_answer_fails() {
