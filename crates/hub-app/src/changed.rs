@@ -95,7 +95,7 @@ fn changed_thing(at: usize, thing: &ChangedThing, audience: Option<Audience>, no
     let there = thing.id.filter(|_| now.is_there(thing));
     let way = there.zip(audience).and_then(|(id, audience)| {
         let (source, kind) = (thing.source().to_owned(), thing.kind.clone());
-        Reference { source, id, kind, part: None, at: None, audience }.way(cx)
+        Reference { source, id, kind, part: None, at: None, audience, spot: None }.way(cx)
     });
     let name = match way {
         Some(go) => {

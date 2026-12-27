@@ -206,6 +206,7 @@ pub mod tests {
             at: None,
             text: String::new(),
             outside: false,
+            version: None,
         }
     }
 

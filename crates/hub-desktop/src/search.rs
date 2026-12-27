@@ -39,7 +39,7 @@ use hub_pages_ui::{
     Leaves, account_menu,
     behind::Behind,
     dock::Entry,
-    leads,
+    leads, open_profile,
     sections::{all_places, creates, on_places, sections},
 };
 use hub_screens_ui::Screens;
@@ -47,7 +47,10 @@ use hub_ui::{
     ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Menu, Profile, Scrolls, Style, StyledText, high,
     progress_ring, shortcut, smooth,
 };
-use hub_views::search::{FILTERS, fits, is_said_to_somebody, names_photos};
+use hub_views::{
+    called::{Fit, Typed},
+    search::{FILTERS, is_said_to_somebody, names_photos},
+};
 use hub_widgets_ui::{Offer, show_gallery};
 
 use crate::{
@@ -92,6 +95,15 @@ const FILTERS_HIGH: Pixels = px(35.);
 const FOOT: Pixels = px(48.);
 /// Left and right of everything in the list.
 const BESIDE: f32 = 6.;
+
+/// What is not on a page, with what else people call it.
+const PROFILE: (&str, &str) = (
+    "Your profile",
+    "profile picture, photo of me, my photo, my name, change my name, my birthday, my phone number, profilbilde",
+);
+const SWITCH_USER: (&str, &str) = ("Switch user", "another user, sign in as someone else, change account, bytt bruker");
+const SIGN_OUT: (&str, &str) = ("Sign out", "log out, logout, logg ut");
+const SHORTCUTS: (&str, &str) = ("Keyboard shortcuts", "hotkeys, keys, hurtigtaster");
 
 /// What stands over everything that the hub found.
 const RESULTS: &str = "Results";
@@ -210,6 +222,8 @@ struct Finder {
     apps: Vec<Entry>,
     /// Where to go and what to make, as far as it fits what is typed.
     known: Vec<Group>,
+    /// Whether the first of them is what somebody means, however they said it.
+    is_known: bool,
     results: Results,
     to_add: Entity<ToAdd>,
     /// Somebody chose the line that adds something, and sees all of that now.
@@ -283,6 +297,7 @@ impl Finder {
             leaves: leaves::all(),
             apps: Vec::new(),
             known: Vec::new(),
+            is_known: false,
             results: Results::default(),
             to_add,
             opens_to_add: false,
@@ -311,7 +326,7 @@ impl Finder {
     /// Looks for what somebody typed, everywhere at once.
     fn look(&mut self, cx: &mut Context<Self>) {
         let words = self.words.read(cx).value().trim().to_owned();
-        let small = words.to_lowercase();
+        let (small, typed) = (words.to_lowercase(), Typed::new(&words));
         (self.chosen, self.has_moved, self.opens_to_add, self.takes_when_read) = (0, false, false, false);
         self.scroll.scroll_to_item(0);
         self.asking.clear();
@@ -323,10 +338,13 @@ impl Finder {
             return self.offer(cx);
         }
         let known = [places(cx), can_be_made(cx), more(self.from, cx), settings_and_hidden(cx)];
-        let mut known: Vec<Hit> = known.into_iter().flat_map(|group| group.hits).collect();
-        known.retain(|hit| fits(&hit.title, &small).is_some());
-        known.sort_by_key(|hit| fits(&hit.title, &small));
+        let hits = known.into_iter().flat_map(|group| group.hits);
+        let mut known: Vec<(Fit, Hit)> =
+            hits.filter_map(|hit| Some((typed.fits(&hit.title, &hit.also)?, hit))).collect();
+        known.sort_by_key(|(fit, _)| *fit);
         known.truncate(PLACES);
+        self.is_known = known.first().is_some_and(|(fit, _)| *fit <= Fit::Means);
+        let known = known.into_iter().map(|(_, hit)| hit).collect();
         self.apps.clear();
         self.known = if self.filter == 0 { vec![Group::new("Go to", known)] } else { Vec::new() };
         self.ask_hub(cx);
@@ -513,16 +531,16 @@ impl Finder {
         groups.extend(others);
         groups.retain(|group| !group.hits.is_empty());
 
-        let mut known = self.known.iter().flat_map(|group| &group.hits);
-        let is_place = known.any(|hit| hit.title.to_lowercase() == words.to_lowercase());
-        let is_first = is_said_to_somebody(&words) && !is_place;
+        let is_first = is_said_to_somebody(&words) && !(self.is_known && self.filter == 0);
         let at = if is_first { 0 } else { groups.len() };
         let mut ask = Hit::new(Icon::Assistant, format!("Ask your assistant: {words}"), "", |_, _| {});
         ask.is_accent = true;
         groups.insert(at, Group { question: Some(words), ..Group::new("", vec![ask]) });
         // What it adds stands right beside that. The filters are for whoever looks for something.
         if let Some((add, goes_first)) = self.to_add(cx).filter(|_| self.filter == 0) {
-            groups.insert(if goes_first { 0 } else { at + usize::from(is_first) }, add);
+            // The name of something can sound like a time, such as "quiet at night" for the quiet hours.
+            let place = if goes_first { usize::from(self.is_known) } else { at + usize::from(is_first) };
+            groups.insert(place.min(groups.len()), add);
         }
         groups
     }
@@ -791,9 +809,13 @@ fn attention(cx: &mut App) -> Option<Hit> {
 fn places(cx: &mut App) -> Group {
     let hits = apps::all(cx).into_iter().enumerate().map(|(index, entry)| {
         // The first ones have a number. The others say what they are for.
+        let also = match hub_pages_ui::sections::section(&entry.key) {
+            Some(section) => called(section),
+            None => entry.about.clone(),
+        };
         let note = if index < 9 { shortcut(&format!("Ctrl+{}", index + 1)).into() } else { entry.about };
         let key = entry.key;
-        Hit::apart(entry.icon, entry.name, note, move |cx| leads::open(&key, cx)).place()
+        Hit::apart(entry.icon, entry.name, note, move |cx| leads::open(&key, cx)).place().also(also)
     });
     Group { look: Look::Apps, ..Group::new("Apps", hits.collect()) }
 }
@@ -809,10 +831,15 @@ fn can_be_made(cx: &mut App) -> Group {
         for one in std::iter::once(first).chain(section.more.iter().copied()) {
             let id = section.id;
             let make = move |cx: &mut App| go_to_and(id, move |window, cx| (one.make)(window, cx), cx);
-            hits.push(Hit::apart(section.icon, one.name, section.name_here(cx), make).place());
+            hits.push(Hit::apart(section.icon, one.name, section.name_here(cx), make).place().also(one.also));
         }
     }
     Group::new("Create", hits)
+}
+
+/// What people call a page, and what it is for.
+fn called(section: &Section) -> SharedString {
+    format!("{}, {}", section.also, section.about).into()
 }
 
 fn my_sections(cx: &App) -> Vec<&'static Section> {
@@ -825,26 +852,26 @@ fn more(from: Option<AnyWindowHandle>, cx: &mut App) -> Group {
     for section in my_sections(cx).into_iter().filter(|section| section.unlisted) {
         let id = section.id;
         let go = move |cx: &mut App| hub_app::go_to(id, cx);
-        more.push(Hit::apart(section.icon, section.name, "", go).place());
+        more.push(Hit::apart(section.icon, section.name, "", go).place().also(called(section)));
     }
     for name in window_sets(cx) {
         let title = format!("Open “{name}”");
         let open = move |cx: &mut App| open_window_set(&name, cx);
         more.push(Hit::apart(Icon::Named("window-set"), title, "Saved layout", open));
     }
-    let mut command = |icon, title: &'static str, keys: &str, open: fn(&mut Window, &mut App)| {
-        more.push(Hit::new(icon, title, shortcut(keys), open));
+    let mut command = |icon, title: &'static str, keys: &str, also: &'static str, open: fn(&mut Window, &mut App)| {
+        more.push(Hit::new(icon, title, shortcut(keys), open).also(also));
     };
     if from.is_some_and(|window| shown_in(window.window_id(), cx).is_some()) {
-        command(Icon::Window, "Duplicate window", "Ctrl+Shift+N", show_twice);
+        command(Icon::Window, "Duplicate window", "Ctrl+Shift+N", "", show_twice);
     }
-    command(Icon::Undo, "Reopen closed tab", "Ctrl+Shift+T", |_, cx| bring_back(cx));
+    command(Icon::Undo, "Reopen closed tab", "Ctrl+Shift+T", "", |_, cx| bring_back(cx));
     if window_count(cx) > 0 && from.is_some() {
-        command(Icon::Panel, "Merge all windows", "", gather);
-        command(Icon::Named("window-set"), "Save window layout", "", window_menu::remember);
+        command(Icon::Panel, "Merge all windows", "", "too many windows", gather);
+        command(Icon::Named("window-set"), "Save window layout", "", "", window_menu::remember);
     }
-    command(Icon::Named("keyboard"), "Keyboard shortcuts", "Ctrl+/", crate::shortcuts::show);
-    command(Icon::SignOut, "Sign out", "", |_, cx| desk::sign_out(cx));
+    command(Icon::Named("keyboard"), SHORTCUTS.0, "Ctrl+/", SHORTCUTS.1, crate::shortcuts::show);
+    command(Icon::SignOut, SIGN_OUT.0, "", SIGN_OUT.1, |_, cx| desk::sign_out(cx));
     Group::new("More", more)
 }
 
@@ -852,14 +879,16 @@ fn more(from: Option<AnyWindowHandle>, cx: &mut App) -> Group {
 /// name, so that nobody has to go through them before that.
 fn settings_and_hidden(cx: &mut App) -> Group {
     let mine = my_sections(cx);
-    let mut parts = vec![Hit::new(Icon::PersonAdd, "Switch user", "", leaves::switch_user)];
+    let profile = Hit::new(Icon::Person, PROFILE.0, "", |_, cx| open_profile(cx)).also(PROFILE.1);
+    let another = Hit::new(Icon::PersonAdd, SWITCH_USER.0, "", leaves::switch_user).also(SWITCH_USER.1);
+    let mut parts = vec![profile, another];
     if leaves::can_lock(cx) {
         parts.push(Hit::new(Icon::Lock, "Lock", "", |_, cx| desk::lock(cx)));
     }
     for section in mine.iter().filter(|section| section.setting) {
         let id = section.id;
         let go = move |cx: &mut App| hub_app::go_to(id, cx);
-        parts.push(Hit::apart(section.icon, section.name, "Settings", go).place());
+        parts.push(Hit::apart(section.icon, section.name, "Settings", go).place().also(called(section)));
     }
     let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
     for section in &mine {
@@ -872,7 +901,7 @@ fn settings_and_hidden(cx: &mut App) -> Group {
                 true => format!("Settings › {}", section.name).into(),
                 false => section.name_here(cx),
             };
-            parts.push(Hit::apart(part.icon, part.name, place, go));
+            parts.push(Hit::apart(part.icon, part.name, place, go).also(part.also));
         }
     }
     for place in all_places(cx).into_iter().filter(|place| place.is_hidden) {
@@ -1040,5 +1069,50 @@ mod tests {
         assert_eq!([down(0), down(1), down(2), down(6), down(8), down(9)], [1, 2, 7, 8, 9, 0]);
         assert_eq!([up(0), up(1), up(4), up(8), up(9)], [9, 0, 1, 3, 7]);
         assert_eq!(next_line(&[], 0, true), 0);
+    }
+
+    /// Everything that the search knows by a name, with what else people call it. What the AI made is not among them, such
+    /// as the to-do lists.
+    fn all_named() -> Vec<(&'static str, String)> {
+        hub_pages_ui::is_on(crate::device::this());
+        let named = sections().flat_map(|section| {
+            let page = (section.name, format!("{}, {}", section.also, section.about));
+            let creates = section.create.iter().chain(section.more).map(|one| (one.name, one.also.to_owned()));
+            let parts = section.parts_for(true).map(|part| (part.name, part.also.to_owned()));
+            std::iter::once(page).chain(creates).chain(parts).collect::<Vec<_>>()
+        });
+        let others = [PROFILE, SWITCH_USER, SIGN_OUT, SHORTCUTS].map(|(name, also)| (name, also.to_owned()));
+        named.chain(others).collect()
+    }
+
+    /// How many of these phrases lead to what somebody means among the first ones, in percent.
+    fn score(name: &str, phrases: &str) -> usize {
+        let named = all_named();
+        let phrases: Vec<_> = phrases.lines().filter_map(|line| line.split_once(" | ")).collect();
+        let is_found = |(typed, wanted): &&(&str, &str)| {
+            let query = Typed::new(typed);
+            let mut found: Vec<_> =
+                named.iter().filter_map(|(name, also)| Some((query.fits(name, also)?, *name))).collect();
+            found.sort_by_key(|(fit, _)| *fit);
+            let shown: Vec<_> = found.iter().take(PLACES).map(|(_, name)| *name).collect();
+            let is_there = wanted.split(", ").any(|wanted| shown.contains(&wanted));
+            if !is_there {
+                println!("{name}: {typed:?} finds {shown:?}, not {wanted}");
+            }
+            is_there
+        };
+        let right = phrases.iter().filter(is_found).count();
+        println!("{name}: {right} of {}\n", phrases.len());
+        100 * right / phrases.len()
+    }
+
+    /// Prints what is not found: `cargo test -p hub-desktop people_find -- --nocapture`.
+    #[test]
+    fn people_find_things_by_their_own_words() {
+        let practice = score("practice", include_str!("search/practice.txt"));
+        let held_back = score("held back", include_str!("search/held_back.txt"));
+        // Words that nobody has written down are for the hub, which knows what they mean. Raise these when the score goes
+        // up, so that it never goes down again.
+        assert!(practice >= 98 && held_back >= 23, "{practice} % and {held_back} %");
     }
 }

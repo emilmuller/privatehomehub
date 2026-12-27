@@ -45,7 +45,7 @@ pub struct HubHere {
 static DEVICE: OnceLock<Device> = OnceLock::new();
 
 /// Says which device this is. Only the first one counts.
-pub(crate) fn is(device: Device) {
+pub fn is(device: Device) {
     if DEVICE.set(device).is_err() {
         tracing::error!("this program is on one device already");
     }

@@ -11,8 +11,8 @@ use futures::{channel::oneshot, future::BoxFuture};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, AsyncApp, Context, Entity, Pixels, Point, ScrollHandle, SharedString, Size, Task,
-    Window, div, px,
+    AnyView, AnyWindowHandle, App, AsyncApp, ClipboardItem, Context, Entity, Pixels, Point, ScrollHandle, SharedString,
+    Size, Task, Window, div, px,
 };
 use hub_app::{
     Account, Loaded, ToShare, failure, go_to_screen_called, gone, on_any_change, on_fetch_again, online, open_address,
@@ -31,6 +31,7 @@ use hub_ui::{
     ActiveStyle, Asked, Button, Icon, InView, Kind, Notice, OnGlass, PAGE_EDGE, PAGE_WIDTH, Scrolls, StyledText, Sure,
     Tone, glass, motion::Appears, open_dialog, page_column, wide,
 };
+use hub_words::shortened;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -93,6 +94,9 @@ pub enum Room {
     /// A widget on the desktop, see [`ProgramWidget`](crate::ProgramWidget).
     Widget,
 }
+
+/// So many letters of what was copied are enough to know that it is the right thing.
+const MOST_COPIED: usize = 60;
 
 /// How long everything on a widget stays where it is after somebody has ticked something. They may want to tick the next
 /// one as well, or take it back.
@@ -324,7 +328,17 @@ impl Live {
 
     /// Asks the hub what the screen looks like now.
     fn look_again(&mut self, cx: &mut Context<Self>) -> Task<()> {
-        let answer = self.fetch(Touch::default(), None, cx);
+        let resumes = self.shown == 0 && self.state.is_empty();
+        self.fetch_look(Touch { resumes, ..Touch::default() }, cx)
+    }
+
+    /// Shows it with what somebody has just picked or set.
+    fn look_with_this(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        self.fetch_look(Touch { picks: true, ..Touch::default() }, cx)
+    }
+
+    fn fetch_look(&mut self, touch: Touch, cx: &mut Context<Self>) -> Task<()> {
+        let answer = self.fetch(touch, None, cx);
         // Nobody has asked for anything there. What it showed before stays to be seen.
         if self.program.room == Room::Widget {
             return cx.spawn(async move |_, _| drop(answer.await));
@@ -364,7 +378,7 @@ impl Live {
 
     /// If somebody has to say yes first, they are asked in this window, and nothing has happened before they do.
     fn fetch(&mut self, touch: Touch, asks_in: Option<AnyWindowHandle>, cx: &mut Context<Self>) -> Task<Outcome> {
-        let acts = touch.act.is_some();
+        let (acts, resumes) = (touch.act.is_some(), touch.resumes);
         let (mut asked, mut answer) = self.send_on(touch.clone(), cx);
         cx.spawn(async move |this, cx| {
             loop {
@@ -374,7 +388,15 @@ impl Live {
                 }
                 let question = answered.as_ref().ok().and_then(|look| look.asks.clone());
                 let Some(question) = question else {
-                    let taken = this.update(cx, |this, cx| this.take(asked, acts, answered, cx));
+                    let taken = this.update(cx, |this, cx| {
+                        if let Ok(look) = &answered
+                            && resumes
+                            && this.state.is_empty()
+                        {
+                            this.state = look.state.clone();
+                        }
+                        this.take(asked, acts, answered, cx)
+                    });
                     return taken.unwrap_or(Ok(None));
                 };
                 // A widget has no room for a question. It is asked on the page, where they press it again.
@@ -590,7 +612,8 @@ impl Live {
             }
             Act::Set { to, forget } => {
                 self.state.retain(|name, _| !forget.contains(name));
-                self.remember(to.clone(), cx);
+                // What was filled in goes along, like with every other act.
+                self.remember(to.clone().into_iter().chain(values).collect(), cx);
             }
             Act::Form(form) => {
                 let title = form.title.clone().or_else(|| form.button.clone()).unwrap_or_default();
@@ -620,6 +643,11 @@ impl Live {
             }
             Act::Share { id, name } => share(ToShare::new(THINGS, id, name.clone()), window, cx),
             Act::Open(thing) => open_thing(thing, window, cx),
+            Act::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                // The label can say anything, so they see what it is.
+                self.say(format!("Copied “{}”", shortened(text, MOST_COPIED)).into(), Tone::Success, cx);
+            }
         }
     }
 
@@ -691,7 +719,7 @@ impl Live {
     /// Changes what the screen remembers and shows it again.
     pub(crate) fn remember(&mut self, changes: Map<String, Value>, cx: &mut Context<Self>) {
         self.state.extend(changes);
-        self.look_again(cx).detach();
+        self.look_with_this(cx).detach();
         cx.notify();
     }
 
@@ -705,7 +733,7 @@ impl Live {
     }
 
     fn follow_slide(&mut self, cx: &mut Context<Self>) {
-        let (told, answer) = (self.state.clone(), self.look_again(cx));
+        let (told, answer) = (self.state.clone(), self.look_with_this(cx));
         cx.spawn(async move |this, cx| {
             answer.await;
             let _ = this.update(cx, |this, cx| {

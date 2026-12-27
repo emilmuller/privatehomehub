@@ -1473,6 +1473,17 @@ impl Books {
         Ok(kept.into_iter().collect())
     }
 
+    /// What this program keeps in each of these places, if it does.
+    pub async fn kept_in(&self, places: &[&str], program: &str) -> Result<HashMap<String, String>> {
+        let kept: Vec<(String, String)> =
+            sqlx::query_as("select place, value from programs_keep where place = any($1) and program = $2")
+                .bind(places)
+                .bind(program)
+                .fetch_all(&self.pool)
+                .await?;
+        Ok(kept.into_iter().collect())
+    }
+
     pub async fn keep_for_program(&self, place: &str, keep: &Keep) -> Result<()> {
         sqlx::query(
             "insert into programs_keep (place, program, value) values ($1, $2, $3)
