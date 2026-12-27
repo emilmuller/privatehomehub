@@ -2,8 +2,9 @@
 //!
 //! [`ahead`] is what comes next, [`plans`] what a day is made of, [`schedule`] who is busy when, [`repeats`] how something
 //! repeats, and [`reminders`] when to say something about it.
-//! [`changes`] is about events that somebody makes or moves, [`moving`] about how they are drawn and moved, [`guests`] about whom to tell, [`title`] about
-//! events that somebody types as a sentence, and [`around`] about other places.
+//! [`changes`] is about events that somebody makes or moves, [`moving`] about how they are drawn and moved, [`guests`]
+//! about whom to tell, [`title`] about events that somebody types as a sentence, [`around`] about other places, and [`zones`]
+//! about events in other time zones.
 
 use std::{
     collections::HashMap,
@@ -31,6 +32,7 @@ pub mod repeats;
 pub mod schedule;
 pub mod title;
 mod words;
+pub mod zones;
 
 /// The days an occurrence touches, the last one included.
 pub fn days(occurrence: &Occurrence, zone: &TimeZone) -> (Date, Date) {
