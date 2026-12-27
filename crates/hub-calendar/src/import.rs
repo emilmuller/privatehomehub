@@ -51,7 +51,7 @@ impl Calendars {
     pub(crate) async fn drop_copies(&self, viewer: Uuid, connected: &Store, calendar: Uuid) -> Result<()> {
         let rows = connected.events_of(calendar).await?;
         let names: HashSet<String> = rows.iter().filter(|row| row.series_id.is_none()).map(ics::uid).collect();
-        let mut stores = vec![Store::open(self.private.open(viewer).await?.home, Audience::Private).await?];
+        let mut stores = vec![Store::new(self.private.open(viewer).await?.home, Audience::Private)];
         if connected.audience != Audience::Private {
             stores.push(connected.clone());
         }

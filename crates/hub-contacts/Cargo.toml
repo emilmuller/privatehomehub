@@ -19,7 +19,6 @@ hub-live.workspace = true
 hub-logos.workspace = true
 hub-media.workspace = true
 hub-migrations.workspace = true
-hub-notice.workspace = true
 hub-protocol.workspace = true
 hub-sites.workspace = true
 hub-vision.workspace = true

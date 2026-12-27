@@ -1,63 +1,41 @@
--- The AI may have made tables with these names, so every column is added on its own.
-create table if not exists to_do_lists (
-    id uuid primary key references entities on delete cascade
+-- The page To-do, which every home has from the first day. The AI may change the page like any other.
+create table to_do_lists (
+    id     uuid primary key references entities on delete cascade,
+    kind   text not null default 'tasks',
+    event  uuid,
+    starts date,
+    ends   date
 );
-alter table to_do_lists add column if not exists kind text not null default 'tasks';
-alter table to_do_lists add column if not exists event uuid;
-alter table to_do_lists add column if not exists starts date;
-alter table to_do_lists add column if not exists ends date;
 
-create table if not exists to_dos (
-    id uuid primary key default uuidv7()
+create table to_dos (
+    id         uuid primary key default uuidv7(),
+    list       uuid references to_do_lists on delete cascade,
+    name       text not null default '',
+    who        uuid references people on delete set null,
+    due        date,
+    time       time,
+    notes      text not null default '',
+    people     uuid[],
+    repeat     jsonb,
+    first_due  date,
+    moved_from date,
+    -- Refers to nothing, because deleting the one that goes on can be undone, and its history has to know it again then.
+    repeat_of  uuid,
+    done_at    timestamptz,
+    done_by    uuid references people on delete set null,
+    created_at timestamptz not null default now(),
+    turns      text not null default 'fair',
+    turn_of    uuid,
+    away       jsonb,
+    by_hand    boolean not null default false,
+    when_away  text
 );
-alter table to_dos add column if not exists list uuid references to_do_lists on delete cascade;
-alter table to_dos add column if not exists name text not null default '';
-alter table to_dos add column if not exists who uuid references people on delete set null;
-alter table to_dos add column if not exists due date;
-alter table to_dos add column if not exists time time;
-alter table to_dos add column if not exists notes text not null default '';
-alter table to_dos add column if not exists people uuid[];
-alter table to_dos add column if not exists repeat jsonb;
-alter table to_dos add column if not exists first_due date;
-alter table to_dos add column if not exists moved_from date;
-alter table to_dos add column if not exists repeat_of uuid;
--- Deleting the one that goes on can be undone, and its history has to know it again then.
-alter table to_dos drop constraint if exists to_dos_repeat_of_fkey;
-alter table to_dos add column if not exists done_at timestamptz;
-alter table to_dos add column if not exists done_by uuid references people on delete set null;
-alter table to_dos add column if not exists created_at timestamptz not null default now();
-alter table to_dos add column if not exists turns text not null default 'fair';
-alter table to_dos add column if not exists turn_of uuid;
-alter table to_dos add column if not exists away jsonb;
-alter table to_dos add column if not exists by_hand boolean not null default false;
-alter table to_dos add column if not exists when_away text;
-create index if not exists to_dos_list_idx on to_dos (list);
-create index if not exists to_dos_due_idx on to_dos (due);
-create index if not exists to_dos_repeat_of_idx on to_dos (repeat_of);
+create index to_dos_list_idx on to_dos (list);
+create index to_dos_due_idx on to_dos (due);
+create index to_dos_repeat_of_idx on to_dos (repeat_of);
 
 -- The trips for which there already was a task to find someone, so that whoever deletes it does not get it again.
-create table if not exists to_do_trips (trip text primary key);
-
--- They once repeated after an interval, and now like the events of the calendar.
-do $$
-begin
-    if exists (select from information_schema.columns
-        where table_schema = 'public' and table_name = 'to_dos' and column_name = 'every') then
-        update to_dos t set repeat = jsonb_build_object('type', 'rule', 'rule', case
-                when months > 0 and months % 12 = 0 then 'FREQ=YEARLY;INTERVAL=' || months / 12
-                when months > 0 then 'FREQ=MONTHLY;INTERVAL=' || months
-                when days % 7 = 0 then 'FREQ=WEEKLY;INTERVAL=' || days / 7
-                else 'FREQ=DAILY;INTERVAL=' || days
-            end)
-        from (
-            select id, (extract(year from every) * 12 + extract(month from every))::int as months,
-                   greatest(extract(day from every), 1)::int as days
-            from to_dos where every is not null
-        ) known where known.id = t.id;
-        alter table to_dos drop column every;
-    end if;
-end
-$$;
+create table to_do_trips (trip text primary key);
 
 comment on table to_do_lists is
     'Lists of what to do, buy or pack. They are all on the page To-do. The name is in entities, which has a row with the same id and the kind list. Delete that one to delete a list with everything on it. The lists in home are for everybody, those in private only for one person. Whatever is a name to tick off, such as gift ideas or books to read, is another list here and needs no screen of its own.';

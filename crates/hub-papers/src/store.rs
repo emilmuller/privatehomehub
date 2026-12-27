@@ -1,4 +1,4 @@
-//! Papers in the private database of one person.
+//! The papers of one person, which only they see.
 
 use hub_home::{Home, HomeConnection, Tables, keep_all};
 use hub_protocol::{
@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{Result, understand::Understood};
 
-static TABLES: Tables = Tables::new(
+pub static TABLES: Tables = Tables::new(
     || sqlx::migrate!(),
     "_paper_migrations",
     &[
@@ -121,9 +121,8 @@ macro_rules! papers {
 impl Store {
     /// Gets the database ready. Cheap after the first time, so it is done for every request: going back to an old
     /// restore point can take the tables away while the hub runs.
-    pub async fn open(home: Home) -> Result<Self> {
-        TABLES.furnish(&home).await?;
-        Ok(Self(home))
+    pub fn new(home: Home) -> Self {
+        Self(home)
     }
 
     async fn connection(&self) -> Result<HomeConnection> {

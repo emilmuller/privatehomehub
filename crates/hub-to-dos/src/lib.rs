@@ -2,7 +2,7 @@
 //! the page To-do. So there is one place that has everything, reminds people of it and lets them sort it, and each part of
 //! the hub that found something shows how it is now.
 //!
-//! What a part finds is only for the person who has to do it, so it goes into their private database. The part chooses the
+//! What a part finds is only for the person who has to do it, so only they see it. The part chooses the
 //! id of the task and keeps it. It [`find`](ToDos::find)s the task as often as it likes, because that changes nothing that
 //! the person has decided: what they have renamed or moved to another day stays that way, and what they have removed never
 //! comes back. With [`look`](ToDos::look) it learns how its tasks are, and [`News`] says when it is time for that.
@@ -116,9 +116,9 @@ pub struct ToDos {
     known: Arc<Mutex<HashMap<Uuid, (Uuid, ThingKind)>>>,
 }
 
-/// Puts the tables of this feature into a database. Whoever opens one does this before the AI can use it.
-pub async fn furnish(home: Home) -> Result<()> {
-    Store::open(home.clone()).await?;
+/// Puts the tables of this feature into the hub's database.
+pub async fn furnish(home: &Home) -> Result<()> {
+    store::TABLES.furnish(home).await?;
     home.leave_out_of_search(&[("to_do_sources", &["*"])]).await?;
     // Whether the task is there says more than what was written down about it, so there is nothing to undo here.
     Ok(home.leave_out_of_changes(&["to_do_sources"]).await?)
@@ -134,7 +134,7 @@ impl ToDos {
     }
 
     async fn own(&self, asking: Asking) -> Result<Store> {
-        Store::open(self.private_homes.open(asking.user).await?.home).await
+        Ok(Store::new(self.private_homes.open(asking.user).await?.home))
     }
 
     /// The lists that this person shares with others. One of their own may be among them by now.
@@ -142,7 +142,7 @@ impl ToDos {
         let mut all = vec![];
         for (audience, home) in self.private_homes.everywhere(&self.family, asking.user, asking.person).await? {
             if audience != Audience::Private {
-                all.push((audience, Store::open(home).await?));
+                all.push((audience, Store::new(home)));
             }
         }
         Ok(all)

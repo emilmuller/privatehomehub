@@ -18,7 +18,6 @@ use hub_client::{
 use hub_home::PrivateHome;
 use hub_index::{Key, OUTSIDE, Reader};
 use jiff::civil::date;
-use sqlx::Executor;
 use uuid::Uuid;
 
 fn calendar(name: &str, audience: Audience) -> NewCalendar {
@@ -188,46 +187,34 @@ async fn tables_that_nobody_knew_of_are_found_too() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let private = private_home(&hub, &emil).await;
-    {
-        let mut connection = private.home.connection().await.unwrap();
-        let tables = "
-            create table wine_cellars (id uuid primary key references entities on delete cascade, shelves integer);
-            create table bottles (
-                id uuid primary key default uuidv7(),
-                cellar uuid not null references wine_cellars on delete cascade,
-                name text not null,
-                tasted date,
-                notes text,
-                price numeric,
-                internal text
-            );";
-        (&mut *connection).execute(tables).await.unwrap();
-        private.home.announce_new_tables(&mut connection).await.unwrap();
-    }
-    private.home.leave_out_of_search(&[("bottles", &["internal"])]).await.unwrap();
-    let mut connection = private.home.connection().await.unwrap();
+    let me = Some(emil.me().await.unwrap().user_id);
+    let tables = "
+        create table wine_cellars (id uuid primary key references entities on delete cascade, shelves integer);
+        create table bottles (
+            id uuid primary key default uuidv7(),
+            cellar uuid not null references wine_cellars on delete cascade,
+            name text not null,
+            tasted date,
+            notes text,
+            price numeric
+        );";
+    hub.assists(me, tables).await;
     let rows = "
         with cellar as (insert into entities (kind, name) values ('wine cellar', 'Under the stairs') returning id),
              more as (insert into wine_cellars (id, shelves) select id, 4 from cellar returning id)
-        select id from more";
-    let cellar: Uuid = sqlx::query_scalar(rows).fetch_one(&mut *connection).await.unwrap();
-    let bottle = "insert into bottles (cellar, name, tasted, notes, price, internal)
-                  values ($1, 'Barolo 2016', '2026-02-03', 'Goes well with mushrooms', 48.5, 'zebra')";
-    sqlx::query(bottle).bind(cellar).execute(&mut *connection).await.unwrap();
-    drop(connection);
+        insert into bottles (cellar, name, tasted, notes, price)
+            select id, 'Barolo 2016', '2026-02-03', 'Goes well with mushrooms', 48.5 from more";
+    hub.assists(me, rows).await;
 
     soon(&emil, "mushrooms", &["Barolo 2016"]).await;
     let found = find(&emil, "mushrooms").await.finds.remove(0);
     assert_eq!((found.kind.as_str(), found.within.as_str()), ("bottles", "Under the stairs, bottles"));
     assert!(found.text.contains("price: 48.5"), "{:?}", found.text);
-    assert_eq!(titles(&emil, "zebra").await, [""; 0]);
     assert_eq!(find(&anna, "mushrooms").await, Finds::default());
 
     // Going back to an earlier time takes it out, and what was there then comes back.
     let point = private.restore_points.create("Before", RestorePointReason::Manual).await.unwrap();
-    let mut connection = private.home.connection().await.unwrap();
-    sqlx::query("update bottles set notes = 'Empty since the wedding'").execute(&mut *connection).await.unwrap();
-    drop(connection);
+    hub.assists(me, "update bottles set notes = 'Empty since the wedding'").await;
     soon(&emil, "wedding", &["Barolo 2016"]).await;
     private.restore_points.restore(point.id).await.unwrap();
     soon(&emil, "mushrooms", &["Barolo 2016"]).await;

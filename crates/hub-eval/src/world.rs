@@ -25,6 +25,7 @@ use hub_client::{
         wiki::{AppliesTo, SaveWikiPage},
     },
 };
+use hub_home::{Home, rooms::Kept};
 use hub_pretend_mail::{PretendMail, Skills};
 use hub_sealed::Theme;
 use hub_server::{Config, Hub};
@@ -630,41 +631,32 @@ impl World {
         );
     }
 
-    /// The home database, as the AI sees it.
-    pub async fn home(&self) -> anyhow::Result<PgConnection> {
-        self.connect("home").await
-    }
-
-    /// Runs statements in the home database.
+    /// Runs statements like the AI does, in what everyone at home shares.
     pub async fn in_home(&self, statements: &str) -> anyhow::Result<()> {
-        sqlx::raw_sql(AssertSqlSafe(statements.to_owned())).execute(&mut self.home().await?).await?;
-        Ok(())
+        runs(self.hub.home(), statements).await
     }
 
-    /// Runs statements in Emil's private database.
+    /// Runs statements in what is private to Emil.
     pub async fn in_private(&self, statements: &str) -> anyhow::Result<()> {
-        let private = self.hub.private_homes().open(self.emil.me().await?.user_id).await?;
-        let mut connection = private.home.connection().await?;
-        sqlx::raw_sql(AssertSqlSafe(statements.to_owned())).execute(&mut *connection).await?;
-        Ok(())
+        runs(&self.private(self.emil.me().await?.user_id).await?, statements).await
     }
 
-    /// Every table of the home database with its rows as JSON.
+    /// Every table that everyone at home shares, with its rows as JSON.
     pub async fn home_tables(&self) -> anyhow::Result<HashMap<String, Vec<Value>>> {
-        tables(&mut self.home().await?).await
+        tables(self.hub.home()).await
     }
 
     pub async fn private_tables(&self) -> anyhow::Result<HashMap<String, Vec<Value>>> {
-        let private = self.hub.private_homes().open(self.emil.me().await?.user_id).await?;
-        let mut connection = private.home.connection().await?;
-        tables(&mut connection).await
+        self.tables_of(self.emil.me().await?.user_id).await
     }
 
-    /// The same for what some of the people at home share.
-    pub async fn tables_of(&self, group: Uuid) -> anyhow::Result<HashMap<String, Vec<Value>>> {
-        let group = self.hub.private_homes().open(group).await?;
-        let mut connection = group.home.connection().await?;
-        tables(&mut connection).await
+    /// The same for what an account or some of the people at home have.
+    pub async fn tables_of(&self, whose: Uuid) -> anyhow::Result<HashMap<String, Vec<Value>>> {
+        tables(&self.private(whose).await?).await
+    }
+
+    async fn private(&self, whose: Uuid) -> anyhow::Result<Home> {
+        Ok(self.hub.private_homes().open(whose).await?.home)
     }
 
     /// Whether some row in the home database has this text, whatever its case.
@@ -773,7 +765,6 @@ impl World {
     async fn connect(&self, database: &str) -> anyhow::Result<PgConnection> {
         // The roles of those that everyone shares have names of their own.
         let role = match database {
-            "home" => "hub_ai",
             "wiki" => "hub_wiki",
             _ => database,
         };
@@ -787,16 +778,7 @@ impl World {
             .username(role)
             .password(&password)
             .database(database);
-        // Nobody can connect for the moment in which a restore point is made.
-        for _ in 0..200 {
-            match PgConnection::connect_with(&options).await {
-                Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("55000") => {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-                other => return Ok(other?),
-            }
-        }
-        bail!("the database {database} stays closed")
+        Ok(PgConnection::connect_with(&options).await?)
     }
 }
 
@@ -863,10 +845,24 @@ fn actions(details: &ConversationDetails) -> Vec<String> {
     calls.map(|(name, input)| format!("- {name} {}", input.chars().take(4000).collect::<String>())).collect()
 }
 
-async fn tables(connection: &mut PgConnection) -> anyhow::Result<HashMap<String, Vec<Value>>> {
+async fn runs(home: &Home, statements: &str) -> anyhow::Result<()> {
+    let room = home.room().await?;
+    let mut connection = room.connection().await?;
+    let mut tx = connection.begin().await?;
+    let begun = room.begins(&mut tx).await?;
+    sqlx::raw_sql(AssertSqlSafe(statements.to_owned())).execute(&mut *tx).await?;
+    match room.keeps(tx, begun).await? {
+        Kept::Yes => Ok(()),
+        _ => bail!("somebody else was first"),
+    }
+}
+
+/// Every table that the AI sees there.
+async fn tables(home: &Home) -> anyhow::Result<HashMap<String, Vec<Value>>> {
+    let room = home.room().await?;
+    let mut connection = room.connection().await?;
     let names = sqlx::query_scalar::<_, String>(
-        "select format('%I.%I', schemaname, tablename) from pg_tables
-         where schemaname not in ('pg_catalog', 'information_schema') and tablename not like '%migrations%'",
+        "select format('%I.%I', schemaname, tablename) from pg_tables where schemaname = 'public'",
     );
     let mut all = HashMap::new();
     for name in names.fetch_all(&mut *connection).await? {

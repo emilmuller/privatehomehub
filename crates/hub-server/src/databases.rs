@@ -1,15 +1,17 @@
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::UNIX_EPOCH};
 
 use anyhow::Context;
-use hub_home::{Circles, Furnish, Home, PrivateHomes, RestorePoints};
-use hub_live::{Live, To};
+use hub_home::{Circles, Home, PrivateHomes, RestorePoints, rooms::Rooms, shared::EVERYBODY};
+use hub_live::Live;
 use hub_postgres::{AccountDatabases, Database, Engine, Snapshots, close_shared_databases};
 use hub_protocol::Audience;
 use hub_vault::Vault;
+use jiff::Timestamp;
 use sqlx::{
     AssertSqlSafe, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
+use uuid::Uuid;
 
 use crate::{config::Config, secrets::Secrets};
 
@@ -34,44 +36,45 @@ pub struct Databases {
     pub libraries: PgPool,
 }
 
-/// What every private database starts with. A feature that keeps private things adds itself here, and to
-/// [`furnish_family`] when it also keeps things for the family.
-fn features(family: &Home) -> Vec<Furnish> {
-    let family = family.clone();
-    vec![
-        Arc::new(|home, audience| Box::pin(async move { Ok(hub_calendar::furnish(home, audience).await?) })),
-        Arc::new(|home, _| Box::pin(async { Ok(hub_contacts::furnish(home).await?) })),
-        // Whoever stands in here for somebody may have another name by now, or have moved in.
-        Arc::new(move |home, _| {
-            let family = family.clone();
-            Box::pin(async move { Ok(home.follow(&family.known(None).await?).await?) })
-        }),
-        Arc::new(|home, _| Box::pin(async move { Ok(hub_tables::take_over_facts(&home).await?) })),
-        Arc::new(|home, _| Box::pin(async move { Ok(hub_features::furnish(&home).await?) })),
-        // The page To-do shows where a task came from, so this is there before it.
-        Arc::new(|home, _| Box::pin(async { Ok(hub_to_dos::furnish(home).await?) })),
-        Arc::new(|home, audience| Box::pin(async move { Ok(hub_screens::move_in(&home, audience).await?) })),
-        Arc::new(|home, _| Box::pin(async { Ok(hub_papers::furnish(home).await?) })),
-        Arc::new(|home, _| Box::pin(async { Ok(hub_notice::furnish(home).await?) })),
-        Arc::new(|home, _| Box::pin(async { Ok(hub_front::furnish(home).await?) })),
-        Arc::new(|home, audience| Box::pin(hub_day::furnish(home, audience))),
-        Arc::new(|home, _| Box::pin(async { Ok(hub_projects::furnish(home).await?) })),
-    ]
+/// What the features keep in the hub's database, once for everybody. The hub does not start without it.
+async fn furnish(home: Home) -> anyhow::Result<()> {
+    hub_calendar::furnish(&home).await?;
+    hub_contacts::furnish(&home).await?;
+    hub_screens::furnish(&home).await?;
+    hub_to_dos::furnish(&home).await?;
+    hub_papers::furnish(&home).await?;
+    hub_projects::furnish(&home).await?;
+    hub_features::furnish(&home).await?;
+    hub_notice::furnish(&home).await?;
+    hub_front::furnish(&home).await?;
+    hub_day::furnish(&home).await?;
+    hub_plugins::furnish(&home).await?;
+    hub_files::furnish(&home).await?;
+    Ok(hub_posts::furnish(&home).await?)
 }
 
-/// The same for the database of the family. The hub does not start without them.
-async fn furnish_family(home: Home) -> anyhow::Result<()> {
-    home.ensure_assistant().await?;
-    hub_calendar::furnish(home.clone(), Audience::Home).await?;
-    hub_contacts::furnish(home.clone()).await?;
-    hub_tables::take_over_facts(&home).await?;
-    hub_features::furnish(&home).await?;
-    hub_to_dos::furnish(home.clone()).await?;
-    if let Err(error) = hub_screens::move_in(&home, Audience::Home).await {
-        tracing::warn!(%error, "the home begins without the screens every home has");
+/// Another one after every update.
+fn this_program() -> String {
+    let made = std::env::current_exe().and_then(std::fs::metadata).and_then(|file| Ok((file.len(), file.modified()?)));
+    match made {
+        Ok((len, at)) => format!("{len} {}", at.duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()),
+        Err(_) => Uuid::now_v7().to_string(),
     }
-    hub_day::furnish(home.clone(), Audience::Home).await?;
-    Ok(hub_projects::furnish(home).await?)
+}
+
+/// What the family begins with, and each person and each group with something of their own.
+async fn move_in(home: Home, audience: Audience) -> anyhow::Result<()> {
+    hub_calendar::move_in(&home, audience).await?;
+    Ok(hub_screens::move_in(&home, audience).await?)
+}
+
+/// Whoever has an account is somebody at home, also if what the family sees is from before they were added.
+pub async fn know_everybody(vault: &Vault, home: &Home) -> anyhow::Result<()> {
+    for (person, account) in vault.accounts().await? {
+        home.ensure_person(person, &account.username).await?;
+        home.set_at_home(person, true).await?;
+    }
+    Ok(())
 }
 
 /// Opens the databases of the parts, and creates those that are missing.
@@ -101,12 +104,59 @@ impl<'a> Opener<'a> {
         Ok(database.pool(self.admin))
     }
 
-    /// Removes what is left of the pages that other homes could send as a copy before the first public version: their own
-    /// database, the copies in which people tried them, and the roles that they had. A role that a restore point still
-    /// mentions stays until that is gone, and nobody can sign in with it.
-    async fn forget_add_ons(&self) -> anyhow::Result<()> {
+    /// Brings over what is there from before the first public version, when everyone at home, each account, each group and the
+    /// assistant in a chat had a database of their own. This can go once no such hub is left.
+    async fn bring_former(
+        &self,
+        rooms: &Rooms,
+        accounts: &AccountDatabases,
+        vault: &Vault,
+        circles: &Circles,
+    ) -> anyhow::Result<()> {
+        let is_there = "select exists (select from pg_database where datname = 'home')";
+        if !sqlx::query_scalar(is_there).fetch_one(&self.administrator).await? {
+            return Ok(());
+        }
+        let password = self.secrets.database_password("home")?;
+        let family = Database { name: "home", role: "hub_ai", password: &password, max_connections: 5 };
+        let bring = async |former: PgPool, audience: Uuid, circles: &[Uuid]| {
+            let brought =
+                rooms.bring_former(&former, audience, circles).await.context("something of before is lost")?;
+            former.close().await;
+            tracing::info!("Brought {} rows into the one database", brought.new);
+            brought.left_out.iter().for_each(|what| tracing::warn!("Left behind in a database of before: {what}"));
+            anyhow::Ok(())
+        };
+        bring(family.pool(self.admin), EVERYBODY, &[]).await?;
+        // Groups and accounts that are deleted can still be restored.
+        let groups = circles.all().into_iter().map(|circle| circle.id).chain(circles.expired(Timestamp::MAX));
+        let mut all: Vec<(Uuid, Vec<Uuid>)> = groups.map(|group| (group, vec![])).collect();
+        for (user, person) in vault.owners().await?.into_iter().chain(vault.owners_of_removed().await?) {
+            all.push((user, circles.of(person).into_iter().map(|circle| circle.id).collect()));
+        }
+        // The assistant has things of its own in a chat.
+        let messages = self.open("messages", 5).await?;
+        if sqlx::query_scalar("select to_regclass('ai_rooms') is not null").fetch_one(&messages).await? {
+            let chats: Vec<Uuid> = sqlx::query_scalar("select memory from ai_rooms").fetch_all(&messages).await?;
+            all.extend(chats.into_iter().map(|chat| (chat, vec![])));
+        }
+        messages.close().await;
+        let private = accounts.each::<PgPool>("private");
+        for (audience, circles) in all {
+            let former =
+                private.open_if_there(audience, async |database| Ok::<_, sqlx::Error>(database.pool())).await?;
+            if let Some(former) = former {
+                bring(former, audience, &circles).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes what is left from before the first public version, when each person had a database of their own.
+    async fn forget_former(&self) -> anyhow::Result<()> {
         let left = "select quote_ident(datname) from pg_database
-            where pg_get_userbyid(datdba) = 'hub_add_ons' or datname ~ '_trying_[0-9a-f]{32}$'";
+            where datname ~ '^(home|private_[0-9a-f]{14})(_restore_[0-9a-f]{32}|_incoming|_trying_[0-9a-f]{32})?$'
+                or pg_get_userbyid(datdba) = 'hub_add_ons'";
         let left: Vec<String> = sqlx::query_scalar(left).fetch_all(&self.administrator).await?;
         for database in left {
             let drop = AssertSqlSafe(format!("drop database if exists {database} with (force)"));
@@ -115,12 +165,10 @@ impl<'a> Opener<'a> {
         let roles = "do $$
             declare role text;
             begin
-                for role in select rolname from pg_roles where rolname ~ '^(hub_add_ons|guest_[0-9a-f]{32})$' loop
-                    begin
-                        execute format('drop role %I', role);
-                    exception when dependent_objects_still_exist then
-                        execute format('alter role %I nologin', role);
-                    end;
+                for role in select rolname from pg_roles
+                    where rolname ~ '^(hub_ai|hub_add_ons|guest_[0-9a-f]{32}|private_[0-9a-f]{14})$'
+                loop
+                    execute format('drop role %I', role);
                 end loop;
             end $$";
         sqlx::raw_sql(roles).execute(&self.administrator).await?;
@@ -153,25 +201,30 @@ impl Databases {
 
     async fn prepare(admin: &PgConnectOptions, secrets: &Secrets, live: &Live) -> anyhow::Result<Self> {
         let opener = Opener::new(admin, secrets).await?;
-        let password = secrets.database_password("home")?;
-        let home = Database { name: "home", role: "hub_ai", password: &password, max_connections: 20 };
-        home.ensure(&opener.administrator).await?;
-        let restore_points = RestorePoints::new(admin.clone(), &home, live, To::Everyone)
-            .with_update(|home| Box::pin(furnish_family(home)));
-        restore_points.clean_up().await?;
-        let home = restore_points.open(home.pool(admin)).await?;
-
-        let passwords = secrets.clone();
-        let accounts = AccountDatabases::new(admin.clone(), move |role| {
-            passwords.database_password(role).map_err(|error| sqlx::Error::Configuration(error.into()))
-        });
+        let password = |secrets: &Secrets| {
+            let secrets = secrets.clone();
+            move |role: &str| secrets.database_password(role).map_err(|error| sqlx::Error::Configuration(error.into()))
+        };
+        let rooms = Rooms::open(admin, password(secrets), live, &this_program(), furnish).await?;
+        let vault = Vault::open(opener.open("vault", 20).await?, &default_hub_name(), live.clone()).await?;
+        let accounts = AccountDatabases::new(admin.clone(), password(secrets));
         let circles = Circles::open(opener.open("circles", 5).await?, live.clone()).await?;
+        opener.bring_former(&rooms, &accounts, &vault, &circles).await?;
+        let home = rooms.seen_by(EVERYBODY).await?;
+        home.ensure_assistant().await?;
+        move_in(home.clone(), Audience::Home).await?;
+        know_everybody(&vault, &home).await?;
         let this = Self {
             engine: None,
-            vault: Vault::open(opener.open("vault", 20).await?, &default_hub_name(), live.clone()).await?,
-            private_homes: PrivateHomes::new(&accounts, features(&home), live.clone(), circles),
+            vault,
+            private_homes: PrivateHomes::new(
+                &rooms,
+                vec![Arc::new(|home, audience| Box::pin(move_in(home, audience)))],
+                live.clone(),
+                circles,
+            ),
+            restore_points: RestorePoints::new(&home, live),
             home,
-            restore_points,
             accounts,
             files: opener.open("files", 20).await?,
             messages: opener.open("messages", 20).await?,
@@ -184,7 +237,8 @@ impl Databases {
             attachments: opener.open("attachments", 5).await?,
             libraries: opener.open("libraries", 5).await?,
         };
-        opener.forget_add_ons().await?;
+        // Last, so that they are still there if something above fails.
+        opener.forget_former().await?;
         opener.administrator.close().await;
         Ok(this)
     }

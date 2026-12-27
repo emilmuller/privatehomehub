@@ -664,10 +664,10 @@ async fn a_page_that_shows_more_waits_for_a_new_yes() {
         format!("{plain}, list(sql(['select id::text as name from cal' + 'endars']).map(p => p.name)), text('Hi')");
     build(hub, wish, &hidden).await;
     assert!(waits(&look().await));
-    // What was changed lately says what is in other tables.
+    // What was changed lately says what is in other tables, so no page can read it.
     build(hub, wish, &format!("{plain}, list(sql`select became::text as name from hub.changes`.map(c => c.name))"))
         .await;
-    assert!(waits(&look().await));
+    assert!(kari.screen(id, &Touch::default()).await.is_err());
     let caught =
         "(() => { try { sql(['select 1 / (count(*) - count(*)) from cal' + 'endars']); } catch { return 'No'; } })()";
     build(hub, wish, &format!("{plain}, {caught}")).await;
@@ -723,7 +723,7 @@ async fn details_about_people_never_leave_the_home() {
     // A calendar can be made of anything, too.
     let view = "create view calendar_sizes as
         select id, name || ' ' || shoe_size as title, current_date as day from people_details join entities using (id)";
-    sqlx::raw_sql(view).execute(&mut hub.home().await).await.unwrap();
+    hub.assists(None, view).await;
     let content = CalendarContent::Live { view: "calendar_sizes".into() };
     let live = fill_calendar(emil, "Details", Audience::Home, content).await;
     let content = CalendarContent::Combined { calendars: vec![live.id] };

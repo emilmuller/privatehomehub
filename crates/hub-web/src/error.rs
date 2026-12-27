@@ -35,7 +35,7 @@ impl ApiError {
             ProblemCode::SlowDown => StatusCode::TOO_MANY_REQUESTS,
             ProblemCode::LinkNotValid => StatusCode::GONE,
             ProblemCode::UsernameTaken | ProblemCode::Conflict => StatusCode::CONFLICT,
-            ProblemCode::NotAllowed | ProblemCode::NeedsPermission => StatusCode::FORBIDDEN,
+            ProblemCode::NotAllowed | ProblemCode::NeedsPermission | ProblemCode::ConfirmFirst => StatusCode::FORBIDDEN,
             ProblemCode::NotFound => StatusCode::NOT_FOUND,
             ProblemCode::NotSupported => StatusCode::NOT_IMPLEMENTED,
             ProblemCode::Refused => StatusCode::UNPROCESSABLE_ENTITY,
@@ -68,6 +68,13 @@ impl ApiError {
     pub fn app_may_not(missing: Permission) -> Self {
         let title = format!("This app doesn't have permission to do that. Its owner can allow it: {missing}");
         Self { missing: Some(missing), ..Self::new(ProblemCode::NotAllowed, title) }
+    }
+
+    /// The database refused to let somebody change what is not theirs. Not even that it is there is theirs to know. If this
+    /// comes up without anybody trying, it is a mistake of the hub.
+    fn not_theirs(error: &sqlx::Error) -> Self {
+        tracing::warn!("Somebody tried to change what is not theirs: {error}");
+        Self::not_found()
     }
 
     pub fn internal(error: impl std::fmt::Display) -> Self {
@@ -118,22 +125,30 @@ impl From<HomeError> for ApiError {
         match error {
             HomeError::NoSuchRestorePoint | HomeError::NoSuchCircle => Self::not_found(),
             HomeError::Circle(words) | HomeError::Stays(words) => Self::refused(words),
-            HomeError::OldRestorePoint => Self::refused(error.to_string()),
-            HomeError::Feature(_) | HomeError::Database(_) | HomeError::Migration(_) => Self::internal(error),
+            HomeError::Database(error) => error.into(),
+            HomeError::NoRoom | HomeError::Feature(_) | HomeError::Migration(_) => Self::internal(error),
         }
     }
 }
 
 impl From<sqlx::Error> for ApiError {
     fn from(error: sqlx::Error) -> Self {
-        Self::internal(error)
+        if is_not_theirs(&error) { Self::not_theirs(&error) } else { Self::internal(error) }
     }
 }
 
 impl From<anyhow::Error> for ApiError {
     fn from(error: anyhow::Error) -> Self {
-        Self::internal(format!("{error:#}"))
+        match error.chain().filter_map(|cause| cause.downcast_ref()).find(|cause| is_not_theirs(cause)) {
+            Some(cause) => Self::not_theirs(cause),
+            None => Self::internal(format!("{error:#}")),
+        }
     }
+}
+
+/// Whether the database refused this because of who it is for, see the row-level security in `hub_home`.
+fn is_not_theirs(error: &sqlx::Error) -> bool {
+    error.as_database_error().is_some_and(|error| error.code().as_deref() == Some("42501"))
 }
 
 impl From<NameError> for ApiError {

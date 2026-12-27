@@ -1,12 +1,12 @@
 //! Answers one question about each of many things: what a mail is about, or whether a task can wait while everyone is away.
 //!
 //! Programs of the hub have questions that no rule can answer, because the answer is in what words mean. They write them
-//! into the table `judgments` of their own database, see `judgment` in `prelude.js` of `hub-screens`. This asks the small
-//! model, once for each thing, and writes the answer beside it. That is a change like any other, so the program hears of it
-//! and goes on. It never waits: until there is an answer, or in a home without an AI, it has to do without.
+//! into the table `judgments`, for the audience they work for, see `judgment` in `prelude.js` of `hub-screens`. This asks
+//! the small model, once for each thing, and writes the answer beside it. That is a change like any other, so the program
+//! hears of it and goes on. It never waits: until there is an answer, or in a home without an AI, it has to do without.
 //!
-//! What somebody keeps to themselves is only read by the AI of that person, because every database has its own table and
-//! whoever looks after a database answers what is asked there.
+//! What somebody keeps to themselves is only read by the AI of that person, because every audience has its own rows and
+//! whoever looks after an audience answers what is asked there.
 
 use std::{ops::Range, sync::Arc, time::Duration};
 

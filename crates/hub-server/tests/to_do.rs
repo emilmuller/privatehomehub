@@ -791,23 +791,6 @@ async fn people_share_a_task_the_way_they_choose() {
     assert!(bought.iter().any(|name| name == "Mac and cheese") && bought.iter().any(|name| name == "Bread"));
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_newer_hub_keeps_how_tasks_repeat() {
-    let hub = TestHub::start().await;
-    let emil = common::owner(&hub).await;
-    let before = "alter table to_dos drop column repeat, add column every interval;
-        insert into to_dos (list, name, due, every) select id, 'Bins', current_date, '7 days' from to_do_lists where kind = 'tasks';
-        insert into to_dos (list, name, due, every) select id, 'Filter', current_date, '3 months' from to_do_lists where kind = 'tasks';
-        update screens set code = 'const view = () => [''old'']' where name = 'To-do'";
-    sqlx::raw_sql(before).execute(&mut hub.home().await).await.unwrap();
-    let hub = hub.restart().await;
-    let screen = to_do(&emil).await.id;
-    assert_eq!(names(&below(&look(&emil, screen).await, "Today")), ["Bins", "Filter"]);
-    let rules = "select repeat->>'rule' from to_dos order by name";
-    let rules: Vec<String> = sqlx::query_scalar(rules).fetch_all(&mut hub.home().await).await.unwrap();
-    assert_eq!(rules, ["FREQ=WEEKLY;INTERVAL=1", "FREQ=MONTHLY;INTERVAL=3"]);
-}
-
 /// What the hub noticed about trips.
 async fn leaving(session: &Session) -> Vec<Notice> {
     let all = session.notices().await.unwrap();
@@ -856,124 +839,11 @@ async fn it_says_what_is_left_to_pack_the_day_before() {
     assert_eq!(leaving(&anna).await, hers);
 }
 
-/// As if the page To-do had never been there.
-const WITHOUT: &str = "
-    delete from entities where kind = 'list';
-    drop table to_dos, to_do_lists;
-    delete from screens;";
-
-/// The hub reads these tables at the same moment, and then the database lets one of the two try again.
-async fn without_tasks(home: &mut sqlx::PgConnection) {
-    const DEADLOCK: &str = "40P01";
-    while let Err(error) = sqlx::raw_sql(WITHOUT).execute(&mut *home).await {
-        let code = error.as_database_error().and_then(|error| error.code());
-        assert_eq!(code.as_deref(), Some(DEADLOCK), "{error}");
-    }
-}
-
-/// As if an older hub had made its pages, with something on them.
-const BEFORE: &str = "
-    create table chores (id uuid primary key references entities on delete cascade, who uuid, due date, done_at timestamptz);
-    create table packing_lists (id uuid primary key references entities on delete cascade, event uuid, starts date, ends date);
-    create table packing_items (
-        id uuid primary key default uuidv7(), list uuid references packing_lists on delete cascade,
-        name text not null default '', who uuid, packed_at timestamptz, created_at timestamptz not null default now()
-    );
-    with made as (insert into entities (kind, name) values ('chore', 'Water the plants') returning id)
-    insert into chores (id, due) select id, '2027-05-04' from made;
-    with made as (insert into entities (kind, name) values ('packing list', 'Lisbon') returning id)
-    insert into packing_lists (id, starts) select id, current_date + 3 from made;
-    insert into packing_items (list, name, packed_at) select id, 'Passports', now() from packing_lists;
-    insert into screens (screen, name, icon, code, why, from_hub) values
-        ('01900000-0000-7000-8000-000000000001', 'Chores', 'chores', 'const view = () => [''old'']', 'Included from the start', true),
-        ('01900000-0000-7000-8000-000000000002', 'Packing', 'suitcase', 'const view = () => [''old'']', 'Included from the start', true);";
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_newer_hub_moves_the_former_pages_into_one() {
-    let hub = TestHub::start().await;
-    let emil = common::owner(&hub).await;
-    without_tasks(&mut hub.home().await).await;
-    sqlx::raw_sql(BEFORE).execute(&mut hub.home().await).await.unwrap();
-    // The assistant has added something to them.
-    let more = "alter table chores add column room text;
-        update chores set room = 'Kitchen';
-        create table watering (chore uuid references chores on delete cascade);
-        insert into watering select id from chores;
-        insert into packing_items (name) values ('On no list')";
-    sqlx::raw_sql(more).execute(&mut hub.home().await).await.unwrap();
-    let hub = hub.restart().await;
-    let screens = emil.screens().await.unwrap();
-    assert_eq!(screens.iter().map(|screen| screen.name.as_str()).collect::<Vec<_>>(), ["To-do"]);
-    let id = screens[0].id;
-    assert_eq!(id, "01900000-0000-7000-8000-000000000001".parse::<Uuid>().unwrap(), "it keeps its place");
-    let seen = look(&emil, id).await;
-    assert_eq!(names(&below(&seen, "Lists")), ["Chores", "Shopping"]);
-    assert_eq!(below(&seen, "Lists")[0].end.as_deref(), Some("1"));
-    assert_eq!(below(&seen, "Trips")[0].end.as_deref(), Some("1 of 1"));
-    let left: Option<String> =
-        sqlx::query_scalar("select coalesce(to_regclass('chores'), to_regclass('packing_items'))::text")
-            .fetch_one(&mut hub.home().await)
-            .await
-            .unwrap();
-    assert_eq!(left, None);
-
-    // What nobody but the family knows of is kept, and goes when they delete what it belongs to.
-    let kept = "select concat_ws(', ', (select string_agg(entity_name || ': ' || room, ', ') from former.chores),
-        (select string_agg(name, ', ' order by name) from former.packing_items), (select count(*) from watering))";
-    let kept = async || sqlx::query_scalar::<_, String>(kept).fetch_one(&mut hub.home().await).await.unwrap();
-    assert_eq!(kept().await, "Water the plants: Kitchen, On no list, Passports, 1");
-    let delete = "delete from to_dos where name = 'Water the plants'; delete from entities where name = 'Lisbon'";
-    sqlx::raw_sql(delete).execute(&mut hub.home().await).await.unwrap();
-    assert_eq!(kept().await, "On no list, 0");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn former_pages_beside_the_new_one_move_as_well() {
-    let hub = TestHub::start().await;
-    let emil = common::owner(&hub).await;
-    let id = to_do(&emil).await.id;
-    // The first hubs worded it differently that a page came with them, so the next ones took it for a page of the family.
-    sqlx::raw_sql(BEFORE).execute(&mut hub.home().await).await.unwrap();
-    let as_once = "update screens set from_hub = null, why = case name
-            when 'Chores' then 'Every home begins with it' when 'Packing' then 'A newer hub came with a better one' else why end";
-    sqlx::raw_sql(as_once).execute(&mut hub.home().await).await.unwrap();
-    let hub = hub.restart().await;
-    let screens = emil.screens().await.unwrap();
-    assert_eq!(screens.iter().map(|screen| (screen.id, screen.name.as_str())).collect::<Vec<_>>(), [(id, "To-do")]);
-    let seen = look(&emil, id).await;
-    assert_eq!(names(&below(&seen, "Lists")), ["Chores", "Shopping"]);
-    assert_eq!(below(&seen, "Lists")[0].end.as_deref(), Some("1"));
-    assert_eq!(below(&seen, "Trips")[0].end.as_deref(), Some("1 of 1"));
-    drop(hub);
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn what_somebody_changed_stays_as_it_is() {
     let hub = TestHub::start().await;
     let emil = common::owner(&hub).await;
-    // The family has changed one of the pages, and the assistant shows the lists of the other one somewhere else.
-    let mut home = hub.home().await;
-    without_tasks(&mut home).await;
-    sqlx::raw_sql(BEFORE).execute(&mut home).await.unwrap();
-    sqlx::raw_sql(
-        "insert into screens (screen, name, icon, code, why)
-         select screen, name, icon, 'const view = () => [''ours'']', 'We like it better' from screens where name = 'Chores';
-         insert into screens (screen, name, icon, code, why) values
-         (uuidv7(), 'Suitcases', 'suitcase', 'const view = () => [String(sql`select from packing_items`.length)]', 'For Emil')",
-    )
-    .execute(&mut home)
-    .await
-    .unwrap();
-    let hub = hub.restart().await;
-    let screens = emil.screens().await.unwrap();
-    let mut all: Vec<&str> = screens.iter().map(|screen| screen.name.as_str()).collect();
-    all.sort_unstable();
-    assert_eq!(all, ["Chores", "Packing", "Suitcases", "To-do"]);
-    let count = "select (select count(*) from chores) + (select count(*) from packing_items)";
-    let kept: i64 = sqlx::query_scalar(count).fetch_one(&mut hub.home().await).await.unwrap();
-    assert_eq!(kept, 2);
-
-    // The page of the hub gets better with every version as well, until somebody changes it.
+    // A page that comes with the hub gets better with every version, until somebody changes it.
     let change = "update screens set code = 'const view = () => [''old'']' where name = 'To-do'";
     sqlx::raw_sql(change).execute(&mut hub.home().await).await.unwrap();
     let hub = hub.restart().await;

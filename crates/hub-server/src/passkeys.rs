@@ -20,7 +20,7 @@ use hub_protocol::{
     },
 };
 use hub_vault::{FoundPasskey, NewPasskey};
-use hub_web::{ApiError, SignedIn};
+use hub_web::{ApiError, Confirmed, SignedIn};
 use parking_lot::Mutex;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
@@ -110,7 +110,7 @@ async fn list(State(app): State<App>, me: SignedIn) -> Result<Json<Vec<Passkey>>
     Ok(Json(app.vault.passkeys(me.user_id).await?))
 }
 
-async fn start_new(State(app): State<App>, me: SignedIn) -> Result<Json<NewPasskeyStarted>, ApiError> {
+async fn start_new(State(app): State<App>, me: Confirmed) -> Result<Json<NewPasskeyStarted>, ApiError> {
     let known = app.vault.passkeys(me.user_id).await?;
     if known.len() >= MOST {
         return Err(ApiError::refused("You have too many passkeys. Remove one that you don't use any more"));
@@ -243,7 +243,7 @@ async fn come_in(
     Owner { user_id, wrapped_account_key }: Owner,
     device: hub_vault::NewDevice<'_>,
 ) -> Result<Json<SignedInReply>, ApiError> {
-    let token = app.vault.sign_in(user_id, device).await?;
+    let token = app.vault.sign_in(user_id, device, true).await?;
     app.live.tell(To::User(user_id), PASSKEYS);
     let Json(reply) = signed_in(app, token).await?;
     Ok(Json(SignedInReply { wrapped_account_key: wrapped_account_key.into(), ..reply }))

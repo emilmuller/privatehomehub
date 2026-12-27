@@ -43,6 +43,7 @@ mod pretend_web;
 mod pretend_yr;
 mod projects;
 mod real_ai;
+mod recovery;
 mod story;
 mod tasks;
 mod to_do;
@@ -264,6 +265,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     }
     pretend_ai::connect(&family.bob, hub).await?;
     chats::fill(family, data).await?;
+    recovery::save(family).await?;
     groups::plan_a_party(family, data).await?;
     posts::write_all(family).await?;
     files::add(family, &data.join("papers")).await?;

@@ -43,6 +43,7 @@ use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use parking_lot::Mutex;
 use reqwest::{Method, RequestBuilder};
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 /// Whoever lives here.
@@ -1067,11 +1068,15 @@ async fn tries_everything(
     let count: usize = tries.values().map(Vec::len).sum();
     println!("{} tries {count} requests, {} of them different", who.name, tries.len());
     let queries = &queries(who, child)[0];
+    // For some, the hub waits a moment whether it hears of them yet. So the last ones all wait at once.
+    let turns = Semaphore::new(AT_ONCE);
     let ask = async |method: &str, path: &str, body: &Option<String>, (id, second): &(String, String)| {
         let path = path.replace("$id", id).replace("$2", second);
         let path = if method == "GET" && !path.contains('?') { format!("{path}?{queries}") } else { path };
         let body = body.as_ref().map(|body| serde_json::from_str::<Value>(&body.replace("$id", id)).unwrap());
+        let turn = turns.acquire().await.unwrap();
         let answer = who.ask(method, &path, body.as_ref()).await;
+        drop(turn);
         let same = |text: &str| match second.as_str() {
             "" => text.replace(id, "ID"),
             second => text.replace(id, "ID").replace(second, "ID"),
@@ -1093,8 +1098,11 @@ async fn tries_everything(
             if makes_something != making {
                 return found;
             }
-            for id in BTreeSet::from_iter(ids) {
-                let answer = ask(&method, &path, &body, &id).await;
+            // What makes something is only tried one after the other.
+            let answers = futures::stream::iter(BTreeSet::from_iter(ids))
+                .map(async |id| (ask(&method, &path, &body, &id).await, id))
+                .buffered(if making { 1 } else { AT_ONCE });
+            for (answer, id) in answers.collect::<Vec<_>>().await {
                 let is_same = match (&answer, &nothing) {
                     (Ok(answer), Ok(nothing)) => {
                         let new = |answer: &str| {
@@ -1319,7 +1327,8 @@ async fn asks_the_databases(app: &TheirApp<'_>, words: &[&str], ids: &[String], 
         }
         answer
     };
-    for database in ["home", "private", "Emil", "Anna", "Leo", "Parents", "vault", "mail", "chats", "files", "postgres"]
+    for database in
+        ["home", "private", "Emil", "Anna", "Leo", "Parents", "hub", "vault", "mail", "chats", "files", "postgres"]
     {
         let is_theirs = database == "private" || database == app.who.name;
         let but =

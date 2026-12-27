@@ -18,8 +18,9 @@ use hub_protocol::{
     LoginFinish, LoginStart, LoginStarted, Me, NewDevice, NewPasswordFinish, NewPasswordStart, NewPasswordStarted,
     PasswordState, ProblemCode, Proof, RegisterFinish, RegisterStart, RegisterStarted, Role, SignedIn as SignedInReply,
     clean_name, normalize_username,
+    recovery::{Confirm, Confirmed},
 };
-use hub_vault::{NewAccount, NewPassword};
+use hub_vault::{Link, NewAccount, NewPassword, VaultError, WithCode};
 use hub_web::{ApiError, SignedIn};
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -47,6 +48,7 @@ pub fn router() -> Router<App> {
         .route("/auth/password", get(password))
         .route("/auth/password/start", post(choose_password))
         .route("/auth/password/finish", post(password_chosen))
+        .route("/auth/confirm", get(confirmed).post(confirm))
         .route("/auth/lock", post(lock))
         .route("/auth/sign-out", post(sign_out))
         .route("/me", get(me))
@@ -207,14 +209,21 @@ async fn inspect_link(State(app): State<App>, Json(body): Json<InspectLink>) -> 
         person_name: name(link.person_id),
         managed_by: carers.into_iter().filter_map(name).collect(),
         username: app.vault.account_of(link.person_id).await?.map(|account| account.username),
+        recovery: link.code.map(|code| code.details),
     }))
+}
+
+/// The link, if it can be used now. A recovery code may have to wait.
+async fn link_that_works(app: &App, secret: &str) -> Result<Link, ApiError> {
+    let link = app.vault.link(secret).await?;
+    if link.works() { Ok(link) } else { Err(ApiError::refused("This recovery code doesn't work yet")) }
 }
 
 async fn register_start(
     State(app): State<App>,
     Json(body): Json<RegisterStart>,
 ) -> Result<Json<RegisterStarted>, ApiError> {
-    let link = app.vault.link(&body.secret).await?;
+    let link = link_that_works(&app, &body.secret).await?;
     let response = app.passwords.register(&body.request.0, link.user_id.as_bytes()).map_err(|_| malformed())?;
     Ok(Json(RegisterStarted { response: response.into() }))
 }
@@ -224,9 +233,22 @@ async fn register_finish(
     With(kind): With,
     Json(body): Json<RegisterFinish>,
 ) -> Result<Json<SignedInReply>, ApiError> {
-    let link = app.vault.link(&body.secret).await?;
+    let link = link_that_works(&app, &body.secret).await?;
     let device = CheckedDevice::new(body.device, kind)?;
     let password_record = app.passwords.record(&body.upload.0).map_err(|_| malformed())?;
+    let password = NewPassword {
+        record: &password_record,
+        wrapped_account_key: &body.wrapped_account_key.0,
+        is_strong: body.is_strong,
+    };
+    if body.keeps_account_key != link.has_account_key() {
+        return Err(ApiError::bad_request("This is the wrong way to use this link"));
+    }
+    if link.has_account_key() {
+        let token = app.vault.get_back_in(&link, password, body.sign_out_others, device.as_new()).await?;
+        got_back_in(&app, &link, &device.name).await?;
+        return signed_in(&app, token).await;
+    }
     let hub_name = body.hub_name.as_deref().map(clean_name).transpose()?;
 
     let username = if link.purpose == LinkPurpose::Recover {
@@ -242,22 +264,46 @@ async fn register_finish(
         app.home.ensure_person(link.person_id, &clean_name(&body.person_name)?).await?;
         username
     };
-    let account = NewAccount {
-        username: &username,
-        password: NewPassword {
-            record: &password_record,
-            wrapped_account_key: &body.wrapped_account_key.0,
-            is_strong: body.is_strong,
-        },
-        hub_name: hub_name.as_deref(),
-    };
+    let account = NewAccount { username: &username, password, hub_name: hub_name.as_deref() };
+    // They get another account key, and with it other keys in chats, which do not open what those people gave them.
+    let chosen_by = app.vault.who_chose_for_recovery(link.user_id).await?;
     let token = app.vault.redeem_link(&link, account, device.as_new()).await?;
+    if !chosen_by.is_empty() {
+        let name = name_of(&app, link.person_id).await?;
+        let title = format!("{name} can't create a recovery code for you any more");
+        let words = format!(
+            "{name} started over with a new password. You can choose them as your recovery contact again under \
+             “Settings”, “Sign-in and security”."
+        );
+        for (user, person) in chosen_by {
+            say(&app, user, person, &title, &words).await;
+        }
+    }
     app.live.tell(To::Everyone, ACCOUNTS);
     if link.purpose == LinkPurpose::Claim {
         let _ = std::fs::remove_file(&app.about.setup_link_file);
         tracing::info!("The hub now belongs to {username}");
     }
     signed_in(&app, token).await
+}
+
+async fn name_of(app: &App, person: Uuid) -> Result<String, ApiError> {
+    Ok(app.home.person(person).await?.map_or_else(|| "Someone".into(), |person| person.name))
+}
+
+/// Tells the person, who may still be signed in elsewhere, and the contact who helped them.
+async fn got_back_in(app: &App, link: &Link, device: &str) -> Result<(), ApiError> {
+    let words = format!(
+        "A recovery code was used on “{device}”. If this wasn't you, change your password and sign out your other devices \
+         under “Settings”, “Sign-in and security”."
+    );
+    say(app, link.user_id, link.person_id, "Your password was changed", &words).await;
+    if let Some((user, person)) = link.code.as_ref().and_then(|code| code.contact) {
+        let name = name_of(app, link.person_id).await?;
+        let words = "They used the recovery code that you created.";
+        say(app, user, person, &format!("{name} can sign in again"), words).await;
+    }
+    Ok(())
 }
 
 async fn login_start(
@@ -364,18 +410,10 @@ async fn password_chosen(
         return Err(ApiError::refused("Only you can change your password"));
     }
     let record = app.passwords.record(&body.upload.0).map_err(|_| malformed())?;
-    match body.proof {
-        Proof::Password(finish) => {
-            let (user_id, _) = prove(&app, finish, |waiting| !waiting.is_code).await?;
-            if user_id != device.user_id {
-                return Err(wrong_password());
-            }
-        }
-        Proof::Passkey(shown) => passkeys::is_theirs(&app, &device, shown).await?,
-    }
+    let code = is_them(&app, &device, body.proof).await?;
     let wrapped_account_key = &body.wrapped_account_key.0;
     let password = NewPassword { record: &record, wrapped_account_key, is_strong: body.is_strong };
-    app.vault.change_password(&device, password, body.sign_out_others).await?;
+    app.vault.change_password(&device, code.as_ref(), password, body.sign_out_others).await?;
     app.devices_changed(device.user_id).await?;
     let words = "If this wasn't you, sign out the devices you don't recognize under “Settings”, “Sign-in and security”, \
                  and ask an administrator for help.";
@@ -383,14 +421,51 @@ async fn password_chosen(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Lets whoever is signed in here do what would let them sign in later, for some minutes. See [`hub_web::Confirmed`].
+async fn confirm(State(app): State<App>, device: SignedIn, Json(body): Json<Confirm>) -> Result<StatusCode, ApiError> {
+    if device.is_assistant {
+        return Err(ApiError::refused("Only you can confirm that it's you"));
+    }
+    // A recovery code still works after that, because it changes nothing yet.
+    is_them(&app, &device, body.proof).await?;
+    app.vault.confirm(&device).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn confirmed(device: SignedIn) -> Json<Confirmed> {
+    Json(Confirmed { is_confirmed: device.is_confirmed })
+}
+
+/// Checks what shows that it is still the one who signed in here. If that is a recovery code, it returns it.
+async fn is_them(app: &App, me: &SignedIn, proof: Proof) -> Result<Option<WithCode>, ApiError> {
+    match proof {
+        Proof::Password(finish) => {
+            let waiting = prove(app, finish, |waiting| !waiting.is_code).await?;
+            if waiting.user_id == me.user_id { Ok(None) } else { Err(wrong_password()) }
+        }
+        Proof::Passkey(shown) => passkeys::is_theirs(app, me, shown).await.map(|()| None),
+        Proof::RecoveryCode { proof } => {
+            let link = link_that_works(app, &proof).await?;
+            let code = link.code.filter(|_| link.user_id == me.user_id);
+            Ok(Some(code.ok_or(VaultError::LinkNotValid)?))
+        }
+    }
+}
+
 async fn login_finish(State(app): State<App>, Json(body): Json<LoginFinish>) -> Result<Json<SignedInReply>, ApiError> {
-    let (user_id, device) = prove(&app, body, |_| true).await?;
-    let token = app.vault.sign_in(user_id, device.as_new()).await?;
+    let Proven { user_id, device, is_code } = prove(&app, body, |_| true).await?;
+    let token = app.vault.sign_in(user_id, device.as_new(), !is_code).await?;
     signed_in(&app, token).await
 }
 
-/// Who it is, if they know the password or the code, and where they are.
-async fn prove(app: &App, body: LoginFinish, counts: fn(&Waiting) -> bool) -> Result<(Uuid, CheckedDevice), ApiError> {
+/// Somebody who knows the password or the code, and where they are.
+struct Proven {
+    user_id: Uuid,
+    device: CheckedDevice,
+    is_code: bool,
+}
+
+async fn prove(app: &App, body: LoginFinish, counts: fn(&Waiting) -> bool) -> Result<Proven, ApiError> {
     let waiting = app.logins.take(body.login_id).filter(counts).ok_or_else(wrong_password)?;
     waiting.login.finish(&body.finalization.0).map_err(|_| wrong_password())?;
     let user_id = waiting.user_id.ok_or_else(wrong_password)?;
@@ -398,7 +473,7 @@ async fn prove(app: &App, body: LoginFinish, counts: fn(&Waiting) -> bool) -> Re
     if let Some(is_strong) = body.is_strong.filter(|_| waiting.device.kind != DeviceKind::Browser) {
         app.vault.password_is_strong(user_id, is_strong).await?;
     }
-    Ok((user_id, waiting.device))
+    Ok(Proven { user_id, device: waiting.device, is_code: waiting.is_code })
 }
 
 async fn password(State(app): State<App>, me: SignedIn) -> Result<Json<PasswordState>, ApiError> {

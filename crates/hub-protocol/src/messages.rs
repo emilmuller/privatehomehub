@@ -2,7 +2,7 @@ use jiff::{SignedDuration, Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Bytes, passkeys::PasskeyLoginFinish};
+use crate::{Bytes, passkeys::PasskeyLoginFinish, recovery::RecoveryDetails};
 
 /// What a hub tells anyone who asks, before they sign in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +70,9 @@ pub struct LinkDetails {
     /// The names of those who look after the account, if it is a child's.
     #[serde(default)]
     pub managed_by: Vec<String>,
+    /// Set when it is a recovery code of the person themselves or of somebody they chose. They keep their account key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<RecoveryDetails>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -111,6 +114,12 @@ pub struct RegisterFinish {
     #[serde(default)]
     pub is_strong: bool,
     pub device: NewDevice,
+    /// Whether it is still the account key that a recovery code has opened. Everything else that opens it goes on then.
+    #[serde(default)]
+    pub keeps_account_key: bool,
+    /// With a recovery code, whether the person is signed out everywhere else. Any other link does that in any case.
+    #[serde(default)]
+    pub sign_out_others: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,6 +210,10 @@ pub struct NewPasswordFinish {
 pub enum Proof {
     Password(LoginFinish),
     Passkey(PasskeyLoginFinish),
+    /// What follows from a recovery code that works, see [`crate::recovery`].
+    RecoveryCode {
+        proof: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,145 +1,193 @@
-//! Restore points of two people, in real databases.
+//! Going back to an earlier moment, for one person and for the family.
 
-use std::path::PathBuf;
+mod common;
 
-use hub_home::{Home, RestorePoints, Tables};
-use hub_live::{Live, To};
-use hub_postgres::{Database, Engine};
+use common::{Hub, all, does, has, hub, run};
+use hub_home::{Doer, Home, HomeError, RestorePoints, shared::EVERYBODY};
+use hub_live::Live;
 use hub_protocol::RestorePointReason;
-use sqlx::{
-    Connection, PgConnection, PgPool, SqlSafeStr,
-    migrate::{Migration, MigrationType, Migrator},
-    postgres::PgConnectOptions,
-};
+use uuid::Uuid;
 
-/// Everything that a database can read about all of them.
-const ABOUT_DATABASES: &str =
-    "select coalesce(string_agg(d::text || coalesce(shobj_description(oid, 'pg_database'), ''), ' '), '')
-     || (select coalesce(string_agg(description, ' '), '') from pg_shdescription) from pg_database d";
+const TABLES: &str = "
+    create table lists (id uuid primary key references entities on delete cascade, kind text not null default 'tasks');
+    create table steps (id uuid primary key default uuidv7(), list uuid not null references lists on delete cascade,
+                        after uuid references steps on delete set null, name text not null, loud text generated always as (upper(name)) stored);
+    create table looks (kind text primary key, size int not null);
+    create table notes (id uuid primary key default uuidv7(), about uuid references entities on delete set null, words text not null);";
 
-async fn open(admin: &PgConnectOptions, name: &'static str) -> (Home, RestorePoints) {
-    let database = Database { name, role: name, password: "secret", max_connections: 10 };
-    let administrator = PgPool::connect_with(admin.clone()).await.unwrap();
-    hub_postgres::close_shared_databases(&administrator).await.unwrap();
-    database.ensure(&administrator).await.unwrap();
-    administrator.close().await;
-    let points = RestorePoints::new(admin.clone(), &database, &Live::default(), To::Everyone);
-    points.clean_up().await.unwrap();
-    let home = Home::open(database.pool(admin), &points, &Live::default(), To::Everyone).await.unwrap();
-    (home, points)
+const LISTS: &str = "select e.name as list, s.name, s.loud, (select name from steps a where a.id = s.after) as after
+    from steps s join lists l on l.id = s.list join entities e on e.id = l.id";
+
+/// A list with two steps, the first one after the second one.
+fn list(name: &str) -> String {
+    format!(
+        "with made as (insert into entities (kind, name) values ('list', '{name}') returning id),
+              listed as (insert into lists (id) select id from made returning id),
+              last as (insert into steps (list, name) select id, '{name} 2' from listed returning id, list)
+         insert into steps (list, name, after) select list, '{name} 1', id from last"
+    )
 }
 
-async fn reads(home: &Home, sql: &'static str) -> String {
-    sqlx::query_scalar(sql).fetch_one(&mut *home.connection().await.unwrap()).await.unwrap()
+async fn state(home: &Home) -> [Vec<String>; 4] {
+    let notes = "select n.words, e.name from notes n left join entities e on e.id = n.about";
+    [
+        all(home, LISTS).await,
+        all(home, "select kind, size from looks").await,
+        all(home, notes).await,
+        all(home, "select name from entities where kind <> 'person'").await,
+    ]
 }
 
 #[tokio::test]
-async fn nobody_else_reads_what_a_restore_point_is_called() {
+async fn going_back_is_only_about_what_somebody_sees() {
     let folder = tempfile::tempdir().unwrap();
-    let programs = std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from);
-    let engine = Engine::start(&folder.path().join("postgres"), programs.as_deref(), "admin").await.unwrap();
-    let (anna, annas) = open(engine.admin(), "anna").await;
-    let (emma, emmas) = open(engine.admin(), "emma").await;
+    let Hub { engine, rooms, .. } = hub(&folder.path().join("postgres"), TABLES).await;
+    let live = Live::default();
+    let family = rooms.seen_by(EVERYBODY).await.unwrap();
+    let annas = rooms.seen_by(Uuid::now_v7()).await.unwrap();
+    let person = family.ensure_person(Uuid::now_v7(), "Anna").await.unwrap();
+    let [points, private] = [&family, &annas].map(|home| RestorePoints::new(home, &live));
+    run(&family, &list("Trip")).await;
+    run(&annas, &list("Gifts")).await;
+    run(&annas, "insert into looks values ('a', 1), ('b', 2)").await;
+    // Something private about something of the family.
+    let about = all(&family, "select id from entities where name = 'Trip'").await[0].clone();
+    let trip = &about[8..44];
+    run(&annas, &format!("insert into notes (about, words) values ('{trip}', 'A surprise')")).await;
 
-    const LABEL: &str = "Before: Add the surprise trip to Emma's birthday";
-    let point = annas.create(LABEL, RestorePointReason::BeforeAiChange).await.unwrap();
-    assert!(!reads(&emma, ABOUT_DATABASES).await.contains("surprise"));
-    assert!(!reads(&anna, ABOUT_DATABASES).await.contains("surprise"));
-    let elsewhere = engine.admin().clone().username("emma").password("secret").database("postgres");
-    assert!(PgConnection::connect_with(&elsewhere).await.is_err(), "Emma's database can read the list");
-    assert!(emmas.list().await.unwrap().is_empty());
+    let before = state(&annas).await;
+    let point = private.create("Before: Add the surprise trip", RestorePointReason::BeforeAiChange).await.unwrap();
+    assert_eq!(private.list().await.unwrap(), [point.clone()]);
+    // Nobody else hears of it.
+    assert!(points.list().await.unwrap().is_empty());
+    assert!(matches!(points.restore(point.id).await, Err(HomeError::NoSuchRestorePoint)));
+    // Nothing is new, so there is nothing to go back to.
+    assert_eq!(private.create_before_ai_change("Again").await.unwrap(), None);
+    assert_eq!(private.create_if_due(jiff::SignedDuration::ZERO).await.unwrap(), None);
 
-    // One that an earlier version has made says it in the open.
-    let mut admin = PgConnection::connect_with(engine.admin()).await.unwrap();
-    let copy = format!("anna_restore_{}", point.id.simple());
-    let tell = format!(
-        "do $$ declare facts text := (select r.facts from restore_points r); begin
-        execute format('comment on database {copy} is %L', facts); delete from restore_points; end $$"
-    );
-    sqlx::raw_sql(sqlx::AssertSqlSafe(tell)).execute(&mut admin).await.unwrap();
-    assert!(reads(&emma, ABOUT_DATABASES).await.contains("surprise"));
-    annas.clean_up().await.unwrap();
-    assert!(!reads(&emma, ABOUT_DATABASES).await.contains("surprise"));
-    assert_eq!(annas.list().await.unwrap()[0].label, LABEL);
+    // All kinds of changes, by somebody and by the hub.
+    let doer = Doer::new(Some(person.id), true);
+    let changes = [
+        list("New"),
+        "delete from steps where name = 'Gifts 2'".into(),
+        "update steps set name = 'Changed'; update steps set name = 'Changed again'".into(),
+        "update looks set size = 5 where kind = 'a'; update looks set kind = 'c' where kind = 'b'; insert into looks values ('b', 9)".into(),
+        "update notes set words = 'Not any more'".into(),
+        "delete from entities where name = 'Gifts'".into(),
+    ];
+    for change in &changes[..3] {
+        run(&annas, change).await;
+    }
+    doer.clone()
+        .does(async {
+            for change in &changes[3..] {
+                run(&annas, change).await;
+            }
+        })
+        .await;
+    run(&family, "update steps set name = 'Go home' where name = 'Trip 1'").await;
+    let families = state(&family).await;
+    let after = state(&annas).await;
+    assert_ne!(after, before);
+    assert!(annas.deed(doer.deed).await.unwrap().unwrap().undone.is_none());
 
-    // It still brings back what was there, and the version it replaces has a name too.
-    sqlx::raw_sql("insert into entities (kind, name) values ('note', 'New')")
-        .execute(&mut *anna.connection().await.unwrap())
+    let replaced = private.restore(point.id).await.unwrap();
+    assert_eq!(state(&annas).await, before);
+    assert_eq!(state(&family).await, families, "the family's things have changed");
+    assert_eq!(replaced.label, "Before restoring “Before: Add the surprise trip”");
+    assert!(annas.deed(doer.deed).await.unwrap().unwrap().undone.is_some());
+
+    // And there again, with the restore point that it left behind.
+    let again = private.restore(replaced.id).await.unwrap();
+    assert_eq!(state(&annas).await, after);
+    assert!(annas.deed(doer.deed).await.unwrap().unwrap().undone.is_none());
+    private.restore(again.id).await.unwrap();
+    assert_eq!(state(&annas).await, before);
+    private.delete(again.id).await.unwrap();
+    assert!(private.list().await.unwrap().iter().all(|point| point.id != again.id));
+
+    // The family goes back to before the trip was there, and what somebody has noted about it lets go of it.
+    let old = points.create("Old", RestorePointReason::Manual).await.unwrap();
+    run(&family, &list("Party")).await;
+    let party = all(&family, "select id from entities where name = 'Party'").await[0].clone();
+    run(&annas, &format!("insert into notes (about, words) values ('{}', 'What to wear')", &party[8..44])).await;
+    let mine = private.create("With the party", RestorePointReason::Manual).await.unwrap();
+    points.restore(old.id).await.unwrap();
+    assert_eq!(state(&family).await, families);
+    let notes = [r#"{"name": null, "words": "A surprise"}"#, r#"{"name": null, "words": "What to wear"}"#];
+    assert_eq!(state(&annas).await[2], notes);
+    // It is gone for good when she goes back as well.
+    private.restore(mine.id).await.unwrap();
+    assert_eq!(state(&annas).await[2], notes);
+
+    drop((family, annas, points, private, rooms));
+    engine.stop().await.unwrap();
+}
+
+/// What an assistant has made is as it was, too.
+#[tokio::test]
+async fn tables_of_an_assistant_go_back_as_well() {
+    let folder = tempfile::tempdir().unwrap();
+    let Hub { engine, rooms, .. } = hub(&folder.path().join("postgres"), TABLES).await;
+    let home = rooms.seen_by(Uuid::now_v7()).await.unwrap();
+    let points = RestorePoints::new(&home, &Live::default());
+    let room = home.room().await.unwrap();
+    const MADE: &str = "create table shelves (id int generated always as identity primary key, name text);
+        create table loose (words text);
+        insert into shelves (name) values ('Top'), ('Low'); insert into loose values ('same'), ('same'), ('other')";
+    let empty = points.create("Empty", RestorePointReason::Manual).await.unwrap();
+    assert!(does(&room, MADE).await.unwrap());
+    let look = async || {
+        let room = home.room().await.unwrap();
+        [all(&room, "select * from shelves").await, all(&room, "select * from loose").await]
+    };
+    let before = look().await;
+    let point = points.create("Made", RestorePointReason::Manual).await.unwrap();
+    for change in [
+        "update shelves set name = 'Lowest' where name = 'Low'; insert into shelves (name) values ('New')",
+        "delete from loose where words = 'same'",
+        "alter table shelves add column color text default 'red'; drop table loose",
+    ] {
+        assert!(does(&room, change).await.unwrap(), "{change}");
+    }
+    let last = points.restore(point.id).await.unwrap();
+    assert_eq!(look().await, before);
+    points.restore(last.id).await.unwrap();
+    assert_eq!(all(&room, "select name, color from shelves").await.len(), 3);
+    assert!(!has(&room, "loose").await);
+    points.restore(empty.id).await.unwrap();
+    assert!(!has(&room, "shelves").await);
+
+    drop((home, room, points, rooms));
+    engine.stop().await.unwrap();
+}
+
+/// Going back does not turn on a lamp.
+#[tokio::test]
+async fn what_only_follows_something_else_stays_as_it_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let Hub { engine, owner, rooms } = hub(&folder.path().join("postgres"), TABLES).await;
+    let family = rooms.seen_by(EVERYBODY).await.unwrap();
+    sqlx::raw_sql("insert into hub.from_elsewhere (seen_by, tab, kind) values
+        ('00000000-0000-0000-0000-000000000000', 'looks', ''), ('00000000-0000-0000-0000-000000000000', 'entities', 'lamp')")
+        .execute(&owner)
         .await
         .unwrap();
-    let replaced = annas.restore(point.id).await.unwrap();
-    assert_eq!(reads(&anna, "select count(*)::text from entities where name = 'New'").await, "0");
-    assert_eq!(replaced.label, format!("Before restoring “{LABEL}”"));
-    annas.delete(point.id).await.unwrap();
-    let left: Vec<_> = annas.list().await.unwrap().into_iter().map(|point| point.id).collect();
-    assert_eq!(left, [replaced.id]);
+    let points = RestorePoints::new(&family, &Live::default());
+    run(&family, "insert into looks values ('lamp', 0); insert into entities (kind, name) values ('lamp', 'Hall')")
+        .await;
+    let point = points.create("Before", RestorePointReason::Manual).await.unwrap();
+    run(&family, &list("Party")).await;
+    run(&family, "update looks set size = 100; insert into looks values ('door', 1)").await;
+    run(&family, "insert into entities (kind, name) values ('lamp', 'Kitchen')").await;
+    points.restore(point.id).await.unwrap();
+    let [steps, looks, _, things] = state(&family).await;
+    assert!(steps.is_empty());
+    assert_eq!(looks, [r#"{"kind": "door", "size": 1}"#, r#"{"kind": "lamp", "size": 100}"#]);
+    assert_eq!(things, [r#"{"name": "Hall"}"#, r#"{"name": "Kitchen"}"#]);
+    // Nobody finds in the history what a lamp or another home has said.
+    assert!(all(&family, "select from hub.changes where tab = 'looks'").await.is_empty());
 
-    // One that was interrupted halfway is gone at the next start.
-    sqlx::raw_sql("delete from restore_points").execute(&mut admin).await.unwrap();
-    annas.clean_up().await.unwrap();
-    let copies = "select count(*) from pg_database where datname like 'anna_restore_%'";
-    assert_eq!(sqlx::query_scalar::<_, i64>(copies).fetch_one(&mut admin).await.unwrap(), 0);
-
-    drop((anna, emma));
-    admin.close().await.unwrap();
+    drop((family, points, owner, rooms));
     engine.stop().await.unwrap();
-}
-
-#[tokio::test]
-async fn an_old_restore_point_gets_the_tables_of_today() {
-    let folder = tempfile::tempdir().unwrap();
-    let programs = std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from);
-    let engine = Engine::start(&folder.path().join("postgres"), programs.as_deref(), "admin").await.unwrap();
-    let (home, points) = open(engine.admin(), "home").await;
-    let does = async |sql: &'static str| {
-        sqlx::raw_sql(sql).execute(&mut *home.connection().await.unwrap()).await.unwrap();
-    };
-    does("insert into entities (kind, name) values ('note', 'Old')").await;
-    let old = points.create("Old", RestorePointReason::Manual).await.unwrap();
-    does("delete from entities where name = 'Old'").await;
-
-    // A new version has a feature with a table of its own.
-    let feature = |sql: &'static str| {
-        points.clone().with_update(move |home| {
-            Box::pin(async move {
-                sqlx::raw_sql(sql).execute(&mut *home.connection().await?).await?;
-                Ok(())
-            })
-        })
-    };
-    let broken = feature("create table wishes (id int); select 1 / 0");
-    let error = broken.restore(old.id).await.unwrap_err();
-    assert!(matches!(error, hub_home::HomeError::OldRestorePoint), "{error}");
-    assert_eq!(reads(&home, "select count(*)::text from entities where name = 'Old'").await, "0");
-    assert_eq!(points.list().await.unwrap().len(), 1);
-
-    feature("create table if not exists wishes (id int)").restore(old.id).await.unwrap();
-    assert_eq!(reads(&home, "select count(*)::text from entities where name = 'Old'").await, "1");
-    assert_eq!(reads(&home, "select count(*)::text from wishes").await, "0");
-
-    drop(home);
-    engine.stop().await.unwrap();
-}
-
-/// Going back to a time before a feature was there takes its tables away. Whoever needs them next makes them again.
-#[tokio::test]
-async fn a_feature_gets_its_tables_back_after_somebody_restored_an_older_version() {
-    static GARDEN: Tables = Tables::new(migrations, "_garden_migrations", &[]);
-    fn migrations() -> Migrator {
-        let sql = "create table plants (name text)".into_sql_str();
-        let first = Migration::new(20270101000000, "plants".into(), MigrationType::Simple, sql, false);
-        Migrator::with_migrations(vec![first])
-    }
-    let folder = tempfile::tempdir().unwrap();
-    let programs = std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from);
-    let engine = Engine::start(&folder.path().join("postgres"), programs.as_deref(), "admin").await.unwrap();
-    let (home, points) = open(engine.admin(), "home").await;
-    let before = points.create("Before the garden", RestorePointReason::BeforeAiChange).await.unwrap();
-    GARDEN.furnish(&home).await.unwrap();
-    GARDEN.furnish(&home).await.unwrap();
-    assert_eq!(reads(&home, "select count(*)::text from plants").await, "0");
-    points.restore(before.id).await.unwrap();
-    assert_eq!(reads(&home, "select (to_regclass('plants') is null)::text").await, "true");
-    GARDEN.furnish(&home).await.unwrap();
-    assert_eq!(reads(&home, "select count(*)::text from plants").await, "0");
 }

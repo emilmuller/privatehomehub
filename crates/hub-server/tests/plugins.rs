@@ -207,9 +207,7 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
     let mut news = Box::pin(emil.changes());
     // The first thing it says is that anything can be different.
     assert!(news.next().await.unwrap().topics.is_none());
-    let visits = async || -> i64 {
-        sqlx::query_scalar("select times from visits").fetch_one(&mut hub.home().await).await.unwrap()
-    };
+    let visits = async || hub.finds::<i64>(None, "select times from visits").await;
     let before = visits().await;
     there.lock().lamps.get_mut("kitchen").unwrap().0 = false;
     let is_off = async || named(&emil, "Ceiling").await.filter(|lamp| lamp.is_on == Some(false));
@@ -239,7 +237,7 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
     eventually("the lamp going away", async || named(&emil, "Lamp door").await.is_none().then_some(())).await;
 
     // Its own table is one like any other.
-    let times: i64 = sqlx::query_scalar("select times from visits").fetch_one(&mut hub.home().await).await.unwrap();
+    let times: i64 = hub.finds(None, "select times from visits").await;
     assert!(times > 1);
 
     // It goes on after the hub was started again, and nothing gets lost when the service is away.
@@ -290,17 +288,6 @@ async fn a_program_with_mistakes_says_what_they_are() {
     done(emil.build_plugin(&mended).await.unwrap());
     let bell = eventually("the bell", || named(&emil, "Bell")).await;
     assert_eq!((bell.plugin, state(&emil).await), (broken.id, PluginState::Working));
-
-    // The AI throws the table out, and it comes back.
-    sqlx::query("drop table house_devices").execute(&mut hub.home().await).await.unwrap();
-    assert!(emil.house().await.unwrap().is_empty());
-    let louder = BuildPlugin { code: mended.code.replace("quiet", "loud"), ..mended };
-    done(emil.build_plugin(&louder).await.unwrap());
-    eventually("the bell again", || named(&emil, "Bell")).await;
-
-    // The same with a single column.
-    sqlx::query("alter table house_devices drop column room").execute(&mut hub.home().await).await.unwrap();
-    assert_eq!(emil.house().await.unwrap().len(), 1);
 
     // Somebody goes back to a time before the bell was there. The bell still is.
     emil.go_back_to(empty.id).await.unwrap();

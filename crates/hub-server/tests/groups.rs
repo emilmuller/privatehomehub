@@ -5,7 +5,7 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    TestHub, connect, database, family_with_leo, form,
+    TestHub, connect, family_with_leo, form,
     friends::{until, upload},
     refusal, role,
 };
@@ -529,10 +529,9 @@ async fn a_page_moves_with_everything_in_it() {
         let save = "insert into screens (screen, name, icon, about, code, made_by) values ($1, $2, 'gift', '', $3, $4)";
         sqlx::query(save).bind(page).bind(name).bind(code).bind(me.person.id).execute(own).await.unwrap();
     };
-    // Their own database is made when they first need it.
     let to_do = emil.screens().await.unwrap().into_iter().find(|screen| screen.name == "To-do").unwrap().id;
-    let mut own = database(&hub, "private", me.user_id).await;
-    sqlx::raw_sql(PRESENTS).execute(&mut own).await.unwrap();
+    let mut own = hub.private(me.user_id).await;
+    hub.assists(Some(me.user_id), PRESENTS).await;
     build(&mut own, page, "Presents", PAGE).await;
     act(&emil, page, "add", json!({ "name": "Kite for Leo" })).await;
     let item = page.to_string();
@@ -550,12 +549,9 @@ async fn a_page_moves_with_everything_in_it() {
     assert_eq!(titles(&emil.screen(page, &Touch::default()).await.unwrap()), ["Kite for Leo", "Drum"]);
     assert_eq!(refusal(leo.screen(page, &Touch::default()).await.unwrap_err()), ProblemCode::NotFound);
     assert!(leo.screens().await.unwrap().iter().all(|screen| screen.name != "Presents"));
-    let left: bool = sqlx::query_scalar("select to_regclass('presents') is null and to_regclass('shops') is null
-        and not exists (select from screens where name = 'Presents') and not exists (select from entities where kind = 'present')")
-        .fetch_one(&mut own)
-        .await
-        .unwrap();
-    assert!(left, "nothing stays behind");
+    let left = "select to_regclass('presents') is null and to_regclass('shops') is null
+        and not exists (select from screens where name = 'Presents') and not exists (select from entities where kind = 'present')";
+    assert!(hub.finds::<bool>(Some(me.user_id), left).await, "nothing stays behind");
     assert_eq!(refusal(anna.show_to(SCREENS, &item, Audience::Private).await.unwrap_err()), ProblemCode::Refused);
 
     // Everyone sees it after the birthday, and only whoever made it can hide it again.

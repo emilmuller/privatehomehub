@@ -248,7 +248,7 @@ async fn allow(State(app): State<App>, me: SignedIn, Path(id): Path<Uuid>) -> Re
         let mut all = app.arrivals.of(id, me.user_id)?;
         all.remove(&id).filter(|waiting| waiting.number.is_some()).ok_or_else(ApiError::not_found)?
     };
-    let token = app.vault.sign_in(me.user_id, waiting.device.as_new()).await?;
+    let token = app.vault.sign_in(me.user_id, waiting.device.as_new(), false).await?;
     let device = app.vault.device_for_token(&token).await?;
     let device_id = device.ok_or_else(|| ApiError::internal("a computer that was just allowed is missing"))?.device_id;
     let hub = app.hub_info().await?;

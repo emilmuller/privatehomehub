@@ -4,7 +4,7 @@ mod common;
 
 use std::{collections::BTreeSet, path::Path};
 
-use common::{TestHub, database, family, fields, owner, people::Person, refusal, set_field};
+use common::{TestHub, family, fields, owner, people::Person, refusal, set_field};
 use hub_client::{
     Topic,
     messenger::{Attachment, ChatKind, Content, Text},
@@ -273,20 +273,16 @@ async fn everything_comes_along_to_another_hub() {
     let phones = vec![Way { label: "Work".into(), value: "+47 00 00 05 60".into() }];
     let plumber = Contact { name: "Plumber".into(), ways: Ways { phones, ..Ways::default() }, ..Contact::new() };
     emil.save_contact(&plumber).await.unwrap();
-    let mut private = database(&old, "private", me.user_id).await;
     let made = format!(
-        "insert into entities (id, kind, name) values ('{me}', 'person', 'Emil Müller'), ('{her}', 'person', 'Anna');
-         insert into people (id, at_home) values ('{me}', true), ('{her}', true);
-         insert into to_dos (list, name, who)
+        "insert into to_dos (list, name, who)
              select id, 'Call the bank', '{me}' from entities where kind = 'list' and name = 'Tasks';
          create table plants (id int generated always as identity primary key, name text not null, photo uuid);
          comment on table plants is 'What grows in the garden';
          insert into plants (name, photo) values ('Rose', '{lake}');",
         me = me.person.id,
-        her = her.person.id,
         lake = lake.id,
     );
-    sqlx::raw_sql(sqlx::AssertSqlSafe(made)).execute(&mut private).await.unwrap();
+    old.assists(Some(me.user_id), &made).await;
     set_field(&emil, her.person.id, Audience::Private, "Shoe size", "39").await;
     let milk =
         "insert into to_dos (list, name) select id, 'Milk' from entities where kind = 'list' and name = 'Shopping'";
@@ -411,7 +407,7 @@ async fn everything_comes_along_to_another_hub() {
     assert!(outcome.entries > 0);
 
     let me = there.me().await.unwrap();
-    let mut private = database(&new, "private", me.user_id).await;
+    let mut private = new.private(me.user_id).await;
     let lists = "select string_agg(e.name || ': ' || t.name, ', ' order by e.name) from to_dos t join entities e on e.id = t.list";
     assert_eq!(one::<String>(&mut private, lists).await, "Shopping: Milk, Tasks: Call the bank");
     let tasks = "select count(*) from entities where kind = 'list' and name = 'Tasks'";
@@ -435,7 +431,7 @@ async fn everything_comes_along_to_another_hub() {
     let [lake, sea] = ["lake.jpg", "sea.jpg"].map(|name| tree.iter().find(|item| item.name == name).unwrap());
     // Everyone at home sees a post, and nothing else that came along.
     assert_eq!((lake.space, sea.space), (Audience::Private, Audience::Home));
-    assert_eq!(one::<Uuid>(&mut private, "select photo from plants where name = 'Rose'").await, lake.id);
+    assert_eq!(new.finds::<Uuid>(Some(me.user_id), "select photo from plants where name = 'Rose'").await, lake.id);
     let details = there.details(lake.id).await.unwrap();
     assert_eq!((details.albums.len(), details.talk.hearts.len()), (1, 1));
     assert_eq!(details.talk.comments[0].text, "The first swim");
