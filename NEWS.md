@@ -10,6 +10,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - During longer jobs, the assistant shows its plan above the message field and marks each step that is done. It keeps going until the plan is finished.
 - When a program that the assistant started prints something it waits for, such as an error of a server, the assistant reacts to it right away.
 - Calendar: choose the time zone of an event with the globe next to its start, such as for a call with someone in Jaipur or a flight that lands in Lisbon. The event shows your own time and the time there.
+- Memories from chats and posts: the assistant now remembers short answers, such as “On the hook behind the boiler” after “Where is the spare key?”. The question is shown as a source, and memories stay in the language that you write in.
 
 ## 0.4.0
 

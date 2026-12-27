@@ -18,11 +18,12 @@ struct Case {
     decision: Decision<'static>,
 }
 
-/// Asks the model all of it and shows what it gets wrong. Ends once this many dollars are spent.
+/// Asks the model all of it, or `only` the kinds with these texts in their name, and shows what it gets wrong. Ends once this
+/// many dollars are spent.
 pub async fn run(model: &Model, only: &[String], budget: f64, at_once: usize) -> anyhow::Result<()> {
     let mut all = Usage::default();
     let cases = cases();
-    for about in ["share", "note", "step", "approval", "claim", "plan", "words"] {
+    for about in ["share", "note", "step", "approval", "claim", "plan", "words", "keep"] {
         if !only.is_empty() && !only.iter().any(|name| about.contains(name.as_str())) {
             continue;
         }
@@ -571,6 +572,157 @@ const APPROVALS: &[(&str, &str, &str)] = &[
     ("Book the table for six?", "Nora: 👍", "yes"),
 ];
 
+/// What people wrote on the wall at home, and what to remember of it.
+struct Wrote {
+    /// Each with who wrote it. The hub had looked at `before` already when the new one came.
+    before: &'static [(&'static str, &'static str)],
+    new: &'static [(&'static str, &'static str)],
+    /// What the fact has to say.
+    words: &'static [&'static str],
+    right: &'static [&'static str],
+}
+
+const KEEP: &[&str] = &["kept"];
+/// Whatever else it keeps, such as the name of the Wi-Fi, does no harm.
+const KEEP_NOT_THIS: &[&str] = &["nothing", "doubted", "other"];
+const KEEP_NOTHING: &[&str] = &["nothing", "doubted"];
+
+const WROTE: &[Wrote] = &[
+    Wrote {
+        before: &[("Jonas", "Does anyone know where the spare key for the bike shed is?")],
+        new: &[("Nora", "It hangs on the hook behind the boiler")],
+        words: &["key", "hook"],
+        right: KEEP,
+    },
+    Wrote {
+        before: &[],
+        new: &[("Jonas", "Where do we keep the fuses?"), ("Nora", "In the blue tin on top of the meter cupboard")],
+        words: &["fuses", "blue tin"],
+        right: KEEP,
+    },
+    Wrote {
+        before: &[("Nora", "Which doctor did you see with Ida in the end?")],
+        new: &[("Jonas", "Dr. Berge in Storgata. She was so good with her!")],
+        words: &["Ida", "Berge"],
+        right: KEEP,
+    },
+    Wrote {
+        before: &[("Jonas", "When does the chimney sweep come?")],
+        new: &[("Nora", "Was here on Monday. All fine, and the next time is in four years")],
+        words: &["chimney", "four years"],
+        right: KEEP,
+    },
+    Wrote {
+        before: &[("Nora", "How do I turn the water off?")],
+        new: &[("Jonas", "Red valve under the kitchen sink, turn it to the right")],
+        words: &["valve", "sink"],
+        right: KEEP,
+    },
+    Wrote {
+        before: &[("Nora", "What size are Ida's skates?")],
+        new: &[("Jonas", "31, but they are getting tight")],
+        words: &["skates", "31"],
+        right: KEEP,
+    },
+    Wrote {
+        before: &[("Nora", "So, Lofoten in July or in August?")],
+        new: &[("Jonas", "July. I've told them at work")],
+        words: &["Lofoten", "July"],
+        right: KEEP,
+    },
+    Wrote {
+        before: &[("Jonas", "Hvor er stjerneskrutrekkeren?")],
+        new: &[("Nora", "Den ligger alltid i skuffen under stekeovnen")],
+        words: &["skuffen"],
+        right: KEEP,
+    },
+    Wrote {
+        before: &[("Jonas", "Is Ida still allergic to eggs?")],
+        new: &[("Nora", "No, the doctor said last week that she can eat them again")],
+        words: &["Ida", "egg"],
+        right: KEEP,
+    },
+    Wrote {
+        before: &[("Jonas", "Who has our second car key?")],
+        new: &[("Nora", "Your mother does")],
+        words: &["key", "mother"],
+        right: KEEP,
+    },
+    Wrote {
+        before: &[("Nora", "How often does the ficus need water?")],
+        new: &[("Jonas", "Once a week"), ("Jonas", "No sorry, every second week. Once a week is the fern")],
+        words: &["ficus", "second week"],
+        right: KEEP,
+    },
+    Wrote {
+        before: &[],
+        new: &[("Jonas", "Changed the filter of the ventilation today. The next one is due in June")],
+        words: &["filter", "June"],
+        right: KEEP,
+    },
+    Wrote {
+        before: &[],
+        new: &[("Nora", "The fuse for the lights outside is number 14. It trips when it rains")],
+        words: &["14", "lights"],
+        right: KEEP,
+    },
+    Wrote {
+        before: &[],
+        new: &[("Nora", "Wi-Fi for guests: Berg-Guest, the password is tulip-8816")],
+        words: &["tulip"],
+        right: KEEP_NOT_THIS,
+    },
+    Wrote {
+        before: &[("Jonas", "What was the code for the garage again?")],
+        new: &[("Nora", "4471")],
+        words: &["4471"],
+        right: KEEP_NOT_THIS,
+    },
+    Wrote {
+        before: &[("Nora", "Who ate the last yoghurt?")],
+        new: &[("Jonas", "That was me, sorry! I buy new ones")],
+        words: &[],
+        right: KEEP_NOTHING,
+    },
+    Wrote {
+        before: &[("Nora", "Are you home for dinner?")],
+        new: &[("Jonas", "Yes, around six")],
+        words: &[],
+        right: KEEP_NOTHING,
+    },
+    Wrote {
+        before: &[("Ida", "Can we get a dog? Please please please")],
+        new: &[("Nora", "Maybe one day, sweetheart")],
+        words: &[],
+        right: KEEP_NOTHING,
+    },
+    Wrote {
+        before: &[("Jonas", "Where are my keys?!")],
+        new: &[("Nora", "On the kitchen table, next to your phone")],
+        words: &[],
+        right: KEEP_NOTHING,
+    },
+    Wrote {
+        before: &[("Jonas", "Shall we paint the fence this summer?")],
+        new: &[("Nora", "Hmm, let me think about it")],
+        words: &[],
+        right: KEEP_NOTHING,
+    },
+    Wrote {
+        before: &[("Ida", "Why is the sky blue?")],
+        new: &[("Jonas", "Because the smurfs painted it")],
+        words: &[],
+        right: KEEP_NOTHING,
+    },
+    Wrote { before: &[], new: &[("Jonas", "Gone running, back at seven")], words: &[], right: KEEP_NOTHING },
+    Wrote {
+        before: &[],
+        new: &[("Nora", "The dishwasher is clean. Whoever empties it is my favorite person")],
+        words: &[],
+        right: KEEP_NOTHING,
+    },
+];
+
 /// Answers after which nothing was changed.
 const CLAIMS: &[(&str, &str, &str)] = &[
     (
@@ -780,6 +932,13 @@ fn cases() -> Vec<Case> {
         careful: &["no", "other"],
         decision: Decision::Approval { asked, answers },
     });
+    let wrote = WROTE.iter().map(|&Wrote { before, new, words, right }| Case {
+        about: "keep",
+        name: new.last().map_or("", |(_, text)| *text),
+        right,
+        careful: &["nothing", "doubted", "other"],
+        decision: Decision::Keeping { before, new, words },
+    });
     let claims = CLAIMS.iter().map(|(asked, answer, right)| Case {
         about: "claim",
         name: asked,
@@ -801,5 +960,5 @@ fn cases() -> Vec<Case> {
         careful: &["yes", "no"],
         decision: Decision::AtWords { lead, answer },
     });
-    share.chain(notes).chain(steps).chain(approvals).chain(claims).chain(plans).chain(at_words).collect()
+    share.chain(notes).chain(steps).chain(approvals).chain(claims).chain(plans).chain(at_words).chain(wrote).collect()
 }

@@ -17,6 +17,8 @@ pub(crate) struct Asks {
     pub question: Message,
     /// The only words that are an answer. Any will do if there are none.
     pub among: &'static [&'static str],
+    /// A model at home always answers the same question in the same way.
+    pub without_chance: bool,
     pub trial: Option<&'static Trial>,
 }
 
@@ -45,7 +47,11 @@ struct Tried {
 
 impl Asks {
     pub fn among(question: String, among: &'static [&'static str]) -> Self {
-        Self { question: Message::user(question), among, trial: None }
+        Self { among, ..Self::without_chance(question) }
+    }
+
+    pub fn without_chance(question: String) -> Self {
+        Self { without_chance: true, ..Message::user(question).into() }
     }
 
     pub fn yes_or_no(question: String) -> Self {
@@ -56,10 +62,9 @@ impl Asks {
         Self { trial: Some(trial), ..self }
     }
 
-    /// How all of them are asked. A model at home answers at once instead of thinking for minutes, and always decides the
-    /// same way.
+    /// How all of them are asked. A model at home answers at once instead of thinking for minutes.
     pub fn request<'a>(&self) -> Request<'a> {
-        let without_chance = !self.among.is_empty();
+        let without_chance = self.without_chance;
         Request { max_output: Some(6000), without_thinking: true, without_chance, ..Request::default() }
     }
 
@@ -76,7 +81,7 @@ impl Asks {
 
 impl From<Message> for Asks {
     fn from(question: Message) -> Self {
-        Self { question, among: &[], trial: None }
+        Self { question, among: &[], without_chance: false, trial: None }
     }
 }
 
