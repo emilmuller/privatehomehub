@@ -7,8 +7,8 @@ use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::text::{TaskToggleEvent, TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, ClipboardItem, Context, Entity, KeyDownEvent, Pixels, SharedString, StyleRefinement,
-    Subscription, Task, Window, div, px, relative,
+    Anchor, AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, KeyDownEvent, Pixels, SharedString,
+    StyleRefinement, Subscription, Task, Window, div, px, relative,
 };
 use hub_app::{
     Account, AskHub, InTab, Print, Thing, failure, on_change, online, online_at_quit, open, show, words::ago,
@@ -58,8 +58,11 @@ pub fn show_text(file: &File, cx: &mut App) {
 }
 
 fn thing_of(kind: &str, id: Uuid, name: SharedString, from: From) -> Thing {
-    Thing::new(format!("{kind}:{id}"), name.clone(), Icon::Notes, SIZE, move |_, cx| {
-        cx.new(|cx| Reader::new(id, name.clone(), from.clone(), cx))
+    Thing::new(format!("{kind}:{id}"), name.clone(), Icon::Notes, SIZE, move |window, cx| {
+        let reader = cx.new(|cx| Reader::new(id, name.clone(), from.clone(), cx));
+        // The keys work without a click into it.
+        window.focus(&reader.read(cx).focus.clone(), cx);
+        reader
     })
 }
 
@@ -100,6 +103,7 @@ enum State {
 
 pub struct Reader {
     id: Uuid,
+    focus: FocusHandle,
     name: SharedString,
     from: From,
     file: Option<File>,
@@ -152,6 +156,7 @@ impl Reader {
         });
         let mut this = Self {
             id,
+            focus: cx.focus_handle(),
             name,
             from,
             file: None,
@@ -329,6 +334,7 @@ impl Reader {
             // What was written has to be laid out.
             self.is_new = true;
             self.save(cx);
+            window.focus(&self.focus, cx);
         } else if let Some((editor, ..)) = &self.editor {
             editor.update(cx, |editor, cx| editor.focus(window, cx));
         }
@@ -594,6 +600,7 @@ impl Render for Reader {
             .size_full()
             .flex()
             .flex_col()
+            .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 // It is saved anyway, but the fingers of many people do this.
                 if event.keystroke.modifiers.secondary(cx) && event.keystroke.key == "s" {

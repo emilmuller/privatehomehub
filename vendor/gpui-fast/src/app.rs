@@ -990,7 +990,7 @@ pub struct App {
     pub(crate) keyboard_mapper: Rc<dyn PlatformKeyboardMapper>,
     pub(crate) global_action_listeners:
         TypeIdHashMap<Vec<Rc<dyn Fn(&dyn Any, DispatchPhase, &mut Self)>>>,
-    pending_effects: VecDeque<Effect>,
+    pub(crate) pending_effects: VecDeque<Effect>,
 
     pub(crate) observers: SubscriberSet<EntityId, crate::fast::observers::Observer>,
     pub(crate) event_listeners: SubscriberSet<EntityId, (TypeId, Listener)>,
@@ -3656,7 +3656,11 @@ impl App {
         update: &mut dyn FnMut(&mut dyn Any, &mut App),
     ) {
         #[cfg(feature = "profiler")]
-        crate::fast::why::note_updated(handle.entity_id, entity_type);
+        crate::fast::why::note_updated(
+            handle.entity_id,
+            entity_type,
+            self.entities.is_recording(),
+        );
         self.update(|cx| {
             let mut lease = cx.entities.lease_erased(handle, entity_type);
             update(lease.entity.as_deref_mut().unwrap(), cx);

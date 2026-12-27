@@ -71,7 +71,7 @@ use uuid::Uuid;
 
 pub use activity::Edited;
 pub use care::Alike;
-pub use check::{has_id, has_its_numbers, says};
+pub use check::{has_id, numbers_not_in, says};
 pub use data::{Data, OnPage, Viewing, Visit, Wrong};
 pub use files::{Brought, Known, PageFile};
 pub use filing::{Changes, Folders, Unfiled, repeats};

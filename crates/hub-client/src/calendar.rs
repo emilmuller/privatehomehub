@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use hub_protocol::{Audience, WallPhoto, calendar::*, changes::DeletedBy, colors};
+use hub_protocol::{AskedBy, Audience, WallPhoto, calendar::*, changes::DeletedBy, colors};
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Error, Session, copies::Copies, hub::read, now, time_zone};
+use crate::{Error, Session, copies::Copies, hub::read, now, phone::reader, time_zone};
 
 mod ahead;
 mod guests;
@@ -106,7 +106,8 @@ impl Session {
             let request = request.clone();
             move || copies.remembered::<CopiedAgenda>(COPIED)?.part(&request)
         };
-        self.unless_silent(self.ask("/calendar/agenda", request), copy).await
+        let asked = AskedBy { asked: request.clone(), reader: reader() };
+        self.unless_silent(self.ask("/calendar/agenda", &asked), copy).await
     }
 
     /// Keeps what is on from last month until a year from now on this device, so that people can look at any part of it
@@ -119,7 +120,8 @@ impl Session {
             time_zone: time_zone(),
             calendars: Vec::new(),
         };
-        let agenda = self.post("/calendar/agenda", &request).await?;
+        let asked = AskedBy { asked: request.clone(), reader: reader() };
+        let agenda = self.post("/calendar/agenda", &asked).await?;
         self.copy(COPIED, CopiedAgenda { request, agenda });
         Ok(())
     }

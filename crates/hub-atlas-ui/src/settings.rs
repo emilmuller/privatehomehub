@@ -4,9 +4,9 @@
 use std::{fs, path::PathBuf};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Window, div, px};
+use gpui_kit::{App, Context, Window, div};
 use hub_app::{Part, Section, Seen, own_folder};
-use hub_ui::{ActiveStyle, Card, Choice, DetailRows, Details, Icon, page, row};
+use hub_ui::{Card, Choice, DetailRows, Details, Icon, page, row, row_icon};
 use hub_views::map::MapApp;
 use serde::{Deserialize, Serialize};
 
@@ -75,7 +75,7 @@ impl Render for MapSettings {
                 let _ = this.update(cx, |_, cx| cx.notify());
             },
         );
-        let icon = Icon::Named("directions").size(px(20.)).text_color(cx.style().colors.accent_text);
+        let icon = row_icon(Icon::Named("directions"), cx);
         let words = format!("{} opens and gets the destination, but nothing else.", app.name());
         let rows = DetailRows::new()
             .lines("Map", ["Your hub downloads whole areas from OpenStreetMap and Overture Maps, and keeps them."])

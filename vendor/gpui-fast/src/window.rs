@@ -3290,6 +3290,7 @@ impl Window {
     /// Return the `WindowBounds` to indicate that how a window should be opened
     /// after it has been closed
     pub fn window_bounds(&self) -> WindowBounds {
+        crate::fast::dependencies::read_place(self);
         self.platform_window.window_bounds()
     }
 
@@ -3299,6 +3300,7 @@ impl Window {
 
     /// Return the `WindowBounds` excluding insets (Wayland and X11)
     pub fn inner_window_bounds(&self) -> WindowBounds {
+        crate::fast::dependencies::read_place(self);
         self.platform_window.inner_window_bounds()
     }
 
@@ -3569,6 +3571,7 @@ impl Window {
     /// the platform window, then notifies observers. Normally called automatically
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
+        let before = (self.scale_factor, self.viewport_size);
         let scale_factor = self.platform_window.scale_factor();
         if self.scale_factor != scale_factor {
             self.scale_factor = scale_factor;
@@ -3580,7 +3583,13 @@ impl Window {
         cx.sync_window_update_display(self);
         self.mouse_position = self.platform_window.mouse_position();
 
-        self.refresh();
+        // A window that somebody drags looks the same everywhere, except for what asked where it is.
+        cx.ambient_changed::<crate::fast::dependencies::ambient::Place>();
+        if (self.scale_factor, self.viewport_size) == before {
+            self.draw_changed();
+        } else {
+            self.refresh();
+        }
 
         self.bounds_observers
             .clone()
@@ -3655,6 +3664,7 @@ impl Window {
 
     /// Returns the bounds of the current window in the global coordinate space, which could span across multiple displays.
     pub fn bounds(&self) -> Bounds<Pixels> {
+        crate::fast::dependencies::read_place(self);
         self.platform_window.bounds()
     }
 
@@ -3921,6 +3931,7 @@ impl Window {
 
     /// Determine the display on which the window is visible.
     pub fn display(&self, cx: &App) -> Option<Rc<dyn PlatformDisplay>> {
+        crate::fast::dependencies::read_place(self);
         cx.platform
             .displays()
             .into_iter()
@@ -7298,7 +7309,9 @@ impl Window {
         // special purposes, such as detecting events outside of a given Bounds.
         for listener in &mut mouse_listeners {
             let listener = listener.as_mut().unwrap();
-            listener(event, DispatchPhase::Capture, self, cx);
+            crate::fast::dependencies::listen(self, cx, |window, cx| {
+                listener(event, DispatchPhase::Capture, window, cx)
+            });
             if !cx.propagate_event {
                 break;
             }
@@ -7308,7 +7321,9 @@ impl Window {
         if crate::fast::composition::bubble_mouse(self, event, cx) {
             for listener in mouse_listeners.iter_mut().rev() {
                 let listener = listener.as_mut().unwrap();
-                listener(event, DispatchPhase::Bubble, self, cx);
+                crate::fast::dependencies::listen(self, cx, |window, cx| {
+                    listener(event, DispatchPhase::Bubble, window, cx)
+                });
                 if !cx.propagate_event {
                     break;
                 }

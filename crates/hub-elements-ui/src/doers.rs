@@ -344,51 +344,6 @@ fn how_in_words(names: &[String], how: Turns, days: &[Date]) -> String {
     }
 }
 
-/// The value of the option that someone means who types this, because it is on that list anyway.
-pub(crate) fn option_for(text: &str, options: &[Choice]) -> Option<String> {
-    let text = text.to_lowercase();
-    let is_meant = |option: &&Choice| {
-        let before = option.words.iter().filter(|word| word.ends_with(' '));
-        let what = before.filter_map(|word| text.trim_start().strip_prefix(word.as_str())).next().unwrap_or(&text);
-        let is_known = |thing: &str| {
-            let thing = without_amount(thing.trim());
-            let is = |word: &String| {
-                *word == thing || word.strip_suffix('s') == Some(thing) || thing.strip_suffix('s') == Some(word)
-            };
-            !thing.is_empty() && option.words.iter().any(is)
-        };
-        let is_all_known = |things: &str| {
-            let parts = [" and ", " og ", " & "]
-                .iter()
-                .fold(vec![things], |parts, and| parts.into_iter().flat_map(|part| part.split(and)).collect());
-            is_known(things) || parts.into_iter().all(is_known)
-        };
-        let mut things = what.split([',', ';']).map(|thing| {
-            let thing = thing.trim();
-            ["and ", "og "].iter().find_map(|and| thing.strip_prefix(and)).unwrap_or(thing)
-        });
-        !option.words.is_empty() && things.all(is_all_known)
-    };
-    options.iter().find(is_meant).map(|option| option.value.clone())
-}
-
-/// Of `2 l milk`, that is the milk.
-fn without_amount(thing: &str) -> &str {
-    const UNITS: &[&str] = &[
-        "x", "l", "dl", "kg", "g", "liter", "liters", "litre", "litres", "pack", "packs", "of", "pakke", "pakker",
-        "stk",
-    ];
-    let rest = thing.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ',' | '½'));
-    if rest.len() == thing.len() {
-        return thing;
-    }
-    let mut rest = rest.trim_start();
-    while let Some((_, after)) = rest.split_once(' ').filter(|(unit, _)| UNITS.contains(unit)) {
-        rest = after.trim_start();
-    }
-    rest
-}
-
 #[cfg(test)]
 mod tests {
     use jiff::civil::date;
@@ -409,20 +364,5 @@ mod tests {
             one_by_one(&four, &days, today),
             "Emma on Sun 27 Dec, You on Sun 3 Jan 2027, Leo on Sun 10 Jan 2027, and so on"
         );
-    }
-
-    #[test]
-    fn what_is_on_a_list_anyway_goes_there() {
-        let words = ["buy ", "milk", "eggs", "bread", "salt", "pepper", "mac and cheese"];
-        let options = serde_json::json!(["tasks", { "value": "shopping", "label": "Shopping", "words": words }]);
-        let options: Vec<Choice> = serde_json::from_value(options).unwrap();
-        for text in
-            ["Milk", "buy milk", "Milk, eggs and bread", "2 l milk", "3 eggs", "Egg", "mac and cheese, salt & pepper"]
-        {
-            assert_eq!(option_for(text, &options).as_deref(), Some("shopping"), "{text}");
-        }
-        for text in ["", "Buy a present for Emma", "Milk the cow", "Buy", "eggs and a surprise", "buy "] {
-            assert_eq!(option_for(text, &options), None, "{text}");
-        }
     }
 }

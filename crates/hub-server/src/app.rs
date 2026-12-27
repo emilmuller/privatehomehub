@@ -25,6 +25,7 @@ use hub_front::Fronts;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
+use hub_jobs::Crashes;
 use hub_live::Live;
 use hub_mail::Mail;
 use hub_messages::Messages;
@@ -58,9 +59,7 @@ use crate::{
     arrivals::{self, Arrivals},
     auth,
     away::{self, Away},
-    circles, data, emergency,
-    jobs::Crashes,
-    live, manage, passkeys, place,
+    circles, data, emergency, live, manage, passkeys, place,
     relay::{self, Relay},
     restore::{self, Restore},
     sign_ins,
@@ -269,6 +268,7 @@ pub fn outside(app: &App, everything: Router) -> Router {
         .merge(hub_agent::outside_router(gate.clone(), app.agents.clone()))
         .layer(middleware::from_fn(remember_who))
         .merge(app.messages.for_guests())
+        .merge(hub_links::router(app.homes.clone(), for_links(app)))
         .merge(app.web_address.for_everybody())
         .merge(app.site.router(app, everything));
     hub_apps::outside(&app.apps, features).layer(TraceLayer::new_for_http())
@@ -301,6 +301,12 @@ pub fn between_homes(app: &App) -> (Router, hub_homes::About) {
     };
     let router = hub_homes::between_homes(homes.clone(), routes.layer(middleware::from_fn(remember_who)));
     (router.layer(TraceLayer::new_for_http()), hub_homes::About { software: Some(software), features })
+}
+
+/// What somebody can see who opens a link in a browser, for every kind of thing that
+/// [`opens_in_browsers`](hub_homes::Shareable::opens_in_browsers). The page of [`hub_links`] has to know how to show it.
+fn for_links(app: &App) -> Router {
+    Router::new().merge(hub_files::for_links(app.files.clone(), app.homes.clone()))
 }
 
 async fn hub_info(State(app): State<App>) -> Result<Json<HubInfo>, ApiError> {

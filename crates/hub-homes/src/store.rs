@@ -252,15 +252,41 @@ impl Store {
         Ok(share.bind(home).bind(area).bind(item).fetch_optional(&self.0).await?)
     }
 
-    /// Follows what became of the thing itself. Answers whether the other home sees a difference.
-    pub async fn update_share(&self, id: Uuid, label: &str, audience: Audience, access: Granted) -> Result<bool> {
+    /// Follows what became of the thing itself. Answers whether the other home sees a difference. If somebody has changed
+    /// the share since it was `read`, that stays, because it could allow less than before. Then everything is looked at
+    /// again anyway.
+    pub async fn update_share(
+        &self,
+        read: &ShareRow,
+        label: &str,
+        audience: Audience,
+        access: Granted,
+    ) -> Result<bool> {
         let changed = sqlx::query(
             "update shares set label = $2, audience = $3, access = $4
-             where id = $1 and (label, audience, access) is distinct from ($2, $3, $4)",
-        );
-        let changed =
-            changed.bind(id).bind(label).bind(audience.to_string()).bind(access.word()).execute(&self.0).await?;
+             where id = $1 and (label, audience, access) is distinct from ($2, $3, $4)
+                 and (label, audience, access) = ($5, $6, $7)",
+        )
+        .bind(read.id)
+        .bind(label)
+        .bind(audience.to_string())
+        .bind(access.word())
+        .bind(&read.label)
+        .bind(read.audience.to_string())
+        .bind(read.access.word())
+        .execute(&self.0)
+        .await?;
         Ok(changed.rows_affected() > 0)
+    }
+
+    /// Only these people at home read in a list from now on that something is shared, with other homes or with a link.
+    pub async fn show_shared_to(&self, area: &str, item: &str, audience: Audience) -> Result<()> {
+        let shown = sqlx::query(
+            "with link as (update links set audience = $3 where area = $1 and item = $2)
+             update shares set audience = $3 where area = $1 and item = $2",
+        );
+        shown.bind(area).bind(item).bind(audience.to_string()).execute(&self.0).await?;
+        Ok(())
     }
 
     /// Whether this is new.

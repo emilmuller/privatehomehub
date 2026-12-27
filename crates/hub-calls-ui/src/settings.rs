@@ -10,7 +10,8 @@ use gpui_kit::{
 use hub_app::{For, Section, Seen, awaited, on_awaited};
 use hub_calls::{Devices, SoundTest, Testing, Trouble};
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, Choice, Icon, Link, Notice, StyledText, Tone, on_off, page, row, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, Choice, Icon, Link, Notice, StyledText, Tone, on_off, page, row, row_icon,
+    smooth,
 };
 
 use crate::{
@@ -229,14 +230,7 @@ impl CallSettings {
                 _ => this.start(part, cx),
             }));
         actions.push(div().w(px(64.)).flex().justify_end().child(test).into_any_element());
-        let line = row(
-            part.icon().size(px(20.)).text_color(cx.style().colors.accent_text),
-            part.name(),
-            words,
-            actions,
-            first,
-            cx,
-        );
+        let line = row(row_icon(part.icon(), cx), part.name(), words, actions, first, cx);
         div().flex().flex_col().child(line).child(smooth(("more", part as usize)).children(self.more(part, cx)))
     }
 
@@ -254,14 +248,7 @@ impl CallSettings {
             this.update(cx, |this, cx| this.change(|devices| change(devices, on), cx));
         };
         let pick = on_off(id, name, on, cx, turn);
-        row(
-            icon.size(px(20.)).text_color(cx.style().colors.accent_text),
-            name,
-            words,
-            vec![pick.into_any_element()],
-            false,
-            cx,
-        )
+        row(row_icon(icon, cx), name, words, vec![pick.into_any_element()], false, cx)
     }
 
     /// What a test shows and what came out of it, under the line that it belongs to.
@@ -374,7 +361,7 @@ impl Render for CallSettings {
             .disabled(self.calls.is_none())
             .on_click(|_, window, cx| open_effects(window, cx));
         let effects = row(
-            Icon::Named("effects").size(px(20.)).text_color(cx.style().colors.accent_text),
+            row_icon(Icon::Named("effects"), cx),
             EFFECTS,
             in_words(&look),
             vec![choose.into_any_element()],

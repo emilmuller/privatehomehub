@@ -15,8 +15,8 @@ use hub_client::{
     Error, OldChatWriter, OldMessage, Prepared, Session, Source,
     messenger::Attachment,
     protocol::{
-        Audience, Bytes, FileKind, History, NewFolder, NewNote, NewPost, NewUpload, Note, NoteStays, Post, TreeItem,
-        UploadState,
+        Audience, Bytes, FileKind, History, NewFolder, NewNote, NewPost, NewUpload, Note, NoteStays, Post, SameName,
+        TreeItem, UploadState,
         ai::{Schedule, When},
         attachments::{Attachable, ChangeAttachments, WithAttachments},
         data::{ChatCopy, DataCopy, LeftOut, MailCopy},
@@ -491,6 +491,7 @@ impl Import {
             replaces: None,
             history,
             unsorted: false,
+            same_name: SameName::Both,
         };
         // It may have been on its way when the app was closed.
         let sending = short(&[&key, &serde_json::to_string(&new).expect("plain data")]);

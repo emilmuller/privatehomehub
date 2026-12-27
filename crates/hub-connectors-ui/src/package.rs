@@ -200,7 +200,7 @@ impl Review {
         let icon = if has_warnings {
             Icon::Warning.size(px(20.)).text_color(style.colors.waiting_text)
         } else {
-            Icon::Idea.size(px(20.)).text_color(style.colors.accent_text)
+            Icon::Idea.size(px(20.)).text_color(style.colors.text)
         };
         let to_open = path.to_owned();
         // It has clicks of its own.
@@ -212,7 +212,7 @@ impl Review {
             .id(SharedString::from(format!("open-{path}")))
             .map(|this| edges(this, is_first, is_last, &style))
             .hover(|this| this.bg(style.colors.subtle_hover))
-            .reachable(cx)
+            .as_button(name.to_owned(), cx)
             .on_click(cx.listener(move |this, _, _, cx| this.open(to_open.clone(), cx)))
             .child(short_row(icon, name.to_owned(), about, vec![switch.into_any_element()], is_first, cx))
             .into_any_element()
@@ -307,7 +307,7 @@ impl Review {
                     .id(("file", index))
                     .map(|this| edges(this, index == 0, index + 1 == skill.files.len(), &style))
                     .hover(|this| this.bg(style.colors.subtle_hover))
-                    .reachable(cx)
+                    .as_button(file.path.clone(), cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.open_file(of.clone(), open.clone(), cx)))
                     .child(row(icon, file.path.clone(), about, vec![], index == 0, cx))
             });
@@ -477,7 +477,7 @@ fn when(skill: &SkillOffer) -> String {
 
 fn applies(instructions: &InstructionsOffer) -> String {
     match &instructions.when {
-        None => "Your assistant follows these in every conversation.".into(),
+        None => "Your assistant follows these in every chat.".into(),
         Some(when) => format!("Your assistant follows these when it fits: {when}"),
     }
 }

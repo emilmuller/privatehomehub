@@ -13,7 +13,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         Audience, ChangeFile, Destination, File, FileKind, NewAlbum, NewFolder, NewUpload, PreviewSize, ProblemCode,
-        Replaces, UploadState,
+        Replaces, SameName, UploadState,
         activity::{By, Filter, Item as ActivityItem},
         calendar::*,
         homes::{ALBUMS, Access, FILES, OtherHome, Received, SCREENS},
@@ -381,7 +381,8 @@ async fn a_folder_of_one_home_is_open_to_another() {
     let (their_plans, their_photo) = (called(&files, "Plans"), called(&files, "placed.jpg"));
     assert_eq!((their_photo.place, their_photo.parent), (None, Some(theirs.id)));
     assert_eq!(&kari.content(called(&files, "keys.txt").id, 0..100).await.unwrap()[..], b"Under the red stone");
-    assert!(!kari.preview(their_photo.id, PreviewSize::Small).await.unwrap().is_empty());
+    // The other hub makes it while it goes on with something else.
+    until("the small version", || async { kari.preview(their_photo.id, PreviewSize::Small).await.ok() }).await;
     let deeper = holds(kari, Some(their_plans.id), &["map.txt"]).await;
     assert_eq!(&kari.content(deeper[0].id, 0..100).await.unwrap()[..], b"Left at the lake");
 
@@ -429,6 +430,7 @@ async fn a_folder_of_one_home_is_open_to_another() {
             replaces: Some(Replaces { file: file.id, content: was.into() }),
             history: None,
             unsorted: false,
+            same_name: SameName::Both,
         };
         let mut file = tempfile::tempfile().unwrap();
         std::io::Write::write_all(&mut file, content).unwrap();

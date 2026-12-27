@@ -1,6 +1,8 @@
 //! Files on their way to the hub. They keep going whatever page is open.
 
 use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
     fs::FileType,
     path::{Path, PathBuf},
     rc::Rc,
@@ -13,21 +15,26 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Div, Entity, ExternalPaths, Global, Hsla, SharedString, Stateful, Window, div, px, relative,
+    AnyWindowHandle, App, Context, Div, Entity, ExternalPaths, Global, Hsla, SharedString, Stateful, Window, div, px,
+    relative,
 };
 use hub_app::{Account, AskHub, Doing, Offer, done_doing, failure, go_to, now_doing, seen_by, seen_by_icon};
 use hub_client::{
     Error, Progress, Session,
-    protocol::{Audience, Destination, File, NewFolder, free_name},
+    protocol::{Audience, Destination, File, FileKind, NewFolder, SameName, free_name},
 };
 use hub_ui::{
-    ActiveStyle, Button, Icon, StyledText, glass,
+    ActiveStyle, Button, Icon, StyledText, Sure, glass,
     motion::{Appears, PROGRESS, follow},
     progress_ring,
 };
 use uuid::Uuid;
 
-use crate::{files::FILES, organizer::Organizer, photos, pick};
+use crate::{
+    files::{FILES, everything_in},
+    organizer::Organizer,
+    photos, pick,
+};
 
 /// For [`now_doing`].
 const DOING: &str = "uploads";
@@ -54,10 +61,11 @@ impl Goes {
         self,
         session: &Session,
         path: &Path,
+        same_name: SameName,
         progress: impl FnMut(Progress),
     ) -> Result<File, Error> {
         match self {
-            Self::To(target) => session.upload(path, target.space, target.parent, progress).await,
+            Self::To(target) => session.upload_to(path, target, same_name, progress).await,
             Self::Organized => session.upload_unsorted(path, progress).await,
         }
     }
@@ -70,6 +78,9 @@ struct Found {
     /// Whether the assistant finds a place for it or for the folder that it is in.
     is_organized: bool,
     size: u64,
+    same_name: SameName,
+    /// The folder has a file of this name.
+    is_there: bool,
 }
 
 struct Item {
@@ -79,6 +90,7 @@ struct Item {
     goes: Goes,
     is_organized: bool,
     size: u64,
+    same_name: SameName,
     sent: Arc<AtomicU64>,
     state: State,
 }
@@ -104,6 +116,10 @@ pub struct Uploads {
     arrived: Vec<Uuid>,
     filling: Vec<Uuid>,
 }
+
+/// Under the question about files that are there already.
+const REPLACE_ONE: &str = "If you replace it, you can restore the current file from its version history.";
+const REPLACE_SEVERAL: &str = "If you replace them, you can restore the current files from their version history.";
 
 struct Shared(Entity<Uploads>);
 
@@ -132,8 +148,16 @@ impl Uploads {
         uploads
     }
 
-    /// Uploads files, and folders with everything in them. `pictures` leaves out everything else.
-    pub fn add(&mut self, paths: Vec<PathBuf>, goes: impl Into<Goes>, pictures: bool, cx: &mut Context<Self>) {
+    /// Uploads files, and folders with everything in them. `pictures` leaves out everything else. The window `asks_in` is
+    /// where people choose what happens to files that are there already.
+    pub fn add(
+        &mut self,
+        paths: Vec<PathBuf>,
+        goes: impl Into<Goes>,
+        pictures: bool,
+        asks_in: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
         let goes = goes.into();
         self.looking = true;
         self.place = if pictures { photos::PHOTOS.id } else { FILES.id };
@@ -141,6 +165,7 @@ impl Uploads {
         cx.ask(
             async move {
                 let (mut found, mut folders) = (Vec::new(), Vec::new());
+                let mut names = NamesThere::before(&session, &paths).await;
                 for path in paths {
                     let result = match goes {
                         _ if pictures => {
@@ -162,38 +187,70 @@ impl Uploads {
                 let mut sized = Vec::new();
                 for (path, to) in found {
                     let size = hub_disk::size(&path).await.unwrap_or_default();
-                    sized.push(Found { path, goes: to, is_organized: goes == Goes::Organized, size });
+                    let same_name = same_name(&path, to, pictures);
+                    let is_there = same_name != SameName::Both && names.have(&session, &path, to).await;
+                    let is_organized = goes == Goes::Organized;
+                    sized.push(Found { path, goes: to, is_organized, size, same_name, is_there });
                 }
                 (sized, folders)
             },
-            |this, (found, folders), cx| {
+            move |this, (found, folders), cx| {
                 this.looking = false;
-                // What went well before is no longer interesting.
-                if !this.busy() {
-                    this.items.clear();
-                }
                 this.filling.extend(folders);
-                for Found { path, goes, is_organized, size } in found {
-                    this.last_id += 1;
-                    this.items.push(Item {
-                        id: this.last_id,
-                        name: path.file_name().unwrap_or_default().to_string_lossy().into_owned().into(),
-                        path,
-                        goes,
-                        is_organized,
-                        size,
-                        sent: Arc::default(),
-                        state: State::Waiting,
-                    });
-                }
-                this.send_more(cx);
-                this.hand_over(cx);
-                this.watch(cx);
-                cx.notify();
+                let (there, new) = found.into_iter().partition(|found| found.is_there);
+                this.begin(new, cx);
+                this.ask_about(there, asks_in, cx);
             },
         )
         .detach();
         cx.notify();
+    }
+
+    fn begin(&mut self, found: Vec<Found>, cx: &mut Context<Self>) {
+        // What went well before is no longer interesting.
+        if !self.busy() {
+            self.items.clear();
+        }
+        for Found { path, goes, is_organized, size, same_name, .. } in found {
+            self.last_id += 1;
+            self.items.push(Item {
+                id: self.last_id,
+                name: path.file_name().unwrap_or_default().to_string_lossy().into_owned().into(),
+                path,
+                goes,
+                is_organized,
+                size,
+                same_name,
+                sent: Arc::default(),
+                state: State::Waiting,
+            });
+        }
+        self.send_more(cx);
+        self.hand_over(cx);
+        self.watch(cx);
+        cx.notify();
+    }
+
+    /// Asks whether these are new versions of the files that have their names. Whoever cancels leaves them out.
+    fn ask_about(&mut self, there: Vec<Found>, asks_in: AnyWindowHandle, cx: &mut Context<Self>) {
+        let Some(first) = there.first() else { return };
+        let (title, words) = match there.len() {
+            1 => (format!("“{}” already exists", name_of(&first.path)), REPLACE_ONE),
+            count => (format!("{count} files already exist"), REPLACE_SEVERAL),
+        };
+        let (this, there) = (cx.weak_entity(), Rc::new(RefCell::new(there)));
+        let answer = move |way: usize, cx: &mut App| {
+            let mut there = there.take();
+            if way == 0 {
+                there.iter_mut().for_each(|found| found.same_name = SameName::Replace);
+            }
+            let _ = this.update(cx, |this, cx| this.begin(there, cx));
+        };
+        // The window may show the uploads, which are busy here.
+        cx.defer(move |cx| {
+            let ways = (&["Replace", "Keep both"][..], false);
+            let _ = asks_in.update(cx, |_, window, cx| Sure::which(title, words, ways, answer, window, cx));
+        });
     }
 
     /// Leaves to the assistant what has arrived. A folder waits until everything is in it.
@@ -289,11 +346,12 @@ impl Uploads {
             let Some(item) = self.items.iter_mut().find(|item| matches!(item.state, State::Waiting)) else { return };
             item.state = State::Sending;
             let (id, path, goes, sent) = (item.id, item.path.clone(), item.goes, item.sent.clone());
+            let same_name = item.same_name;
             let session = Account::session(cx);
             cx.ask(
                 async move {
                     let progress = |progress: Progress| sent.store(progress.sent, Ordering::Relaxed);
-                    goes.upload(&session, &path, progress).await
+                    goes.upload(&session, &path, same_name, progress).await
                 },
                 move |this, answer, cx| {
                     let state = match answer {
@@ -401,9 +459,10 @@ fn name_of(path: &Path) -> String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
+/// Goes on with the folder of that name if there is one, as every computer does.
 async fn make_folder(session: &Session, name: String, at: Destination) -> std::io::Result<Destination> {
     let folder = NewFolder { space: at.space, parent: at.parent, name, keep_out_of_photos: false };
-    let folder = session.create_folder(&folder).await.map_err(std::io::Error::other)?;
+    let folder = session.folder_called(&folder).await.map_err(std::io::Error::other)?;
     Ok(Destination { parent: Some(folder.id), ..at })
 }
 
@@ -424,6 +483,51 @@ pub(crate) async fn organized_in<T: From<Destination>>(
     let target = make_folder(session, free_name(&name_of(&path), true, is_taken), at).await?;
     folders.extend(target.parent);
     fill(session, path, target, found).await
+}
+
+/// What happens if there is a file of this name already, unless somebody says otherwise. Cameras use the same names again
+/// and again, and everybody's photos are together outside of folders, so there it means nothing.
+pub(crate) fn same_name(path: &Path, goes: Goes, is_for_photos: bool) -> SameName {
+    match goes {
+        Goes::Organized => SameName::Both,
+        Goes::To(target) if is_for_photos || (target.parent.is_none() && is_picture(path)) => SameName::Both,
+        Goes::To(_) => SameName::Number,
+    }
+}
+
+/// The names of the files in the folders where something goes.
+struct NamesThere {
+    /// The folders that were there before, if that is known. The others are new, so nothing is in them.
+    folders: Option<HashSet<Uuid>>,
+    /// In lower case.
+    names: HashMap<Destination, HashSet<String>>,
+}
+
+impl NamesThere {
+    async fn before(session: &Session, paths: &[PathBuf]) -> Self {
+        // Only a folder with folders in it makes new ones.
+        let folders = match paths.iter().any(|path| path.is_dir()) {
+            true => session.folders().await.ok().map(|all| all.into_iter().map(|folder| folder.id).collect()),
+            false => None,
+        };
+        Self { folders, names: HashMap::new() }
+    }
+
+    async fn have(&mut self, session: &Session, path: &Path, goes: Goes) -> bool {
+        let Goes::To(at) = goes else { return false };
+        let is_new = |folder: Uuid| self.folders.as_ref().is_some_and(|before| !before.contains(&folder));
+        if at.parent.is_some_and(is_new) {
+            return false;
+        }
+        if !self.names.contains_key(&at) {
+            // Without an answer nobody is asked, and nothing is replaced.
+            let there = everything_in(session, at).await.unwrap_or_default();
+            let names =
+                there.into_iter().filter(|file| file.kind != FileKind::Folder).map(|file| file.name.to_lowercase());
+            self.names.insert(at, names.collect());
+        }
+        self.names[&at].contains(&name_of(path).to_lowercase())
+    }
 }
 
 fn entries_of(folder: &Path) -> std::io::Result<Vec<(PathBuf, FileType)>> {
@@ -638,9 +742,9 @@ pub fn takes_drops(uploads: &Entity<Uploads>, goes: Goes, pictures: bool, cx: &A
         .border_color(Hsla { a: 0., ..line })
         .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(glow).border_color(line))
         .on_drop(move |paths: &ExternalPaths, window, cx| {
-            let (paths, uploads) = (paths.paths().to_vec(), uploads.clone());
+            let (paths, uploads, asks_in) = (paths.paths().to_vec(), uploads.clone(), window.window_handle());
             let add = Rc::new(move |goes: Goes, cx: &mut App| {
-                uploads.update(cx, |uploads, cx| uploads.add(paths.clone(), goes, pictures, cx));
+                uploads.update(cx, |uploads, cx| uploads.add(paths.clone(), goes, pictures, asks_in, cx));
             });
             if goes != Goes::Organized {
                 return add(goes, cx);

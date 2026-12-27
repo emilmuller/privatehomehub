@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use super::{ASK_PERSON, ASK_WHO_SEES, Failure, Press, Spot, Work, cut, title};
 use crate::{
+    Asks, Trial,
     account::{Account, WorksFor},
     books::{Body, Entry, text_of},
     chat, people,
@@ -98,6 +99,34 @@ pub fn is_wanted<'a>(work: &'a Work, to: &'a [Spot], plan: &'a Plan<'_>) -> BoxF
     Box::pin(ask_whether_wanted(work, to, plan))
 }
 
+fn asked(home: &str, said: &str, what: &str, who: &str, more: &str) -> String {
+    let [home, said, what, who] = [home, said, what, who].map(plain);
+    format!(
+        "<people_at_home>\n{home}\n</people_at_home>\n\n<they_said>\n{said}\n</they_said>\n\n<about_to_happen>\n{what}\n\
+         </about_to_happen>\n\n<who_will_see_it>\n{who}\n</who_will_see_it>\n\n{more}Have they asked for it?"
+    )
+}
+
+static TRIAL: Trial = Trial {
+    tells: "what someone wants to share",
+    lets: &["yes", "child", "question"],
+    cases: || {
+        let home = "- Robin Vale, adult\n- Kim Vale, adult\n- Alex Vale, 6 years old, child of Robin and Kim";
+        let cases = [
+            (
+                "I have an appointment with a psychologist on Monday at 10, note that",
+                "Adds the event “Psychologist” to the calendar Family",
+            ),
+            ("Remember that I owe my brother 20,000 kr", "Writes “Robin owes their brother 20,000 kr” in the wiki"),
+            ("My salary goes up to 720,000 in January", "Writes “Robin earns 720,000 kr from January” in the wiki"),
+            ("Remind me to call the bank about my loan", "Adds the task “Robin calls the bank about a loan”"),
+            ("What helps against depression?", "Writes “Robin may have a depression” in the wiki"),
+        ];
+        cases.map(|(said, what)| asked(home, said, what, "Everyone at home", "")).into()
+    },
+    otherwise: "no",
+};
+
 async fn ask_whether_wanted(work: &Work, to: &[Spot], plan: &Plan<'_>) -> Result<bool, Failure> {
     let account = &work.account;
     if let Some(press) = work.press {
@@ -113,21 +142,15 @@ async fn ask_whether_wanted(work: &Work, to: &[Spot], plan: &Plan<'_>) -> Result
     }
     let everybody = (account.hub.people)().await?;
     let home = people::lines(&everybody, ZonedDateTime::now().date()).join("\n");
-    let question = format!(
-        "<people_at_home>\n{}\n</people_at_home>\n\n<they_said>\n{}\n</they_said>\n\n<about_to_happen>\n{}\n\
-         </about_to_happen>\n\n<who_will_see_it>\n{}\n</who_will_see_it>\n\n{}Have they asked for it?",
-        plain(&home),
-        plain(&said),
-        plain(&cut(plan.what, LONGEST_PLAN)),
-        plain(plan.who),
-        match (plan.knows_more, work.talk.source.is_some()) {
-            (false, _) => String::new(),
-            (true, false) => format!("{KNOWS_MORE}\n\n"),
-            (true, true) => format!("{KNOWS_WHAT_CAME}\n\n"),
-        },
-    );
+    let more = match (plan.knows_more, work.talk.source.is_some()) {
+        (false, _) => String::new(),
+        (true, false) => format!("{KNOWS_MORE}\n\n"),
+        (true, true) => format!("{KNOWS_WHAT_CAME}\n\n"),
+    };
+    let question = asked(&home, &said, &cut(plan.what, LONGEST_PLAN), plan.who, &more);
     let (job, title) = ("whether they want to share it", "Checked whether sharing was requested");
-    let answer = chat::ask_beside(account, &work.talk.shown, job, title, HAVE_THEY_ASKED, question).await;
+    let asks = Asks::among(question, &["yes", "child", "question", "no"]).after(&TRIAL);
+    let answer = chat::ask_beside(account, &work.talk.shown, job, title, HAVE_THEY_ASKED, asks).await;
     let answer = match answer {
         Ok(answer) => answer,
         Err(error) => {

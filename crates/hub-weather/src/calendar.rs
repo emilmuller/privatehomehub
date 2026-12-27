@@ -7,6 +7,7 @@ use hub_protocol::{
     calendar::{Look, OptionKind, ProviderAbout, ProviderOption, When},
     weather::{SunDay, WeatherDay},
 };
+use hub_words::Region;
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use serde_json::{Map, Value};
 
@@ -72,24 +73,24 @@ impl Provider for WeatherService {
                 });
             }
             let zone = self.zone(place.latitude, place.longitude).await;
-            let mut found = Vec::new();
+            let (mut found, region) = (Vec::new(), &asked.region);
             for day in from.series(1.day()).take_while(|day| *day < to) {
                 let sun = sun_on(day, &zone, place.latitude, place.longitude);
                 if let Some(weather) = forecast.as_ref().and_then(|forecast| forecast.day(day)) {
                     found.push(mark(
                         day,
                         weather.sky.emoji(sun == SunDay::StaysDown),
-                        temperatures(weather),
-                        words(weather, sun, &zone),
+                        temperatures(weather, region),
+                        words(weather, sun, &zone, region),
                     ));
                 }
                 if wants_sun {
                     let (icon, title) = match sun {
-                        SunDay::Rises { .. } => ("🌅", sun_hours(sun, &zone)),
+                        SunDay::Rises { .. } => ("🌅", sun_hours(sun, &zone, region)),
                         SunDay::StaysUp => ("☀", "All day".into()),
                         SunDay::StaysDown => ("🌌", "No sun".into()),
                     };
-                    found.push(mark(day, icon, title, sun_words(sun, &zone)));
+                    found.push(mark(day, icon, title, sun_words(sun, &zone, region)));
                 }
             }
             Ok(found)
@@ -115,30 +116,28 @@ fn mark(day: Date, icon: &str, title: String, words: String) -> Provided {
 }
 
 /// The warmest first, because that is what most people want to know.
-fn temperatures(weather: &WeatherDay) -> String {
-    let degrees = |celsius: f64| {
-        let whole = celsius.round() as i32;
-        format!("{}{}°", if whole < 0 { "−" } else { "" }, whole.abs())
-    };
-    format!("{} / {}", degrees(weather.high), degrees(weather.low))
+fn temperatures(weather: &WeatherDay, region: &Region) -> String {
+    format!("{} / {}", region.temperature(weather.high), region.temperature(weather.low))
 }
 
 /// Such as `Light snow, 3 mm. Wind 5 m/s. Sun 09:18 to 15:13`.
-fn words(weather: &WeatherDay, sun: SunDay, zone: &TimeZone) -> String {
-    let fallen = if weather.sky.is_wet() { format!(", {} mm", weather.precipitation) } else { String::new() };
-    format!("{}{fallen}. Wind {:.0} m/s. {}", weather.sky.words(), weather.wind.round(), sun_words(sun, zone))
+fn words(weather: &WeatherDay, sun: SunDay, zone: &TimeZone, region: &Region) -> String {
+    let rain = if weather.sky.is_wet() { format!(", {}", region.rain(weather.precipitation)) } else { String::new() };
+    let wind = region.wind(weather.wind, None);
+    format!("{}{rain}. Wind {wind}. {}", weather.sky.words(), sun_words(sun, zone, region))
 }
 
-fn sun_words(sun: SunDay, zone: &TimeZone) -> String {
+fn sun_words(sun: SunDay, zone: &TimeZone, region: &Region) -> String {
     match sun {
-        SunDay::Rises { .. } => format!("Sun {}", sun_hours(sun, zone).replace('–', " to ")),
+        SunDay::Rises { .. } => format!("Sun {}", sun_hours(sun, zone, region).replace('–', " to ")),
         SunDay::StaysUp => "Midnight sun".into(),
         SunDay::StaysDown => "Polar night".into(),
     }
 }
 
 /// By the clocks of the place.
-fn sun_hours(sun: SunDay, zone: &TimeZone) -> String {
+fn sun_hours(sun: SunDay, zone: &TimeZone, region: &Region) -> String {
     let SunDay::Rises { rise, set } = sun else { return String::new() };
-    format!("{}–{}", zone.to_datetime(rise).strftime("%H:%M"), zone.to_datetime(set).strftime("%H:%M"))
+    let time = |at| region.time(zone.to_datetime(at).time());
+    format!("{}–{}", time(rise), time(set))
 }

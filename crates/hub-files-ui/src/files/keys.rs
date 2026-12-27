@@ -142,7 +142,7 @@ impl Explorer {
             "x" if main => self.hold(&self.all_chosen(), true, cx),
             "v" if main => {
                 if let Some(target) = self.folders.read(cx).target(&self.here) {
-                    self.paste(target, cx);
+                    self.paste(target, window, cx);
                 }
             }
             "s" if main => self.save(self.all_chosen(), window, cx),

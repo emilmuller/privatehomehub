@@ -55,12 +55,6 @@ fn what_falls(hour: &WeatherHour) -> &'static str {
     }
 }
 
-/// Such as `0.4 mm` or `12 mm`.
-pub fn millimetres(amount: f64) -> String {
-    let tenths = (amount * 10.).round() / 10.;
-    if tenths >= 10. { format!("{tenths:.0} mm") } else { format!("{tenths} mm") }
-}
-
 /// Such as `5 h 54 min`.
 pub fn long(seconds: i64) -> String {
     let minutes = (seconds + 30) / 60;
@@ -141,17 +135,13 @@ pub fn facts(
     let mut facts = Vec::new();
     if let Some(hour) = hour {
         facts.push(Fact::new("Feels like", region.temperature(hour.feels_like())));
-        let (name, gusts) = match hour.gusts {
-            Some(gusts) => ("Wind (gusts)", format!(" ({:.0})", gusts.round())),
-            None => ("Wind", String::new()),
-        };
-        let wind = format!("{:.0}{gusts} m/s", hour.wind.round());
-        facts.push(Fact { from: hour.wind_from, ..Fact::new(name, wind) });
+        let name = if hour.gusts.is_some() { "Wind (gusts)" } else { "Wind" };
+        facts.push(Fact { from: hour.wind_from, ..Fact::new(name, region.wind(hour.wind, hour.gusts)) });
         let falls = match (hour.precipitation >= 0.05, hour.chance) {
-            (true, Some(chance)) => format!("{}, {chance:.0} %", millimetres(hour.precipitation)),
-            (true, None) => millimetres(hour.precipitation),
+            (true, Some(chance)) => format!("{}, {chance:.0} %", region.rain(hour.precipitation)),
+            (true, None) => region.rain(hour.precipitation),
             (false, Some(chance)) => format!("{chance:.0} %"),
-            (false, None) if hour.sky.is_wet() => "Under 0.1 mm".into(),
+            (false, None) if hour.sky.is_wet() => region.hardly_any_rain(),
             (false, None) => "None".into(),
         };
         facts.push(Fact::new("Precipitation", falls));
@@ -283,13 +273,13 @@ pub fn about(hour: &WeatherHour, clock: Clock) -> String {
     let mut lines = vec![format!("{time}  {}", hour.sky.words())];
     lines.push(format!("{}, feels like {}", degrees(hour.temperature), degrees(hour.feels_like())));
     let chance = hour.chance.map(|chance| format!("{chance:.0} % chance of precipitation"));
-    let amount = (hour.precipitation >= 0.05).then(|| millimetres(hour.precipitation));
+    let amount = (hour.precipitation >= 0.05).then(|| clock.region.rain(hour.precipitation));
     let falls: Vec<_> = amount.into_iter().chain(chance).collect();
     if !falls.is_empty() {
         lines.push(falls.join(", "));
     }
-    let gusts = hour.gusts.map(|gusts| format!(", gusts {:.0}", gusts.round())).unwrap_or_default();
-    lines.push(format!("Wind {:.0} m/s{gusts}", hour.wind.round()));
+    let gusts = hour.gusts.map(|gusts| format!(", gusts {}", clock.region.wind_alone(gusts))).unwrap_or_default();
+    lines.push(format!("Wind {}{gusts}", clock.region.wind(hour.wind, None)));
     lines.join("\n")
 }
 
@@ -300,7 +290,7 @@ pub fn about_later(day: &LaterDay, today: Date, region: &Region) -> String {
     let mut lines = vec![name, format!("{} to {}", degrees(day.low), degrees(day.high))];
     lines.push(format!("80 % chance of {} to {}", degrees(day.range.0), degrees(day.range.1)));
     let chance = day.chance.map(|chance| format!("{chance:.0} % chance of precipitation"));
-    let amount = (day.precipitation >= 0.05).then(|| millimetres(day.precipitation));
+    let amount = (day.precipitation >= 0.05).then(|| region.rain(day.precipitation));
     let falls: Vec<_> = amount.into_iter().chain(chance).collect();
     if !falls.is_empty() {
         lines.push(falls.join(", "));

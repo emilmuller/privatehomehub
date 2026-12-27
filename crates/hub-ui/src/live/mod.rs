@@ -366,7 +366,7 @@ impl<S: Scene> Live<S> {
             Good::Moving(_) if follows => at_ease,
             Good::Moving(tempo) if self.pace > 0.02 => tempo.at(self.pace).max(at_ease),
             Good::Moving(_) => STILL,
-            Good::For(time) => time,
+            Good::For(time) => time.max(at_ease),
         }
     }
 

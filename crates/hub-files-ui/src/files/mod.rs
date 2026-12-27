@@ -34,20 +34,21 @@ use hub_app::{
 use hub_client::{
     Error, Session,
     protocol::{
-        Audience, File, FileKind, FileVersion, WallPhoto, Within,
+        Audience, Destination, File, FileKind, FileVersion, WallPhoto, Within,
         notices::{self, ThingKind},
         to_dos::Source,
     },
 };
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, StyledText, Tone, glass,
-    is_text, list_room, on_page, page_width, side_width, smooth, wide, with_list,
+    ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, Reachable, StyledText, Tone,
+    glass, is_text, list_room, on_page, page_width, side_width, smooth, wide, with_list,
 };
 use hub_views::{
     files::{
         order::{self, Column},
         places::Where,
+        things,
     },
     photos::called,
 };
@@ -104,12 +105,12 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
         ask_for_files(window, cx);
     })
     .also("add document, save a paper, upload pdf, scan, store a contract, last opp"),
-    Create::of("New note", |window, cx| {
+    Create::of("New text file", |window, cx| {
         // Nobody sees where it goes before it is there, so only they can see it.
         keep_in(window, cx, Explorer::new).update(cx, |page, cx| {
             let place = Where::Top(Audience::Private);
             page.go(place.clone(), window, cx);
-            page.make_note_in(&place, cx);
+            page.make_text_file_in(&place, cx);
         });
     })
     .also("new document, write a document, write a letter, text file, word, nytt dokument, skriv et brev, notat"),
@@ -169,7 +170,7 @@ struct Step {
 /// A file that is getting another name where it stands.
 struct Renaming {
     id: Uuid,
-    /// It is a new note, and whoever has named it wants to write.
+    /// It is a new text file, and whoever has named it wants to write.
     is_new_note: bool,
     input: Entity<InputState>,
     _done: Subscription,
@@ -332,6 +333,11 @@ impl Explorer {
 
     fn files(&self) -> &[File] {
         self.shown.ready().map_or(&[], |files| files)
+    }
+
+    /// Nothing until it is known: a folder that is still loading isn't empty.
+    fn how_many(&self) -> String {
+        self.shown.ready().map(|files| things(files.len())).unwrap_or_default()
     }
 
     fn ids(&self) -> Vec<Uuid> {
@@ -776,9 +782,14 @@ async fn fetch(session: Session, place: Where, space: Option<Audience>) -> Resul
         (Where::Folder(id), Some(space)) => (space, Some(id)),
         (Where::Folder(id), None) => (session.file(id).await?.space, Some(id)),
     };
+    everything_in(&session, Destination { space, parent }).await
+}
+
+/// All files and folders in a folder, without what is in those.
+pub(crate) async fn everything_in(session: &Session, at: Destination) -> Result<Vec<File>, Error> {
     let mut files = Vec::new();
     loop {
-        let page = session.files(space, parent, files.len()).await?;
+        let page = session.files(at.space, at.parent, files.len()).await?;
         if page.is_empty() {
             return Ok(files);
         }
@@ -825,7 +836,7 @@ impl Render for Explorer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.name_what_is_new(window, cx);
         let now = (key_of(&self.here), SharedString::from(self.folders.read(cx).name(&self.here)));
-        if self.told.as_ref() != Some(&now) {
+        if !now.1.is_empty() && self.told.as_ref() != Some(&now) {
             InTab::here(window, cx).shows(now.0.clone(), now.1.clone(), icon(&self.here), window, cx);
             self.told = Some(now);
         }
@@ -852,8 +863,8 @@ impl Render for Explorer {
                 this.border_2()
                     .border_color(gpui_kit::transparent_black())
                     .drag_over::<ExternalPaths>(move |this, _, _, _| this.border_color(line))
-                    .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
-                        this.bring(paths.paths().to_vec(), target, cx);
+                    .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                        this.bring(paths.paths().to_vec(), target, window, cx);
                     }))
                     .on_drop(cx.listener(move |this, dragged: &DraggedFiles, window, cx| {
                         this.drop_on(dragged, target, window, cx);
@@ -883,7 +894,14 @@ impl Render for Explorer {
                     cx.notify();
                 });
                 let notice = Notice::new(Tone::Critical, "Something went wrong").text(words);
-                div().id("trouble").px(px(16.)).pt(px(12.)).cursor_pointer().on_click(close).child(notice)
+                div()
+                    .id("trouble")
+                    .px(px(16.))
+                    .pt(px(12.))
+                    .cursor_pointer()
+                    .as_button("Dismiss", cx)
+                    .on_click(close)
+                    .child(notice)
             })))
             .child(div().flex_1().min_h_0().child(files));
         let top = self.toolbar(window, cx);

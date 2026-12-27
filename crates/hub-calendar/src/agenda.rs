@@ -8,7 +8,7 @@ use hub_dates::{
     rule_days, time_zone,
 };
 use hub_protocol::{
-    Audience,
+    Audience, Reader,
     calendar::{
         Agenda, AgendaRequest, Calendar, CalendarContent, CalendarProblem, EventStatus, Look, Occurrence, Participant,
         Reply, When,
@@ -78,7 +78,13 @@ impl Window {
     }
 }
 
-pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &AgendaRequest) -> Result<Agenda> {
+/// `reader` is how whoever looks writes times and amounts.
+pub(crate) async fn agenda(
+    stores: &Stores,
+    viewer: Option<Viewer>,
+    request: &AgendaRequest,
+    reader: &Reader,
+) -> Result<Agenda> {
     let window = Window { from: request.from, to: request.to, zone: time_zone(&request.time_zone)? };
     let days = (request.to - request.from).get_days();
     if !(1..=MOST_DAYS).contains(&days) {
@@ -116,6 +122,7 @@ pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &Ag
                     from: window.from,
                     to: window.to,
                     zone: window.zone.clone(),
+                    region: reader.region(stores.family.country().await?.as_deref()),
                 };
                 match stores.providers.days(&asked).await {
                     Ok(found) => {
@@ -292,7 +299,7 @@ fn provided(calendar: Uuid, found: Provided, window: &Window) -> Option<Occurren
         status: EventStatus::Confirmed,
         people: found.people.into_iter().map(|person| Participant { person, reply: Reply::Yes }).collect(),
         guests: vec![],
-        reminders: vec![],
+        reminders: found.reminders,
         meeting: None,
     })
 }

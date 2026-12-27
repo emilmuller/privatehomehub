@@ -5,7 +5,9 @@ use gpui_kit::{
     div, px, relative,
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence, When};
-use hub_ui::{ActiveStyle, Button, Icon, Scrolls, Settles, Settling, StyledText, daylight::Daylight, high, pt, region};
+use hub_ui::{
+    ActiveStyle, Button, Icon, Reachable, Scrolls, Settles, Settling, StyledText, daylight::Daylight, high, pt, region,
+};
 use hub_views::calendar::{
     ahead::done,
     moving::{Pull, minute},
@@ -34,13 +36,14 @@ pub fn hour_high() -> f32 {
     pt(48.).into()
 }
 
+/// The room for the hours, and for the time now, which can be `12:39 pm`.
 pub fn hours_wide() -> f32 {
-    pt(56.).into()
+    pt(if region().clock_24 { 56. } else { 72. }).into()
 }
 
-/// The same for a place elsewhere.
+/// The same for a place elsewhere, where a full hour here can be `12:30 pm`.
 fn elsewhere_wide() -> f32 {
-    pt(54.).into()
+    pt(if region().clock_24 { 54. } else { 72. }).into()
 }
 
 /// A day has to be this wide to show from when to when something is.
@@ -91,7 +94,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
     let photos = photos.map(|photos| div().flex_none().ml(left).child(photos));
     let mut strip = div().relative().flex().flex_none().ml(px(labels(page))).h(px(lanes as f32 * lane() + 10.));
     for day in &days {
-        strip = strip.child(whole_day(*day, cx));
+        strip = strip.child(whole_day(page, *day, cx));
     }
     for bar in bars.iter().filter(|bar| bar.lane < lanes) {
         let occurrence = &visible[bar.index];
@@ -217,6 +220,7 @@ fn clocks(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
             .pr(px(4.))
             .pb(px(7.))
             .hover(|this| this.bg(c.subtle_hover))
+            .as_button(words.clone(), cx)
             .on_click(cx.listener(|this, _, window, cx| WorldPlaces::open(this.weather_places(), window, cx)))
             .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
             .child(div().max_w_full().truncate().text_caption(&style).child(place.name.clone()))
@@ -254,6 +258,7 @@ fn hours_elsewhere(page: &CalendarPage, index: usize, day: Date, cx: &mut Contex
             .absolute()
             .top(px(hour as f32 * hour_high() - 8.))
             .right(px(16.))
+            .whitespace_nowrap()
             .text_fine(&style)
             .text_color(c.text_secondary)
             .when(is_late, |this| this.text_color(c.text_tertiary))
@@ -346,7 +351,7 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
 }
 
 /// Where whole days are, above the hours.
-fn whole_day(day: Date, cx: &mut Context<CalendarPage>) -> AnyElement {
+fn whole_day(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> AnyElement {
     let c = cx.style().colors.clone();
     let highlight = c.selected;
     div()
@@ -356,6 +361,7 @@ fn whole_day(day: Date, cx: &mut Context<CalendarPage>) -> AnyElement {
         .border_l_1()
         .border_color(c.divider)
         .hover(|this| this.bg(c.subtle_hover))
+        .announced(format!("All day, {}", words::day(day, page.today)))
         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
             if event.click_count() == 2 {
                 this.new_event(day.at(9, 0, 0, 0), true, window, cx);
@@ -421,6 +427,8 @@ fn hour_labels(page: &CalendarPage, light: &Daylight, cx: &mut Context<CalendarP
                     .px(px(5.))
                     .py(px(1.))
                     .rounded_full()
+                    // Some times are a little wider than the hours, such as 09:09.
+                    .whitespace_nowrap()
                     .bg(style.colors.today)
                     .text_fine(&style)
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)

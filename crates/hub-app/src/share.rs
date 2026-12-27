@@ -3,6 +3,8 @@
 //! [`share`] asks who can see something, at home and in other homes. A new kind of thing needs nothing here: what the hub
 //! offers for it is what people can choose, see `hub_homes::Shareable`.
 
+mod link;
+
 use std::{collections::HashMap, time::Duration};
 
 use futures::channel::oneshot;
@@ -17,8 +19,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Choice, Icon, Kind, Notice, Picked, Scrolls, StyledText, Tone, close_dialog, dialog_room,
-    home_sign, open_dialog, smooth,
+    ActiveStyle, Button, CARD_EDGE, Choice, FormGroup, Icon, Kind, Notice, Picked, Scrolls, StyledText, Tone,
+    close_dialog, dialog_room, form_block, home_sign, open_dialog, smooth,
 };
 use hub_views::sharing::{
     about_to_share, access_means, access_words, shared_since, stays_at_home, what_comes_along, why_not_yet,
@@ -31,8 +33,9 @@ use crate::{
     words::ago,
 };
 
-/// What the other homes and the headings take in the dialog, below and above the list of who sees something at home.
-const BELOW: Pixels = px(210.);
+/// What the link, the other homes and the headings take in the dialog, below and above the list of who sees something at
+/// home.
+const BELOW: Pixels = px(380.);
 
 /// Something that people can share, or several things of one kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +133,7 @@ struct Share {
     says_slow: bool,
     /// What somebody has just chosen for a home, until the hub says the same.
     chosen: HashMap<Uuid, Option<Access>>,
+    link: link::Doing,
     trouble: Option<SharedString>,
 }
 
@@ -161,6 +165,7 @@ impl Share {
             is_slow: None,
             says_slow: false,
             chosen: HashMap::new(),
+            link: link::Doing::default(),
             trouble: None,
         }
     }
@@ -187,7 +192,7 @@ impl Share {
             return self.show_to(audience, cx);
         }
         (self.checked, self.trouble) = (Some(audience), None);
-        let what = self.thing.about_to(Reach { audience, homes: Vec::new() });
+        let what = self.thing.about_to(Reach::at_home(audience));
         self.look_first(what, window, cx, move |this, settled, cx| {
             // They can choose somebody else in the meantime.
             if this.checked != Some(audience) {
@@ -295,7 +300,7 @@ impl Share {
         }
         homes.push(home);
         self.chosen.insert(home, access);
-        let what = self.thing.about_to(Reach { audience, homes });
+        let what = self.thing.about_to(Reach { homes, ..Reach::at_home(audience) });
         self.look_first(what, window, cx, move |this, settled, cx| {
             // They can choose something else in the meantime.
             if this.chosen.get(&home) != Some(&access) {
@@ -346,7 +351,7 @@ impl Share {
         let more = with.filter(|with| with.shows_more && access == Some(with.access)).map(|with| with.access);
         let state = match with.filter(|_| access.is_some()) {
             Some(with) => {
-                let by = with.by.and_then(|by| HomePeople::name(by, cx));
+                let by = with.by.and_then(|by| HomePeople::who_did(by, cx));
                 Some(shared_since(by, &ago(with.since)))
             }
             None => why_not_yet(home, sharing).map(str::to_owned),
@@ -389,7 +394,7 @@ impl Share {
             .child(home_sign(&home.name, px(34.)))
             .child(name)
             .child(choice);
-        div().flex().flex_col().child(line).children(renew).into_any_element()
+        div().flex().flex_col().px(CARD_EDGE).py(px(4.)).child(line).children(renew).into_any_element()
     }
 }
 
@@ -398,21 +403,21 @@ impl Share {
     fn at_home(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let now = self.audience();
-        let quiet = |words: SharedString| {
-            div().text_caption(&style).text_color(style.colors.text_secondary).child(words).into_any_element()
-        };
+        let group = FormGroup::new().title("Visible to");
         if let Some(sharing) = self.sharing.ready().filter(|sharing| !sharing.can_move) {
             let audience = sharing.audience;
-            let line = div()
+            let line = form_block()
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .text_body(&style)
                 .child(seen_by_icon(audience).size(px(16.)).text_color(style.colors.text_secondary))
                 .child(seen_by(audience, cx));
-            let label = div().text_label(&style).child("Visible to");
-            let why = sharing.why_stays.as_ref().map(|why| quiet(format!("{why}.").into()));
-            return div().flex().flex_col().gap(px(5.)).child(label).child(line).children(why).into_any_element();
+            let group = group.child(line);
+            return match &sharing.why_stays {
+                Some(why) => group.note(format!("{why}.")).into_any_element(),
+                None => group.into_any_element(),
+            };
         }
         let this = cx.weak_entity();
         let homes: Vec<Uuid> = match self.sharing.ready() {
@@ -433,14 +438,14 @@ impl Share {
         };
         // Someone in many groups has a long list, and the other homes are below it.
         let room = (dialog_room(window, cx).height - BELOW).max(px(240.));
-        let list = div().id("whom").max_h(room).scrolls().px(px(10.)).mx(px(-10.)).child(list);
+        let list = div().id("whom").max_h(room).scrolls().child(form_block().py(px(3.)).child(list));
+        let words = words.map(|words| div().px(CARD_EDGE).text_caption(&style).child(words));
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .child(div().text_strong(&style).child("Visible to"))
-            .child(list)
-            .child(smooth("whom-words").in_gap(px(6.)).children(words.map(quiet)))
+            .gap(px(7.))
+            .child(group.child(list))
+            .child(smooth("whom-words").in_gap(px(7.)).children(words))
             .into_any_element()
     }
 
@@ -458,7 +463,8 @@ impl Share {
             homes.retain(|home| !matches!(home.state, HomeState::Ended { .. }));
             homes
         });
-        let content = match (homes, self.sharing.ready().cloned()) {
+        let group = FormGroup::new().title("Other homes");
+        let group = match (homes, self.sharing.ready().cloned()) {
             (Some(homes), _) if homes.is_empty() => {
                 let connect = Button::new("connect", "Connect a home").icon(Icon::Named("homes")).on_click({
                     |_, window, cx| {
@@ -467,32 +473,24 @@ impl Share {
                     }
                 });
                 let words = words("Friends and family with their own hub can see it, too.".into());
-                div().flex().items_center().gap(px(12.)).child(words).child(connect).into_any_element()
+                group.child(form_block().flex().items_center().gap(px(12.)).child(words).child(connect))
             }
-            _ if self.thing.only().is_none() => match &*self.thing.area {
-                FILES => {
-                    words("To share these with another home, share an album or a folder.".into()).into_any_element()
-                }
-                _ => words("Share them one at a time with another home.".into()).into_any_element(),
-            },
-            (Some(_), Some(Sharing { why_not: Some(why), .. })) => words(format!("{why}.").into()).into_any_element(),
+            _ if self.thing.only().is_none() => group.child(form_block().child(words(match &*self.thing.area {
+                FILES => "To share these with another home, share an album or a folder.".into(),
+                _ => "Share them one at a time with another home.".into(),
+            }))),
+            (Some(_), Some(Sharing { why_not: Some(why), .. })) => {
+                group.child(form_block().child(words(format!("{why}.").into())))
+            }
             (Some(homes), Some(sharing)) => {
-                let lines: Vec<_> = homes.iter().map(|home| self.line(home, &sharing, cx)).collect();
-                let lines = div().flex().flex_col().children(lines);
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(lines)
-                    .child(words(what_comes_along(&self.thing.area).into()))
-                    .into_any_element()
+                let lines = homes.iter().map(|home| self.line(home, &sharing, cx)).collect::<Vec<_>>();
+                group.children(lines).note(what_comes_along(&self.thing.area))
             }
             // Whichever of the two is missing says so.
-            (None, _) => self.homes.show(cx, |_| div().into_any_element()),
-            (_, None) => self.sharing.show(cx, |_| div().into_any_element()),
+            (None, _) => group.child(self.homes.show(cx, |_| div().into_any_element())),
+            (_, None) => group.child(self.sharing.show(cx, |_| div().into_any_element())),
         };
-        let title = div().text_strong(&style).child("Other homes");
-        Some(div().flex().flex_col().gap(px(8.)).child(title).child(content).into_any_element())
+        Some(group.into_any_element())
     }
 }
 
@@ -522,6 +520,7 @@ impl Render for Share {
             .flex_col()
             .gap(px(20.))
             .child(self.at_home(window, cx))
+            .children(self.by_link(cx))
             .children(self.elsewhere(cx))
             .child(
                 smooth("trouble")

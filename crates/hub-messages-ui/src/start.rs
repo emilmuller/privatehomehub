@@ -399,7 +399,8 @@ impl Render for AddPeople {
         let pick = |this: &mut Self, who, _: &mut Window, _: &mut Context<Self>| toggle(&mut this.chosen, who);
         let mut people = to_choose(others, me, &self.chosen, HowMany::Several, cx, pick);
         let last = people.pop().map(|last| last.note("New members can't see earlier messages.").into_any_element());
-        let last = last.unwrap_or_else(|| intro("Everyone you can message is already in this chat.", cx).into_any_element());
+        let last =
+            last.unwrap_or_else(|| intro("Everyone you can message is already in this chat.", cx).into_any_element());
         let content = div().flex().flex_col().gap(px(18.)).children(people).child(last);
         div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(dialog_buttons(
             Button::new("add", "Add").primary().needs(self.chosen.is_empty().then_some("Select someone")).on_click(

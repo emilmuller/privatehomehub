@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::house::{ChangeDevice, Command, Device, DeviceKind};
 use hub_ui::{
-    ActiveStyle, AskName, Button, Icon, Kind, Picked, StyledText, legible,
+    ActiveStyle, AskName, Button, Icon, Kind, Picked, Reachable, StyledText, legible,
     motion::{self, Appears},
     open_menu, paper, region,
 };
@@ -205,6 +205,7 @@ impl RenderOnce for DeviceTile {
                 ])
             })
             .when(!device.reachable, |this| this.opacity(0.55))
+            .reachable(cx)
             .on_click(move |_: &ClickEvent, window, cx| match house::by_click(&clicked) {
                 Some(command) if clicked.reachable => act(&clicked, command, window, cx),
                 _ => controls::open(&clicked, window, cx),
@@ -332,7 +333,7 @@ pub fn rename(device: &Device, window: &mut Window, cx: &mut App) {
         change(id, ChangeDevice { name: Some(name), ..Default::default() }, cx);
         Task::ready(Ok(()))
     };
-    AskName::new("Rename", "Name", "Rename").now(name).ask(rename, |(), _, _| {}, window, cx);
+    AskName::new("Rename device", "Name", "Rename").now(name).ask(rename, |(), _, _| {}, window, cx);
 }
 
 /// One of the rooms that there are, or a new one.
@@ -341,7 +342,7 @@ pub fn ask_room(device: &Device, place: Point<Pixels>, window: &mut Window, cx: 
     let rooms = House::of(cx).read(cx).rooms();
     let mut options: Vec<Picked> =
         rooms.iter().map(|room| Picked::from(room.clone()).chosen(device.room.as_ref() == Some(room))).collect();
-    options.push(Picked::from("Another room").icon(Icon::Add).divided());
+    options.push(Picked::from("New room").icon(Icon::Add).divided());
     if device.room.is_some() {
         options.push(Picked::from("No room"));
     }
@@ -356,7 +357,7 @@ pub fn ask_room(device: &Device, place: Point<Pixels>, window: &mut Window, cx: 
                 change(id, to(room), cx);
                 Task::ready(Ok(()))
             };
-            AskName::new("Another room", "Room name", "Move").ask(go, |(), _, _| {}, window, cx);
+            AskName::new("New room", "Name", "Create").ask(go, |(), _, _| {}, window, cx);
         }
     };
     open_menu(place, options, pick, window, cx);

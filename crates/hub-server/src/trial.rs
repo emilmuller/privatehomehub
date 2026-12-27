@@ -48,6 +48,7 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
         &["/ai/status", "/ai/conversations", "/ai/schedules", "/ai/ideas", "/ai/permissions", "/ai/notifications"],
     ),
     ("hub-apps", &["/apps"]),
+    ("hub-attachments", &["/attachments"]),
     ("hub-calendar", &["/calendars", "/calendar/providers"]),
     ("hub-changes", &["/activity?time_zone=UTC", "/changes?time_zone=UTC"]),
     ("hub-contacts", &["/contacts"]),

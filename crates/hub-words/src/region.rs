@@ -40,6 +40,11 @@ impl Region {
         Self { first_weekday, clock_24, country }
     }
 
+    /// The way it is done in this country.
+    pub fn of_country(country: Option<&str>) -> Self {
+        country.map_or_else(|| Self::from_locale(""), |country| Self::from_locale(&format!("en-{country}")))
+    }
+
     /// Some countries do.
     pub fn counts_in_fahrenheit(&self) -> bool {
         const THERE: [&str; 11] = ["AS", "BS", "BZ", "FM", "GU", "KY", "LR", "MH", "PR", "PW", "US"];
@@ -73,6 +78,58 @@ impl Region {
     pub fn temperature(&self, celsius: f64) -> String {
         let degrees = if self.counts_in_fahrenheit() { celsius * 1.8 + 32.0 } else { celsius }.round() as i32;
         format!("{}{}°", if degrees < 0 { "−" } else { "" }, degrees.abs())
+    }
+
+    /// Such as `5 m/s`, `18 km/h` or `11 mph`, for metres a second. With gusts it is `5 (9) m/s`.
+    pub fn wind(&self, speed: f64, gusts: Option<f64>) -> String {
+        let gusts = gusts.map(|gusts| format!(" ({})", self.wind_alone(gusts))).unwrap_or_default();
+        format!("{}{gusts} {}", self.wind_alone(speed), self.wind_unit())
+    }
+
+    /// The number without its unit, where the unit is clear.
+    pub fn wind_alone(&self, speed: f64) -> String {
+        format!("{:.0}", (speed * self.wind_counts().1).round())
+    }
+
+    pub fn wind_unit(&self) -> &'static str {
+        self.wind_counts().0
+    }
+
+    /// As in the Unicode CLDR: the unit, and how many of them are a metre a second.
+    fn wind_counts(&self) -> (&'static str, f64) {
+        match self.country.as_deref() {
+            // Without a country, it is what the forecast has.
+            None | Some("CN" | "DK" | "FI" | "JP" | "KR" | "NO" | "PL" | "RU" | "SE") => ("m/s", 1.),
+            Some("GB" | "US") => ("mph", 2.23694),
+            Some(_) => ("km/h", 3.6),
+        }
+    }
+
+    /// Such as `0.4 mm` or `12 mm`, or `0.02 in`, for how much rain falls.
+    pub fn rain(&self, millimetres: f64) -> String {
+        format!("{} {}", self.rain_alone(millimetres), self.rain_unit())
+    }
+
+    /// The number without its unit, where the unit is clear.
+    pub fn rain_alone(&self, millimetres: f64) -> String {
+        if self.counts_in_inches() {
+            return format!("{:.2}", millimetres / 25.4);
+        }
+        let tenths = (millimetres * 10.).round() / 10.;
+        if tenths >= 10. { format!("{tenths:.0}") } else { tenths.to_string() }
+    }
+
+    pub fn rain_unit(&self) -> &'static str {
+        if self.counts_in_inches() { "in" } else { "mm" }
+    }
+
+    /// Such as `Under 0.1 mm`, for rain that nobody can measure.
+    pub fn hardly_any_rain(&self) -> String {
+        format!("Under {}", self.rain(if self.counts_in_inches() { 0.254 } else { 0.1 }))
+    }
+
+    fn counts_in_inches(&self) -> bool {
+        self.country.as_deref() == Some("US")
     }
 
     /// Such as `17:00`, or `5 pm`.
@@ -110,5 +167,18 @@ mod tests {
         assert_eq!((denmark.first_weekday, denmark.time(evening)), (Weekday::Monday, "17:00".into()));
         assert_eq!(Region::from_locale("zh-Hant-TW").first_weekday, Weekday::Sunday);
         assert_eq!(Region::from_locale("").first_weekday, Weekday::Monday);
+    }
+
+    #[test]
+    fn regions_measure_the_weather_their_own_way() {
+        let of = |country| {
+            let region = Region::of_country(country);
+            [region.temperature(-3.), region.wind(5., Some(9.4)), region.rain(0.44)]
+        };
+        assert_eq!(of(Some("NO")), ["−3°", "5 (9) m/s", "0.4 mm"]);
+        assert_eq!(of(None), of(Some("NO")));
+        assert_eq!(of(Some("DE")), ["−3°", "18 (34) km/h", "0.4 mm"]);
+        assert_eq!(of(Some("US")), ["27°", "11 (21) mph", "0.02 in"]);
+        assert_eq!(Region::of_country(Some("NO")).rain(12.4), "12 mm");
     }
 }

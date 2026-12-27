@@ -1,6 +1,8 @@
 use std::sync::{Arc, OnceLock};
 
 use futures::stream::BoxStream;
+use hub_protocol::Reader;
+use hub_words::Region;
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
 use crate::nearby::Sighting;
@@ -45,6 +47,18 @@ pub(crate) fn device_name() -> String {
 pub fn time_zone() -> String {
     let of_system = || TimeZone::system().iana_name().unwrap_or("UTC").to_owned();
     Phone::this().map_or_else(of_system, |phone| (phone.zone)())
+}
+
+static READER: OnceLock<Reader> = OnceLock::new();
+
+/// Belongs at the very start of the app: how people here write times and amounts. The hub needs it for sentences that it
+/// writes itself, such as those about the weather in the calendar.
+pub fn people_write_like(region: &Region) {
+    let _ = READER.set(region.into());
+}
+
+pub(crate) fn reader() -> Reader {
+    READER.get().cloned().unwrap_or_default()
 }
 
 /// The time where this device is, for everything that depends on which day it is there.

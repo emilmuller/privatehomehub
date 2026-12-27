@@ -16,7 +16,8 @@ use hub_client::{
     protocol::ai::{AiEvent, AiUse, ConversationState, NewTask, SCHEDULES, Schedule, ScheduleChange, TaskRun, Undone},
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, Icon, Kind, StyledText, badge, edges, go_on_with, region, row, smooth, switch,
+    ActiveStyle, Button, CARD_EDGE, Card, Icon, Kind, Reachable, StyledText, badge, edges, go_on_with, region, row,
+    smooth, switch,
 };
 use hub_views::{
     models::picker::{Own, Place},
@@ -444,6 +445,8 @@ impl Tasks {
                     .id(("task", number))
                     .map(|this| edges(this, false, is_edge && !is_open, &style))
                     .hover(|this| this.bg(c.subtle_hover))
+                    .as_button(task.title.clone(), cx)
+                    .aria_expanded(is_open)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         (this.opened, this.shows_all) = ((this.opened != Some(id)).then_some(id), false);
                         cx.notify();
@@ -647,6 +650,7 @@ impl Tasks {
             .py(px(6.))
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(c.subtle_hover))
+            .as_button(format!("Open the chat, {}", ago(run.at)), cx)
             .on_click(cx.listener(move |this, _, _, cx| this.open(id, cx)))
             .child(words)
             .children(undo)

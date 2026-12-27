@@ -336,7 +336,7 @@ fn notices(known: &KnownAddress, now: &Now, asked: &Asked) -> Vec<Notice> {
         AddressState::Fails { .. } | AddressState::Broken { .. } if lasts => all.push(notice(
             format!("fails@{}", now.since.as_second()),
             "Your home's web address isn't working".into(),
-            format!("Your hub can't be reached at {address}, so signing in on the web and meeting links don't work."),
+            format!("Your hub can't be reached at {address}, so links you share and signing in on the web don't work."),
             Weight::Matters,
         )),
         _ => {}

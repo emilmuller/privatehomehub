@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Role, ScrollHandle, SharedString,
+    Anchor, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, SharedString,
     Subscription, Window,
     component::{
         Selectable,
@@ -18,7 +18,9 @@ use hub_client::protocol::{
     Audience,
     contacts::{CONTACTS, Contacts, Is},
 };
-use hub_ui::{ActiveStyle, Avatar, Field, Flyout, Icon, Notice, ORGANIZATION, Scrolls, StyledText, Tone, flyout, high};
+use hub_ui::{
+    ActiveStyle, Avatar, Field, Flyout, Icon, Notice, ORGANIZATION, Reachable, Scrolls, StyledText, Tone, flyout, high,
+};
 use hub_views::people::{Found, Known, find};
 use uuid::Uuid;
 
@@ -167,8 +169,7 @@ impl FindWho {
         };
         div()
             .id(("who", index))
-            .role(Role::Button)
-            .aria_label(name.clone())
+            .announced(name.clone())
             .flex()
             .flex_none()
             .items_center()

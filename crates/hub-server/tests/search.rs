@@ -12,6 +12,7 @@ use hub_client::{
         Audience, ChangeFile, Destination, File, NewAlbum, NewFolder, NewTag, ProblemCode, RestorePointReason, Tagged,
         calendar::*,
         search::{Closest, EmbeddingModel, Find, Finds, Found, ModelServer, SearchModels, SearchStage},
+        to_dos::NewTask,
     },
 };
 use hub_home::PrivateHome;
@@ -231,6 +232,23 @@ async fn tables_that_nobody_knew_of_are_found_too() {
     private.restore_points.restore(point.id).await.unwrap();
     soon(&emil, "mushrooms", &["Barolo 2016"]).await;
     soon(&emil, "wedding", &[]).await;
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_finds_what_a_page_noted_for_itself() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let private = private_home(&hub, &emil).await;
+    let id = emil.add_task(&NewTask { name: "Water the ferns".into(), ..NewTask::default() }).await.unwrap();
+    let mut connection = private.home.connection().await.unwrap();
+    let query = "update to_dos set away = '{\"title\": \"Trip to Spain\"}', notes = 'Not too much' where id = $1";
+    sqlx::query(query).bind(id).execute(&mut *connection).await.unwrap();
+    drop(connection);
+    soon(&emil, "not too much", &["Water the ferns"]).await;
+    assert_eq!(titles(&emil, "Spain").await, [""; 0]);
+    let found = find(&emil, "ferns").await.finds.remove(0);
+    assert!(!found.text.contains("turns") && !found.text.contains("hand"), "{:?}", found.text);
     hub.running.stop().await.unwrap();
 }
 

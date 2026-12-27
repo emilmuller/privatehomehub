@@ -75,6 +75,9 @@ pub fn told<'a>(fields: &'a [Field], region: &'a Region) -> impl Iterator<Item =
     })
 }
 
+/// Several photos that were put in order at once. Their name says how many of what, such as `3 screenshots`.
+const PHOTOS: &str = "photos";
+
 /// Such as `Anna moved the event Dentist` or `You completed 3 tasks`.
 pub fn sentence(change: &Change, me: Option<Uuid>, assistant: &str) -> String {
     let who = match (&change.by, &change.home) {
@@ -94,6 +97,8 @@ pub fn sentence(change: &Change, me: Option<Uuid>, assistant: &str) -> String {
     };
     let how = match first.how {
         How::Changed if things.iter().all(is_completed) => "completed",
+        How::Changed if first.kind == PHOTOS && first.fields.iter().any(|field| field.name == "Grouped") => "grouped",
+        How::Changed if first.kind == PHOTOS => "moved",
         _ if !is_same(|thing| format!("{:?}", thing.how)) && first.how == How::Changed => "changed",
         How::Added => "added",
         How::Changed => "changed",
@@ -109,7 +114,7 @@ pub fn sentence(change: &Change, me: Option<Uuid>, assistant: &str) -> String {
         (1, "") => format!("the {kind}"),
         // Everybody knows who that is.
         (1, name) if kind == "person" && first.how == How::Changed => format!("the details of {name}"),
-        (1, name) if kind == "person" => name.to_owned(),
+        (1, name) if kind == "person" || kind == PHOTOS => name.to_owned(),
         (1, name) => format!("the {kind} {name}"),
         _ if is_same(|thing| thing.kind.clone()) => many(all, kind, &several(kind)),
         (_, name) => format!("the {kind} {name} and {} more", all - 1),
@@ -183,6 +188,11 @@ mod tests {
         assert_eq!(said(&change(vec![thing("person", "Leo", How::Changed)])), "Anna changed the details of Leo");
         assert_eq!(said(&change(vec![thing("app menu", "", How::Changed)])), "Anna changed the app menu");
         assert_eq!(said(&change(vec![thing("wiki", "Boiler", How::Changed)])), "Anna changed the wiki page Boiler");
+        let grouped =
+            Field { name: "Grouped".into(), was: None, became: Some(Said::Text("Behind the original".into())) };
+        let copies = ChangedThing { fields: vec![grouped], ..thing("photos", "3 duplicate photos", How::Changed) };
+        assert_eq!(said(&change(vec![copies])), "Anna grouped 3 duplicate photos");
+        assert_eq!(said(&change(vec![thing("photos", "1 screenshot", How::Changed)])), "Anna moved 1 screenshot");
         let memo = thing("memo", "Kari has the key", How::Deleted);
         assert_eq!(said(&change(vec![memo.clone()])), "Anna deleted the memory “Kari has the key”");
         let chat = [thing("chat", "Cabin", How::Deleted), memo];

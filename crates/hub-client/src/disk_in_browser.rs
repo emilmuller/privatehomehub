@@ -3,7 +3,7 @@
 
 use std::{io::ErrorKind::Unsupported, path::Path};
 
-use hub_protocol::{Audience, File};
+use hub_protocol::{Audience, Destination, File, SameName};
 use reqwest::Method;
 use uuid::Uuid;
 
@@ -24,6 +24,19 @@ impl Session {
     ) -> Result<File, Error> {
         Self::upload_picked(path, async |name, content| self.add_content(space, parent, name, content).await, progress)
             .await
+    }
+
+    /// The same where the folder may have a file of this name already.
+    pub async fn upload_to(
+        &self,
+        path: &Path,
+        to: Destination,
+        same_name: SameName,
+        progress: impl FnMut(Progress),
+    ) -> Result<File, Error> {
+        let to = (to.space, to.parent);
+        let add = async |name, content| self.send_content(to, name, None, false, same_name, content).await;
+        Self::upload_picked(path, add, progress).await
     }
 
     /// The same without saying where it belongs. It stays private until the assistant has found a place for it.

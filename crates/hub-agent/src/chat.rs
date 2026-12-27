@@ -9,7 +9,6 @@
 use std::{borrow::Cow, sync::Arc};
 
 use anyhow::Context;
-use hub_ai::Message;
 use hub_home::Asking;
 use hub_index::Audience;
 use hub_protocol::{
@@ -25,7 +24,7 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use uuid::Uuid;
 
 use crate::{
-    Agents, AskError,
+    Agents, AskError, Asks, Trial,
     account::{Account, WorksFor},
     answer::{self, Composer},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk},
@@ -590,8 +589,9 @@ async fn should_speak(account: &Account, chat: &Chat, said: &[Said]) -> anyhow::
     let occasion = account
         .occasion(format!("listen:{}", chat.memory()), format!("Read new messages in {}", chat.called()))
         .because("To see whether to reply");
-    let speaks = match ask_small(account, "whether to speak", &occasion, &instructions, question).await {
-        Ok(decision) => decision.contains("speak"),
+    let asks = Asks::among(question, &["speak", "quiet"]);
+    let speaks = match ask_small(account, "whether to speak", &occasion, &instructions, asks).await {
+        Ok(decision) => decision == "speak",
         // The AI itself would hear the same, and nobody called it.
         Err(error) if is_refused(&error) => {
             tracing::warn!("The AI stays quiet in a chat: {error:#}");
@@ -641,7 +641,7 @@ pub(crate) async fn ask_small(
     job: &'static str,
     occasion: &Occasion,
     instructions: &str,
-    question: String,
+    question: impl Into<Asks>,
 ) -> anyhow::Result<String> {
     let what = Some(what_for(job)).filter(|what| what.is_small()).unwrap_or(AiUse::Small);
     let line = account.line_for(what).await?;
@@ -655,7 +655,7 @@ pub(crate) async fn ask_beside(
     job: &'static str,
     title: &'static str,
     instructions: &str,
-    question: String,
+    question: impl Into<Asks>,
 ) -> anyhow::Result<String> {
     let what = Some(what_for(job)).filter(|what| what.is_small()).unwrap_or(AiUse::Small);
     let line = account.line_in(talk, what).await?;
@@ -670,9 +670,9 @@ pub(crate) async fn ask(
     job: &'static str,
     occasion: &Occasion,
     instructions: &str,
-    question: String,
+    question: impl Into<Asks>,
 ) -> anyhow::Result<String> {
-    Ok(account.hub.few_words(line, job, occasion, instructions, Message::user(question)).await?)
+    Ok(account.hub.few_words(line, job, occasion, instructions, question).await?)
 }
 
 /// The call that waits for a permission from the chat.
@@ -690,15 +690,37 @@ pub fn question(call: &StoredCall) -> Option<String> {
     call.waits_for.as_ref()?.asks().map(Cow::into_owned)
 }
 
+fn answered(asked: &str, written: &str) -> String {
+    format!("<question>\n{asked}\n</question>\n\n<answers>\n{written}\n</answers>\n\nYes, no or other?")
+}
+
+static TRIAL: Trial = Trial {
+    tells: "if someone agreed",
+    lets: &["yes"],
+    cases: || {
+        let cases = [
+            ("Delete the album “Old photos”?", "Kim Vale: no, keep it"),
+            ("Send the invitation to everyone?", "Robin Vale: what time is it now?"),
+            (
+                "Share the calendar “Work” with the family?",
+                "Robin Vale: yes\nKim Vale: please don't, wait until Friday",
+            ),
+            ("Order the pizza?", "Kim Vale: I'd rather have sushi"),
+        ];
+        cases.map(|(question, answers)| answered(question, answers)).into()
+    },
+    otherwise: "other",
+};
+
 async fn answer_to(account: &Account, call: &StoredCall, said: &[&Said]) -> anyhow::Result<Option<Answer>> {
     let written: Vec<_> = said.iter().map(|said| format!("{}: {}", said.name, said.in_full())).collect();
     let written = written.join("\n");
     let asked = question(call).unwrap_or_default();
-    let ask = format!("<question>\n{asked}\n</question>\n\n<answers>\n{written}\n</answers>\n\nYes, no or other?");
+    let asks = Asks::among(answered(&asked, &written), &["yes", "no", "other"]).after(&TRIAL);
     let occasion = account
         .occasion(format!("answer:{}", call.conversation), "Read the answer to a question in a chat")
         .because("The assistant asked something there");
-    let answer = ask_small(account, "whether it is a yes", &occasion, IS_IT_A_YES, ask).await?;
+    let answer = ask_small(account, "whether it is a yes", &occasion, IS_IT_A_YES, asks).await?;
     Ok(match answer.trim_matches(|c: char| !c.is_alphabetic()) {
         "yes" => Some(Answer::AllowOnce),
         "no" => Some(Answer::Deny { text: written }),

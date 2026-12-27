@@ -67,6 +67,9 @@ const TABLES: &str = "
     create table if not exists hub.taken_back (at timestamptz not null);
     comment on table hub.taken_back is
         'When somebody took something back that these people could see. Nothing in hub.activity_requests began before that and after the thing was there.';
+    create table if not exists hub.forgotten (thing uuid primary key, at timestamptz not null default now());
+    comment on table hub.forgotten is
+        'What these people should not see any more, since yesterday. Whoever hears that it is gone can look here whether to forget it as well.';
 ";
 
 /// The clock of whoever makes a thing can be this much ahead of the one here.

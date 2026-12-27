@@ -11,7 +11,8 @@ use hub_client::{
     protocol::{Audience, Deed, DeedKind, KeepsOrder, PhotosWaiting, ai::AiSees},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Icon, Kind, Notice, Picked, StyledText, Tone, heading, row, row_within, smooth,
+    ActiveStyle, Button, Card, Choice, Icon, Kind, Notice, Picked, StyledText, Tone, heading, row, row_icon,
+    row_within, smooth,
 };
 use hub_views::autonomy::{LEVELS_OF_PHOTOS, about_photos};
 use uuid::Uuid;
@@ -114,7 +115,6 @@ impl Order {
     /// Whether it does.
     fn state(&self, cx: &mut Context<Self>) -> Option<Card> {
         let keeps = self.keeps.ready()?;
-        let accent = cx.style().colors.accent_text;
         let mut rows = Vec::new();
         for (private, title, icon) in [(false, "Shared photos", Icon::People), (true, "Private photos", Icon::Lock)] {
             let on = is_on(keeps, private);
@@ -122,7 +122,7 @@ impl Order {
             let turn = cx.listener(move |this, on: &bool, _, cx| this.choose(private, *on, cx));
             let id = if private { "organize-private" } else { "organize-shared" };
             let menu = level_choice(id, on, px(180.), move |on, window, cx| turn(&on, window, cx));
-            rows.push(row(icon.size(px(20.)).text_color(accent), title, about_photos(level), vec![menu], !private, cx));
+            rows.push(row(row_icon(icon, cx), title, about_photos(level), vec![menu], !private, cx));
         }
         Some(Card::new().flush().children(rows))
     }

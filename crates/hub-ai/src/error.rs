@@ -68,6 +68,9 @@ fn says_too_long(message: &str) -> bool {
         "maximum context length",
         "available context size",
         "greater than the context length",
+        "larger context length",
+        "context length too small",
+        "context length that is too small",
         "exceed_context_size",
     ]
     .iter()

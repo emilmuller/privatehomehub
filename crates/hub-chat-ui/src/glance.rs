@@ -2,7 +2,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Role, SharedString, Subscription, Window, div, px};
 use hub_client::protocol::ai::ConversationState;
-use hub_ui::{ActiveStyle, AssistantIcon, StyledText, high};
+use hub_ui::{ActiveStyle, AssistantIcon, Reachable, StyledText, high};
 
 use crate::{assistant::Assistant, page};
 
@@ -47,6 +47,7 @@ impl Render for AtHand {
                 .hover(|this| this.bg(c.subtle_hover))
                 .active(|this| this.bg(c.subtle_pressed))
                 .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+                .reachable(cx)
                 .on_click(move |_, _, cx| page::show(id, cx))
                 .child(AssistantIcon::new("at-hand-light", px(14.)).working(!is_waiting))
                 // Somebody has to do something about a question.

@@ -8,7 +8,8 @@ use futures::TryStreamExt;
 use hub_client::{
     Error, Session, Topic, fingerprint,
     protocol::{
-        Audience, ChangeFile, Destination, File, NewFolder, NewUpload, ProblemCode, Replaces, Seen, Tree, TreeItem,
+        Audience, ChangeFile, Destination, File, NewFolder, NewUpload, ProblemCode, Replaces, SameName, Seen, Tree,
+        TreeItem,
     },
 };
 
@@ -37,6 +38,7 @@ fn new(name: &str, content: &[u8], replaces: Option<Replaces>) -> NewUpload {
         replaces,
         history: None,
         unsorted: false,
+        same_name: SameName::Both,
     }
 }
 
@@ -116,10 +118,12 @@ async fn nobody_overwrites_somebody_else() {
     let late = send(&anna, b"one", new("list.txt", b"one", from(b"one"))).await.unwrap_err();
     assert_eq!(refusal(late), ProblemCode::Conflict);
     assert_eq!(anna.content(first.id, 0..4).await.unwrap(), "two!");
-    // Going back to it on purpose works, and the version in between is in the trash.
+    // Going back to it on purpose works. The version history has the first version of the hour.
     send(&anna, b"one", new("list.txt", b"one", from(b"two!"))).await.unwrap();
     assert_eq!(emil.content(first.id, 0..3).await.unwrap(), "one");
-    assert!(!emil.trash().await.unwrap().is_empty());
+    let sizes: Vec<_> =
+        emil.details(first.id).await.unwrap().versions.into_iter().map(|version| version.size).collect();
+    assert_eq!(sizes, [3]);
 
     // A file is never put together from two versions.
     let part: Vec<_> = emil.content_of(first.id, &print(b"one"), 1..3).await.unwrap().try_collect().await.unwrap();

@@ -41,7 +41,7 @@ use hub_files_ui::open_by_id;
 use hub_papers_ui::Suggestions;
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Scrolls, StyledText, Tone, high, in_message,
+    ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Reachable, Scrolls, StyledText, Tone, high, in_message,
     motion::{Moves as _, ROOM},
     paper, smooth,
 };
@@ -1253,6 +1253,8 @@ impl Transcript {
                 .text_caption(&style)
                 .text_color(c.text_tertiary)
                 .hover(|this| this.bg(c.subtle_hover).text_color(c.text_secondary))
+                .as_button("Details", cx)
+                .aria_expanded(is_open)
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle(fold, index, cx)))
                 .child(words.join(" · "))
         });
@@ -1378,6 +1380,8 @@ impl Transcript {
             .rounded(px(10.))
             .hover(|this| this.bg(c.subtle_hover))
             .text_color(c.text_secondary)
+            .as_button(words.clone(), cx)
+            .aria_expanded(is_open)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(call) = alone.clone() {
                     this.look_into(call, cx);
@@ -1856,6 +1860,7 @@ fn what_it_says(id: u64, said: &Said, writings: &mut Writings, cx: &mut App) -> 
             .text_body(&style)
             .child(Icon::File.size(px(16.)).flex_none())
             .child(div().min_w_0().truncate().child(SharedString::from(name.clone())))
+            .reachable(cx)
             .on_click(move |_, _, cx| open_by_id(file, cx))
     });
     let files = (!said.files.is_empty()).then(|| {
@@ -1935,6 +1940,7 @@ fn screen_card(index: usize, built: Built, cx: &App) -> impl IntoElement + use<>
         .rounded(radius)
         .child(paper(radius))
         .hover(|this| this.bg(c.subtle_hover))
+        .as_button(format!("Open {title}"), cx)
         .on_click(move |_, _, cx| go_to_screen_called(name.clone(), cx))
         .child(
             div()

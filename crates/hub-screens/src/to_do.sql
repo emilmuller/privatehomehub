@@ -14,6 +14,7 @@ alter table to_dos add column if not exists list uuid references to_do_lists on 
 alter table to_dos add column if not exists name text not null default '';
 alter table to_dos add column if not exists who uuid references people on delete set null;
 alter table to_dos add column if not exists due date;
+alter table to_dos add column if not exists time time;
 alter table to_dos add column if not exists notes text not null default '';
 alter table to_dos add column if not exists people uuid[];
 alter table to_dos add column if not exists repeat jsonb;
@@ -76,6 +77,8 @@ comment on column to_dos.people is
 comment on column to_dos.turns is
     'How the people share what repeats. fair: whoever did it the longest ago is next, so it evens out after someone has stepped in. fixed: always in the same order, such as exactly every other week, whoever has stepped in. together: all of them each time, and who is null.';
 comment on column to_dos.turn_of is 'Whose turn it really is, while someone else does it this time. The page sets it.';
+comment on column to_dos.time is
+    'When on that day, such as 09:00, for something that has to be done then. Whoever does it is reminded at that time. Null if any time will do, which is so for most.';
 comment on column to_dos.when_away is
     'What becomes of it while those who do it are away. waits: due again when they are back, such as cleaning. before: due before they leave, such as emptying the bins. someone: the same, and on a long trip there is a task to find somebody for it, such as watering plants. anywhere: nothing changes, such as paying a bill or taking medicine. Null as long as nobody chose, and then the page decides by its name. What does not repeat stays on its day if its name says nothing. Set it when the name does not tell.';
 comment on column to_dos.away is

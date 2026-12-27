@@ -32,8 +32,9 @@ fn install(package: &[u8]) -> io::Result<()> {
         app.arg("--from").arg(here);
     }
     let_app_come_to_front();
-    // The app says itself what goes wrong from here on.
-    app.status().map(drop)
+    // The app says itself what goes wrong from here on, unless it crashes.
+    let status = app.status()?;
+    if status.success() { Ok(()) } else { Err(io::Error::other(format!("The app stopped unexpectedly ({status})."))) }
 }
 
 /// Windows only lets the program that somebody has opened put a window in front of all others, and that is this one.
@@ -65,6 +66,11 @@ mod tests {
         install(&fs::read(&package).unwrap()).unwrap();
         let here = env::current_exe().unwrap().parent().unwrap().display().to_string();
         assert_eq!(fs::read_to_string(&heard).unwrap().trim(), format!("--install --from {here}"));
+
+        fs::write(&app, "#!/bin/sh\nexit 3\n").unwrap();
+        hub_release::pack(&[&app], &package).unwrap();
+        let crashed = install(&fs::read(&package).unwrap()).unwrap_err().to_string();
+        assert!(crashed.starts_with("The app stopped unexpectedly"), "{crashed}");
 
         assert!(install(&[]).is_err());
         assert!(install(b"something else").is_err());

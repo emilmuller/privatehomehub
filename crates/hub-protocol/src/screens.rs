@@ -624,6 +624,14 @@ pub struct Item {
     pub drag: Option<Map<String, Value>>,
 }
 
+/// The part of the hub that fills calendars with what is on screens.
+pub const FILLS: &str = "screen";
+
+/// What a calendar is [filled by](crate::calendar::CalendarContent::Provided) if this screen does it.
+pub fn fills(screen: Uuid) -> String {
+    format!("{FILLS}:{screen}")
+}
+
 /// One thing of a screen that belongs to a day, for the calendar.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Dated {
@@ -634,6 +642,9 @@ pub struct Dated {
     /// How long it takes.
     #[serde(default)]
     pub minutes: Option<u32>,
+    /// Reminds those it is for so many minutes before that time. 0 is at the time itself.
+    #[serde(default)]
+    pub remind: Option<u16>,
     /// What moving it to another day does, with the new `day` and `time` in `values`.
     #[serde(default, rename = "move")]
     pub to_move: Option<Act>,
@@ -686,6 +697,9 @@ pub struct NoticeButton {
 pub struct Tag {
     #[serde(deserialize_with = "words")]
     pub text: String,
+    /// It follows on the text, the way the clocks of whoever looks show it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<Time>,
     #[serde(default)]
     pub color: Option<Color>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -865,6 +879,9 @@ pub struct Choice {
     /// before. In lower case. One that ends with a space, such as `buy `, can stand before any of the others.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<String>,
+    /// The same for whole tasks, such as `water the plants`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -882,6 +899,8 @@ enum AnyChoice {
         at: Option<Audience>,
         #[serde(default)]
         words: Vec<String>,
+        #[serde(default)]
+        tasks: Vec<String>,
     },
 }
 
@@ -889,10 +908,11 @@ impl From<AnyChoice> for Choice {
     fn from(any: AnyChoice) -> Self {
         match any {
             AnyChoice::Same(Label(value)) => {
-                Self { label: value.clone(), value, person: None, progress: None, at: None, words: vec![] }
+                let (words, tasks) = (vec![], vec![]);
+                Self { label: value.clone(), value, person: None, progress: None, at: None, words, tasks }
             }
-            AnyChoice::Both { value, label, person, progress, at, words } => {
-                Self { value: value.0, label: label.0, person, progress, at, words }
+            AnyChoice::Both { value, label, person, progress, at, words, tasks } => {
+                Self { value: value.0, label: label.0, person, progress, at, words, tasks }
             }
         }
     }

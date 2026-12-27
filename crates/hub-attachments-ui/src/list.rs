@@ -1,8 +1,10 @@
 use std::{path::PathBuf, rc::Rc};
 
+use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, Entity, ExternalPaths, SharedString, Stateful, Task, Window, div, px,
+    Anchor, AnyElement, App, Context, Div, Entity, ExternalPaths, SharedString, Stateful, Task, WeakEntity, Window,
+    div, px,
 };
 use hub_app::{
     Account, AttachmentsOf, DraggedFiles, ask_files, can_undo, did_not_work, failure, gone, online, seen_by,
@@ -17,7 +19,10 @@ use hub_client::{
 };
 use hub_files_ui::{Shelf, upload_one_into};
 use hub_find_ui::{Choice, choose};
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, menu, motion::Appears, smooth};
+use hub_ui::{
+    ActiveStyle, Button, FormGroup, Icon, Kind, Link, Menu, Picked, StyledText, form_block, menu, motion::Appears,
+    smooth,
+};
 use hub_views::search::ATTACHABLE;
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -29,7 +34,8 @@ use crate::{
 
 /// Where files from this computer are kept that somebody attaches to something. They can be moved from there.
 const FOLDER: &str = "Attachments";
-const CHOICE: Choice = Choice { title: "Add attachment", filters: &ATTACHABLE, source_for: None };
+const ADD: &str = "Add attachment";
+const CHOICE: Choice = Choice { title: ADD, filters: &ATTACHABLE, source_for: None };
 
 /// Asks what has to be known to save a change, such as which times of a repeating event are meant, and goes on with it.
 type Asks = Rc<dyn Fn(Then, &mut Window, &mut App)>;
@@ -53,6 +59,8 @@ pub struct AttachmentList {
     removed: Vec<Attachable>,
     count: usize,
     pub(crate) shelf: Shelf,
+    /// The title around it has the way to add something, see [`group`](Self::group).
+    is_in_group: bool,
 }
 
 /// A file or folder of this computer.
@@ -70,6 +78,13 @@ impl AttachmentList {
     pub fn new(of: Named, audience: Audience, cx: &mut App) -> Entity<Self> {
         let to = of.clone();
         Self::asking(of, audience, move |then, window, cx| then(save_to(to.clone()), window, cx), cx)
+    }
+
+    /// The same for a [`group`](Self::group).
+    pub fn for_group(of: Named, audience: Audience, cx: &mut App) -> Entity<Self> {
+        let this = Self::new(of, audience, cx);
+        this.update(cx, |this, _| this.is_in_group = true);
+        this
     }
 
     /// The same where somebody has to be asked first, or where more is saved with it. `asks` finds that out and goes on
@@ -102,6 +117,7 @@ impl AttachmentList {
             removed: Vec::new(),
             count: 0,
             shelf: Shelf::new(cx),
+            is_in_group: false,
         }
     }
 
@@ -422,23 +438,41 @@ impl AttachmentList {
             })
     }
 
-    fn add_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let this = cx.weak_entity();
-        let button = Button::new("add-attachment", "Add attachment").icon(Icon::Add).kind(Kind::Subtle);
+    /// A group on the page about something, with the way to add more at the other end of its title, as the groups around it
+    /// have it. The list is one [`for_group`](Self::for_group).
+    pub fn group(this: &Entity<Self>, cx: &App) -> FormGroup {
+        let add = this.read(cx).menu(this.downgrade(), Link::opens("add-attachment", ADD), Anchor::TopRight, cx);
+        let list = Self::takes_drops(this, div().id("attachments").w_full().child(this.clone()), cx);
+        FormGroup::new().title("Attachments").aside(add).child(list)
+    }
+
+    /// Where something to attach can come from.
+    fn menu(
+        &self,
+        this: WeakEntity<Self>,
+        trigger: impl Selectable + IntoElement + 'static,
+        anchor: Anchor,
+        cx: &App,
+    ) -> Menu {
         // Whoever uploads a file here knows before who gets to see it.
         let who = format!("Visible to: {}", seen_by(self.audience, cx));
         let ways = vec![
             Picked::from("Upload files").icon(Icon::Upload).note(who),
             Picked::from("Choose from your hub").icon(Icon::Search),
         ];
-        let add = menu("add", button, Anchor::TopLeft, ways, move |way, window, cx| {
+        menu("add", trigger, anchor, ways, move |way, window, cx| {
             let _ = this.update(cx, |this, cx| match way {
                 0 => this.choose_files(window, cx),
                 _ => this.choose_from_hub(window, cx),
             });
-        });
+        })
+    }
+
+    fn add_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let button = Button::new("add-attachment", ADD).icon(Icon::Add).kind(Kind::Subtle);
+        let add = self.menu(cx.weak_entity(), button, Anchor::TopLeft, cx);
         // Its words begin where the names do.
-        div().flex().ml(px(-10.)).child(add).into_any_element()
+        div().flex().ml(-Button::EDGE).child(add).into_any_element()
     }
 }
 
@@ -451,11 +485,18 @@ impl Render for AttachmentList {
         for Upload { number, name, stage, .. } in &self.uploads {
             rows.push(self.upload_row(*number, name.clone(), stage, cx));
         }
-        div()
-            .flex()
-            .flex_col()
-            .text_body(&cx.style())
-            .child(smooth("attachments").children(rows))
-            .child(self.add_button(cx))
+        let style = cx.style();
+        let list = div().flex().flex_col().text_body(&style);
+        if !self.is_in_group {
+            return list.child(smooth("attachments").children(rows)).child(self.add_button(cx));
+        }
+        if rows.is_empty() {
+            let words = "Files, emails and links. You can also drop files here.";
+            let words = form_block().text_color(style.colors.text_secondary).child(words);
+            // Until the hub has said what there is, only their place is there.
+            let is_known = self.there.as_ref().is_none_or(|there| there.read(cx).is_known());
+            return list.child(words.when(!is_known, |words| words.invisible()));
+        }
+        list.child(form_block().py(px(6.)).child(smooth("attachments").children(rows)))
     }
 }

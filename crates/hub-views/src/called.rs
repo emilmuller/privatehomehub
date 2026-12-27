@@ -143,10 +143,15 @@ pub struct Typed {
 
 impl Typed {
     pub fn new(typed: &str) -> Self {
-        let whole = search_key(typed.trim());
+        let whole = key(typed.trim());
         let words: Vec<String> = words(&whole).collect();
         let that_matter = words.iter().filter(|word| *word != NEW[0] && !SMALL.contains(&word.as_str()));
         Self { that_matter: that_matter.cloned().collect(), words, whole }
+    }
+
+    /// Whether all of it is in the name of something, in any order.
+    pub fn names(&self, name: &str) -> bool {
+        matches!(self.fits(name, ""), Some(Fit::Begins | Fit::Has | Fit::HasWords))
     }
 
     /// How well something fits that has this name, and that people also call one of these. `None` if somebody looks for
@@ -155,7 +160,7 @@ impl Typed {
         if self.words.is_empty() {
             return None;
         }
-        let name = search_key(name);
+        let name = key(name);
         // Where a word begins: "keys" are not the passkeys.
         let mut places = name.match_indices(&self.whole).map(|(at, _)| at);
         match places.find(|at| !name[..*at].ends_with(char::is_alphanumeric)) {
@@ -173,7 +178,7 @@ impl Typed {
         if self.words.iter().all(|word| name.iter().any(|known| is_same(word, known))) {
             return Some(Fit::HasWords);
         }
-        let also = search_key(also);
+        let also = key(also);
         let phrases: Vec<&str> = also.split(',').map(str::trim).filter(|phrase| !phrase.is_empty()).collect();
         if phrases.contains(&&*self.whole) {
             return Some(Fit::Called);
@@ -290,6 +295,11 @@ fn how_same(typed: &str, known: &str) -> f32 {
     }
 }
 
+/// How words are compared here. Most people type "whats new" for "what's new".
+fn key(text: &str) -> String {
+    search_key(text).replace('\'', "")
+}
+
 fn words(text: &str) -> impl Iterator<Item = String> {
     let words = text.split(|letter: char| !letter.is_alphanumeric()).filter(|word| !word.is_empty());
     words.map(|word| if NEW.contains(&word) { NEW[0] } else { word }.to_owned())
@@ -363,11 +373,26 @@ mod tests {
     }
 
     #[test]
+    fn a_sentence_can_be_the_name_of_something() {
+        for typed in ["fill in the form", "Fill in the school form", "fill in the form for school"] {
+            assert!(Typed::new(typed).names("Fill in the form for school"), "{typed}");
+        }
+        assert!(!Typed::new("remind me to fill in the form").names("Fill in the form for school"));
+    }
+
+    #[test]
     fn a_word_can_be_two() {
         for typed in ["todo", "to do", "to-do", "ToDo"] {
             assert_eq!(fits(typed, "To-do", ""), Some(Fit::Begins), "{typed}");
         }
         assert_eq!(fits("address", "Location of your home", "our address, we moved"), Some(Fit::Means));
+    }
+
+    #[test]
+    fn an_apostrophe_can_be_left_out() {
+        for typed in ["whats new", "what's new", "What’s new"] {
+            assert_eq!(fits(typed, "Updates", "new version, what's new, changelog"), Some(Fit::Called), "{typed}");
+        }
     }
 
     #[test]

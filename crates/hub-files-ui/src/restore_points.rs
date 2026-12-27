@@ -13,7 +13,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, DetailRows, Details, Field, Icon, Kind, LineAbove, Notice, StyledText, Sure,
-    Tone, heading, in_order, row, smooth, wide,
+    Tone, heading, in_order, row, row_icon, smooth, wide,
 };
 use uuid::Uuid;
 
@@ -112,14 +112,13 @@ impl RestorePoints {
     }
 
     fn point(&self, point: &RestorePoint, first: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
         let id = point.id;
         let (icon, title) = match point.reason {
             RestorePointReason::Automatic => (Icon::Refresh, "Automatic".to_owned()),
             _ => (Icon::History, point.label.clone()),
         };
         let text = format!("{}, {}", capital(&ago(point.created_at)), size(point.size_bytes));
-        let front = icon.size(px(20.)).text_color(style.colors.text_secondary);
+        let front = row_icon(icon, cx);
         // The hub deletes its own ones when they are old.
         let is_mine = matches!(point.reason, RestorePointReason::Manual | RestorePointReason::BeforeRestore);
         let delete = is_mine.then(|| {
@@ -178,7 +177,7 @@ impl Render for RestorePoints {
         };
         let text = "Take calendars, lists and people back to an earlier version. Messages, photos, files and mail \
                     aren't affected.";
-        let icon = Icon::Add.size(px(20.)).text_color(style.colors.text_secondary);
+        let icon = row_icon(Icon::Add, cx);
         let name = Field::new(&self.label, "Name").bare().disabled(self.doing.is_some());
         let create = Button::new("create", "Create")
             .busy(self.doing == Some(Doing::Create))

@@ -16,7 +16,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Field, Icon, Link, Notice, StyledText, Tone, close_dialog, dialog_buttons,
-    open_dialog, row, section, smooth, switch,
+    open_dialog, row, row_icon, section, smooth, switch,
 };
 
 pub(super) struct Password(Loaded<PasswordState>);
@@ -40,8 +40,14 @@ impl Password {
         // What is changed on a computer that others use too should not outlast it.
         let change = (!cfg!(target_family = "wasm"))
             .then(|| Button::new("change-password", "Change").on_click(|_, window, cx| Change::ask(window, cx)));
-        let front = Icon::Lock.size(px(24.)).text_color(cx.style().colors.text_secondary);
-        row(front, "Password", words, change.into_iter().map(IntoElement::into_any_element).collect(), true, cx)
+        row(
+            row_icon(Icon::Key, cx),
+            "Password",
+            words,
+            change.into_iter().map(IntoElement::into_any_element).collect(),
+            true,
+            cx,
+        )
     }
 }
 

@@ -108,7 +108,7 @@ impl Render for AllInstructions {
             let others: Vec<WikiCard> = cards.iter().filter(|card| !shown.contains(&card.id)).cloned().collect();
             self.read_when_needed("open-general", &others, |about| *about == AppliesTo::Everything, cx)
         });
-        let every = section("Every conversation", about, cx).child(general).children(others);
+        let every = section("Every chat", about, cx).child(general).children(others);
         let mut parts = vec![every.into_any_element()];
         for (at, topic) in topics.into_iter().enumerate() {
             let of = topic.audience;

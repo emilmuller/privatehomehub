@@ -237,6 +237,7 @@ mod tests {
             base_url: None,
             api_key: Some("key".into()),
             plan: false,
+            passes_on: false,
         };
         let model = Model {
             endpoint,

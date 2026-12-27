@@ -28,7 +28,7 @@ use hub_pages_ui::{
 use hub_ui::{
     ActiveStyle, Backdrop, Button, Icon, Kind, Menu, OnGlass, Picked, RightClickMenu, Scrolls, StyledText, TILE_RADIUS,
     Tools, app_window_options, buttons_without_maximize, capsule, clear_glass, drag_area, menu, motion::Appears,
-    over_photo, screen_in_use, wide,
+    over_photo, screen_in_use, set_size, wide,
 };
 use hub_widgets_ui::{Offer, has_offers, offer_no_more};
 
@@ -253,11 +253,16 @@ impl Finder {
     /// Escape empties the field first, and then closes the window.
     pub(super) fn step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.has_words(cx) {
-            self.words.update(cx, |words, cx| words.set_value("", window, cx));
-            self.look(cx);
+            self.begin_again(window, cx);
         } else {
             window.remove_window();
         }
+    }
+
+    /// Shows the apps again, for whatever somebody looks for next.
+    pub(super) fn begin_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.words.update(cx, |words, cx| words.set_value("", window, cx));
+        self.look(cx);
     }
 
     /// The widgets that somebody may not know of yet.
@@ -304,7 +309,7 @@ impl Finder {
         let least = if self.has_words(cx) { FOUND } else { px(0.) };
         let wanted = wanted.max(least).min(most(window, cx));
         if self.high.replace(wanted) != Some(wanted) && wanted != window.viewport_size().height {
-            window.defer(cx, move |window, _| window.resize(size(window.viewport_size().width, wanted)));
+            window.defer(cx, move |window, cx| set_size(size(window.viewport_size().width, wanted), window, cx));
         }
     }
 
@@ -456,10 +461,16 @@ impl Finder {
         self.unmarks(self.answers(line, index, cx), cx).appears("attention-comes").into_any_element()
     }
 
-    /// Everything new that somebody can make, in one menu. The icons say which app each of them is for.
+    /// Everything new that somebody can make, in one menu. The icons say which app each of them is for, and so do words
+    /// where two have the same name.
     fn new_one(&self) -> Menu {
         let hits = self.can_be_made.clone();
-        let options = hits.iter().map(|hit| Picked::from(hit.title.clone()).sign(hit.icon.into())).collect();
+        let is_twice = |hit: &Hit| hits.iter().filter(|other| other.title == hit.title).count() > 1;
+        let option = |hit: &Hit| {
+            let option = Picked::from(hit.title.clone()).sign(hit.icon.into());
+            if is_twice(hit) { option.keys(hit.note.clone()) } else { option }
+        };
+        let options = hits.iter().map(option).collect();
         let button = Button::new("new", "New").icon(Icon::Add).opens_menu();
         menu("new-menu", button, Anchor::BottomRight, options, move |index, window, cx| (hits[index].open)(window, cx))
     }

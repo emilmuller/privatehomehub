@@ -13,13 +13,13 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, HomeTile, Icon, LEAST_FACE, LineAbove, Nearby, OnGlass, Reachable, Scrolls,
-    Style, StyledText, Tick, glass, high, in_order, page_width, up_and_down, wide,
+    Style, StyledText, Tick, glass, high, in_order, page_width, region, up_and_down, wide,
 };
 use serde_json::{Map, Value};
 
 use crate::{
     draw::Draw,
-    icon,
+    icon, icon_of,
     live::{Live, OnWidget, Room},
     paint::{ink, paint},
 };
@@ -86,6 +86,12 @@ fn keys(items: &[Item], path: &str) -> Vec<String> {
     keys.collect()
 }
 
+/// Such as `Tomorrow at 09:00`.
+fn words_of(tag: &Tag) -> String {
+    let time = tag.time.map(|time| region().time(time));
+    time.map_or(tag.text.clone(), |time| format!("{} at {time}", tag.text))
+}
+
 impl Draw<'_, '_, '_> {
     /// The words that stand out in a line. Those that lead somewhere have a light of their own under the pointer. The
     /// others are only words in a list, as due dates on a Mac are, and labels on a board.
@@ -106,7 +112,8 @@ impl Draw<'_, '_, '_> {
             None => (c.subtle_hover, c.selected, c.text_secondary),
         };
         let sign = tag.icon.as_deref().map(|name| icon(name).size(px(13.)).text_color(text));
-        let words = div().min_w_0().truncate().child(tag.text.clone());
+        let said = words_of(tag);
+        let words = div().min_w_0().truncate().child(said.clone());
         let shape = div()
             .id(SharedString::from(id.to_owned()))
             .flex()
@@ -124,7 +131,7 @@ impl Draw<'_, '_, '_> {
         let Some(press) = tag.press.clone() else { return shape.into_any_element() };
         shape
             .role(Role::Link)
-            .aria_label(tag.text.clone())
+            .aria_label(said)
             .cursor_pointer()
             .hover(move |this| this.bg(lit))
             .reachable(self.cx)
@@ -185,7 +192,7 @@ impl Draw<'_, '_, '_> {
         let tags = item.tags.iter().filter(|_| !is_narrow && !done).map(|tag| {
             let color = tag.color.filter(|color| *color != Color::Gray);
             let color = color.map_or(c.text_secondary, |color| ink(color, &style));
-            div().flex_none().max_w(px(120.)).truncate().text_caption(&style).text_color(color).child(tag.text.clone())
+            div().flex_none().max_w(px(120.)).truncate().text_caption(&style).text_color(color).child(words_of(tag))
         });
         let end = item.end.clone().map(|end| {
             div().flex_none().max_w(px(120.)).truncate().text_caption(&style).text_color(c.text_secondary).child(end)
@@ -276,7 +283,10 @@ impl Draw<'_, '_, '_> {
         let at_rest = (is_narrow && !item.buttons.is_empty() && !ends.is_empty())
             .then(|| div().flex().items_center().gap(px(14.)).children(ends.drain(..)));
         let buttons = self.small_buttons(item, key, &group, at_rest);
-        let text = item.text.clone().map(|text| div().min_w_0().text_caption(&style).truncate().child(text));
+        // What does not open has no other place where people could read the rest.
+        let is_whole = item.press.is_none();
+        let fit = |words: Div| if is_whole { words.line_clamp(MOST_LINES) } else { words.truncate() };
+        let text = item.text.clone().map(|text| fit(div().min_w_0().text_caption(&style)).child(text));
         // They would leave no room for the title.
         let (below, beside) = if takes_links { (vec![], links) } else { (links, vec![]) };
         let has_more = text.is_some() || !below.is_empty();
@@ -291,32 +301,26 @@ impl Draw<'_, '_, '_> {
             .m(ROOM)
             .px(CARD_EDGE - ROOM)
             .rounded(style.metrics.card_radius - ROOM)
-            .py(px(4.))
+            .py(px(if is_whole { 7. } else { 4. }))
             .children(self.tick(item, checked, key))
             .children(front(item, done, &style, self.cx).or_else(|| (faces > 0).then(|| nobody(&style))).map(|front| {
                 // All titles begin at the same place.
                 div().flex().flex_none().when(faces > 0, |this| this.w(width_of(faces))).child(front)
             }))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(1.))
-                    .child(title(item, done, &style).truncate())
-                    .when(has_more, |this| {
-                        this.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .min_w_0()
-                                .children(text)
-                                .children(below.into_iter().map(|(_, link)| link)),
-                        )
-                    }),
-            )
+            .child(div().flex().flex_col().flex_1().min_w_0().gap(px(1.)).child(fit(title(item, done, &style))).when(
+                has_more,
+                |this| {
+                    this.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .min_w_0()
+                            .children(text)
+                            .children(below.into_iter().map(|(_, link)| link)),
+                    )
+                },
+            ))
             .children(buttons)
             .children(beside.into_iter().map(|(_, link)| link))
             .children(ends.into_iter().map(|end| div().flex_none().child(end)));
@@ -378,13 +382,17 @@ impl Draw<'_, '_, '_> {
         let mut drawn = Vec::new();
         for (number, button) in item.buttons.iter().enumerate() {
             let id = SharedString::from(format!("{key} button {number}"));
-            let pressed = button.clone();
+            if self.page.is_held(&id) {
+                let button = button.clone();
+                self.cx.defer_in(self.window, move |page, window, cx| page.press_now(&button, window, cx));
+            }
+            let (place, pressed) = (id.clone(), button.clone());
             let go = self.cx.listener(move |page, _, window, cx| {
                 cx.stop_propagation();
-                page.press_button(&pressed, window, cx);
+                page.press_button(&place, &pressed, window, cx);
             });
-            drawn.push(match &button.icon {
-                Some(name) => Button::icon_only(id, icon(name), button.label.clone()).on_click(go),
+            drawn.push(match icon_of(button) {
+                Some(icon) => Button::icon_only(id, icon, button.label.clone()).on_click(go),
                 None => Button::new(id, button.label.clone()).on_click(go),
             });
         }
@@ -551,6 +559,9 @@ fn title(item: &Item, done: bool, style: &Style) -> Div {
     let c = &style.colors;
     div().text_body(style).when(done, |this| this.text_color(c.text_tertiary).line_through()).child(item.title.clone())
 }
+
+/// More than this is not a line of a list any more.
+const MOST_LINES: usize = 8;
 
 const FACE: Pixels = LEAST_FACE;
 /// How far each lies over the one before.

@@ -13,7 +13,7 @@ use crate::files::text::with_line_ends;
 /// One thing that somebody prints.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sheet {
-    /// What it is called: above everything else, and as the name of a PDF.
+    /// What it is called, also as the name of a PDF.
     pub title: String,
     body: String,
     has_title: bool,
@@ -30,6 +30,7 @@ pub struct Picture {
 }
 
 impl Sheet {
+    /// With its title above it.
     pub fn new(title: impl Into<String>, body: String) -> Self {
         Self { title: title.into(), body, has_title: true, is_turned: false }
     }
@@ -43,14 +44,18 @@ impl Sheet {
         };
         // Only another language inside Markdown can fail.
         let body = markdown::to_html_with_options(&with_line_ends(text), &options).unwrap_or_default();
-        // Nobody needs the same words twice above each other.
-        let has_title = !text.trim_start().starts_with("# ");
-        Self { has_title, ..Self::new(title, body) }
+        Self { has_title: false, ..Self::new(title, body) }
+    }
+
+    /// With its title above everything else. A text that somebody has written goes on paper as it is: nobody wants “Letter
+    /// to Kari” above “Dear Kari”.
+    pub fn titled(self) -> Self {
+        Self { has_title: true, ..self }
     }
 
     /// A text without any signs in it that mean something, such as code. Every line stays one.
     pub fn plain(title: impl Into<String>, text: &str) -> Self {
-        Self::new(title, format!("<pre>{}</pre>", escaped(text)))
+        Self { has_title: false, ..Self::new(title, format!("<pre>{}</pre>", escaped(text))) }
     }
 
     /// Each as large as the paper allows, on a page of its own.
@@ -92,7 +97,9 @@ if(s<.65||b.scrollHeight<=b.clientHeight)break}print()})";
 const ASKS_HASH: &str = "sha256-4+VrDb7b2C3Ey/0RC8wnZxKtxK8zw46XDZZNOqh1ywk=";
 
 const LOOK: &str = "\
-@page{margin:14mm}\
+/* A browser leaves out the date and the address of the page where there is something else, even if that is empty. */\
+@page{margin:14mm;@top-left{content:''}@top-center{content:''}@top-right{content:''}\
+@bottom-left{content:''}@bottom-center{content:''}@bottom-right{content:''}}\
 *{box-sizing:border-box;print-color-adjust:exact;-webkit-print-color-adjust:exact}\
 body{font:11pt/1.5 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;color:#111;background:#fff;margin:0}\
 @media screen{body{max-width:1000px;margin:32px auto;padding:0 24px}}\
@@ -150,13 +157,12 @@ mod tests {
 
     #[test]
     fn a_list_goes_on_paper_with_its_boxes() {
-        let page = Sheet::markdown("Packing list.md", "For the cabin\n\n- [x] Skis\n- [ ] Warm socks").page();
-        assert!(page.contains("<h1>Packing list.md</h1><p>For the cabin</p>"), "{page}");
+        let list = Sheet::markdown("Packing list", "For the cabin\n\n- [x] Skis\n- [ ] Warm socks");
+        let page = list.page();
+        assert!(page.contains("<title>Packing list</title>") && !page.contains("<h1>"), "{page}");
         assert_eq!(page.matches("<input type=\"checkbox\"").count(), 2, "{page}");
         assert_eq!(page.matches("checked").count(), 1, "{page}");
-        // The text has a title of its own.
-        let page = Sheet::markdown("buns.md", "# Cinnamon buns\n\nWarm milk").page();
-        assert_eq!(page.matches("<h1>").count(), 1, "{page}");
+        assert!(list.titled().page().contains("<h1>Packing list</h1><p>For the cabin</p>"));
     }
 
     #[test]

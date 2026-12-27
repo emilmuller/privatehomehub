@@ -6976,6 +6976,7 @@ dependencies = [
  "hub-homes",
  "hub-index",
  "hub-internet",
+ "hub-jobs",
  "hub-libraries",
  "hub-live",
  "hub-map",
@@ -7415,6 +7416,7 @@ dependencies = [
  "hub-postgres",
  "hub-protocol",
  "hub-web",
+ "hub-words",
  "jiff 1.1.1",
  "parking_lot 0.13.0",
  "regex-lite",
@@ -8459,16 +8461,19 @@ dependencies = [
  "anyhow",
  "aws-lc-rs",
  "axum",
+ "data-encoding",
  "futures",
  "hub-bridge",
  "hub-crypto",
  "hub-home",
  "hub-live",
  "hub-migrations",
+ "hub-primitives",
  "hub-protocol",
  "hub-tls",
  "hub-vault",
  "hub-web",
+ "hub-web-address",
  "hub-words",
  "jiff 1.1.1",
  "jiff-sqlx",
@@ -8481,6 +8486,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -8665,6 +8671,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-jobs"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "hub-live",
+ "hub-protocol",
+ "parking_lot 0.13.0",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "hub-keeper"
 version = "0.1.0"
 dependencies = [
@@ -8728,6 +8746,31 @@ dependencies = [
  "str0m",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "hub-links"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "axum",
+ "bytes",
+ "data-encoding",
+ "futures",
+ "hub-homes",
+ "hub-icons",
+ "hub-primitives",
+ "hub-web",
+ "hub-web-pages",
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
+ "thumbhash",
+ "tokio",
+ "tower",
+ "tracing",
+ "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -9911,10 +9954,12 @@ dependencies = [
  "hub-import",
  "hub-index",
  "hub-internet",
+ "hub-jobs",
  "hub-keeper",
  "hub-libraries",
  "hub-licenses",
  "hub-line",
+ "hub-links",
  "hub-live",
  "hub-local",
  "hub-logos",
@@ -10209,6 +10254,7 @@ dependencies = [
  "data-encoding",
  "futures",
  "hub-client",
+ "hub-tasks",
  "image",
  "jiff 1.1.1",
  "parking_lot 0.13.0",
@@ -10353,6 +10399,7 @@ name = "hub-to-dos"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "hub-dates",
  "hub-home",
  "hub-live",
  "hub-protocol",
@@ -10538,6 +10585,7 @@ dependencies = [
  "hub-protocol",
  "hub-vault",
  "hub-web",
+ "hub-words",
  "jiff 1.1.1",
  "parking_lot 0.13.0",
  "reqwest",

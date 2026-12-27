@@ -66,7 +66,7 @@ gpui builds the whole window for each change of the focus. Whatever opens takes 
 
 `Entity::draw` lends an entity to a view that draws a part of it, and doesn't count as a change of it. `Context::processor` does the same for the rows of a list, which had every reader of the page built again.
 
-`Entity::aside` lends an entity to a view that only takes a little out of it, and the view doesn't depend on the entity for it. The photos of the app share one store of pictures, and without this, each picture that arrived had every photo on the screen built again. Whoever takes something out that way has to be notified when just that changes. Both are in `src/app/entity_map.rs`, `src/app/context.rs` and `src/fast/dependencies.rs`.
+`Entity::aside` lends an entity to a view that only takes a little out of it, and the view doesn't depend on the entity for it. The photos of the app share one store of pictures, and without this, each picture that arrived had every photo on the screen built again. Whoever takes something out that way has to be notified when just that changes. Home also uses it to tell the Dock and its widgets how much room they have, and is no longer built again when one of them changes. Both are in `src/app/entity_map.rs`, `src/app/context.rs` and `src/fast/dependencies.rs`.
 
 ## A view with a fixed place is built on its own wherever it is
 
@@ -102,11 +102,21 @@ Inter and other fonts have a black heart, sun and arrow of their own. `❤️` s
 
 ## Why something is built
 
-With the feature `profiler` and `HUB_WATCH`, `take_built()` says which views were built and why, in words: who called `notify`, what they read that changed, or why they couldn't be taken from the last frame around something in them. It is in `src/fast/why.rs`. `notify` and `request_animation_frame` are `#[track_caller]` for this.
+With the feature `profiler` and `HUB_WATCH`, `take_built()` says which views were built and why, in words: who called `notify`, what they read that changed and who updated it, or why they couldn't be taken from the last frame around something in them. It is in `src/fast/why.rs`. `notify`, `update` and `request_animation_frame` are `#[track_caller]` for this.
 
 ## What a window shows can be measured
 
 While `HUB_TEXTS` names a folder, each window writes a file there whenever it draws everything anew: its texts and icons, where they are, and in which color. `scripts/contrast.py` compares that with a picture of the window. It is in `src/fast/texts.rs`, and `src/window.rs` and `src/text_system/line.rs` call it.
+
+## A listener that tells nobody changes nothing
+
+gpui-fast builds a view again if something it read was updated, also without a notification, when it's in a view that is built. Text fields listen to every step of the wheel and every move of the pointer, and note in their state that it isn't for them. So all text fields of a page were built with each picture while a list next to them scrolled. With this change, what a listener for the pointer updates only counts if it also tells somebody: with a notification, an event, or something for later or for the next frame. It is `listen` in `src/fast/dependencies.rs`, `dispatch_mouse_event` in `src/window.rs` calls it, and the tests are in `src/fast/tests/page_parts.rs`.
+
+After somebody has scrolled, only what is under the pointer then is built, and not the whole window. That is in `src/fast/layers/hover_freeze.rs`.
+
+## A window that moves isn't built again
+
+gpui builds the whole window for each step while somebody drags it. It looks the same everywhere, so only those views are built now that asked where the window is, with `Window::bounds`, `Window::window_bounds` or `Window::display`. That is `Place` in `src/fast/dependencies.rs`, and `bounds_changed` in `src/window.rs`. A window that gets another size is built as before.
 
 ## A press belongs to what is in front
 
@@ -122,6 +132,10 @@ This is for a window that can be dragged by its background, as a dialog, and for
 gpui only shows a press on an element with an `active` style. With this change, one that has a hover style or the role of a button goes one step further than its hover style. An `active` style takes its place, and an empty one says that a press doesn't show. Of several things at the pointer, only the front one is pressed.
 
 - `src/fast/press_look.rs` explains and does it. `src/elements/div.rs` calls it in `request_layout`, and where a press begins.
+
+## Short beginnings stay with their word
+
+A line may end after a hyphen, but not if that leaves one or two letters of the word behind, as in “To-do”, “e-mail” and “Wi-Fi”. `leaves_a_stub` in `src/text_system/line_wrapper.rs` decides it.
 
 ## Tests, and a new version
 

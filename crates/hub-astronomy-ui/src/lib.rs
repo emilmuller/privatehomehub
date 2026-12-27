@@ -82,7 +82,7 @@ fn is_in((x, y): &(f64, f64)) -> bool {
 impl SkyPicture {
     pub fn new(scene: &SkyScene) -> Self {
         let zone = TimeZone::get(&scene.time_zone).unwrap_or(TimeZone::UTC);
-        let place = Place { latitude: scene.latitude, longitude: scene.longitude, zone };
+        let place = Place { latitude: scene.latitude, longitude: scene.longitude, zone, region: region().clone() };
         // A little more on both sides, to see it come and go.
         let around = SignedDuration::from_mins(30);
         let (from, until) = (scene.from - around, scene.until + around);

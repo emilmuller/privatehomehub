@@ -31,6 +31,11 @@ struct Group {
     kinds: &'static [&'static str],
 }
 
+/// The groups that this tool comes with.
+fn with(tool: &str) -> impl Iterator<Item = &'static Group> {
+    GROUPS.iter().filter(move |group| group.tools.contains(&tool))
+}
+
 impl Group {
     /// Everything that is there once it is open. Whoever is told how to choose for whom something is can also ask, and
     /// whoever changes something that people attach files to can do that as well.
@@ -40,13 +45,21 @@ impl Group {
         self.tools.iter().copied().chain(asks).chain(attaches)
     }
 
+    /// Whether somebody who uses these tools has it open. A tool that comes with several groups only counts for the first of
+    /// them if none of them has a tool of its own in use, so that opening one does not bring what the others need.
+    fn is_opened_by(&self, is_used: impl Fn(&str) -> bool) -> bool {
+        let has_own = |group: &Group| group.tools.iter().any(|tool| is_used(tool) && with(tool).count() == 1);
+        let is_first = |tool: &str| with(tool).next().is_some_and(|first| first.name == self.name);
+        has_own(self) || self.tools.iter().any(|tool| is_used(tool) && !with(tool).any(has_own) && is_first(tool))
+    }
+
     fn is_open(&self, talk: &Talk) -> bool {
         let is_about = |kind: &&str| talk.about.iter().any(|one| one == kind);
         // Whatever it noticed is somewhere in the data, also once people want what it suggested.
         let is_idea =
             talk.shown.task.is_none() && matches!(talk.shown.kind, ConversationKind::Idea | ConversationKind::Task);
-        let was_used = |tool: &&str| talk.used.iter().any(|one| one == tool);
-        talk.is_run() && (self.kinds.iter().any(is_about) || self.tools.iter().any(was_used))
+        let was_used = |tool: &str| talk.used.iter().any(|one| one == tool);
+        talk.is_run() && (self.kinds.iter().any(is_about) || self.is_opened_by(was_used))
             // Most of what comes in belongs into one of these. What somebody uploads is only put away.
             || talk.source.as_ref().is_some_and(|topic| match *topic == Topic::files() {
                 true => self.name == FILES,
@@ -70,7 +83,8 @@ pub const WIKI: &str = "wiki";
 pub const BROWSER: &str = "browser";
 pub const HELPERS: &str = "helpers";
 pub const FEATURES: &str = "feature_requests";
-const EVENTS: &str = "events";
+pub const EVENTS: &str = "events";
+pub const CALENDARS: &str = "calendars";
 const TO_DOS: &str = "to_dos";
 const PEOPLE: &str = "people";
 const FILES: &str = "files";
@@ -133,13 +147,13 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: TO_DOS,
-        about: "lists on the page To-do, such as chores and shopping: add, assign, change, tick off",
+        about: "any list, such as chores, shopping or packing, on the page To-do: make, add, assign, change, tick off",
         tools: &[of(deeds::TO_DOS)],
         guides: &[],
         kinds: &["to_dos"],
     },
     Group {
-        name: "calendars",
+        name: CALENDARS,
         about: "whole calendars: add, follow, combine, holidays. Also adds guests to events that are there",
         tools: &[of(deeds::CALENDARS)],
         guides: &[Guide::Audience],
@@ -204,7 +218,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: TASKS,
-        about: "do something later, regularly or when something happens, reminders, and change what you do already",
+        about: "reminders, and whatever you do later, regularly or when something happens. Also changes what you do already",
         tools: &[<schedule::CreateSchedule as Job>::NAME, <schedule::ChangeSchedule as Job>::NAME],
         guides: &[Guide::LaterWork],
         kinds: &[],
@@ -273,7 +287,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: SCREENS,
-        about: "build new screens for the app: lists, trackers, plans, boards",
+        about: "build new screens for the app: trackers, plans, boards",
         tools: &[
             <screen::OpenScreen as Job>::NAME,
             <screen::SaveScreen as Job>::NAME,
@@ -390,12 +404,10 @@ impl Open {
     /// `in_use` are the tools that were opened or used in it so far.
     pub fn now(account: &Account, talk: &Talk, in_use: &HashSet<String>) -> Self {
         let closed = closed(account, talk);
-        // A tool that comes with several groups doesn't say which of them was opened.
-        let tells = |tool: &&&str| GROUPS.iter().filter(|group| group.tools.contains(tool)).count() == 1;
         let is_open = |group: &&Group| {
             let is_closed = closed.iter().any(|one| one.name == group.name);
             !in_group(group, account, talk).is_empty()
-                && (!is_closed || group.tools.iter().filter(tells).any(|tool| in_use.contains(*tool)))
+                && (!is_closed || group.is_opened_by(|tool| in_use.contains(tool)))
         };
         let groups = GROUPS.iter().filter(is_open).collect();
         let mut connectors = kits(account, talk);
@@ -442,6 +454,20 @@ pub fn opened_by(output: &str) -> Vec<String> {
     words.filter(is_tool).map(str::to_owned).collect()
 }
 
+/// Whether both are the same name, as in “To-do” and “to_dos”.
+fn is_same(name: &str, wanted: &str) -> bool {
+    let plain = |text: &str| -> String {
+        let text: String = text.to_lowercase().chars().filter(|sign| sign.is_alphanumeric()).collect();
+        text.trim_end_matches('s').into()
+    };
+    plain(name) == plain(wanted)
+}
+
+/// The group that somebody means who takes it for a page or a file.
+pub fn group_called(name: &str) -> Option<&'static str> {
+    GROUPS.iter().map(|group| group.name).find(|group| is_same(group, name))
+}
+
 pub struct OpenTools;
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -462,9 +488,10 @@ impl Job for OpenTools {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let mut names: Vec<String> = vec![];
         let mut lists = vec![];
+        let mut unknown = vec![];
         let kits = kits(&work.account, &work.talk);
         for wanted in &input.groups {
-            if let Some(kit) = kits.iter().find(|kit| kit.name().eq_ignore_ascii_case(wanted)) {
+            if let Some(kit) = kits.iter().find(|kit| is_same(kit.name(), wanted)) {
                 if let Some(waits) = kit.sign_in(work) {
                     return Ok(waits);
                 }
@@ -479,16 +506,23 @@ impl Job for OpenTools {
                 continue;
             }
             // A tool instead of its group is just as clear.
-            let is_wanted = |group: &&Group| group.name == wanted || group.tools.contains(&wanted.as_str());
+            let is_wanted =
+                |group: &&Group| is_same(group.name, wanted) || group.tools.iter().any(|tool| is_same(tool, wanted));
             let group = GROUPS.iter().find(is_wanted);
             let there = group.map(|group| in_group(group, &work.account, &work.talk)).unwrap_or_default();
             if there.is_empty() {
-                let closed = closed(&work.account, &work.talk);
-                let names: Vec<_> =
-                    closed.iter().map(|group| group.name).chain(kits.iter().map(|kit| kit.name())).collect();
-                return Err(Failure(format!("There is no group “{wanted}”. These exist: {}", names.join(", "))));
+                unknown.push(format!("“{wanted}”"));
             }
             names.extend(there.into_iter().map(str::to_owned));
+        }
+        if !unknown.is_empty() {
+            let closed = closed(&work.account, &work.talk);
+            let all: Vec<_> = closed.iter().map(|group| group.name).chain(kits.iter().map(|kit| kit.name())).collect();
+            let why = format!("There is no group {}. These exist: {}", unknown.join(" or "), all.join(", "));
+            if names.is_empty() && lists.is_empty() {
+                return Err(Failure(why));
+            }
+            lists.push(why);
         }
         if names.is_empty() {
             return Ok(lists.join("\n\n").into());

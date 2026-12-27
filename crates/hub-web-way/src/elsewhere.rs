@@ -24,8 +24,7 @@ pub struct Elsewhere(pub String);
 impl Open for Elsewhere {
     fn open(&self) -> BoxFuture<'_, io::Result<Socket>> {
         async {
-            let (connection, _) =
-                connect_async(format!("ws://{}{PATH}", self.0)).await.map_err(io::Error::other)?;
+            let (connection, _) = connect_async(format!("ws://{}{PATH}", self.0)).await.map_err(io::Error::other)?;
             let (says, hears) = connection.split();
             Ok(socket(ToHub(says), FromHub(hears)))
         }

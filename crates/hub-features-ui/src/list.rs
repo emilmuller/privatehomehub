@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, SharedString, Window, div, px};
 use hub_app::{Loaded, open_address, seen_by, words::ago};
 use hub_client::protocol::features::{FEATURES, FeatureRequest, FeatureState, Features, OnGitHub};
-use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, StyledText, heading, menu, motion::Appears, smooth};
+use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, Reachable, StyledText, heading, menu, motion::Appears, smooth};
 
 use crate::{ask_assistant, delete, form, issue, name, open, settle, share, state_icon, state_words, times};
 
@@ -119,6 +119,7 @@ impl Requests {
             .when(at > 0, |this| this.border_t_1().border_color(c.divider))
             .hover(|this| this.bg(c.subtle_hover))
             .active(|this| this.bg(c.subtle_pressed))
+            .reachable(cx)
             .on_click(move |_, window, cx| open(&opened, home.clone(), window, cx))
             .child(state_icon(request).size(px(20.)).text_color(color))
             .child(

@@ -720,6 +720,18 @@ impl<'c> Links<'c> {
     }
 }
 
+/// Takes apart what somebody wants to buy or to pack. Without a text, it tells which words it knows.
+fn things(input: &str) -> std::result::Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Ask {
+        text: Option<String>,
+        words: Vec<String>,
+    }
+    let Ask { text, words } = serde_json::from_str(input).map_err(|error| error.to_string())?;
+    let found = text.map_or_else(hub_dates::task::words_to_buy, |text| hub_dates::task::things(&text, &words));
+    Ok(json!(found).to_string())
+}
+
 /// How a program on its thread asks for something, and waits for the answer.
 #[derive(Clone)]
 pub(crate) struct Ask {
@@ -730,8 +742,10 @@ pub(crate) struct Ask {
 impl Ask {
     pub fn for_program(&self, place: String, input: String) -> std::result::Result<String, String> {
         // Nobody has to be asked for these.
-        if place == "dates" {
-            return dates::answer(&input);
+        match &*place {
+            "dates" => return dates::answer(&input),
+            "things" => return things(&input),
+            _ => {}
         }
         let (reply, answer) = oneshot::channel();
         let sent = self.queries.send(Query { place, input, reply });
@@ -892,10 +906,11 @@ async fn used(
     Ok(sqlx::query_scalar(USED).bind(looked).fetch_all(connection).await?.into_iter().collect())
 }
 
-/// How many rows were written since the beginning of the transaction.
+/// How many rows were written since the beginning of the transaction. A question to the assistant puts nothing right yet.
 async fn changed_rows(connection: &mut PgConnection) -> std::result::Result<String, Trouble> {
     const COUNT: &str =
-        "select coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)::bigint from pg_stat_xact_user_tables";
+        "select coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)::bigint from pg_stat_xact_user_tables
+         where (schemaname, relname) <> ('public', 'judgments')";
     let count: i64 = sqlx::query_scalar(COUNT).fetch_one(connection).await?;
     Ok(count.to_string())
 }
@@ -1743,6 +1758,43 @@ mod tests {
         // Nobody said what it returns.
         assert_eq!(title("const n = 2;\nconst many = () => { return n };\n[`${many()} of them`]"), ["2 of them"]);
         assert_eq!(title("const n = 2;\nif (n > 3) return ['many'];"), Vec::<String>::new());
+        // Data is no part, and whoever wrote it has to hear how to make one.
+        let wrong = alone(r#"{ "items": [{ "category": "Light", "items": ["Torch"] }] }"#, "{}", &Task::Look);
+        let wrong = wrong.map(|seen| seen.looks).unwrap_err();
+        assert!(wrong.contains("{ items } is data and not a part") && wrong.contains("list(["), "{wrong}");
+    }
+
+    #[test]
+    fn a_message_goes_out_the_way_people_changed_it() {
+        let card = |text: &str, more: &str, state: Value| {
+            let about = json!({ "state": state }).to_string();
+            let seen = alone(&format!("message_to('Kari', {text:?}, {{ {more} }})"), &about, &Task::Look).unwrap();
+            seen.looks[0]["parts"][0].clone()
+        };
+        let ways = |card: &Value| {
+            let buttons = card["parts"][1]["parts"].as_array().unwrap();
+            buttons.iter().map(|button| (button["label"].clone(), button["press"].clone())).collect::<Vec<_>>()
+        };
+        let first = card("Can you come? 😀", "", json!({}));
+        assert_eq!(first["title"], "To Kari");
+        let link = json!({ "link": "sms:?body=Can%20you%20come%3F%20%F0%9F%98%80" });
+        assert_eq!(
+            ways(&first),
+            [("Text message".into(), link), ("Copy".into(), json!({ "copy": "Can you come? 😀" }))]
+        );
+
+        let field = &first["parts"][0]["fields"][0];
+        assert_eq!(field["value"], "Can you come? 😀");
+        let changed = json!({ field["name"].as_str().unwrap(): "Come at six" });
+        let phone = "phone: '+47 00 00 02 31'";
+        let link = json!({ "link": "sms:+4700000231?body=Come%20at%20six" });
+        assert_eq!(ways(&card("Can you come? 😀", phone, changed.clone()))[0].1, link);
+        // Something else was picked since then, so the message says something else.
+        let other = ways(&card("Can Tom come?", "email: 'kari@friends.example', subject: 'Friday'", changed));
+        let link = json!({ "link": "mailto:kari@friends.example?subject=Friday&body=Can%20Tom%20come%3F" });
+        assert_eq!((other.len(), &other[0]), (2, &("Email".into(), link)));
+        let own = ways(&card("Hi", "send: text => act('tell', { text })", json!({})));
+        assert_eq!((&own[0].0, &own[0].1["run"]["with"]["text"], own.len()), (&json!("Send"), &json!("Hi"), 2));
     }
 
     #[test]

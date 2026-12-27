@@ -124,8 +124,13 @@ pub async fn furnish(home: &Home) -> Result<(), HomeError> {
     sqlx::raw_sql(include_str!("former_add_ons.sql")).execute(&mut *connection).await?;
     home.announce_new_tables(&mut connection).await?;
     drop(connection);
+    home.leave_out_of_changes(&["judgments"]).await?;
     // The apps list them all, and what is shown on them has tables of its own.
-    home.leave_out_of_search(&[("screens", &["*"]), ("customizations", &["*"])]).await
+    home.leave_out_of_search(&[("screens", &["*"]), ("customizations", &["*"]), ("judgments", &["*"])]).await?;
+    // Only the page To-do can read these.
+    const NOTED_BY_THE_PAGE: [&str; 7] =
+        ["away", "by_hand", "first_due", "moved_from", "repeat_of", "turn_of", "turns"];
+    home.leave_out_of_search(&[("to_dos", &NOTED_BY_THE_PAGE)]).await
 }
 
 /// The newest version of each, the ones that were there first in front, so that they keep their places. An old restore point

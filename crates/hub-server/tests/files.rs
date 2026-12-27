@@ -10,8 +10,8 @@ use hub_client::{
     Session, Topic,
     protocol::{
         Audience, ChangeFile, Changed, Crop, Deed, DeedKind, Destination, Edit, Face, FileKind, InPhotos, KeepsOrder,
-        NewAlbum, NewFolder, NewTag, Person, PhotoFacts, PhotoSort, PhotosApart, PreviewSize, ProblemCode, Tagged,
-        Talk, Who,
+        NewAlbum, NewFolder, NewTag, Person, PhotoFacts, PhotoSort, PhotosApart, PreviewSize, ProblemCode, SameName,
+        Tagged, Talk, Who,
         background::{Background, Scene},
         calendar::{AgendaRequest, CalendarContent, CalendarDetails, Look, NewCalendar},
         changes::{Change, How},
@@ -329,6 +329,53 @@ async fn private_files_do_not_exist_for_others() {
 }
 
 #[tokio::test]
+async fn files_and_folders_of_the_same_name() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let folder = |space, name: &str| NewFolder { space, parent: None, name: name.into(), keep_out_of_photos: false };
+
+    // Everything that goes into the same folder finds it, also at the same time.
+    let bills = folder(Audience::Home, "Bills");
+    let (one, other) = tokio::join!(emil.folder_called(&bills), anna.folder_called(&bills));
+    let bills = one.unwrap();
+    assert_eq!(other.unwrap().id, bills.id);
+    assert_eq!(emil.folder_called(&folder(Audience::Home, "bills")).await.unwrap().id, bills.id);
+    assert_ne!(emil.folder_called(&folder(Audience::Private, "Bills")).await.unwrap().id, bills.id);
+
+    let to = Destination { space: Audience::Home, parent: Some(bills.id) };
+    let water = write(device.path(), "Water.pdf", b"3 euro");
+    let first = emil.upload_to(&water, to, SameName::Replace, |_| {}).await.unwrap();
+    assert_eq!(first.name, "Water.pdf");
+    let second = emil.upload_to(&water, to, SameName::Number, |_| {}).await.unwrap();
+    assert_eq!((second.name.as_str(), second.id != first.id), ("Water (2).pdf", true));
+
+    // The one that is there stays the same file, and what it held can be restored, also when somebody just saved it.
+    for content in [&b"4 euro, sorry"[..], b"5 euro"] {
+        let path = write(device.path(), "water.PDF", content);
+        let newer = anna.upload_to(&path, to, SameName::Replace, |_| {}).await.unwrap();
+        assert_eq!((newer.id, newer.name.as_str(), newer.size), (first.id, "Water.pdf", content.len() as u64));
+    }
+    let versions = emil.details(first.id).await.unwrap().versions;
+    assert_eq!(versions.iter().map(|version| version.size).collect::<Vec<_>>(), [13, 6]);
+    // The hub has this content already, so nothing is sent.
+    let newer = emil.upload_to(&water, to, SameName::Replace, |_| panic!("sent again")).await.unwrap();
+    assert_eq!((newer.id, newer.size), (first.id, 6));
+    assert_eq!(emil.details(first.id).await.unwrap().versions.len(), 3);
+    let mut names: Vec<_> = emil.files(Audience::Home, to.parent, 0).await.unwrap();
+    names.sort_by(|one, other| one.name.cmp(&other.name));
+    assert_eq!(names.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["Water (2).pdf", "Water.pdf"]);
+
+    // Without a word about it, both have the name.
+    let beach = write(device.path(), "IMG_0001.jpg", &photo(1));
+    let beach = emil.upload(&beach, Audience::Home, None, |_| {}).await.unwrap();
+    let other = write(device.path(), "IMG_0001.jpg", &photo(2));
+    let other = emil.upload(&other, Audience::Home, None, |_| {}).await.unwrap();
+    assert_eq!((beach.name == other.name, beach.id == other.id), (true, false));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn copying_and_the_tree_of_folders() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
@@ -639,8 +686,11 @@ async fn texts_that_people_write_in() {
     let mark = |text: &str| blake3::hash(text.as_bytes()).as_bytes().to_vec().into();
     let read = async |session: &Session, id| session.content(id, 0..64).await.unwrap();
 
+    // Everything that is empty has the same content. What somebody makes now is still new, and has a kind of its own.
+    let empty = emil.add_content(Audience::Home, None, "Empty".into(), Vec::new()).await.unwrap();
     let note = emil.add_content(Audience::Home, None, "New note.md".into(), Vec::new()).await.unwrap();
     assert_eq!((note.size, &*note.mime), (0, "text/markdown"));
+    assert!(note.taken_at > empty.taken_at);
     let first = emil.replace_content(&note, mark(""), b"- [ ] Tent".to_vec()).await.unwrap();
     assert_eq!((first.id, first.size), (note.id, 10));
     assert!(first.taken_at > note.taken_at, "this is how others see that it has changed");

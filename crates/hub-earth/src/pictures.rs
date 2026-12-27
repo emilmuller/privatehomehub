@@ -65,10 +65,7 @@ impl Pictures {
 fn season(moment: Timestamp) -> [&'static [u8]; 2] {
     macro_rules! of {
         ($name:literal) => {
-            [
-                picture!(concat!("../pictures/", $name, "-light.jpg")),
-                picture!(concat!("../pictures/", $name, ".jpg")),
-            ]
+            [picture!(concat!("../pictures/", $name, "-light.jpg")), picture!(concat!("../pictures/", $name, ".jpg"))]
         };
     }
     match moment.to_zoned_datetime(TimeZone::UTC).month() {

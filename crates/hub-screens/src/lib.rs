@@ -91,7 +91,7 @@ pub const PROGRAMMING: &str = include_str!("programs.md");
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScreenError {
-    #[error("This screen doesn't exist")]
+    #[error("This page doesn't exist")]
     NotFound,
     /// The program does not work. The text says why.
     #[error("{0}")]
@@ -235,7 +235,8 @@ pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     };
     home.announce_new_tables(&mut connection).await?;
     drop(connection);
-    let rules = Some(Rules { when: vec!["to_dos".into(), "absences".into()], every: Some(Every::Day) });
+    let rules =
+        Some(Rules { when: ["to_dos", "absences", "judgments"].map(Into::into).into(), every: Some(Every::Day) });
     let brings = Brings { page: true, glance: true, calendar: true, plans: true, notices: true, ..Brings::default() };
     let brings = Brings { widget: true, rules, everything: Some("My tasks".into()), ..brings };
     let change =

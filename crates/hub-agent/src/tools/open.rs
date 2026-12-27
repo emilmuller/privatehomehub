@@ -9,15 +9,16 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use hub_files::Shows;
 use hub_protocol::ai::{ConversationKind, computer::Picture};
 use hub_words::shortened;
+use jiff::civil::Date;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::{
-    Failure, Job, Output, Request, Sent, Work, attach,
+    Failure, Job, Output, Request, Sent, Work, attach, find,
     library::{self, Part},
     loose::{self, FileId},
     mail::{self, Where},
-    message, page, past, project, reading, schedule, source, web,
+    message, page, past, project, reading, schedule, source, toolbox, web,
 };
 use crate::{
     account::{Account, WorksFor},
@@ -446,7 +447,23 @@ async fn by_name(work: &Work, name: &str, asked: &Asked<'_>) -> Result<Opened, F
     {
         return Ok(opened);
     }
-    Err(Failure(format!("There is no page called “{name}”, and no file either. search finds all of them")))
+    let mut why = format!("There is no page called “{name}”, and no file either.");
+    let group = toolbox::group_called(name);
+    if name.parse::<Date>().is_ok() || matches!(group, Some(toolbox::EVENTS | toolbox::CALENDARS)) {
+        return Err(Failure(format!("{why} agenda shows what is on when")));
+    }
+    if let Some(group) = group {
+        return Err(Failure(format!("{why} open_tools with {group} loads the tools for that")));
+    }
+    if has_guests(work) || work.is_elsewhere() {
+        return Err(Failure(why));
+    }
+    let (closest, secrecy) = find::closest(work, name).await?;
+    if closest.is_empty() {
+        return Err(Failure(format!("{why} search finds nothing about it")));
+    }
+    why += &format!(" This is what search finds, so open one of these by its id:\n{closest}");
+    Ok(Opened::new(why, secrecy))
 }
 
 /// Guests see no files of the home, but what was sent in their chat.

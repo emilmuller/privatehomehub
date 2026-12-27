@@ -59,6 +59,11 @@ impl AttachmentsOf {
         self.there.ready().map(|there| &there.attachments[..]).unwrap_or_default()
     }
 
+    /// Whether the hub has said by now what there is.
+    pub fn is_known(&self) -> bool {
+        self.there.ready().is_some()
+    }
+
     /// Whether the hub knows nothing of it, such as an event in a calendar of somebody else.
     pub fn is_missing(&self) -> bool {
         matches!(self.there, Loaded::Failed(_))

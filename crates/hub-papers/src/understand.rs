@@ -174,7 +174,7 @@ fn found(thing: &Thing, written: Option<Date>, known: &Known) -> Option<Found> {
         doubt = doubt.or_else(|| pay::doubt(thing.amount.as_ref()?)).or_else(|| is_over(due?));
         // Whom a bill is about is not who has to pay it.
         let who = people.first().copied().filter(|_| thing.kind == Kind::Chore);
-        let task = NewTask { name, due, notes, who, list: list(thing, known), source: None };
+        let task = NewTask { name, due, notes, who, list: list(thing, known), ..NewTask::default() };
         return Some(Found { what: Suggested::Task(task), quote, doubt });
     }
 
@@ -398,8 +398,17 @@ mod tests {
                 content: CalendarContent::Events,
             },
         };
-        let list =
-            |name: &str, audience| TaskList { id: Uuid::new_v4(), name: name.into(), kind: ListKind::Tasks, audience };
+        let list = |name: &str, audience| TaskList {
+            id: Uuid::new_v4(),
+            name: name.into(),
+            kind: ListKind::Tasks,
+            audience,
+            page: None,
+            words: vec![],
+            tasks: vec![],
+            open: vec![],
+            is_for_packing: false,
+        };
         Known {
             today: date(2027, 1, 6),
             time_zone: "Europe/Oslo".into(),

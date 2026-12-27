@@ -31,6 +31,7 @@
 //! - [`today`] is what is the matter today, without what somebody has just settled.
 //! - [`notices`] says what is worth a sound, and [`emoji`] which words are shown large.
 //! - [`activity`] says what people and the hub did. [`search`] makes lines of what the hub has found.
+//! - [`to_add`] says what a sentence is as a task, and on which list it goes.
 //! - [`people`] finds somebody by name or email address.
 //! - [`updates`] says how it stands with new versions of the hub.
 //! - [`kinds`] calls the kind of a thing by its name.
@@ -74,6 +75,7 @@ pub mod search;
 pub mod sharing;
 pub mod sources;
 pub mod tasks;
+pub mod to_add;
 pub mod today;
 pub mod updates;
 pub mod wall;

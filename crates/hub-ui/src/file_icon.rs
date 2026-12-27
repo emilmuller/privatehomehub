@@ -45,11 +45,12 @@ struct Known(HashMap<(Kind, u16), Answer>);
 impl Global for Known {}
 
 impl Known {
-    /// The picture that is closest in size, for the moment until the right one is there.
+    /// The picture that is closest in size, for the moment until the right one is there. A much smaller one would be a blur
+    /// that turns into something else.
     fn like(&self, kind: &Kind, pixels: u16) -> Option<Arc<RenderImage>> {
         let of_kind = self.0.iter().filter(|((known, _), _)| known == kind);
         let there = of_kind.filter_map(|((_, size), answer)| match answer {
-            Answer::Picture(picture) => Some((size.abs_diff(pixels), picture.clone())),
+            Answer::Picture(picture) if size * 3 >= pixels * 2 => Some((size.abs_diff(pixels), picture.clone())),
             _ => None,
         });
         there.min_by_key(|(off, _)| *off).map(|(_, picture)| picture)

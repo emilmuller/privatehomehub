@@ -11,7 +11,7 @@ use hub_app::{
 };
 use hub_client::{
     Error, FilesDone, Session,
-    protocol::{Destination, File, FileKind, free_name, homes::FILES, split_name},
+    protocol::{Destination, File, FileKind, free_name, homes::FILES, renamed, split_name},
 };
 use hub_ui::{Icon, Picked, Sure, on_desktop::has_place};
 use hub_views::files::{
@@ -167,7 +167,7 @@ impl Explorer {
                 self.habits.update(cx, |habits, cx| habits.pin(id, deed == Deed::Pin, cx));
             }
             (Deed::Paste, [file, ..]) => {
-                self.paste(Destination { space: file.space, parent: Some(file.id) }, cx);
+                self.paste(Destination { space: file.space, parent: Some(file.id) }, window, cx);
             }
             (Deed::About, _) => self.set_aside(true, cx),
             (Deed::Save, _) => self.save(files.to_vec(), window, cx),
@@ -319,8 +319,8 @@ impl Explorer {
     }
 
     /// Brings files from the computer.
-    pub fn bring(&mut self, paths: Vec<PathBuf>, to: Destination, cx: &mut Context<Self>) {
-        self.uploads.update(cx, |uploads, cx| uploads.add(paths, to, false, cx));
+    pub fn bring(&mut self, paths: Vec<PathBuf>, to: Destination, window: &Window, cx: &mut Context<Self>) {
+        self.uploads.update(cx, |uploads, cx| uploads.add(paths, to, false, window.window_handle(), cx));
     }
 
     fn trash(&mut self, files: &[File], cx: &mut Context<Self>) {
@@ -462,7 +462,7 @@ impl Explorer {
     }
 
     /// Puts what was cut or copied into a folder, here or in another program: files, and also a picture.
-    pub fn paste(&mut self, to: Destination, cx: &mut Context<Self>) {
+    pub fn paste(&mut self, to: Destination, window: &Window, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else { return };
         for entry in item.into_entries() {
             match entry {
@@ -476,7 +476,7 @@ impl Explorer {
                     }
                     self.put(&files, to, !cut, cx);
                 }
-                ClipboardEntry::ExternalPaths(paths) => self.bring(paths.paths().to_vec(), to, cx),
+                ClipboardEntry::ExternalPaths(paths) => self.bring(paths.paths().to_vec(), to, window, cx),
                 ClipboardEntry::Image(image) => {
                     let ending = match image.format {
                         ImageFormat::Jpeg => "jpg",
@@ -521,15 +521,15 @@ impl Explorer {
     }
 
     /// An empty text to write in. It is Markdown, which any program can open.
-    pub fn make_note(&mut self, cx: &mut Context<Self>) {
-        self.make_note_in(&self.here.clone(), cx);
+    pub fn make_text_file(&mut self, cx: &mut Context<Self>) {
+        self.make_text_file_in(&self.here.clone(), cx);
     }
 
     /// The same in a place that they are on the way to.
-    pub fn make_note_in(&mut self, place: &Where, cx: &mut Context<Self>) {
+    pub fn make_text_file_in(&mut self, place: &Where, cx: &mut Context<Self>) {
         let Some(target) = self.folders.read(cx).target(place) else { return };
         let there = if *place == self.here { self.files() } else { self.seen.get(place).map_or(&[][..], |it| it) };
-        let name = free_name("New note.md", false, |name| has_name(there, name));
+        let name = free_name("New text file.md", false, |name| has_name(there, name));
         let session = Account::session(cx);
         self.run(cx, async move { session.make_file(target, name).await }, Self::name_next);
     }
@@ -587,6 +587,7 @@ impl Explorer {
         cx.notify();
         let name = renaming.input.read(cx).value().trim().to_owned();
         let file = self.files().iter().find(|file| file.id == renaming.id)?;
+        let name = if file.kind == FileKind::Folder || name.is_empty() { name } else { renamed(&file.name, &name) };
         if !keep || name.is_empty() || name == file.name {
             return None;
         }

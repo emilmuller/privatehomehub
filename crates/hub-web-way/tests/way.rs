@@ -37,7 +37,9 @@ impl Hub {
         let serves = hub.clone();
         let router = Router::new().route(
             PATH,
-            get(async move |upgrade: WebSocketUpgrade| upgrade.on_upgrade(async move |socket| serves.serve(socket).await)),
+            get(async move |upgrade: WebSocketUpgrade| {
+                upgrade.on_upgrade(async move |socket| serves.serve(socket).await)
+            }),
         );
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         (hub, address)

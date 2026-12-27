@@ -21,7 +21,7 @@ pub fn ask_device_name(id: Uuid, now: SharedString, window: &mut Window, cx: &mu
         let renamed = online(cx, async move { session.rename_device(id, &name).await });
         cx.spawn(async move |cx| renamed.await.map_err(|error| cx.update(|cx| failure(&error, cx))))
     };
-    AskName::new("Rename device", "Name", "Save").now(now).ask(rename, |(), _, _| {}, window, cx);
+    AskName::new("Rename device", "Name", "Rename").now(now).ask(rename, |(), _, _| {}, window, cx);
 }
 
 /// Asks before a device is signed out, because somebody has to go there to sign in again.

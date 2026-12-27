@@ -3,11 +3,11 @@ use std::{cell::RefCell, rc::Rc};
 use futures::FutureExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, Role, SharedString, Subscription, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, Role, SharedString, Subscription, Window, div, px,
 };
 use hub_app::{
-    AccessChip, Account, AskHub, Loaded, OtherHomes, TasksOf, add_to_do_button, failure, go_to_screen, on_change,
-    online, show, thing, words::listed,
+    AccessChip, Account, AskHub, Leaf, Loaded, OtherHomes, TasksOf, add_to_do_button, failure, go_to, go_to_screen,
+    on_change, online, show, thing, words::listed,
 };
 use hub_astronomy_ui::SkyPicture;
 use hub_attachments_ui::{AttachmentList, Back, Save, Then, save_to};
@@ -18,11 +18,11 @@ use hub_client::{
 use hub_elements_ui::{Additions, additions};
 use hub_fields_ui::Details as Fields;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, LEAST_FACE, Notice, Picture, StyledText, Sure, Tone, close_dialog,
-    dialog_buttons, open_beside, region, smooth,
+    ActiveStyle, Avatar, Button, Icon, Kind, LEAST_FACE, Notice, Picture, Reachable, StyledText, Sure, Tone,
+    close_dialog, dialog_buttons, open_beside, region, smooth,
 };
 use hub_views::calendar::{
-    ahead::{done, screen_of, source_of},
+    ahead::{done, says_where, screen_of, source_of},
     guests as told,
     reminders::reminder,
 };
@@ -38,6 +38,9 @@ use crate::{
     tint::Tint,
     words,
 };
+
+/// What fills the calendars of the weather, and the page that has more of it.
+const WEATHER: &str = "weather";
 
 /// The window with the details. It goes on with another event when somebody changes one time of an event that repeats,
 /// because that is an event of its own from then on.
@@ -333,7 +336,7 @@ impl Details {
                 }
                 cx.notify();
             }));
-            div().flex().ml(px(-10.)).child(button)
+            div().flex().ml(-Button::EDGE).child(button)
         });
         let form = self.inviting.clone().filter(|_| can_invite && self.invites).map(|inviting| {
             let send = Button::new("send-invitations", "Send").primary().on_click(cx.listener(|this, _, _, cx| {
@@ -361,6 +364,36 @@ impl Details {
         Some(content.into_any_element())
     }
 
+    fn calendar(&self) -> Option<&Calendar> {
+        self.known.calendars.iter().find(|calendar| calendar.id == self.shown().calendar)
+    }
+
+    /// When it is, beside its icon or its day as on a calendar on the wall.
+    fn head(&self, cx: &Context<Self>) -> Div {
+        let style = cx.style();
+        let c = &style.colors;
+        let o = self.shown();
+        let calendar = self.calendar();
+        let icon = o.icon.as_ref().or_else(|| calendar?.details.icon.as_ref());
+        let front = match icon {
+            Some(icon) => Picture::new(icon).size(px(52.)).into_any_element(),
+            None => {
+                let leaf = Leaf::new(words::here(&o.when).start().date());
+                let tint = calendar.map(|calendar| Tint::of(&calendar.details.color, &style));
+                tint.iter().fold(leaf, Leaf::tint).into_any_element()
+            }
+        };
+        let (day, time) = words::day_and_time(&o.when);
+        let repeats = self.event.ready().and_then(|event| event.repeats.clone());
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .child(div().text_subtitle(&style).child(day))
+            .children(time.map(|time| div().text_body(&style).text_color(c.text_secondary).child(time)))
+            .children(repeats.map(|repeats| div().text_caption(&style).child(repeats)));
+        div().flex().items_center().gap(px(14.)).child(div().flex_none().child(front)).child(words)
+    }
+
     fn facts(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let style = cx.style();
         let c = &style.colors;
@@ -374,16 +407,14 @@ impl Details {
         };
         let text = |text: String| div().child(text).into_any_element();
         let o = self.shown();
-        let mut lines = vec![line(Icon::Clock, text(words::when(&o.when)))];
+        let mut lines = vec![];
         if let Some(moment) = o.moment {
             let shown = self.known.zone.to_datetime(moment);
             lines.push(line(Icon::Moon, text(format!("At {}", region().time(shown.time())))));
         }
-        if let Some(repeats) = self.event.ready().and_then(|event| event.repeats.clone()) {
-            lines.push(line(Icon::Repeat, text(repeats)));
-        }
         if !o.location.is_empty() {
-            lines.push(line(Icon::Place, text(o.location.clone())));
+            let is_place = self.calendar().is_none_or(says_where);
+            lines.push(line(if is_place { Icon::Place } else { Icon::Info }, text(o.location.clone())));
         }
         if let Some(chat) = o.meeting {
             let words = "Only people in the chat of this meeting can join it here.";
@@ -408,6 +439,7 @@ impl Details {
                     .py(px(2.))
                     .rounded_full()
                     .hover(|this| this.bg(c.subtle_hover))
+                    .reachable(cx)
                     .on_click(move |_, window, cx| {
                         if let Some(thing) = thing(&key, cx) {
                             close_dialog(window, cx);
@@ -440,7 +472,7 @@ impl Details {
         if let Some((tasks, source)) = self.tasks.as_ref().zip(source_of(o, &self.known.calendars)) {
             let tasks = TasksOf::lines(tasks, |_| true, cx);
             // Its words begin where those of the others do.
-            let add = div().flex().ml(px(-10.)).child(add_to_do_button(source, o.title.clone()));
+            let add = div().flex().ml(-Button::EDGE).child(add_to_do_button(source, o.title.clone()));
             let begins = if tasks.is_empty() { px(-7.) } else { px(0.) };
             let content = div().flex().flex_col().gap(px(6.)).mt(begins).children(tasks).child(add);
             lines.push(line(Icon::Named("chores"), content.into_any_element()));
@@ -473,9 +505,7 @@ impl Details {
 impl Render for Details {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let facts = self.facts(cx);
-        let calendar = self.known.calendars.iter().find(|calendar| calendar.id == self.shown().calendar);
-        let icon = self.shown().icon.as_ref().or_else(|| calendar?.details.icon.as_ref());
-        let icon = icon.map(|icon| Picture::new(icon).size(px(52.)));
+        let calendar = self.calendar();
         let buttons = if self.editable {
             let ready = self.event.ready().is_some();
             let delete = Button::new("delete", "Delete").kind(Kind::Danger).busy(self.busy).on_click(cx.listener(
@@ -499,14 +529,21 @@ impl Render for Details {
             dialog_buttons(edit, close, Some(delete.into_any_element()), cx).into_any_element()
         } else {
             let close = Button::new("close", "Close").on_click(|_, window, cx| close_dialog(window, cx));
-            let screen = calendar.and_then(|calendar| Some((calendar.details.name.clone(), screen_of(calendar)?)));
-            let screen = screen.map(|(name, screen)| {
-                let open = Button::new("screen", format!("Open {name}"));
-                let open = open.on_click(move |_, window, cx| {
+            let screen = calendar.and_then(|calendar| {
+                let screen = screen_of(calendar);
+                let is_weather =
+                    matches!(&calendar.details.content, CalendarContent::Provided { by, .. } if by == WEATHER);
+                // Calendars of the weather are named after places, and there is one page for all of them.
+                let name =
+                    if is_weather { "Weather".to_owned() } else { screen.map(|_| calendar.details.name.clone())? };
+                let open = Button::new("screen", format!("Open {name}")).on_click(move |_, window, cx| {
                     close_dialog(window, cx);
-                    go_to_screen(screen, cx);
+                    match screen {
+                        Some(screen) => go_to_screen(screen, cx),
+                        None => go_to(WEATHER, cx),
+                    }
                 });
-                open.into_any_element()
+                Some(open.into_any_element())
             });
             match done(self.shown()).filter(|_| self.shown().check.is_some()) {
                 Some(done) => {
@@ -529,8 +566,8 @@ impl Render for Details {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .children(icon.filter(|_| self.sky.is_none()))
             .children(self.sky.clone())
+            .child(self.head(cx))
             .children(facts)
             .children(self.additions.clone().filter(|additions| !additions.read(cx).is_empty(cx)).map(|additions| {
                 // Under the words of the facts, which have an icon before them.

@@ -47,7 +47,16 @@ pub use own::{Attached, Pressed, ask, asks, attaches, draws, press, shows_photos
 pub use screens::{Brought, SCREEN, Screens, go_to_screen_at};
 pub use widget::ProgramWidget;
 
+use hub_client::protocol::screens::{Act, Button as ButtonPart};
 use hub_ui::Icon;
+
+/// The icon of a button.
+fn icon_of(button: &ButtonPart) -> Option<Icon> {
+    let name = button.icon.as_deref()?;
+    // The phone is a device among the icons, and this button calls somebody.
+    let calls = matches!(&button.press, Act::Link(address) if address.starts_with("tel:"));
+    Some(icon(if calls && name == "phone" { "call" } else { name }))
+}
 
 /// The icon with this name, or one that goes with anything.
 pub fn icon(name: &str) -> Icon {
