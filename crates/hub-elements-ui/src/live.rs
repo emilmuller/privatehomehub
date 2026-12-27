@@ -129,6 +129,10 @@ pub struct Live {
     pub(crate) problems: Vec<String>,
     /// Somebody moves a slider. The hub is asked again once it has answered.
     slides: bool,
+    /// How many looks are on their way that follow what somebody has just picked or written.
+    follows: usize,
+    /// A button that was pressed before what it does could follow that. It is pressed once it does.
+    held: Option<String>,
     /// What somebody said after it, when the conversation went on.
     answer: Option<SharedString>,
     /// What it shows did not come from the hub just now.
@@ -275,6 +279,8 @@ impl Live {
             round: 0,
             problems: Vec::new(),
             slides: false,
+            follows: 0,
+            held: None,
             answer: None,
             is_picture: false,
             ticked: HashMap::new(),
@@ -338,7 +344,23 @@ impl Live {
 
     /// Shows it with what somebody has just picked or set.
     fn look_with_this(&mut self, cx: &mut Context<Self>) -> Task<()> {
-        self.fetch_look(Touch { picks: true, ..Touch::default() }, cx)
+        self.follows += 1;
+        let look = self.fetch_look(Touch { picks: true, ..Touch::default() }, cx);
+        cx.spawn(async move |this, cx| {
+            look.await;
+            let _ = this.update(cx, |this, cx| {
+                this.follows -= 1;
+                if this.follows > 0 || this.held.is_none() {
+                    return;
+                }
+                cx.notify();
+                // What it would do is not what they see.
+                if this.seen != this.state {
+                    this.held = None;
+                    this.say("Couldn't apply your changes".into(), Tone::Critical, cx);
+                }
+            });
+        })
     }
 
     fn fetch_look(&mut self, touch: Touch, cx: &mut Context<Self>) -> Task<()> {
@@ -556,7 +578,32 @@ impl Live {
     }
 
     /// The same for a button, which says what it does and may have a way back.
-    pub(crate) fn press_button(&mut self, button: &ButtonPart, window: &mut Window, cx: &mut Context<Self>) {
+    /// Presses the button at this place, once it says what follows from everything that somebody has just written, also in
+    /// the field that they come from.
+    pub(crate) fn press_button(
+        &mut self,
+        place: &str,
+        button: &ButtonPart,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (page, forms) = (cx.weak_entity(), self.forms.values().cloned().collect::<Vec<_>>());
+        let (place, button) = (place.to_owned(), button.clone());
+        window.defer(cx, move |window, cx| {
+            forms.iter().for_each(|form| form.update(cx, |form, cx| form.changed(window, cx)));
+            let _ = page.update(cx, |page, cx| match page.follows {
+                0 => page.press_now(&button, window, cx),
+                _ => page.held = Some(place),
+            });
+        });
+    }
+
+    /// Whether this button was pressed a moment ago and can do now what it should.
+    pub(crate) fn is_held(&mut self, place: &str) -> bool {
+        self.follows == 0 && self.held.take_if(|held| held == place).is_some()
+    }
+
+    pub(crate) fn press_now(&mut self, button: &ButtonPart, window: &mut Window, cx: &mut Context<Self>) {
         let label = Some(SharedString::from(button.label.clone()));
         self.press_with(&button.press, Press { label, undo: button.undo.as_ref(), ..Press::default() }, window, cx);
     }

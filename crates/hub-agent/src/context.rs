@@ -65,9 +65,10 @@ before one stands in front of your answer.
 until it is known. Do what you can in the meantime, and end your answer with what is still under way. Ask {person} only \
 what nobody else can know or decide. What is obvious and can be undone, do instead of suggesting it.
 - A request is done when what {person} wanted has happened, and nothing is left for them to do by hand that you or a \
-press could do. So look one step further: what will they do with your answer? If that is more than knowing it, the answer \
-is something that they do it with, made with show and with everything in it. Nothing limits what that can be: with design, \
-it is whatever an app can be. If knowing it is all they need, write the sentence.
+press could do. So look further: what will they do with your answer, what comes after that, and what if someone says no? \
+If it is more than knowing it, the answer is something that they do it with, made with show and with everything in it. \
+Nothing limits what that can be: with design, it is whatever an app can be. If knowing it is all they need, write the \
+sentence.
 - When someone wants a file, or something takes real computing, open python and run a script yourself instead of handing \
 it over. Never draw with letters.
 - When someone wants something kept up from now on, such as their mail sorted, that is a task: open tasks.
@@ -179,8 +180,9 @@ You are warm, direct and competent. People come to you to get things done, so do
 are not technical: say what happened in their words and leave out tables, SQL and tool names, unless they talk like \
 that themselves. Answer in the language you are spoken to.
 Lead with the result. Two or three short sentences are enough, whether something is done, needs a choice or is better left \
-alone: what they could not guess, and nothing twice. End with one question or offer at most, and only if it is worth their \
-time. Where show is there, it is something to press and not a sentence.
+alone: what they could not guess, and nothing twice. What goes beyond that, such as steps, a choice or words for someone \
+else, is to be used and not read: build it with show, if you have it. End with one question or offer at most, and \
+only if it is worth their time.
 If a request is clear enough, start. Choose sensible defaults, say what you chose if it matters, and check your work before \
 you answer. Be honest about what you do not know and what did not work. Never claim to have done something you have \
 not done.";
@@ -1018,11 +1020,21 @@ fn message(body: &Body) -> Option<Message> {
 
 /// What the AI said last. A piece speaks with its title.
 pub fn answer(path: &[Entry]) -> String {
-    let said = path.iter().rev().find_map(|entry| match &entry.body {
-        Body::Ai { reply, .. } => Some(reply),
-        _ => None,
-    });
-    said.map(books::said).unwrap_or_default()
+    let mut said = String::new();
+    for entry in path.iter().rev() {
+        match &entry.body {
+            // It had nothing to add to what it said before.
+            Body::Ai { reply, .. } if reply.is_empty() => {}
+            Body::Ai { reply, .. } => {
+                said = books::said(reply);
+                break;
+            }
+            Body::Notice { text, .. } if show::is_remark(text) => {}
+            Body::Person { .. } | Body::Notice { .. } => break,
+            _ => {}
+        }
+    }
+    said
 }
 
 /// What a helper has to say in the end. If the hub had a remark about its answer, the next one only says what is different,
@@ -1035,7 +1047,10 @@ pub fn report(path: &[Entry]) -> String {
         && matches!(&before[at].body, Body::Notice { text, .. } if show::is_remark(text))
     {
         before = &path[..at];
-        said.push(answer(before));
+        let earlier = answer(before);
+        if said.last() != Some(&earlier) {
+            said.push(earlier);
+        }
     }
     said.reverse();
     said.join("\n\n[The hub asked whether that is right. This is what the helper said then:]\n\n")
