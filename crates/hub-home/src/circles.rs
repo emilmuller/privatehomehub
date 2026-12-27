@@ -358,7 +358,8 @@ impl Circles {
             all.there.retain(|one| one.id != id);
             all.there.push(circle);
         });
-        self.for_person(id, by).ok_or(HomeError::NoSuchCircle)
+        // Whoever left it still hears how it is now.
+        self.for_person(id, by).or_else(|| self.get(id)).ok_or(HomeError::NoSuchCircle)
     }
 
     /// This person cannot sign in to this account any more, and is in no circle until they can or somebody
