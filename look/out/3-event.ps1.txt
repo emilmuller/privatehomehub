@@ -1,0 +1,16 @@
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\^k' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\3-event.ps1:3 char:1
++ Type '^k'; Wait 2; Type 'Boiler service'; Wait 4; Shot 3-search; Says ...
++ ~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehomehub\privatehomehub\^k:String) [Get-Content], ItemNotFou 
+   ndException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\Boiler service' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\3-event.ps1:3 char:20
++ Type '^k'; Wait 2; Type 'Boiler service'; Wait 4; Shot 3-search; Says ...
++                    ~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom...\Boiler service:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
