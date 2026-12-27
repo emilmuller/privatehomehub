@@ -11,7 +11,10 @@ use futures::{StreamExt, TryStreamExt, stream};
 use hub_client::{
     Error, SentFile, Session,
     messenger::{Body, View},
-    protocol::{ProblemCode, tables::TableView},
+    protocol::{
+        ProblemCode,
+        tables::{TableCard, TableView},
+    },
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -70,11 +73,11 @@ const FLEETING_IN: &[(&str, &[&str])] = &[
     ("/ai/schedules", &["next_at", "last_at"]),
     // The things in the house go on living.
     ("/house", &["changed_at", "value", "level", "state"]),
-    // A storm that is on its way is always news.
-    ("/notices?time_zone=UTC", &["at"]),
+    // A storm is on its way from now on, and every look takes a little of the disk.
+    ("/notices?time_zone=UTC", &["at", "text"]),
 ];
 
-/// The table of the things in the house.
+/// The things in the house are in this table.
 const LIVING: &str = "house_devices";
 
 const AT_ONCE: usize = 8;
@@ -256,10 +259,12 @@ async fn mail(session: &Session) -> anyhow::Result<Seen> {
     Ok(found)
 }
 
-/// Every table with its newest rows, as the wiki shows it.
+/// Every table with its newest rows, as the wiki shows it. The hub's notes about its own tables say when it made them, and
+/// it does that again when it is restored.
 async fn tables(session: &Session) -> anyhow::Result<Seen> {
     let tables = session.tables().await?;
-    let mut found: Seen = stream::iter(tables.iter().filter(|table| table.name != LIVING))
+    let is_steady = |table: &&TableCard| table.name != LIVING && !table.name.starts_with('_');
+    let mut found: Seen = stream::iter(tables.iter().filter(is_steady))
         .map(async |table| {
             let rows = session.table(&table.name, &TableView::default()).await?;
             anyhow::Ok((format!("/tables/rows?name={}", table.name), serde_json::to_value(rows)?))
