@@ -80,3 +80,39 @@ async fn nobody_else_reads_what_a_restore_point_is_called() {
     admin.close().await.unwrap();
     engine.stop().await.unwrap();
 }
+
+#[tokio::test]
+async fn an_old_restore_point_gets_the_tables_of_today() {
+    let folder = tempfile::tempdir().unwrap();
+    let programs = std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from);
+    let engine = Engine::start(&folder.path().join("postgres"), programs.as_deref(), "admin").await.unwrap();
+    let (home, points) = open(engine.admin(), "home").await;
+    let does = async |sql: &'static str| {
+        sqlx::raw_sql(sql).execute(&mut *home.connection().await.unwrap()).await.unwrap();
+    };
+    does("insert into entities (kind, name) values ('note', 'Old')").await;
+    let old = points.create("Old", RestorePointReason::Manual).await.unwrap();
+    does("delete from entities where name = 'Old'").await;
+
+    // A new version has a feature with a table of its own.
+    let feature = |sql: &'static str| {
+        points.clone().with_update(move |home| {
+            Box::pin(async move {
+                sqlx::raw_sql(sql).execute(&mut *home.connection().await?).await?;
+                Ok(())
+            })
+        })
+    };
+    let broken = feature("create table wishes (id int); select 1 / 0");
+    let error = broken.restore(old.id).await.unwrap_err();
+    assert!(matches!(error, hub_home::HomeError::OldRestorePoint), "{error}");
+    assert_eq!(reads(&home, "select count(*)::text from entities where name = 'Old'").await, "0");
+    assert_eq!(points.list().await.unwrap().len(), 1);
+
+    feature("create table if not exists wishes (id int)").restore(old.id).await.unwrap();
+    assert_eq!(reads(&home, "select count(*)::text from entities where name = 'Old'").await, "1");
+    assert_eq!(reads(&home, "select count(*)::text from wishes").await, "0");
+
+    drop(home);
+    engine.stop().await.unwrap();
+}

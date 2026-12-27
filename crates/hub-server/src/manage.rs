@@ -466,7 +466,7 @@ async fn restore(
     _: Administrator,
     Path(id): Path<Uuid>,
 ) -> Result<Json<RestorePoint>, ApiError> {
-    let replaced = tokio::spawn(async move { points.restore(id).await }).await.map_err(ApiError::internal)??;
+    let replaced = points.restore(id).await?;
     live.tell_everything(To::Everyone);
     tracing::info!("Went back to restore point {id}");
     Ok(Json(replaced))

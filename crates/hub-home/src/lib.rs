@@ -56,6 +56,10 @@ use uuid::Uuid;
 pub enum HomeError {
     #[error("there is no such restore point")]
     NoSuchRestorePoint,
+    #[error("This restore point is from an older version of the hub and couldn't be updated. Nothing was changed")]
+    OldRestorePoint,
+    #[error("the tables of a feature are missing: {0:#}")]
+    Feature(anyhow::Error),
     #[error("there is no such group")]
     NoSuchCircle,
     /// In words for whoever asked for it.
