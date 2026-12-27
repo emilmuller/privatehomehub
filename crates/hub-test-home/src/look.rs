@@ -11,7 +11,7 @@ use futures::{StreamExt, TryStreamExt, stream};
 use hub_client::{
     Error, SentFile, Session,
     messenger::{Body, View},
-    protocol::ProblemCode,
+    protocol::{ProblemCode, tables::TableView},
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -104,6 +104,7 @@ async fn look_as(session: &Session, folder: &Path) -> anyhow::Result<Seen> {
     seen.extend(calendars(session, &seen).await?);
     seen.extend(contents(session, &seen).await?);
     seen.extend(mail(session).await?);
+    seen.extend(tables(session).await?);
     seen.extend(chats(session, folder).await?);
     for chat in session.old_chats().await? {
         for page in &chat.pages {
@@ -235,6 +236,21 @@ async fn mail(session: &Session) -> anyhow::Result<Seen> {
         found.insert(path, thread);
     }
     found.insert("/mail/threads/find".into(), json!(lines));
+    Ok(found)
+}
+
+/// Every table with its newest rows, as the wiki shows it.
+async fn tables(session: &Session) -> anyhow::Result<Seen> {
+    let tables = session.tables().await?;
+    let mut found: Seen = stream::iter(&tables)
+        .map(async |table| {
+            let rows = session.table(&table.name, &TableView::default()).await?;
+            anyhow::Ok((format!("/tables/rows?name={}", table.name), serde_json::to_value(rows)?))
+        })
+        .buffer_unordered(AT_ONCE)
+        .try_collect()
+        .await?;
+    found.insert("/tables".into(), serde_json::to_value(&tables)?);
     Ok(found)
 }
 
