@@ -4,7 +4,6 @@ use gpui_kit::{
     Anchor, AnyElement, App, Context, DragMoveEvent, Entity, Pixels, SharedString, Task, Window, WindowId, div, px,
 };
 use hub_activity_ui::Activity;
-use hub_add_ons_ui::AddOnsList;
 use hub_app::{Account, AskHub, Loaded, Part, Section, Seen, arrange, arrangement, can_undo, failure, on_arrangement};
 use hub_client::{
     Error, Session,
@@ -33,7 +32,6 @@ pub const CUSTOMIZE: Section = Section::new("customize", "Customize", Icon::Name
 .setting()
 .parts(&[
     Part::of("Feature requests", Icon::Idea),
-    Part::of(hub_add_ons_ui::PLACE, Icon::Named("homes")),
     Part::of("Pages", Icon::Named("adjust")),
     Part::of("Elements", Icon::Named("adjust")),
 ]);
@@ -55,8 +53,6 @@ struct Customizing {
     elements: Entity<Gallery>,
     /// What neither the app nor the assistant can do yet.
     requests: Entity<Requests>,
-    /// Pages from other homes.
-    add_ons: Entity<AddOnsList>,
     /// What people and the assistant changed about the app.
     activity: Entity<Activity>,
     /// The page that somebody drags, and the order there is while they do.
@@ -105,7 +101,6 @@ impl Customizing {
             just_now: Arrangement::default(),
             elements: cx.new(Gallery::new),
             requests: cx.new(Requests::new),
-            add_ons: cx.new(AddOnsList::new),
             activity: cx.new(|cx| Activity::of(Area::App, cx)),
             dragged: None,
             trouble: None,
@@ -465,7 +460,6 @@ impl Render for Customizing {
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(ask)
             .child(div().pt(px(8.)).child(self.requests.clone()))
-            .child(self.add_ons.clone())
             .child(self.pages(cx))
             .child(section("Elements", "", cx).child(self.elements.clone()))
             .child(section("Activity", "", cx).child(self.activity.clone()));

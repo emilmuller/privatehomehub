@@ -187,7 +187,7 @@ impl Element for InOrder {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Vec<LayoutId>) {
-        let now = Instant::now();
+        let now = window.glide_time(cx);
         let before = before(id, window);
         let old = before.as_deref().unwrap_or_default();
         // What is new is only known once it's laid out. It is as good as not there yet.
@@ -231,7 +231,7 @@ impl Element for InOrder {
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<Pixels> {
-        let now = Instant::now();
+        let now = window.glide_time(cx);
         let before = before(id, window);
         let lines = self.lines.iter().zip(places).map(|((key, _), place)| {
             let line = window.layout_bounds(*place);
@@ -285,6 +285,8 @@ pub struct Order<K> {
     moves: HashMap<K, Move>,
     glide: Glide,
     since: Instant,
+    /// How far everything is, for the cells that are drawn now.
+    share: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -299,15 +301,17 @@ const FAR: f32 = 12.;
 
 impl<K> Default for Order<K> {
     fn default() -> Self {
-        Self { keys: Vec::new(), columns: 1, look: 0, moves: HashMap::new(), glide: ROOM, since: Instant::now() }
+        let (glide, since) = (ROOM, Instant::now());
+        Self { keys: Vec::new(), columns: 1, look: 0, moves: HashMap::new(), glide, since, share: 1. }
     }
 }
 
 impl<K: Clone + Eq + Hash> Order<K> {
     /// What is in the list now. `look` says what the cells look like. In another look, nothing is where it was.
     pub fn set(&mut self, look: usize, columns: usize, keys: impl Iterator<Item = K>, window: &mut Window, cx: &App) {
-        let now = Instant::now();
+        let now = window.glide_time(cx);
         self.change(look, columns.max(1), keys.collect(), now);
+        self.share = share(self.glide, self.since, now);
         if cx.reduce_motion() {
             self.moves.clear();
         }
@@ -350,7 +354,7 @@ impl<K: Clone + Eq + Hash> Order<K> {
 
     /// Puts something on its way to its place. `size` is that of a cell with the gap after it.
     pub fn cell(&self, key: &K, size: Size<Pixels>, item: Div) -> Div {
-        let share = share(self.glide, self.since, Instant::now());
+        let share = self.share;
         match self.moves.get(key) {
             Some(Move::From(across, down)) if share < 1. => {
                 let left = 1. - share;

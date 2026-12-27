@@ -8,7 +8,7 @@ use common::{TestHub, connect, family, refusal, role};
 use futures::{FutureExt, future::BoxFuture};
 use hub_away::Way;
 use hub_client::{
-    Reach, Session,
+    ItIsMe, Reach, Session,
     approval::Request,
     browser::Approval,
     passkey::{Ask, Authenticator, Verifies, pretend::Pretend},
@@ -238,6 +238,8 @@ async fn a_browser_gets_in_with_approval_on_another_device_and_not_for_long() {
     assert_eq!(refusal(passkey.unwrap_err()), ProblemCode::NotAllowed);
     let code = page.choose_code("1234").await;
     assert_eq!(refusal(code.unwrap_err()), ProblemCode::NotAllowed);
+    let password = page.change_password(ItIsMe::Password("battery staple".into()), "violin gravel sunday", false).await;
+    assert_eq!(refusal(password.unwrap_err()), ProblemCode::NotAllowed);
     let connector = page.look_for_connectors("https://example.com/mcp").await;
     assert_eq!(refusal(connector.unwrap_err()), ProblemCode::NotAllowed);
 

@@ -345,7 +345,7 @@ async fn name_of(app: &App, me: &SignedInDevice) -> Result<String, ApiError> {
 }
 
 /// Tells somebody what was done with their account. It is done either way.
-async fn say(app: &App, user: Uuid, person: Uuid, title: &str, words: &str) {
+pub(crate) async fn say(app: &App, user: Uuid, person: Uuid, title: &str, words: &str) {
     if let Err(error) = app.agents.tell(user, person, title, words).await {
         tracing::warn!("Somebody was not told about their account: {error:#}");
     }

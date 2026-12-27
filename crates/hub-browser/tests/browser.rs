@@ -1,7 +1,7 @@
 //! Uses real pages in a real browser. Skipped where there is none.
 
 use axum::{Router, extract::RawQuery, response::Html, routing::get};
-use hub_browser::{BrowserError, Browsers, Internet, Reach, Sight, Size, Step};
+use hub_browser::{BrowserError, Browsers, Internet, Reach, Sight, Size, Step, ThisComputer};
 use uuid::Uuid;
 
 const SHOP: &str = r#"<!doctype html><title>Shop</title><h1>Tea   shop</h1><p>All <b>good</b> teas and <a href="/about">about us</a>.</p>
@@ -16,7 +16,7 @@ const SHOP: &str = r#"<!doctype html><title>Shop</title><h1>Tea   shop</h1><p>Al
 <iframe src="FRAME" width="300" height="200"></iframe>
 <script>host.attachShadow({mode:'open'}).innerHTML = '<button>In the shadow</button>'; navigator.webdriver</script>"#;
 
-const HERE: Reach = Reach { this_computer: true, internet: Internet::Only(Vec::new()) };
+const HERE: Reach = Reach { this_computer: ThisComputer::Everything, internet: Internet::Only(Vec::new()) };
 
 async fn site() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

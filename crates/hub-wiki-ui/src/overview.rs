@@ -217,8 +217,9 @@ impl Overview {
                     )
             });
             let front = Icon::Named("help").size(px(18.)).text_color(style.colors.accent_text);
+            // What is suggested as an instruction goes to those who see it now, and their assistants follow it.
             let about = match &question.instruction {
-                Some(instruction) => instruction.text.clone().into(),
+                Some(instruction) => place(of, Some(&instruction.text), cx),
                 None => place(of, question.page.as_deref(), cx),
             };
             div()

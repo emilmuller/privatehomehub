@@ -7,10 +7,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-futures.workspace = true
 gpui-kit.workspace = true
 hub-activity-ui.workspace = true
-hub-add-ons-ui.workspace = true
 hub-app.workspace = true
 hub-atlas-ui.workspace = true
 hub-calendar-ui.workspace = true

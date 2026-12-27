@@ -1,13 +1,13 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     path::PathBuf,
     sync::Arc,
 };
 
 use hub_ai::{Effort, Endpoint, Model, Price, Protocol, Usage};
 use hub_protocol::ai::{
-    AiChoice, AiEffort, AiInChat, AiModel, AiProtocol, AiProvider, AiSettings, AiUse, AiUseNow, ChosenBy,
-    HouseholdAutonomy, SearchEngine, WebSearch,
+    AiChoice, AiEffort, AiInChat, AiModel, AiProtocol, AiProvider, AiSettings, AiUse, AiUseNow, Autonomy,
+    AutonomySettings, ChosenBy, HouseholdAutonomy, SearchEngine, WebSearch,
 };
 use hub_safe::{Safe, write_file};
 use parking_lot::RwLock;
@@ -73,6 +73,13 @@ impl Settings {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => AiSettings::default(),
             Err(error) => return Err(error.into()),
         };
+        // Until this could be told apart, a home began with suggestions.
+        let household = &mut current.household;
+        if !household.is_chosen
+            && household.shared == (AutonomySettings { level: Autonomy::Suggests, ..Default::default() })
+        {
+            household.shared = HouseholdAutonomy::default().shared;
+        }
         let has_open_keys = current.providers.iter().any(|provider| provider.key.is_some());
         for provider in current.providers.iter_mut().filter(|provider| provider.key.is_none()) {
             match safe.get(&key_of(&in_safe, provider)) {
@@ -148,7 +155,33 @@ impl Settings {
         new.web_search = self.with_known_search_key(new.web_search);
         // Whoever changes the models may have opened the page before this was changed.
         new.household = self.household();
+        self.remember_those_at_home(&mut new);
         self.set(new)
+    }
+
+    /// What somebody meant for a model at home goes by its name, so no model outside of the home may ever get that name.
+    fn remember_those_at_home(&self, new: &mut AiSettings) {
+        let known = self.get();
+        let at_home = |one: &AiSettings| -> BTreeSet<String> {
+            let all = candidates(one, &Payer::Home(None)).into_iter();
+            all.filter(|one| one.choice.at_home).map(|one| one.choice.name).collect()
+        };
+        let are_at_home = at_home(new);
+        let mut were_at_home = at_home(&known);
+        were_at_home.extend(known.were_at_home.iter().cloned());
+        were_at_home.retain(|name| !are_at_home.contains(name));
+        let gets_another = |model: &AiModel| {
+            Some((model.name.clone(), model.provider.clone())).filter(|(name, _)| were_at_home.contains(name))
+        };
+        for (name, provider) in new.models.iter().filter_map(gets_another).collect::<Vec<_>>() {
+            let is_taken =
+                |name: &String| were_at_home.contains(name) || new.models.iter().any(|one| one.name == *name);
+            let first = format!("{name} ({provider})");
+            let mut others = (2..).map(|number| format!("{name} ({provider} {number})"));
+            let other = Some(first).filter(|first| !is_taken(first)).or_else(|| others.find(|other| !is_taken(other)));
+            rename(new, &name, &other.unwrap_or_default());
+        }
+        new.were_at_home = were_at_home;
     }
 
     /// Which model does this kind of work unless somebody wants another one for themselves. None lets the hub decide.
@@ -166,7 +199,7 @@ impl Settings {
     }
 
     pub fn set_household(&self, household: HouseholdAutonomy) -> Result<(), String> {
-        self.set(AiSettings { household, ..(*self.get()).clone() })
+        self.set(AiSettings { household: HouseholdAutonomy { is_chosen: true, ..household }, ..(*self.get()).clone() })
     }
 
     fn set(&self, new: AiSettings) -> Result<(), String> {
@@ -215,6 +248,22 @@ impl Settings {
         candidates(&self.get(), payer)
     }
 
+    /// Whether a model of this name ran at home and is gone, also one that they had for themselves.
+    pub fn was_at_home(&self, name: &str, wishes: &Wishes) -> bool {
+        self.get().were_at_home.contains(name) || wishes.own.as_ref().is_some_and(|own| own.was_at_home(name))
+    }
+
+    /// The model that somebody wants for this kind of work, if it ran at home and is gone, and how they chose it. A choice for
+    /// exactly this work counts before the one for everything.
+    pub fn gone_from_home<'a>(&self, what: AiUse, wishes: &'a Wishes) -> Option<(&'a String, ChosenBy)> {
+        let all = self.all_for(wishes);
+        let is_there = |name: &str| named(&all, Some(name)).is_some();
+        let own = wishes.uses.get(&what).map(|name| (name, ChosenBy::Person));
+        let own = own.filter(|(name, _)| is_there(name) || self.was_at_home(name, wishes));
+        let wish = own.or(wishes.model.as_ref().map(|name| (name, ChosenBy::Default)));
+        wish.filter(|(name, _)| !is_there(name) && self.was_at_home(name, wishes))
+    }
+
     /// Everything that somebody can choose from. Theirs come after those of the home.
     pub fn all_for(&self, wishes: &Wishes) -> Vec<Candidate> {
         let own = wishes.own.iter().flat_map(|own| own.models());
@@ -229,11 +278,12 @@ impl Settings {
 
     pub fn line_and_why(&self, what: AiUse, wishes: &Wishes) -> (Vec<Candidate>, ChosenBy) {
         let settings = self.get();
+        let gone = self.gone_from_home(what, wishes).map(|(_, by)| by);
         let mut all = self.all_for(wishes);
-        all.retain(|one| one.choice.at_home || !wishes.stays);
+        all.retain(|one| one.choice.at_home || !wishes.stays && gone.is_none());
         let find = |name: Option<&String>| named(&all, name.map(String::as_str));
         let usual = find(wishes.model.as_ref());
-        let Some(chosen) = usual.or(all.first()) else { return (Vec::new(), ChosenBy::Hub) };
+        let Some(chosen) = usual.or(all.first()) else { return (Vec::new(), gone.unwrap_or(ChosenBy::Hub)) };
         let own = (find(wishes.uses.get(&what)), ChosenBy::Person);
         let home = (find(settings.uses.get(&what)), ChosenBy::Home);
         let picks = match what.is_small() {
@@ -256,7 +306,7 @@ impl Settings {
         let fits = |one: &&Candidate| one.choice.at_home || !stays;
         let picked = picks.into_iter().find_map(|(pick, by)| Some((pick.filter(fits)?, by)));
         let picked = picked.or((!what.is_small()).then_some((chosen, ChosenBy::Hub)));
-        let by = picked.map_or(ChosenBy::Hub, |(_, by)| by);
+        let by = gone.or(picked.map(|(_, by)| by)).unwrap_or(ChosenBy::Hub);
         let standins = settings.standins.iter().filter_map(|name| find(Some(name)));
         // Someone has to do the small jobs, so the usual one is behind all the others there.
         let last = Some(chosen).filter(|_| what.is_small());
@@ -281,6 +331,17 @@ impl Settings {
     pub fn now(&self, what: AiUse, wishes: &Wishes) -> AiUseNow {
         let (line, chosen_by) = self.line_and_why(what, wishes);
         AiUseNow { what, model: line.into_iter().next().map(|one| one.choice), chosen_by }
+    }
+
+    /// Who goes on for the models that ran at home and are gone.
+    pub fn instead(&self, wishes: &Wishes) -> BTreeMap<String, Option<AiChoice>> {
+        let mut gone = self.get().were_at_home.clone();
+        gone.extend(wishes.own.iter().flat_map(|own| own.were_at_home()));
+        let goes_on = |name: String| {
+            let wish = Wishes { model: Some(name.clone()), uses: BTreeMap::new(), ..wishes.clone() };
+            (name, self.now(AiUse::Assistant, &wish).model)
+        };
+        gone.into_iter().map(goes_on).collect()
     }
 
     /// Who runs the models outside of the home that do any of this, or step in for it. Each of them once.
@@ -379,6 +440,15 @@ pub fn cost_of_a_hundred(all: &[Candidate]) -> BTreeMap<String, f64> {
     let one = Usage { input: 4_000, output: 300, ..Usage::default() };
     let cost = |of: &Candidate| (of.choice.name.clone(), 100. * hub_ai::cost(&of.model, one));
     all.iter().map(cost).filter(|(_, dollars)| *dollars > 0.).collect()
+}
+
+/// Gives a model another name wherever the owner has chosen it.
+fn rename(settings: &mut AiSettings, from: &str, to: &str) {
+    let names = settings.models.iter_mut().map(|model| &mut model.name);
+    let names = names.chain(&mut settings.small_model).chain(&mut settings.standins).chain(settings.uses.values_mut());
+    for name in names.filter(|name| *name == from) {
+        *name = to.into();
+    }
 }
 
 fn named<'a>(all: &'a [Candidate], name: Option<&str>) -> Option<&'a Candidate> {
@@ -554,6 +624,29 @@ mod tests {
         settings.change(without).unwrap();
         assert!(open().safe.names(OF_THE_HOME).is_empty());
     }
+
+    #[test]
+    fn a_home_goes_on_with_suggestions_only_if_somebody_chose_that() {
+        let place = tempfile::tempdir().unwrap();
+        let file = place.path().join("ai.json");
+        let recovery = hub_blobs::Key::generate().unwrap();
+        let open = || {
+            let safe = Safe::open(place.path().join("safe"), &recovery).unwrap();
+            Settings::open(file.clone(), safe, OF_THE_HOME).unwrap()
+        };
+        let level = || open().household().shared.level;
+        let write = |household: serde_json::Value| {
+            std::fs::write(&file, serde_json::json!({ "household": household }).to_string()).unwrap();
+        };
+        assert_eq!(level(), Autonomy::HelpsOut);
+        write(serde_json::json!({ "shared": { "level": "suggests" }, "most": "works_freely" }));
+        assert_eq!(level(), Autonomy::HelpsOut, "what every home had");
+        write(serde_json::json!({ "shared": { "level": "only_when_asked" }, "most": "works_freely" }));
+        assert_eq!(level(), Autonomy::OnlyWhenAsked);
+        let suggests = AutonomySettings { level: Autonomy::Suggests, ..Default::default() };
+        open().set_household(HouseholdAutonomy { shared: suggests, ..Default::default() }).unwrap();
+        assert_eq!(level(), Autonomy::Suggests);
+    }
 }
 
 #[cfg(test)]
@@ -599,6 +692,13 @@ mod lines {
         Settings { file, safe, in_safe: OF_THE_HOME.into(), current: RwLock::new(Arc::new(current)) }
     }
 
+    /// Without writing it down.
+    fn change(settings: &Settings, mut new: AiSettings) {
+        settings.remember_those_at_home(&mut new);
+        check(&new).unwrap();
+        *settings.current.write() = Arc::new(new);
+    }
+
     fn names(line: Vec<Candidate>) -> Vec<String> {
         line.into_iter().map(|one| one.choice.name).collect()
     }
@@ -619,6 +719,64 @@ mod lines {
         assert_eq!(line(AiUse::Small, None), ["Haiku", "Little", "Opus"]);
         assert_eq!(line(AiUse::Small, Some("Big")), ["Little", "Big"]);
         assert_eq!(line(AiUse::Wiki, Some("Big")), ["Little", "Big"]);
+    }
+
+    #[test]
+    fn what_was_meant_for_a_model_at_home_stays_there_when_it_is_gone() {
+        let settings = settings("Haiku", &["Haiku", "Little"]);
+        let without = |names: &[&str]| {
+            let mut home = settings.shown();
+            home.models.retain(|model| !names.contains(&model.name.as_str()));
+            home.standins.retain(|name| !names.contains(&name.as_str()));
+            home.small_model = home.small_model.filter(|name| !names.contains(&name.as_str()));
+            change(&settings, home);
+        };
+        let line = |what, wishes: &Wishes| {
+            let (line, by) = settings.line_and_why(what, wishes);
+            (names(line).join(", "), by)
+        };
+        let big = wants(Some("Big"), &[]);
+        let tasks = wants(Some("Opus"), &[(AiUse::Tasks, "Big")]);
+        let chats = wants(Some("Big"), &[(AiUse::Tasks, "Opus")]);
+
+        without(&["Big"]);
+        assert_eq!(line(AiUse::Assistant, &big), ("Little".into(), ChosenBy::Default));
+        assert_eq!(line(AiUse::Small, &big), ("Little".into(), ChosenBy::Default));
+        assert_eq!(line(AiUse::Tasks, &tasks), ("Little".into(), ChosenBy::Person));
+        assert_eq!(line(AiUse::Assistant, &tasks).0, "Opus, Haiku, Little");
+        assert_eq!(line(AiUse::Tasks, &chats).0, "Opus, Haiku, Little", "they have chosen that one for it");
+        assert_eq!(settings.instead(&Wishes::default())["Big"].as_ref().unwrap().name, "Little");
+
+        without(&["Little"]);
+        assert_eq!(line(AiUse::Assistant, &big), (String::new(), ChosenBy::Default));
+        assert_eq!(settings.gone_from_home(AiUse::Assistant, &big).unwrap().0, "Big");
+        assert_eq!(settings.instead(&Wishes::default())["Big"], None);
+        // What ran elsewhere anyway can be done by any other.
+        without(&["Haiku"]);
+        assert_eq!(line(AiUse::Assistant, &wants(Some("Haiku"), &[])), ("Opus".into(), ChosenBy::Hub));
+    }
+
+    #[test]
+    fn no_model_elsewhere_gets_the_name_of_one_at_home() {
+        let settings = settings("Little", &["Big"]);
+        let big = || names(settings.line(AiUse::Assistant, &wants(Some("Big"), &[])));
+        let mut home = settings.shown();
+        home.uses = [(AiUse::Coding, "Big".into())].into();
+        home.providers[1].address = Some("https://models.example.com/v1".into());
+        change(&settings, home);
+        let mut now = settings.shown();
+        assert_eq!(now.models[2].name, "Big (Basement)");
+        assert_eq!(now.small_model.as_deref(), Some("Little (Basement)"));
+        assert_eq!((now.standins[0].as_str(), now.uses[&AiUse::Coding].as_str()), ("Big (Basement)", "Big (Basement)"));
+        assert!(big().is_empty());
+
+        // Back at home it is the one that they had chosen, and the names of the others stay.
+        now.providers[1].address = Some("http://basement:11434/v1".into());
+        now.models[2].name = "Big".into();
+        (now.standins, now.uses) = Default::default();
+        change(&settings, now);
+        assert_eq!(big(), ["Big"]);
+        assert!(!settings.get().were_at_home.contains("Big"));
     }
 
     #[test]

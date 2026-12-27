@@ -26,6 +26,8 @@ pub(crate) mod dispatch;
 pub(crate) mod dynamic_textures;
 pub(crate) mod em_metrics;
 pub(crate) mod emoji;
+pub(crate) mod focus_reads;
+pub(crate) mod glide_clock;
 pub(crate) mod global_id;
 pub(crate) mod glyph_transform;
 pub(crate) mod glyphs;

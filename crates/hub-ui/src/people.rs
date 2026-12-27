@@ -573,8 +573,9 @@ impl Selectable for Profile {
 
 impl RenderOnce for Profile {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const HIGH: Pixels = px(36.);
         let style = cx.style();
-        let radius = style.metrics.control_radius + px(4.);
+        let radius = HIGH / 2.;
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let none = transparent_black();
         div()
@@ -585,8 +586,8 @@ impl RenderOnce for Profile {
             .flex()
             .items_center()
             .justify_center()
-            .h(px(36.))
-            .map(|this| if self.is_named { this.gap(px(8.)).px(px(6.)) } else { this.w(px(36.)) })
+            .h(HIGH)
+            .map(|this| if self.is_named { this.gap(px(8.)).pl(px(5.)).pr(px(14.)) } else { this.w(HIGH) })
             .rounded(radius)
             .track_focus(&focus.handle)
             .child(Avatar::new(self.name.clone()).of(self.person).size(px(26.)))

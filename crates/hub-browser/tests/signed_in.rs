@@ -17,11 +17,13 @@ use axum::{
     routing::{get, post},
 };
 use futures::future::BoxFuture;
-use hub_browser::{Along, BrowserError, Browsers, Deed, Held, Internet, Keep, Press, Profile, Reach, Step, Tab};
+use hub_browser::{
+    Along, BrowserError, Browsers, Deed, Held, Internet, Keep, Press, Profile, Reach, Step, Tab, ThisComputer,
+};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-const HERE: Reach = Reach { this_computer: true, internet: Internet::Only(Vec::new()) };
+const HERE: Reach = Reach { this_computer: ThisComputer::Everything, internet: Internet::Only(Vec::new()) };
 
 const SIGN_IN: &str = r#"<!doctype html><title>Sign in</title><form method="post" action="/enter">
 <input name="who" autofocus><input name="secret" type="password"><button>Sign in</button></form>"#;
