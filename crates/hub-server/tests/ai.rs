@@ -2695,7 +2695,6 @@ async fn it_learns_right_after_something_went_wrong() {
     let ai = emil.ai();
     let (wrong, outside, fine) = (new_chat(&ai).await, new_chat(&ai).await, new_chat(&ai).await);
     let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
-    let mut home = hub.home().await;
     let from = sqlx::query("update conversations set from_outside = true where id = $1").bind(outside);
     from.execute(&mut books).await.unwrap();
     for (chat, words) in
@@ -2708,11 +2707,15 @@ async fn it_learns_right_after_something_went_wrong() {
         let seen = model.seen.lock().clone().into_iter().map(|seen| Seen(seen).last());
         seen.filter(|letter| letter.contains(LOOKS_BACK)).collect()
     };
-    // The books are moved instead of waiting for a quarter of an hour, and a change at home lets it look at the time again.
+    // The books are moved instead of waiting for a quarter of an hour, and a new task lets it look at the time again.
     let mut an_hour_later = async || {
         let earlier = "update entries set created_at = created_at - interval '1 hour'";
         sqlx::raw_sql(earlier).execute(&mut books).await.unwrap();
-        sqlx::raw_sql("insert into entities (kind, name) values ('note', 'An hour')").execute(&mut home).await.unwrap();
+        let task = json!({
+            "id": Uuid::now_v7(), "title": "Plants", "instructions": "Water them", "when": { "every_minutes": 600 },
+            "time_zone": "Europe/Oslo", "conversation": Uuid::nil(), "enabled": false,
+        });
+        assert!(ai.bring_schedule(&serde_json::from_value(task).unwrap()).await.unwrap());
     };
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(letters().is_empty());
