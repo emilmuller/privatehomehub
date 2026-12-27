@@ -12,7 +12,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, MouseButton,
     MouseDownEvent, Pixels, Point, Role, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, failure, online, seen_sign, show as show_thing, words::short_time};
+use hub_app::{Account, failure, online, sections_within, seen_sign, show as show_thing, words::short_time};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -198,6 +198,16 @@ impl Page {
         let is_here = matches!(self.shown, Shown::InProgress);
         let in_progress = side_item("in-progress", helpers::ICON, helpers::EVERYTHING, count(working), is_here, cx)
             .on_click(cx.listener(|this, _, _, cx| this.show_in_progress(cx)));
+        let parts = sections_within(ASSISTANT.id, cx).into_iter().map(|part| {
+            let is_here = matches!(self.shown, Shown::Part(shown, _) if shown.id == part.id);
+            side_item(part.id, part.icon, part.name, None, is_here, cx).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    let page = (part.open)(window, cx);
+                    this.show_part(part, page, cx);
+                },
+            ))
+        });
+        let parts: Vec<_> = parts.collect();
         let (rows, here, keys) = (self.list.rows.borrow().clone(), self.selected(), &self.list.keys);
         let on_key = || {
             let on_key = cx.listener(Self::on_list_key);
@@ -250,7 +260,8 @@ impl Page {
                     .border_t_1()
                     .border_color(c.divider)
                     .child(in_progress)
-                    .child(tasks),
+                    .child(tasks)
+                    .children(parts),
             );
         side(NAME, Edge::Left, WIDTH, list, cx)
     }

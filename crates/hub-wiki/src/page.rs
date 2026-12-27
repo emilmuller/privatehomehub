@@ -61,6 +61,15 @@ pub(crate) struct Cover {
 
 pub(crate) const COVER: &str = "folder, name, always, applies_to, origin";
 
+/// What people know a page as that applies to this, in the search and in Activity.
+pub(crate) fn kind_of(applies_to: Option<&AppliesTo>) -> &'static str {
+    match applies_to {
+        Some(applies_to) if applies_to.is_skill() => "skill",
+        Some(applies_to) if applies_to.tells_the_assistant() => "instructions",
+        _ => "wiki",
+    }
+}
+
 impl Cover {
     pub fn new(folder: &str, name: &str) -> Self {
         Self { folder: folder.into(), name: name.into(), ..Self::default() }
@@ -73,6 +82,16 @@ impl Cover {
     /// Whether it says what the AI should do. Then it is not one of the pages that are always in mind besides.
     pub fn is_instructions(&self) -> bool {
         self.applies_to.is_some()
+    }
+
+    /// What people know it as.
+    pub fn kind(&self) -> &'static str {
+        kind_of(self.applies_to().as_ref())
+    }
+
+    /// Where people find it. Skills have a page of their own, whatever folder they are in.
+    pub fn place(&self) -> &str {
+        if self.applies_to().is_some_and(|applies_to| applies_to.is_skill()) { "Skills" } else { &self.folder }
     }
 
     pub fn with(self, always: bool, applies_to: Option<&AppliesTo>) -> Self {

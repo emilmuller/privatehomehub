@@ -264,7 +264,8 @@ impl TaffyLayoutEngine {
                 id.into(),
                 available_space.into(),
                 |input, _id, node_context, style| {
-                    taffy::compute_leaf_layout(
+                    crate::fast::baseline::begin();
+                    let mut output = taffy::compute_leaf_layout(
                         input,
                         style,
                         |_, _| 0.0,
@@ -307,7 +308,9 @@ impl TaffyLayoutEngine {
                             );
                             snap_measured_size_to_device_pixels(measured_size, scale_factor).into()
                         },
-                    )
+                    );
+                    crate::fast::baseline::add_to(&mut output, scale_factor);
+                    output
                 },
             )
             .expect(EXPECT_MESSAGE);

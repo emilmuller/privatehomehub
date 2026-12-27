@@ -23,6 +23,12 @@ pub struct SuggestInput {
     /// to be found out: find it out now, or suggest something else.
     #[expect(dead_code, reason = "it is taken from the call itself, see `ideas::plan`")]
     pub plan: String,
+    /// True if carrying out the plan takes no more thought: it only adds or changes things in the hub, and every detail of
+    /// that is in the plan. False if it writes to somebody, uses a website or costs money, and if something could turn out
+    /// differently on the way.
+    #[serde(default)]
+    #[expect(dead_code, reason = "it is taken from the call itself, see `ideas::is_simple_to_carry_out`")]
+    pub is_simple: bool,
     /// The last day on which it still makes sense, such as 2026-12-30.
     #[serde(default)]
     #[schemars(with = "Option<String>")]

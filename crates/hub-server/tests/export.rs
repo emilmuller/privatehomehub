@@ -17,7 +17,7 @@ use hub_client::{
         contacts::{Contact, Way, Ways},
         mail::{Change, Fits, FolderRole, NewLabel, NewRule, RuleDetails, TemplateContent},
         search::Named,
-        wiki::{AppliesTo, BringWikiPage, SaveWikiPage, WikiFileCopy, private_lines},
+        wiki::{AppliesTo, BringWikiPage, SaveWikiPage, Topic as About, WikiFileCopy, WikiOrigin, private_lines},
     },
 };
 use hub_export::{Outcome, Part, Wanted, export};
@@ -25,6 +25,7 @@ use hub_import::{Choices, Hints, Import, look};
 use hub_pretend_mail::{PretendMail, Skills};
 use jiff::civil::date;
 use parking_lot::Mutex;
+use serde_json::json;
 use uuid::Uuid;
 
 /// Every file in a folder, by the way to it.
@@ -115,6 +116,11 @@ async fn people_take_their_things_along() {
     emil.save_wiki_page(&page(Audience::Home, "Trips", "To Oslo in May")).await.unwrap();
     emil.save_wiki_page(&page(Audience::Private, "Index", "Follows [[Tax: 2026|the taxes]]")).await.unwrap();
     emil.save_wiki_page(&page(Audience::Private, "Tax: 2026", "Trips to Oslo, see the index of prices")).await.unwrap();
+    let about = |applies_to, page| SaveWikiPage { applies_to: Some(applies_to), ..page };
+    let mail = page(Audience::Private, "Mail", "Keep what the [[Tax: 2026]] is about");
+    emil.save_wiki_page(&about(AppliesTo::Topic(About::mail()), mail)).await.unwrap();
+    let skill = page(Audience::Private, "File taxes", "1. Look at [[Tax: 2026|the taxes]].");
+    emil.save_wiki_page(&about(AppliesTo::WhenAsked, skill)).await.unwrap();
 
     let emil = Person::open(&emil, folder.path()).await;
     let anna = Person::open(&anna, folder.path()).await;
@@ -145,6 +151,8 @@ async fn people_take_their_things_along() {
     let outcome = export(&emil.session, &chats, &mine, |now| heard.lock().push(now)).await.unwrap();
     let all = files(&mine.folder);
     let wanted = [
+        "Assistant/Instructions/Private/Mail.md",
+        "Assistant/Skills/Private/file-taxes/SKILL.md",
         "Calendars/Personal.ics",
         "Contacts/Private.vcf",
         "Messages/Anna/_chat.txt",
@@ -191,6 +199,15 @@ async fn people_take_their_things_along() {
     let pages = "\n# Private / Money\n\n* [Index](Private/Money/Index%20%282%29.md) - What to deduct\n\
                  * [Tax: 2026](Private/Money/Tax%20%202026.md) - What to deduct\n";
     assert!(index.ends_with(pages), "{index}");
+    // What says how the assistant works is with the assistant. A skill is what other programs take.
+    let mail = read("Assistant/Instructions/Private/Mail.md");
+    assert!(
+        mail.contains("\nKeep what the [Tax: 2026](../../../Wiki/Private/Money/Tax%20%202026.md) is about "),
+        "{mail}"
+    );
+    let skill = "---\nname: file-taxes\ndescription: \"What to deduct\"\ndisable-model-invocation: true\n---\n\n\
+                 1. Look at the taxes.\n";
+    assert_eq!(read("Assistant/Skills/Private/file-taxes/SKILL.md"), skill);
     assert_eq!(read("Messages/Anna/cat.jpg"), "a cat");
     assert!(read("Contacts/Private.vcf").contains("FN:Plumber\r\n"));
 
@@ -319,12 +336,20 @@ async fn everything_comes_along_to_another_hub() {
     let skill = SaveWikiPage {
         folder: "Skills".into(),
         name: "Plan a week".into(),
-        applies_to: Some(AppliesTo::WhenItFits),
+        applies_to: Some(AppliesTo::Never),
         text: "Run `scripts/plan.py`".into(),
         ..page
     };
     let script = WikiFileCopy { path: "scripts/plan.py".into(), content: Bytes(b"print('Fish')".to_vec()) };
-    emil.bring_wiki_page(&BringWikiPage { page: skill, files: vec![script], origin: None }).await.unwrap();
+    let origin = WikiOrigin {
+        from: "https://menu.example/".into(),
+        version: "2".into(),
+        digest: "a".into(),
+        license: None,
+        head: json!({ "compatibility": "Python" }).as_object().unwrap().clone(),
+    };
+    let skill = BringWikiPage { page: skill, files: vec![script], origin: Some(origin.clone()) };
+    emil.bring_wiki_page(&skill).await.unwrap();
 
     // What the assistant does by itself, and what it has done once.
     let talk = Uuid::now_v7();
@@ -383,7 +408,10 @@ async fn everything_comes_along_to_another_hub() {
     let morning =
         "# Scheduled tasks\n\n## Morning\n\nEvery weekday at 07:00\n\nTell me what is on\n\nLook at the calendar\n";
     assert_eq!(tasks, morning);
-    assert_eq!(read("Wiki/Private/Skills/Plan a week/scripts/plan.py"), "print('Fish')");
+    assert_eq!(read("Assistant/Skills/Private/plan-a-week/scripts/plan.py"), "print('Fish')");
+    let skill = "---\nname: plan-a-week\ndescription: \"How it works\"\ncompatibility: \"Python\"\n---\n\n\
+                 Run `scripts/plan.py`\n";
+    assert_eq!(read("Assistant/Skills/Private/plan-a-week/SKILL.md"), skill);
     let store_is_there =
         all.iter().find(|name| name.starts_with("Posts/") && name.ends_with("At the store.md")).unwrap();
     assert!(read(store_is_there).contains("\nNote, removed from the wall "));
@@ -449,7 +477,8 @@ async fn everything_comes_along_to_another_hub() {
     ];
     assert_eq!(attached.collect::<Vec<_>>(), pairs);
     let skill = pages.iter().find(|page| page.name == "Plan a week").unwrap();
-    assert_eq!(skill.applies_to, Some(AppliesTo::WhenItFits));
+    assert_eq!(skill.applies_to, Some(AppliesTo::Never));
+    assert_eq!(there.wiki_page(skill.of, skill.id).await.unwrap().origin, Some(origin));
     assert_eq!(there.wiki_file(skill.of, skill.id, "scripts/plan.py").await.unwrap(), b"print('Fish')");
     // The other hub may still do it, so it does nothing here before somebody turns it on.
     let tasks = there.ai().schedules().await.unwrap();

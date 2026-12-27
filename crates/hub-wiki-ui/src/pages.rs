@@ -2,20 +2,26 @@
 
 use std::{collections::HashSet, rc::Rc};
 
-use gpui_kit::{App, Context};
-use hub_app::{HomePeople, Loaded};
+use gpui_kit::{App, Context, Entity};
+use hub_app::{HomePeople, Loaded, keep};
 use hub_client::protocol::{Audience, wiki::WikiCard};
 use hub_views::wiki::subjects::{Subject, put_together};
 use uuid::Uuid;
 
-/// All pages, for everything that the section shows. Whoever observes it hears of every change.
+/// All pages, for the wiki and for the instructions and skills. Whoever observes it hears of every change.
 pub struct Pages {
     cards: Loaded<Vec<WikiCard>>,
     subjects: Rc<[Subject]>,
 }
 
 impl Pages {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    /// The same ones for every window. A link leads to the wiki or to the assistant, depending on what the page is, so they
+    /// have to be known before somebody opens either of them.
+    pub fn all(cx: &mut App) -> Entity<Self> {
+        keep(cx, Self::new)
+    }
+
+    fn new(cx: &mut Context<Self>) -> Self {
         // First, so that everybody else who hears of a change finds the subjects as they are by then.
         cx.observe_self(|this, cx| this.subjects = subjects(this.cards(), cx).into()).detach();
         cx.observe_global::<HomePeople>(|_, cx| cx.notify()).detach();
@@ -29,6 +35,10 @@ impl Pages {
 
     pub fn cards(&self) -> &[WikiCard] {
         self.cards.ready().map_or(&[], |cards| cards)
+    }
+
+    pub fn card(&self, of: Audience, id: Uuid) -> Option<&WikiCard> {
+        self.cards().iter().find(|card| card.of == of && card.id == id)
     }
 
     pub fn subjects(&self) -> Rc<[Subject]> {

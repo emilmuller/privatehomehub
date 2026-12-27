@@ -8,11 +8,11 @@ use std::{cell::Cell, collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
 use gpui_kit::base::motion::transition;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, AsyncWindowContext, Context, Entity, ExternalPaths, Pixels, SharedString, StyleRefinement, Subscription, Task,
-    WeakEntity, Window, div, px,
+    AnyView, App, AsyncWindowContext, Context, Div, Entity, ExternalPaths, Pixels, SharedString, StyleRefinement,
+    Subscription, Task, WeakEntity, Window, div, px,
 };
 use hub_app::{
-    Account, AskHub, DraggedFiles, InTab, Loaded, ModelPicker, Thing, failure, go_to_and, keep_in, own_window,
+    Account, AskHub, DraggedFiles, InTab, Loaded, ModelPicker, Section, Thing, failure, go_to_and, keep_in, own_window,
     show as show_thing,
 };
 use hub_client::protocol::{
@@ -151,6 +151,8 @@ pub(crate) enum Shown {
     Tasks,
     /// Everything that the assistant does right now.
     InProgress,
+    /// Another section that is a part of this one, with its page.
+    Part(&'static Section, AnyView),
 }
 
 /// What stands over the field.
@@ -351,6 +353,7 @@ impl Page {
             (_, Shown::Start(None)) => (ASSISTANT.id.into(), None),
             (_, Shown::Tasks) => (ASSISTANT.id.into(), Some(jobs::NAME.into())),
             (_, Shown::InProgress) => (ASSISTANT.id.into(), Some(helpers::EVERYTHING.into())),
+            (_, Shown::Part(section, _)) => (ASSISTANT.id.into(), Some(section.name.into())),
         };
         self.tab.shows(key, title.unwrap_or(ASSISTANT.name.into()), ASSISTANT.icon, window, cx);
     }
@@ -422,7 +425,7 @@ impl Page {
         let id = match &self.shown {
             Shown::Start(project) => *project,
             Shown::Chat(open) => open.shows.project,
-            Shown::Tasks | Shown::InProgress => None,
+            Shown::Tasks | Shown::InProgress | Shown::Part(..) => None,
         }?;
         self.assistant.read(cx).project(id).cloned()
     }
@@ -526,6 +529,12 @@ impl Page {
 
     pub(crate) fn show_in_progress(&mut self, cx: &mut Context<Self>) {
         self.shown = Shown::InProgress;
+        cx.notify();
+    }
+
+    /// Shows the page of a section that is within this one.
+    pub(crate) fn show_part(&mut self, section: &'static Section, page: AnyView, cx: &mut Context<Self>) {
+        self.shown = Shown::Part(section, page);
         cx.notify();
     }
 
@@ -1148,6 +1157,7 @@ impl Page {
         let title: SharedString = match &self.shown {
             Shown::Tasks => jobs::NAME.into(),
             Shown::InProgress => helpers::EVERYTHING.into(),
+            Shown::Part(section, _) => section.name.into(),
             Shown::Start(_) => "".into(),
             Shown::Chat(open) => open.shows.title.clone().unwrap_or("New chat".into()),
         };
@@ -1229,13 +1239,18 @@ impl Render for Page {
                 return on_page(pane.child(self.toolbar(window, cx)).child(div().p(px(40.)).child(waiting)));
             }
         }
-        if let Some(setup) = &self.setup {
+        // What it goes by is there without any AI as well.
+        if let Some(setup) = self.setup.as_ref().filter(|_| !matches!(self.shown, Shown::Part(..))) {
             let setup = div().flex_1().min_h_0().child(setup.clone());
             return on_page(pane.child(Toolbar::new(ASSISTANT.name)).child(setup));
         }
         let room = self.room(window, cx);
         if !matches!(self.shown, Shown::InProgress) {
             self.forget_everything();
+        }
+        if let Shown::Part(_, page) = &self.shown {
+            let page = page.clone();
+            return self.beside_list(on_page(page), window, cx);
         }
         let main = match &self.shown {
             Shown::Tasks => self.jobs(cx).into_any_element(),
@@ -1246,23 +1261,25 @@ impl Render for Page {
         let main = self.with_helpers(main, room, window, cx);
         let pane = screen(self.toolbar(window, cx), main, cx);
         match self.place {
-            Place::Window => {
-                let list = self.list(window, cx);
-                let (rows, here, keys) = (self.list.rows.take(), self.selected(), self.list.keys.clone());
-                let rows = rows.into_iter().map(|(row, _)| row).collect();
-                let select = cx.listener(|this, row: &list::Row, window, cx| {
-                    this.select(row, cx);
-                    this.write(window, cx);
-                });
-                let whole = with_list(list, pane, AfterClick::Goes, window, cx);
-                keys.from_anywhere(whole, rows, here.as_ref(), move |row, window, cx| select(&row, window, cx))
-            }
+            Place::Window => self.beside_list(pane, window, cx),
             _ => pane,
         }
     }
 }
 
 impl Page {
+    fn beside_list(&mut self, pane: Div, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let list = self.list(window, cx);
+        let (rows, here, keys) = (self.list.rows.take(), self.selected(), self.list.keys.clone());
+        let rows = rows.into_iter().map(|(row, _)| row).collect();
+        let select = cx.listener(|this, row: &list::Row, window, cx| {
+            this.select(row, cx);
+            this.write(window, cx);
+        });
+        let whole = with_list(list, pane, AfterClick::Goes, window, cx);
+        keys.from_anywhere(whole, rows, here.as_ref(), move |row, window, cx| select(&row, window, cx))
+    }
+
     /// The chat with the field under it. Where nothing was said yet, the field is in the middle, and it glides down with
     /// the first words.
     fn talk(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {

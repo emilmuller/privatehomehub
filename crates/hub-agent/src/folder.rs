@@ -7,7 +7,7 @@ use hub_protocol::ai::{
     computers::AboutComputer,
 };
 
-use crate::tools;
+use crate::{knowledge::ONLY_WHEN_ASKED, tools};
 
 /// Instead of what it knows about the home, which would only distract it here.
 pub const INSTRUCTIONS: &str = "\
@@ -110,7 +110,7 @@ pub fn topics(computer: &Computer, about: &AboutComputer, around: Option<&Surrou
     }
     if !around.skills.is_empty() {
         let skills = around.skills.iter().map(|skill| {
-            let when = if skill.is_only_on_request { ". Only when the person asks for it by name" } else { "" };
+            let when = if skill.is_only_on_request { format!(". {ONLY_WHEN_ASKED}") } else { String::new() };
             format!("- {}: {} ({}){when}", skill.name, skill.about, skill.path)
         });
         let skills = skills.collect::<Vec<_>>().join("\n");

@@ -120,7 +120,7 @@ async fn find(work: &Work, which: Which<'_>, asked: &Asked<'_>) -> Result<Option
             As::History => history(&shelf, &page, &zone).await?,
             _ => shown(account, &shelf, &page, &zone).await,
         });
-        let doing = if is_skill(&page) { "Reading a skill" } else { "Reading a wiki page" };
+        let doing = if page.card.is_skill() { "Reading a skill" } else { "Reading a wiki page" };
         called.get_or_insert((doing, page.card.name));
         secrecy = secrecy.and(shelf.secrecy());
     }
@@ -138,11 +138,6 @@ async fn find(work: &Work, which: Which<'_>, asked: &Asked<'_>) -> Result<Option
         None => part(&text, asked)?,
     };
     Ok(Some(Opened::new(text, secrecy).titled(doing, name)))
-}
-
-/// Whether the page says how to do something, for when it is needed.
-fn is_skill(page: &WikiPage) -> bool {
-    page.card.applies_to == Some(AppliesTo::WhenItFits)
 }
 
 /// Long pages come in parts.
@@ -179,12 +174,19 @@ const PRIVATE: &str = "private";
 async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZone) -> String {
     let card = &page.card;
     let mut text = format!("“{}” ({}", card.name, shelf.whose());
-    if !card.folder.is_empty() {
+    // People see skills in a list of their own, where nothing has a folder.
+    if !card.folder.is_empty() && !card.is_skill() {
         let _ = write!(text, ", in {}", card.folder);
     }
-    let is_always = card.always || card.applies_to == Some(AppliesTo::Everything);
-    let kind = if is_skill(page) { ", a skill" } else { "" };
-    let _ = writeln!(text, "{kind}{}, id {})", if is_always { ", always in mind" } else { "" }, card.id);
+    let kind = match card.applies_to {
+        Some(AppliesTo::WhenItFits) => ", a skill",
+        Some(AppliesTo::WhenAsked) => ", a skill for when the person asks for it by name",
+        Some(AppliesTo::Never) => ", a skill that somebody turned off. Don't use it, unless they turn it on again",
+        Some(AppliesTo::Everything) => ", always in mind",
+        _ if card.always => ", always in mind",
+        _ => "",
+    };
+    let _ = writeln!(text, "{kind}, id {})", card.id);
     if !card.about.is_empty() {
         let _ = writeln!(text, "{}", card.about);
     }
@@ -227,7 +229,12 @@ async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZon
         }
     }
     if let Some(origin) = &page.origin {
-        let _ = writeln!(text, "\nBrought in from {}, version {}", origin.from, origin.version);
+        if let Some(needs) = origin.needs() {
+            let _ = writeln!(text, "\nIt needs: {needs}");
+        }
+        if !origin.from.is_empty() {
+            let _ = writeln!(text, "\nBrought in from {}, version {}", origin.from, origin.version);
+        }
     }
     if !page.files.is_empty() {
         let files: Vec<&str> = page.files.iter().map(|file| file.path.as_str()).collect();
@@ -411,6 +418,40 @@ fn contradicts_a_line(steps: &[StepInput]) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Two new lines that contradict each other have no numbers yet that a model could name. So if there are only two, a number
+/// that no line has means the other one. The second line is then against the first, which is there before it.
+fn against_each_other(steps: &mut [StepInput], page: Option<&WikiPage>) {
+    let is_line = |number: u32| {
+        page.iter().flat_map(|page| &page.lines).any(|line| line.number == number && !line.text.starts_with('#'))
+    };
+    // A new page has nothing to replace, so that means a new line as well.
+    let adds = |step: &StepInput| step.r#do == Do::Add || page.is_none() && step.r#do == Do::Replace;
+    let is_new = |step: &&mut StepInput| adds(step) && !step.text.trim().is_empty() && !step.sources.is_empty();
+    let mut new = steps.iter_mut().filter(is_new);
+    let (Some(first), Some(second), None) = (new.next(), new.next(), new.next()) else { return };
+    let is_missing = |step: &StepInput| matches!(step.against, Some(OtherLine::Number(number)) if !is_line(number));
+    // A 0 alone can also mean nothing.
+    let is_number = |step: &StepInput| is_missing(step) && step.against != Some(OtherLine::Number(0));
+    if !is_number(first) && !is_number(second) {
+        return;
+    }
+    if is_missing(second) || second.against.is_none() {
+        second.against = Some(OtherLine::Words(first.text.clone()));
+        if is_missing(first) {
+            first.against = None;
+        }
+    }
+}
+
+/// Questions for people that a model has put among the lines.
+fn asked_on_the_page(steps: &mut Vec<StepInput>) -> Vec<String> {
+    let is_question = |step: &mut StepInput| {
+        step.r#do == Do::Add && step.sources.is_empty() && step.text.trim_end().ends_with(['?', '？', '؟'])
+    };
+    let asked = steps.extract_if(.., is_question).map(|step| step.text);
+    asked.map(|text| without_marks(&text).trim_start_matches(['-', '*', '#', ' ']).trim().to_owned()).collect()
+}
+
 /// What a page will say, for finding out whether something new contradicts the rest.
 #[derive(Default)]
 struct Statements {
@@ -479,8 +520,9 @@ impl Statements {
                 let line = self.known.get(one).map(|(number, _)| format!(" The first one is line {number}."));
                 return Err(Failure(format!(
                     "{beginning} Only one of these can be right:\n{}If one of them is out of date, only write what is true \
-                     now, and replace the line that is not. If you can't know which one is right, write a line for each, \
-                     with the other one in against, and ask in questions. If both are right, write it again as it is.{}",
+                     now, and replace the line that is not. If you can't know which one is right, write a line for \
+                     each in the same call, give the second one all the words of the first one as against, and ask in \
+                     questions. If both are right, write it again as it is.{}",
                     both(text(one), text(other)),
                     line.unwrap_or_default()
                 )));
@@ -601,6 +643,10 @@ impl Job for WritePage {
         };
         let known = page.as_ref().map(|page| page.card.id);
         let now = page.as_ref().and_then(|page| page.card.applies_to.clone());
+        if input.always.is_some() && matches!(now, Some(AppliesTo::WhenAsked | AppliesTo::Never)) {
+            let why = "People chose when this skill is used, so that stays as it is. Leave always out";
+            return Err(Failure(why.into()));
+        }
         let applies_to = match used {
             Some(topic) => Some(AppliesTo::Topic(topic)),
             None => applies_to(now.clone(), page.is_none(), input.how_to.is_some(), input.always),
@@ -623,12 +669,17 @@ impl Job for WritePage {
             }
             _ => {}
         }
-        let new = Statements::of(&input.steps, &input.questions, page.as_ref());
+        let (mut steps_wanted, mut questions) = (input.steps, input.questions);
+        if applies_to.is_none() {
+            questions.extend(asked_on_the_page(&mut steps_wanted));
+        }
+        against_each_other(&mut steps_wanted, page.as_ref());
+        let new = Statements::of(&steps_wanted, &questions, page.as_ref());
         let listed = page.map(|page| page.sources).unwrap_or_default();
         let folder = input.folder.filter(|folder| !folder.trim().is_empty());
         let mut steps = Vec::new();
-        contradicts_a_line(&input.steps)?;
-        for step in cleared(input.steps, known.is_none()) {
+        contradicts_a_line(&steps_wanted)?;
+        for step in cleared(steps_wanted, known.is_none()) {
             let cites = cites(work, &shelf, step.sources, &listed).await?;
             let number = || step.line.ok_or_else(|| Failure("Say which line, by its number".into()));
             steps.push(match step.r#do {
@@ -681,8 +732,8 @@ impl Job for WritePage {
             zone: account.zone().await?,
         };
         let written = shelf.wiki.write(write).await?;
-        let asked = input.questions.len();
-        for question in input.questions {
+        let asked = questions.len();
+        for question in questions {
             let ask = Ask { question, page: Some(written.page), private: shelf.is_private, ..Ask::default() };
             shelf.wiki.ask(&ask).await?;
         }
@@ -750,6 +801,8 @@ fn applies_to(now: Option<AppliesTo>, is_new: bool, is_how_to: bool, always: Opt
     match now {
         // It stays what it is about, and what applies to their mail or a project of theirs is for people to decide.
         Some(AppliesTo::Topic(_)) => None,
+        // Whoever turned it off, or asks for it themselves, has decided that.
+        Some(AppliesTo::WhenAsked | AppliesTo::Never) => None,
         None if !is_how_to || !is_new => None,
         now => match always {
             Some(true) => Some(AppliesTo::Everything),
@@ -1000,6 +1053,43 @@ mod tests {
         let WriteInput { steps, .. } = serde_json::from_value(input).unwrap();
         let steps = cleared(steps, true);
         assert!(steps.iter().all(|step| matches!(step.r#do, Do::Add) && step.line.is_none()));
+    }
+
+    #[test]
+    fn two_new_lines_are_against_each_other_without_a_number() {
+        let against = |first: Value, second: Value| {
+            let add = |text: &str, against: Value| {
+                let sources = json!([{ "id": "1", "quote": text }]);
+                json!({ "do": "add", "text": text, "sources": sources, "against": against })
+            };
+            let steps = [add("Serviced in March", first), add("Serviced in April", second)];
+            let input = json!({ "name": "The boiler", "why": "It is new", "steps": steps });
+            let mut steps = serde_json::from_value::<WriteInput>(input).unwrap().steps;
+            against_each_other(&mut steps, None);
+            steps.into_iter().map(|step| step.against.and_then(OtherLine::named)).collect::<Vec<_>>()
+        };
+        let march = || Some(Other::Words("Serviced in March".into()));
+        for (first, second) in
+            [(json!(null), json!(1)), (json!(0), json!(2)), (json!(2), json!(1)), (json!(1), json!(0))]
+        {
+            assert_eq!(against(first, second), [None, march()]);
+        }
+        assert_eq!(against(json!(2), json!(null)), [None, march()]);
+        for nothing in [json!(0), json!(null)] {
+            assert_eq!(against(nothing, json!(0)), [None, None]);
+        }
+        assert_eq!(against(json!(null), json!("Serviced in March")), [None, march()]);
+    }
+
+    #[test]
+    fn a_question_among_the_lines_is_asked() {
+        let input = json!({ "name": "The boiler", "why": "It is new", "steps": [
+            { "do": "add", "text": "- Which month is right?" },
+            { "do": "add", "text": "Serviced in April", "sources": [{ "id": "1", "quote": "in April" }] },
+        ] });
+        let mut steps = serde_json::from_value::<WriteInput>(input).unwrap().steps;
+        assert_eq!(asked_on_the_page(&mut steps), ["Which month is right?"]);
+        assert_eq!(steps.len(), 1);
     }
 
     #[test]

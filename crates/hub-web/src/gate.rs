@@ -269,6 +269,7 @@ fn is_in_copy(path: &str) -> bool {
             | ["", "v1", "contacts", "export", _]
             | ["", "v1", "wiki"]
             | ["", "v1", "wiki", _, "pages", _]
+            | ["", "v1", "wiki", _, "pages", _, "skill"]
     )
 }
 

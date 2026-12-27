@@ -6,7 +6,7 @@ use anyhow::Context;
 use hub_index::{Audience as Kept, Reader};
 use hub_protocol::{
     Audience,
-    wiki::{SaidIn, WikiCard, WikiMemo},
+    wiki::{AppliesTo, SaidIn, WikiCard, WikiMemo},
 };
 use hub_wiki::{Evidence, For, InMind, NewMemo, Origin, Sight, Wiki, says};
 use jiff::tz::TimeZone;
@@ -283,9 +283,13 @@ pub async fn topics(account: &Account, secrecy: &Secrecy, only_own: bool) -> any
     let zone = account.zone().await?;
     let mut topics = Vec::new();
     for (n, shelf) in account.shelves(secrecy).await?.into_iter().enumerate() {
-        let InMind { always, memos, others, instructions, hidden } = shelf.wiki.in_mind(shelf.sight).await?;
+        let InMind { always, memos, others, instructions, off, hidden } = shelf.wiki.in_mind(shelf.sight).await?;
         let whose = shelf.whose();
         topics.push((format!("{SKILLS}{whose})"), list(&instructions)));
+        if !off.is_empty() {
+            let names = off.iter().map(|card| format!("- {}", card.name)).collect();
+            topics.push((format!("{OFF}{whose})"), short(names)));
+        }
         if only_own && n > 0 {
             continue;
         }
@@ -325,6 +329,9 @@ pub async fn always_known(account: &Account) -> anyhow::Result<Vec<String>> {
 /// Skills, and what people want for something such as their mail. Both are read when it comes to that.
 const SKILLS: &str = "Skills and instructions to read before you do something like that (";
 
+/// Without them, it would write the same again under another name.
+const OFF: &str = "Skills that people turned off, so don't use them or write another one for the same (";
+
 /// What the topic of a page that is always in mind begins with.
 pub const PAGE: &str = "Page “";
 
@@ -339,8 +346,18 @@ pub fn in_words(memo: &WikiMemo, zone: &TimeZone) -> String {
 
 /// One line for each page.
 pub fn list(cards: &[WikiCard]) -> String {
-    short(cards.iter().map(|card| format!("- {}: {}", path(card), card.about)).collect())
+    let line = |card: &WikiCard| match card.applies_to {
+        Some(AppliesTo::WhenItFits) => format!("- {}: {}", card.name, card.about),
+        Some(AppliesTo::WhenAsked) => {
+            format!("- {}: {}. {ONLY_WHEN_ASKED}", card.name, card.about.trim_end_matches('.'))
+        }
+        _ => format!("- {}: {}", path(card), card.about),
+    };
+    short(cards.iter().map(line).collect())
 }
+
+/// What it hears about a skill that it doesn't use on its own.
+pub const ONLY_WHEN_ASKED: &str = "Only when the person asks for it by name";
 
 /// Such as `House/Kitchen`.
 pub fn path(card: &WikiCard) -> String {

@@ -17,7 +17,7 @@ use hub_client::{
 };
 use hub_home::PrivateHome;
 use hub_index::{Key, OUTSIDE, Reader};
-use jiff::civil::date;
+use jiff::civil::{date, time};
 use uuid::Uuid;
 
 fn calendar(name: &str, audience: Audience) -> NewCalendar {
@@ -219,6 +219,97 @@ async fn tables_that_nobody_knew_of_are_found_too() {
     private.restore_points.restore(point.id).await.unwrap();
     soon(&emil, "mushrooms", &["Barolo 2016"]).await;
     soon(&emil, "wedding", &[]).await;
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_database_says_is_read_like_words() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let sundays = Repeat::Rule { rule: "FREQ=WEEKLY;BYDAY=SU".into() };
+    let bins = NewTask {
+        name: "Take out the bins".into(),
+        due: Some(date(2027, 1, 3)),
+        time: Some(time(18, 0, 0, 0)),
+        repeat: Some(TaskRepeat { repeat: sundays.clone(), after_done: false }),
+        ..NewTask::default()
+    };
+    emil.add_task(&bins).await.unwrap();
+    let calendar = emil.add_calendar(&calendar("Sport", Audience::Private)).await.unwrap();
+    emil.add_event(&EventDetails { repeat: Some(sundays), ..event(calendar.id, "Judo", "") }).await.unwrap();
+    let me = Some(emil.me().await.unwrap().user_id);
+    // The assistant has a way of its own to write it, and other words for programs.
+    let tables = "
+        create table plants (
+            id uuid primary key default uuidv7(),
+            name text not null,
+            watering_plan text,
+            place text check (place in ('living_room', 'garden')),
+            network text,
+            price numeric
+        );
+        insert into plants (name, watering_plan, place, network, price)
+            values ('Monstera', 'RRULE:FREQ=WEEKLY;BYDAY=SU', 'living_room', 'guest_net', 120.0);";
+    hub.assists(me, tables).await;
+
+    let found = soon_all(&emil, "weekly", &["Judo", "Monstera", "Take out the bins"]).await;
+    for (found, words) in found.iter().zip([
+        ["repeats weekly: Every Sunday"].as_slice(),
+        &["watering plan weekly: Every Sunday", "place: living room", "network: guest_net", "price: 120"],
+        &["due: 2027-01-03", "time: 18:00", "repeats weekly: Every Sunday"],
+    ]) {
+        let lines: Vec<&str> = found.text.split(" · ").collect();
+        assert!(words.iter().all(|line| lines.contains(line)), "{lines:?}");
+        assert!(!found.text.contains("FREQ") && !found.text.contains("type"), "{lines:?}");
+    }
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_words_for_the_same_are_no_news() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let me = emil.me().await.unwrap();
+    let index = hub.running.index();
+    let id = emil.add_task(&NewTask { name: "Water the ferns".into(), ..NewTask::default() }).await.unwrap();
+    soon(&emil, "ferns", &["Water the ferns"]).await;
+
+    // An older hub has put it on the shelf.
+    let reader = Reader::who_lives_here(me.user_id, me.person.id);
+    let version = async || {
+        let things = index.things(&reader, &[Key::new("home", id)]).await.unwrap();
+        things[0].1.version
+    };
+    let before = version().await;
+    let mut shelf = common::database(&hub, "wiki", me.user_id).await;
+    for query in [
+        "update search.things set version = $2 where source = 'home' and id = $1",
+        "update search.pieces set content = 'list: OLD_TASKS' where source = 'home' and thing = $1 and $2 <> 0",
+    ] {
+        sqlx::query(query).bind(id).bind(before.cast_signed()).execute(&mut shelf).await.unwrap();
+    }
+    let mut news = index.news();
+    let own = hub_index::Audience::Own(me.user_id);
+    index.changed("home", own, [id]);
+    index.catch_up(&[own], Duration::from_secs(10)).await;
+    let words = "select content from search.pieces where source = 'home' and thing = $1";
+    let words: String = sqlx::query_scalar(words).bind(id).fetch_one(&mut shelf).await.unwrap();
+    assert_eq!(words, "list: Tasks", "in new words");
+    assert_eq!(version().await, before, "the wiki does not take it for another one");
+
+    // The next thing that anybody hears of is what somebody does.
+    let mut home = hub.private(me.user_id).await;
+    sqlx::query("update to_dos set notes = 'Not too much' where id = $1").bind(id).execute(&mut home).await.unwrap();
+    let heard = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let news = news.recv().await.unwrap();
+            if let Some(change) = news.changes.iter().find(|change| change.thing.key.id == id) {
+                return change.thing.parts[0].text.clone();
+            }
+        }
+    });
+    assert_eq!(heard.await.unwrap(), "list: Tasks\nnotes: Not too much");
+    assert_ne!(version().await, before);
     hub.running.stop().await.unwrap();
 }
 

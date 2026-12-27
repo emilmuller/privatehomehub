@@ -42,11 +42,11 @@ pub use repeat::{
 };
 pub use sky::{moon_phases, sun_turn};
 pub use sun::{sun_height, sun_on, sun_over};
-pub use tasks::{days_due, describe_task, first_due, next_due};
+pub use tasks::{Repeats, days_due, describe_task, first_due, next_due, repeats_in};
 
 use jiff::{
     Timestamp,
-    civil::{Date, Time},
+    civil::{Date, DateTime, Time},
     tz::{Offset, TimeZone},
 };
 
@@ -73,6 +73,16 @@ fn fixed_zone(name: &str) -> Option<TimeZone> {
     let seconds = (hours.parse::<u8>().ok()? as i32 * 60 + minutes.parse::<u8>().ok()? as i32) * 60;
     let seconds = if name.starts_with('-') { -seconds } else { seconds };
     Some(TimeZone::fixed(Offset::from_seconds(seconds).ok()?))
+}
+
+/// A time the way the database writes it in JSON, such as `2027-01-06T14:15:00`. One with an offset is a moment that is the
+/// same everywhere, and this says what time it is then in this zone. Nothing for a day, and for any other text.
+pub fn written_time(text: &str, zone: &TimeZone) -> Option<DateTime> {
+    if text.len() < "2027-01-06T14:15:00".len() || text.as_bytes().get(10) != Some(&b'T') {
+        return None;
+    }
+    let exact = text.parse::<Timestamp>().map(|at| zone.to_datetime(at));
+    exact.or_else(|_| text.parse::<DateTime>()).ok()
 }
 
 /// The moment a day begins somewhere. Not always midnight: some places change their clocks right then.

@@ -742,8 +742,17 @@ async fn what_somebody_has_to_do_because_of_a_chat_is_only_on_their_list() {
     let (emil, anna) = family(&hub).await;
     let seen = model(&emil, |last| match () {
         () if last.contains("Should the AI speak?") => "quiet",
-        () if last.contains("Does Anna have to do that?") && last.contains("Fly to the moon") => "No, that is a joke.",
-        () if last.contains("Does Anna have to do that?") => "Yes.",
+        () if last.contains("Who has to do that?") => {
+            if last.contains("Clean the attic") {
+                "Rose"
+            } else {
+                "Anna"
+            }
+        }
+        () if last.contains("Does Anna say that they will") && last.contains("Fly to the moon") => {
+            "No, that is a joke."
+        }
+        () if last.contains("Does Anna say that they will") => "Yes.",
         // What is on the lists comes first, then what was said before, and then what is new.
         () if last.contains("have to do because of the new messages?") => {
             let (lists, new) = (last.split("<before>").next().unwrap(), last.split("<new>").nth(1).unwrap());

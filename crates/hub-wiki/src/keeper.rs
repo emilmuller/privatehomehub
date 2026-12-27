@@ -15,7 +15,7 @@ use crate::{
     data::has_data,
     edit::{Draft, MOST_LINES, NewLine, Why},
     filing::repeats,
-    instructions,
+    instructions::folder_for,
     overtaken::Since,
     page::{Cited, Cover, Line, Sight, Source, is_the_end_of, known_as, sources_by_id, text_of},
     refused, sources,
@@ -200,10 +200,10 @@ impl Wiki {
                 "Only a page about how you do something is written as one text. Everything else needs steps".into(),
             );
         }
-        if applies_to.is_some() {
+        if let Some(applies_to) = &applies_to {
             write.steps = line_by_line(write.steps);
             if write.page.is_none() && write.folder.as_deref().is_none_or(str::is_empty) {
-                write.folder = Some(instructions::FOLDER.into());
+                write.folder = Some(folder_for(applies_to).into());
             }
         }
         let mut notes = Vec::new();
@@ -287,7 +287,7 @@ impl Wiki {
         if write.page.is_some() {
             draft.cover_with(covered(&draft.page.cover, &write, applies_to.as_ref())).await?;
         }
-        let is_listed = matches!(applies_to, None | Some(AppliesTo::WhenItFits));
+        let is_listed = applies_to.as_ref().is_none_or(AppliesTo::is_skill);
         if draft.about().is_none() && !draft.lines.is_empty() && is_listed {
             pen.notes.push("The page does not say yet what someone finds there. Add that with about.".into());
         }
@@ -741,7 +741,12 @@ impl Pen<'_> {
     /// One that something can contradict.
     fn other<'d>(&self, draft: &'d Draft, other: &Other) -> Result<&'d Line> {
         let line = match other {
-            Other::Number(number) => self.line(draft, *number)?,
+            Other::Number(number) => self.line(draft, *number).map_err(|_| {
+                refused(format!(
+                    "There is no line {number} that against could mean. Name the line that says something else by all of its \
+                     words"
+                ))
+            })?,
             Other::Words(words) => self.same(draft, words).ok_or_else(|| {
                 refused(format!(
                     "No line says “{}”. In against, name the line that says something else by its number, or by all of its \

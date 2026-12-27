@@ -53,6 +53,7 @@ use uuid::Uuid;
 
 pub use entities::furnish;
 pub use routes::{between_homes, router};
+pub use stays::{over_at, when_is_it_over};
 
 /// How many posts somebody gets at once at most.
 const MOST: u32 = 1000;

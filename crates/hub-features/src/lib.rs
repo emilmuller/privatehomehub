@@ -121,7 +121,10 @@ struct Inner {
 
 /// Puts the tables into the hub's database.
 pub async fn furnish(home: &Home) -> Result<()> {
-    Ok(TABLES.furnish(home).await?)
+    TABLES.furnish(home).await?;
+    // How the hub keeps track of a request.
+    const KEEPS_TRACK: &[&str] = &["found_by_hub", "version", "went_to_github_at", "issue"];
+    Ok(home.leave_out_of_search(&[("feature_requests", KEEPS_TRACK)]).await?)
 }
 
 /// Something that somebody wanted, for [`note`].

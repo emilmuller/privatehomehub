@@ -43,7 +43,7 @@ use crate::{
     clock, context,
     notes::{self, Used},
     presses::Presses,
-    previews::{Planned, consequences},
+    previews::{self, Planned, WRONG_YEAR, consequences},
     secrecy::Secrecy,
 };
 
@@ -374,6 +374,7 @@ impl Change {
         if self.mode != Mode::Now {
             return Ok(None);
         }
+        self.before_a_wrong_year(work).await?;
         let spots = std::slice::from_ref(&self.spot);
         let for_other_homes = self.for_other_homes(work).await?;
         if for_other_homes.is_none() && news(work, spots).1.is_empty() {
@@ -404,6 +405,16 @@ impl Change {
         Ok(Some(Request { preview: preview.filter(|preview| !preview.things.is_empty()).map(Box::new), ..request }))
     }
 
+    async fn before_a_wrong_year(&self, work: &Work) -> Result<(), Failure> {
+        let Spot::There(place) = self.spot else { return Ok(()) };
+        if !hub_changes::DATED.iter().any(|table| self.statements.iter().any(|statement| statement.contains(table))) {
+            return Ok(());
+        }
+        // Whatever else is wrong comes out when it is made.
+        let Ok((tried, _)) = try_all_out(work, place, &self.statements).await else { return Ok(()) };
+        previews::before_a_wrong_year(work, &tried.planned).await
+    }
+
     fn exactly(&self) -> Exactly {
         let shows = self.from_page.iter().map(|from| from.instead.clone());
         let code: Vec<String> = self.statements.iter().cloned().chain(shows).collect();
@@ -425,6 +436,7 @@ impl Change {
         }
         let database = self.there()?;
         let tried = try_out(work, database, &self.statements).await?;
+        previews::before_a_wrong_year(work, &tried.planned).await?;
         let preview = tried.planned.preview(&work.account).await?;
         if preview.things.is_empty() {
             return Err(Failure("There is nothing to show, because this changes nothing that people would see".into()));
@@ -474,7 +486,13 @@ impl Change {
         let database = self.spot.made(&work.account).await?;
         let space = work.account.space(database).await?;
         let grounds = grounds(work, database, self.sources, self.from_page.as_ref()).await?;
-        let foreseen = foresee(work, database, &self.statements).await;
+        let mut foreseen = foresee(work, database, &self.statements).await;
+        if let Some(preview) = &mut foreseen
+            && !work.is_elsewhere()
+        {
+            // The AI has heard of that before, and this is what it wants.
+            preview.new.retain(|notice| notice.kind != WRONG_YEAR);
+        }
         // Where nobody watches, every row is written down so that the change can be undone. Otherwise a restore point has
         // to do, which disconnects everyone for a moment.
         let is_alone = work.is_unasked() || work.is_tidying();

@@ -7,9 +7,10 @@
 //!   whatever leaves the hub asks as always.
 //!
 //! [`link`] understands what people paste, [`fetch`] downloads it, [`unpack`] opens archives, [`read`] finds out what is in
-//! there, and [`picked`] makes pages of it.
+//! there, and [`picked`] makes pages of it. [`folder`] is the way back, for another program.
 
 mod fetch;
+mod folder;
 mod included;
 mod leads;
 mod link;

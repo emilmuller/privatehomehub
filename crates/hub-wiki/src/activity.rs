@@ -11,16 +11,16 @@ use hub_home::{Doer, Home};
 use hub_protocol::{
     Person as Known,
     changes::{Change, ChangedThing, Field, How, Said, UndoneBy},
-    wiki::WikiChange,
+    wiki::{AppliesTo, WikiChange},
 };
 use hub_vault::Vault;
 use uuid::Uuid;
 
 use crate::{
-    PAGES, Person, Result, Wiki, WikiError, Wikis,
+    Person, Result, Wiki, WikiError, Wikis,
     edit::{Draft, Kind, NewLine, Why},
     history::{Edit, Which},
-    page::{COVER, Cover, LINE, Line, Sight},
+    page::{COVER, Cover, LINE, Line, Sight, kind_of},
     person::again,
     sources,
 };
@@ -52,6 +52,16 @@ fn sight() -> Sight {
     if Doer::now().is_some_and(|doer| doer.is_assistant) { Sight::Open } else { Sight::All }
 }
 
+/// When the assistant uses a skill, as people choose it.
+fn when(skill: &AppliesTo) -> &'static str {
+    match skill {
+        AppliesTo::WhenItFits => "Automatically",
+        AppliesTo::WhenAsked => "Only when asked",
+        AppliesTo::Never => "Off",
+        AppliesTo::Everything | AppliesTo::Topic(_) => "",
+    }
+}
+
 fn thing(edit: &Edit, mut changes: Vec<WikiChange>, is_whole: bool) -> ChangedThing {
     if edit.is_last {
         // It is gone as a whole.
@@ -63,7 +73,10 @@ fn thing(edit: &Edit, mut changes: Vec<WikiChange>, is_whole: bool) -> ChangedTh
         () => How::Changed,
     };
     let said = |text: &str| Some(Said::from(text)).filter(|_| !text.is_empty());
-    let mut thing = ChangedThing::new(how, PAGES, edit.page, &*edit.name);
+    let mut thing = ChangedThing::new(how, kind_of(edit.applies_to().as_ref()), edit.page, &*edit.name);
+    if let Some((former, new)) = edit.used() {
+        thing = thing.with("Used", said(when(&former)), said(when(&new)));
+    }
     if let Some(former) = &edit.former_name {
         thing = thing.with("Name", said(former), said(&edit.new_name));
     }
