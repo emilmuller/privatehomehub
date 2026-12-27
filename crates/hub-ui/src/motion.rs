@@ -395,3 +395,16 @@ pub(crate) fn blend(from: gpui_kit::Hsla, to: gpui_kit::Hsla, t: f32) -> gpui_ki
 pub fn mix(from: f32, to: f32, share: f32) -> f32 {
     from + (to - from) * share
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_fades_is_gone_in_the_end() {
+        for glide in [USUAL, MOVES, ZOOMS] {
+            assert_eq!(part(glide, 0.), 0.);
+            assert_eq!(part(glide, 1.), 1.);
+        }
+    }
+}
