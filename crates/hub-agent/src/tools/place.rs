@@ -157,10 +157,10 @@ enum Part {
 
 const QUOTES: [char; 4] = ['“', '”', '"', '\''];
 
-/// Reads "Anna, Ben", "Football, Parents and Anna" or "everyone except Leo". The name of a group can have a comma or an
+/// Reads "Anna, Ben", "Football, Parents and Anna" or "everyone at home except Leo". The name of a group can have a comma or an
 /// "and" in it, too.
 fn parts<'a>(text: &str, groups: impl Iterator<Item = (Uuid, &'a str)>) -> Vec<Part> {
-    const EXCEPT: &str = "everyone except ";
+    const EXCEPT: [&str; 2] = ["everyone at home except ", "everyone except "];
     let mut groups: Vec<(Uuid, String)> = groups.map(|(id, name)| (id, name.to_lowercase())).collect();
     // The longest first, so that “Football” does not take the start of “Football, under 10”.
     groups.sort_by_key(|(_, name)| std::cmp::Reverse(name.len()));
@@ -187,7 +187,7 @@ fn parts<'a>(text: &str, groups: impl Iterator<Item = (Uuid, &'a str)>) -> Vec<P
         if rest.is_empty() {
             return parts;
         }
-        if let Some(names) = rest.strip_prefix(EXCEPT) {
+        if let Some(names) = EXCEPT.iter().find_map(|except| rest.strip_prefix(except)) {
             let names = names.split([',', '&', '+']).flat_map(|part| part.split(" and "));
             let names = names.map(|name| name.trim().trim_matches(QUOTES).to_owned()).filter(|name| !name.is_empty());
             parts.push(Part::AllExcept(names.collect()));
@@ -339,6 +339,7 @@ mod tests {
         assert_eq!(read("Footballers"), [person("footballers")]);
         let all_but = |names: &[&str]| Part::AllExcept(names.iter().map(|name| (*name).to_owned()).collect());
         assert_eq!(read("everyone except Leo and Anna"), [all_but(&["leo", "anna"])]);
+        assert_eq!(read("Everyone at home except Leo"), [all_but(&["leo"])]);
         assert_eq!(read(" , "), []);
     }
 }

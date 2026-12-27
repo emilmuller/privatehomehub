@@ -1,6 +1,6 @@
 //! Something small that floats beside the button that opened it, and points at it. A popover, as macOS calls it.
 
-use std::{cell::Cell, rc::Rc};
+use std::{any::Any, cell::Cell, rc::Rc};
 
 use gpui_kit::component::{Selectable, popover::Popover};
 use gpui_kit::prelude::*;
@@ -8,9 +8,11 @@ use gpui_kit::{Anchor, App, Bounds, Div, ElementId, FocusHandle, Pixels, Window,
 
 use crate::{
     OnGlass,
+    button::Button,
     glass::glass,
     motion::{Appears, Opener},
     on_photo::on_glass,
+    tools::Look,
 };
 
 /// All of this is measured on macOS 27.
@@ -33,7 +35,10 @@ type OnOpenChange = Box<dyn Fn(&bool, &mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct Flyout {
     id: ElementId,
-    make: Box<dyn FnOnce(Place) -> Popover>,
+    make: Box<dyn FnOnce(Place, Option<Look>) -> Popover>,
+    /// The same as what opens it, for a toolbar to know how wide that is.
+    button: Option<Button>,
+    in_toolbar: Option<Look>,
     open: Option<bool>,
     focus: Option<FocusHandle>,
     on_open_change: Option<OnOpenChange>,
@@ -51,9 +56,16 @@ pub fn flyout<E: IntoElement>(
     content: impl Fn(&mut Window, &mut App) -> E + 'static,
 ) -> Flyout {
     let id = id.into();
+    let button = (&trigger as &dyn Any).downcast_ref::<Button>().cloned();
     let make = {
         let id = id.clone();
-        move |place: Place| {
+        let mut trigger = trigger;
+        move |place: Place, in_toolbar: Option<Look>| {
+            if let Some(look) = in_toolbar
+                && let Some(button) = (&mut trigger as &mut dyn Any).downcast_mut::<Button>()
+            {
+                button.put_in_toolbar(look);
+            }
             let trigger = Trigger { place: place.clone(), trigger };
             Popover::new(id).trigger(trigger).anchor(anchor).offset(APART).appearance(false).content(
                 move |_, window, cx| {
@@ -65,10 +77,19 @@ pub fn flyout<E: IntoElement>(
             )
         }
     };
-    Flyout { id, make: Box::new(make), open: None, focus: None, on_open_change: None }
+    Flyout { id, make: Box::new(make), button, in_toolbar: None, open: None, focus: None, on_open_change: None }
 }
 
 impl Flyout {
+    pub(crate) fn button(&self) -> Option<&Button> {
+        self.button.as_ref()
+    }
+
+    /// The same as [`Button::put_in_toolbar`] for what opens it.
+    pub(crate) fn put_in_toolbar(&mut self, look: Look) {
+        self.in_toolbar = Some(look);
+    }
+
     /// Without this it remembers by itself whether it is open.
     pub fn open(mut self, open: bool) -> Self {
         self.open = Some(open);
@@ -90,7 +111,7 @@ impl Flyout {
 impl RenderOnce for Flyout {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let place = window.use_keyed_state((self.id, "place"), cx, |_, _| Place::default()).read(cx).clone();
-        (self.make)(place)
+        (self.make)(place, self.in_toolbar)
             .when_some(self.open, Popover::open)
             .when_some(self.focus, |this, focus| this.track_focus(&focus))
             .when_some(self.on_open_change, Popover::on_open_change)

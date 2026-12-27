@@ -139,11 +139,6 @@ impl Stage {
         }
     }
 
-    /// None before it was drawn for the first time.
-    pub fn width(&self) -> Option<Pixels> {
-        Some(self.bounds.get().size.width).filter(|width| *width > px(0.))
-    }
-
     pub fn has_weeks(&self) -> bool {
         !self.track.more.weeks.is_empty()
     }

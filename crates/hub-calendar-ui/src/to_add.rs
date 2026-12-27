@@ -13,7 +13,7 @@ use hub_client::protocol::{
     search::Named,
     to_dos::{ListKind, NewTask, TaskList},
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, Picture, StyledText, fitting_icon, high, region};
+use hub_ui::{ActiveStyle, Avatar, Button, Icon, LEAST_FACE, Picture, StyledText, fitting_icon, high, region};
 use hub_views::{
     calendar::{changes::empty, guests::in_short},
     search::{is_to_add, says_when},
@@ -568,6 +568,6 @@ impl ToAdd {
 
 /// People as small circles.
 pub fn faces(people: &[Person]) -> impl IntoElement {
-    let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id).size(px(24.));
+    let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id).size(LEAST_FACE);
     div().flex().gap(px(4.)).children(people.iter().map(face).collect::<Vec<_>>())
 }
