@@ -49,8 +49,18 @@ const DETAILS: &[(&str, &str, &[&str])] = &[
 ];
 
 /// What is different each time somebody looks.
-const FLEETING: &[&str] =
-    &["cursor", "device_id", "last_seen_at", "seen_at", "here", "checked_at", "looked_at", "addresses", "is_looking"];
+const FLEETING: &[&str] = &[
+    "cursor",
+    "device_id",
+    "last_seen_at",
+    "seen_at",
+    "here",
+    "checked_at",
+    "looked_at",
+    "addresses",
+    "is_looking",
+    "began_at",
+];
 
 /// The same in a single answer. These devices look at the home themselves, and what they do is numbered and counted.
 const FLEETING_IN: &[(&str, &[&str])] = &[
@@ -60,7 +70,12 @@ const FLEETING_IN: &[(&str, &[&str])] = &[
     ("/ai/schedules", &["next_at", "last_at"]),
     // The things in the house go on living.
     ("/house", &["changed_at", "value", "level", "state"]),
+    // A storm that is on its way is always news.
+    ("/notices?time_zone=UTC", &["at"]),
 ];
+
+/// The table of the things in the house.
+const LIVING: &str = "house_devices";
 
 const AT_ONCE: usize = 8;
 
@@ -79,8 +94,10 @@ pub async fn look(hub: SocketAddr, people: &[&str], folder: &Path) -> anyhow::Re
 
 async fn look_as(session: &Session, folder: &Path) -> anyhow::Result<Seen> {
     let mut seen = Seen::new();
-    // Nobody can read the archive like this, and what is in it is in the chats below.
-    let lists = hub_server::first_questions().filter(|list| *list != "/chats/archive");
+    // Nobody can read the archive like this, and what is in it is in the chats below. Among the activities is all that the
+    // hub does because somebody looks.
+    let is_steady = |list: &&str| *list != "/chats/archive" && !list.starts_with("/activity");
+    let lists = hub_server::first_questions().filter(is_steady);
     for list in lists.chain(LISTS.iter().copied()) {
         seen.insert(list.into(), ask(session, list).await?);
     }
@@ -242,7 +259,7 @@ async fn mail(session: &Session) -> anyhow::Result<Seen> {
 /// Every table with its newest rows, as the wiki shows it.
 async fn tables(session: &Session) -> anyhow::Result<Seen> {
     let tables = session.tables().await?;
-    let mut found: Seen = stream::iter(&tables)
+    let mut found: Seen = stream::iter(tables.iter().filter(|table| table.name != LIVING))
         .map(async |table| {
             let rows = session.table(&table.name, &TableView::default()).await?;
             anyhow::Ok((format!("/tables/rows?name={}", table.name), serde_json::to_value(rows)?))
