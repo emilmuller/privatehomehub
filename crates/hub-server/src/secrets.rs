@@ -86,11 +86,6 @@ impl Secrets {
         Ok(*self.key("away")?.as_bytes())
     }
 
-    /// What relays know this hub by when people without an account join a meeting. Links have the other half of it.
-    pub fn guests(&self) -> anyhow::Result<[u8; 32]> {
-        Ok(*self.key("guests")?.as_bytes())
-    }
-
     /// What the address of the home's own relay ends in, so that only those can use it who know that.
     pub fn relay(&self) -> anyhow::Result<String> {
         Ok(BASE64_URL_SAFE_NO_PAD.encode(&self.key("relay")?.as_bytes()[..16]))

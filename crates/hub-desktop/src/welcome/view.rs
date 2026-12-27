@@ -6,7 +6,7 @@ use gpui_kit::{
     Animation, AnimationExt, AnyElement, Context, Div, Entity, FontWeight, KeyDownEvent, Pixels, SharedString, Window,
     div, px, relative,
 };
-use hub_app::passkeys;
+use hub_app::{passkeys, password_meter};
 use hub_client::{
     Error, Hub,
     here::Start,
@@ -25,7 +25,6 @@ use crate::{
     NAME,
     code::ChooseCode,
     remember::{Known, Person, WayIn, about_way_in, choose_way_in},
-    strength::meter,
 };
 
 impl Render for Welcome {
@@ -423,7 +422,7 @@ impl Welcome {
                             .when(self.strength.is_none(), |this| this.hint("At least 10 characters.")),
                     )
                     .child(smooth("strength").in_gap(px(8.)).children(
-                        self.strength.filter(|_| self.trouble.is_none()).map(|strength| meter(strength, cx)),
+                        self.strength.filter(|_| self.trouble.is_none()).map(|strength| password_meter(strength, cx)),
                     )),
             )
             .child(self.next_time(cx))

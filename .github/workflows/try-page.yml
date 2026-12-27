@@ -1,7 +1,7 @@
 name: Try the page
 
-# Signs in to a test home with the page that is online, over the internet, the way somebody would do it: with a passkey, and
-# with a code that another device allows. The pictures of it are kept for a few days.
+# Builds the web app the way a release has it, and signs in on it at a test home, the way someone would do it: with a
+# password, and with a code that another device allows. The pictures of it are kept for a few days.
 on:
   workflow_dispatch:
 
@@ -14,7 +14,37 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
+  page:
+    uses: ./.github/workflows/web.yml
+
+  # As far as it goes without an account.
+  tailscale:
+    needs: page
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: windows-2025, program: x86_64-pc-windows-msvc/homehub-funnel.exe }
+          - { on: ubuntu-24.04, program: x86_64-unknown-linux-gnu/homehub-funnel }
+          - { on: ubuntu-24.04-arm, program: aarch64-unknown-linux-gnu/homehub-funnel }
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: web
+          path: web
+      - name: Ask Tailscale for the page to sign in on
+        shell: bash
+        run: |
+          chmod +x "web/${{ matrix.program }}"
+          # It ends when its input does.
+          sleep 60 | "web/${{ matrix.program }}" --dir "$RUNNER_TEMP/tailscale" --name home --to http://127.0.0.1:7480 > said || true
+          cat said
+          grep -q 'https://login.tailscale.com/' said
+
   try:
+    needs: page
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
@@ -29,24 +59,23 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
+      - uses: actions/download-artifact@v7
+        with:
+          name: web
+          path: web
       - run: cargo build --locked -p hub-test-home -p hub-client --bin homehub-test-home --example browser
       - name: Sign in
         env:
-          PAGE: https://emilmuller.github.io/privatehomehub/
+          BUILT: 1
           PLAYWRIGHT: ${{ github.workspace }}/../node/node_modules/
-          NET: 1
         run: |
-          out="$RUNNER_TEMP/pictures" && mkdir -p "$out"
-          target/debug/homehub-test-home --fresh --online --data "$RUNNER_TEMP/home" --listen 127.0.0.1:7454 \
-            --pretend-weather --no-photo-search > "$out/home.log" 2>&1 &
-          until grep -q "The test home is ready" "$out/home.log"; do sleep 0.5; kill -0 $! || { cat "$out/home.log"; exit 1; }; done
-          sleep 10
-          try() { mkdir -p "$out/$1" && STEPS="$2" timeout 300 node crates/hub-in-browser/try/try.mjs \
-            "$PAGE" 127.0.0.1:7454 "" target/debug/examples/browser "$out/$1" < /dev/null 2>&1 | cut -c1-400 | tee "$out/$1.log"; }
+          out="$RUNNER_TEMP/pictures"
+          try() { STEPS="$2" timeout 400 crates/hub-in-browser/try/try.sh web/homehub-site.tar "$out/$1" < /dev/null 2>&1 \
+            | cut -c1-400 | tee "$out-$1.log"; }
           set -o pipefail
-          try passkey open,passkey,home,out,left || failed=1
-          try code alone,left || failed=1
-          tail -n 40 "$out/home.log" | cut -c1-300
+          try password open,wrong,password,home,out,left || failed=1
+          try code open,alone,left || failed=1
+          mv "$out"-*.log "$out/" && rm -rf "$out"/*/home
           [ -z "$failed" ]
       - uses: actions/upload-artifact@v7
         if: always()

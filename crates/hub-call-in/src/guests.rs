@@ -26,9 +26,6 @@ use tokio::sync::{
 };
 use uuid::Uuid;
 
-/// The page that guests open, unless the hub names another one. It is the same for everybody and learns nothing: a
-/// browser keeps what is behind the `#` of a link to itself.
-const PAGE: &str = "https://emilmuller.github.io/privatehomehub/meet/";
 /// How long a link works that belongs to no event.
 const WORKS: SignedDuration = SignedDuration::from_hours(24);
 /// Whoever gets a link that worked before should have this much time left.
@@ -119,7 +116,8 @@ impl Guests {
     }
 
     /// The link with which people without an account join the calls of a chat. Makes one if there is none, and lets the
-    /// one there is work for longer if it is about to stop. `title` is what guests see before they join.
+    /// one there is work for longer if it is about to stop. When the hub has got another address, the link leads there.
+    /// `title` is what guests see before they join.
     ///
     /// A link that is `planned` belongs to a meeting in the calendar, and the hub knows when that is.
     pub async fn link(&self, chat: Uuid, title: &str, planned: bool) -> Result<String, Error> {
@@ -127,17 +125,19 @@ impl Guests {
         let view = self.chat(chat).ok_or(Error::Protocol)?;
         let before = link_of(&view);
         let lasts = |link: &&MeetingLink| link.until.is_none_or(|until| !planned && until > now + LEFT);
-        if let Some(link) = before.filter(lasts) {
+        let known = before.and_then(|link| Link::read(&link.link).ok());
+        let GuestDoor { page } = self.0.session.guest_door(chat).await?;
+        if let (Some(link), Some(known)) = (before.filter(lasts), &known)
+            && known.page == page
+        {
             return Ok(link.link.clone());
         }
-        let GuestDoor { page, key, relay } = self.0.session.guest_door(chat).await?;
-        let door: [u8; 32] = key.0.try_into().map_err(|_| Error::Protocol)?;
         // One that people have already goes on.
-        let known = before.and_then(|link| Link::read(&link.link).ok()).filter(|link| link.door == door);
-        let link = known.unwrap_or_else(|| Link { secret: new_secret(), door, relay });
+        let secret = known.map_or_else(new_secret, |link| link.secret);
+        let link = Link { page, secret };
         let until = (!planned).then(|| now + WORKS);
         self.tell_hub(&view, &link, title, until).await?;
-        let text = link.write(page.as_deref().unwrap_or(PAGE));
+        let text = link.write();
         let link = MeetingLink { link: text.clone(), until, newer: Default::default() };
         self.0.client.change(chat, Wish::Link(Some(link))).map_err(|error| {
             tracing::error!(%error, "a chat does not take its meeting link");
@@ -162,7 +162,6 @@ impl Guests {
             id: keys.id,
             key: keys.door.bytes(),
             card: Card { title: title.into(), host }.seal(&keys.room),
-            relay: link.relay.clone(),
             until,
         };
         self.0.session.keep_guest_link(chat.id, &new).await

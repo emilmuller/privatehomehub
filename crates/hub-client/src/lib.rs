@@ -59,8 +59,11 @@ mod news;
 mod notices;
 mod old_chats;
 mod on_map;
+#[cfg(target_family = "wasm")]
+mod online;
 mod papers;
 mod passkeys;
+mod password;
 mod phone;
 mod plugins;
 mod posts;
@@ -81,6 +84,7 @@ mod whereabouts;
 mod wiki;
 
 pub use ai::Ai;
+pub use approve::Browser;
 pub use attach::{Prepared, Source, open_picture};
 pub use calendar::Birthday;
 pub use chat_files::SentFile;
@@ -92,8 +96,8 @@ pub use disk::fingerprint;
 pub use error::Error;
 pub use files::Progress;
 pub use hub::{Hub, KnownHub, SignUp};
-pub use hub_approval as approval;
-pub use hub_away::{Flow, Reach, Relays};
+#[cfg(not(target_family = "wasm"))]
+pub use hub_away::Flow;
 pub use hub_crypto::locker::Locker;
 pub use hub_messenger as messenger;
 pub use hub_passkey as passkey;
@@ -106,6 +110,7 @@ pub use news::{Contact, Loaded, News, turns};
 pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};
 pub use on_map::EventsThere;
 pub use passkeys::passkey_for_website;
+pub use password::Strength;
 pub use phone::{Phone, now, people_write_like, time_zone};
 pub use session::{ItIsMe, SavedSession, Session};
 pub use sign_in::PageSignIn;

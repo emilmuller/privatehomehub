@@ -107,6 +107,9 @@ pub struct RegisterFinish {
     pub hub_name: Option<String>,
     pub upload: Bytes,
     pub wrapped_account_key: Bytes,
+    /// Whether the password is hard to guess, see [`LoginFinish::is_strong`].
+    #[serde(default)]
+    pub is_strong: bool,
     pub device: NewDevice,
 }
 
@@ -152,6 +155,19 @@ pub struct CodeLoginStarted {
 pub struct LoginFinish {
     pub login_id: Uuid,
     pub finalization: Bytes,
+    /// Whether the password is hard to guess. Only such a one gets somebody in from the internet. The hub never sees
+    /// it, so the app has to say that, and a page cannot.
+    #[serde(default)]
+    pub is_strong: Option<bool>,
+}
+
+/// What there is to know about a password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasswordState {
+    pub changed_at: Timestamp,
+    /// Whether it gets somebody in from the internet, see [`LoginFinish::is_strong`]. The hub only knows once somebody
+    /// has typed it into an app.
+    pub is_strong: Option<bool>,
 }
 
 /// How somebody who is signed in begins to choose another password.
@@ -173,6 +189,9 @@ pub struct NewPasswordFinish {
     pub wrapped_account_key: Bytes,
     /// For somebody whose old password others may know.
     pub sign_out_others: bool,
+    /// Whether the new one is hard to guess, see [`LoginFinish::is_strong`].
+    #[serde(default)]
+    pub is_strong: bool,
 }
 
 /// Shows that it is still the person who signed in, and not somebody who found their computer open. Each one begins like

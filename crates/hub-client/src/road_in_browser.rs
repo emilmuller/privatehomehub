@@ -1,5 +1,4 @@
-//! How a page gets to a hub: always through the internet, because a browser only talks to addresses that have a name and
-//! a certificate, and a hub at home has neither. A relay passes on what both have sealed.
+//! How a page gets to its hub: over a WebSocket to the address that the page itself came from. See [`hub_web_way`].
 
 use std::{
     io,
@@ -7,16 +6,17 @@ use std::{
 };
 
 use futures::{FutureExt, future::BoxFuture};
-use hub_away::{Flow, Network, Way};
 use hub_crypto::away::AwayKey;
 use hub_protocol::{HubInfo, HubKey, Place};
-use hub_tls::{LearnedKey, Trust, client_config};
+use hub_tls::{LearnedKey, Trust};
+use hub_web_way::{Page, Way};
 use reqwest::{Client, Dial, Stream};
-use tokio::sync::{Mutex, watch};
+use tokio::sync::watch;
 
 use crate::{
     Error,
     hub::{read, url},
+    online::Online,
 };
 
 /// What stands in for the address of the hub. Nobody looks it up.
@@ -25,11 +25,11 @@ const HUB: &str = "hub";
 pub(crate) struct Road {
     key: HubKey,
     name: Option<AwayKey>,
+    http: Client,
+    /// A WebSocket of its own for what is large, so that nothing else has to wait.
+    large: Client,
+    ways: [Arc<Way>; 2],
     state: RwLock<State>,
-    /// Only one looks for the hub at a time, and the others take what it finds.
-    looks: Mutex<()>,
-    /// Answers every request with an error, until the hub has been found.
-    nowhere: Client,
     turned: watch::Sender<()>,
     learned: watch::Sender<()>,
 }
@@ -37,15 +37,6 @@ pub(crate) struct Road {
 struct State {
     addresses: Vec<String>,
     place: Option<Place>,
-    afar: Option<Afar>,
-}
-
-#[derive(Clone)]
-struct Afar {
-    way: Arc<Way>,
-    http: Client,
-    /// Lines of its own for what is large, so that nothing else has to wait.
-    large: Client,
 }
 
 /// Everything to know about where a hub may be.
@@ -69,12 +60,16 @@ impl Road {
 
     /// Without looking for it yet.
     pub fn to(Whereabouts { addresses, place, name }: Whereabouts, key: HubKey) -> Result<Arc<Self>, Error> {
+        let way = || way(Trust::Only(key), name.clone());
+        let ways = [way()?, way()?];
+        let [http, large] = ways.clone().map(|way| Client::new(Along(way)));
         Ok(Arc::new(Self {
             key,
             name,
-            state: RwLock::new(State { addresses, place, afar: None }),
-            looks: Mutex::default(),
-            nowhere: client(Nowhere, Trust::Only(key))?,
+            http,
+            large,
+            ways,
+            state: RwLock::new(State { addresses, place }),
             turned: watch::Sender::default(),
             learned: watch::Sender::default(),
         }))
@@ -85,8 +80,7 @@ impl Road {
         if self.name.as_ref() == Some(&name) {
             return Ok(self);
         }
-        let whereabouts = Whereabouts { addresses: self.addresses(), place: self.place(), name: Some(name) };
-        Self::find(whereabouts, self.key).await.map(|(road, _)| road)
+        Self::to(Whereabouts { addresses: self.addresses(), place: self.place(), name: Some(name) }, self.key)
     }
 
     /// Looks for the hub again when the browser is online again, for as long as anybody needs it.
@@ -99,17 +93,7 @@ impl Road {
     }
 
     pub fn now(&self, is_large: bool) -> (Client, String) {
-        let state = self.state();
-        let client = match &state.afar {
-            Some(Afar { large, .. }) if is_large => large,
-            Some(Afar { http, .. }) => http,
-            None => &self.nowhere,
-        };
-        (client.clone(), HUB.into())
-    }
-
-    pub fn flow(&self, number: u64) -> Option<Flow> {
-        self.state().afar.as_ref().map(|afar| afar.way.flow(number))
+        (if is_large { &self.large } else { &self.http }.clone(), HUB.into())
     }
 
     pub fn is_away(&self) -> bool {
@@ -125,6 +109,7 @@ impl Road {
         self.state().place.clone()
     }
 
+    /// Never rings, because there is only one way.
     pub fn turned(&self) -> watch::Receiver<()> {
         self.turned.subscribe()
     }
@@ -137,15 +122,8 @@ impl Road {
         self.state_mut().addresses = all.to_vec();
     }
 
-    /// Remembers where the hub says it is to be found.
     pub fn learn_place(&self, place: Option<Place>) {
-        // Without one the hub does not want to be found any more, and this way ends with it.
-        let Some(place) = place else { return };
-        let mut state = self.state_mut();
-        if let Some(afar) = &state.afar {
-            afar.way.leads_to(place.clone());
-        }
-        state.place = Some(place);
+        self.state_mut().place = place;
     }
 
     /// What the hub should know this device by.
@@ -153,30 +131,13 @@ impl Road {
         self.name.as_ref()
     }
 
+    /// Somebody who is not signed in hears nothing about the home, not even its name.
     pub async fn look(self: &Arc<Self>) -> Result<HubInfo, Error> {
-        let _looks = self.looks.lock().await;
-        let known = self.state().afar.clone();
-        let is_new = known.is_none();
-        let afar = match known {
-            Some(afar) => {
-                afar.way.check().await.map_err(unreachable)?;
-                afar
-            }
-            None => self.go().await?,
-        };
-        let info = hello(&afar.http).await?;
-        if is_new {
-            self.state_mut().afar = Some(afar);
-            self.turned.send_replace(());
+        if self.name.is_some() {
+            return read(self.http.get(url(HUB, "/hub")).send().await?).await;
         }
-        Ok(info)
-    }
-
-    async fn go(&self) -> Result<Afar, Error> {
-        let (Some(name), Some(place)) = (&self.name, self.place()) else { return Err(Error::Unreachable) };
-        let way = Arc::new(Way::open(name.as_bytes(), place).await.map_err(unreachable)?);
-        let [http, large] = [(); 2].map(|()| client(Along(way.clone()), Trust::Only(self.key)));
-        Ok(Afar { http: http?, large: large?, way })
+        self.ways[0].check().await.map_err(unreachable)?;
+        Ok(HubInfo { name: String::new(), version: String::new(), claimed: true })
     }
 
     fn state(&self) -> RwLockReadGuard<'_, State> {
@@ -188,36 +149,31 @@ impl Road {
     }
 }
 
+/// What was open before the browser went offline is of no use after that, and it may take a while until that shows.
 async fn follow(road: Weak<Road>) {
-    let Ok(mut network) = Network::watch().await else { return };
-    while network.changed().await.is_ok() {
+    let Some(mut online) = Online::watch() else { return };
+    loop {
+        online.again().await;
         let Some(road) = road.upgrade() else { return };
+        for way in &road.ways {
+            way.hang_up().await;
+        }
         _ = road.look().await;
     }
 }
 
-/// There are no addresses to type here.
+/// The key of the hub that serves this page. Whoever signs in finds out whether it is the right one.
 pub(crate) async fn key_at(_: &str) -> Result<HubKey, Error> {
-    Err(Error::Unreachable)
-}
-
-/// Asks a hub that does not know this browser, to sign in there. What it says first is who it is, and the one who signs
-/// in finds out whether that is the right one.
-pub(crate) async fn to_sign_in(name: &AwayKey, place: Place) -> Result<(Client, LearnedKey), Error> {
-    let way = Way::to_sign_in(name.as_bytes(), place).await.map_err(unreachable)?;
     let learned = LearnedKey::default();
-    Ok((client(Along(way.into()), Trust::Learn(learned.clone()))?, learned))
+    way(Trust::Learn(learned.clone()), None)?.check().await.map_err(unreachable)?;
+    learned.get().ok_or(Error::Protocol)
 }
 
-async fn hello(http: &Client) -> Result<HubInfo, Error> {
-    read(http.get(url(HUB, "/hub")).send().await?).await
+fn way(trust: Trust, name: Option<AwayKey>) -> Result<Arc<Way>, Error> {
+    Way::new(Page, trust, name).map(Arc::new).map_err(|_| Error::Protocol)
 }
 
-fn client(dial: impl Dial, trust: Trust) -> Result<Client, Error> {
-    Ok(Client::new(dial, client_config(trust).map_err(|_| Error::Protocol)?))
-}
-
-fn unreachable(error: hub_away::AwayError) -> Error {
+fn unreachable(error: hub_web_way::WayError) -> Error {
     tracing::debug!(%error, "the hub does not answer");
     Error::Unreachable
 }
@@ -227,17 +183,5 @@ struct Along(Arc<Way>);
 impl Dial for Along {
     fn dial(&self) -> BoxFuture<'_, io::Result<Box<dyn Stream>>> {
         async { Ok(Box::new(self.0.stream().await.map_err(io::Error::other)?) as _) }.boxed()
-    }
-
-    fn is_silent(&self) {
-        self.0.hang_up();
-    }
-}
-
-struct Nowhere;
-
-impl Dial for Nowhere {
-    fn dial(&self) -> BoxFuture<'_, io::Result<Box<dyn Stream>>> {
-        async { Err(io::ErrorKind::HostUnreachable.into()) }.boxed()
     }
 }

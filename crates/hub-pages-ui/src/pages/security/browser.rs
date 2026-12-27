@@ -4,7 +4,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, Errand, HubForm};
-use hub_client::approval::Request;
+use hub_client::Browser;
 use hub_ui::{ActiveStyle, Asked, Button, Field, StyledText, close_dialog, dialog_buttons, open_dialog};
 
 /// As many letters as a code has, without the line in the middle.
@@ -16,7 +16,7 @@ struct SignInOnBrowser {
     code: Entity<InputState>,
     errand: Errand,
     /// The browser that shows the code.
-    found: Option<Request>,
+    found: Option<Browser>,
 }
 
 pub(super) fn sign_in_on_browser(page: SharedString, window: &mut Window, cx: &mut App) {
@@ -58,8 +58,7 @@ impl SignInOnBrowser {
         let call = async move {
             match allows {
                 true => session.allow_browser(browser).await,
-                // Whoever says no is done here, whether the browser hears of it or not.
-                false => Ok(_ = browser.deny().await),
+                false => session.deny_browser(browser).await,
             }
         };
         self.run(call, |_, (), window, cx| close_dialog(window, cx), window, cx);
@@ -85,23 +84,22 @@ impl SignInOnBrowser {
             .child(dialog_buttons(go_on, cancel, None, cx))
     }
 
-    fn asks_to_allow(&self, browser: &Request, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
+    fn asks_to_allow(&self, browser: &Browser, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let allow = Button::new("allow", "Allow")
             .primary()
             .on_click(cx.listener(|this, _, window, cx| this.answer(true, window, cx)));
         let deny =
             Button::new("deny", "Deny").on_click(cx.listener(|this, _, window, cx| this.answer(false, window, cx)));
         let words = format!(
-            "{} wants to sign in to your account. Only allow this if the browser shows the same number:",
-            browser.device().name
+            "{} wants to sign in to your account and will see everything that you see. Only allow this if you're using \
+             that browser yourself.",
+            browser.name()
         );
         div()
             .flex()
             .flex_col()
             .gap(px(18.))
-            .child(div().text_body(&style).child(words))
-            .child(div().flex().justify_center().text_display(&style).child(browser.digits().to_owned()))
+            .child(div().text_body(&cx.style()).child(words))
             .child(dialog_buttons(allow, deny, None, cx))
     }
 }
