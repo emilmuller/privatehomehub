@@ -234,6 +234,7 @@ impl Lanes<'_> {
             div()
                 .absolute()
                 .left(self.names() + px(x))
+                .whitespace_nowrap()
                 .text_fine(&style)
                 .text_color(style.colors.text_tertiary)
                 .child(words::time(moment))
