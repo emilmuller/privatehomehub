@@ -1,5 +1,8 @@
 // Runs the scripts of the page outside a browser, for `page.rs` and for the tests of the hub. The question comes as
-// JSON, `[what, ...with]`, and the answer goes out the same way. Bytes are base64url in both directions.
+// JSON, `[what, ...with]`, and the answer goes out the same way. Bytes are base64url in both directions. A long question
+// comes through the standard input, because an argument can't be longer than 32 KB on Windows.
+
+import { text } from "node:stream/consumers";
 
 import { layOut } from "../page/layout.js";
 import { pixels } from "../page/glimpse.js";
@@ -43,5 +46,5 @@ const answers = {
   },
 };
 
-const [what, ...given] = JSON.parse(process.argv[2]);
+const [what, ...given] = JSON.parse(process.argv[2] ?? (await text(process.stdin)));
 process.stdout.write(JSON.stringify(await answers[what](...given)));
