@@ -4,9 +4,11 @@
 use std::rc::Rc;
 
 use gpui_kit::base::motion::transition;
-use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{input::TextareaState, tooltip::Tooltip};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Div, Pixels, Posed, Role, SharedString, Window, div, px};
+use gpui_kit::{
+    App, Bounds, ClickEvent, Div, Entity, HitboxBehavior, Pixels, Posed, Role, SharedString, Window, canvas, div, px,
+};
 
 use crate::{
     ActiveStyle, Icon, Style,
@@ -24,9 +26,29 @@ pub fn writing_height(style: &Style) -> Pixels {
     style.metrics.tool_height
 }
 
-/// Puts `field` between the two buttons, which stay beside its last line.
-pub fn writing_bar(before: impl IntoElement, field: impl IntoElement, after: impl IntoElement) -> Div {
-    div().w_full().flex().items_end().gap(GAP).child(before).child(div().flex_1().min_w_0().child(field)).child(after)
+/// Puts `field` between the two buttons, which stay beside its last line. `text` is what somebody writes in it.
+pub fn writing_bar(
+    before: impl IntoElement,
+    (text, field): (&Entity<TextareaState>, impl IntoElement),
+    after: impl IntoElement,
+) -> Div {
+    let field = div().relative().flex_1().min_w_0().child(over_messages(text)).child(field);
+    div().w_full().flex().items_end().gap(GAP).child(before).child(field).child(after)
+}
+
+/// Lies between the field and the messages that go by behind it. A click is not for them, and the wheel only while all of
+/// the text is in view.
+fn over_messages(text: &Entity<TextareaState>) -> impl IntoElement {
+    let text = text.clone();
+    let covers = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+        window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
+        let text = text.read(cx);
+        let shown = text.input_bounds();
+        if text.content_height_f64() > shown.size.height.to_f64() {
+            window.insert_hitbox(shown, HitboxBehavior::BlockMouse);
+        }
+    };
+    canvas(covers, |_, (), _, _| {}).absolute().inset_0()
 }
 
 /// The glass that a field for a message is on. `there` is how much of it there is, from 0 to 1, for where the field stands
