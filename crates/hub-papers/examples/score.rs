@@ -303,6 +303,7 @@ fn known() -> Known {
                 words: vec![],
                 tasks: vec![],
                 open: vec![],
+                is_for_packing: false,
             })
             .into(),
         organizations: vec![],

@@ -247,6 +247,7 @@ mod tests {
                 "Shopping" => &["coffee", "saffron"],
                 _ => &[],
             }),
+            is_for_packing: false,
         };
         vec![
             list("Tasks", ListKind::Tasks, Audience::Private),

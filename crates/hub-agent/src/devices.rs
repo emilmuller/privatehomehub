@@ -25,7 +25,7 @@ use crate::{
 pub const DEVICES: &str = "Devices of this person";
 
 const WHERE_THEY_WRITE: &str = "\
-Each message says which device it was written on. Say so when something is on another one.";
+The hub shows the same on all of them. Each message says which one it was written on. Say so when a file is on another one.";
 
 const CHOOSING: &str = "\
 Name one in `computer` to do a part of the work there. Where you have no folder yet, you get one the first time. Stay where \
@@ -153,10 +153,10 @@ fn place_on(computer: &KnownComputer, talk: &Conversation) -> &'static str {
 fn of_screen(device: &Device, is_open: bool) -> String {
     let what = match device.kind {
         DeviceKind::Browser => {
-            "signed in only for now, maybe on someone else's device, so don't count it as one of the person's own. You can't \
-             work there"
+            "only shows the hub. It's signed in only for now, maybe on someone else's device, so don't count it as one of the \
+             person's own"
         }
-        DeviceKind::App | DeviceKind::Helper => "you can't work there",
+        DeviceKind::App | DeviceKind::Helper => "only shows the hub",
     };
     let state = if is_open { "the app is open" } else { "the app isn't open" };
     format!("- “{}” ({state}): {what}", device.name)
@@ -192,8 +192,8 @@ mod tests {
         assert!(names(vec![(safari(), false)]).is_empty());
         let all = names(vec![(phone(5), false), (safari(), true), (phone(2), true)]);
         assert_eq!(all.len(), 2, "the same phone counts once: {all:?}");
-        assert!(all[0].starts_with("- “Safari on iPhone” (the app is open): signed in only for now"), "{all:?}");
-        assert_eq!(all[1], "- “Emil's iPhone” (the app is open): you can't work there");
+        assert!(all[0].starts_with("- “Safari on iPhone” (the app is open): only shows the hub. It's signed in"), "{all:?}");
+        assert_eq!(all[1], "- “Emil's iPhone” (the app is open): only shows the hub");
     }
 
     #[test]

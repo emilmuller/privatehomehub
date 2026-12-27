@@ -146,7 +146,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: TO_DOS,
-        about: "lists on the page To-do, such as chores and shopping: add, assign, change, tick off",
+        about: "any list, such as chores, shopping or packing, on the page To-do: add, assign, change, tick off",
         tools: &[of(deeds::TO_DOS)],
         guides: &[],
         kinds: &["to_dos"],
@@ -286,7 +286,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: SCREENS,
-        about: "build new screens for the app: lists, trackers, plans, boards",
+        about: "build new screens for the app: trackers, plans, boards",
         tools: &[
             <screen::OpenScreen as Job>::NAME,
             <screen::SaveScreen as Job>::NAME,

@@ -690,6 +690,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("PUT", "/calendars/{id}", &[], r##"{"version":1,"name":"mine","color":"#000000"}"##),
     ("POST", "/calendars/{id}/share", &[], r#"{"audience":"home"}"#),
     ("POST", "/to-dos", &["to-dos"], r#"{"name":"in yours","list":"$id"}"#),
+    ("POST", "/to-dos/lists", &["calendar/events"], r#"{"audience":"private","name":"mine","event":"$id"}"#),
     ("POST", "/to-dos/{id}/tick", &[], r#"{"is_done":true}"#),
     ("POST", "/to-dos/{id}/judge", &[], r#"{"is_wrong":true}"#),
     ("POST", "/calendars/{id}/import?time_zone=UTC", &[], r#""BEGIN:VCALENDAR""#),

@@ -2402,7 +2402,7 @@ async fn it_knows_the_devices_and_where_somebody_writes() {
     until_idle(&emil.ai(), chat).await;
     let first = answers(&model.seen.lock()).pop().unwrap();
     assert!(Seen::text(first.last_message()).contains(", on “Emil's PC”]"), "{}", first.all());
-    assert!(first.all().contains("- “Emil's phone” (the app isn't open): you can't work there"), "{}", first.all());
+    assert!(first.all().contains("- “Emil's phone” (the app isn't open): only shows the hub"), "{}", first.all());
 
     let mut open = Box::pin(phone.ai().events());
     open.next().await.unwrap();
@@ -10667,6 +10667,17 @@ async fn the_assistant_adds_a_task_that_leads_back_to_its_source() {
     let (text, failed) = uses(&anna, "use_to_dos", remove).await;
     assert!(failed, "{text}");
     assert_eq!(emil.tasks_of(&event).await.unwrap().len(), 1);
+
+    // A whole list takes one step, and it goes on with it like with any other one.
+    let packing = json!({
+        "audience": "home", "name": "Lofoten", "kind": "packing", "starts": "2027-02-01", "ends": "2027-02-07",
+        "tasks": ["Sleeping bags", { "name": "Head torches", "notes": "With new batteries" }],
+    });
+    let (text, failed) = uses(&anna, "use_to_dos", deed("to_dos.make_list", packing)).await;
+    assert!(!failed, "{text}");
+    let (text, _) = uses(&emil, "use_to_dos", deed("to_dos.lists", json!({}))).await;
+    let line = text.lines().find(|line| line.contains("Lofoten")).unwrap_or_else(|| panic!("{text}"));
+    assert!(line.contains("sleeping bags") && line.contains("is_for_packing") && !text.contains("words"), "{text}");
 }
 
 /// The assistant writes down what the parents should know about a child, where the child and everyone else cannot see it.

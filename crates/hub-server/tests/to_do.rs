@@ -10,7 +10,7 @@ use hub_client::{
         calendar::{self, AgendaRequest, EventDetails, EventStatus, TaskRepeat, When},
         notices::{Does, Notice, PressNotice, TakeBack, Thing, ThingKind, Weight},
         screens::{Act, Doing, Form, Item, Look, Part, Screen, Touch, Widget},
-        to_dos::{Listed, NewTask, Source, TaskList},
+        to_dos::{Listed, NewList, NewListKind, NewTask, Source, TaskList},
     },
 };
 use jiff::{ToSpan, ZonedDateTime, civil::Time};
@@ -979,6 +979,66 @@ async fn what_somebody_changed_stays_as_it_is() {
 }
 
 /// The search and the wiki know a task, and not its list.
+/// Whoever makes a list elsewhere, such as the assistant, gets the same as on the page.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_list_is_made_at_once() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let screen = to_do(&emil).await.id;
+    let today = ZonedDateTime::now().date();
+    let home = emil.calendars().await.unwrap();
+    let home = home.into_iter().find(|calendar| calendar.audience == Audience::Home).unwrap().id;
+    let (first, last) = (today.saturating_add(20.days()), today.saturating_add(26.days()));
+    let trip = EventDetails {
+        calendar: home,
+        title: "Skiing".into(),
+        when: When::Days { first, last },
+        repeat: None,
+        location: "Hemsedal".into(),
+        notes: String::new(),
+        color: None,
+        icon: None,
+        busy: true,
+        status: EventStatus::Confirmed,
+        reminders: vec![],
+        people: vec![],
+        guests: None,
+        meeting: None,
+    };
+    let trip = emil.add_event(&trip).await.unwrap().id;
+    let who = anna.me().await.unwrap().person.id;
+    let task = |name: &str| NewTask { name: name.into(), ..NewTask::default() };
+    let new = NewList {
+        audience: Audience::Home,
+        name: "Skiing".into(),
+        kind: NewListKind::Packing,
+        tasks: vec![task("Skis"), NewTask { who: Some(who), ..task(" Sun cream ") }, task(" ")],
+        event: Some(trip),
+        starts: None,
+        ends: None,
+    };
+    let list = emil.make_task_list(&new).await.unwrap();
+    let there = Touch { state: json!({ "list": list }).as_object().unwrap().clone(), ..Touch::default() };
+    let look = anna.screen(screen, &there).await.unwrap();
+    assert_eq!(titles(&look), ["Skis", "Sun cream"]);
+    assert!(items(&look)[1].person.is_some());
+    let again = emil.make_task_list(&new).await.unwrap_err();
+    assert!(matches!(&again, Error::Refused(problem) if problem.title.starts_with("This trip has a packing list")));
+    let unknown = emil.make_task_list(&NewList { event: Some(Uuid::now_v7()), ..new.clone() }).await.unwrap_err();
+    assert!(matches!(&unknown, Error::Refused(problem) if problem.title.starts_with("There is no such trip")));
+
+    // Things can go on it later, but whatever comes up elsewhere does not belong there.
+    emil.add_task(&NewTask { list: Some(list), ..task("Gloves") }).await.unwrap();
+    assert_eq!(items(&anna.screen(screen, &there).await.unwrap()).len(), 3);
+    assert!(emil.task_lists().await.unwrap().iter().all(|one| one.id != list));
+
+    // What is private stays that way.
+    let own = NewList { audience: Audience::Private, name: "Gifts".into(), event: None, ..new };
+    let own = emil.make_task_list(&NewList { kind: NewListKind::Tasks, ..own }).await.unwrap();
+    assert!(emil.task_lists().await.unwrap().iter().any(|one| one.id == own && one.open.len() == 2));
+    assert!(anna.task_lists().await.unwrap().iter().all(|one| one.id != own));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_task_that_somebody_looks_for_is_on_its_list() {
     let hub = TestHub::start().await;

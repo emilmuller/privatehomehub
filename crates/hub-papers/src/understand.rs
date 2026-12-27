@@ -407,6 +407,7 @@ mod tests {
             words: vec![],
             tasks: vec![],
             open: vec![],
+            is_for_packing: false,
         };
         Known {
             today: date(2027, 1, 6),
