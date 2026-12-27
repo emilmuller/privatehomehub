@@ -231,9 +231,11 @@ pub fn around(text: &str, wanted: &[Wanted], worth: &[f32], length: usize) -> (S
         shown.push_str("… ");
     }
     let begin = shown.len();
+    // Words such as “the” are everywhere and tell nothing, unless somebody looks for nothing else.
+    let tells = |n: usize| wanted[n].is_open || !wanted[n].is_common || wanted.iter().all(|wanted| wanted.is_common);
+    let here = places.iter().filter(|(place, n)| place.start >= from && place.end <= to && tells(*n));
+    let mut marked = here.map(|(place, _)| place).peekable();
     // One space or one line break between two words, whatever it looks like in the original.
-    let mut marked =
-        places.iter().map(|(place, _)| place).filter(|place| place.start >= from && place.end <= to).peekable();
     let mut began = None;
     for (at, letter) in text[from..to].char_indices().map(|(at, letter)| (from + at, letter)) {
         if began.is_some_and(|(end, _)| at >= end)
