@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::{
     CalendarError, Calendars, Result, ics, invalid,
     items::{checked, like},
+    linked::{Linked, with_new},
     outside::host_of,
     store::{Change, Row, Store},
 };
@@ -70,7 +71,7 @@ impl Calendars {
             self.say_synced(&store, calendar, &address, problem, "The hub checks once an hour").await?;
             match looked {
                 Ok(Some(found)) => {
-                    if let Err(error) = take_over(&store, calendar, &address, found).await {
+                    if let Err(error) = take_over(&store, &self.linked, calendar, &address, found).await {
                         tracing::warn!("The followed calendar {calendar} cannot be saved: {error}");
                     }
                 }
@@ -143,11 +144,18 @@ impl Calendars {
 }
 
 /// Makes a calendar say what its file says.
-pub(crate) async fn take_over(store: &Store, calendar: Uuid, address: &str, found: Found) -> Result<()> {
+pub(crate) async fn take_over(
+    store: &Store,
+    linked: &Linked,
+    calendar: Uuid,
+    address: &str,
+    found: Found,
+) -> Result<()> {
     // Whoever keeps it does not decide when people here are reminded.
     let read = found.file.rows.into_iter().map(|row| Row { created_by: None, reminders: vec![], ..row }).collect();
     let changes = changes(calendar, store.events_of(calendar).await?, read);
     if !changes.is_empty() {
+        linked.follow(&with_new(&changes, &found.file.attached)).await?;
         store.apply(changes).await?;
     }
     store.looked(calendar, address, Ok(&found.seen)).await
