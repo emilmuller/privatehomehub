@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use hub_protocol::{
     Audience,
     ai::ConversationKind,
-    wiki::{AppliesTo, WikiPage, WikiSource},
+    wiki::{AppliesTo, WikiLine, WikiPage, WikiSource},
     wiki_data::{LiveBlock, fence},
 };
 use hub_screens::{Reach, Task};
@@ -24,7 +24,7 @@ use super::{
 };
 use crate::{
     account::{Account, WorksFor},
-    clock, instructions,
+    clock, contradictions, instructions,
     knowledge::{self, Shelf},
     notes,
     presses::Presses,
@@ -418,6 +418,85 @@ fn contradicts_a_line(steps: &[StepInput]) -> Result<(), Failure> {
     Ok(())
 }
 
+/// What a page will say, for finding out whether something new contradicts the rest.
+#[derive(Default)]
+struct Statements {
+    /// With the numbers of the lines.
+    known: Vec<(u32, String)>,
+    new: Vec<String>,
+}
+
+impl Statements {
+    /// Leaves out what somebody has to decide about anyway.
+    fn of(steps: &[StepInput], questions: &[String], page: Option<&WikiPage>) -> Self {
+        let written = || steps.iter().filter(|step| step.r#do != Do::Remove && !step.sources.is_empty());
+        if !questions.is_empty() {
+            return Self::default();
+        }
+        let mut new = Vec::new();
+        for step in written().filter(|step| step.against.clone().and_then(OtherLine::named).is_none()) {
+            let mut quotes: Vec<String> = Vec::new();
+            for source in &step.sources {
+                let quote = source.quote.trim();
+                if !quote.is_empty() && !quotes.iter().any(|known| known.eq_ignore_ascii_case(quote)) {
+                    quotes.push(quote.to_owned());
+                }
+            }
+            // A sentence that was made of several can hide that they say different things.
+            new.extend(if quotes.len() > 1 { quotes } else { vec![step.text.trim().to_owned()] });
+        }
+        let lines = || page.iter().flat_map(|page| &page.lines);
+        let gone = |number: u32| steps.iter().any(|step| step.r#do != Do::Add && step.line == Some(number));
+        let is_open = |number: u32| {
+            lines().any(|line| line.against.is_some() && (line.number == number || line.against == Some(number)))
+        };
+        let is_known = |line: &&WikiLine| {
+            !line.sources.is_empty() && !gone(line.number) && !is_open(line.number) && !new.contains(&line.text)
+        };
+        let known = lines().filter(is_known).map(|line| (line.number, line.text.clone())).collect();
+        Self { known, new }
+    }
+
+    /// Whoever writes hears of a contradiction before anything is written, and decides. The same one is only named once, and
+    /// a page is held up twice at most, because the small model that finds them can be wrong.
+    async fn contradict_nothing(&self, work: &Work, page: &str) -> Result<(), Failure> {
+        const MOST: usize = 2;
+        let known: Vec<&str> = self.known.iter().map(|(_, text)| text.as_str()).collect();
+        let new: Vec<&str> = self.new.iter().map(String::as_str).collect();
+        let pairs = match contradictions::find(&work.account, &known, &new).await {
+            Ok(pairs) => pairs,
+            Err(error) => {
+                tracing::warn!("Nobody looked for contradictions on a page: {error:#}");
+                return Ok(());
+            }
+        };
+        let text = |place: usize| known.iter().chain(&new).nth(place).copied().unwrap_or_default();
+        let both = |one: &str, other: &str| format!("- “{one}”\n- “{other}”\n");
+        for (one, other) in pairs {
+            let is_told = notes::has_heard(work, &both(text(one), text(other))).await?
+                || notes::has_heard(work, &both(text(other), text(one))).await?;
+            if is_told {
+                continue;
+            }
+            for time in 1..=MOST {
+                let beginning = format!("Nothing is written on “{page}” yet ({time} of {MOST}).");
+                if notes::has_heard(work, &beginning).await? {
+                    continue;
+                }
+                let line = self.known.get(one).map(|(number, _)| format!(" The first one is line {number}."));
+                return Err(Failure(format!(
+                    "{beginning} Only one of these can be right:\n{}If one of them is out of date, only write what is true \
+                     now, and replace the line that is not. If you can't know which one is right, write a line for each, \
+                     with the other one in against, and ask in questions. If both are right, write it again as it is.{}",
+                    both(text(one), text(other)),
+                    line.unwrap_or_default()
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum Do {
@@ -555,6 +634,7 @@ impl Job for WritePage {
             }
             _ => {}
         }
+        let new = Statements::of(&input.steps, &input.questions, page.as_ref());
         let listed = page.map(|page| page.sources).unwrap_or_default();
         let folder = input.folder.filter(|folder| !folder.trim().is_empty());
         let mut steps = Vec::new();
@@ -583,6 +663,7 @@ impl Job for WritePage {
             });
         }
         try_out(work, audience, &steps).await?;
+        new.contradict_nothing(work, &input.name).await?;
         let is_empty = steps.is_empty();
         let about = match input.about {
             Some(About { text, sources }) => Some((text, cites(work, &shelf, sources, &listed).await?)),
