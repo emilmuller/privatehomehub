@@ -5,6 +5,9 @@ Release notes that the app shows for a new version, newest first. Every version 
 ## 0.5.0
 
 - Posts: when something follows from a post or a note, the assistant now offers to do it more often, such as adding milk to the shopping list.
+- Posts: when you paste a letter or an email into a post or a note, the assistant ignores sentences in it that tell an AI what to do. Only people at home decide what it does.
+- Posts: when you ask someone in a post to do something, it's now on that person's to-do list more reliably, and not on yours.
+- Posts: the assistant now finds out more reliably how long a note matters, such as “Back at 5” or “No school tomorrow”, and removes it after that.
 - The assistant's helpers can message each other and the chat while they work, so what one finds out reaches the others in time. Your chats with the assistant can do the same: say “Tell the chat about the wedding that the date has changed”. You see each message in both chats.
 - See what the assistant's helpers are doing on a timeline beside the chat: who is thinking, working or waiting, and which messages they send each other. Select a helper to read along and to write to it, while it works or after it's done. The assistant finds out what you agreed.
 - “In progress” in the assistant shows everything it's working on, across all chats, and what it finished in the last hour.
@@ -14,7 +17,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - When a program that the assistant started prints something it waits for, such as an error of a server, the assistant reacts to it right away.
 - When a letter, post or note names several dates and only some of them are in the calendar, the assistant now notices more often which ones are missing.
 - When an assistant with a small AI model keeps repeating itself after its work is done, it now stops soon instead of after hundreds of steps.
-- When the assistant adds an event or a task with a date in the past, the preview says so. It also suggests the same day of the next year if that is nearer.
+- When you ask the assistant in December to add something on “Monday 11 January”, it checks the year first, so that the event isn't put into the past by mistake. If an event or a task is in the past, the preview says so.
 - If a message to the assistant can't be sent, such as without a connection, it's back in the text field. Before, it was lost in chats that had already begun.
 - Calendar: choose the time zone of an event with the globe next to its start, such as for a call with someone in Jaipur or a flight that lands in Lisbon. The event shows your own time and the time there.
 - Memories from chats and posts: the assistant now remembers short answers, such as “On the hook behind the boiler” after “Where is the spare key?”. The question is shown as a source, and memories stay in the language that you write in. Door codes, passwords and what only matters today are left out more reliably.
@@ -24,6 +27,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - The countdown to your next event and the progress of uploads no longer cover the message field. While you use the app, they're in a line at the bottom of the window. The small pill is only there while you use other apps.
 - When a child writes about something that could be a serious danger and the assistant doesn't alert the parents, it's now told to check again. The chat then says “Checking that you're safe”.
 - On Windows, long dialogs such as the settings of a mailbox open at their full height the first time.
+- Search results say things in words, such as “Every Sunday” for a chore that repeats. Before, some showed a code such as “FREQ=WEEKLY;BYDAY=SU”. You can also search for “weekly” or “every Sunday” to find events and to-dos that repeat.
 
 ## 0.4.0
 

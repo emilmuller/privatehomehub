@@ -17,7 +17,7 @@ use super::{
     place,
 };
 use crate::{
-    account::Account,
+    account::{Account, WorksFor},
     knowledge::{self, Shelf},
     tidy,
 };
@@ -31,7 +31,8 @@ pub struct SaveFieldInput {
     /// Only the value, the way people write it, and a day like 2026-03-04. Left out, the field is removed.
     #[serde(default)]
     value: Option<String>,
-    /// In one word what it is about, such as "car", if there is nothing with this name yet. It is made then.
+    /// In one word what it is about, such as "car", if there is nothing with this name yet. It is made then. Someone who
+    /// doesn't live here, a doctor's office and a company are contacts, so add those there instead, with their number.
     #[serde(default)]
     kind: Option<String>,
     /// Only the people of this conversation when left out.
@@ -162,6 +163,9 @@ async fn plan(work: &Work, input: &SaveFieldInput, audience: Audience) -> Result
     Ok((thing, planned))
 }
 
+/// The kinds of things that are contacts.
+const CONTACTS: &[&str] = &["person", "organization"];
+
 /// The one with this name, or a new one. Things that only others know of are not among them.
 async fn thing(account: &Account, there: &hub_home::Home, input: &SaveFieldInput) -> Result<Thing, Failure> {
     let (about, home) = (input.about.trim(), &account.home.home);
@@ -187,6 +191,18 @@ async fn thing(account: &Account, there: &hub_home::Home, input: &SaveFieldInput
     }
     match (&found[..], input.kind.as_deref().map(str::trim).filter(|kind| !kind.is_empty())) {
         ([thing], _) => Ok(thing.clone()),
+        // A field would have nowhere to go, because everything about them is in the contacts.
+        ([], Some(kind)) if CONTACTS.contains(&&*kind.to_lowercase()) => {
+            let how = match account.works_for {
+                WorksFor::Person { .. } => "Use contacts.add of use_people, or people.add for someone who lives here",
+                _ => {
+                    "Add them with change_data: a row in entities with the kind person or organization, and one with the same \
+                     id in people or organizations, which has columns for phone numbers and mail addresses. If someone who \
+                     lives here is missing, people add them by themselves, so save it with whatever else it is about"
+                }
+            };
+            Err(Failure(format!("There is no contact called “{about}” yet. {how}")))
+        }
         ([], Some(kind)) => {
             Ok(Thing { id: Uuid::now_v7(), kind: kind.to_lowercase(), name: about.to_owned(), table: None })
         }

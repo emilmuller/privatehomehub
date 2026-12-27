@@ -18,6 +18,7 @@ mod computers;
 mod consents;
 mod context;
 mod contradictions;
+mod copied;
 mod copies;
 mod danger;
 pub mod decisions;
@@ -72,6 +73,7 @@ mod replaced;
 mod routes;
 mod saved;
 mod secrecy;
+mod sentences;
 mod settings;
 mod show;
 mod spending;
@@ -798,7 +800,7 @@ impl Agents {
         // Searching the web would tell others what is in the request.
         let alone = |one: Candidate| Candidate { model: Model { web_search: false, ..one.model }, ..one };
         let line: Vec<_> = line.into_iter().map(alone).collect();
-        let answer = self.0.shared.few_words(&line, "few words", occasion, system, Message::user(facts)).await;
+        let answer = self.0.shared.few_words(&line, "few words", occasion, system, Asks::without_chance(facts)).await;
         answer.ok().filter(|text| !text.is_empty())
     }
 

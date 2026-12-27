@@ -10,6 +10,12 @@ pub fn count(number: u64) -> String {
     groups.collect::<Vec<_>>().join(",")
 }
 
+/// Any number the way people write it down, such as `3480` or `12.5`, and not as `3480.0`.
+pub fn plain(number: f64) -> String {
+    let digits = format!("{number:.6}");
+    digits.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
 /// What something cost, such as `$1.20`.
 pub fn dollars(amount: f64) -> String {
     money(amount, "USD")
@@ -58,6 +64,11 @@ mod tests {
         assert_eq!([0, 999, 1000, 1_234_567].map(count).join(" "), "0 999 1,000 1,234,567");
         assert_eq!(many(1, "photo", "photos"), "1 photo");
         assert_eq!(many(12_431, "photo", "photos"), "12,431 photos");
+    }
+
+    #[test]
+    fn a_number_has_no_more_digits_than_it_needs() {
+        assert_eq!([3480., 12.5, -0.1 - 0.2, 59.9138, 0.].map(plain).join(" "), "3480 12.5 -0.3 59.9138 0");
     }
 
     #[test]
