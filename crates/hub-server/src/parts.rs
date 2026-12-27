@@ -309,6 +309,7 @@ impl App {
             files.clone(),
             calendars.clone(),
             to_dos.clone(),
+            contacts.clone(),
             with_ai::letter_reader(agents.clone()),
         );
         let mail = Mail::new(hub_mail::Setup {
@@ -348,6 +349,7 @@ impl App {
             calendars: calendars.clone(),
             weather: weather.clone(),
             notices: notices.clone(),
+            live: live.clone(),
             has_ai: has_ai(&agents),
             ask: with_ai::day_reader(agents.clone()),
         });

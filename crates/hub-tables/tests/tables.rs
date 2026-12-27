@@ -234,7 +234,13 @@ async fn anything_can_have_new_fields() {
     let plate = write(car, "Registration", "AB 12345").await.unwrap();
     assert_eq!(plate, at("cars", "registration", None, "AB 12345"));
     // The next one of its kind goes into the same table, but nobody comes to live here this way.
-    let new = |kind: &str| Thing { id: Uuid::now_v7(), kind: kind.into(), name: "The other".into(), table: None };
+    let new = |kind: &str| Thing {
+        id: Uuid::now_v7(),
+        kind: kind.into(),
+        name: "The other".into(),
+        table: None,
+        is_at_home: false,
+    };
     let plan = async |thing: Thing| {
         let new = NewField { title: "Color".into(), is: Some("Red".into()), ..NewField::default() };
         hub_tables::plan(&mut *home.connection().await.unwrap(), home, &thing, &new).await
@@ -249,7 +255,18 @@ async fn anything_can_have_new_fields() {
     let open = async || everywhere::table(&homes, "people", &TableView::default(), OSLO).await.unwrap();
     let table = open().await;
     let own: Vec<(&str, bool)> = table.columns.iter().map(|column| (column.title.as_str(), column.is_own)).collect();
-    let expected = [("Name", false), ("Birthday", false), ("Shoe size", true), ("Passport expires", true)];
+    let expected = [
+        ("Name", false),
+        ("Birthday", false),
+        ("At home", false),
+        ("About", false),
+        ("Shoe size", true),
+        ("Passport expires", true),
+        ("Phones", false),
+        ("Emails", false),
+        ("Addresses", false),
+        ("Links", false),
+    ];
     assert_eq!(own, expected);
     assert!(!table.can_change && table.can_add_columns);
     let listed = everywhere::tables(&homes).await.unwrap();
@@ -376,10 +393,13 @@ async fn everybody_sees_a_table_once() {
     let people = async |view: TableView| kit.all_of("people", view).await;
     let table = people(TableView::default()).await;
     let titles: Vec<&str> = table.columns.iter().map(|column| column.title.as_str()).collect();
-    assert_eq!(titles, ["Name", "Birthday", "Shoe size", "Swims", "Number"]);
+    let added = titles.iter().filter(|title| ["Shoe size", "Swims", "Number"].contains(title));
+    assert_eq!(added.collect::<Vec<_>>(), [&"Shoe size", &"Swims", &"Number"]);
+    assert!(titles.contains(&"At home") && !titles.contains(&"Stands in"));
     assert_eq!(rows(&table, &[0]), ["private Ada", "home Leo", "home mia"]);
     assert!(table.is_about_things && table.count == 3 && table.of == BOTH && table.card.rows == 3);
-    let [size, swims, number] = [2, 3, 4].map(|at| &table.rows[1].cells[at]);
+    let [size, swims, number] = ["Shoe size", "Swims", "Number"]
+        .map(|title| &table.rows[1].cells[titles.iter().position(|one| *one == title).unwrap()]);
     assert_eq!((size.reads(), size.of, size.others.len()), ("34", None, 1));
     assert_eq!((size.others[0].reads(), size.others[0].of), ("35", Some(Audience::Private)));
     assert_eq!(

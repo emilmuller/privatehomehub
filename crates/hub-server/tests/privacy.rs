@@ -140,12 +140,20 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) -> Shareable {
         "when": { "type": "times", "start": soon(1), "end": soon(2), "time_zone": ZONE },
     });
     who.does("POST", &format!("/calendar/events?time_zone={ZONE}"), event).await;
+    let (person, organization) = (Uuid::now_v7(), Uuid::now_v7());
     let contact = json!({
-        "id": Uuid::now_v7(), "audience": of, "name": format!("Contact {word}"), "about": format!("Knows {word}"),
+        "id": person, "audience": of, "name": format!("Contact {word}"), "about": format!("Knows {word}"),
         "phones": [{ "value": format!("+47 {word}") }],
         "emails": [{ "value": format!("{word}@people.example") }], "addresses": [], "links": [],
     });
-    who.does("POST", "/contacts", contact).await;
+    who.does("PUT", &format!("/contacts/{person}"), contact).await;
+    let clinic = json!({
+        "id": organization, "is": "organization", "audience": of, "name": format!("Clinic {word}"),
+        "hours": format!("Monday {word}"), "phones": [], "emails": [], "addresses": [], "links": [],
+    });
+    who.does("PUT", &format!("/contacts/{organization}"), clinic).await;
+    let belongs = format!("/contacts/{organization}/people/{person}");
+    who.does("PUT", &belongs, json!({ "role": format!("Doctor {word}") })).await;
     let field = json!({ "of": of, "title": format!("Field {word}"), "is": format!("It is {word}") });
     who.does("PUT", &format!("/things/{child}/fields"), field).await;
     let place = json!({
@@ -699,6 +707,8 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         &["contacts"],
         r#"{"id":"$id","audience":"home","name":"mine","phones":[],"emails":[],"addresses":[],"links":[]}"#,
     ),
+    ("PUT", "/contacts/{id}/people/{person}", &[], r#"{"role":"mine"}"#),
+    ("PUT", "/people/{id}/at-home", &["contacts"], r#"{"at_home":true}"#),
     ("PUT", "/things/{id}/fields", &[], r#"{"of":"home","title":"mine","is":"mine"}"#),
     ("PUT", "/contacts/{id}/picture/found", &[], r#"{"page":"https://quokka.example/team"}"#),
     ("PUT", "/places/{id}/shown", &[], r#"{"clock":true,"weather":true}"#),
@@ -914,8 +924,11 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
 ];
 
 /// People look after others, let them in and out and choose who is in a group, so these change something of somebody
-/// else on purpose. Other tests look at who may.
+/// else on purpose. Other tests look at who may. Only whoever sees somebody can say that they belong to this home.
 fn is_about_people(way: &Way) -> bool {
+    if way.path == "/people/{id}/at-home" {
+        return false;
+    }
     ["/people", "/auth", "/circles", "/setup", "/emergency-access", "/restore-points", "/hub", "/backups", "/devices"]
         .iter()
         .any(|start| way.path.starts_with(start))

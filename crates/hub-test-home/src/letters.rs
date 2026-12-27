@@ -178,6 +178,14 @@ pub fn sorted(letter: &str) -> Value {
             "title": "Electricity for December",
             "sender": "Nordlys Energy",
             "summary": "1,102 kWh for 1,284.00 kr, to pay by 14 January.",
+            "organization": {
+                "name": "Nordlys Energy",
+                "about": "Our electricity",
+                "phones": ["+47 00 00 05 40"],
+                "email": "invoice@nordlys-energy.example",
+                "hours": "Mon–Fri 08:00–16:00",
+                "customer_number": "4471 208",
+            },
             "things": [{
                 "kind": "reminder",
                 "title": "Pay 1,284 kr to Nordlys Energy",

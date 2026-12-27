@@ -2,21 +2,23 @@
 
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px};
+use gpui_kit::{Anchor, App, ClickEvent, ClipboardItem, Context, Div, Entity, Pixels, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, ask_relation, did_not_work, failure, online, visible_to};
 use hub_client::{
     Error, Session,
     protocol::{
         Audience, clean_name,
-        contacts::{CONTACTS, Contact, Contacts, Introduce, KNOWN, Way, Ways},
+        contacts::{CONTACTS, Contact, Contacts, Introduce, Is, KNOWN, Way, Ways},
         mail::Party,
     },
 };
+use hub_files_ui::choose_photo;
 use hub_mail_ui::write_mail_to;
 use hub_map_ui::{Wish, show_on_map};
 use hub_ui::{
-    ActiveStyle, Button, Field, FormGroup, Icon, Link, LongField, Notice, Picked, Reachable, StyledText, Tone,
-    close_dialog, dialog_buttons, dialog_content, form_block, form_clickable, menu, open_one_beside, smooth,
+    ActiveStyle, Avatar, Button, Changeable, Choice, Face, Field, FormGroup, Icon, Link, LongField, Notice,
+    ORGANIZATION, Picked, Reachable, StyledText, Tone, close_dialog, dialog_buttons, dialog_content, form_block,
+    form_clickable, menu, open_one_beside, smooth,
 };
 use hub_views::people::known_as;
 use uuid::Uuid;
@@ -116,6 +118,13 @@ pub fn all(ways: &Ways) -> impl Iterator<Item = &Way> {
     Kind::ALL.into_iter().flat_map(|kind| kind.of(ways))
 }
 
+/// Stands where nobody has added anything.
+pub fn none_yet(cx: &App) -> Div {
+    let style = cx.style();
+    let words = div().text_body(&style).text_color(style.colors.text_secondary);
+    form_block().child(words.child("No phone number or email yet."))
+}
+
 /// One row of a group for each. A click uses it, and a button beside it copies it.
 pub fn lines(name: &str, ways: &Ways, cx: &App) -> Vec<Div> {
     let all = Kind::ALL.into_iter().flat_map(|kind| kind.of(ways).iter().map(move |way| (kind, way)));
@@ -196,18 +205,23 @@ pub fn relation_link(id: Uuid, name: SharedString, contacts: &Contacts) -> Link 
 
 /// Whose they are.
 pub enum Whose {
-    /// Somebody outside the home, who may be new.
+    /// Somebody outside the home or an organization, who may be new.
     Contact(Contact),
     /// Somebody who lives here.
     Person { id: Uuid, name: SharedString, ways: Ways },
 }
 
-/// What only contacts have.
+/// What only those have who don't live here.
 struct About {
     contact: Contact,
+    /// Whether nobody has saved them yet.
+    is_new: bool,
+    /// The one that they get, if somebody has chosen one while adding them. The others have a page for that.
+    picture: Option<(Vec<u8>, Face)>,
     name: Entity<InputState>,
     words: Entity<TextareaState>,
     born: Entity<InputState>,
+    hours: Entity<TextareaState>,
 }
 
 struct Line {
@@ -215,6 +229,11 @@ struct Line {
     label: Entity<InputState>,
     value: Entity<InputState>,
 }
+
+/// What a click on a picture does.
+pub const ADD_PICTURE: &str = "Add picture";
+pub const CHANGE_PICTURE: &str = "Change picture";
+const PICTURE: Pixels = px(76.);
 
 /// The window in which people write down how to reach somebody.
 pub struct Form {
@@ -225,26 +244,37 @@ pub struct Form {
     trouble: Option<SharedString>,
 }
 
-/// Opens it. For a new contact it has an empty name.
-/// Somebody who is not among the contacts yet, but whose card somebody has got.
+/// Somebody whom the hub doesn't know yet, but whose card somebody has got.
 pub fn add_from_card(contact: Contact, window: &mut Window, cx: &mut App) {
-    let key = format!("contact:{}", contact.id);
-    let make = move |window: &mut Window, cx: &mut App| cx.new(|cx| Form::new(Whose::Contact(contact), window, cx));
-    open_one_beside(key, "Add contact", px(480.), make, window, cx);
+    open(format!("contact:{}", contact.id), add_words(contact.is), Whose::Contact(contact), true, window, cx);
 }
 
+/// Opens the window. Somebody new has an empty name.
 pub fn edit(whose: Whose, window: &mut Window, cx: &mut App) {
+    let is_new = matches!(&whose, Whose::Contact(contact) if contact.name.is_empty());
     let (key, title) = match &whose {
-        Whose::Contact(contact) if contact.name.is_empty() => ("new".to_owned(), "Add contact".to_owned()),
-        Whose::Contact(contact) => (contact.id.to_string(), "Edit contact".to_owned()),
+        Whose::Contact(contact) if is_new => (format!("new:{}", contact.is.kind()), add_words(contact.is).to_owned()),
+        Whose::Contact(contact) => (contact.id.to_string(), format!("Edit {}", contact.is.kind())),
         Whose::Person { id, name, .. } => (id.to_string(), format!("Contact details of {name}")),
     };
-    let make = move |window: &mut Window, cx: &mut App| cx.new(|cx| Form::new(whose, window, cx));
-    open_one_beside(format!("contact:{key}"), title, px(480.), make, window, cx);
+    open(format!("contact:{key}"), title, whose, is_new, window, cx);
+}
+
+fn open(key: String, title: impl Into<SharedString>, whose: Whose, is_new: bool, window: &mut Window, cx: &mut App) {
+    let make = move |window: &mut Window, cx: &mut App| cx.new(|cx| Form::new(whose, is_new, window, cx));
+    open_one_beside(key, title, px(480.), make, window, cx);
+}
+
+/// What the button for a new one says, and the window that it opens.
+pub fn add_words(is: Is) -> &'static str {
+    match is {
+        Is::Person => "Add person",
+        Is::Organization => "Add organization",
+    }
 }
 
 impl Form {
-    fn new(whose: Whose, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(whose: Whose, is_new: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (id, ways, contact) = match whose {
             Whose::Contact(contact) => (contact.id, contact.ways.clone(), Some(contact)),
             Whose::Person { id, ways, .. } => (id, ways, None),
@@ -259,11 +289,19 @@ impl Form {
             About {
                 name: line(contact.name.clone(), "Add name", window, cx),
                 words: cx.new(|cx| {
-                    TextareaState::new(window, cx)
-                        .placeholder("Such as “Leo's dentist, closed on Fridays”")
-                        .default_value(contact.about.clone())
+                    let example = match contact.is {
+                        Is::Person => "Such as “Leo's coach” or “lives next door”",
+                        Is::Organization => "Such as Leo's dentist",
+                    };
+                    TextareaState::new(window, cx).placeholder(example).default_value(contact.about.clone())
                 }),
                 born: line(born.unwrap_or_default(), A_DAY, window, cx),
+                hours: cx.new(|cx| {
+                    let hours = TextareaState::new(window, cx).placeholder("Mon–Fri 08:00–16:00");
+                    hours.default_value(contact.hours.clone())
+                }),
+                is_new,
+                picture: None,
                 contact,
             }
         });
@@ -274,7 +312,11 @@ impl Form {
             }
         }
         // What nearly everybody has.
-        for kind in [Kind::Phone, Kind::Email] {
+        let usual: &[Kind] = match this.is() {
+            Is::Person => &[Kind::Phone, Kind::Email],
+            Is::Organization => &Kind::ALL,
+        };
+        for &kind in usual {
             if ways.is_empty() {
                 this.add(kind, Way::default(), window, cx);
             }
@@ -284,6 +326,10 @@ impl Form {
             window.defer(cx, move |window, cx| first.update(cx, |field, cx| field.focus(window, cx)));
         }
         this
+    }
+
+    fn is(&self) -> Is {
+        self.about.as_ref().map_or(Is::Person, |about| about.contact.is)
     }
 
     fn listen(field: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>) {
@@ -323,10 +369,15 @@ impl Form {
             None => online(cx, async move { session.save_ways(id, &ways).await.map(|()| true) }),
             Some(about) => {
                 let Ok(name) = clean_name(&about.name.read(cx).value()) else { return };
-                let born = about.born.read(cx).value().trim().to_owned();
-                let words = about.words.read(cx).value().trim().to_owned();
-                let contact = Contact { name, about: words, ways, ..about.contact.clone() };
-                online(cx, save(session, contact, born))
+                let born = match about.contact.is {
+                    Is::Person => about.born.read(cx).value().trim().to_owned(),
+                    Is::Organization => String::new(),
+                };
+                let text = |field: &Entity<TextareaState>| field.read(cx).value().trim().to_owned();
+                let (words, hours) = (text(&about.words), text(&about.hours));
+                let contact = Contact { name, about: words, hours, ways, ..about.contact.clone() };
+                let picture = about.picture.as_ref().map(|(jpeg, _)| jpeg.clone());
+                online(cx, save(session, contact.clean(), born, picture))
             }
         };
         (self.busy, self.trouble) = (true, None);
@@ -335,7 +386,13 @@ impl Form {
             this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match answer {
-                    Ok(true) => close_dialog(window, cx),
+                    Ok(true) => {
+                        close_dialog(window, cx);
+                        // Whoever is new is there to see, wherever somebody added them.
+                        if this.about.as_ref().is_some_and(|about| about.is_new) {
+                            super::show_outside(this.id, cx);
+                        }
+                    }
                     Ok(false) => this.trouble = Some(NO_DAY.into()),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
@@ -363,14 +420,46 @@ impl Form {
             .child(Button::icon_only(("remove", index), Icon::Close, "Remove").on_click(remove))
     }
 
-    /// Who somebody outside the home is.
-    fn who(&self, about: &About) -> FormGroup {
-        FormGroup::new()
+    /// Who they are, with a place for a picture beside the name of somebody new.
+    fn who(&self, about: &About, cx: &mut Context<Self>) -> Div {
+        let who = FormGroup::new()
             .child(Field::new(&about.name, "Name").disabled(self.busy))
-            .child(LongField::new(&about.words, "Description (optional)").height(px(48.)))
+            .child(LongField::new(&about.words, "Description (optional)").height(px(48.)));
+        let row = div().flex().items_center().gap(px(16.));
+        row.children(about.is_new.then(|| Self::picture(about, cx))).child(div().flex_1().min_w_0().child(who))
     }
 
-    /// When they were born, and who sees all of it.
+    /// The picture that somebody new gets.
+    fn picture(about: &About, cx: &mut Context<Self>) -> Changeable {
+        let name = SharedString::from(about.name.read(cx).value().trim().to_owned());
+        let round = if about.contact.is == Is::Organization { ORGANIZATION } else { 0.5 };
+        let face = about.picture.as_ref().map(|(_, face)| face.clone());
+        let draw = move |size: Pixels| {
+            let avatar = Avatar::new(name.clone()).size(size).round(round);
+            if let Some(face) = face.clone() { avatar.showing(face) } else { avatar }
+        };
+        let words = if about.picture.is_some() { CHANGE_PICTURE } else { ADD_PICTURE };
+        let (shown, this) = (draw(PICTURE), cx.weak_entity());
+        let choose = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            let (draw, this) = (draw.clone(), this.clone());
+            let take = move |jpeg: Vec<u8>, cx: &mut App| match Face::new(&jpeg) {
+                Ok(face) => {
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(about) = &mut this.about {
+                            about.picture = Some((jpeg, face));
+                        }
+                        cx.notify();
+                    });
+                }
+                Err(error) => tracing::warn!(%error, "a photo that was just made cannot be read"),
+            };
+            let now = move |size: Pixels, _: &App| draw(size).into_any_element();
+            choose_photo(words, round, now, take, window, cx);
+        };
+        Changeable::new("picture", words, shown, choose).round(round)
+    }
+
+    /// When they were born or when they are open, and who sees all of it.
     fn more(&self, about: &About, cx: &mut Context<Self>) -> FormGroup {
         let choose = cx.listener(|this, audience: &Audience, _, cx| {
             if let Some(about) = &mut this.about {
@@ -379,28 +468,57 @@ impl Form {
             cx.notify();
         });
         let choose = move |audience, window: &mut Window, cx: &mut App| choose(&audience, window, cx);
-        // For one that is there already, that has a place of its own.
-        let is_new = about.contact.name.is_empty();
-        let whose = is_new.then(|| visible_to("audience", about.contact.audience, cx, choose));
-        let born = Field::new(&about.born, "Birthday (optional)").disabled(self.busy);
-        FormGroup::new().child(born.hint("Shown in the Birthdays calendar")).children(whose)
+        let is = about.contact.is;
+        let only = match is {
+            Is::Person => {
+                let born = Field::new(&about.born, "Birthday (optional)").disabled(self.busy);
+                born.hint("Shown in the Birthdays calendar").into_any_element()
+            }
+            Is::Organization => {
+                LongField::new(&about.hours, "Opening hours (optional)").height(px(48.)).into_any_element()
+            }
+        };
+        let last = match about.is_new {
+            true => visible_to("audience", about.contact.audience, cx, choose),
+            // For one that is there already, that has a place of its own. But a file or the assistant can have taken a
+            // company for a person.
+            false => {
+                let this = cx.weak_entity();
+                let kinds = [Is::Person, Is::Organization];
+                let options = ["Person", "Organization"].map(Picked::from).to_vec();
+                let now = kinds.iter().position(|one| *one == is);
+                Choice::new("kind", options, now).label("Kind").on_pick(move |index, _, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(about) = &mut this.about {
+                            about.contact.is = kinds[index];
+                        }
+                        cx.notify();
+                    });
+                })
+            }
+        };
+        FormGroup::new().child(only).child(last)
     }
 }
 
 /// Whether the birthday is one. Nothing is saved otherwise.
-async fn save(session: Session, mut contact: Contact, born: String) -> Result<bool, Error> {
+async fn save(session: Session, mut contact: Contact, born: String, picture: Option<Vec<u8>>) -> Result<bool, Error> {
     contact.birthday = if born.is_empty() { None } else { session.read_birthday(born.clone()).await? };
     if contact.birthday.is_none() && !born.is_empty() {
         return Ok(false);
     }
-    session.save_contact(&contact).await.map(|()| true)
+    session.save_contact(&contact).await?;
+    if let Some(picture) = picture {
+        session.choose_contact_picture(contact.id, picture).await?;
+    }
+    Ok(true)
 }
 
 impl Render for Form {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let about = self.about.take();
         let (who, more) =
-            (about.as_ref().map(|about| self.who(about)), about.as_ref().map(|about| self.more(about, cx)));
+            (about.as_ref().map(|about| self.who(about, cx)), about.as_ref().map(|about| self.more(about, cx)));
         self.about = about;
         let lines = std::mem::take(&mut self.lines);
         let shown: Vec<_> = lines.iter().enumerate().map(|(index, line)| self.line(index, line, cx)).collect();

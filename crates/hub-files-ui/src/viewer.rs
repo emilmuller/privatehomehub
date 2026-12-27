@@ -26,7 +26,7 @@ use hub_app::{
 use hub_client::{
     Error, Session, Topic,
     protocol::{
-        Album, Audience, Destination, Face, File, FileDetails, Location, NewTag, Tag, Tagged, WallPhoto, Within,
+        Album, Audience, Destination, Face, File, FileDetails, Location, NewTag, Tag, WallPhoto, Within,
         contacts::CONTACTS, homes::FILES, search::Named,
     },
 };
@@ -1533,10 +1533,6 @@ impl Viewer {
         let style = cx.style();
         let c = &style.colors;
         let id = tag.id;
-        let at_home = match tag.tag.who {
-            Tagged::Person(id) => Some(id),
-            _ => None,
-        };
         let who = Named::thing(tag.tag.who.id());
         let seen_by = tag.seen_by.map(|audience| AccessChip::new("tag-access", who, audience).icon_only());
         div()
@@ -1552,7 +1548,7 @@ impl Viewer {
             .bg(c.control)
             .border_1()
             .border_color(c.control_border)
-            .child(Avatar::new(tag.tag.name.clone()).of(at_home).size(LEAST_FACE))
+            .child(Avatar::new(tag.tag.name.clone()).of(tag.tag.who.id()).size(LEAST_FACE))
             .child(div().text_body(&style).child(match tag.confirmed {
                 true => tag.tag.name.clone(),
                 false => format!("{}?", tag.tag.name),

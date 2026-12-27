@@ -1,6 +1,6 @@
 //! Everything there is to know about the days ahead of one person, collected once and then only looked at.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use hub_notice::Asked;
 use hub_protocol::{
@@ -17,6 +17,8 @@ use crate::nature::Nature;
 /// Younger than this, somebody has to be taken where they are going, unless the family says something else.
 const LITTLE: i32 = 12;
 const GROWN_UP: i32 = 18;
+/// From this age on they may stay at home for some days while everyone else is away.
+const ALONE: i32 = 16;
 
 pub struct Known {
     pub asked: Asked,
@@ -111,6 +113,11 @@ impl Plan {
         self.audience != Audience::Home
     }
 
+    /// Who can see it. In a calendar for everyone at home there can be something that only one of them knows.
+    pub fn seen_by(&self) -> Audience {
+        self.it.audience.unwrap_or(self.audience)
+    }
+
     pub fn is_timed(&self) -> bool {
         matches!(self.it.when, When::Times { .. })
     }
@@ -161,6 +168,28 @@ impl Known {
     pub fn is_grown_up(&self, person: &Somebody) -> bool {
         let is_child = !person.has_account || !person.carers.is_empty();
         !is_child && person.age(self.asked.today()).is_none_or(|age| age >= GROWN_UP)
+    }
+
+    /// Those who are not grown up yet, also if they have an account.
+    pub fn children(&self) -> impl Iterator<Item = &Somebody> {
+        let is_child = |person: &&Somebody| match person.age(self.asked.today()) {
+            Some(age) => age < GROWN_UP,
+            None => !person.has_account || !person.carers.is_empty(),
+        };
+        self.people.iter().filter(is_child)
+    }
+
+    /// The children who are not at home either when no grown-up is.
+    pub fn come_along(&self) -> impl Iterator<Item = &Somebody> {
+        self.children().filter(|child| child.age(self.asked.today()).is_none_or(|age| age < ALONE))
+    }
+
+    /// The grown-ups who live here. A grandmother with an account does not. Those who look after somebody do.
+    pub fn at_home(&self) -> Vec<Uuid> {
+        let carers: HashSet<Uuid> = self.people.iter().flat_map(|person| person.carers.iter().copied()).collect();
+        let is_here =
+            |person: &&Somebody| self.is_grown_up(person) && (carers.is_empty() || carers.contains(&person.id));
+        self.people.iter().filter(is_here).map(|person| person.id).collect()
     }
 
     /// Whether somebody has to take them where they are going.

@@ -143,6 +143,16 @@ impl Answer {
         for detail in delta["reasoning_details"].as_array().into_iter().flatten() {
             self.add_detail(detail);
         }
+        // Mistral sends a list as long as thoughts are in there.
+        let chunks = delta["content"].as_array().into_iter().flatten();
+        for (thoughts, text) in chunks.map(|chunk| (&chunk["thinking"], chunk["text"].as_str().unwrap_or_default())) {
+            let thought: String =
+                thoughts.as_array().into_iter().flatten().filter_map(|thought| thought["text"].as_str()).collect();
+            if thoughts.is_array() {
+                self.thoughts_as = Some("content");
+            }
+            self.add(thought, text.into(), on_piece);
+        }
         let (thought, text) = self.marked.sort(delta["content"].as_str().unwrap_or_default());
         self.add(thought, text, on_piece);
         for (position, call) in delta["tool_calls"].as_array().into_iter().flatten().enumerate() {
@@ -211,10 +221,16 @@ impl Answer {
 
     fn end(mut self, model: &Model) -> Result<Reply> {
         let mut own = Vec::new();
-        if !self.details.is_empty() {
-            own.push(json!({ "reasoning_details": self.details }));
-        } else if let Some(name) = self.thoughts_as {
-            own.push(json!({ name: self.thinking }));
+        match self.thoughts_as {
+            _ if !self.details.is_empty() => own.push(json!({ "reasoning_details": self.details })),
+            Some("content") => {
+                let chunk = |text: &str| json!({ "type": "text", "text": text });
+                let thoughts = json!({ "type": "thinking", "thinking": [chunk(&self.thinking)] });
+                let text = (!self.text.is_empty()).then(|| chunk(&self.text));
+                own.push(json!({ "content": Vec::from_iter([thoughts].into_iter().chain(text)) }));
+            }
+            Some(name) => own.push(json!({ name: self.thinking })),
+            None => {}
         }
         let (thinking, text) = std::mem::take(&mut self.marked).rest();
         self.add(thinking, text, &mut |_| {});
@@ -462,10 +478,11 @@ fn message(model: &Model, message: &Message, wants: Wants) -> Value {
             let mut message = json!({ "role": "assistant", "content": reply.text() });
             // Only the model that had these thoughts gets them back.
             let own = reply.original_for(model).into_iter().flatten().filter(|one| one["id"].is_null());
-            for (name, thoughts) in
-                own.filter_map(Value::as_object).flatten().filter(|_| wants.thoughts || !wants.order)
-            {
-                message[name] = thoughts.clone();
+            for (name, thoughts) in own.filter_map(Value::as_object).flatten() {
+                // Its content is in the standard, whatever it is made of.
+                if wants.thoughts || !wants.order || name == "content" {
+                    message[name] = thoughts.clone();
+                }
             }
             if wants.thoughts
                 && ["reasoning_content", "reasoning", "reasoning_details"].iter().all(|name| message[*name].is_null())
@@ -569,6 +586,22 @@ mod tests {
         let deltas = [json!({ "reasoning_content": "I should look" }), call.clone()];
         assert_eq!(sent(&deltas, "some", all)["reasoning_content"], "I should look");
         assert_eq!(sent(&deltas, "other", all)["reasoning_content"], " ");
+        // Mistral has them in its content, and the text begins there too.
+        let chunk = |text: &str| json!({ "type": "text", "text": text });
+        let thoughts = |text: &str| json!({ "type": "thinking", "thinking": [chunk(text)] });
+        let deltas = [
+            json!({ "content": [thoughts("I should ")] }),
+            json!({ "content": [thoughts("look"), chunk("It is ")] }),
+            json!({ "content": "blue." }),
+        ];
+        assert_eq!(heard(&deltas).0.text(), "It is blue.");
+        for wants in [usual, Wants { order: true, ..usual }] {
+            assert_eq!(
+                sent(&deltas, "some", wants)["content"],
+                json!([thoughts("I should look"), chunk("It is blue.")])
+            );
+            assert_eq!(sent(&deltas, "other", wants)["content"], "It is blue.");
+        }
         let piece = |index: u64, text: &str, signature: Option<&str>| {
             let detail = json!({ "type": "reasoning.text", "index": index, "text": text, "signature": signature });
             json!({ "reasoning": text, "reasoning_details": [detail] })

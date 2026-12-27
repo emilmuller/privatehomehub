@@ -614,6 +614,7 @@ const IN_MIND: usize = 4_300;
 /// again when it changes.
 pub fn map(space: &Space, tables: Vec<String>, most: usize) -> String {
     let kind = |table: &str| match table {
+        "entities" => Use::Everywhere,
         table if DAILY.contains(&table) => Use::Daily,
         table if space.home.is_from_hub(table) => Use::Rare,
         _ => Use::Made,
@@ -630,6 +631,8 @@ enum Use {
     Daily,
     /// Somebody had it made for something.
     Made,
+    /// All the others refer to it.
+    Everywhere,
 }
 
 impl Use {
@@ -641,11 +644,12 @@ impl Use {
             (Self::Rare, _) => 2,
             (Self::Made, 0) => 3,
             (Self::Daily | Self::Made, _) => 4,
+            (Self::Everywhere, _) => 5,
         }
     }
 }
 
-const DAILY: &[&str] = &["entities", "events", "people", "facts", "to_dos"];
+const DAILY: &[&str] = &["events", "people", "facts", "to_dos"];
 
 fn shorten(mut tables: Vec<String>, most: usize, kind: impl Fn(&str) -> Use) -> String {
     let own = tables.extract_if(.., |table| OWN_BOOKS.contains(&name_of(table))).collect::<Vec<_>>();
@@ -1239,6 +1243,7 @@ mod tests {
         };
         let map = |tables, most| {
             shorten(tables, most, |table| match table {
+                "entities" => Use::Everywhere,
                 "events" => Use::Daily,
                 "groceries" | "boats" => Use::Made,
                 _ => Use::Rare,
@@ -1255,6 +1260,8 @@ mod tests {
         assert!(used.contains("boats: For boats. With more to say.\n  c0 text not null"), "{used}");
         assert!(used.contains("events: For events. With more to say. [c0, c1,"), "{used}");
         assert!(used.contains("\nrare: For rare.\n") && used.contains("little: For little."), "{used}");
+        let base = map(vec![table("entities", 100), table("people", 90), table("events", 90)], 9000);
+        assert!(base.contains("entities: For entities. With more to say.\n  c0 text not null"), "{base}");
         assert_eq!(map(Vec::new(), 9000), "None yet.");
     }
 

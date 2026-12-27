@@ -1,4 +1,4 @@
-//! Finding somebody by name or email address, such as for a photo or an event: those who live here, and the contacts that
+//! Finding somebody by name or email address, such as for a photo or an event: those who live here, and everybody else whom
 //! whoever looks can see.
 
 use std::rc::Rc;
@@ -8,13 +8,17 @@ use gpui_kit::{
     Anchor, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Role, ScrollHandle, SharedString,
     Subscription, Window,
     component::{
+        Selectable,
         input::{InputEvent, InputState, MoveDown, MoveUp},
         tooltip::Tooltip,
     },
     div, px,
 };
-use hub_client::protocol::contacts::{CONTACTS, Contacts};
-use hub_ui::{ActiveStyle, Avatar, Button, Field, Icon, Notice, Scrolls, StyledText, Tone, flyout, high};
+use hub_client::protocol::{
+    Audience,
+    contacts::{CONTACTS, Contacts, Is},
+};
+use hub_ui::{ActiveStyle, Avatar, Field, Flyout, Icon, Notice, ORGANIZATION, Scrolls, StyledText, Tone, flyout, high};
 use hub_views::people::{Found, Known, find};
 use uuid::Uuid;
 
@@ -23,12 +27,15 @@ use crate::{HomePeople, Loaded, ask_hub, seen_by_icon, seen_by_whom};
 /// Somebody was chosen.
 pub struct WhoPicked(pub Known);
 
-/// A field for a name, and everybody below it whom the words in it can mean. A name that nobody has can become a contact.
+/// A field for a name, and everybody below it whom the words in it can mean. A name that nobody has can become
+/// somebody new.
 pub struct FindWho {
     words: Entity<InputState>,
     contacts: Loaded<Contacts>,
     /// They are there already.
     without: Vec<Uuid>,
+    /// Where the others make no sense, such as an organization in a photo.
+    only: Option<Is>,
     /// Where the arrow keys are.
     at: Option<usize>,
     /// Why somebody new could not be added.
@@ -75,6 +82,7 @@ impl FindWho {
             words,
             contacts: Loaded::Loading,
             without: Vec::new(),
+            only: None,
             at: None,
             trouble: None,
             keeps_height: false,
@@ -93,7 +101,7 @@ impl FindWho {
 
     fn rows(&self, cx: &App) -> Vec<Found> {
         let contacts = self.contacts.ready().map(|all| all.contacts.as_slice());
-        find(&self.words.read(cx).value(), HomePeople::all(cx), contacts, &self.without)
+        find(&self.words.read(cx).value(), HomePeople::all(cx), contacts, &self.without, self.only)
     }
 
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -134,17 +142,22 @@ impl FindWho {
         let c = &style.colors;
         let (picture, name, about) = match row {
             Found::Known(known) => {
-                let of = known.contact.is_none().then_some(known.id);
-                let picture = Avatar::new(known.name.clone()).of(of).size(px(28.)).into_any_element();
-                (picture, SharedString::from(&known.name), SharedString::from(&known.about))
+                let of = known.id;
+                let picture = Avatar::new(known.name.clone()).of(of).size(px(28.));
+                let picture = if known.is == Is::Organization { picture.round(ORGANIZATION) } else { picture };
+                (picture.into_any_element(), SharedString::from(&known.name), SharedString::from(&known.about))
             }
             Found::New(new) => {
-                let icon = Icon::PersonAdd.size(px(18.)).text_color(c.accent_text);
+                let icon = if new.is == Is::Person { Icon::PersonAdd } else { Icon::Add };
+                let icon = icon.size(px(18.)).text_color(c.accent_text);
                 let picture = div().w(px(28.)).flex().justify_center().child(icon).into_any_element();
                 (
                     picture,
-                    format!("Add “{}” to contacts", new.name).into(),
-                    "Only visible to you until you share it".into(),
+                    format!("Add “{}”", new.name).into(),
+                    match new.audience() {
+                        Audience::Private => "Only visible to you until you share it".into(),
+                        audience => format!("Visible to: {}", seen_by_whom(audience, cx)).into(),
+                    },
                 )
             }
         };
@@ -193,15 +206,17 @@ impl Render for FindWho {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let rows = self.rows(cx);
-        // A heading says where those begin who do not live here.
-        let is_contact = |row: &Found| matches!(row, Found::Known(Known { contact: Some(_), .. }));
-        let first = rows.iter().position(is_contact);
+        // Headings say where those begin who do not live here.
+        let first =
+            |is: Is| rows.iter().position(|row| matches!(row, Found::Known(it) if it.contact.is_some() && it.is == is));
+        let headings = [(first(Is::Person), "Other people"), (first(Is::Organization), "Organizations")];
         let list: Vec<AnyElement> = rows
             .iter()
             .enumerate()
             .map(|(index, row)| {
-                let heading = (Some(index) == first)
-                    .then(|| div().px(px(8.)).pt(px(8.)).pb(px(2.)).text_caption(&style).child("Contacts"));
+                let heading = headings.iter().find(|(at, _)| *at == Some(index));
+                let heading =
+                    heading.map(|(_, words)| div().px(px(8.)).pt(px(8.)).pb(px(2.)).text_caption(&style).child(*words));
                 // One for each, so that the arrow keys can bring it into view.
                 div().flex().flex_col().flex_none().children(heading).child(self.row(index, row, cx)).into_any_element()
             })
@@ -247,10 +262,9 @@ impl Render for FindWho {
 
 type Without = Rc<dyn Fn(&App) -> Vec<Uuid>>;
 
-/// A button that opens [`FindWho`], and closes it once somebody is chosen.
+/// A button or a link that opens [`FindWho`], and closes it once somebody is chosen.
 pub struct AddWho {
-    button: Rc<dyn Fn() -> Button>,
-    anchor: Anchor,
+    sheet: Rc<dyn Fn() -> Flyout>,
     without: Without,
     find: Entity<FindWho>,
     is_open: bool,
@@ -260,8 +274,8 @@ impl EventEmitter<WhoPicked> for AddWho {}
 
 impl AddWho {
     /// `without` says who is there already, each time somebody opens it.
-    pub fn new(
-        button: impl Fn() -> Button + 'static,
+    pub fn new<T: Selectable + IntoElement + 'static>(
+        button: impl Fn() -> T + 'static,
         anchor: Anchor,
         without: impl Fn(&App) -> Vec<Uuid> + 'static,
         window: &mut Window,
@@ -275,7 +289,23 @@ impl AddWho {
             cx.notify();
         })
         .detach();
-        Self { button: Rc::new(button), anchor, without: Rc::new(without), find, is_open: false }
+        let shown = find.clone();
+        let sheet = move || {
+            let find = shown.clone();
+            flyout("find-who", button(), anchor, move |_, _| find.clone())
+        };
+        Self { sheet: Rc::new(sheet), without: Rc::new(without), find, is_open: false }
+    }
+
+    /// Finds and adds nothing but people, or nothing but organizations.
+    pub fn only(self, is: Is, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        self.find.update(cx, |find, cx| {
+            find.only = Some(is);
+            if is == Is::Organization {
+                find.words.update(cx, |words, cx| words.set_placeholder("Search organizations", window, cx));
+            }
+        });
+        self
     }
 }
 
@@ -289,8 +319,7 @@ impl Render for AddWho {
             }
             cx.notify();
         });
-        let find = self.find.clone();
-        flyout("find-who", (self.button)(), self.anchor, move |_, _| find.clone())
+        (self.sheet)()
             .open(self.is_open)
             .track_focus(&self.find.focus_handle(cx))
             .on_open_change(move |open, window, cx| change(open, window, cx))

@@ -163,6 +163,7 @@ impl Screens {
             rule.during = rule.moment(Timestamp::now().to_zoned_datetime(zone.clone()).datetime());
             let ran = self.run_rule(rule, zone).await;
             rule.ran = Some(Instant::now());
+            tracing::debug!(rule = rule.row.name, whose = ?rule.owner, ?ran, "ran");
             match ran {
                 Ok(true) => rule.in_a_row += 1,
                 Ok(false) => rule.in_a_row = 0,

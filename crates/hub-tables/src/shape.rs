@@ -1,6 +1,6 @@
 //! What a table is made of, straight from the database.
 
-use hub_home::{Home, columns::details_of};
+use hub_home::{Home, SOMEONE, columns::details_of};
 use hub_protocol::tables::{ColumnKind, TableCard, TableCell, TableColumn, TableView};
 use sqlx::{FromRow, PgConnection, Postgres, QueryBuilder};
 use uuid::Uuid;
@@ -132,6 +132,10 @@ pub async fn alone(connection: &mut PgConnection, home: &Home, name: &str) -> Re
     let mut columns = columns(connection, name).await?;
     if is_table && !card.is_from_hub {
         columns = columns.into_iter().map(own).collect();
+    }
+    if SOMEONE.contains(&name) {
+        // Only programs have to know whether a row stands in for somebody.
+        columns.retain(|column| column.shown.name != "stands_in");
     }
     Ok(Shape { card, is_table, details: None, columns })
 }

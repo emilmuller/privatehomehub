@@ -11,10 +11,11 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use hub_home::{Asking, Home, PrivateHomes, columns, sql::Trouble};
+use hub_home::{Asking, Home, PrivateHomes, SOMEONE, Someone, columns, sql::Trouble, standing_in};
 use hub_postgres::quote_text;
 use hub_protocol::{
     Audience,
+    contacts::Is,
     tables::{
         ChangedCell, ColumnKind, Field, FieldBefore, NamedThing, NewCell, SetField, TableCard, TableChange, ThingFields,
     },
@@ -27,9 +28,6 @@ use crate::{
     Column, LONGEST_CELL, Result, Shape, TableError, as_sent, connect, in_words, only_row, refused, shape,
     shape::quoted, type_of, value,
 };
-
-/// Every feature reads these, and none of them is about one thing alone.
-pub const PEOPLE: &str = "people";
 
 /// The fields of things in every database that somebody may see. Cheap to clone.
 #[derive(Clone)]
@@ -58,6 +56,8 @@ pub struct Thing {
     pub name: String,
     /// Its table where it is from.
     pub table: Option<String>,
+    /// Whether it is somebody who belongs to this home.
+    pub is_at_home: bool,
 }
 
 /// Where a field is.
@@ -189,7 +189,9 @@ pub async fn thing_in(home: &Home, id: Uuid) -> Result<Option<Thing>> {
     let Some((kind, name)) = found else { return Ok(None) };
     let table = tables_of(&mut connection, id).await?.into_iter().next();
     let table = table.map(|table| home.says_more_about(&table).map(str::to_owned).unwrap_or(table));
-    Ok(Some(Thing { id, kind, name, table }))
+    let is_at_home = sqlx::query_scalar("select exists (select from people where id = $1 and at_home)");
+    let is_at_home = is_at_home.bind(id).fetch_one(&mut *connection).await?;
+    Ok(Some(Thing { id, kind, name, table, is_at_home }))
 }
 
 /// Those with this name. The assistant has one too, and is no thing.
@@ -401,24 +403,20 @@ fn as_change(id: &str, column: &str, is: &str) -> TableChange {
 
 /// The statements for a database that doesn't know of this thing yet, because it is from another one.
 async fn knowing(connection: &mut PgConnection, thing: &Thing) -> Result<Vec<String>> {
-    let is_known = |table: &str| format!("select exists (select from public.{} where id = $1)", quoted(table));
-    let mut statements = Vec::new();
-    let known: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(is_known("entities")))
-        .bind(thing.id)
-        .fetch_one(&mut *connection)
-        .await?;
-    if !known {
-        let [id, kind, name] = [&*thing.id.to_string(), &thing.kind, &thing.name].map(quote_text);
-        statements.push(format!("insert into public.entities (id, kind, name) values ({id}, {kind}, {name})"));
+    let who = thing.table.as_deref().filter(|table| SOMEONE.contains(table));
+    let known = format!("select exists (select from public.{} where id = $1)", quoted(who.unwrap_or("entities")));
+    if sqlx::query_scalar(sqlx::AssertSqlSafe(known)).bind(thing.id).fetch_one(connection).await? {
+        return Ok(Vec::new());
     }
-    if thing.table.as_deref() == Some(PEOPLE) {
-        let known: bool =
-            sqlx::query_scalar(sqlx::AssertSqlSafe(is_known(PEOPLE))).bind(thing.id).fetch_one(connection).await?;
-        if !known {
-            statements.push(row_in(PEOPLE, &thing.id.to_string()));
-        }
+    let is = [Is::Person, Is::Organization].into_iter().find(|is| who.is_some() && is.kind() == thing.kind);
+    if let Some(is) = is {
+        let someone = Someone { id: thing.id, name: thing.name.clone(), is, at_home: thing.is_at_home };
+        return Ok(standing_in(&someone).into());
     }
-    Ok(statements)
+    let [id, kind, name] = [&*thing.id.to_string(), &thing.kind, &thing.name].map(quote_text);
+    Ok(vec![format!(
+        "insert into public.entities (id, kind, name) values ({id}, {kind}, {name}) on conflict (id) do nothing"
+    )])
 }
 
 fn row_in(table: &str, id: &str) -> String {

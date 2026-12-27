@@ -274,16 +274,17 @@ pub const APP: usize = 10;
 pub const HUB: usize = 11;
 pub const ASSISTANT: usize = 12;
 pub const TO_DOS: usize = 13;
+pub const GROUPS: usize = 14;
 
-pub const PARTS: [Part; 14] = [
+pub const PARTS: [Part; 15] = [
     Part {
         tool: "use_people",
-        about: "the people at home, contacts and groups",
-        names: &["people", "contacts", "groups"],
+        about: "the people at home, everyone else they know, and organizations",
+        names: &["people", "contacts"],
     },
     Part {
         tool: "use_calendars",
-        about: "whole calendars, and with contacts who come to an event",
+        about: "whole calendars, and guests who come to an event",
         names: &["calendars", "guests"],
     },
     Part { tool: "use_posts", about: "notes on the wall and posts", names: &["wall", "posts"] },
@@ -324,6 +325,7 @@ pub const PARTS: [Part; 14] = [
         about: "to-dos that lead back to an email, a letter, an event, a file, a message or anything else in the app",
         names: &["to_dos"],
     },
+    Part { tool: "use_groups", about: "groups of people at home", names: &["groups"] },
 ];
 
 impl Part {
@@ -356,7 +358,20 @@ pub static DEEDS: &[Deed] = &[
         Shared,
         "{ name: string }",
         "Adds someone who lives here and has no account, such as a child. Everyone at home sees them. Anyone else, such as \
-         a colleague, a friend or a doctor, is a contact: contacts.add.",
+         a colleague, a friend or a doctor, goes into contacts.add. If they are in contacts.find already, use \
+         people.at_home instead.",
+    )
+    .tells(Tells::Home)
+    .open(),
+    deed(
+        "people.at_home",
+        "PUT",
+        "/people/{id}/at-home",
+        Shared,
+        "{ id: id from contacts.find or people.list, at_home: boolean }",
+        "Says that someone lives here now, or no longer does. They stay the same person, with everything that is about \
+         them. Everyone at home sees whoever lives here. Someone with an account can only move out once it is removed. \
+         Undo it with the opposite.",
     )
     .tells(Tells::Home)
     .open(),
@@ -406,7 +421,8 @@ pub static DEEDS: &[Deed] = &[
         "/contacts/find?text",
         Looks,
         "{ text?: string /* words from the name, the description or an address */ }",
-        "People and businesses outside the home, how to reach them, who added them and who can see each.",
+        "Everyone they know who doesn't live here, and organizations such as a dentist, a school or a plumber: how to \
+         reach them, who belongs to which organization, who added them and who can see each.",
     )
     .says_who(),
     deed(
@@ -414,9 +430,14 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/contacts",
         Shared,
-        "{ audience: \"private\" | \"home\" | names of the others, name: string, about?: \"Works with me at the clinic\", birthday?: \"1990-05-04\", phones?: [{ label: \"Work\", value: \"+47 22 33 44 55\" }], emails?, addresses?, links?: the same way }",
-        "Adds someone from outside the home. Whoever someone knows from work or elsewhere is private, until they share \
-         them. Only what the whole family needs, such as the dentist or the school, is for home. Undo it with \
+        "{ audience: \"private\" | \"home\" | names of the others, is?: \"organization\", name: string, about?: \"Works with me at the clinic\", birthday?: \"1990-05-04\", hours?: \"Mon–Fri 08:00–16:00\", phones?: [{ label: \"Work\", value: \"+47 22 33 44 55\" }], emails?, addresses?, links?: the same way }",
+        "Adds someone who doesn't live here, or an organization: whatever is no person but can be reached, such as a \
+         doctor's office, a school, a club, a plumber, a shop or an authority. Look first whether it is there. Someone \
+         who works there is a person of their own, see contacts.belongs. Whoever someone knows from work or elsewhere is \
+         private, until they share them. An organization is for home if the family deals with it, such as the dentist, \
+         the school or the power company. It is private if that someone deals with it is personal, such as a clinic for \
+         an illness, or if you only know of it from something private. If the phone number, the address or the hours are \
+         missing, get them from its own website, and tell the person where they are from. Never guess one. Undo it with \
          contacts.delete.",
     )
     .says_who(),
@@ -427,29 +448,47 @@ pub static DEEDS: &[Deed] = &[
         Shared,
         "{ id, audience, and what should be different of what contacts.add takes }",
         "Give the audience it has now, or the one it should have. What is left out stays, and a list is replaced as a \
-         whole. Only whoever added a contact can hide it from others. Undo it with the old values.",
+         whole. Only whoever added a contact can hide it from others. What someone keeps privately about them stays \
+         private when they are shared. Undo it with the old values.",
     )
     .says_who()
     .so_far("/contacts/{id}"),
     deed("contacts.delete", "DELETE", "/contacts/{id}", Shared, "{ id }", "Undo it with changes.undo."),
+    deed(
+        "contacts.belongs",
+        "PUT",
+        "/contacts/{id}/people/{person}",
+        Shared,
+        "{ id: id of the organization, person: id of someone at home or from contacts.find, role?: \"teacher\" }",
+        "Says that someone belongs to an organization, such as a teacher or a child to a school, and what they do there. \
+         Only those who can see both of them see it. Undo it with contacts.leaves.",
+    ),
+    deed(
+        "contacts.leaves",
+        "DELETE",
+        "/contacts/{id}/people/{person}",
+        Shared,
+        "{ id: id of the organization, person: id }",
+        "Says that someone doesn't belong to an organization any more. Undo it with contacts.belongs.",
+    ),
     deed(
         "contacts.pictures",
         "GET",
         "/contacts/pictures",
         Looks,
         "",
-        "Which contacts have a picture, and where it is from. All others are shown with their initials.",
+        "Who of those in contacts.find has a picture, and where it is from. All others are shown with their initials.",
     ),
     deed(
         "contacts.picture",
         "PUT",
         "/contacts/{id}/picture/found",
         Shared,
-        "{ id, page: address of a page about them, picture?: address of one of the pictures on it, called?: the name on the page if the contact has another one }",
-        "Gives a contact a picture that you found on the web, if someone asked for one. The page has to be about exactly \
+        "{ id, page: address of a page about them, picture?: address of one of the pictures on it, called?: the name on the page if it is another one }",
+        "Gives someone from contacts.find a picture that you found on the web, if someone asked for one. The page has to be about exactly \
          this person, such as the team page of where they work or their own website. Many people have the same name: \
-         unless something else that you know about the contact is on the page too, such as where they work, link the page \
-         and ask if it's them first. It never replaces a picture that someone chose. For a business, add its website with \
+         unless something else that you know about them is on the page too, such as where they work, link the page \
+         and ask if it's them first. It never replaces a picture that someone chose. For an organization, add its website with \
          contacts.change instead, and the hub gets the logo from there. Undo it with contacts.remove_picture.",
     ),
     deed(
@@ -458,7 +497,7 @@ pub static DEEDS: &[Deed] = &[
         "/contacts/{id}/picture",
         Final,
         "{ id }",
-        "Takes away the picture that a contact has now. One that someone chose is gone for good.",
+        "Takes away the picture that someone from contacts.find has now. One that someone chose is gone for good.",
     ),
     deed(
         "contacts.known",
@@ -466,8 +505,8 @@ pub static DEEDS: &[Deed] = &[
         "/contacts/known",
         Mine,
         "{ address?: string, who?: { known: id } | { new: { id: a new UUID, name: string } }, relation?: \"mother\" }",
-        "Says whose an email address is, and what they are to the person. Only the person sees it. A new one becomes a \
-         private contact.",
+        "Says whose an email address is, and what they are to the person. Only the person sees it. Someone new is \
+         private too.",
     ),
     deed(
         "contacts.import",
@@ -475,7 +514,7 @@ pub static DEEDS: &[Deed] = &[
         "/contacts/import",
         Shared,
         "{ audience: \"private\" | \"home\" | names of the others, text: string /* vCards, one after the other */ }",
-        "Adds all contacts of a vCard file at once, and leaves out those that are there already.",
+        "Adds everyone in a vCard file at once, and leaves out those who are there already.",
     ),
     deed(
         "groups.list",
@@ -928,8 +967,8 @@ pub static DEEDS: &[Deed] = &[
         "/calendar/events/{id}/guests/{contact}",
         Shared,
         "{ id: id of the event, contact: id from contacts.find }",
-        "Adds a contact to an event that is there already. Of one that repeats, it is every time. Only those who can see \
-         both the event and the contact see that they come. For people at home, use save_event instead. Undo it with \
+        "Adds someone who doesn't live here to an event that is there already. Of one that repeats, it is every time. Only \
+         those who can see both the event and the contact see that they come. For people at home, use save_event instead. Undo it with \
          guests.remove.",
     )
     .says_who()

@@ -2028,8 +2028,8 @@ async fn whatever_follows_from_a_note_can_be_undone_together() {
                 ),
                 1 => change(
                     "Adding Dr. Lund to the contacts",
-                    "with thing as (insert into entities (kind, name) values ('contact', 'Dr. Lund') returning id)
-                     insert into contacts (id, about, phones)
+                    "with thing as (insert into entities (kind, name) values ('person', 'Dr. Lund') returning id)
+                     insert into people (id, about, phones)
                      select id, 'Dentist', '[{\"label\": \"\", \"value\": \"22 33 44 55\"}]' from thing"
                         .into(),
                 ),
@@ -2925,6 +2925,8 @@ async fn opening_tools_adds_little() {
     const MOST_FOR_DATA: usize = 16_000;
     /// With all parts, how to design something and how to write a program, which nothing else needs.
     const MOST_FOR_DESIGN: usize = 29_000;
+    /// With the shape of the databases, which saves it from looking first.
+    const MOST_FOR_DATA: usize = 16_000;
     let hub = TestHub::start().await;
     let (emil, _) = family(&hub).await;
     let model = model(&emil, 100_000, |seen| match seen.last() {
@@ -7714,10 +7716,10 @@ async fn it_looks_up_how_the_app_works() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let model = model(&emil, 100_000, |seen| match seen.last().as_str() {
-        last if last.contains(", from line 300:") => say("Choose who takes turns under Assigned to."),
-        last if last.contains("If it repeats, they take turns") => {
+        last if last.contains(", from line 320:") => say("Choose who takes turns under Assigned to."),
+        last if last.contains("To take turns, choose how often it repeats") => {
             // Without the name of the place, as such a path stands in the code itself.
-            call("open", json!({ "what": ["crates/hub-screens/src/to_do.js"], "line": 300 }))
+            call("open", json!({ "what": ["crates/hub-elements-ui/src/doers.rs"], "line": 320 }))
         }
         _ => call("open", json!({ "what": ["source_code"], "find": "“take turns” task repeat Monday" })),
     })
@@ -7739,7 +7741,8 @@ async fn it_looks_up_how_the_app_works() {
         "{}",
         his[0]
     );
-    assert!(his[1].starts_with("# source_code/crates/hub-screens/src/to_do.js"), "it hears that only once: {}", his[1]);
+    let doers = "# source_code/crates/hub-elements-ui/src/doers.rs";
+    assert!(his[1].starts_with(doers), "it hears that only once: {}", his[1]);
     assert!(!private, "everybody has this app");
 
     // How somebody has arranged the app for themselves is their business.
@@ -8207,7 +8210,7 @@ async fn it_does_what_people_do_in_the_app_and_no_more() {
         assert!(!failed, "{}: {said}", deed.name);
     }
     let (said, failed) = does(&emil, "people.birthday", json!({ "id": "Leo", "body": null })).await;
-    assert!(failed && said.contains("UUID"), "it reads what was wrong: {said}");
+    assert!(failed && said.contains("needs id, which is an id"), "it reads what was wrong: {said}");
     assert!(does(&emil, "people.fly", json!({})).await.1);
 
     // It is the same as if they did it, for everybody else too.
@@ -9987,7 +9990,7 @@ async fn it_adds_contacts_to_events_for_those_who_see_them() {
 
     // Who comes to an event that is there already can be undone by itself.
     let (text, failed) = uses(&emil, "save_event", json!({ "id": id, "people": ["Anna", "Kari"] })).await;
-    assert!(!failed && text.contains("Kari Lund is a contact and not in it yet"), "{text}");
+    assert!(!failed && text.contains("Kari Lund doesn't live here and is not in it yet"), "{text}");
     for (action, contact, comes) in [
         ("guests.add", &kari, vec!["Maja Strand", "Kari Lund"]),
         ("guests.remove", &maja, vec!["Kari Lund"]),
@@ -11203,7 +11206,7 @@ async fn it_invites_guests_once_somebody_has_seen_who_gets_what() {
     assert!(failed && said.contains("has no access to emil@post.example"), "{said}");
     let_in(&emil, &mailbox, true).await;
     let (said, failed) = uses(&emil, "invite_guests", wish(lonely)).await;
-    assert!(failed && said.contains("Nobody from the contacts comes to this event yet"), "{said}");
+    assert!(failed && said.contains("No guests come to this event yet"), "{said}");
     let (ai, id) = want(&emil, "invite_guests", wish(event)).await;
     let waits =
         until(&ai, id, "that it asks", |details| details.conversation.state == ConversationState::Waiting).await;

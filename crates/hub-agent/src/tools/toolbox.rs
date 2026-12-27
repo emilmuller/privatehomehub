@@ -149,17 +149,17 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "calendars",
-        about: "whole calendars: add, follow, combine, holidays. Also adds contacts to events that are there",
+        about: "whole calendars: add, follow, combine, holidays. Also adds guests to events that are there",
         tools: &[of(deeds::CALENDARS)],
         guides: &[Guide::Audience],
         kinds: &[],
     },
     Group {
         name: "people",
-        about: "the people at home, contacts and groups of people, with any detail about them",
-        tools: &[of(deeds::PEOPLE), <field::SaveField as Job>::NAME],
+        about: "whoever people know, at home and elsewhere, organizations and groups, with any detail about them",
+        tools: &[of(deeds::PEOPLE), of(deeds::GROUPS), <field::SaveField as Job>::NAME],
         guides: &[Guide::Audience],
-        kinds: &["person", "contact"],
+        kinds: &["person", "organization"],
     },
     Group {
         name: "posts",

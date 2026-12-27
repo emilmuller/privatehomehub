@@ -26,7 +26,7 @@ use hub_ui::{
 };
 use hub_views::{
     called::Typed,
-    chat::{self, Friend, all_called, asked, find_words, first_name, label, last_words, others, who_reads},
+    chat::{self, all_called, asked, find_words, first_name, label, last_words, others, who_reads},
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -890,13 +890,6 @@ pub fn address_of(person: Uuid, cx: &mut App) -> Option<Address> {
     let chats = Chats::of(cx);
     let chats = chats.read(cx);
     chat::address_of(chats.view(), chats.me(), person)
-}
-
-/// Everybody whom one can write to in other homes, by the name of the home.
-pub fn friends(cx: &mut App) -> Vec<(String, Vec<Friend>)> {
-    let chats = Chats::of(cx);
-    let chats = chats.read(cx);
-    chats.me().map_or_else(Vec::new, |me| chat::friends(chats.view(), me))
 }
 
 /// Opens the chat with somebody, or begins one.

@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use hub_live::{Live, Rows, To};
+use hub_protocol::contacts::CONTACTS;
 use sqlx::{PgConnection, PgPool, postgres::PgListener};
 use uuid::Uuid;
 
@@ -246,6 +247,10 @@ async fn pass_on(listener: &mut PgListener, live: &Live, to: To) {
             live.tell_rows(Rows { of: to, ids });
         } else {
             live.tell(to, news.payload());
+            // The apps know everybody whom somebody can reach by one name, wherever that is written down.
+            if ["people", "organizations"].contains(&news.payload()) {
+                live.tell(to, CONTACTS);
+            }
         }
     }
 }

@@ -78,7 +78,7 @@ A program does not need a page of its own. Leave out `view` when something belon
 ```js
 const adds = {
     "calendar.event"(event) {
-        const people = sql`select id as value, name as label from entities join people using (id) order by name`;
+        const people = sql`select id as value, name as label from entities join people using (id) where at_home order by name`;
         const [drive] = sql`select who from drives where id = ${event.id}`;
         return [fields([field("who", "Driver", { kind: "choice", options: people, value: drive?.who, optional: true })], act("drive", { id: event.id }))];
     },
