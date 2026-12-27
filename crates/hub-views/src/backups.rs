@@ -78,6 +78,12 @@ impl Verdict {
                 return is(Sign::Key, false, "Recovery key out of date", &text);
             }
         }
+        // After a restore, the hub leaves the backups alone for some hours.
+        if !overview.backups.is_empty() && overview.backups.iter().all(|it| it.state.waits_until.is_some()) {
+            let text = "The old hub could still be on, and two hubs can't use the same backup. The next backup starts in a \
+                        few hours.";
+            return is(Sign::Copying, true, "Backup paused", text);
+        }
         match (has(true), has(false)) {
             (true, true) => {
                 let text = "Your data is on the hub, on another disk and in the cloud.";
@@ -195,7 +201,7 @@ pub fn state(backup: &Backup, now: &ZonedDateTime, region: &Region) -> String {
     if let Some(from) = state.waits_until {
         let from = region.until(from, now);
         return format!(
-            "The next backup is on {from}, in case the old hub is still on. If you've turned it off, select Back up now"
+            "The next backup starts {from}, in case the old hub is still on. If you've turned it off, select Back up now"
         );
     }
     let copied = format!("{} backed up", files(state.files));
@@ -357,6 +363,8 @@ mod tests {
         assert_eq!(title(vec![backup(true, done()), backup(false, done())]), "Fully backed up");
         let beside = Backup { beside_the_hub: true, ..backup(true, done()) };
         assert_eq!(title(vec![beside]), "The backup is on the same disk");
+        let paused = BackupState { waits_until: Some(NOW), ..BackupState::default() };
+        assert_eq!(title(vec![backup(true, paused)]), "Backup paused");
         // A problem comes before everything that is well.
         let broken = BackupState { problem: Some("The disk is full".into()), ..done() };
         let verdict = Verdict::of(&overview(vec![backup(true, broken), backup(false, done())]), true);
