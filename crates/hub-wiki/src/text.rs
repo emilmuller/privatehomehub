@@ -319,7 +319,7 @@ pub fn plain(line: &str) -> String {
     }
     let mut words = line.to_owned();
     for (at, _) in live_values(line).into_iter().rev() {
-        words.replace_range(at, "live value");
+        words.replace_range(at, "[value]");
     }
     with_queries(&words)
 }
@@ -509,7 +509,7 @@ Below it
             ("|---|:-:|", ""),
             ("Costs 2 * 3 kr", "Costs 2 * 3 kr"),
             ("```live bar\nselect year,\n  sum(paid) from bills\n```", "Live chart"),
-            ("| Water | `= sum(a || b) from bills` kr |", "Water, live value kr"),
+            ("| Water | `= sum(a || b) from bills` kr |", "Water, [value] kr"),
         ] {
             assert_eq!(plain(line), words);
         }

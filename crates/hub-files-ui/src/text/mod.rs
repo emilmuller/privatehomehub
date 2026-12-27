@@ -10,7 +10,9 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClipboardItem, Context, Entity, KeyDownEvent, Pixels, SharedString, StyleRefinement,
     Subscription, Task, Window, div, px, relative,
 };
-use hub_app::{Account, AskHub, InTab, Thing, failure, on_change, online, online_at_quit, open, show, words::ago};
+use hub_app::{
+    Account, AskHub, InTab, Print, Thing, failure, on_change, online, online_at_quit, open, show, words::ago,
+};
 use hub_client::{
     Error, Session,
     protocol::{Bytes, File, FileKind},
@@ -18,15 +20,15 @@ use hub_client::{
 use hub_elements_ui::{look, ready, with_figures};
 use hub_ui::{
     ActiveStyle, Button, Icon, Notice, Picked, StyledText, Tone, Toolbar, is_markdown, menu, page_width, progress_ring,
-    screen, smooth,
+    screen, shortcut, smooth,
 };
 use hub_views::files::{
     merge::{difference, merge, moved},
-    text::{Form, language_of, read, same_box, written},
+    text::{Form, language_of, read, same_box, with_line_ends, written},
 };
 use uuid::Uuid;
 
-use crate::{files::show_in_folder, pictures::open_elsewhere};
+use crate::{files::show_in_folder, pictures::open_elsewhere, print::print_text};
 
 /// What the keys of these windows begin with. The rest is the id of the file.
 pub const TEXT: &str = "text";
@@ -334,7 +336,7 @@ impl Reader {
     }
 
     fn tick(&mut self, event: &TaskToggleEvent, cx: &mut Context<Self>) {
-        let Some(at) = same_box(&self.text, &ready(&self.text), event.marker_range()) else { return };
+        let Some(at) = same_box(&self.text, &drawn(&self.text), event.marker_range()) else { return };
         self.text.replace_range(at, if event.checked() { "[x]" } else { "[ ]" });
         self.is_new = true;
         self.save(cx);
@@ -364,7 +366,7 @@ impl Reader {
     /// Gives the views what is new, without moving anything that somebody looks at.
     fn bring_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_laid_out() {
-            let text = ready(&self.text);
+            let text = drawn(&self.text);
             match &self.laid_out {
                 Some(there) => there.update(cx, |there, cx| there.set_text(&text, cx)),
                 None => self.laid_out = Some(cx.new(|cx| TextViewState::markdown(&text, cx))),
@@ -429,6 +431,10 @@ impl Reader {
         if !open::is_program(&self.name) {
             deeds.push((Picked::from("Open in another app").icon(Icon::Apart), |this, cx| this.open_elsewhere(cx)));
         }
+        if is_here {
+            let print: Deed = |this, cx| print_text(&this.name, &this.text, cx);
+            deeds.push((Picked::from("Print").icon(Icon::Named("printer")).keys(shortcut("Ctrl+P")), print));
+        }
         if self.file.is_some() {
             deeds.push((Picked::from("Show in folder").icon(Icon::Folder), |this, cx| {
                 if let Some(file) = &this.file {
@@ -491,12 +497,12 @@ impl Reader {
                 None => {
                     let is_code = language_of(&self.name).is_some() && !is_markdown(&self.name);
                     let editor = self.editor.as_ref().map(|(editor, ..)| {
-                        Editor::new(editor)
+                        let editor = Editor::new(editor)
                             .readonly(!self.is_editing)
                             .appearance(false)
                             .bordered(false)
-                            .h(relative(1.))
-                            .text_code(&style)
+                            .h(relative(1.));
+                        if is_code { editor.text_code(&style) } else { editor.text_reading(&style) }
                     });
                     let beside = if is_code { px(8.) } else { beside - px(12.) };
                     div().size_full().px(beside).pt(px(8.)).children(editor).into_any_element()
@@ -504,6 +510,11 @@ impl Reader {
             },
         }
     }
+}
+
+/// The Markdown as it is laid out for reading.
+fn drawn(text: &str) -> String {
+    with_line_ends(&ready(text)).into_owned()
 }
 
 const TOO_LONG: &str = "This file is too large to show here.";
@@ -589,6 +600,7 @@ impl Render for Reader {
                     this.save(cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &Print, _, cx| print_text(&this.name, &this.text, cx)))
             .child(smooth("trouble").children(trouble))
             .child(div().flex_1().min_h_0().w_full().child(self.body(window, cx)));
         screen(self.bar(cx), body, cx).into_any_element()

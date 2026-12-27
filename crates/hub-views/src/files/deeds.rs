@@ -31,6 +31,7 @@ pub enum Deed {
     Share,
     /// Asks which chat or email it goes to.
     Send,
+    Print,
     /// Has the assistant find a place for it.
     Organize,
     /// Takes what another home shares off the pages here.
@@ -71,6 +72,7 @@ impl Deed {
             Self::Rename => "Rename",
             Self::Share => "Share",
             Self::Send => "Send",
+            Self::Print => "Print",
             Self::Organize => "Organize automatically",
             Self::Dismiss => "Hide",
             Self::Background => "Set as background",
@@ -118,6 +120,8 @@ pub struct Setting<'a> {
     pub can_organize: bool,
     /// The app can put files into a chat or an email.
     pub can_send: bool,
+    /// The app can put all of these on paper.
+    pub can_print: bool,
     /// Something was cut or copied. It is only asked when it matters, because that can take a while.
     pub can_paste: &'a dyn Fn() -> bool,
 }
@@ -144,6 +148,7 @@ impl Setting<'_> {
             let mut deeds = vec![Deed::Save, Deed::Cut, Deed::Copy, Deed::Share];
             let has_folder = files.iter().any(|file| file.kind == FileKind::Folder);
             deeds.extend((self.can_send && !has_folder).then_some(Deed::Send));
+            deeds.extend(self.can_print.then_some(Deed::Print));
             deeds.extend(self.can_organize.then_some(Deed::Organize));
             deeds.push(Deed::Trash);
             return deeds;
@@ -169,6 +174,7 @@ impl Setting<'_> {
         }
         deeds.extend([Deed::Rename, Deed::Share]);
         deeds.extend((self.can_send && !is_folder).then_some(Deed::Send));
+        deeds.extend(self.can_print.then_some(Deed::Print));
         deeds.extend(self.can_organize.then_some(Deed::Organize));
         match file.kind {
             FileKind::Photo => {
@@ -267,8 +273,16 @@ mod tests {
     use crate::files::tests::file;
 
     fn deeds(here: &Where, files: &[File]) -> Vec<Deed> {
-        Setting { here, pinned: &[], has_desktop: true, can_organize: true, can_send: true, can_paste: &|| true }
-            .deeds(files)
+        Setting {
+            here,
+            pinned: &[],
+            has_desktop: true,
+            can_organize: true,
+            can_send: true,
+            can_print: false,
+            can_paste: &|| true,
+        }
+        .deeds(files)
     }
 
     #[test]

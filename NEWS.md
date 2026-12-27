@@ -5,6 +5,10 @@ Release notes that the app shows for a new version, newest first. Every version 
 ## 0.5.0
 
 - Search finds pages, settings and buttons by what you call them, not only by their names. Type “bigger text”, “log out” or “stolen laptop”, in English or Norwegian. A typo in a long word is fine. If you put it another way, such as “nobody can hear me”, your hub works out what you mean. Search in Settings does the same.
+- Search finds messages along with everything else, and has a filter for them. Click one to open the chat at that message. Search in Messages does the same. If you type someone's name, that person comes first.
+- Print notes, photos, wiki pages and the calendar: choose “Print” or press Ctrl+P. What you print opens in your browser, where you choose the printer or save it as a PDF. A week or a month of the calendar fits on one page, with a box for each chore and the name of who does it.
+- The arrow keys, Page Up, Page Down and Space move through the pages of a PDF.
+- Notes are easier to write. Type “new document” or “write a letter” in the search, name the note and press Enter to start writing. It's private until you share it. You write in the font that you read in, and lines end where you end them.
 - Write a whole event in its title, such as “Swimming with Leo every Tuesday at 17:00 at the pool”. The time, repeat, people and location are filled in below, where you can change them.
 - “Send” for photos and files: right-click them and choose a person, a group or an email. If you have no chat with that person yet, one is started.
 - Polls in chats: choose “Poll” next to the message field, or search for “New poll”. Everyone sees who voted for what and can change their vote. If the assistant is in the chat, it knows the result, too.

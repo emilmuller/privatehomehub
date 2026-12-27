@@ -52,6 +52,8 @@ pub struct Hit {
     /// The words around what was found, and where the words are that somebody typed.
     pub text: SharedString,
     pub marks: Vec<Range<usize>>,
+    /// How good it is, on the scale of what the hub finds. It stands among that then, and not in a group of its own.
+    pub good: Option<f32>,
     /// The photo to show in place of the icon.
     pub picture: Option<Uuid>,
     /// Whether it leads to a page or an app, whose icon has its own colors.
@@ -79,6 +81,7 @@ impl Hit {
             seen_by: None,
             text: "".into(),
             marks: Vec::new(),
+            good: None,
             picture: None,
             is_place: false,
             open: Rc::new(open),
@@ -104,6 +107,12 @@ impl Hit {
 
     pub fn also(mut self, also: impl Into<SharedString>) -> Self {
         self.also = also.into();
+        self
+    }
+
+    /// See [`Self::good`].
+    pub fn good(mut self, good: f32) -> Self {
+        self.good = Some(good);
         self
     }
 }

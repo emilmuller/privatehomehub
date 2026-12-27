@@ -28,8 +28,8 @@ use gpui_kit::{
     NavigationDirection, Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
-    Account, AttachmentsOf, Create, DraggedFiles, InTab, Loaded, Part, Section, Seen, Taker, TasksOf, Thing, Turns,
-    failure, go_to_part, keep_in, kept_in, on_change, online, open, open_tab, open_window, show, show_and, soon,
+    Account, AttachmentsOf, Create, DraggedFiles, InTab, Loaded, Part, Print, Section, Seen, Taker, TasksOf, Thing,
+    Turns, failure, go_to_part, keep_in, kept_in, on_change, online, open, open_tab, open_window, show, show_and, soon,
 };
 use hub_client::{
     Error, Session,
@@ -60,6 +60,7 @@ use crate::{
     organizer::Organizer,
     pick::ask_for_files,
     pictures::{Pictures, open_file},
+    print::{can_print, print_files},
     roll::{Roll, Turned},
     uploads::{Goes, Uploads, drop_zone, only_while_dragging, takes_drops},
     viewer::one_of,
@@ -96,12 +97,23 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
     })
     .also("ny mappe"),
 )
-.also_creates(&[Create::of("Upload files", |window, cx| {
-    // The page shows what becomes of them.
-    keep_in(window, cx, Explorer::new);
-    ask_for_files(window, cx);
-})
-.also("add document, save a paper, upload pdf, scan, store a contract, last opp")])
+.also_creates(&[
+    Create::of("Upload files", |window, cx| {
+        // The page shows what becomes of them.
+        keep_in(window, cx, Explorer::new);
+        ask_for_files(window, cx);
+    })
+    .also("add document, save a paper, upload pdf, scan, store a contract, last opp"),
+    Create::of("New note", |window, cx| {
+        // Nobody sees where it goes before it is there, so only they can see it.
+        keep_in(window, cx, Explorer::new).update(cx, |page, cx| {
+            let place = Where::Top(Audience::Private);
+            page.go(place.clone(), window, cx);
+            page.make_note_in(&place, cx);
+        });
+    })
+    .also("new document, write a document, write a letter, text file, word, nytt dokument, skriv et brev, notat"),
+])
 .opens(|thing, _| {
     let file = Some(thing.id).filter(|_| thing.source == "files" && thing.kind != "album")?;
     let spot = thing.spot.clone();
@@ -157,6 +169,8 @@ struct Step {
 /// A file that is getting another name where it stands.
 struct Renaming {
     id: Uuid,
+    /// It is a new note, and whoever has named it wants to write.
+    is_new_note: bool,
     input: Entity<InputState>,
     _done: Subscription,
 }
@@ -889,6 +903,12 @@ impl Render for Explorer {
             .id("explorer")
             .key_context(keys::CONTEXT)
             .on_action(cx.listener(|this, _: &keys::MakeFolder, _, cx| this.make_folder(cx)))
+            .on_action(cx.listener(|this, _: &Print, _, cx| {
+                let files = this.all_chosen();
+                if can_print(&files) {
+                    print_files(&files, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &keys::LookHuge, _, cx| this.look_as(View::Huge, cx)))
             .on_action(cx.listener(|this, _: &keys::LookLarge, _, cx| this.look_as(View::Large, cx)))
             .on_action(cx.listener(|this, _: &keys::LookSmall, _, cx| this.look_as(View::Small, cx)))

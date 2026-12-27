@@ -5,7 +5,7 @@ use hub_protocol::{
     activity::{Item, State},
     changes::{Change, ChangedThing, Field, How, Said},
 };
-use hub_words::{Region, many};
+use hub_words::{Region, many, shortened};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -59,8 +59,20 @@ pub fn did(who: &str, title: &str) -> String {
 }
 
 /// Whether it only says that something is done, which the title says already.
-pub fn is_done(field: &Field) -> bool {
+fn is_done(field: &Field) -> bool {
     field.name == "Completed"
+}
+
+/// What is different about something, in a few words each. Several in a row with the same name, such as the lines of a
+/// page, have it only once.
+pub fn told<'a>(fields: &'a [Field], region: &'a Region) -> impl Iterator<Item = String> + 'a {
+    let mut before = None;
+    fields.iter().filter(|field| !is_done(field)).map(move |field| {
+        let is_more = before.replace(&field.name) == Some(&field.name);
+        let told = field.told(region);
+        let short = told.strip_prefix(&format!("{}: ", field.name)).filter(|_| is_more).map(str::to_owned);
+        short.unwrap_or(told)
+    })
 }
 
 /// Such as `Anna moved the event Dentist` or `You completed 3 tasks`.
@@ -88,7 +100,12 @@ pub fn sentence(change: &Change, me: Option<Uuid>, assistant: &str) -> String {
         How::Deleted => "deleted",
     };
     let kind = &kind_in_words(&first.kind).to_lowercase();
-    let what = match (all, first.name.as_str()) {
+    // What somebody wrote has no name but its words, and those would run into the sentence.
+    let name = match first.kind.as_str() {
+        "memo" | "post" | "comment" | "note" if !first.name.is_empty() => format!("“{}”", shortened(&first.name, 80)),
+        _ => first.name.clone(),
+    };
+    let what = match (all, name.as_str()) {
         (1, "") => format!("the {kind}"),
         // Everybody knows who that is.
         (1, name) if kind == "person" && first.how == How::Changed => format!("the details of {name}"),
@@ -137,6 +154,19 @@ mod tests {
     }
 
     #[test]
+    fn a_name_is_said_once() {
+        let field =
+            |name: &str, text: &str| Field { name: name.into(), was: None, became: Some(Said::Text(text.into())) };
+        let fields = [field("Text", "Look for days with little time"), field("Text", "Check the weather")];
+        let fields = [&fields[..], &[field("Completed", "Yes"), field("Reason", "Learned while planning")]].concat();
+        let region = Region::from_locale("nb-NO");
+        assert_eq!(
+            told(&fields, &region).collect::<Vec<_>>(),
+            ["Text: Look for days with little time", "Check the weather", "Reason: Learned while planning"]
+        );
+    }
+
+    #[test]
     fn it_is_said_the_way_people_say_it() {
         let said = |change: &Change| sentence(change, None, "The assistant").to_string();
         let mut one = change(vec![thing("event", "Dentist", How::Added)]);
@@ -153,6 +183,10 @@ mod tests {
         assert_eq!(said(&change(vec![thing("person", "Leo", How::Changed)])), "Anna changed the details of Leo");
         assert_eq!(said(&change(vec![thing("app menu", "", How::Changed)])), "Anna changed the app menu");
         assert_eq!(said(&change(vec![thing("wiki", "Boiler", How::Changed)])), "Anna changed the wiki page Boiler");
+        let memo = thing("memo", "Kari has the key", How::Deleted);
+        assert_eq!(said(&change(vec![memo.clone()])), "Anna deleted the memory “Kari has the key”");
+        let chat = [thing("chat", "Cabin", How::Deleted), memo];
+        assert_eq!(said(&change(chat.to_vec())), "Anna deleted the chat Cabin and 1 more");
         let pages = [thing("wiki", "Boiler", How::Added), thing("wiki", "Paint", How::Added)];
         assert_eq!(said(&change(pages.to_vec())), "Anna added 2 wiki pages");
         let theirs =

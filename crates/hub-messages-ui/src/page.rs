@@ -21,12 +21,14 @@ use hub_client::{
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Edge, Faces, Field, Icon, Kind, LEAST_FACE, ListKey, ListKeys, Portrait,
     RightClickMenu, Scrolls, StyledText, Toolbar, Tools, Turn, badge, fold_arrow, high, in_order, list_room, main_row,
-    menu, motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title, smooth,
-    wide, with_list,
+    menu, motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, region, screen, side, side_title,
+    smooth, wide, with_list,
 };
 use hub_views::{
     called::Typed,
-    chat::{self, all_called, asked, find_words, first_name, label, last_words, others, who_reads},
+    chat::{
+        self, all_called, asked, find_chat, find_said, first_name, has_member, label, last_words, others, who_reads,
+    },
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -248,12 +250,23 @@ impl Messages {
     }
 
     fn show(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        // Whoever looks for something wants to see it, and not what was said last.
+        if let Some(message) = self.found_in(id, cx) {
+            return self.show_message(id, Some(message), window, cx);
+        }
         if self.is_alone() {
             self.picked = Some(Spot::Chat(id));
             cx.notify();
             return open_apart(id, cx);
         }
         self.put(id, true, window, cx);
+    }
+
+    /// The newest message in a chat with the words that somebody looks for.
+    fn found_in(&self, id: Uuid, cx: &App) -> Option<Uuid> {
+        let typed = Typed::new(&self.search.read(cx).value());
+        let view = self.chats.read(cx).view();
+        find_said(view.chat(id)?, &typed).next().map(|said| said.message)
     }
 
     fn show_message(&mut self, id: Uuid, message: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
@@ -357,8 +370,14 @@ impl Messages {
         let now = ZonedDateTime::now();
         let selected = self.selected(cx);
         let (mut lines, mut rows) = (Vec::new(), Vec::new());
+        let typed = Typed::new(&words);
+        let find = |chat: &ChatView| {
+            let is_named = || find_chat(chat, &typed).is_some() || has_member(chat, &typed);
+            let said = find_said(chat, &typed).next().map(|said| said.text);
+            said.or_else(|| is_named().then(|| last_words(chat).unwrap_or_default()))
+        };
         for chat in &view.chats {
-            let found = (!words.is_empty()).then(|| find_words(chat, &words));
+            let found = (!words.is_empty()).then(|| find(chat));
             let is_here = selected == Some(Spot::Chat(chat.id));
             if matches!(found, Some(None)) || found.is_none() && !is_here && self.is_untouched(chat, cx) {
                 continue;
@@ -1046,22 +1065,39 @@ pub fn opens(thing: &Reference, cx: &App) -> Option<Go> {
     Some(Rc::new(move |_, cx| show_message(chat, message, cx)))
 }
 
-/// For the search for everything: the chats, and whoever has none yet, so that a name is enough to write to somebody.
+/// For the search for everything: the chats, whoever has none yet, so that a name is enough to write to somebody, and what
+/// was said. The hub cannot read that, so only the app can find it.
 pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
+    let (typed, now) = (Typed::new(words), ZonedDateTime::now());
     let chats = Chats::of(cx);
     let chats = chats.read(cx);
-    let hits = chats.view().chats.iter().filter_map(|chat| {
-        let (id, said) = (chat.id, find_words(chat, words)?);
-        Some(Hit::new(Icon::Comment, chat.title.clone(), said, move |_, cx| show_chat(id, cx)))
+    let all = &chats.view().chats;
+    let named = all.iter().filter_map(|chat| {
+        let (id, good) = (chat.id, find_chat(chat, &typed)?);
+        let hit = Hit::new(Icon::Comment, chat.title.clone(), "Chat", move |_, cx| show_chat(id, cx));
+        Some(hit.good(good))
     });
-    let typed = Typed::new(words);
-    let people = without_a_chat(chats).filter(|(who, _)| typed.fits(&who.name, "").is_some()).map(|(who, home)| {
-        let address = who.address;
+    let people = without_a_chat(chats).filter_map(|(who, home)| {
+        let (address, good) = (who.address, typed.found_in_name(&who.name)?);
         let note = if home.is_empty() { "New chat".to_owned() } else { format!("New chat · {home}") };
-        Hit::new(Icon::Compose, who.name.clone(), note, move |_, cx| begin_with(address, cx))
+        Some(Hit::new(Icon::Compose, who.name.clone(), note, move |_, cx| begin_with(address, cx)).good(good))
     });
-    Task::ready(hits.take(6).chain(people.take(3)).collect())
+    let said = all.iter().flat_map(|chat| find_said(chat, &typed).take(MOST_FOUND).map(move |said| (chat, said)));
+    let mut said: Vec<_> = said.collect();
+    said.sort_by_key(|(_, said)| std::cmp::Reverse(said.at));
+    let said = said.into_iter().take(MOST_FOUND).map(|(chat, said)| {
+        let (id, message) = (chat.id, said.message);
+        let note = format!("Message · {}", region().ago(said.at, &now));
+        let open = move |_: &mut Window, cx: &mut App| show_message(id, Some(message), cx);
+        let mut hit = Hit::new(Icon::Comment, chat.title.clone(), note, open).good(said.good);
+        (hit.text, hit.marks) = (said.text.into(), said.marks);
+        hit
+    });
+    Task::ready(named.chain(people).chain(said).collect())
 }
+
+/// So many messages are found at once. Whoever wants an older one types more of it.
+const MOST_FOUND: usize = 50;
 
 /// What stands beside the list.
 #[derive(Clone, PartialEq)]
