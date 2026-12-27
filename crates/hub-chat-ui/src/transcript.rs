@@ -19,9 +19,7 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, ObjectFit, SharedString, Subscription, Task,
     Transformation, Window, div, img, percentage, px, svg,
 };
-use hub_app::{
-    AI_MODELS, Account, AskHub, Loaded, failure, go_to_part, go_to_screen_called, online, show, words::many,
-};
+use hub_app::{AI_MODELS, Account, AskHub, Loaded, failure, go_to_part, go_to_screen_called, online, words::many};
 use hub_client::{
     Session,
     protocol::{
@@ -67,7 +65,6 @@ use crate::{
     look,
     model_input::Of,
     motion::{FOLDING, appear},
-    page::thing_of,
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
     saved::{self, SavedCard},
@@ -236,6 +233,11 @@ pub struct Edits {
 }
 
 impl EventEmitter<Edits> for Transcript {}
+
+/// Somebody wants to see the chat of this helper.
+pub struct ShowsHelper(pub Uuid);
+
+impl EventEmitter<ShowsHelper> for Transcript {}
 
 impl Transcript {
     pub fn open(id: Uuid, cx: &mut Context<Self>) -> Self {
@@ -1552,13 +1554,13 @@ impl Transcript {
             .into_any_element()
     }
 
-    /// The chat of a helper, in a window of its own.
+    /// The chat of a helper, beside this one.
     fn show_helper(&mut self, call: &str, cx: &mut Context<Self>) {
         let is_it = |one: &&Conversation| one.parent == self.id && one.calls.iter().any(|one| one == call);
         let listening = Assistant::listening(cx);
         let found = listening.read(cx).conversations().iter().find(is_it);
-        match found.map(|helper| (helper.id, helper.title.clone())) {
-            Some((id, title)) => show(thing_of(id, title.into()), cx),
+        match found.map(|helper| helper.id) {
+            Some(id) => cx.emit(ShowsHelper(id)),
             None => self.show_trouble("This helper is no longer available.".into(), cx),
         }
     }

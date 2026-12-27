@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 
 use crate::{
     access, children, clinic, coding, connectors, day, designs, filing, ideas, letters, mail, photos, posts,
-    pretend_web, projects, tasks, wiki,
+    pretend_web, projects, tasks, team_work, wiki,
 };
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
@@ -54,6 +54,8 @@ type Refusal = (StatusCode, Json<Value>);
 /// One answer of the model.
 #[derive(Default)]
 pub struct Say {
+    /// So many milliseconds go by before it begins.
+    pub waits: u64,
     pub thinking: &'static str,
     pub text: &'static str,
     /// Said instead of `text`, if it depends on what was asked.
@@ -248,6 +250,7 @@ async fn answer(Json(request): Json<Value>) -> Result<Sse<impl Stream<Item = Res
     let read = messages.iter().map(text).map(|text| text.len() / 4).sum::<usize>();
     let stream = async_stream::stream! {
         let _until_the_end = under_way;
+        pause(say.waits).await;
         let chunk = |delta: Value| Ok(Event::default().data(json!({ "choices": [{ "delta": delta }] }).to_string()));
         for words in few_words(say.thinking) {
             yield chunk(json!({ "reasoning_content": words }));
@@ -514,6 +517,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("loan") => "Loan payments",
             () if about("erik") => "The boat",
             () if about("holiday") => "Train or ferry",
+            () if about("a week in bergen") => "A week in Bergen",
             () if about("warranty") => "The dishwasher's warranty",
             () if about("photos") => "Photos of us",
             () if about("dentist") => "Leo's dentist appointment",
@@ -582,6 +586,12 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("every departure") {
         return departures(turn);
+    }
+    let finished = || messages.iter().map(text).map(|text| text.matches("” finished.").count()).sum::<usize>();
+    let first = messages.iter().find(is_person).map(text).unwrap_or_default().to_lowercase();
+    let all = messages.iter().filter(|message| message["role"] == "assistant").count();
+    if let Some(say) = team_work::turn(&first, &question, turn, all, finished()) {
+        return say;
     }
     if about("holiday") {
         let done = messages.iter().map(text).map(|text| text.matches("” finished.").count()).sum::<usize>();

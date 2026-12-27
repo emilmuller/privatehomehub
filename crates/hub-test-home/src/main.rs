@@ -46,6 +46,7 @@ mod real_ai;
 mod recovery;
 mod story;
 mod tasks;
+mod team_work;
 mod to_do;
 mod wiki;
 

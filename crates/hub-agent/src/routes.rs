@@ -33,6 +33,7 @@ use hub_protocol::{
             Ask, ComputerCall, ComputerReady, ComputerResult, KeepFile, KnownComputer, OpenComputer, THE_HUB, Told,
         },
         handling::{Handled, Handling},
+        team::Team,
     },
     changes::DeletedBy,
     data::{ChatCopy, DATA_FORMAT},
@@ -65,7 +66,7 @@ use crate::{
     ready,
     secrecy::Secrecy,
     settings::{self, Wishes},
-    show, tasks, tidy, timer, tools, watching,
+    show, tasks, team, tidy, timer, tools, watching,
     websites::{self as pages, WebsiteError},
 };
 
@@ -114,6 +115,8 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/programs/picture", post(picture_of_program).layer(DefaultBodyLimit::max(LARGEST_PROGRAM)))
         .route("/conversations/{id}/browser", get(browser).post(use_page))
         .route("/conversations/{id}/helpers", get(all_helpers))
+        .route("/conversations/{id}/team", get(whole_team))
+        .route("/at-work", get(at_work))
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/continue", post(go_on))
         .route("/documents/{file}", post(read_for_the_wiki))
@@ -669,6 +672,17 @@ async fn all_helpers(mine: Mine, Path(id): Path<Uuid>) -> Reply<Vec<Helper>> {
     Ok(Json(helpers::all(&mine.account, id).await?))
 }
 
+/// Who works on this together, and when each of them did what.
+async fn whole_team(mine: Mine, Path(id): Path<Uuid>) -> Reply<Team> {
+    let talk = mine.talk(id).await?;
+    Ok(Json(team::of(&mine.account, &talk).await?.ok_or_else(ApiError::not_found)?))
+}
+
+/// The same for everything that goes on right now, or did a moment ago.
+async fn at_work(mine: Mine) -> Reply<Vec<Team>> {
+    Ok(Json(team::at_work(&mine.account).await?))
+}
+
 /// Something that is too large for the conversation itself, see [`Kept`](hub_protocol::ai::record::Kept).
 async fn kept(mine: Mine, Path((id, kept)): Path<(Uuid, Uuid)>) -> Result<impl IntoResponse, ApiError> {
     let (media_type, content) = mine.account.books.kept(id, kept).await?.ok_or_else(ApiError::not_found)?;
@@ -831,6 +845,7 @@ async fn put_in(mine: &Mine, id: Uuid, mut message: NewMessage) -> Result<Queued
         pressed: message.pressed,
         effects: Effects::default(),
         written_on: Some(mine.who.device_id),
+        written_by: None,
     };
     let letter_id = Books::post(&mut *books.pool.acquire().await?, id, &letter).await?;
     mine.account.show_queue(id).await?;
@@ -1407,7 +1422,8 @@ async fn read_notifications(mine: Mine, read: Sent<Read>) -> Reply<()> {
 }
 
 async fn looks_at(mine: Mine, now: Sent<InView>) -> Reply<()> {
-    mine.account.looks_at(mine.who.device_id, now?.conversation);
+    let Json(InView { conversation, also }) = now?;
+    mine.account.looks_at(mine.who.device_id, conversation.into_iter().chain(also).collect());
     Ok(Json(()))
 }
 

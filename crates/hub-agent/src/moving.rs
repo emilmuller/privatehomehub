@@ -47,7 +47,7 @@ async fn copy(books: &Books, talk: Talk, depth: usize) -> Result<ChatCopy> {
     let kept = kept.into_iter().map(|(id, media_type, content)| KeptCopy { id, media_type, content: Bytes(content) });
     let mut helpers = Vec::new();
     if depth < DEEPEST {
-        for helper in books.helpers_of(shown.id).await? {
+        for helper in books.helpers(shown.id).await? {
             helpers.push(Box::pin(copy(books, helper, depth + 1)).await?);
         }
     }
@@ -146,8 +146,8 @@ fn portable(body: Body) -> Option<Body> {
             extras.deed = None;
             Some(Body::Result { call, name, output, failed, extras })
         }
-        Body::Notice { text, note, effects } => {
-            Some(Body::Notice { text, note, effects: Effects { deed: None, ..effects } })
+        Body::Notice { text, note, effects, written_by } => {
+            Some(Body::Notice { text, note, effects: Effects { deed: None, ..effects }, written_by })
         }
         body @ (Body::Person { .. } | Body::Summary { .. }) => Some(body),
     }
@@ -202,7 +202,7 @@ mod tests {
     }
 
     fn notice(text: &str) -> Body {
-        Body::Notice { text: text.into(), note: String::new(), effects: Effects::default() }
+        Body::from_the_hub(text.into(), String::new())
     }
 
     #[test]

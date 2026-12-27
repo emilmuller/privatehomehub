@@ -42,7 +42,7 @@ use crate::{
     composer::{self, Composer, Said, WIDEST},
     details::Details,
     hands::{self, Where},
-    helpers::Helpers,
+    helpers::{self, Helpers},
     jobs::{self, Jobs},
     list::{self, List},
     plan::PlanView,
@@ -52,7 +52,7 @@ use crate::{
     tasks::ShowChat,
     this_computer::Previews,
     timeline::Timeline,
-    transcript::{Edits, Transcript, message},
+    transcript::{Edits, ShowsHelper, Transcript, message},
 };
 
 pub use panel::{AtField, PANEL, PANEL_RADIUS, at_field, panel, when_at_field};
@@ -79,8 +79,7 @@ pub struct Page {
     /// Open while the owner chooses the AI, or as long as there is none.
     setup: Option<Entity<Setup>>,
     model: Option<Entity<ModelPicker>>,
-    /// Those of the chat that is open.
-    pub(crate) helpers: Option<Entity<Helpers>>,
+    pub(crate) helpers: Helpers,
     pub(crate) plan: PlanView,
     pub(crate) list: List,
     /// About the project whose page is open.
@@ -95,6 +94,8 @@ pub struct Page {
     editing: Option<Editing>,
     /// The same as `shown`, for the assistant.
     in_view: Rc<Cell<InView>>,
+    /// Another chat stands where this one was, and it may come back.
+    is_hidden: bool,
     /// What somebody left here, while the chats are still on their way.
     left: Option<Left>,
     /// How many letters are in the field, for the icon of the assistant.
@@ -121,8 +122,20 @@ pub enum Place {
     Window,
     /// Only this chat, in a window of its own.
     Alone(Uuid),
+    /// Only this chat, beside something else that has its name above it.
+    Beside(Uuid),
     /// In a small window, with nothing else around it.
     Panel,
+}
+
+impl Place {
+    /// The chat that is all there is of it.
+    fn only(self) -> Option<Uuid> {
+        match self {
+            Self::Alone(chat) | Self::Beside(chat) => Some(chat),
+            Self::Window | Self::Panel => None,
+        }
+    }
 }
 
 pub(crate) enum Shown {
@@ -130,6 +143,8 @@ pub(crate) enum Shown {
     Start(Option<Uuid>),
     Chat(Open),
     Tasks,
+    /// Everything that the assistant does right now.
+    InProgress,
 }
 
 /// What stands over the field.
@@ -250,7 +265,7 @@ impl Page {
         keep_in(window, cx, |window, cx| Self::new(Place::Window, window, cx))
     }
 
-    fn new(place: Place, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(place: Place, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let assistant = Assistant::listening(cx);
         let tab = InTab::here(window, cx);
         let in_view = assistant.update(cx, |assistant, _| assistant.add_page(tab));
@@ -264,7 +279,7 @@ impl Page {
             jobs: None,
             setup: None,
             model: None,
-            helpers: None,
+            helpers: Helpers::default(),
             plan: PlanView::default(),
             list: List::new(cx),
             details: None,
@@ -273,6 +288,7 @@ impl Page {
             trouble: None,
             editing: None,
             in_view,
+            is_hidden: false,
             left: None,
             written: 0,
             light: AssistantLight::new(cx),
@@ -287,8 +303,10 @@ impl Page {
             ],
             assistant,
         };
-        this.follow_the_ai(cx);
-        if let Place::Alone(only) = place {
+        if !matches!(place, Place::Beside(_)) {
+            this.follow_the_ai(cx);
+        }
+        if let Some(only) = place.only() {
             this.show(only, cx);
         }
         cx.observe_in(&cx.entity(), window, |this, _, window, cx| this.tell(window, cx)).detach();
@@ -300,8 +318,11 @@ impl Page {
         if self.left.is_some() {
             return;
         }
-        if self.place == Place::Panel {
-            return self.remember_last(cx);
+        match self.place {
+            Place::Panel => return self.remember_last(cx),
+            // The window is about what stands around it.
+            Place::Beside(_) => return,
+            Place::Window | Place::Alone(_) => {}
         }
         let assistant = self.assistant.read(cx);
         let (key, title) = match (self.place, &self.shown) {
@@ -316,6 +337,7 @@ impl Page {
             }
             (_, Shown::Start(None)) => (ASSISTANT.id.into(), None),
             (_, Shown::Tasks) => (ASSISTANT.id.into(), Some(jobs::NAME.into())),
+            (_, Shown::InProgress) => (ASSISTANT.id.into(), Some(helpers::EVERYTHING.into())),
         };
         self.tab.shows(key, title.unwrap_or(ASSISTANT.name.into()), ASSISTANT.icon, window, cx);
     }
@@ -375,6 +397,7 @@ impl Page {
     /// Writes down what is in view, so that nobody is told about what they are looking at.
     fn write_down(&self) {
         self.in_view.set(match &self.shown {
+            _ if self.is_hidden => InView::Nothing,
             Shown::Start(None) => InView::News,
             Shown::Chat(open) => open.shows.id.map_or(InView::Nothing, InView::Chat),
             _ => InView::Nothing,
@@ -386,7 +409,7 @@ impl Page {
         let id = match &self.shown {
             Shown::Start(project) => *project,
             Shown::Chat(open) => open.shows.project,
-            Shown::Tasks => None,
+            Shown::Tasks | Shown::InProgress => None,
         }?;
         self.assistant.read(cx).project(id).cloned()
     }
@@ -407,7 +430,25 @@ impl Page {
         }
     }
 
+    pub(crate) fn set_hidden(&mut self, is_hidden: bool, cx: &mut Context<Self>) {
+        if self.is_hidden != is_hidden {
+            self.is_hidden = is_hidden;
+            cx.notify();
+        }
+    }
+
+    /// The chat that this one helps. Beside that is where people see it.
+    fn helped_by(&self, id: Uuid, cx: &App) -> Option<Uuid> {
+        let assistant = self.assistant.read(cx);
+        let helper = assistant.conversation(id).filter(|one| one.kind == ConversationKind::Helper)?;
+        helper.parent.filter(|chat| self.place == Place::Window && assistant.conversation(*chat).is_some())
+    }
+
     pub fn show(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        if let Some(chat) = self.helped_by(id, cx) {
+            self.show(chat, cx);
+            return self.show_helpers(Some((id, None)), cx);
+        }
         let assistant = self.assistant.read(cx);
         let project = assistant.conversation(id).and_then(|chat| chat.project);
         if let Some(project) = project.filter(|_| self.open_id() != Some(id)) {
@@ -449,6 +490,10 @@ impl Page {
 
     /// Shows a chat at the place that was found in it.
     pub(crate) fn show_place(&mut self, id: Uuid, entry: Uuid, cx: &mut Context<Self>) {
+        if let Some(chat) = self.helped_by(id, cx) {
+            self.show(chat, cx);
+            return self.show_helpers(Some((id, Some(entry))), cx);
+        }
         self.show(id, cx);
         if let Some(open) = self.open().cloned() {
             open.update(cx, |open, cx| open.reveal(entry, cx));
@@ -463,6 +508,11 @@ impl Page {
     pub(crate) fn show_tasks(&mut self, cx: &mut Context<Self>) {
         self.jobs(cx).update(cx, |jobs, cx| jobs.come_back(cx));
         self.shown = Shown::Tasks;
+        cx.notify();
+    }
+
+    pub(crate) fn show_in_progress(&mut self, cx: &mut Context<Self>) {
+        self.shown = Shown::InProgress;
         cx.notify();
     }
 
@@ -501,6 +551,18 @@ impl Page {
         self.subscriptions.push(cx.subscribe(transcript, |this, transcript, edits: &Edits, cx| {
             if this.open() == Some(&transcript) {
                 this.edit(edits, cx);
+            }
+        }));
+        self.subscriptions.push(cx.subscribe(transcript, |this, transcript, ShowsHelper(id), cx| {
+            if this.open() != Some(&transcript) {
+                return;
+            }
+            match this.place {
+                Place::Window | Place::Alone(_) => this.show_helpers(Some((*id, None)), cx),
+                Place::Panel | Place::Beside(_) => {
+                    let id = *id;
+                    cx.defer(move |cx| show(id, cx));
+                }
             }
         }));
     }
@@ -555,7 +617,7 @@ impl Page {
         // It may have been deleted while this app did not hear of it.
         let assistant = self.assistant.read(cx);
         let is_gone = match &self.shown {
-            _ if !assistant.is_loaded() || matches!(self.place, Place::Alone(_)) => false,
+            _ if !assistant.is_loaded() || self.place.only().is_some() => false,
             Shown::Start(Some(project)) => assistant.project(*project).is_none(),
             Shown::Chat(_) => self.open_id().is_some_and(|id| assistant.conversation(id).is_none()),
             _ => false,
@@ -574,7 +636,7 @@ impl Page {
                 }
             }
             AiEvent::ConversationDeleted { conversation } => {
-                if self.open_id() == Some(*conversation) && !matches!(self.place, Place::Alone(_)) {
+                if self.open_id() == Some(*conversation) && self.place.only().is_none() {
                     let project = self.project(cx).map(|project| project.id);
                     self.shown = Shown::Start(project);
                 }
@@ -908,7 +970,10 @@ impl Page {
                 }));
                 self.subscriptions.push(cx.observe(&composer, Self::listen_to));
                 self.composer = Some(composer.clone());
-                composer.update(cx, |composer, cx| composer.focus(window, cx));
+                // Beside another chat, people may be writing in that one.
+                if !matches!(self.place, Place::Beside(_)) {
+                    composer.update(cx, |composer, cx| composer.focus(window, cx));
+                }
                 (composer, false)
             }
         };
@@ -942,6 +1007,10 @@ impl Page {
             (Shown::Chat(_), _) => "Write a message".into(),
             _ => "Ask anything".into(),
         };
+        let of_helper = |id: Uuid| {
+            let chat = self.assistant.read(cx).conversation(id)?;
+            (chat.kind == ConversationKind::Helper).then(|| chat.title.clone().into())
+        };
         let has_nothing_else = is_start && self.assistant.read(cx).lists().waiting().next().is_none();
         composer::Now {
             place: self.writing_place(),
@@ -950,6 +1019,7 @@ impl Page {
             is_working: self.shows().is_some_and(|chat| chat.is_working),
             is_answering: self.shows().is_some_and(|chat| chat.asks),
             invites,
+            helper: self.open_id().and_then(of_helper),
             is_bare: self.place == Place::Panel && has_nothing_else,
             editing: self
                 .editing
@@ -1041,6 +1111,7 @@ impl Page {
         let room = self.room(window, cx);
         let title: SharedString = match &self.shown {
             Shown::Tasks => jobs::NAME.into(),
+            Shown::InProgress => helpers::EVERYTHING.into(),
             Shown::Start(_) => "".into(),
             Shown::Chat(open) => open.shows.title.clone().unwrap_or("New chat".into()),
         };
@@ -1088,10 +1159,10 @@ impl Page {
             });
         }
         // The page with the tasks has one for each kind.
-        if !matches!(self.shown, Shown::Tasks) {
+        if !matches!(self.shown, Shown::Tasks | Shown::InProgress) {
             toolbar = toolbar.right(self.model(is_narrow && !is_start, cx));
         }
-        let buttons = [self.preview_button(cx), self.folder_button(cx).filter(|_| !is_start)];
+        let buttons = [self.helpers_button(cx), self.preview_button(cx), self.folder_button(cx).filter(|_| !is_start)];
         toolbar = buttons.into_iter().flatten().fold(toolbar, Toolbar::right);
         if let Some(id) = self.open_id() {
             let more = Button::icon_only("chat-menu", Icon::More, "More").on_click(cx.listener(
@@ -1105,8 +1176,10 @@ impl Page {
 
 impl Render for Page {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.place == Place::Panel {
-            return self.in_panel(window, cx);
+        match self.place {
+            Place::Panel => return self.in_panel(window, cx),
+            Place::Beside(_) => return div().size_full().child(self.talk(window, cx)),
+            Place::Window | Place::Alone(_) => {}
         }
         let pane = div().relative().size_full().flex().flex_col();
         let status = self.assistant.read(cx).status_now().clone();
@@ -1124,12 +1197,17 @@ impl Render for Page {
             let setup = div().flex_1().min_h_0().child(setup.clone());
             return on_page(pane.child(Toolbar::new(ASSISTANT.name)).child(setup));
         }
+        let room = self.room(window, cx);
+        if !matches!(self.shown, Shown::InProgress) {
+            self.forget_everything();
+        }
         let main = match &self.shown {
             Shown::Tasks => self.jobs(cx).into_any_element(),
+            Shown::InProgress => self.everything(room, cx).into_any_element(),
             _ => self.talk(window, cx).into_any_element(),
         };
-        let room = self.room(window, cx);
-        let main = self.with_preview(main, room, window, cx);
+        let main = self.with_preview(main, room, window, cx).into_any_element();
+        let main = self.with_helpers(main, room, window, cx);
         let pane = screen(self.toolbar(window, cx), main, cx);
         match self.place {
             Place::Window => {
@@ -1193,7 +1271,7 @@ impl Page {
             div().w_full().pb(px(10.)).child(Notice::new(Tone::Critical, "Something went wrong").text(words))
         });
         let background = self.background(cx);
-        let helpers = self.helpers_now(cx);
+        let helpers = self.helpers_now(window, cx);
         let plan = self.plan_now(cx);
         // A letter can be dropped anywhere, and nobody has to aim for the field.
         let (paths_to, files_to) = (composer.clone(), composer.clone());

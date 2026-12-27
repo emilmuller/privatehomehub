@@ -32,9 +32,7 @@ use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    ASSISTANT, hands,
-    helpers::{self, Helpers},
-    jobs,
+    ASSISTANT, hands, helpers, jobs,
     page::{self, Page, Place, Shown, thing_of},
     project,
 };
@@ -192,10 +190,14 @@ impl Page {
                 this.write(window, cx);
             },
         ));
-        let count = (running > 0).then(|| running.to_string().into());
+        let count = |count: usize| (count > 0).then(|| count.to_string().into());
         let is_here = matches!(self.shown, Shown::Tasks);
-        let tasks = side_item("tasks", Icon::Clock, jobs::NAME, count, is_here, cx)
+        let tasks = side_item("tasks", Icon::Clock, jobs::NAME, count(running), is_here, cx)
             .on_click(cx.listener(|this, _, _, cx| this.show_tasks(cx)));
+        let working = self.assistant.read(cx).lists().at_work();
+        let is_here = matches!(self.shown, Shown::InProgress);
+        let in_progress = side_item("in-progress", helpers::ICON, helpers::EVERYTHING, count(working), is_here, cx)
+            .on_click(cx.listener(|this, _, _, cx| this.show_in_progress(cx)));
         let (rows, here, keys) = (self.list.rows.borrow().clone(), self.selected(), &self.list.keys);
         let on_key = || {
             let on_key = cx.listener(Self::on_list_key);
@@ -238,7 +240,18 @@ impl Page {
                     }))
                     .child(lines),
             )
-            .child(div().flex_none().p(px(8.)).border_t_1().border_color(c.divider).child(tasks));
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .gap(px(1.))
+                    .p(px(8.))
+                    .border_t_1()
+                    .border_color(c.divider)
+                    .child(in_progress)
+                    .child(tasks),
+            );
         side(NAME, Edge::Left, WIDTH, list, cx)
     }
 
@@ -599,7 +612,10 @@ impl Page {
         let on_pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| match deeds[index] {
                 Deed::Apart => this.open_apart(id, cx),
-                Deed::Helpers => Helpers::open(id, window, cx),
+                Deed::Helpers => {
+                    this.show(id, cx);
+                    this.show_helpers(None, cx);
+                }
                 Deed::Rename => this.rename(id, window, cx),
                 Deed::Move => this.choose_project(id, projects.clone(), at, window, cx),
                 Deed::TakeOut => this.move_chat(id, None, cx),

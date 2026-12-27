@@ -742,6 +742,23 @@ pub static DEEDS: &[Deed] = &[
          that cost in dollars.",
     ),
     deed(
+        "conversations.team",
+        "GET",
+        "/ai/conversations/{id}/team",
+        Looks,
+        "{ id }",
+        "A conversation with its helpers and the other conversations that it exchanged messages with: when each of them \
+         thought, used which tools, waited for the person or wrote to another one.",
+    ),
+    deed(
+        "conversations.at_work",
+        "GET",
+        "/ai/at-work",
+        Looks,
+        "",
+        "The same for all conversations with work that goes on now or ended within the last hour, also for scheduled tasks.",
+    ),
+    deed(
         "conversations.stop",
         "POST",
         "/ai/conversations/{id}/stop",

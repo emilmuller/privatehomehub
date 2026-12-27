@@ -812,7 +812,7 @@ pub async fn line_for_all(account: &Account, what: AiUse) -> anyhow::Result<Vec<
 }
 
 /// The conversations in which people say something.
-pub const TALKS: &str = "('chat', 'task', 'idea')";
+pub const TALKS: &str = "('chat', 'task', 'idea', 'helper')";
 
 #[derive(FromRow)]
 struct Came {

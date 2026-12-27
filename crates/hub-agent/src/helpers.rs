@@ -6,15 +6,16 @@
 use std::sync::Arc;
 
 use hub_ai::Price;
-use hub_protocol::ai::{AiEffort, AiEvent, ConversationState, Helper};
+use hub_protocol::ai::{AiEffort, AiEvent, Helper};
 
 use crate::{
     account::Account,
-    books::{Books, CallState, NewHelper, NewLetter, Talk},
+    books::{Books, NewHelper, NewLetter, Talk},
     settings::effort_of,
     show,
     standins::Candidate,
-    tools::{self, CALL, Failure, Work},
+    team,
+    tools::{CALL, Failure, Work},
 };
 
 /// So many work at the same time for one person.
@@ -40,8 +41,7 @@ pub async fn give(work: &Work, order: Order) -> Result<String, Failure> {
         return Err(Failure("Give the helper a title and a task".into()));
     }
     let earlier = account.books.helper(parent, title, order.project).await?;
-    let is_busy = |talk: &Talk| matches!(talk.shown.state, ConversationState::Working | ConversationState::Waiting);
-    if !earlier.as_ref().is_some_and(is_busy) {
+    if !earlier.as_ref().is_some_and(|helper| team::is_busy(&helper.shown)) {
         let busy = busy(account).await?;
         if busy >= MOST {
             return Err(Failure(format!("{busy} helpers are working already. Wait until one of them is done")));
@@ -52,7 +52,7 @@ pub async fn give(work: &Work, order: Order) -> Result<String, Failure> {
             // It gets to read what is known here by now.
             account.books.mark(helper.shown.id, &work.secrecy()).await?;
             account.books.knows_from(helper.shown.id, parent).await?;
-            let when = match is_busy(&helper) {
+            let when = match team::is_busy(&helper.shown) {
                 true => "is still working and reads this before its next step",
                 false => "goes on with this and still knows what it did before",
             };
@@ -96,7 +96,7 @@ pub async fn give(work: &Work, order: Order) -> Result<String, Failure> {
     if let Ok(call) = CALL.try_with(String::clone) {
         account.books.add_helper_call(id, &call).await?;
     }
-    let letter = NewLetter::notice(work.origin, show::helps(&order.task), work.is_own());
+    let letter = NewLetter::notice(work.origin, show::helps(&order.task), work.is_own()).written_by(parent);
     Books::post(&mut *account.books.pool.acquire().await?, id, &letter).await?;
     if let Some(helper) = account.books.talk(id).await? {
         account.emit(AiEvent::Conversation { conversation: helper.shown });
@@ -202,27 +202,14 @@ fn word(effort: AiEffort) -> &'static str {
 
 /// All helpers of a conversation and how far they are, for people.
 pub async fn all(account: &Arc<Account>, parent: uuid::Uuid) -> sqlx::Result<Vec<Helper>> {
-    let mut work = account.books.work_of_helpers(parent).await?;
+    let helpers = account.books.helpers(parent).await?;
+    let ids: Vec<_> = helpers.iter().map(|talk| talk.shown.id).collect();
+    let mut work = account.books.work_of(&ids).await?;
     let mut all = Vec::new();
-    for talk in account.books.helpers(parent).await? {
+    for talk in helpers {
         let id = talk.shown.id;
-        let done = work.remove(&id).unwrap_or_default();
-        let first = account.line(&talk.shown).await?.into_iter().next();
-        let calls = match talk.shown.state {
-            ConversationState::Working | ConversationState::Waiting => account.books.calls(id).await?,
-            _ => Vec::new(),
-        };
-        let current = calls.iter().find(|call| matches!(call.state, CallState::Started | CallState::Waiting));
-        all.push(Helper {
-            effort: talk.shown.effort.or(first.as_ref().map(|one| effort_of(&one.model))).unwrap_or_default(),
-            by: first.map(|one| one.choice),
-            doing: current.map(|call| crate::hidden::text(&tools::title(&call.call.name, &call.call.input))),
-            steps: done.steps.try_into().unwrap_or(0),
-            milliseconds: done.milliseconds.try_into().unwrap_or(0),
-            dollars: done.dollars,
-            was_stopped: done.was_stopped,
-            conversation: talk.shown,
-        });
+        let calls = if team::is_busy(&talk.shown) { account.books.calls(id).await? } else { vec![] };
+        all.push(team::state(account, talk, work.remove(&id).unwrap_or_default(), &calls).await?);
     }
     Ok(all)
 }
