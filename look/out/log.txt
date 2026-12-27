@@ -2,3 +2,4 @@
 11:16:05 built 3448be5: 0
 11:16:23 the desktop
 11:31:05 did 10-build.sh: 0 after 878 s
+11:35:01 did 11-start.ps1: 0 after 233 s
