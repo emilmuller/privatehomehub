@@ -33,23 +33,31 @@ pub fn show_entry(thing: Reference) -> Go {
     })
 }
 
-/// Opens a list on the page that shows all of them, such as To-do. If there is none, it shows what the hub knows about it.
-pub fn show_list(list: Reference) -> Go {
-    Rc::new(move |_, cx| {
-        let list = list.clone();
-        let (session, id) = (Account::session(cx), list.id);
+/// Opens a list or a task on the page with everything like it, such as To-do. If there is none, it shows what the hub
+/// knows about it. Nothing for other things.
+pub fn show_on_page(thing: &Reference) -> Option<Go> {
+    let looks_for = match (&*thing.source, &*thing.kind) {
+        ("home", "list") => "list",
+        ("home", "to_dos") => "task",
+        _ => return None,
+    };
+    let thing = thing.clone();
+    Some(Rc::new(move |_, cx| {
+        let thing = thing.clone();
+        let (session, id) = (Account::session(cx), thing.id);
         let screen = online(cx, async move { session.screen_showing(id).await });
         // The window that asked, such as the search, may have closed by then.
         cx.spawn(async move |cx| {
             let screen = screen.await.ok().flatten();
+            let state = Map::from_iter([(looks_for.to_owned(), json!(id))]);
             cx.update(|cx| match (screen, window_used_last(cx)) {
-                (Some(screen), _) => go_to_screen_at(screen, Map::from_iter([("list".to_owned(), json!(id))]), cx),
-                (None, Some(window)) => _ = window.update(cx, |_, window, cx| show_entry(list)(window, cx)),
+                (Some(screen), _) => go_to_screen_at(screen, state, cx),
+                (None, Some(window)) => _ = window.update(cx, |_, window, cx| show_entry(thing)(window, cx)),
                 (None, None) => {}
             });
         })
         .detach();
-    })
+    }))
 }
 
 struct Shown {

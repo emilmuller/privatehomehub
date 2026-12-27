@@ -9,7 +9,7 @@ use hub_client::{
         Audience, ProblemCode,
         calendar::{self, AgendaRequest, EventDetails, EventStatus, When},
         notices::{Does, Notice, PressNotice, TakeBack, Thing, ThingKind, Weight},
-        screens::{Act, Doing, Item, Look, Part, Screen, Touch, Widget},
+        screens::{Act, Doing, Form, Item, Look, Part, Screen, Touch, Widget},
         to_dos::{Listed, NewTask, Source},
     },
 };
@@ -222,10 +222,15 @@ async fn one_page_has_everything_that_somebody_has_to_do() {
     });
     let lists = &form.unwrap().fields.iter().find(|field| field.name == "list").unwrap().options;
     let lists: Vec<_> = lists.iter().map(|list| (list.label.as_str(), list.at, list.value.clone())).collect();
-    let [("Tasks (Private)", None, _), ("Chores (Everyone at home)", Some(Audience::Home), chores), _] = &lists[..]
+    let [("Tasks (Private)", None, mine), ("Chores (Everyone at home)", Some(Audience::Home), chores), _] = &lists[..]
     else {
         panic!("{lists:?}")
     };
+    // A new task can go there from the private list as well, and which list that is, is nothing for others.
+    let state = json!({ "list": mine }).as_object().unwrap().clone();
+    let on_list = emil.screen(own, &Touch { state, ..Touch::default() }).await.unwrap();
+    let adds = |part: &Part| matches!(part, Part::Form(Form { done: Act::Run { with, .. }, .. }) if with.is_empty());
+    assert!(on_list.parts.iter().any(adds), "{on_list:?}");
     let values = json!({ "name": "Call the plumber", "list": chores, "due": today });
     let add = Doing {
         action: "add".into(),
@@ -864,6 +869,31 @@ async fn what_somebody_changed_stays_as_it_is() {
     let hub = hub.restart().await;
     assert!(format!("{:?}", look(&emil, id).await.parts).contains("ours"));
     drop(hub);
+}
+
+/// The search and the wiki know a task, and not its list.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_that_somebody_looks_for_is_on_its_list() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let screen = to_do(&emil).await.id;
+    let mut last = None;
+    for (list, name) in [("House", "Bins"), ("Garden", "Rake")] {
+        let made = act(&emil, screen, &Map::new(), "create", json!({ "name": list, "kind": "tasks" })).await;
+        last = Some(act(&emil, screen, &made.state, "add", json!({ "list": made.state["list"], "name": name })).await);
+    }
+    let last = last.unwrap();
+    let rake = with(items(&last)[0].check.as_ref())["id"].clone();
+    assert_eq!(emil.screen_showing(rake.as_str().unwrap().parse().unwrap()).await.unwrap(), Some(screen));
+
+    let at = async |state: Value| {
+        let state = state.as_object().unwrap().clone();
+        emil.screen(screen, &Touch { state, ..Touch::default() }).await.unwrap()
+    };
+    assert_eq!(at(json!({ "task": rake })).await.parts, last.parts);
+    // From there they can go back to all lists.
+    let all = at(json!({ "task": rake, "list": null })).await;
+    assert!(titles(&all).contains(&"House"), "{all:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
