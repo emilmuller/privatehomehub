@@ -40,7 +40,14 @@ fn each_opens_what_the_other_has_sealed() {
 
 #[test]
 fn signatures_of_one_are_valid_for_the_other() {
-    assert_eq!(browser::ed25519_public(&[5; 32]), native::ed25519_public(&[5; 32]));
+    let public = native::ed25519_public(&[5; 32]);
+    assert_eq!(browser::ed25519_public(&[5; 32]), public);
+    let signature = browser::ed25519_sign(&[5; 32], b"hello");
+    assert_eq!(signature, native::ed25519_sign(&[5; 32], b"hello"));
+    for verify in [browser::ed25519_verify, native::ed25519_verify] {
+        verify(&public, b"hello", &signature).unwrap();
+        assert_eq!(verify(&public, b"goodbye", &signature), Err(Mismatch));
+    }
 
     let ours = browser::P256::from_pkcs8(&browser::P256::generate()).unwrap();
     let theirs = native::P256::from_pkcs8(&native::P256::generate()).unwrap();

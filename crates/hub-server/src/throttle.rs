@@ -55,6 +55,12 @@ impl<K: Eq + Hash> Throttle<K> {
         true
     }
 
+    /// How many attempts there were lately.
+    pub fn count(&self, key: &K) -> u32 {
+        let recent = |attempts: &&Attempts| attempts.last.elapsed() < MEMORY;
+        self.lock().get(key).filter(recent).map_or(0, |attempts| attempts.count)
+    }
+
     /// Forgets the attempts after a successful sign-in.
     pub fn succeeded(&self, key: &K) {
         self.lock().remove(key);

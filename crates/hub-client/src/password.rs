@@ -1,8 +1,3 @@
-//! How good a password is, while somebody chooses it.
-
-use gpui_kit::prelude::*;
-use gpui_kit::{App, div, px};
-use hub_ui::{ActiveStyle, StyledText};
 use zxcvbn::{Score, zxcvbn};
 
 /// How long a password would hold out against somebody who guesses.
@@ -25,7 +20,7 @@ impl Strength {
         }
     }
 
-    fn words(self) -> &'static str {
+    pub fn words(self) -> &'static str {
         match self {
             Self::Weak => "Weak. Try a few random words.",
             Self::Fair => "Good. Longer is better.",
@@ -35,32 +30,17 @@ impl Strength {
     }
 }
 
-/// Four bars that fill up as the password gets better.
-pub fn meter(strength: Strength, cx: &App) -> impl IntoElement + use<> {
-    let style = cx.style();
-    let c = &style.colors;
-    let color = match strength {
-        Strength::Weak => c.critical,
-        Strength::Fair => c.waiting_text,
-        Strength::Good | Strength::Strong => c.text_secondary,
-    };
-    let filled = strength as usize + 1;
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .child(div().flex().gap(px(4.)).children(
-            (0..4).map(|i| div().flex_1().h(px(3.)).rounded_full().bg(if i < filled { color } else { c.divider })),
-        ))
-        .child(div().text_caption(&style).child(strength.words()))
+/// What the hub should know about a password that it never sees, see `LoginFinish::is_strong`.
+pub(crate) fn is_strong(password: &str, known: &[&str]) -> bool {
+    Strength::of(password, known) > Strength::Weak
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Strength;
+    use super::*;
 
     #[test]
-    fn names_make_weak_passwords() {
+    fn passwords_are_judged_by_how_guessable_they_are() {
         assert_eq!(Strength::of("password123", &[]), Strength::Weak);
         assert_eq!(Strength::of("emilmuller", &["emil", "muller"]), Strength::Weak);
         assert_eq!(Strength::of("violin gravel sunday teapot", &[]), Strength::Strong);

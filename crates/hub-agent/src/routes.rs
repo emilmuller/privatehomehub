@@ -857,6 +857,10 @@ async fn go_on(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
 async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply<()> {
     let answer = answer?.0;
     let call = mine.account.books.call(id).await?.ok_or_else(ApiError::not_found)?;
+    if !matches!(answer, Answer::Deny { .. } | Answer::Text { .. }) {
+        let tool = tools::find(&mine.account, &call.call.name);
+        mine.who.may_allow(tool.is_some_and(|tool| tool.is_lasting(&call.call.input)))?;
+    }
     match (&call.waits_for, &answer) {
         (Some(WaitsFor::Approval { can_always: false, .. }), Answer::AllowAlways) => {
             return Err(ApiError::bad_request("This needs approval each time"));
