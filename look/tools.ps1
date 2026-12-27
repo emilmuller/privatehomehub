@@ -27,6 +27,10 @@ public static class Win {
   public static void Glide(int x, int y, int tox, int toy, int steps) { for (int i = 1; i <= steps; i++) { SetCursorPos(x + (tox - x) * i / steps, y + (toy - y) * i / steps); Thread.Sleep(16); } }
   public static void Wheel(int d) { mouse_event(0x800, 0, 0, d, IntPtr.Zero); }
   public static void Keys(params int[] ks) { foreach (int k in ks) keybd_event((byte)k, 0, 0, IntPtr.Zero); Thread.Sleep(50); Array.Reverse(ks); foreach (int k in ks) keybd_event((byte)k, 0, 2, IntPtr.Zero); }
+  [DllImport("user32.dll")] static extern uint MapVirtualKey(uint k, uint how);
+  // One key as a keyboard sends it. The arrows and the keys above them would be those of the number pad otherwise.
+  public static void Press(int k) { uint far = (k >= 0x21 && k <= 0x2E) || k == 0x5D ? 1u : 0u; byte s = (byte)MapVirtualKey((uint)k, 0);
+    keybd_event((byte)k, s, far, IntPtr.Zero); Thread.Sleep(40); keybd_event((byte)k, s, far | 2, IntPtr.Zero); Thread.Sleep(40); }
   public static void Hold(int k) { keybd_event((byte)k, 0, 0, IntPtr.Zero); Thread.Sleep(60); }
   public static void Let(int k) { keybd_event((byte)k, 0, 2, IntPtr.Zero); Thread.Sleep(60); }
   public static int[] Rect(string title) { int[] found = null;

@@ -55,6 +55,14 @@ function Heard($what) {
 }
 function Said($words, $what) { if ($script:last -notmatch [regex]::Escape($words)) { Fail "NVDA does not say `"$words`" ($what)" } }
 function Hears($what) { $script:last = (Heard $what) -join "`n"; $script:last }
+# NVDA takes some keys and sends them again. SendKeys blocks what others send at the same time, so those would be lost.
+$pressed = @{ UP = 0x26; DOWN = 0x28; LEFT = 0x25; RIGHT = 0x27; HOME = 0x24; END = 0x23; ENTER = 0x0D; ESC = 0x1B; TAB = 0x09; MENU = 0x5D }
+function Keys($words) {
+  foreach ($part in [regex]::Split($words, '(\{[A-Z]+\})')) { if (!$part) { continue }
+    if ($part -match '^\{([A-Z]+)\}$') { [Win]::Press($pressed[$matches[1]]) } else { [System.Windows.Forms.SendKeys]::SendWait($part); Wait 0.3 } }
+  Wait 0.4
+}
+function ToFront { $p = Get-Process homehub -ErrorAction SilentlyContinue | ? { $_.MainWindowHandle -ne 0 } | Select-Object -First 1; "in front: $((New-Object -ComObject WScript.Shell).AppActivate($p.Id))"; Wait 1 }
 # Where the keyboard is, asked of Windows and not of NVDA.
 function Focus {
   try { $e = [System.Windows.Automation.AutomationElement]::FocusedElement; $c = $e.Current
