@@ -3,20 +3,24 @@
 
 use gpui_kit::{Action, App, MenuItem};
 use hub_app::{Account, Quick, arrangement, fill_taskbar_menus, when_arranged};
+use hub_pages_ui::{
+    leads,
+    sections::{SETTINGS, creates, listed},
+};
 use hub_ui::Icon;
 use serde::Deserialize;
 
-use crate::{
-    commands, desk,
-    sections::{SETTINGS, creates, listed},
-};
+use crate::commands;
 
 /// What the program takes to make something new, before the id of the section.
 pub const NEW: &str = "--new";
-/// What it takes to search everything.
+/// What it takes to open the search, also for a shortcut in the settings of a desktop that has no other way.
 pub const SEARCH: &str = "--search";
-/// What it takes to open quick add, for a shortcut in the settings of a desktop that has no other way.
-pub const QUICK_ADD: &str = "--quick-add";
+/// The same for the small window of the assistant.
+pub const ASSISTANT: &str = "--ask";
+
+/// What it takes to show Home in full screen, for a tablet on the wall.
+pub const WALL: &str = "--home";
 
 /// Makes something new in the section with this id.
 #[derive(Clone, PartialEq, Deserialize, Action)]
@@ -24,7 +28,7 @@ pub const QUICK_ADD: &str = "--quick-add";
 struct MakeNew(&'static str);
 
 pub fn init(cx: &mut App) {
-    cx.on_action(|MakeNew(section): &MakeNew, cx| desk::make_new(section, cx));
+    cx.on_action(|MakeNew(section): &MakeNew, cx| leads::make_new(section, cx));
     when_arranged(
         |cx| {
             if Account::is_in(cx) {

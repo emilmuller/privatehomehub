@@ -4,10 +4,11 @@
 use std::time::Duration;
 
 use hub_live::{Live, Rows, To};
+use hub_protocol::contacts::CONTACTS;
 use sqlx::{PgConnection, PgPool, postgres::PgListener};
 use uuid::Uuid;
 
-use crate::{Result, changes, restore::Gate, undo};
+use crate::{Result, changes, columns, origins, restore::Gate, undo};
 
 /// Says which tables changed, and the other one which rows.
 const TABLES: &str = "hub";
@@ -154,7 +155,7 @@ const LISTEN_IN: &str = "
 
 /// Makes every table say when it changes. Call it again after new tables were made.
 pub(crate) async fn give_voice(connection: &mut PgConnection) -> Result<()> {
-    for functions in [TELL, undo::FUNCTIONS, changes::FUNCTIONS] {
+    for functions in [TELL, columns::FUNCTIONS, undo::FUNCTIONS, changes::FUNCTIONS, origins::FUNCTIONS] {
         // A hub that is newer than its database may have others.
         let bodies: Vec<_> = functions.split("$$").skip(1).step_by(2).collect();
         let same: i64 = sqlx::query_scalar(
@@ -246,6 +247,10 @@ async fn pass_on(listener: &mut PgListener, live: &Live, to: To) {
             live.tell_rows(Rows { of: to, ids });
         } else {
             live.tell(to, news.payload());
+            // The apps know everybody whom somebody can reach by one name, wherever that is written down.
+            if ["people", "organizations"].contains(&news.payload()) {
+                live.tell(to, CONTACTS);
+            }
         }
     }
 }

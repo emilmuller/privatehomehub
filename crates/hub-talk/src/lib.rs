@@ -29,14 +29,17 @@
 //! ```
 
 mod between;
+mod deleted;
 mod routes;
 mod said;
 mod show;
 
 use std::{collections::HashMap, sync::Arc};
 
-use hub_homes::{Homes, HomesError};
+use hub_changes::Viewer;
+use hub_homes::{Homes, HomesError, Parcel};
 use hub_live::Live;
+use hub_postgres::trash;
 use hub_protocol::{Comment, HubKey, LONGEST_COMMENT, NewComment, ProblemCode, Who};
 use hub_web::ApiError;
 use jiff::Timestamp;
@@ -46,6 +49,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 pub use between::work;
+pub use deleted::{COMMENT, say_again, unsay, unsay_again};
 pub use routes::{between_homes, router};
 pub use show::{Faces, talk, talks};
 
@@ -77,6 +81,16 @@ impl From<TalkError> for ApiError {
     }
 }
 
+/// What stops this home from learning what is new in another one.
+impl From<TalkError> for HomesError {
+    fn from(error: TalkError) -> Self {
+        match error {
+            TalkError::Homes(error) => error,
+            other => Self::Thing(other.into()),
+        }
+    }
+}
+
 pub type Result<T, E = TalkError> = std::result::Result<T, E>;
 
 /// Somebody of this home who looks at something or says something about it.
@@ -87,6 +101,12 @@ pub struct Me {
     pub is_owner: bool,
 }
 
+impl From<Viewer> for Me {
+    fn from(viewer: Viewer) -> Self {
+        Self { user: viewer.user, person: viewer.person, is_owner: viewer.role.is_in_charge() }
+    }
+}
+
 /// Something that people can talk about, as one of them sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Thing {
@@ -94,6 +114,15 @@ pub enum Thing {
     Here { is_mine: bool },
     /// It belongs to another home, which calls it `theirs`.
     There { home: Uuid, theirs: Uuid },
+}
+
+/// What happened to a comment about something of this home.
+#[derive(Debug, Clone, Copy)]
+pub enum Remark<'a> {
+    /// Somebody who lives here said it, or restored it.
+    Said { by: &'a Me, id: Uuid, text: &'a str, at: Timestamp, is_back: bool },
+    /// It is deleted, whoever said it.
+    TakenBack { id: Uuid },
 }
 
 /// A feature with things that people can talk about.
@@ -111,6 +140,11 @@ pub trait Subject: Clone + Send + Sync + 'static {
 
     /// What this person is called.
     fn name(&self, person: Uuid) -> impl Future<Output = Result<String>> + Send;
+
+    /// Hears what people say about its things. Most features have no use for it.
+    fn hears(&self, _thing: Uuid, _remark: Remark<'_>) -> impl Future<Output = ()> + Send {
+        async {}
+    }
 }
 
 /// Where a subject keeps what is said. Cheap to clone.
@@ -130,6 +164,7 @@ impl Books {
     /// `area` is the one in which the subject shares things with other homes. The tables of the subject have to exist.
     pub async fn open(pool: PgPool, homes: Homes, live: Live, area: &'static str) -> sqlx::Result<Self> {
         sqlx::raw_sql(include_str!("elsewhere.sql")).execute(&pool).await?;
+        sqlx::raw_sql(trash::TABLES).execute(&pool).await?;
         Ok(Self(Arc::new(Inner { pool, homes, live, area, topic: format!("talk-{area}") })))
     }
 }
@@ -176,7 +211,7 @@ pub async fn say<S: Subject>(subject: &S, me: &Me, thing: Uuid, new: NewComment)
     match place {
         Thing::Here { .. } => {
             let homes = homes_of(subject, thing).await?;
-            sqlx::query(
+            let added = sqlx::query(
                 "insert into comments (id, item, person, name, text, at, homes) values ($1, $2, $3, $4, $5, $6, $7)
                  on conflict (id) do nothing",
             )
@@ -184,45 +219,25 @@ pub async fn say<S: Subject>(subject: &S, me: &Me, thing: Uuid, new: NewComment)
             .bind(thing)
             .bind(me.person)
             .bind(name)
-            .bind(text)
+            .bind(&text)
             .bind(at.to_sqlx())
             .bind(&homes)
             .execute(&books.pool)
             .await?;
+            // An app that did not hear the answer says the same again.
+            if added.rows_affected() > 0 {
+                subject.hears(thing, Remark::Said { by: me, id, text: &text, at, is_back: false }).await;
+            }
             subject.books().tell_homes(&homes);
+            books.homes.sent(me.user, homes, &Parcel::Comment);
         }
         Thing::There { home, theirs } => {
             let word = Word { person: me.person, name, act: Act::Say { id, text, at } };
             between::send(subject, home, theirs, word).await?;
+            books.homes.sent(me.user, [home], &Parcel::Comment);
         }
     }
     Ok(comment)
-}
-
-/// Takes back what somebody said, or removes what others said about something that they shared.
-pub async fn unsay<S: Subject>(subject: &S, me: &Me, thing: Uuid, comment: Uuid) -> Result<()> {
-    let books = &subject.books().0;
-    match subject.thing(me, thing).await? {
-        Thing::Here { is_mine } => {
-            let homes: Option<Vec<Uuid>> = sqlx::query_scalar(
-                "delete from comments where id = $1 and item = $2 and ((home is null and person = $3) or $4)
-                 returning homes",
-            )
-            .bind(comment)
-            .bind(thing)
-            .bind(me.person)
-            .bind(is_mine)
-            .fetch_optional(&books.pool)
-            .await?;
-            subject.books().tell_homes(&homes.ok_or(TalkError::NotFound)?);
-        }
-        Thing::There { home, theirs } => {
-            let word =
-                Word { person: me.person, name: subject.name(me.person).await?, act: Act::Unsay { id: comment } };
-            between::send(subject, home, theirs, word).await?;
-        }
-    }
-    Ok(())
 }
 
 pub async fn set_heart<S: Subject>(subject: &S, me: &Me, thing: Uuid, on: bool) -> Result<()> {
@@ -247,9 +262,15 @@ pub async fn set_heart<S: Subject>(subject: &S, me: &Me, thing: Uuid, on: bool) 
             };
             query.execute(&books.pool).await?;
             subject.books().tell_homes(&homes);
+            if on {
+                books.homes.sent(me.user, homes, &Parcel::Comment);
+            }
         }
         Thing::There { home, theirs } => {
             between::send(subject, home, theirs, Word { person: me.person, name, act: Act::Heart { on } }).await?;
+            if on {
+                books.homes.sent(me.user, [home], &Parcel::Comment);
+            }
         }
     }
     Ok(())

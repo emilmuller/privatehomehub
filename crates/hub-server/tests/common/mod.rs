@@ -1,9 +1,12 @@
 //! A complete hub in a temporary folder.
 #![allow(dead_code, reason = "not every test needs everything")]
 
+pub mod companies;
 pub mod friends;
 pub mod model;
 pub mod people;
+pub mod program;
+pub mod ways;
 
 use std::{
     path::{Path, PathBuf},
@@ -14,7 +17,7 @@ use std::{
 use futures::{Stream, StreamExt};
 use hub_client::{
     Error, Hub as FoundHub, Session, SignUp,
-    protocol::{BackupOverview, Changed, HubLink, NewBackup, PlaceConfig, ProblemCode},
+    protocol::{Audience, BackupOverview, Changed, HubLink, NewBackup, PlaceConfig, ProblemCode, tables::SetField},
 };
 use hub_postgres::Engine;
 use hub_server::{Config, Hub};
@@ -57,6 +60,9 @@ impl Drop for Folder {
     }
 }
 
+/// What a test prints when it fails. `RUST_LOG` can ask for more.
+const LOG: &str = "warn,hub_server=info,hub_messenger=debug,hub_homes=debug,hub_bridge=debug";
+
 impl TestHub {
     pub async fn start() -> Self {
         Self::start_on("127.0.0.1:0").await
@@ -68,7 +74,7 @@ impl TestHub {
 
     pub async fn start_with(change: impl FnOnce(&mut Config)) -> Self {
         let _ = tracing_subscriber::fmt()
-            .with_env_filter("warn,hub_server=info,hub_messenger=debug,hub_homes=debug,hub_bridge=debug")
+            .with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| LOG.into()))
             .with_test_writer()
             .try_init();
         let folder = tempfile::tempdir().unwrap();
@@ -126,24 +132,33 @@ pub fn config(data: &Path, listen: &str) -> Config {
         relays: vec![],
         homes_only_here: true,
         guests_only_here: true,
-        guest_page: None,
         unlisted: false,
         apps_listen: "127.0.0.1:0".parse().unwrap(),
         apps_addresses: vec![],
+        funnel: None,
+        any_password_in_browsers: false,
+        site: None,
         database_url: None,
         postgres_programs: std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from),
-        models: std::env::var_os("HUB_TEST_VISION").map(PathBuf::from),
+        models: ["HUB_TEST_VISION", "HUB_TEST_HEARING"].into_iter().find_map(std::env::var_os).map(PathBuf::from),
         no_photo_search: std::env::var_os("HUB_TEST_VISION").is_none(),
         no_photo_reading: std::env::var_os("HUB_TEST_VISION").is_none(),
+        no_transcription: std::env::var_os("HUB_TEST_HEARING").is_none(),
         no_search_model: std::env::var_os("HUB_TEST_VISION").is_none(),
         allow_local_web: true,
         updates_from: None,
         kept: false,
         weather_service: None,
+        // Nobody answers there, so that no test asks a real website.
+        logo_service: Some("http://127.0.0.1:9".into()),
         sign_in_service: None,
+        issue_service: None,
+        pretend_web: None,
         mail_service: None,
         // No test needs a map, and the real one is large.
         map: Some("http://127.0.0.1:9/no.pmtiles".into()),
+        // Every home that is connected with this one is newer than it, and so is this one for them.
+        between_homes: Some(|routes, about| (hub_conformance::newer(routes), about)),
     }
 }
 
@@ -259,4 +274,18 @@ pub async fn hears(changes: &mut (impl Stream<Item = Changed> + Unpin), topic: &
         false
     };
     tokio::time::timeout(Duration::from_secs(5), heard).await.unwrap_or(false)
+}
+
+/// Writes into a field of a thing.
+pub async fn set_field(session: &Session, thing: uuid::Uuid, of: Audience, title: &str, is: &str) {
+    let field = SetField { of, title: title.into(), is: Some(is.into()), kind: None, before: None };
+    session.set_field(thing, &field).await.unwrap();
+}
+
+/// What somebody sees of a thing, by title.
+pub async fn fields(session: &Session, thing: uuid::Uuid) -> Vec<(Audience, String, String)> {
+    let all = session.fields(thing).await.unwrap().fields.into_iter();
+    let mut all: Vec<_> = all.map(|one| (one.of, one.column.title.clone(), one.is.reads().to_owned())).collect();
+    all.sort_by(|a, b| a.1.cmp(&b.1));
+    all
 }

@@ -1,14 +1,13 @@
 use std::{
     collections::HashMap,
-    fs,
     hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Global, Pixels, RenderImage, SharedString, Window, div, img, px};
 use image::{Frame, RgbaImage};
-use uuid::Uuid;
+use parking_lot::Mutex;
 
 use crate::{ActiveStyle, Icon, file_kind};
 
@@ -30,11 +29,32 @@ enum Kind {
     File(SharedString),
 }
 
-/// All that were asked for, by how many pixels they are wide. `None` is on its way, or not to be had.
+/// What the system said when it was asked for an icon.
+#[derive(Clone)]
+enum Answer {
+    /// It takes a few milliseconds.
+    Waiting,
+    Nothing,
+    Picture(Arc<RenderImage>),
+}
+
+/// All that were asked for, by how many pixels they are wide.
 #[derive(Default)]
-struct Known(HashMap<(Kind, u16), Option<Arc<RenderImage>>>);
+struct Known(HashMap<(Kind, u16), Answer>);
 
 impl Global for Known {}
+
+impl Known {
+    /// The picture that is closest in size, for the moment until the right one is there.
+    fn like(&self, kind: &Kind, pixels: u16) -> Option<Arc<RenderImage>> {
+        let of_kind = self.0.iter().filter(|((known, _), _)| known == kind);
+        let there = of_kind.filter_map(|((_, size), answer)| match answer {
+            Answer::Picture(picture) => Some((size.abs_diff(pixels), picture.clone())),
+            _ => None,
+        });
+        there.min_by_key(|(off, _)| *off).map(|(_, picture)| picture)
+    }
+}
 
 impl FileIcon {
     pub fn folder() -> Self {
@@ -56,7 +76,7 @@ impl FileIcon {
 fn ending(name: &str) -> String {
     // The system would look into these for the icon of something else.
     const LEADS_ELSEWHERE: [&str; 4] = ["lnk", "url", "scf", "pif"];
-    let ending = file_kind::ending(name);
+    let ending = hub_words::ending(name);
     let is_one = (1..=12).contains(&ending.len()) && ending.bytes().all(|letter| letter.is_ascii_alphanumeric());
     if is_one && !LEADS_ELSEWHERE.contains(&ending.as_str()) { ending } else { String::new() }
 }
@@ -65,26 +85,32 @@ impl RenderOnce for FileIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let pixels = (self.size.as_f32() * window.scale_factor()).round().clamp(8., 1024.) as u16;
         let key = (self.kind.clone(), pixels);
-        let known = cx.default_global::<Known>().0.get(&key).cloned();
-        let picture = known.unwrap_or_else(|| {
-            cx.default_global::<Known>().0.insert(key.clone(), None);
+        let known = cx.try_global::<Known>().and_then(|known| known.0.get(&key).cloned());
+        let answer = known.unwrap_or_else(|| {
+            cx.default_global::<Known>().0.insert(key.clone(), Answer::Waiting);
             let kind = key.0.clone();
             let asked = cx.background_spawn(async move { ask(&kind, pixels) });
             cx.spawn(async move |cx| {
-                let Some(picture) = asked.await else { return };
+                let answer = asked.await.map_or(Answer::Nothing, Answer::Picture);
                 cx.update(|cx| {
-                    cx.default_global::<Known>().0.insert(key, Some(picture));
-                    cx.refresh_windows();
+                    cx.default_global::<Known>().0.insert(key, answer);
+                    cx.draw_changed();
                 });
             })
             .detach();
-            None
+            Answer::Waiting
         });
+        let like = |cx: &App| cx.try_global::<Known>()?.like(&self.kind, pixels);
+        let answer = match answer {
+            Answer::Picture(picture) => Answer::Picture(picture),
+            other => like(cx).map_or(other, Answer::Picture),
+        };
         let place = div().flex_none().size(self.size);
-        match picture {
-            Some(picture) => place.child(img(picture).size(self.size)),
-            // For a moment, or on a system that has none.
-            None => {
+        match answer {
+            Answer::Picture(picture) => place.child(img(picture).size(self.size)),
+            // Something else for these few milliseconds would only flash.
+            Answer::Waiting => place,
+            Answer::Nothing => {
                 let c = &cx.style().colors;
                 let icon = if self.kind == Kind::Folder { Icon::Folder } else { Icon::File };
                 place.child(icon.size(self.size).text_color(c.text_tertiary.opacity(0.4)))
@@ -112,7 +138,7 @@ fn is_empty_page(picture: &RgbaImage, pixels: u16) -> bool {
     /// By how many pixels they are wide.
     static PAGES: Mutex<Option<HashMap<u16, u64>>> = Mutex::new(None);
     let mark = |picture: &RgbaImage| BuildHasherDefault::<DefaultHasher>::default().hash_one(picture.as_raw());
-    let mut pages = PAGES.lock().unwrap();
+    let mut pages = PAGES.lock();
     let page = *pages.get_or_insert_default().entry(pixels).or_insert_with(|| {
         // Something else than what every picture has, if there is none.
         of_system(&Kind::File("nobodyhas1".into()), pixels).as_ref().map_or(0, mark)
@@ -120,8 +146,19 @@ fn is_empty_page(picture: &RgbaImage, pixels: u16) -> bool {
     mark(picture) == page
 }
 
+/// A browser has no icons for files.
+#[cfg(target_family = "wasm")]
+fn of_system(_: &Kind, _: u16) -> Option<RgbaImage> {
+    None
+}
+
 /// The system wants something real to look at, so there is an empty file for that.
+#[cfg(not(target_family = "wasm"))]
 fn of_system(kind: &Kind, pixels: u16) -> Option<RgbaImage> {
+    use std::fs;
+
+    use uuid::Uuid;
+
     let around = std::env::temp_dir().join(format!("homehub-icon-{}", Uuid::new_v4()));
     let path = match kind {
         Kind::Folder => around.join("folder"),

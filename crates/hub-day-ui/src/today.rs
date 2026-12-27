@@ -1,20 +1,18 @@
 //! What there is to know about the day, for everything on the screen that shows some of it.
 
-use std::{collections::HashMap, rc::Rc, time::Duration};
+use std::time::Duration;
 
 use gpui_kit::{App, Context, Entity, SharedString, Task};
-use hub_app::{Account, Loaded, can_undo, failure, gone, keep, on_any_change, online};
+use hub_app::{Account, AskHub, Loaded, can_undo, failure, gone, keep, on_any_change, online};
 use hub_calendar_ui::{Everybody, next_for_everybody};
 use hub_client::protocol::{
     Person,
-    day::{Brief, Day},
-    notices::{Does, Notice, Press, PressNotice, TakeBack, WantNotices, Weight},
+    day::Brief,
+    notices::{Does, Notice, Press, PressNotice, TakeBack, Thing, WantNotices},
     weather::Forecast,
 };
-use hub_ui::{
-    daylight::{Daylight, Days},
-    region,
-};
+use hub_ui::region;
+use hub_views::today::Known;
 use jiff::{ZonedDateTime, civil::Date};
 
 /// Several things often change together, and they are fetched once.
@@ -25,20 +23,11 @@ const TICK: Duration = Duration::from_secs(20);
 const LOOK_AGAIN: u32 = 15;
 
 pub struct Today {
-    day: Option<Day>,
-    /// The words on the screen. They stay for as long as they are true.
-    brief: Brief,
-    /// Better words for the same, until nobody is reading the others.
-    better: Option<Brief>,
+    known: Known,
     pub(crate) everybody: Entity<Everybody>,
     forecast: Loaded<Option<Forecast>>,
-    light: Days,
-    /// What somebody has just settled or waved off, and from which answer on the hub knows it.
-    settled: HashMap<String, Option<u64>>,
     /// What went wrong with a notice.
     trouble: Option<(String, SharedString)>,
-    asked: u64,
-    answered: u64,
     _clock: Task<()>,
 }
 
@@ -82,77 +71,46 @@ impl Today {
                 }
             }
         });
-        let mut today = Self {
-            day: None,
-            brief: Brief::default(),
-            better: None,
-            everybody,
-            forecast: Loaded::Loading,
-            light: Days::default(),
-            settled: HashMap::new(),
-            trouble: None,
-            asked: 0,
-            answered: 0,
-            _clock: clock,
-        };
+        let mut today =
+            Self { known: Known::default(), everybody, forecast: Loaded::Loading, trouble: None, _clock: clock };
         today.load(cx).detach();
         today
     }
 
     fn load(&mut self, cx: &mut Context<Self>) -> Task<()> {
-        self.asked += 1;
-        let number = self.asked;
+        let number = self.known.ask();
         let session = Account::session(cx);
         let clock_24 = region().clock_24;
         let answer = online(cx, async move { session.day(clock_24).await });
         cx.spawn(async move |this, cx| {
             // Without an answer, what was there stays. The next change or the clock asks again.
             let Ok(day) = answer.await else { return };
-            let _ = this.update(cx, |this, cx| this.take(number, day, cx));
+            let _ = this.update(cx, |this, cx| {
+                this.known.take(number, day, cx.active_window().is_some());
+                cx.notify();
+            });
         })
-    }
-
-    fn take(&mut self, number: u64, day: Day, cx: &mut Context<Self>) {
-        // Answers can overtake each other.
-        if number < self.answered {
-            return;
-        }
-        self.answered = number;
-        self.settled.retain(|_, known_from| known_from.is_none_or(|from| number < from));
-        if day.brief.facts != self.brief.facts || self.brief.pieces.is_empty() {
-            (self.brief, self.better) = (day.brief.clone(), None);
-        } else if day.brief.pieces != self.brief.pieces {
-            self.better = Some(day.brief.clone());
-            if cx.active_window().is_none() {
-                self.improve(cx);
-            }
-        }
-        self.day = Some(day);
-        cx.notify();
     }
 
     /// Takes the better words, at a moment when nobody is reading: they come back to the window, or have left it.
     pub fn improve(&mut self, cx: &mut Context<Self>) {
-        if let Some(better) = self.better.take() {
-            self.brief = better;
+        if self.known.improve() {
             cx.notify();
         }
     }
 
     /// Whether the hub has said what is on today.
     pub fn has_day(&self) -> bool {
-        self.day.is_some()
+        self.known.has_day()
     }
 
     pub fn brief(&self) -> &Brief {
-        &self.brief
+        self.known.brief()
     }
 
     /// The day that matters now: today, or tomorrow when nothing is left of today.
     pub fn date(&self) -> Date {
-        let today = ZonedDateTime::now().date();
-        // A tablet on the wall can stay on for weeks, and the answer may be from yesterday.
-        self.day.as_ref().map_or(today, |day| day.date.max(today))
+        self.known.date(ZonedDateTime::now().date())
     }
 
     /// What is on for them.
@@ -169,14 +127,15 @@ impl Today {
         self.forecast.ready()?.as_ref()
     }
 
-    pub fn light(&self, day: Date, cx: &App) -> Rc<Daylight> {
-        self.light.on(day, ZonedDateTime::now().time_zone(), cx)
-    }
-
     /// Everything that is the matter, the most important first.
     pub fn notices(&self) -> Vec<Notice> {
-        let all = self.day.iter().flat_map(|day| &day.notices);
-        all.filter(|notice| !self.settled.contains_key(&notice.id)).cloned().collect()
+        self.known.notices()
+    }
+
+    /// The same for the place that they are about. What somebody has just said yes to stays there, and says that it is
+    /// being done.
+    pub fn notices_about(&self, thing: &Thing) -> Vec<Notice> {
+        self.known.notices_about(thing)
     }
 
     /// The same without what is private, because anybody in the room can read what is on Home.
@@ -187,11 +146,6 @@ impl Today {
     /// How many private ones there are.
     pub fn private(&self) -> usize {
         self.notices().iter().filter(|notice| notice.private).count()
-    }
-
-    /// Whether one of them is worth more than a look.
-    pub fn is_private_urgent(&self) -> bool {
-        self.notices().iter().any(|notice| notice.private && notice.weight > Weight::Note)
     }
 
     pub fn trouble(&self, notice: &str) -> Option<SharedString> {
@@ -221,25 +175,22 @@ impl Today {
             // The hub only remembers that it was of use, and nobody waits for that.
             return online(cx, async move { session.press_notice(&wish).await }).detach();
         }
-        let answer = online(cx, async move { session.press_notice(&wish).await });
-        self.settle(id.clone(), cx);
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| match answer {
-                Ok(done) => {
-                    if let Some(with) = done.back {
-                        let back = TakeBack { id: id.clone(), with };
-                        let undo =
-                            move |session: hub_client::Session| async move { session.take_back_press(&back).await };
-                        match done.said {
-                            Some(said) => gone(said, undo, cx),
-                            None => can_undo(undo, cx),
-                        }
+        self.trouble = None;
+        self.known.press(notice, &press.label);
+        cx.notify();
+        cx.ask(async move { session.press_notice(&wish).await }, |this, answer, cx| match answer {
+            Ok(done) => {
+                if let Some(with) = done.back {
+                    let back = TakeBack { id: id.clone(), with };
+                    let undo = move |session: hub_client::Session| async move { session.take_back_press(&back).await };
+                    match done.said {
+                        Some(said) => gone(said, undo, cx),
+                        None => can_undo(undo, cx),
                     }
-                    this.is_known(&id, cx);
                 }
-                Err(error) => this.failed(id, &error, cx),
-            });
+                this.is_known(&id, cx);
+            }
+            Err(error) => this.failed(id, &error, cx),
         })
         .detach();
     }
@@ -282,7 +233,9 @@ impl Today {
     ) where
         F: Future<Output = Result<(), hub_client::Error>> + Send + 'static,
     {
-        self.settle(id.clone(), cx);
+        self.trouble = None;
+        self.known.settle(&id);
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let answer = call.await;
             let _ = this.update(cx, |this, cx| match answer {
@@ -296,23 +249,14 @@ impl Today {
         .detach();
     }
 
-    /// It is gone from the screen before the hub has answered.
-    fn settle(&mut self, id: String, cx: &mut Context<Self>) {
-        self.trouble = None;
-        self.settled.insert(id, None);
-        cx.notify();
-    }
-
     fn is_known(&mut self, id: &str, cx: &mut Context<Self>) {
         self.load(cx).detach();
-        if let Some(known_from) = self.settled.get_mut(id) {
-            *known_from = Some(self.asked);
-        }
+        self.known.is_known(id);
     }
 
     fn failed(&mut self, id: String, error: &hub_client::Error, cx: &mut Context<Self>) {
         let words = failure(error, cx);
-        self.settled.remove(&id);
+        self.known.failed(&id);
         self.trouble = Some((id, words));
         cx.notify();
     }

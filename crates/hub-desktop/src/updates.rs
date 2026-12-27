@@ -10,13 +10,15 @@
 use std::{io, path::PathBuf, process::Command, sync::OnceLock, time::Duration};
 
 use gpui_kit::{App, AsyncApp, Context, Global, SharedString, Task};
-use hub_app::{Account, HubIs, online};
+use hub_app::{Account, HubIs, QUIET, online};
 use hub_client::{Hub, NewApp};
 use hub_keeper::{Step, Update, file_name};
+use hub_pages_ui::UpdateIsHere;
 use hub_release::{VERSION, Version, version};
+use hub_ui::{on_desktop::other_windows, unused_for};
 use tokio::sync::mpsc::unbounded_channel;
 
-use crate::{desk, start_by_itself::QUIET};
+use crate::desk;
 
 /// Said to a new version that has not shown yet that it works.
 pub const ON_TRIAL: &str = "--on-trial";
@@ -31,6 +33,8 @@ const PATIENCE: Duration = Duration::from_secs(120);
 const WORKS: Duration = Duration::from_secs(2);
 /// Whoever closes the last window may open another one.
 const QUIET_FOR: Duration = Duration::from_secs(20);
+/// Nobody is at the computer when they have not touched it for so long.
+const NOBODY_THERE: Duration = Duration::from_secs(3 * 60);
 /// When to ask the hub again that could not give it.
 const LATER: Duration = Duration::from_secs(60 * 60);
 /// Until then somebody could still want the version before.
@@ -109,6 +113,17 @@ fn start(asked: &[String]) -> io::Result<std::process::Child> {
 
 pub fn init(on_trial: bool, cx: &mut App) {
     cx.set_global(NewVersion::default());
+    cx.observe_global::<NewVersion>(|cx| {
+        let update = match cx.global::<NewVersion>() {
+            NewVersion::Here { news, .. } => {
+                let hint = news.first().cloned().unwrap_or_else(|| "Your open windows will be restored".into());
+                Some(hub_pages_ui::Update { hint, install: use_it })
+            }
+            NewVersion::None | NewVersion::Coming { .. } | NewVersion::Refused { .. } => None,
+        };
+        cx.set_global(UpdateIsHere(update));
+    })
+    .detach();
     if let Some(programs) = programs() {
         programs.forget_old(KEEPS_OLD);
     }
@@ -226,17 +241,28 @@ async fn get(new: NewApp, cx: &mut AsyncApp) -> bool {
 
 /// Starts the app again with the new version, unless somebody would notice.
 fn use_it_quietly(cx: &mut App) {
-    let may = |cx: &App| cx.windows().is_empty() && matches!(cx.global::<NewVersion>(), NewVersion::Here { .. });
+    let may = |cx: &App| other_windows(cx) == 0 && matches!(cx.global::<NewVersion>(), NewVersion::Here { .. });
     if !may(cx) {
         return;
     }
     cx.spawn(async move |cx| {
-        cx.background_executor().timer(QUIET_FOR).await;
-        cx.update(|cx| {
-            if may(cx) {
-                use_it(cx);
+        loop {
+            cx.background_executor().timer(QUIET_FOR).await;
+            let is_over = cx.update(|cx| {
+                if !may(cx) {
+                    return true;
+                }
+                // What is on the desktop is gone for a moment.
+                let is_seen = !cx.windows().is_empty() && unused_for().is_some_and(|time| time < NOBODY_THERE);
+                if !is_seen {
+                    use_it(cx);
+                }
+                !is_seen
+            });
+            if is_over {
+                return;
             }
-        });
+        }
     })
     .detach();
 }
@@ -244,7 +270,7 @@ fn use_it_quietly(cx: &mut App) {
 /// Closes the app and opens the new version, with the same windows.
 pub fn use_it(cx: &mut App) {
     let mut asked = vec![AGAIN.to_owned()];
-    if cx.windows().is_empty() {
+    if other_windows(cx) == 0 {
         asked.push(QUIET.into());
     }
     // It asks this one to go, which puts everything away first.

@@ -55,7 +55,7 @@ async fn people_name_what_the_hub_keeps() {
 async fn nobody_names_what_others_on_the_page_cannot_see() {
     let kit = Kit::new().await;
     let (emils, annas) = (Uuid::from_u128(1), Uuid::from_u128(2));
-    let parents = kit.circles.add(emils, "Parents", [emils, annas]).await.unwrap().id;
+    let parents = kit.circles.add(emils, "Parents", [emils, annas], false).await.unwrap().id;
     let contract = kit.drawer.put(Audience::Own(EMIL), "Contract", "The salary is 900 000.", &[]);
     let loan = kit.drawer.put(Audience::Own(parents), "Loan", "The rate is 4 percent.", &[]);
 

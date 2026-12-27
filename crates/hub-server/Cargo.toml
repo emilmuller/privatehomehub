@@ -13,19 +13,24 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 async-stream.workspace = true
-axum.workspace = true
+axum = { workspace = true, features = ["ws"] }
+base64.workspace = true
+data-encoding.workspace = true
 axum-server.workspace = true
 clap.workspace = true
 dirs.workspace = true
 futures.workspace = true
 gethostname.workspace = true
+hub-attachments.workspace = true
 hub-backup.workspace = true
 hub-blobs.workspace = true
+hub-emoji.workspace = true
 hub-calendar.workspace = true
 hub-accounts.workspace = true
 hub-agent.workspace = true
 hub-ai.workspace = true
 hub-apps.workspace = true
+hub-autostart.workspace = true
 hub-away.workspace = true
 hub-atlas.workspace = true
 hub-crypto.workspace = true
@@ -33,19 +38,25 @@ hub-day.workspace = true
 hub-files.workspace = true
 hub-front.workspace = true
 hub-changes.workspace = true
+hub-client.workspace = true
+hub-connectors.workspace = true
 hub-contacts.workspace = true
-hub-facts.workspace = true
+hub-features.workspace = true
 hub-home.workspace = true
 hub-homes.workspace = true
 hub-keeper.workspace = true
+hub-licenses.workspace = true
 hub-release.workspace = true
-hub-themes.workspace = true
+hub-source-code.workspace = true
+hub-to-dos.workspace = true
 hub-updates.workspace = true
 hub-index.workspace = true
 hub-search-models.workspace = true
 hub-internet.workspace = true
+hub-libraries.workspace = true
 hub-live.workspace = true
-hub-look.workspace = true
+hub-local.workspace = true
+hub-logos.workspace = true
 hub-mail.workspace = true
 hub-media.workspace = true
 hub-chat-ai.workspace = true
@@ -55,22 +66,30 @@ hub-papers.workspace = true
 hub-plugins.workspace = true
 hub-posts.workspace = true
 hub-postgres.workspace = true
+hub-primitives.workspace = true
 hub-projects.workspace = true
 hub-protocol.workspace = true
 hub-safe.workspace = true
 hub-screens.workspace = true
+hub-service.workspace = true
+hub-skills.workspace = true
 hub-sources.workspace = true
+hub-tables.workspace = true
 hub-tls.workspace = true
 hub-vault.workspace = true
 hub-weather.workspace = true
 hub-web.workspace = true
+hub-web-address.workspace = true
+hub-web-pages.workspace = true
+hub-web-way.workspace = true
 hub-wiki.workspace = true
-hyper = { workspace = true, features = ["http2"] }
+hyper = { workspace = true, features = ["http1", "http2"] }
 hyper-util = { workspace = true, features = ["http2", "server-auto"] }
 if-addrs.workspace = true
 interprocess.workspace = true
 jiff.workspace = true
 mdns-sd.workspace = true
+parking_lot.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 serde.workspace = true
@@ -78,6 +97,7 @@ serde_json.workspace = true
 sqlx.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
+tokio-util = { workspace = true, features = ["rt"] }
 tokio-rustls.workspace = true
 tower.workspace = true
 tower-http.workspace = true
@@ -87,37 +107,37 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 webauthn-rs.workspace = true
 
-[target.'cfg(not(target_os = "linux"))'.dependencies]
-auto-launch.workspace = true
-
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
 
 [build-dependencies]
+hub-source-code.workspace = true
 hub-stamp.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
 url.workspace = true
-zeroize.workspace = true
 blake3.workspace = true
 aws-lc-rs.workspace = true
-data-encoding.workspace = true
 hub-browser.workspace = true
 hub-call-in.workspace = true
 hub-calls.workspace = true
-hub-client.workspace = true
 hub-export.workspace = true
+hub-http.workspace = true
 hub-import.workspace = true
 hub-line.workspace = true
-hub-local.workspace = true
+hub-conformance.workspace = true
 hub-passkey = { workspace = true, features = ["pretend"] }
 hub-pretend-mail.workspace = true
+hub-pretend-mcp.workspace = true
 hub-pretend-storage.workspace = true
+hub-setup.workspace = true
 hub-sync = { workspace = true, features = ["pretend"] }
 image.workspace = true
 reqwest = { workspace = true, features = ["form"] }
 zip.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = ["Win32_Security", "Win32_System_Threading"] }
 
 [lints]
 workspace = true

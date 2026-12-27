@@ -17,23 +17,24 @@ pub const QUESTION: &str = "You arrange the home screen of a family's home syste
 that could be on it right now, each with a number, the sizes it can have, and what it says. You choose what this person \
 sees, in which order, and how large.
 
+The page is one calm row that they take in at a glance. What needs someone shares the first place in it, as a list. Beside that there is room for three other things, and two are often better. The summary of the \
+day is the headline above the row, and takes no place in it.
+
 Choose what is worth a look at this time of the day. In the morning that is what the day brings and what to take along. \
-In the evening it is what is left of today, and tomorrow. Three to five things are right for most moments, and when only \
-a few are worth a look, take all of those. Leave out what has little to see, and what another thing says already. The \
-most important comes first. The summary of the day greets them. When it is there, it is large and comes before \
-everything else, and the next things stand beside it.
+In the evening it is what is left of today, and tomorrow. Leave out what has little to see, and what another thing says \
+already. The most important comes first. The summary of the day greets them. When it is there, it is large and comes \
+before everything else.
 
-Sizes: a thing only has the sizes in its brackets. Small is a picture and two lines. Medium shows more, and is for the \
-one or two things they will read. Large takes the whole width, so apart from the summary choose it for one thing at most, \
-or for two when one of them is only a line, and put it last.
+Sizes: a thing only has the sizes in its brackets. Small is narrow, with a number, or a picture and a few words. Medium \
+has the details, such as the hours of the weather or a list. Large is as wide as two others, so apart from the summary \
+choose it for one thing at most.
 
-Background: a photo or the scene of a theme fills the screen behind everything else. It makes the page a nice place to \
-be, also on a day with a lot to do. So whenever there is something for the background, choose the one thing that fits the \
-day best. In front of it, at most two things besides the summary are medium, and the others are small.
+Background: a picture fills the screen behind everything else. It makes the page a nice place to be, also on a day with \
+a lot to do. So whenever there is something for the background, choose the one thing that fits the day best.
 
 Nobody likes a home screen that changes for no reason. When you are told what is there now, begin with those lines and \
-copy them, with the same sizes and in the same order. Then change only what the news calls for. What they have decided \
-by hand is done for you and cannot be changed.
+copy them, with the same sizes and in the same order. Then change only what the news calls for. What they always want \
+to see is there in any case.
 
 For each thing in front say why it is there, in one short sentence of 12 words at most, for when they ask. Name the \
 reason in what it says, such as: Snow from 14:00, and football is outside. Say only what you have been told. Use plain words, no exclamation mark, no emoji and no \
@@ -59,7 +60,10 @@ pub fn facts(table: &Table, asked: &Asked, habits: &[String]) -> String {
         Part::of(now.time()).words(),
     );
     for (number, offer) in offers(table) {
-        let sizes: Vec<&str> = offer.sizes.iter().map(|size| name(*size)).collect();
+        // They have chosen how large it is.
+        let wanted = table.wish(offer).size.filter(|_| !offer.is_behind());
+        let sizes = wanted.map_or_else(|| offer.sizes.to_vec(), |size| vec![size]);
+        let sizes: Vec<&str> = sizes.into_iter().map(name).collect();
         let says = if offer.facts.is_empty() { String::new() } else { format!(" Says: {}", one_line(&offer.facts)) };
         let only = if sizes.len() == 1 { "only " } else { "" };
         let (sizes, worth) = (format!("{only}{}", sizes.join(" or ")), offer.worth.words());
@@ -70,17 +74,10 @@ pub fn facts(table: &Table, asked: &Asked, habits: &[String]) -> String {
     if !behind.is_empty() {
         text += &format!("\nFor the background: {}.\n", behind.join(" or "));
     }
-    let by_hand: Vec<String> = offers(table)
-        .filter_map(|(number, offer)| {
-            let wish = table.wish(offer);
-            let size = wish.size.map(|size| format!("always {}", name(size)));
-            let show = wish.show.filter(|show| *show).map(|_| "always there".to_owned());
-            let said: Vec<String> = show.into_iter().chain(size).collect();
-            (!said.is_empty()).then(|| format!("{number} is {}", said.join(" and ")))
-        })
-        .collect();
-    if !by_hand.is_empty() {
-        text += &format!("\nDecided by hand: {}.\n", by_hand.join(", "));
+    let always = offers(table).filter(|(_, offer)| table.wish(offer).show == Some(true));
+    let always: Vec<String> = always.map(|(number, _)| number.to_string()).collect();
+    if !always.is_empty() {
+        text += &format!("\nAlways there, because they want it: {}.\n", always.join(", "));
     }
     if !habits.is_empty() {
         text += &format!("\nWhat they often open at this time of the day: {}.\n", habits.join(", "));
@@ -151,7 +148,12 @@ pub fn name(size: HomeSize) -> &'static str {
 /// What people often open now, in words.
 pub fn habits(table: &Table, opened: &[String]) -> Vec<String> {
     let named = |opened: &String| {
-        let offer = table.offers.iter().find(|offer| key(&offer.thing) == *opened)?;
+        // Whoever opens a program often, cares about what it has on its widgets.
+        let is_it = |offer: &&Offer| {
+            let name = key(&offer.thing);
+            name.strip_prefix(opened).is_some_and(|rest| rest.is_empty() || rest.starts_with('@'))
+        };
+        let offer = table.offers.iter().find(is_it)?;
         Some(offer.name.clone())
     };
     opened.iter().filter_map(named).collect()

@@ -3,8 +3,11 @@
 use std::sync::{Arc, Weak};
 
 use anyhow::Context;
-use hub_agent::{Chats, Line, Neighbour, SharedChat};
-use hub_messenger::{Address, Body, ChatKind, ChatView, Content, Event, Text};
+use bytes::Bytes;
+use futures::future::BoxFuture;
+use hub_agent::{Chats, Line, Listener, Neighbour, SentFile, SharedChat};
+use hub_messenger::{Address, Body, ChatKind, ChatView, Content, Event, Message, Text};
+use hub_protocol::HubKey;
 use uuid::Uuid;
 
 use crate::{ChatAi, Inner, people, said};
@@ -54,7 +57,7 @@ impl Chats for SharedChats {
 
     fn say(&self, chat: Uuid, text: String) -> anyhow::Result<()> {
         let ai = self.0.upgrade().context("The hub is being switched off")?;
-        ai.messenger.say(chat, Content::Text(Text { text: text.clone(), answers: None, files: Vec::new() }))?;
+        ai.messenger.say(chat, Content::Text(Text { text: text.clone(), ..Text::default() }))?;
         tokio::spawn(async move {
             let memory = ai.rooms.lock().await.get(&chat).map(|room| room.memory);
             if let Some(memory) = memory
@@ -64,6 +67,30 @@ impl Chats for SharedChats {
             }
         });
         Ok(())
+    }
+
+    fn sent(&self, to: Listener, id: Uuid) -> Option<SentFile> {
+        let ai = self.0.upgrade()?;
+        let me = ai.messenger.me();
+        let view = ai.messenger.view().borrow().clone();
+        let mut chats = view.chats.iter().filter(|chat| !chat.gone && chat.me().is_some());
+        match to {
+            Listener::Account(account) => {
+                let you = Address { account, ..me };
+                let mut shared = chats.filter(|chat| chat.member(you).is_some());
+                shared.find_map(|chat| sent(chat.id, me.home, since(chat, |who| who == you), id))
+            }
+            // Whoever came in last does not hear of what was sent before.
+            Listener::Everyone { chat } => {
+                let chat = chats.find(|known| known.id == chat)?;
+                sent(chat.id, me.home, since(chat, |who| people(chat).any(|member| member.address == who)), id)
+            }
+        }
+    }
+
+    fn fetch(&self, file: &SentFile) -> BoxFuture<'_, anyhow::Result<Bytes>> {
+        let (ai, SentFile { chat, id, key, .. }) = (self.0.upgrade(), file.clone());
+        Box::pin(async move { ai.context("The hub is being switched off")?.content(chat, id, &key.0).await })
     }
 }
 
@@ -76,13 +103,37 @@ pub fn title_for(chat: &ChatView, you: Address) -> String {
     others.collect::<Vec<_>>().join(", ")
 }
 
-/// What `you` can read as well: everything since they came in.
-fn lines(chat: &ChatView, you: Address) -> Vec<Line> {
+/// Everything since the last of `who` came in.
+fn since(chat: &ChatView, who: impl Fn(Address) -> bool) -> impl Iterator<Item = &Message> {
     let came = chat.messages.iter().rposition(|message| match &message.body {
-        Body::Event(Event::Added { who, .. }) => *who == you,
+        Body::Event(Event::Added { who: added, .. }) => who(*added),
         _ => false,
     });
-    let messages = chat.messages.iter().skip(came.unwrap_or(0));
-    let said = messages.filter_map(|message| said(chat, message, you));
+    chat.messages.iter().skip(came.unwrap_or(0))
+}
+
+/// What `you` can read as well.
+fn lines(chat: &ChatView, you: Address) -> Vec<Line> {
+    let said = since(chat, |who| who == you).filter_map(|message| said(chat, message, you));
     said.map(|said| Line { text: said.in_full(), name: said.name, at: said.at }).collect()
+}
+
+/// A file that was sent in one of these messages.
+fn sent<'a>(chat: Uuid, home: HubKey, messages: impl Iterator<Item = &'a Message>, id: Uuid) -> Option<SentFile> {
+    messages.into_iter().find_map(|message| {
+        let Body::Text { files, .. } = &message.body else { return None };
+        let file = files.iter().find(|file| file.id == id)?;
+        Some(SentFile {
+            chat,
+            id,
+            key: file.key.clone(),
+            name: file.name.clone(),
+            mime: file.media.clone(),
+            size: file.size,
+            by: message.name.clone(),
+            is_from_a_guest: message.from.home != home,
+            at: message.at,
+            small: file.preview.as_ref().map(|small| (small.id, small.key.clone())),
+        })
+    })
 }

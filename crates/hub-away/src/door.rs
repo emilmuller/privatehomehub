@@ -1,16 +1,13 @@
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
-    time::Duration,
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use futures::future::BoxFuture;
 use hub_protocol::Place;
-use hub_reach::{Flows, FlowsWith};
+use hub_reach::{Flows, FlowsWith, close};
 use iroh::{
-    Endpoint, Watcher,
+    Endpoint,
     endpoint::{Connection, Incoming, VarInt},
 };
+use parking_lot::Mutex;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
 
 use crate::{AwayError, DeviceName, GOODBYE, NOT_KNOWN, PATIENCE, PROTOCOL, Reach, Result, Stream, transport};
@@ -49,8 +46,8 @@ struct Guests {
 }
 
 impl Guests {
-    fn lines(&self) -> std::sync::MutexGuard<'_, HashMap<DeviceName, Vec<Connection>>> {
-        self.lines.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lines(&self) -> parking_lot::MutexGuard<'_, HashMap<DeviceName, Vec<Connection>>> {
+        self.lines.lock()
     }
 
     fn flows_with(&self, device: DeviceName) -> FlowsWith {
@@ -83,7 +80,8 @@ impl Door {
         let (visits, come) = mpsc::channel(16);
         let moved = Arc::new(Notify::new());
         tokio::spawn(let_in(endpoint.clone(), porter, visits));
-        tokio::spawn(notice_moves(endpoint.clone(), moved.clone()));
+        let told = moved.clone();
+        tokio::spawn(hub_reach::tell_moves(endpoint.clone(), reach.clone(), move || told.notify_one()));
         Ok((Self { endpoint, reach, moved }, come))
     }
 
@@ -112,10 +110,7 @@ impl Door {
 
 impl Drop for Door {
     fn drop(&mut self) {
-        let endpoint = self.endpoint.clone();
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move { endpoint.close().await });
-        }
+        close(&self.endpoint);
     }
 }
 
@@ -162,11 +157,8 @@ async fn serve(
         if !porter.knows(device).await {
             return turn_away(connection);
         }
-        if visits
-            .send(Visit { device, stream: tokio::io::join(receive, send), flows: guests.flows_with(device) })
-            .await
-            .is_err()
-        {
+        let stream = tokio::io::join(receive, send);
+        if visits.send(Visit { device, stream, flows: guests.flows_with(device) }).await.is_err() {
             return connection.close(VarInt::from_u32(GOODBYE), b"goodbye");
         }
     }
@@ -175,17 +167,4 @@ async fn serve(
 fn turn_away(connection: &Connection) {
     tracing::debug!("a device that nobody here knows was at the door");
     connection.close(VarInt::from_u32(NOT_KNOWN), b"I do not know you");
-}
-
-async fn notice_moves(endpoint: Endpoint, moved: Arc<Notify>) {
-    let mut address = endpoint.watch_addr();
-    let closed = endpoint.closed();
-    tokio::pin!(closed);
-    loop {
-        tokio::select! {
-            Ok(_) = address.updated() => moved.notify_one(),
-            _ = &mut closed => return,
-            else => return,
-        }
-    }
 }

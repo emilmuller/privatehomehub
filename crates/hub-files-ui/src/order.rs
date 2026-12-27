@@ -2,21 +2,21 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, Role, SharedString, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, Pixels, Role, SharedString, Window,
+    div, px,
 };
-use hub_app::{ASSISTANT_MAY, Account, Loaded, failure, go_to, online, words};
+use hub_app::{Account, AiSeesRows, AskHub, Loaded, did_not_work, failure, online, words};
 use hub_client::{
     Error, Session,
-    protocol::{Audience, Deed, DeedKind, KeepsOrder},
+    protocol::{Audience, Deed, DeedKind, KeepsOrder, PhotosWaiting, ai::AiSees},
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Notice, StyledText, Tone, row, smooth, switch};
+use hub_ui::{
+    ActiveStyle, Button, Card, Choice, Icon, Kind, Notice, Picked, StyledText, Tone, heading, row, row_within, smooth,
+};
+use hub_views::autonomy::{LEVELS_OF_PHOTOS, about_photos};
 use uuid::Uuid;
 
-use crate::{
-    cover::{follow, photo},
-    photos::out_of_the_trash,
-    pictures::Pictures,
-};
+use crate::{cover::photo, photos::out_of_the_trash, pictures::Pictures};
 
 const SMALL: f32 = 92.;
 /// Wider would be hard to read.
@@ -25,6 +25,8 @@ const WIDEST: f32 = 860.;
 pub struct Order {
     deeds: Loaded<Vec<Deed>>,
     keeps: Loaded<Vec<KeepsOrder>>,
+    /// Whether the AI looks at the photos, and which one.
+    sees: Entity<AiSeesRows>,
     pictures: Entity<Pictures>,
     trouble: Option<SharedString>,
 }
@@ -42,20 +44,18 @@ impl Order {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Loaded::follow(cx, &["order", "files", "albums"], |this: &mut Self| &mut this.deeds, deeds);
         Loaded::follow(cx, &["order"], |this: &mut Self| &mut this.keeps, keeps);
-        Self { deeds: Loaded::Loading, keeps: Loaded::Loading, pictures: follow(cx), trouble: None }
+        let sees = cx.new(|cx| AiSeesRows::new(AiSees::Photos, cx));
+        cx.observe(&sees, |_, _, cx| cx.notify()).detach();
+        Self { deeds: Loaded::Loading, keeps: Loaded::Loading, sees, pictures: Pictures::of(cx), trouble: None }
     }
 
     fn call<F>(&mut self, call: impl FnOnce(Session) -> F, cx: &mut Context<Self>)
     where
         F: Future<Output = Result<(), Error>> + Send + 'static,
     {
-        let answer = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(call(Account::session(cx)), |this, answer, cx| {
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
     }
@@ -73,34 +73,75 @@ impl Order {
 
     fn clear_copies(&mut self, deed: Uuid, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.clear_copies(deed).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(ids) => {
-                        this.trouble = None;
-                        out_of_the_trash(ids, cx);
-                    }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+        cx.ask(async move { session.clear_copies(deed).await }, |this, answer, cx| {
+            match answer {
+                Ok(ids) => {
+                    this.trouble = None;
+                    out_of_the_trash(ids, cx);
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
     }
 
-    /// Whether it does, which people decide with everything else that happens without being asked.
-    fn state(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let keeps = self.keeps.ready()?;
-        let words = match (is_on(keeps, false), is_on(keeps, true)) {
-            (false, false) => "Off",
-            (true, false) => "On for shared photos",
-            (false, true) => "On for your private photos",
-            (true, true) => "On for shared and private photos",
+    fn choose(&mut self, private: bool, on: bool, cx: &mut Context<Self>) {
+        let changed = turned(&mut self.keeps, private, on);
+        self.call(move |session| set_all(session, changed), cx);
+        cx.notify();
+    }
+
+    /// Somebody wants the AI to see all of them, whatever that costs.
+    fn show_waiting(&mut self, private: bool, cx: &mut Context<Self>) {
+        let mut spaces = Vec::new();
+        if let Loaded::Ready(all) = &mut self.keeps {
+            for keeps in all.iter_mut().filter(|it| is_private(it) == private && it.waits.is_some()) {
+                keeps.waits = None;
+                spaces.push(keeps.space);
+            }
+        }
+        let show = async move |session: Session| {
+            for space in spaces {
+                session.show_waiting_photos(space).await?;
+            }
+            Ok(())
         };
-        let change = Button::new("change", "Change").on_click(|_, _, cx| go_to(ASSISTANT_MAY, cx));
-        Some(div().flex().items_center().gap(px(14.)).child(div().text_strong(&cx.style()).child(words)).child(change))
+        self.call(show, cx);
+        cx.notify();
+    }
+
+    /// Whether it does.
+    fn state(&self, cx: &mut Context<Self>) -> Option<Card> {
+        let keeps = self.keeps.ready()?;
+        let accent = cx.style().colors.accent_text;
+        let mut rows = Vec::new();
+        for (private, title, icon) in [(false, "Shared photos", Icon::People), (true, "Private photos", Icon::Lock)] {
+            let on = is_on(keeps, private);
+            let level = LEVELS_OF_PHOTOS[usize::from(on)];
+            let turn = cx.listener(move |this, on: &bool, _, cx| this.choose(private, *on, cx));
+            let id = if private { "organize-private" } else { "organize-shared" };
+            let menu = level_choice(id, on, px(180.), move |on, window, cx| turn(&on, window, cx));
+            rows.push(row(icon.size(px(20.)).text_color(accent), title, about_photos(level), vec![menu], !private, cx));
+        }
+        Some(Card::new().flush().children(rows))
+    }
+
+    /// What the AI has not looked at yet, because of what it costs.
+    fn waiting(&self, private: bool, cx: &mut Context<Self>) -> Option<Notice> {
+        let keeps = self.keeps.ready()?;
+        let waits = keeps.iter().filter(|keeps| keeps.on && is_private(keeps) == private).filter_map(|it| it.waits);
+        let PhotosWaiting { photos, dollars } =
+            waits.reduce(|a, b| PhotosWaiting { photos: a.photos + b.photos, dollars: a.dollars + b.dollars })?;
+        let kind = if private { "private" } else { "shared" };
+        let title = match photos {
+            1 => format!("1 {kind} photo hasn't been sent to AI"),
+            _ => format!("{} {kind} photos haven't been sent to AI", words::count(photos as u64)),
+        };
+        let show = Button::new(("send", usize::from(private)), "Send")
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.show_waiting(private, cx)));
+        let text = format!("Sending them costs about ${dollars:.2}. This month's limit for {kind} photos is reached.");
+        Some(Notice::new(Tone::Info, title).text(text).child(div().flex().pt(px(8.)).child(show)))
     }
 
     fn deed(&self, deed: &Deed, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -136,7 +177,7 @@ impl Order {
                     .relative()
                     .flex_none()
                     .size(px(SMALL))
-                    .child(photo(it, false, px(5.), 1., &self.pictures, window, cx))
+                    .child(photo(it, false, px(5.), &self.pictures, window, cx))
                     .into_any_element()
             })
             .collect();
@@ -197,21 +238,32 @@ impl Order {
         let deeds = self.deeds.ready().cloned().unwrap_or_default();
         let nothing = deeds.is_empty() && self.deeds.ready().is_some();
         let deeds: Vec<AnyElement> = deeds.iter().map(|deed| self.deed(deed, window, cx)).collect();
+        let quiet = |words: &'static str| div().text_note(&style).child(words);
+        let sees = self.sees.read(cx).about().map(|about| {
+            let title = heading("Let AI look at photos", about, cx);
+            div().pt(px(24.)).flex().flex_col().gap(px(10.)).child(title).child(self.sees.clone())
+        });
         div()
             .max_w(px(WIDEST))
             .px(px(16.))
             .pt(px(14.))
             .pb(px(48.))
-            .child(div().text_body(&style).text_color(style.colors.text_secondary).child(
+            .flex()
+            .flex_col()
+            .child(quiet(
                 "Your hub creates albums for trips and events, groups similar photos and duplicates, and moves \
                  screenshots and photos of documents out of the main view. It never deletes anything or changes what \
-                 you've organized yourself. Photos are analyzed on your hub. To name an album, it sends dates, places \
-                 and people's names to your AI, but never photos.",
+                 you've organized yourself. Faces are only recognized on your hub.",
             ))
-            .children(self.state(cx).map(|state| state.pt(px(16.)).pb(px(6.))))
+            .children(self.state(cx).map(|state| div().pt(px(16.)).child(state)))
+            .children(sees)
             .child(smooth("trouble").children(
                 self.trouble.clone().map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words)),
             ))
+            .children([false, true].map(|private| {
+                let id = if private { "waits-private" } else { "waits-shared" };
+                smooth(id).children(self.waiting(private, cx).map(|notice| div().pt(px(12.)).child(notice)))
+            }))
             .children(deeds)
             .when(nothing, |this| {
                 this.child(
@@ -219,7 +271,7 @@ impl Order {
                         .pt(px(28.))
                         .text_body(&style)
                         .text_color(style.colors.text_tertiary)
-                        .child("Nothing organized yet."),
+                        .child("No changes so far. New photos are organized automatically."),
                 )
             })
             .child(
@@ -269,63 +321,87 @@ async fn keeps(session: Session) -> Result<Vec<KeepsOrder>, Error> {
     session.keeps_order().await
 }
 
+fn is_private(keeps: &KeepsOrder) -> bool {
+    keeps.space == Audience::Private
+}
+
 /// Whether it keeps order among the private photos, or among any that others see as well.
 fn is_on(keeps: &[KeepsOrder], private: bool) -> bool {
-    keeps.iter().any(|keeps| keeps.on && (keeps.space == Audience::Private) == private)
+    keeps.iter().any(|keeps| keeps.on && is_private(keeps) == private)
 }
 
-/// What the page about the assistant says about photos.
-pub struct OrderRow {
+/// Turns it on or off for the private photos, or for all that others see as well, whether that is everyone at home or a
+/// group. Seen at once: the hub says the same a moment later.
+fn turned(keeps: &mut Loaded<Vec<KeepsOrder>>, private: bool, on: bool) -> Vec<KeepsOrder> {
+    let Loaded::Ready(all) = keeps else { return Vec::new() };
+    let these = all.iter_mut().filter(|keeps| is_private(keeps) == private);
+    these
+        .map(|keeps| {
+            keeps.on = on;
+            *keeps
+        })
+        .collect()
+}
+
+async fn set_all(session: Session, changed: Vec<KeepsOrder>) -> Result<(), Error> {
+    for keeps in changed {
+        session.set_keeps_order(keeps).await?;
+    }
+    Ok(())
+}
+
+/// The menu for how the AI keeps the private photos in order, or those that others see as well.
+fn level_choice(
+    id: &'static str,
+    on: bool,
+    width: Pixels,
+    on_pick: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let names = LEVELS_OF_PHOTOS.map(|level| Picked::from(level.name()).note(about_photos(level)));
+    let selected = LEVELS_OF_PHOTOS.iter().position(|level| level.acts() == on);
+    Choice::new(id, names.into(), selected)
+        .width(width)
+        .on_pick(move |index, window, cx| on_pick(LEVELS_OF_PHOTOS[index].acts(), window, cx))
+        .into_any_element()
+}
+
+/// What the page about the assistant's autonomy says about the private photos, or about those that others see as well.
+pub struct OrderLine {
+    is_private: bool,
     keeps: Loaded<Vec<KeepsOrder>>,
-    trouble: Option<SharedString>,
 }
 
-impl OrderRow {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+impl OrderLine {
+    pub fn new(is_private: bool, cx: &mut Context<Self>) -> Self {
         Loaded::follow(cx, &["order"], |this: &mut Self| &mut this.keeps, keeps);
-        Self { keeps: Loaded::Loading, trouble: None }
+        Self { is_private, keeps: Loaded::Loading }
     }
 
-    /// For the private photos, or for all that others see as well, whether that is everyone at home or a group.
-    fn choose(&mut self, private: bool, on: bool, cx: &mut Context<Self>) {
-        let Loaded::Ready(all) = &mut self.keeps else { return };
-        let mut changed = Vec::new();
-        // Seen at once. The hub says the same a moment later.
-        for keeps in all.iter_mut().filter(|it| (it.space == Audience::Private) == private) {
-            keeps.on = on;
-            changed.push(*keeps);
-        }
-        let session = Account::session(cx);
-        let answer = online(cx, async move {
-            for keeps in changed {
-                session.set_keeps_order(keeps).await?;
-            }
-            Ok(())
-        });
+    fn choose(&mut self, on: bool, cx: &mut Context<Self>) {
+        let changed = turned(&mut self.keeps, self.is_private, on);
+        let answer = online(cx, set_all(Account::session(cx), changed));
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.trouble = answer.err().map(|error| failure(&error, cx));
+            let Err(error) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                did_not_work("Couldn't change the autonomy.", &error, cx);
+                turned(&mut this.keeps, this.is_private, !on);
                 cx.notify();
-            })
+            });
         })
         .detach();
         cx.notify();
     }
 }
 
-impl Render for OrderRow {
+impl Render for OrderLine {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut switches = Vec::new();
-        for (id, words, private) in [("order-home", "Shared", false), ("order-private", "Private", true)] {
-            let Some(keeps) = self.keeps.ready() else { break };
-            let on = is_on(keeps, private);
-            let turn = cx.listener(move |this, on: &bool, _, cx| this.choose(private, *on, cx));
-            switches.push(switch(id, words, on, cx, move |on, window, cx| turn(&on, window, cx)).into_any_element());
-        }
-        let icon = Icon::Photos.size(px(20.)).text_color(cx.style().colors.accent_text);
-        let words =
-            self.trouble.clone().unwrap_or_else(|| "Creates albums, and groups similar photos and duplicates.".into());
-        row(icon, "Auto-organize photos", words, switches, false, cx)
+        let line = self.keeps.ready().map(|keeps| {
+            let this = cx.weak_entity();
+            let menu = level_choice("photos", is_on(keeps, self.is_private), px(206.), move |on, _, cx| {
+                let _ = this.update(cx, |this, cx| this.choose(on, cx));
+            });
+            row_within("Photos", None, vec![menu], cx)
+        });
+        div().children(line)
     }
 }

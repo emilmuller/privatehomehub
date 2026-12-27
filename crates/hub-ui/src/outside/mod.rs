@@ -1,37 +1,52 @@
-mod frost;
+mod cover;
+pub(crate) mod scene;
 mod sky;
 mod weather;
 
-use std::{
-    collections::HashMap,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{ops::Range, sync::Arc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, App, Context, Entity, Global, Hsla, ObjectFit, Pixels, RenderImage, Size, Subscription,
-    Task, Window, WindowId, black, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
+    Task, Window, black, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
 };
+use hub_protocol::background::Scene;
 use hub_scenes::Stage;
 use uuid::Uuid;
+use web_time::Instant;
 
+pub use scene::expect_scene;
 pub use sky::{Place, Sky};
 pub use weather::Weather;
 
 use crate::{
     ActiveStyle,
     live::{Began, Live, NewStill},
-    scene::{Down, show},
-    style::{Outside, Worn, has_scene, worn},
+    style::Outside,
     watch::mark,
 };
-use frost::{Cover, Frost, Lie, TITLE_BAR, frost};
-pub(crate) use frost::{Foot, MELTS};
+use cover::{Cover, Lie, TITLE_BAR, shade};
+use scene::{Down, show};
+
+/// The scene behind a window that has no photo, wherever there is a [`Backdrop`].
+struct Behind(Scene);
+
+impl Global for Behind {}
+
+/// Says which one it is. Until then it is the earth.
+pub fn set_scene(scene: Scene, cx: &mut App) {
+    if scene_behind(cx) != scene {
+        cx.set_global(Behind(scene));
+    }
+}
+
+fn scene_behind(cx: &App) -> Scene {
+    cx.try_global::<Behind>().map_or(Scene::Earth, |behind| behind.0)
+}
 
 /// A photo for a [`Backdrop`].
 #[derive(Clone)]
-pub struct Scene {
+pub struct BackdropPhoto {
     /// Which photo it is. The same one can come again when a sharper picture of it is there.
     pub photo: Uuid,
     pub picture: Arc<RenderImage>,
@@ -39,48 +54,44 @@ pub struct Scene {
     pub people: Option<f32>,
 }
 
-/// The picture that a window is about: a photo of the family, or as long as there is none, the scene of the theme. It can
-/// also be [clear](Self::clear), and then the window looks like all others.
+/// The picture that a window is about: a photo, or as long as there is none, a [scene](set_scene). It can also be
+/// [clear](Self::clear), and then the window looks like all others.
 pub struct Backdrop {
-    window: WindowId,
-    photo: Option<Scene>,
-    /// The scene of the theme, while it is to be seen.
+    photo: Option<BackdropPhoto>,
+    /// The scene, while it is to be seen.
     scene: Option<Shown>,
-    /// The one of the theme before, until the new one covers it.
+    /// The one that was there before, until the new one covers it.
     last_scene: Option<Shown>,
     /// Whether nothing is behind the page.
     is_clear: bool,
-    /// Whether it is about the scene and not about a photo. The theme may have none, until somebody chooses another.
-    wants_scene: bool,
     /// Whether something else than the scene is about to come, see [`Self::wait_for_photo`].
     waits_long: bool,
     /// Whether somebody is in, so that the scene is close.
     is_home: bool,
     /// The photo that was shown before.
-    before: Option<Scene>,
+    before: Option<BackdropPhoto>,
     /// Counts the pictures, so that each one fades in once.
     turn: usize,
     /// Whether the photo has been drawn once. That can take a moment, so only then it begins to fade in.
     is_drawn: bool,
     /// When the photo is there in full, once it has been drawn.
     there: Instant,
-    /// Counts the photos, however sharp they are, because what a photo melts into looks the same.
-    count: usize,
     /// How long the photo waits before it fades in.
     wait: Duration,
-    /// How far down the picture begins to melt, if it does not fill the window.
-    melts: Option<Pixels>,
-    /// Lies over the top of the picture, so that the words in the title bar read well.
+    /// Lies over the top of the picture, so that the words there read well.
     shade: Hsla,
+    /// Where words lie right on the picture, from the top down: those in the title bar, and more if [`Self::has_words`]
+    /// says so.
+    lines: Vec<Range<Pixels>>,
     size: Size<Pixels>,
-    painting: Task<()>,
+    shading: Task<()>,
     turning: Task<()>,
     _subscriptions: [Subscription; 3],
 }
 
 /// A scene in a backdrop.
 struct Shown {
-    scene: &'static hub_themes::Scene,
+    scene: Scene,
     live: Entity<Live<Stage>>,
     down: Down,
     /// Tells one from the next, so that each one fades in once.
@@ -102,41 +113,14 @@ impl Shown {
     }
 }
 
-/// The picture out of focus, for whatever is made of glass.
-pub(crate) struct Glazed {
-    pub picture: Arc<RenderImage>,
-    /// How large the picture is in the window.
-    pub size: Size<Pixels>,
-    /// What the picture melts into, and what the one before it did.
-    pub foot: Option<Foot>,
-    pub before: Option<Foot>,
-    /// Counts the pictures, so that each one fades in once.
-    pub turn: usize,
-}
-
-impl Glazed {
-    fn gone(self, cx: &mut App) {
-        let feet = self.foot.into_iter().chain(self.before).map(|foot| foot.picture);
-        for picture in feet.chain([self.picture]) {
-            cx.drop_image(picture, None);
-        }
-    }
-}
-
-/// By window. Windows without a picture have plain glass.
-#[derive(Default)]
-pub(crate) struct Frosted(pub HashMap<WindowId, Glazed>);
-
-impl Global for Frosted {}
-
 /// Somebody who changes the size of the window is not done yet.
 const STILL_RESIZING: Duration = Duration::from_millis(90);
 const ARRIVE: Duration = Duration::from_millis(450);
-/// How long a scene takes to come out of the dark, or out of the one before.
+/// How long the scene takes to come out of the dark, or out of the one before.
 const UNVEIL: Duration = Duration::from_millis(650);
 /// Until then a photo is there, or somebody who stays signed in is inside, and nobody needs the scene.
 const PATIENCE: Duration = Duration::from_millis(900);
-/// So long somebody can wait for a photo that is sure to come. After that, a scene is better than nothing.
+/// So long somebody can wait for a photo that is sure to come. After that, the scene is better than nothing.
 const LONG_PATIENCE: Duration = Duration::from_secs(5);
 
 impl Backdrop {
@@ -144,7 +128,7 @@ impl Backdrop {
         let subscriptions = [
             cx.observe_window_bounds(window, |this, window, cx| {
                 if this.size != window.viewport_size() {
-                    this.refocus(STILL_RESIZING, window, cx);
+                    this.shade_words(STILL_RESIZING, window, cx);
                 }
             }),
             // The home may be somewhere else than the app thought.
@@ -153,49 +137,39 @@ impl Backdrop {
                     shown.live.read(cx).wake();
                 }
             }),
-            cx.observe_global_in::<Worn>(window, |this, window, cx| {
-                if this.scene.is_some() || this.wants_scene {
+            cx.observe_global_in::<Behind>(window, |this, window, cx| {
+                if this.scene.is_some() {
                     this.show_scene(window, cx);
                 }
             }),
         ];
-        let id = window.window_handle().window_id();
-        cx.on_release(move |_, cx| {
-            if let Some(old) = cx.default_global::<Frosted>().0.remove(&id) {
-                old.gone(cx);
-            }
-        })
-        .detach();
         let turning = Self::scene_after(PATIENCE, window, cx);
         Self {
-            window: id,
             photo: None,
             scene: None,
             last_scene: None,
             is_clear: false,
-            wants_scene: false,
             waits_long: false,
             is_home: false,
             before: None,
             turn: 0,
             is_drawn: false,
             there: Instant::now(),
-            count: 0,
             wait: Duration::ZERO,
-            melts: None,
             shade: black().opacity(0.14),
+            lines: vec![px(0.)..TITLE_BAR],
             size: Size::default(),
-            painting: Task::ready(()),
+            shading: Task::ready(()),
             turning,
             _subscriptions: subscriptions,
         }
     }
 
-    /// Shows a photo. Without one, it is the scene of the theme.
-    pub fn show(&mut self, photo: Option<Scene>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows a photo. Without one, it is the scene.
+    pub fn show(&mut self, photo: Option<BackdropPhoto>, window: &mut Window, cx: &mut Context<Self>) {
         let is_same = match (&self.photo, &photo) {
             (Some(now), Some(new)) => Arc::ptr_eq(&now.picture, &new.picture),
-            (None, None) => self.wants_scene,
+            (None, None) => self.scene.is_some(),
             _ => false,
         };
         if is_same && !std::mem::take(&mut self.is_clear) {
@@ -212,7 +186,6 @@ impl Backdrop {
         self.wait = Duration::ZERO;
         if self.photo.is_some() {
             mark("there is a photo to draw");
-            self.wants_scene = false;
             self.is_drawn = false;
             // Whatever is there stays until the photo comes.
             self.turning = Task::ready(());
@@ -220,14 +193,10 @@ impl Backdrop {
                 shown.come_down(cx);
             }
         } else {
-            if let Some(old) = cx.default_global::<Frosted>().0.remove(&self.window) {
-                old.gone(cx);
-            }
             self.show_scene(window, cx);
         }
         if !is_sharper {
-            self.count += 1;
-            self.refocus(Duration::ZERO, window, cx);
+            self.shade_words(Duration::ZERO, window, cx);
         }
         cx.notify();
     }
@@ -282,12 +251,8 @@ impl Backdrop {
         if std::mem::replace(&mut self.is_clear, true) {
             return;
         }
-        self.wants_scene = false;
         self.before = self.photo.take();
         self.turn += 1;
-        if let Some(old) = cx.default_global::<Frosted>().0.remove(&self.window) {
-            old.gone(cx);
-        }
         self.turning = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(ARRIVE).await;
             this.update(cx, |this, cx| {
@@ -299,44 +264,46 @@ impl Backdrop {
         cx.notify();
     }
 
-    /// Shows the scene of the theme at once, until there is a photo.
+    /// Shows the scene at once, until there is a photo.
     pub fn show_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_clear = false;
         self.turning = Task::ready(());
-        self.wants_scene = true;
-        let scene = &worn(cx).scene;
+        let scene = scene_behind(cx);
         let is_right = |shown: &Shown| shown.scene == scene && shown.down.is_down() == self.is_home;
-        if self.scene.as_ref().is_some_and(is_right) {
-            // Nobody is left to take it away once the new one has covered it.
-            self.last_scene = None;
+        if let Some(shown) = self.scene.as_ref().filter(|shown| is_right(shown)) {
+            // Until there is a picture of it, the one before has to stay.
+            if shown.is_there {
+                self.drop_last_scene(cx);
+            }
             return;
         }
         // The one that is there stays below the new one until that has covered it.
         let before = self.scene.take().filter(|shown| shown.is_there);
         let turn = before.as_ref().or(self.last_scene.as_ref()).map_or(0, |shown| shown.turn + 1);
         self.last_scene = before.or(self.last_scene.take());
-        if *scene == hub_themes::Scene::None {
-            self.last_scene = None;
-            return cx.notify();
-        }
         let down = if self.is_home { Down::already() } else { Down::default() };
-        let live = show(scene.clone(), down.clone(), window, cx, Live::with_stills);
+        let live = show(scene, down.clone(), window, cx, Live::with_stills);
         let begins = cx.subscribe_in(&live, window, move |this, _, _: &Began, _, cx| {
             let Some(shown) = this.scene.as_mut().filter(|shown| shown.turn == turn) else { return };
             shown.is_there = true;
-            this.turning = cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(UNVEIL).await;
-                this.update(cx, |this, _| this.last_scene = None).ok();
-            });
+            this.drop_last_scene(cx);
             cx.notify();
         });
         let changes = cx.subscribe_in(&live, window, move |this, _, _: &NewStill, window, cx| {
             if this.scene.as_ref().is_some_and(|shown| shown.turn == turn) {
-                this.refocus(Duration::ZERO, window, cx);
+                this.shade_words(Duration::ZERO, window, cx);
             }
         });
         self.scene = Some(Shown { scene, live, down, turn, is_there: false, _subscriptions: [begins, changes] });
         cx.notify();
+    }
+
+    /// Takes the scene before away, once the new one has covered it.
+    fn drop_last_scene(&mut self, cx: &mut Context<Self>) {
+        self.turning = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(UNVEIL).await;
+            this.update(cx, |this, _| this.last_scene = None).ok();
+        });
     }
 
     /// Somebody comes in, so the scene comes closer.
@@ -347,67 +314,57 @@ impl Backdrop {
         }
     }
 
-    /// Somebody leaves. Their photos are nobody else's business, and the scene is far away again.
-    pub fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Somebody leaves. Their photos are nobody else's business, unless it is the one that they chose for the sign-in. The
+    /// scene is far away again.
+    pub fn leave(&mut self, chosen: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         self.is_home = false;
+        if !self.is_clear && self.photo.as_ref().is_some_and(|there| Some(there.photo) == chosen) {
+            return;
+        }
         self.show(None, window, cx);
         self.show_scene(window, cx);
-        self.melt_from(None, window, cx);
     }
 
-    /// From this far down, the picture melts into dark glass, see [`melt`](crate::melt). Otherwise it fills the window.
-    pub fn melt_from(&mut self, melts: Option<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let is_same = match (self.melts, melts) {
-            (Some(now), Some(new)) => (now - new).abs() <= px(0.5),
-            (now, new) => now == new,
-        };
-        if !is_same {
-            // Words that come or go by a line change nothing about a picture that somebody looks at.
-            let wait = if self.melts.is_some() && melts.is_some() { STILL_RESIZING } else { Duration::ZERO };
-            self.melts = melts;
-            self.refocus(wait, window, cx);
-            cx.notify();
+    /// How a photo lies in the window.
+    fn lie(&self, people: Option<f32>) -> Lie {
+        Lie { width: self.size.width.as_f32().max(1.), height: self.size.height.as_f32().max(1.), people }
+    }
+
+    /// What there is to see, and how it lies in the window.
+    fn picture(&self, cx: &App) -> Option<(Arc<RenderImage>, Lie)> {
+        let photo = self.photo.as_ref().map(|photo| (photo.picture.clone(), photo.people));
+        let still = || Some((self.scene.as_ref()?.live.read(cx).still()?, None));
+        let (picture, people) = photo.or_else(still)?;
+        Some((picture, self.lie(people)))
+    }
+
+    /// Below the title bar, these lines of words also lie right on the picture, and all of them have to read well. They get
+    /// one shade together, because that looks like the light in the picture. One behind each word would look like a stain.
+    pub fn has_words(
+        &mut self,
+        below: impl IntoIterator<Item = Range<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let lines: Vec<_> = std::iter::once(px(0.)..TITLE_BAR).chain(below).collect();
+        if self.lines != lines {
+            self.lines = lines;
+            self.shade_words(Duration::ZERO, window, cx);
         }
     }
 
-    /// Where the picture ends, which nobody sees, because it has melted before.
-    fn end(&self) -> Option<Pixels> {
-        self.melts.map(|melts| melts + px(MELTS + 24.))
-    }
-
-    /// How a picture lies in the window.
-    fn lie(&self, people: Option<f32>) -> Lie {
-        let (width, height) = (self.size.width.as_f32().max(1.), self.size.height.as_f32().max(1.));
-        let end = self.end().map_or(height, |end| end.as_f32().max(1.));
-        Lie { width, height, end, melts: self.melts.map(Pixels::as_f32), people }
-    }
-
-    /// Prepares the glass for what there is to see.
-    fn refocus(&mut self, wait: Duration, window: &mut Window, cx: &mut Context<Self>) {
-        self.painting = cx.spawn_in(window, async move |this, cx| {
+    /// Finds out what the words need on what there is to see.
+    fn shade_words(&mut self, wait: Duration, window: &mut Window, cx: &mut Context<Self>) {
+        self.shading = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let asked = this.update_in(cx, |this, window, cx| {
                 this.size = window.viewport_size();
-                let scene = this.photo.as_ref().map(|scene| (scene.picture.clone(), scene.people));
-                let still = || Some((this.scene.as_ref()?.live.read(cx).still()?, None));
-                let (picture, people) = scene.or_else(still)?;
-                Some((picture, this.lie(people), this.size, this.count))
+                Some((this.picture(cx)?, this.lines.clone()))
             });
-            let Ok(Some((picture, lie, size, turn))) = asked else { return };
-            let painted = cx.background_executor().spawn(async move { frost(&picture, lie) });
-            let Frost { picture: glazed, foot, shade } = painted.await;
+            let Ok(Some(((picture, lie), lines))) = asked else { return };
+            let shade = cx.background_executor().spawn(async move { shade(&picture, lie, &lines) }).await;
             this.update(cx, |this, cx| {
-                mark("the glass is ready");
                 this.shade = shade;
-                let mut old = cx.default_global::<Frosted>().0.remove(&this.window);
-                // Another picture melts softly into the place of the one before. The same one at another size is there.
-                let before =
-                    old.as_mut().and_then(|old| if old.turn == turn { old.before.take() } else { old.foot.take() });
-                let glazed = Glazed { picture: glazed, size, foot, before, turn };
-                cx.default_global::<Frosted>().0.insert(this.window, glazed);
-                if let Some(old) = old {
-                    old.gone(cx);
-                }
                 cx.notify();
             })
             .ok();
@@ -418,20 +375,14 @@ impl Backdrop {
 impl Render for Backdrop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.size = window.viewport_size();
-        let end = self.end();
-        let above = move || match end {
-            Some(end) => div().absolute().top_0().left_0().right_0().h(end).overflow_hidden(),
-            None => div().absolute().inset_0().overflow_hidden(),
-        };
         let night = cx.style().by_night(cx).colors.window;
-        let fill = |Scene { picture, people, .. }: Scene| {
+        let fill = |BackdropPhoto { picture, people, .. }: BackdropPhoto| {
             let size = picture.size(0);
             let (wide, high) = ((size.width.0 as f32).max(1.), (size.height.0 as f32).max(1.));
             let Cover { zoom, left, top } = self.lie(people).cover((wide, high));
             let picture = img(picture).object_fit(ObjectFit::Fill);
             let picture = picture.absolute().left(px(-left)).top(px(-top)).w(px(wide * zoom)).h(px(high * zoom));
-            // What is below it is dark, whether the app is light or not.
-            div().absolute().inset_0().bg(night).child(above().child(picture))
+            div().absolute().inset_0().overflow_hidden().bg(night).child(picture)
         };
         let (whole, wait) = (self.wait + ARRIVE, self.wait.as_secs_f32() / (self.wait + ARRIVE).as_secs_f32());
         let comes = move |t: f32| ease_in_out(((t - wait) / (1. - wait)).max(0.));
@@ -467,23 +418,22 @@ impl Render for Backdrop {
             let last = div().absolute().inset_0().overflow_hidden().children(scenes).children(before);
             return last.with_animation(("clear", self.turn), Animation::new(ARRIVE), goes).into_any_element();
         }
-        if !has_photo && !has_scene(cx) {
-            return div().into_any_element();
-        }
-        // So that the words in the title bar read well.
-        const SHADE: f32 = 128.;
-        let shade = div().absolute().top_0().left_0().right_0().h(px(SHADE)).bg(linear_gradient(
+        /// How far the shade goes on below the words, so that nobody sees where it ends.
+        const FADES: Pixels = px(88.);
+        let words = self.lines.last().map_or(TITLE_BAR, |last| last.end);
+        let high = words + FADES;
+        let shade = div().absolute().top_0().left_0().right_0().h(high).bg(linear_gradient(
             180.,
-            linear_color_stop(self.shade, TITLE_BAR / SHADE * 0.6),
+            linear_color_stop(self.shade, words / high),
             linear_color_stop(self.shade.opacity(0.), 1.),
         ));
         div()
             .absolute()
             .inset_0()
             .overflow_hidden()
-            // A scene takes a moment. A photo without one behind it fades in over the page.
-            .when(has_scene(cx), |this| this.bg(night))
-            .child(above().children(scenes))
+            // The scene takes a moment.
+            .bg(night)
+            .child(div().absolute().inset_0().overflow_hidden().children(scenes))
             .children(before)
             .children(photo)
             .child(shade)

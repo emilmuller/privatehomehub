@@ -11,7 +11,6 @@ use uuid::Uuid;
 use crate::{
     details::Details,
     page::{self, Known},
-    words,
 };
 
 /// How many days ahead somebody most likely means the next one.
@@ -49,26 +48,13 @@ pub fn open_event_of(event: Uuid, day: Date, window: &mut Window, cx: &mut App) 
 fn open_first(event: Uuid, places: [(Date, i32); 2], window: &mut Window, cx: &mut App) {
     let find = move |session: Session| async move {
         for (from, days) in places {
-            if let Some(found) = find_first(&session, event, from, days).await? {
+            if let Some(found) = session.first_of(event, from, days).await? {
                 return Ok(Some(found));
             }
         }
         Ok(None)
     };
     open_found(find, window, cx);
-}
-
-/// The first time an event happens within so many days.
-pub(crate) async fn find_first(
-    session: &Session,
-    event: Uuid,
-    from: Date,
-    days: i32,
-) -> Result<Option<Occurrence>, Error> {
-    let to = words::days_after(from, days);
-    let request = AgendaRequest { from, to, time_zone: hub_client::time_zone(), calendars: vec![] };
-    let mut found = session.agenda(&request).await?.occurrences.into_iter();
-    Ok(found.find(|occurrence| occurrence.event == Some(event)))
 }
 
 fn open_found<F>(find: impl FnOnce(Session) -> F + Send + 'static, window: &mut Window, cx: &mut App)

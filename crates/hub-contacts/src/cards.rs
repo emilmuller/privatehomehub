@@ -7,18 +7,29 @@ use calcard::{
     Entry, Parser,
     vcard::{VCard, VCardEntry, VCardParameterName, VCardProperty, VCardValue},
 };
-use hub_protocol::{Audience, clean_name};
+use data_encoding::{BASE64, BASE64_MIME_PERMISSIVE};
+use hub_protocol::{Audience, clean_name, contacts::Is};
 use jiff::civil::Date;
 
 use crate::{Contact, Way, Ways};
 
+/// Somebody in a file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Card {
+    pub contact: Contact,
+    /// A picture of any kind, as it is in the file.
+    pub photo: Option<Vec<u8>>,
+}
+
 /// Everybody in the file who has a name or can be reached.
-pub fn read(text: &str, audience: Audience) -> Vec<Contact> {
+pub fn read(text: &str, audience: Audience) -> Vec<Card> {
     let mut parser = Parser::new(text);
     let mut found = Vec::new();
     loop {
         match parser.entry() {
-            Entry::VCard(card) => found.extend(contact(&card, audience)),
+            Entry::VCard(card) => {
+                found.extend(contact(&card, audience).map(|contact| Card { contact, photo: photo(&card) }))
+            }
             Entry::Eof => return found,
             _ => {}
         }
@@ -43,18 +54,43 @@ fn contact(card: &VCard, audience: Audience) -> Option<Contact> {
     let ways = ways.clean();
     let (company, title, note) = (first(VCardProperty::Org), first(VCardProperty::Title), first(VCardProperty::Note));
     let reach = [&ways.emails, &ways.phones].into_iter().flatten().map(|way| way.value.clone()).next();
+    let is = if is_organization(card, &company) { Is::Organization } else { Is::Person };
     let names = [first(VCardProperty::Fn), full_name(card), company.clone(), reach.unwrap_or_default()];
     let name = names.iter().find_map(|name| clean_name(&name.chars().take(80).collect::<String>()).ok())?;
     let work = [title, company].into_iter().filter(|words| !words.is_empty() && *words != name);
     let work = work.collect::<Vec<_>>().join(", ");
     let about = [work, note].into_iter().filter(|words| !words.is_empty()).collect::<Vec<_>>().join("\n");
-    Some(Contact {
-        audience,
-        name,
-        about: about.chars().take(Contact::LONGEST).collect(),
-        birthday: all(VCardProperty::Bday).find_map(birthday),
-        ways,
-        ..Contact::new()
+    let hours = all(VCardProperty::Other(HOURS.into())).map(text).collect::<Vec<_>>().join("\n");
+    let birthday = all(VCardProperty::Bday).find_map(birthday);
+    Some(Contact { audience, is, name, about, birthday, hours, ways, ..Contact::new() }.clean())
+}
+
+/// There is no word in the standard for when somebody is open.
+const HOURS: &str = "X-OPENING-HOURS";
+
+/// Newer files say so, and so do those of Apple. In others, an organization is a card with nothing but its name.
+fn is_organization(card: &VCard, company: &str) -> bool {
+    let says = |property: VCardProperty, words: [&str; 2]| {
+        let mut said = card.entries.iter().filter(|entry| entry.name == property).map(text);
+        said.any(|text| words.iter().any(|word| text.eq_ignore_ascii_case(word)))
+    };
+    let own = full_name(card);
+    says(VCardProperty::Kind, ["org", "organization"])
+        || says(VCardProperty::Other("X-ABShowAs".into()), ["COMPANY", "COMPANY"])
+        || (!company.is_empty() && (own.is_empty() || own == company))
+}
+
+/// Only what is in the file itself. Nobody else needs to know that somebody opens it.
+fn photo(card: &VCard) -> Option<Vec<u8>> {
+    let photos = card.entries.iter().filter(|entry| entry.name == VCardProperty::Photo);
+    let mut values = photos.flat_map(|entry| &entry.values);
+    values.find_map(|value| match value {
+        VCardValue::Binary(photo) => Some(photo.data.clone()),
+        value => {
+            let text = value.as_text()?;
+            let text = text.split_once("base64,").map_or(text, |(_, rest)| rest);
+            BASE64_MIME_PERMISSIVE.decode(text.trim().as_bytes()).ok().filter(|photo| !photo.is_empty())
+        }
     })
 }
 
@@ -130,12 +166,18 @@ fn birthday(entry: &VCardEntry) -> Option<Date> {
 }
 
 /// A file that phones and other services can read. Version 3.0 is the one that all of them know.
-pub fn write(contacts: &[Contact]) -> String {
+pub fn write(cards: &[Card]) -> String {
     let mut file = String::new();
-    for contact in contacts {
+    for Card { contact, photo } in cards {
         let name = escaped(&contact.name);
         // Without the parts of the name, some of them say that a card is broken.
         let _ = write!(file, "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:{}\r\nFN:{name}\r\nN:;{name};;;\r\n", contact.id);
+        if contact.is == Is::Organization {
+            let _ = write!(file, "ORG:{name}\r\nX-ABShowAs:COMPANY\r\n");
+        }
+        for line in contact.hours.lines() {
+            let _ = write!(file, "{HOURS}:{}\r\n", escaped(line));
+        }
         if !contact.about.is_empty() {
             let _ = write!(file, "NOTE:{}\r\n", escaped(&contact.about));
         }
@@ -165,6 +207,15 @@ pub fn write(contacts: &[Contact]) -> String {
                 }
             };
         }
+        if let Some(photo) = photo {
+            let kind = if photo.starts_with(b"\x89PNG") { "PNG" } else { "JPEG" };
+            let _ = write!(file, "PHOTO;ENCODING=b;TYPE={kind}:");
+            // A long line goes on in the next one, behind a space.
+            for part in BASE64.encode(photo).as_bytes().chunks(74) {
+                let _ = write!(file, "\r\n {}", String::from_utf8_lossy(part));
+            }
+            file.push_str("\r\n");
+        }
         file.push_str("END:VCARD\r\n");
     }
     file
@@ -189,17 +240,27 @@ mod tests {
         END:VCARD\r\n\
         BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=C3=98deg=C3=A5rd;Per\r\n\
         BDAY:1604-05-17\r\nEND:VCARD\r\n\
-        BEGIN:VCARD\r\nVERSION:3.0\r\nNOTE:nobody\r\nEND:VCARD\r\n";
+        BEGIN:VCARD\r\nVERSION:3.0\r\nNOTE:nobody\r\nEND:VCARD\r\n\
+        BEGIN:VCARD\r\nVERSION:3.0\r\nN:;;;;\r\nFN:Bakke School\r\nORG:Bakke School;\r\nX-ABShowAs:COMPANY\r\n\
+        X-OPENING-HOURS:Mon–Fri 08:00–16:00\r\nBDAY:1910-01-01\r\nEND:VCARD\r\n\
+        BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Rapid Plumbing\r\nN:;Rapid Plumbing;;;\r\nORG:Rapid Plumbing\r\nEND:VCARD\r\n";
 
     #[test]
     fn it_reads_what_phones_write() {
         let way = |label: &str, value: &str| Way { label: label.into(), value: value.into() };
         let found = read(CARDS, Audience::Home);
         assert_eq!(
-            found.iter().map(|one| one.name.as_str()).collect::<Vec<_>>(),
-            ["Kari Lund", "Grandma", "Per Ødegård"]
+            found.iter().map(|one| one.contact.name.as_str()).collect::<Vec<_>>(),
+            ["Kari Lund", "Grandma", "Per Ødegård", "Bakke School", "Rapid Plumbing"]
         );
-        let [kari, grandma, per] = &found[..] else { unreachable!() };
+        assert_eq!((found[0].photo.as_deref(), &found[1].photo), (Some(&b"\xff\xd8\xff\xe0\0\x10JFIF"[..]), &None));
+        let found: Vec<Contact> = found.into_iter().map(|card| card.contact).collect();
+        let [kari, grandma, per, school, plumber] = &found[..] else { unreachable!() };
+        assert_eq!(
+            [kari, grandma, per, school, plumber].map(|one| one.is.is_person()),
+            [true, true, true, false, false]
+        );
+        assert_eq!((school.hours.as_str(), school.birthday, school.about.as_str()), ("Mon–Fri 08:00–16:00", None, ""));
         assert_eq!(kari.about, "Dentist, Sentrum Tannklinikk\nClosed on Fridays, and in July");
         assert_eq!(kari.ways.phones, [way("Reception", "+47 22 33 44 55"), way("Mobile", "900 11 222")]);
         assert_eq!(kari.ways.emails, [way("Work", "post@clinic.example")]);
@@ -213,10 +274,13 @@ mod tests {
     #[test]
     fn what_it_writes_reads_the_same() {
         let mut all = read(CARDS, Audience::Home);
-        all[1].about = "Likes tea; no sugar\\milk\nEND:VCARD".into();
+        all[1].photo =
+            Some(b"\x89PNG and more than one line of it, because pictures are never as short as this".to_vec());
+        all[1].contact.about = "Likes tea; no sugar\\milk\nEND:VCARD".into();
+        all[3].contact.hours = "Mon–Fri 08:00–16:00\nSat 10:00–14:00; not in July".into();
         let mut again = read(&write(&all), Audience::Home);
         assert_eq!(again.len(), all.len());
-        again.iter_mut().zip(&all).for_each(|(again, one)| again.id = one.id);
+        again.iter_mut().zip(&all).for_each(|(again, one)| again.contact.id = one.contact.id);
         assert_eq!(again, all);
     }
 }

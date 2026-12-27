@@ -1,22 +1,22 @@
-//! What people and the AI said to each other, and what it has learned to do, for the search.
+//! What people and the AI said to each other, and what it does by itself, for the search.
 //!
-//! All of it stands on the shelf of one account, or of one chat. Only shared skills are for the whole family.
+//! All of it stands on the shelf of one account, or of one chat.
 
 use std::sync::{Arc, Weak};
 
 use futures::future::BoxFuture;
-use hub_index::{Audience, Index, Key, OPEN, Part, Source, Thing, version_from, version_of};
+use hub_index::{Audience, Index, Key, Part, Source, Thing, version_from, version_of};
 use hub_protocol::ai::ConversationKind;
 use uuid::Uuid;
 
 use crate::{
     Agents, Inner,
     books::{Body, Books, said, text_of},
-    skills::{self, Row},
 };
 
 pub const CONVERSATIONS: &str = "conversations";
-pub const SKILLS: &str = "skills";
+/// Those that the AI does at some time or when something happens.
+pub const TASKS: &str = "tasks";
 
 /// Characters of one message. Nobody searches for the end of a very long text that somebody pasted.
 const LONGEST: usize = 40_000;
@@ -37,24 +37,32 @@ impl Library {
         Ok(sqlx::query_scalar(query).bind(ids).fetch_all(&books.pool).await?)
     }
 
-    /// The skills that count now.
-    async fn skills(&self, audience: Audience) -> anyhow::Result<Vec<Row>> {
-        let Some(inner) = self.0.upgrade() else { return Ok(Vec::new()) };
-        Ok(match audience {
-            Audience::Home => skills::shared(&inner.shared.home.home).await?,
-            Audience::Own(_) => match self.books(audience).await? {
-                Some(books) => skills::own(&books).await?,
-                None => Vec::new(),
-            },
-        })
+    async fn tasks(&self, audience: Audience) -> anyhow::Result<Vec<Thing>> {
+        let Some(books) = self.books(audience).await? else { return Ok(Vec::new()) };
+        let all: Vec<(Uuid, String, String, String)> =
+            sqlx::query_as("select id, title, words, instructions from schedules where source is null")
+                .fetch_all(&books.pool)
+                .await?;
+        let things = all.into_iter().map(|(id, title, words, instructions)| Thing {
+            key: Key::new(TASKS, id),
+            version: 0,
+            kind: "scheduled_task".into(),
+            title,
+            within: String::new(),
+            parts: [words, instructions].into_iter().filter(|text| !text.is_empty()).map(Part::from).collect(),
+            at: None,
+            labels: Vec::new(),
+            with: Vec::new(),
+        });
+        Ok(things.collect())
     }
 }
 
-/// Lets everything that was said and learned be found.
+/// Lets all of it be found.
 pub(crate) fn add_to(index: &Index, agents: &Agents) {
     let library = Library(Arc::downgrade(&agents.0));
     index.add(Arc::new(Conversations(library.clone())));
-    index.add(Arc::new(Skills(library)));
+    index.add(Arc::new(Tasks(library)));
 }
 
 /// Every conversation is one thing, and each message with what the AI answered is a part of it.
@@ -149,44 +157,12 @@ async fn exchanges(books: &Books, head: Option<Uuid>) -> sqlx::Result<Vec<Part>>
     Ok(parts)
 }
 
-fn versions(things: Vec<Thing>) -> Vec<(Uuid, u64)> {
-    things.into_iter().map(|thing| (thing.key.id, thing.version)).collect()
-}
+/// There are few enough of them to read all of them every time.
+struct Tasks(Library);
 
-struct Skills(Library);
-
-/// Every version of a skill is another row, so the id comes from what does not change.
-pub fn skill_id(name: &str, private: bool) -> Uuid {
-    let hash = blake3::hash(format!("{private} {name}").as_bytes());
-    Uuid::new_v8(hash.as_bytes().first_chunk().copied().unwrap_or_default())
-}
-
-impl Skills {
-    async fn all(&self, audience: Audience) -> anyhow::Result<Vec<Thing>> {
-        let things = self.0.skills(audience).await?.into_iter().map(|skill| {
-            let mut thing = Thing {
-                key: Key::new(SKILLS, skill_id(&skill.name, skill.private)),
-                version: 0,
-                kind: "skill".into(),
-                title: skill.name,
-                within: skill.about,
-                parts: vec![skill.text.into()],
-                // What it says holds now, whenever it was written.
-                at: None,
-                labels: if skill.private { Vec::new() } else { vec![OPEN.into()] },
-                with: Vec::new(),
-            };
-            thing.version = version_of(&thing);
-            thing
-        });
-        Ok(things.collect())
-    }
-}
-
-/// There are few enough skills to read all of them every time.
-impl Source for Skills {
+impl Source for Tasks {
     fn name(&self) -> &'static str {
-        SKILLS
+        TASKS
     }
 
     fn is_evidence(&self) -> bool {
@@ -194,19 +170,20 @@ impl Source for Skills {
     }
 
     fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>> {
-        Box::pin(async move { Ok(versions(self.all(audience).await?)) })
+        Box::pin(async move {
+            Ok(self.0.tasks(audience).await?.iter().map(|task| (task.key.id, version_of(task))).collect())
+        })
     }
 
     fn read<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>> {
         Box::pin(async move {
-            Ok(self.all(audience).await?.into_iter().filter(|skill| ids.contains(&skill.key.id)).collect())
+            let all = self.0.tasks(audience).await?.into_iter();
+            let these = all.filter(|task| ids.contains(&task.key.id));
+            Ok(these.map(|task| Thing { version: version_of(&task), ..task }).collect())
         })
     }
 
     fn still_there<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
-        Box::pin(async move {
-            let there = self.0.skills(audience).await?.into_iter().map(|skill| skill_id(&skill.name, skill.private));
-            Ok(there.filter(|id| ids.contains(id)).collect())
-        })
+        Box::pin(self.0.there(audience, "select id from schedules where id = any($1) and source is null", ids))
     }
 }

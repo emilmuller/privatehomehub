@@ -8,10 +8,10 @@ use std::ops::Range;
 use bytes::Bytes;
 use futures::{Stream, TryStreamExt, future::BoxFuture};
 use hub_blobs::ByteStream;
-use hub_homes::{FromHome, HomesError, Result as HomesResult, Shareable, Sharer};
+use hub_homes::{Content, FromHome, Gave, HomesError, Result as HomesResult, Shareable, Sharer};
 use hub_media::{Blot, Ink};
 use hub_protocol::{
-    Audience, ChangeFile, Destination, FileKind, NewFolder, NewUpload, Replaces,
+    Audience, ChangeFile, Destination, FileKind, List, NewFolder, NewUpload, Replaces,
     homes::{ALBUMS, Access, FILES},
 };
 use hub_talk::Subject;
@@ -22,8 +22,7 @@ use uuid::Uuid;
 use crate::{
     Files, FilesError, Result, Viewer,
     elsewhere::{Lent, LentPhoto},
-    items::{Item, PAGE, blob_id, is_shown, items},
-    previews::BlobReader,
+    items::{Item, PAGE, is_shown, items},
 };
 
 pub(crate) const MAY_SAY_WHERE: &str =
@@ -60,12 +59,36 @@ impl Shareable for SharedAlbums {
         })
     }
 
+    fn why_stays<'a>(&'a self, sharer: Sharer, item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+        Box::pin(async move {
+            let Ok(id) = item.parse::<Uuid>() else { return Ok(None) };
+            let viewer = self.0.viewer(sharer.account, sharer.person, false).await?;
+            let photos: Vec<Uuid> = sqlx::query_scalar(
+                "select i.id from items i join album_items ai on ai.item = i.id
+                 where ai.album = $1 and i.trashed_at is null",
+            )
+            .bind(id)
+            .fetch_all(&self.0.0.pool)
+            .await?;
+            Ok(self.0.why_they_stay(&viewer, &photos).await?.map(str::to_owned))
+        })
+    }
+
     fn show_to<'a>(&'a self, sharer: Sharer, item: &'a str, audience: Audience) -> BoxFuture<'a, HomesResult<()>> {
         Box::pin(async move {
             let id = item.parse().map_err(|_| HomesError::NotFound)?;
-            let viewer = self.0.viewer(sharer.account, sharer.person, false).await.map_err(refused)?;
-            self.0.show_album_to(&viewer, id, audience).await.map_err(refused)
+            let viewer = self.0.viewer(sharer.account, sharer.person, false).await.map_err(HomesError::from)?;
+            self.0.show_album_to(&viewer, id, audience).await.map_err(HomesError::from)
         })
+    }
+
+    /// Albums, and what else shows a set of photos, such as a post.
+    fn around(&self, _: Sharer, id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<(String, Uuid)>>> {
+        let sets = sqlx::query_as(
+            "select $2, album from album_items where item = $1
+             union all select s.area, s.id from set_items i join sets s on s.id = i.set_id where i.item = $1",
+        );
+        Box::pin(async move { Ok(sets.bind(id).bind(ALBUMS).fetch_all(&self.0.0.pool).await?) })
     }
 
     fn concerns(&self, topic: &str) -> bool {
@@ -73,13 +96,15 @@ impl Shareable for SharedAlbums {
     }
 }
 
-fn refused(error: FilesError) -> HomesError {
-    match error {
-        FilesError::NotFound => HomesError::NotFound,
-        FilesError::NotAllowed(why) => HomesError::Refused(why.into()),
-        FilesError::BadRequest(why) => HomesError::Refused(why),
-        FilesError::Homes(error) => error,
-        other => HomesError::Thing(other.into()),
+impl From<FilesError> for HomesError {
+    fn from(error: FilesError) -> Self {
+        match error {
+            FilesError::NotFound => Self::NotFound,
+            FilesError::NotAllowed(why) => Self::Refused(why.into()),
+            FilesError::BadRequest(why) => Self::Refused(why),
+            FilesError::Homes(error) => error,
+            other => Self::Thing(other.into()),
+        }
     }
 }
 
@@ -123,16 +148,44 @@ impl Shareable for SharedFiles {
         })
     }
 
+    fn why_stays<'a>(&'a self, sharer: Sharer, item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+        Box::pin(async move {
+            let Ok(id) = item.parse::<Uuid>() else { return Ok(None) };
+            let viewer = self.0.viewer(sharer.account, sharer.person, false).await?;
+            Ok(self.0.why_they_stay(&viewer, &[id]).await?.map(str::to_owned))
+        })
+    }
+
     fn show_to<'a>(&'a self, sharer: Sharer, item: &'a str, audience: Audience) -> BoxFuture<'a, HomesResult<()>> {
         Box::pin(async move {
             let id = item.parse().map_err(|_| HomesError::NotFound)?;
-            let viewer = self.0.viewer(sharer.account, sharer.person, false).await.map_err(refused)?;
-            self.0.show_item_to(&viewer, id, audience).await.map_err(refused)
+            let viewer = self.0.viewer(sharer.account, sharer.person, false).await.map_err(HomesError::from)?;
+            self.0.show_item_to(&viewer, id, audience).await.map_err(HomesError::from)
         })
+    }
+
+    /// The folders it is in, the closest first.
+    fn around(&self, _: Sharer, id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<(String, Uuid)>>> {
+        let folders = sqlx::query_as(
+            "with recursive up as (
+                 select id, parent, 0 as height from items where id = $1
+                 union all select o.id, o.parent, up.height + 1 from items o join up on o.id = up.parent
+             ) select $2, id from up where height > 0 order by height",
+        );
+        Box::pin(async move { Ok(folders.bind(id).bind(FILES).fetch_all(&self.0.0.pool).await?) })
     }
 
     fn concerns(&self, topic: &str) -> bool {
         topic == "files"
+    }
+}
+
+/// What people read about a file that left the home.
+pub(crate) fn content_of(kind: &str) -> Content {
+    match kind {
+        "photo" => Content::Photo,
+        "video" => Content::Video,
+        _ => Content::Other,
     }
 }
 
@@ -143,7 +196,8 @@ pub(crate) struct Guest {
     can_edit: bool,
     /// The album, set, folder or file.
     thing: Uuid,
-    is_folder_or_file: bool,
+    /// The part of the hub that shares it.
+    area: String,
 }
 
 /// Whom a change to some files, folders or albums reaches outside of this home.
@@ -247,7 +301,7 @@ impl Files {
     pub(crate) async fn guest(&self, home: Uuid, thing: Uuid) -> Result<Guest> {
         let found: Option<(Uuid, String)> = sqlx::query_as(
             "select audience, $2 from albums where id = $1
-             union all select a.id, s.area from sets s, audiences a where s.id = $1 and a.owner is null
+             union all select coalesce(s.audience, a.id), s.area from sets s, audiences a where s.id = $1 and a.owner is null
              union all select audience, $3 from items where id = $1 and trashed_at is null",
         )
         .bind(thing)
@@ -269,7 +323,7 @@ impl Files {
         } else if !self.0.homes.may(home, &area, &item).await? {
             return Err(FilesError::NotFound);
         }
-        Ok(Guest { viewer: Viewer::guest(audience), can_edit, thing, is_folder_or_file: area == FILES })
+        Ok(Guest { viewer: Viewer::guest(audience), can_edit, thing, area })
     }
 
     async fn editing_guest(&self, home: Uuid, thing: Uuid) -> Result<Guest> {
@@ -277,10 +331,22 @@ impl Files {
         if guest.can_edit { Ok(guest) } else { Err(ONLY_LOOK) }
     }
 
-    pub(crate) async fn lent_photos(&self, home: Uuid, album: Uuid, after: i64) -> Result<Vec<LentPhoto>> {
+    pub(crate) async fn lent_photos(&self, home: Uuid, album: Uuid, after: i64) -> Result<List<LentPhoto>> {
         let guest = self.guest(home, album).await?;
         let items = self.items_of_album(&guest.viewer, album, after).await?;
-        Ok(items.into_iter().map(|item| LentPhoto::new(item, &guest.viewer)).collect())
+        self.gave(home, &guest, Gave::ItsState);
+        Ok(page(items, after, &guest.viewer))
+    }
+
+    fn gave(&self, home: Uuid, guest: &Guest, what: Gave) {
+        self.0.homes.gave(home, &guest.area, &guest.thing.to_string(), what);
+    }
+
+    /// The same as [`Self::lent_file`], for somebody who gets what is in the file or how it looks.
+    pub(crate) async fn lent_content(&self, home: Uuid, thing: Uuid, file: Uuid) -> Result<(Guest, Item)> {
+        let (guest, item) = self.lent_file(home, thing, file).await?;
+        self.gave(home, &guest, Gave::File(file, content_of(&item.kind)));
+        Ok((guest, item))
     }
 
     /// Something in what a home may see, and who may look at it.
@@ -292,9 +358,10 @@ impl Files {
 
     async fn item_for(&self, guest: &Guest, file: Uuid) -> Result<Item> {
         const IN_ALBUM: &str = items!(
-            "where i.id = $2 and i.audience = $3 and i.trashed_at is null
-               and (exists (select from album_items where album = $1 and item = i.id)
-                    or exists (select from set_items where set_id = $1 and item = i.id))"
+            "where i.id = $2 and i.trashed_at is null
+               and (i.audience = $3 and exists (select from album_items where album = $1 and item = i.id)
+                    or exists (select from set_items si join audiences a on a.id = i.audience
+                               where si.set_id = $1 and si.item = i.id and (a.id = $3 or a.owner is null)))"
         );
         const IN_FOLDER: &str = items!(
             "where i.id = $2 and i.audience = $3 and i.trashed_at is null
@@ -304,7 +371,7 @@ impl Files {
                        union select o.id, o.parent from items o join up on o.id = up.parent
                    ) select from up where up.id = $1)"
         );
-        let item: Option<Item> = sqlx::query_as(if guest.is_folder_or_file { IN_FOLDER } else { IN_ALBUM })
+        let item: Option<Item> = sqlx::query_as(if guest.area == FILES { IN_FOLDER } else { IN_ALBUM })
             .bind(guest.thing)
             .bind(file)
             .bind(guest.viewer.audience(Audience::Home)?)
@@ -320,14 +387,14 @@ impl Files {
         thing: Uuid,
         folder: Uuid,
         after: i64,
-    ) -> Result<Vec<LentPhoto>> {
+    ) -> Result<List<LentPhoto>> {
         let (guest, item) = self.lent_file(home, thing, folder).await?;
         if item.kind != "folder" {
             return Err(FilesError::NotFound);
         }
         let inside = self.items_in(&guest.viewer, Audience::Home, Some(folder), after).await?;
-        debug_assert!(inside.len() <= PAGE as usize);
-        Ok(inside.into_iter().map(|item| LentPhoto::new(item, &guest.viewer)).collect())
+        self.gave(home, &guest, Gave::ItsState);
+        Ok(page(inside, after, &guest.viewer))
     }
 
     // What they change
@@ -353,7 +420,7 @@ impl Files {
 
     /// Something in a shared folder. That one itself stays as it is: it has another name and place for everybody.
     async fn inner_item(&self, guest: &Guest, file: Uuid) -> Result<Item> {
-        if guest.is_folder_or_file && file == guest.thing {
+        if guest.area == FILES && file == guest.thing {
             return Err(FilesError::NotAllowed("Only the home it belongs to can do this"));
         }
         self.item_for(guest, file).await
@@ -363,7 +430,7 @@ impl Files {
     pub(crate) async fn lent_remove(&self, home: Uuid, thing: Uuid, file: Uuid) -> Result<()> {
         let guest = self.editing_guest(home, thing).await?;
         self.inner_item(&guest, file).await?;
-        if guest.is_folder_or_file {
+        if guest.area == FILES {
             self.move_to_trash(&guest.viewer, file, None, false).await
         } else {
             self.remove_from_album(&guest.viewer, thing, file).await
@@ -372,7 +439,7 @@ impl Files {
 
     pub(crate) async fn lent_folder(&self, home: Uuid, thing: Uuid, folder: LentFolder) -> Result<LentPhoto> {
         let guest = self.editing_guest(home, thing).await?;
-        if !guest.is_folder_or_file || self.item_for(&guest, folder.parent).await?.kind != "folder" {
+        if guest.area != FILES || self.item_for(&guest, folder.parent).await?.kind != "folder" {
             return Err(FilesError::NotFound);
         }
         let new = NewFolder {
@@ -399,11 +466,11 @@ impl Files {
         let mut replaces = None;
         if let Some(file) = new.replaces {
             let item = self.item_for(&guest, file).await?;
-            if !guest.is_folder_or_file || item.kind == "folder" {
+            if guest.area != FILES || item.kind == "folder" {
                 return Err(FilesError::NotFound);
             }
             replaces = Some(Replaces { file, content: new.was.ok_or(FilesError::Conflict)? });
-        } else if guest.is_folder_or_file {
+        } else if guest.area == FILES {
             let parent = parent.ok_or(FilesError::NotFound)?;
             if self.item_for(&guest, parent).await?.kind != "folder" {
                 return Err(FilesError::NotFound);
@@ -424,9 +491,10 @@ impl Files {
             modified_at: new.modified_at,
             replaces,
             history: None,
+            unsorted: false,
         };
         let file = self.take_in(&viewer, upload, content).await?;
-        if !guest.is_folder_or_file {
+        if guest.area != FILES {
             // Somebody may add the same photo twice.
             let there: Option<Uuid> = sqlx::query_scalar(
                 "select i.id from album_items ai join items i on i.id = ai.item
@@ -535,7 +603,7 @@ impl Files {
         }
         let (audience, len): (Uuid, i64) =
             sqlx::query_as("select audience, len from blobs where id = $1").bind(blob).fetch_one(&self.0.pool).await?;
-        let reader = BlobReader::new(self.clone(), blob_id(blob)?, self.key(audience).await?, len as u64);
+        let reader = self.reader_of(blob, audience, len).await?;
         let found = match tokio::task::spawn_blocking(move || hub_media::blots(reader)).await {
             Ok(Ok(found)) => found,
             // It may work the next time.
@@ -550,6 +618,13 @@ impl Files {
             .await?;
         Ok(found)
     }
+}
+
+/// The next one begins after everything up to the end of this one.
+fn page(items: Vec<Item>, after: i64, viewer: &Viewer) -> List<LentPhoto> {
+    let count = items.len() as i64;
+    let next = (count >= PAGE).then(|| (after.max(0) + count).to_string());
+    List { items: items.into_iter().map(|item| LentPhoto::new(item, viewer)).collect(), next }
 }
 
 fn write_blot(blot: &Blot) -> [i64; 3] {

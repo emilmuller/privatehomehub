@@ -5,7 +5,8 @@
 //! opened twice, and all of them can be remembered.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs, io,
     path::PathBuf,
     rc::Rc,
@@ -15,16 +16,17 @@ use std::{
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Global, MouseButton,
+    AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Empty, Entity, FocusHandle, Global, MouseButton,
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role, ScrollHandle,
     SharedString, Size, Subscription, Task, Window, WindowBounds, WindowId, WindowOptions, canvas, div, point, px,
     size,
 };
+use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, Picked, Sign, Style, StyledText, app_window_options,
-    drag_area, face_icon, forget_window, glides, has_material, high, keep_on_top, mark_windows, menu_layer, open_menu,
-    progress_ring, set_arranged, set_corner, set_rail, set_strip, set_title, set_window_face, set_window_icon,
-    show_window_menu, smooth, turns, window_buttons, window_menu_arrow,
+    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, IconLook, OnGlass, Picked, Sign, Style, StyledText,
+    app_window_options, before_closing, forget_window, glass, glides, ground, high, keep_on_top, mark_windows,
+    menu_layer, open_menu, progress_ring, set_arranged, set_corner, set_rail, set_tabs, set_title, set_window_emoji,
+    set_window_face, set_window_icon, show_window_menu, smooth, turns,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -51,15 +53,38 @@ fn mark() -> Option<SharedString> {
     }
 }
 
-/// How high the row of tabs is.
-const STRIP: Pixels = px(40.);
+/// How high a tab is, at the usual text size.
+const TAB: f32 = 28.;
 /// How many closed tabs and windows can come back.
 const CLOSED: usize = 20;
+/// How long a window has not moved when it has found its place.
+const SETTLED: Duration = Duration::from_millis(200);
 
 type Make = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
 /// Says how a home has arranged the page that this is.
 type HowArranged = fn(&AnyView, &App) -> Option<Entity<Arranged>>;
 type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
+/// Asks somebody before a page goes, and calls what it is given if it can.
+pub type Asks = Rc<dyn Fn(Then, &mut Window, &mut App)>;
+
+/// The name under which the place of all windows is remembered that somebody looks at something in.
+const LOOKED_AT: &str = "looked at";
+
+/// How something is looked at, see [`Thing::to_look_at`].
+#[derive(Clone)]
+struct Look {
+    among: SharedString,
+    /// The next one doesn't take its place.
+    stays: bool,
+    whole_screen: bool,
+}
+
+impl Look {
+    /// Whether somebody who wants this has it already where the same thing is looked at like `other`.
+    fn is_done_by(&self, other: &Self) -> bool {
+        !self.whole_screen && (self.among.is_empty() || self.among == other.among)
+    }
+}
 
 /// Something that a window or a tab can show.
 #[derive(Clone)]
@@ -72,12 +97,11 @@ pub struct Thing {
     /// How large its window is the first time.
     pub size: Size<Pixels>,
     pub least: Size<Pixels>,
-    /// People often have several of these open, so its window has a row of tabs from the start.
-    tabbed: bool,
     /// The page of a whole section, where it can show anything it has.
     whole: bool,
     /// See [`Thing::comes_back`].
     comes_back: bool,
+    look: Option<Look>,
     /// What a list takes on its left that is not part of the page, see [`set_rail`].
     rail: f32,
     how_arranged: Option<HowArranged>,
@@ -99,9 +123,9 @@ impl Thing {
             sign: sign.into(),
             size: size(px(width), px(height)),
             least: size(px(340.), px(300.)),
-            tabbed: false,
             whole: false,
             comes_back: false,
+            look: None,
             rail: 0.,
             how_arranged: None,
             make: Rc::new(move |window, cx| make(window, cx).into()),
@@ -110,11 +134,6 @@ impl Thing {
 
     pub fn least(mut self, width: f32, height: f32) -> Self {
         self.least = size(px(width), px(height));
-        self
-    }
-
-    pub fn tabbed(mut self) -> Self {
-        self.tabbed = true;
         self
     }
 
@@ -141,15 +160,42 @@ impl Thing {
         self
     }
 
+    /// For one of many that people look at one after the other, such as a photo. It has a large window of its own, so
+    /// that closing it leaves everything else as it was. The next one of its section that somebody [`show`]s takes its
+    /// place there. `among` says where it comes from: next to a photo in an album are others than next to the same one in
+    /// a search. It is empty if that makes no difference.
+    pub fn to_look_at(mut self, among: impl Into<SharedString>) -> Self {
+        self.look = Some(Look { among: among.into(), stays: false, whole_screen: false });
+        self
+    }
+
+    /// For something [`to_look_at`](Self::to_look_at) with nothing around it, such as a slideshow.
+    pub fn on_whole_screen(mut self) -> Self {
+        if let Some(look) = &mut self.look {
+            look.whole_screen = true;
+        }
+        self
+    }
+
     /// The name under which its place on the screen is remembered. A whole section has one place, whatever it shows, and
     /// so has everything of one kind.
     fn place_name(&self, shown: &str) -> String {
-        if self.whole { section_of(shown) } else { kind(shown) }.to_owned()
+        match (&self.look, self.whole) {
+            (Some(_), _) => LOOKED_AT,
+            (None, true) => section_of(shown),
+            (None, false) => kind(shown),
+        }
+        .to_owned()
     }
 
-    /// While its window opens, it is known by this. That of a whole section can turn to anything else in it.
+    /// While its window opens, it is known by this. That of a whole section can turn to anything else in it, and so can one
+    /// for looking at things.
     fn opens_as(&self) -> SharedString {
-        if self.whole { section_of(&self.key).to_owned().into() } else { self.key.clone() }
+        match (&self.look, self.whole) {
+            (Some(_), _) => format!("{LOOKED_AT} in {}", section_of(&self.key)).into(),
+            (None, true) => section_of(&self.key).to_owned().into(),
+            (None, false) => self.key.clone(),
+        }
     }
 }
 
@@ -163,6 +209,15 @@ pub fn thing(key: &str, cx: &mut App) -> Option<Thing> {
     make(key, cx)
 }
 
+/// Whether a window is one of those that others open beside. The door is not, once it is about to close.
+pub fn count_window(window: AnyWindowHandle, counts: bool, cx: &mut App) {
+    let used = &mut cx.global_mut::<Open>().used;
+    used.retain(|other| *other != window);
+    if counts {
+        used.push(window);
+    }
+}
+
 /// Where a window is on the screen.
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct Place {
@@ -174,18 +229,24 @@ struct Place {
 }
 
 impl Place {
-    fn of(window: &Window) -> Self {
+    /// `None` on the whole screen, where nobody wants the next one to begin.
+    fn of(window: &Window) -> Option<Self> {
+        // The bounds don't say so on X11.
+        if window.is_fullscreen() {
+            return None;
+        }
         let (bounds, maximized) = match window.window_bounds() {
             WindowBounds::Windowed(bounds) => (bounds, false),
-            WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, true),
+            WindowBounds::Maximized(bounds) => (bounds, true),
+            WindowBounds::Fullscreen(_) => return None,
         };
-        Self {
+        Some(Self {
             x: bounds.origin.x.into(),
             y: bounds.origin.y.into(),
             width: bounds.size.width.into(),
             height: bounds.size.height.into(),
             maximized,
-        }
+        })
     }
 
     /// Where that is now, if it still is on a screen. Screens come and go.
@@ -230,15 +291,19 @@ pub struct Places {
     windows: BTreeMap<String, Place>,
     /// By person, because others may use the same computer.
     open: HashMap<Uuid, Vec<Saved>>,
+    /// Who had the start window open as well.
+    with_start: HashSet<Uuid>,
     /// What the page of a section showed last, by its id. For those that open there again.
     left: HashMap<Uuid, BTreeMap<String, String>>,
     sets: HashMap<Uuid, Vec<Set>>,
     sides: HashMap<String, f32>,
+    /// The kinds of windows whose list somebody has hidden, for the next one of them.
+    without_list: BTreeSet<String>,
     #[serde(skip)]
     saving: Option<Task<()>>,
-    /// Whether what somebody had open is still to come back.
+    /// What somebody had open, if that is still to come back.
     #[serde(skip)]
-    wait: bool,
+    waiting: Option<Vec<Saved>>,
 }
 
 impl Global for Places {}
@@ -247,6 +312,16 @@ impl Global for Places {}
 struct Shows {
     keys: Vec<SharedString>,
     active: usize,
+    /// Whether the active one is the page of a whole section, and not only one thing of it.
+    whole: bool,
+}
+
+/// What somebody sees in a window.
+#[derive(Clone)]
+pub(crate) struct Seen {
+    pub key: SharedString,
+    /// See [`Shows::whole`].
+    pub whole: bool,
 }
 
 /// Set whenever that changes, for whoever wants to know.
@@ -262,10 +337,16 @@ struct Open {
     shows: HashMap<WindowId, Shows>,
     /// What is opening at this very moment, and what happens as soon as it is there.
     opening: HashMap<SharedString, Vec<Then>>,
+    /// How many times somebody gets many windows back right now.
+    returning: usize,
     /// The last one at the end.
     closed: Vec<Saved>,
     /// All windows that something can be dropped on, the one that was used last at the end.
     used: Vec<AnyWindowHandle>,
+    /// Where somebody did something last. Unlike the others, it can also be a widget.
+    here: Option<WindowId>,
+    /// The one with all apps, where there is no Home.
+    start: Option<WindowId>,
     /// The tab that somebody is dragging.
     dragged: Option<(WindowId, usize)>,
     /// Where it is, if that is not the window it comes from.
@@ -292,7 +373,13 @@ pub(crate) fn init(cx: &mut App) {
         open.used.retain(|window| window.window_id() != id);
         let was_last = had_windows && open.used.is_empty();
         open.shows.remove(&id);
+        open.here.take_if(|here| *here == id);
+        let was_start = open.start.take_if(|start| *start == id).is_some();
+        undo::window_closed(id, cx);
         cx.set_global(Shown);
+        if was_start {
+            save_soon(cx);
+        }
         if was_last {
             cx.set_global(NoneLeft);
         }
@@ -316,11 +403,27 @@ pub fn follow_window<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Su
     cx.set_global(Shown);
     cx.observe_window_activation(window, move |_, window, cx| {
         if window.is_window_active() {
+            note_use(window, cx);
             let used = &mut cx.global_mut::<Open>().used;
-            used.retain(|other| *other != handle);
-            used.push(handle);
+            // One that does not count any more stays out, see `count_window`.
+            if let Some(at) = used.iter().position(|other| *other == handle) {
+                used.remove(at);
+                used.push(handle);
+            }
         }
     })
+}
+
+/// The same for the start window. It has the numbers of all apps, as Home does, and nothing else of that.
+pub fn follow_start_window<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Subscription {
+    cx.global_mut::<Open>().start = Some(window.window_handle().window_id());
+    save_soon(cx);
+    follow_window(window, cx)
+}
+
+/// Whether this person had the start window open when they closed the app.
+pub fn had_start_window(cx: &App) -> bool {
+    cx.global::<Places>().with_start.contains(&cx.global::<Account>().me.user_id)
 }
 
 fn was_closed(saved: Saved, cx: &mut App) {
@@ -347,7 +450,8 @@ pub fn usual_place(name: &str, usual: Size<Pixels>, cx: &App) -> WindowBounds {
     })
 }
 
-fn known_place(name: &str, cx: &App) -> Option<WindowBounds> {
+/// Where a window with this name was last, if that is still on a screen.
+pub fn known_place(name: &str, cx: &App) -> Option<WindowBounds> {
     cx.global::<Places>().windows.get(name).copied()?.bounds(cx)
 }
 
@@ -426,19 +530,45 @@ fn beside(from: Bounds<Pixels>, wanted: Size<Pixels>, cx: &App) -> Bounds<Pixels
     Bounds { origin, size: wanted }
 }
 
+/// How large something is that people look at, the first time: it gets most of the screen, and what is behind it can still
+/// be seen.
+fn large_on(screen: Bounds<Pixels>) -> Size<Pixels> {
+    let height = screen.size.height * 0.84;
+    size((height * 1.5).min(screen.size.width * 0.84), height)
+}
+
 /// Where a new window for this goes.
 fn place_for(thing: &Thing, cx: &mut App) -> WindowBounds {
+    match (window_for(thing, cx), &thing.look) {
+        (WindowBounds::Windowed(bounds) | WindowBounds::Maximized(bounds), Some(Look { whole_screen: true, .. })) => {
+            WindowBounds::Fullscreen(bounds)
+        }
+        (place, _) => place,
+    }
+}
+
+fn window_for(thing: &Thing, cx: &mut App) -> WindowBounds {
     let name = &thing.place_name(&thing.key);
     let used = cx.global::<Open>().used.clone();
     let taken: Vec<_> = used.iter().filter_map(|window| bounds_of(*window, cx)).collect();
     // A section has its place. What belongs to one opens next to where somebody found it.
     let is_part = thing.key.contains(':') && !thing.whole;
     let from = used.last().and_then(|window| bounds_of(*window, cx));
+    let screen_of = |place: Bounds<Pixels>| screens(cx).into_iter().find(|screen| screen.contains(&place.center()));
+    // What people look at has one place on each screen, wherever it comes from.
+    let stands = |known: Bounds<Pixels>, from: Bounds<Pixels>| {
+        thing.look.is_some() && screen_of(known).is_some_and(|screen| screen_of(from) == Some(screen))
+    };
+    let first = match thing.look.as_ref().and(from).and_then(screen_of) {
+        Some(screen) => large_on(screen),
+        None => thing.size,
+    };
     let mut bounds = match (known_place(name, cx), from) {
+        (Some(WindowBounds::Windowed(known)), Some(from)) if stands(known, from) => known,
         (Some(WindowBounds::Windowed(known)), Some(from)) if is_part => beside(from, known.size, cx),
         (Some(WindowBounds::Windowed(known)), _) => known,
         (Some(other), _) => return other,
-        (None, Some(from)) if is_part => beside(from, thing.size, cx),
+        (None, Some(from)) if is_part => beside(from, first, cx),
         (None, from) => {
             let near = from.and_then(|from| screens(cx).into_iter().find(|screen| screen.contains(&from.center())));
             let screen = near.or_else(|| Some(cx.primary_display()?.visible_bounds().inset(GAP)));
@@ -470,13 +600,35 @@ fn bounds_of(window: AnyWindowHandle, cx: &mut App) -> Option<Bounds<Pixels>> {
 
 /// Remembers where this window is, now and whenever it moves.
 pub fn remember_window<V: 'static>(name: SharedString, window: &mut Window, cx: &mut Context<V>) -> Subscription {
-    cx.observe_window_bounds(window, move |_, window, cx| {
-        cx.global_mut::<Places>().windows.insert(name.to_string(), Place::of(window));
+    observe_place(window, cx, move |_, place, cx| {
+        cx.global_mut::<Places>().windows.insert(name.to_string(), place);
         save_soon(cx);
     })
 }
 
-/// Shows something: where it is open already, or else in a new window.
+/// Hears where a window is once it stays there. X11 gives a window the size of the screen a moment before it says that the
+/// window fills the screen, and that size is not one to come back to.
+fn observe_place<V: 'static>(
+    window: &mut Window,
+    cx: &mut Context<V>,
+    then: impl Fn(&mut V, Place, &mut Context<V>) + 'static,
+) -> Subscription {
+    let (then, settling) = (Rc::new(then), Cell::new(Task::ready(())));
+    cx.observe_window_bounds(window, move |_, window, cx| {
+        let then = then.clone();
+        settling.set(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(SETTLED).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Some(place) = Place::of(window) {
+                    then(this, place, cx);
+                }
+            });
+        }));
+    })
+}
+
+/// Shows something: where it is open already, or else in a new window. What somebody only looks at takes the place of what
+/// they looked at before.
 pub fn show(thing: Thing, cx: &mut App) {
     show_and(thing, None, cx);
 }
@@ -485,6 +637,25 @@ pub fn show(thing: Thing, cx: &mut App) {
 pub fn show_and(thing: Thing, then: Option<Then>, cx: &mut App) {
     // Whoever asks may be in the middle of something with their own window.
     cx.defer(move |cx| {
+        // Everybody who asks while it opens has their turn when it is there, in the order in which they asked.
+        if let Some(waiting) = cx.global_mut::<Open>().opening.get_mut(&thing.opens_as()) {
+            match &thing.look {
+                Some(_) => waiting.push(Box::new(move |_, cx| show_and(thing, then, cx))),
+                None => waiting.extend(then),
+            }
+            return;
+        }
+        if thing.look.is_some() {
+            let Some((window, view, at)) = looked_at(&thing, cx) else { return open_new(thing, then, cx) };
+            let _ = window.update(cx, |_, window, cx| {
+                view.update(cx, |view, cx| view.look_at(at, thing, window, cx));
+                window.activate_window();
+                if let Some(then) = then {
+                    then(window, cx);
+                }
+            });
+            return;
+        }
         if let Some((window, view, at)) = find(&thing, cx) {
             let _ = window.update(cx, |_, window, cx| {
                 view.update(cx, |view, cx| view.turn_to(at, window, cx));
@@ -495,16 +666,16 @@ pub fn show_and(thing: Thing, then: Option<Then>, cx: &mut App) {
             });
             return;
         }
-        if let Some(waiting) = cx.global_mut::<Open>().opening.get_mut(&thing.opens_as()) {
-            waiting.extend(then);
-            return;
-        }
         // Whoever comes for something else does not have to see what was there before.
         let thing = if then.is_none() { as_left(thing, cx) } else { thing };
-        let place = place_for(&thing, cx);
-        cx.global_mut::<Open>().opening.insert(thing.opens_as(), then.into_iter().collect());
-        open(vec![thing], 0, place, false, cx);
+        open_new(thing, then, cx);
     });
+}
+
+fn open_new(thing: Thing, then: Option<Then>, cx: &mut App) {
+    let place = place_for(&thing, cx);
+    cx.global_mut::<Open>().opening.insert(thing.opens_as(), then.into_iter().collect());
+    open(vec![thing], 0, place, false, cx);
 }
 
 /// The page of a section with what this person saw there last, if it is one that comes back.
@@ -517,8 +688,11 @@ fn as_left(thing: Thing, cx: &mut App) -> Thing {
     left.and_then(|key| self::thing(&key, cx).filter(|left| left.key == key)).unwrap_or(thing)
 }
 
-/// Opens something in a new window, also if another one shows it already.
-pub fn open_window(thing: Thing, cx: &mut App) {
+/// Opens something in a new window, also if another one shows it already. There it stays, whatever somebody looks at next.
+pub fn open_window(mut thing: Thing, cx: &mut App) {
+    if let Some(look) = &mut thing.look {
+        look.stays = true;
+    }
     cx.defer(move |cx| {
         let place = place_for(&thing, cx);
         open(vec![thing], 0, place, false, cx);
@@ -577,6 +751,30 @@ impl InTab {
         });
     }
 
+    /// Whether it is the one that people see in the window in front of all others.
+    pub fn is_in_front(self, cx: &App) -> bool {
+        let is_active = cx.active_window().is_some_and(|active| active.window_id() == self.window);
+        // The small windows have no tabs.
+        is_active
+            && view_of(self.window, cx).is_none_or(|view| {
+                let view = view.read(cx);
+                view.tabs.get(view.active).is_some_and(|tab| tab.id == self.tab)
+            })
+    }
+
+    /// Something in it isn't saved, so somebody is asked before it goes. `asks` calls what it is given if it can. `None`
+    /// once that is over. Until then, nothing else takes its place either.
+    pub fn asks_first(self, asks: Option<Asks>, cx: &mut App) {
+        let Some(view) = view_of(self.window, cx) else { return };
+        cx.defer(move |cx| {
+            view.update(cx, |view, _| {
+                if let Some(tab) = view.tabs.iter_mut().find(|tab| tab.id == self.tab) {
+                    tab.asks = asks;
+                }
+            });
+        });
+    }
+
     /// Closes the tab, and the window with its last one.
     pub fn close(self, window: &mut Window, cx: &mut App) {
         let Some(view) = view_of(self.window, cx) else { return };
@@ -590,6 +788,16 @@ impl InTab {
     }
 }
 
+impl InTab {
+    /// The same for whoever has no window at hand, because what the tab shows is gone.
+    pub fn close_by_itself(self, cx: &mut App) {
+        let windows = &cx.global::<Open>().windows;
+        let Some((window, _)) = windows.iter().find(|(window, _)| window.window_id() == self.window) else { return };
+        let window = *window;
+        cx.defer(move |cx| drop(window.update(cx, |_, window, cx| self.close(window, cx))));
+    }
+}
+
 /// Closes what this window shows, and the window with its last tab.
 pub fn close_tab(window: &mut Window, cx: &mut App) {
     match view_of(window.window_handle().window_id(), cx) {
@@ -598,6 +806,21 @@ pub fn close_tab(window: &mut Window, cx: &mut App) {
         }),
         None => window.remove_window(),
     }
+}
+
+/// Closes a window with everything in it. Whoever wrote something there that isn't saved is asked first.
+pub fn close_window(window: &mut Window, cx: &mut App) {
+    if can_close(window, cx) {
+        window.remove_window();
+    }
+}
+
+/// Whether nothing in a window has to be asked about. Otherwise it is asked, and the window goes when it can.
+fn can_close(window: &mut Window, cx: &mut App) -> bool {
+    let Some(view) = view_of(window.window_handle().window_id(), cx) else { return true };
+    let Some(at) = view.read(cx).tabs.iter().position(|tab| tab.asks.is_some()) else { return true };
+    window.defer(cx, move |window, cx| view.update(cx, |view, cx| view.ask(at, close_window, window, cx)));
+    false
 }
 
 /// Goes to the next tab, or the one before.
@@ -644,8 +867,9 @@ pub fn tab_to_window(window: &mut Window, cx: &mut App) {
 pub fn gather(window: &mut Window, cx: &mut App) {
     let here = window.window_handle().window_id();
     let Some(view) = view_of(here, cx) else { return };
-    let others: Vec<_> =
-        cx.global::<Open>().windows.iter().filter(|(other, _)| other.window_id() != here).cloned().collect();
+    let can_come = |view: &Entity<HubWindow>| view.read(cx).tabs.iter().all(|tab| tab.asks.is_none());
+    let others = cx.global::<Open>().windows.iter();
+    let others: Vec<_> = others.filter(|(other, view)| other.window_id() != here && can_come(view)).cloned().collect();
     window.defer(cx, move |window, cx| {
         for (other, from) in others {
             let things: Vec<_> = from.update(cx, |from, cx| from.tabs.iter().filter_map(|tab| tab.again(cx)).collect());
@@ -691,56 +915,137 @@ pub fn is_on_top(window: WindowId, cx: &App) -> bool {
 
 /// Opens a window. `at` is where it goes.
 fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &mut App) {
-    let Some(first) = things.get(active).or(things.first()).cloned() else { return };
-    let options = app_window_options(first.title.clone(), app_id(), at, first.least);
-    // It shows itself once it has everything, so nobody sees it empty.
-    let (options, arrival) = (WindowOptions { show: false, ..options }, Arrival::new(cx));
-    hub_ui::mark("a window is asked for");
-    let opening = gpui_kit::open_window(options, cx, move |window, cx| {
-        hub_ui::mark("the window is there");
-        let view = cx.new(|cx| HubWindow::new(on_top, window, cx));
-        let handle = window.window_handle();
-        // Pages ask for it while they are made.
-        cx.global_mut::<Open>().windows.push((handle, view.clone()));
-        view.update(cx, |view, cx| {
-            for thing in things {
-                view.add(thing, None, window, cx);
+    let Some(opening) = Opening::new(things, active, at, on_top, cx) else { return };
+    cx.spawn(async move |cx| _ = opening.show(cx).await).detach();
+}
+
+/// X11 only lets a window fill the screen once people can see it, and forgets that it was asked before.
+fn fill_screen(at: WindowBounds, window: &mut Window) {
+    match at {
+        WindowBounds::Fullscreen(_) if !window.is_fullscreen() => window.toggle_fullscreen(),
+        WindowBounds::Maximized(_) if !window.is_maximized() => window.zoom_window(),
+        _ => {}
+    }
+}
+
+/// A window on its way. It is there, but nobody sees it.
+struct Opening {
+    first: Thing,
+    at: WindowBounds,
+    window: Task<Option<AnyWindowHandle>>,
+    arrival: Arrival,
+}
+
+impl Opening {
+    fn new(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &mut App) -> Option<Self> {
+        let first = things.get(active).or(things.first())?.clone();
+        let hides_list = cx.global::<Places>().without_list.contains(&first.place_name(&first.key));
+        let options = app_window_options(first.title.clone(), app_id(), at, first.least);
+        // It shows itself once it has everything, so nobody sees it empty.
+        let (options, arrival) = (WindowOptions { show: false, ..options }, Arrival::new(cx));
+        hub_ui::mark("a window is asked for");
+        let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+            hub_ui::mark("the window is there");
+            let view = cx.new(|cx| HubWindow::new(on_top, window, cx));
+            let handle = window.window_handle();
+            // Pages ask for it while they are made.
+            cx.global_mut::<Open>().windows.push((handle, view.clone()));
+            if hides_list {
+                hub_ui::start_without_list(window, cx);
             }
-            view.turn_to(active.min(view.tabs.len() - 1), window, cx);
+            view.update(cx, |view, cx| {
+                for thing in things {
+                    view.add(thing, None, window, cx);
+                }
+                view.turn_to(active.min(view.tabs.len() - 1), window, cx);
+            });
+            hub_ui::mark("its page is made");
+            view
         });
-        hub_ui::mark("its page is made");
-        view
-    });
-    cx.spawn(async move |cx| {
-        let opened = opening.await;
+        let window = cx.spawn(async move |_| match opening.await {
+            Ok((window, _)) => Some(window),
+            Err(error) => {
+                tracing::error!(%error, "a window could not be opened");
+                None
+            }
+        });
+        Some(Self { first, at, window, arrival })
+    }
+
+    /// One that somebody had open before.
+    fn saved(saved: &Saved, cx: &mut App) -> Option<Self> {
+        // What has become a part of something else by now is there already, wherever that is open.
+        let things: Vec<_> =
+            saved.tabs.iter().filter_map(|key| thing(key, cx).filter(|thing| thing.key == *key)).collect();
+        let first = things.first()?;
+        let place = saved.place.and_then(|place| place.bounds(cx)).unwrap_or_else(|| place_for(first, cx));
+        Self::new(things, saved.active, place, saved.on_top, cx)
+    }
+
+    /// Gives back its window, which may take a moment longer until it is in front.
+    async fn show(self, cx: &mut gpui_kit::AsyncApp) -> Option<AnyWindowHandle> {
+        let Self { first, at, window, arrival } = self;
+        let opened = window.await;
         hub_ui::mark("the page is drawn, and waits for what it shows");
         arrival.complete(cx).await;
         hub_ui::mark("the window has everything");
         cx.update(|cx| {
             let then = cx.global_mut::<Open>().opening.remove(&first.opens_as()).unwrap_or_default();
-            match opened {
-                Ok((handle, _)) => {
-                    let _ = handle.update(cx, |_, window, cx| {
-                        window.activate_window();
-                        for then in then {
-                            then(window, cx);
-                        }
-                    });
-                }
-                Err(error) => tracing::error!(%error, "a window could not be opened"),
+            if let Some(window) = opened {
+                let _ = window.update(cx, |_, window, cx| {
+                    window.activate_window();
+                    if cfg!(target_os = "linux") {
+                        fill_screen(at, window);
+                    }
+                    for then in then {
+                        then(window, cx);
+                    }
+                });
             }
             save_soon(cx);
         });
-    })
-    .detach();
+        opened
+    }
 }
 
 fn open_saved(saved: &Saved, cx: &mut App) {
-    // What has become a part of something else by now is there already, wherever that is open.
-    let things: Vec<_> = saved.tabs.iter().filter_map(|key| thing(key, cx).filter(|thing| thing.key == *key)).collect();
-    let Some(first) = things.first() else { return };
-    let place = saved.place.and_then(|place| place.bounds(cx)).unwrap_or_else(|| place_for(first, cx));
-    open(things, saved.active, place, saved.on_top, cx);
+    if let Some(opening) = Opening::saved(saved, cx) {
+        cx.spawn(async move |cx| _ = opening.show(cx).await).detach();
+    }
+}
+
+/// Opens many of them with a breath after each, so that whatever is on the screen goes on moving. The last one is in
+/// front.
+fn open_all(windows: Vec<Saved>, cx: &mut App) {
+    const BREATH: Duration = Duration::from_millis(8);
+    /// The system may not let it come to the front at all.
+    const LONGEST: Duration = Duration::from_millis(400);
+
+    if windows.is_empty() {
+        return;
+    }
+    let who = cx.global::<Account>().me.user_id;
+    cx.global_mut::<Open>().returning += 1;
+    cx.spawn(async move |cx| {
+        let mut all = Vec::new();
+        for saved in windows {
+            let is_still_there = |cx: &App| Account::is_in(cx) && cx.global::<Account>().me.user_id == who;
+            all.extend(cx.update(|cx| is_still_there(cx).then(|| Opening::saved(&saved, cx)).flatten()));
+            cx.background_executor().timer(BREATH).await;
+        }
+        for opening in all {
+            let (window, asked) = (opening.show(cx).await, Instant::now());
+            let comes = |window: AnyWindowHandle, cx: &mut App| {
+                window.update(cx, |_, window, _| !window.is_window_active()).unwrap_or(false)
+            };
+            cx.background_executor().timer(BREATH).await;
+            while asked.elapsed() < LONGEST && window.is_some_and(|window| cx.update(|cx| comes(window, cx))) {
+                cx.background_executor().timer(BREATH).await;
+            }
+        }
+        cx.update(|cx| cx.global_mut::<Open>().returning -= 1);
+    })
+    .detach();
 }
 
 fn view_of(window: WindowId, cx: &App) -> Option<Entity<HubWindow>> {
@@ -748,21 +1053,44 @@ fn view_of(window: WindowId, cx: &App) -> Option<Entity<HubWindow>> {
     windows.iter().find(|(handle, _)| handle.window_id() == window).map(|(_, view)| view.clone())
 }
 
+/// The window where somebody looks at this already, or where it goes: the one with what they looked at last in this section,
+/// unless that is to stay.
+fn looked_at(thing: &Thing, cx: &App) -> Option<(AnyWindowHandle, Entity<HubWindow>, usize)> {
+    let look = thing.look.as_ref()?;
+    let windows = by_last_use(cx);
+    let place = |is_it: &dyn Fn(&Tab, &Look) -> bool, only_active: bool| {
+        windows.iter().find_map(|(window, view)| {
+            let shown = view.read(cx);
+            let at = shown.tabs.iter().enumerate().position(|(at, tab)| {
+                (!only_active || at == shown.active) && tab.made.look.as_ref().is_some_and(|look| is_it(tab, look))
+            })?;
+            Some((*window, view.clone(), at))
+        })
+    };
+    let is_same = |tab: &Tab, its: &Look| tab.key == thing.key && look.is_done_by(its);
+    let gives_way =
+        |tab: &Tab, its: &Look| !its.stays && tab.asks.is_none() && section_of(&tab.key) == section_of(&thing.key);
+    place(&is_same, false).or_else(|| place(&gives_way, true))
+}
+
+/// All windows with things in them, the one that was used last first.
+fn by_last_use(cx: &App) -> Vec<(AnyWindowHandle, Entity<HubWindow>)> {
+    let open = cx.global::<Open>();
+    let mut windows = open.windows.clone();
+    windows.sort_by_key(|(window, _)| std::cmp::Reverse(open.used.iter().position(|used| used == window)));
+    windows
+}
+
 /// Where something is open. A section counts as open wherever its page is, whatever that shows.
 fn find(thing: &Thing, cx: &App) -> Option<(AnyWindowHandle, Entity<HubWindow>, usize)> {
-    let open = cx.global::<Open>();
     let is_it = |tab: &Tab| {
         tab.key == thing.key
             || (thing.whole && tab.made.whole && !thing.key.contains(':') && section_of(&tab.key) == &*thing.key)
     };
-    // The one that was used last first.
-    let place = |window: &AnyWindowHandle| open.used.iter().position(|used| used == window);
-    let mut windows: Vec<_> = open.windows.iter().collect();
-    windows.sort_by_key(|(window, _)| std::cmp::Reverse(place(window)));
-    windows.into_iter().find_map(|(window, view)| {
+    by_last_use(cx).into_iter().find_map(|(window, view)| {
         let shown = view.read(cx);
         let at = if is_it(shown.tabs.get(shown.active)?) { shown.active } else { shown.tabs.iter().position(is_it)? };
-        Some((*window, view.clone(), at))
+        Some((window, view.clone(), at))
     })
 }
 
@@ -779,15 +1107,30 @@ pub fn own_window(key: &str, cx: &App) -> Option<AnyWindowHandle> {
     open.windows.iter().map(|(window, _)| *window).find(shows)
 }
 
+/// Whether something is opening right now. It has been asked for, but nobody can see it yet.
+pub fn is_opening(cx: &App) -> bool {
+    let open = cx.global::<Open>();
+    open.returning > 0 || !open.opening.is_empty()
+}
+
 /// Whether a window shows this, or anything of a section if it is one.
 pub fn own_section(key: &str, cx: &App) -> bool {
     let shows = cx.global::<Open>().shows.values().flat_map(|shows| &shows.keys);
     shows.into_iter().any(|shown| shown == key || (!key.contains(':') && section_of(shown) == key))
 }
 
-/// The window that somebody used last, without the small ones that come and go.
+/// Notes that somebody does something in this window.
+pub(crate) fn note_use(window: &Window, cx: &mut App) {
+    let here = Some(window.window_handle().window_id());
+    if cx.global::<Open>().here != here {
+        cx.global_mut::<Open>().here = here;
+    }
+}
+
+/// Where somebody did something last, without the small windows that come and go.
 pub(crate) fn last_window(cx: &App) -> Option<WindowId> {
-    cx.global::<Open>().used.last().map(|window| window.window_id())
+    let open = cx.global::<Open>();
+    open.here.or_else(|| open.used.last().map(|window| window.window_id()))
 }
 
 /// Calls `then` when windows open or close, or show something else.
@@ -813,14 +1156,37 @@ pub fn window_used_last(cx: &App) -> Option<AnyWindowHandle> {
     cx.global::<Open>().used.last().copied()
 }
 
+/// Whether this is Home or the start window, the only ones that stay and have no tabs.
+pub fn is_home(window: WindowId, cx: &App) -> bool {
+    let open = cx.global::<Open>();
+    open.used.iter().any(|used| used.window_id() == window) && !open.shows.contains_key(&window)
+}
+
+/// Whether somebody looks at this section right now, or at Home, which has what is new in all of them.
+pub fn is_looked_at(section: &str, cx: &App) -> bool {
+    let Some(window) = cx.active_window().map(|window| window.window_id()) else { return false };
+    is_home(window, cx) || shown_in(window, cx).is_some_and(|key| section_of(&key) == section)
+}
+
+/// Whether Home is open. On most computers it never is, because there the same things are on the desktop.
+pub(crate) fn has_home_window(cx: &App) -> bool {
+    let open = cx.global::<Open>();
+    open.used.iter().map(|window| window.window_id()).any(|window| is_home(window, cx) && open.start != Some(window))
+}
+
 /// The same for something that is not a view.
 pub(crate) fn when_shown(then: fn(&mut App), cx: &mut App) {
     cx.observe_global::<Shown>(then).detach();
 }
 
-/// All windows that stay, with the key of what each one shows. Home has none.
-pub(crate) fn windows_and_what_they_show(cx: &App) -> Vec<(AnyWindowHandle, Option<SharedString>)> {
-    cx.global::<Open>().used.iter().map(|window| (*window, shown_in(window.window_id(), cx))).collect()
+/// All windows that stay, with what each one shows. Home shows nothing of that kind.
+pub(crate) fn windows_and_what_they_show(cx: &App) -> Vec<(AnyWindowHandle, Option<Seen>)> {
+    let open = cx.global::<Open>();
+    let seen = |window: &AnyWindowHandle| {
+        let shows = open.shows.get(&window.window_id())?;
+        Some(Seen { key: shows.keys.get(shows.active)?.clone(), whole: shows.whole })
+    };
+    open.used.iter().map(|window| (*window, seen(window))).collect()
 }
 
 /// Brings a window to the front.
@@ -846,6 +1212,7 @@ pub fn window_count(cx: &App) -> usize {
 /// Closes all of them, because whoever they are for has left. They come back when that person does.
 pub fn close_own_windows(cx: &mut App) {
     save(cx);
+    cx.global_mut::<Places>().waiting = None;
     let open = cx.global_mut::<Open>();
     open.closed.clear();
     let windows: Vec<_> = open.windows.drain(..).map(|(window, _)| window).collect();
@@ -854,20 +1221,23 @@ pub fn close_own_windows(cx: &mut App) {
     }
 }
 
-/// Somebody is in, but has not opened the app yet. What they had open comes back when they do.
+/// Somebody is in, but has opened nothing yet, or only one page. What they had open comes back when they open Home.
 pub fn keep_windows_for_later(cx: &mut App) {
-    cx.global_mut::<Places>().wait = true;
+    let me = cx.global::<Account>().me.user_id;
+    let places = cx.global_mut::<Places>();
+    places.waiting = Some(places.open.get(&me).cloned().unwrap_or_default());
 }
 
 /// Opens what this person had open when they left or closed the app. False if that was nothing.
 pub fn reopen_windows(cx: &mut App) -> bool {
-    cx.global_mut::<Places>().wait = false;
     let me = cx.global::<Account>().me.user_id;
-    let windows = cx.global_mut::<Places>().open.remove(&me).unwrap_or_default();
-    for saved in &windows {
-        open_saved(saved, cx);
-    }
-    !windows.is_empty()
+    let places = cx.global_mut::<Places>();
+    let known = places.waiting.take().or_else(|| places.open.remove(&me));
+    let is_there = |saved: &Saved| saved.tabs.iter().all(|key| own_window(key, cx).is_some());
+    let windows: Vec<_> = known.unwrap_or_default().into_iter().filter(|saved| !is_there(saved)).collect();
+    let is_any = !windows.is_empty();
+    open_all(windows, cx);
+    is_any
 }
 
 /// The names of the sets of windows that this person has.
@@ -888,14 +1258,14 @@ pub fn save_window_set(name: &str, cx: &mut App) {
         None => sets.push(set),
     }
     save(cx);
-    cx.refresh_windows();
+    cx.draw_changed();
 }
 
 pub fn forget_window_set(name: &str, cx: &mut App) {
     let me = cx.global::<Account>().me.user_id;
     cx.global_mut::<Places>().sets.entry(me).or_default().retain(|set| set.name != name);
     save(cx);
-    cx.refresh_windows();
+    cx.draw_changed();
 }
 
 /// Opens the windows of a set where they were. Others stay as they are, and those with the same in them give way.
@@ -925,11 +1295,9 @@ pub fn open_window_set(name: &str, cx: &mut App) {
         .collect();
     cx.defer(move |cx| {
         for window in same {
-            let _ = window.update(cx, |_, window, _| window.remove_window());
+            let _ = window.update(cx, |_, window, cx| close_window(window, cx));
         }
-        for saved in &set.windows {
-            open_saved(saved, cx);
-        }
+        open_all(set.windows, cx);
     });
 }
 
@@ -956,10 +1324,17 @@ fn save(cx: &mut App) {
     }
     let me = cx.global::<Account>().me.user_id;
     let open = saved_windows(cx);
+    let has_start = cx.global::<Open>().start.is_some();
     let sides = hub_ui::side_widths(cx);
     let places = cx.global_mut::<Places>();
-    if !places.wait {
+    // As long as nothing is open, what they had before counts.
+    if places.waiting.is_none() || !open.is_empty() {
         places.open.insert(me, open);
+    }
+    if has_start {
+        places.with_start.insert(me);
+    } else {
+        places.with_start.remove(&me);
     }
     places.sides.extend(sides);
     write(places);
@@ -985,6 +1360,7 @@ pub fn save_windows(cx: &mut App) {
 pub(crate) fn forget_account(account: Uuid, cx: &mut App) {
     let places = cx.global_mut::<Places>();
     places.open.remove(&account);
+    places.with_start.remove(&account);
     places.left.remove(&account);
     places.sets.remove(&account);
     write(places);
@@ -1005,9 +1381,11 @@ struct Tab {
     view: AnyView,
     /// Where somebody was typing in it.
     focus: Option<FocusHandle>,
+    /// See [`InTab::asks_first`].
+    asks: Option<Asks>,
 }
 
-/// A window with things in it. With more than one there is a row of tabs, which is the title bar then.
+/// A window with things in it. With more than one there is a row of tabs.
 struct HubWindow {
     tabs: Vec<Tab>,
     active: usize,
@@ -1017,13 +1395,12 @@ struct HubWindow {
     scroll: ScrollHandle,
     place: Option<Place>,
     /// What the taskbar shows for it: the picture, what it belongs to, and how large everything is on this screen.
-    signed: Option<(Sign, SharedString, f32)>,
+    signed: Option<(Sign, SharedString, f32, IconLook)>,
     _follows: Follows,
-    _others: [Subscription; 4],
+    _others: [Subscription; 6],
 }
 
-/// How wide a tab is while there is room, and how wide if there is none.
-const TAB: Pixels = px(220.);
+/// How wide a tab is if there is no room for more.
 const TAB_LEAST: Pixels = px(38.);
 
 /// A tab under the pointer of somebody.
@@ -1035,7 +1412,6 @@ struct DraggedTab {
 impl Render for DraggedTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let c = &style.colors;
         // The window cannot draw beside itself, and a label that sticks to its edge says nothing.
         if is_outside(window.mouse_position(), window) {
             return div();
@@ -1048,10 +1424,7 @@ impl Render for DraggedTab {
             .max_w(px(220.))
             .px(px(12.))
             .rounded(style.metrics.control_radius)
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.control_border)
-            .shadow_md()
+            .on_glass(glass(style.metrics.control_radius).high(1.6))
             .font_family(style.text_font.clone())
             .text_body(&style)
             .child(self.sign.small())
@@ -1060,8 +1433,11 @@ impl Render for DraggedTab {
 }
 
 impl Tab {
-    /// Makes it again, for another window.
+    /// Makes it again, for another window. What isn't saved would be lost on the way.
     fn again(&self, cx: &mut App) -> Option<Thing> {
+        if self.asks.is_some() {
+            return None;
+        }
         if self.key == self.made.key { Some(self.made.clone()) } else { thing(&self.key, cx) }
     }
 }
@@ -1072,14 +1448,28 @@ impl HubWindow {
         if on_top {
             keep_on_top(true, window);
         }
-        let moved = cx.observe_window_bounds(window, |this, window, cx| {
-            let place = Place::of(window);
+        before_closing(window, cx, can_close);
+        let moved = observe_place(window, cx, |this: &mut Self, place, cx| {
             this.place = Some(place);
             let name = this.shown().made.place_name(&this.shown().key);
             cx.global_mut::<Places>().windows.insert(name, place);
             save_soon(cx);
-            // Another screen may want it in another size.
-            this.show_sign(window, cx);
+        });
+        // Another screen may want it in another size.
+        let signs = cx.observe_window_bounds(window, |this, window, cx| this.show_sign(window, cx));
+        let lists = hub_ui::observe_lists(window, cx, |this, window, cx| {
+            let Some(shown) = this.tabs.get(this.active) else { return };
+            let name = shown.made.place_name(&shown.key);
+            let hides = hub_ui::hides_list(window, cx);
+            let known = &mut cx.global_mut::<Places>().without_list;
+            if hides != known.contains(&name) && window.is_window_active() {
+                if hides {
+                    known.insert(name)
+                } else {
+                    known.remove(&name)
+                };
+                save_soon(cx);
+            }
         });
         let faces = cx.observe_global_in::<Faces>(window, |this, window, cx| {
             this.signed = None;
@@ -1091,10 +1481,17 @@ impl HubWindow {
             next: 0,
             on_top,
             scroll: ScrollHandle::new(),
-            place: Some(Place::of(window)),
+            place: Place::of(window),
             signed: None,
             _follows: Style::follow_system(window, cx),
-            _others: [faces, moved, cx.observe_global::<HubIs>(|_, cx| cx.notify()), follow_window(window, cx)],
+            _others: [
+                faces,
+                lists,
+                moved,
+                signs,
+                cx.observe_global::<HubIs>(|_, cx| cx.notify()),
+                follow_window(window, cx),
+            ],
         }
     }
 
@@ -1107,18 +1504,25 @@ impl HubWindow {
         Saved { tabs, active: self.active, place: self.place, on_top: self.on_top }
     }
 
-    /// Whether there is a row of tabs.
-    fn has_strip(&self) -> bool {
-        self.tabs.len() > 1 || self.tabs.iter().any(|tab| tab.made.tabbed)
+    /// Has the page draw the tabs as they are now. As on a Mac, a single one isn't shown.
+    fn show_tabs(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let draw = move |window: &mut Window, cx: &mut App| {
+            let Some(this) = this.upgrade() else { return Empty.into_any_element() };
+            this.draw(cx, |this, cx| this.row(window, cx).into_any_element())
+        };
+        set_tabs(self.tabs.len() > 1, draw, window, cx);
     }
 
     /// Tells everybody else what it shows: the pages, which ask how much room they have, and the taskbar.
     fn tell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        set_strip(if self.has_strip() { STRIP } else { px(0.) }, window, cx);
+        self.show_tabs(window, cx);
         let Tab { made, view, .. } = self.shown();
         set_rail(made.rail, window, cx);
         set_arranged(made.how_arranged.and_then(|how| how(view, cx)), window, cx);
-        let shows = Shows { keys: self.tabs.iter().map(|tab| tab.key.clone()).collect(), active: self.active };
+        let keys = self.tabs.iter().map(|tab| tab.key.clone()).collect();
+        let Tab { made, key, .. } = self.shown();
+        let shows = Shows { keys, active: self.active, whole: made.whole || !key.contains(':') };
         cx.global_mut::<Open>().shows.insert(window.window_handle().window_id(), shows);
         cx.set_global(Shown);
         // As programs do it: what is open, and then in what.
@@ -1139,20 +1543,28 @@ impl HubWindow {
             Some(whole) => (whole.key, Some(whole.sign)),
             None => (key.clone(), None),
         };
-        let now = (sign.clone(), whole, window.scale_factor());
-        set_corner(now.0.clone(), window, cx);
+        let now = (sign.clone(), whole, window.scale_factor(), cx.style().app_icons);
+        // Who somebody writes with tells windows apart, here and where the system lists them beside those of other programs.
+        // The icon of a place would hide what part of the app it is.
+        let shown = match (&now.0, of_whole) {
+            (Sign::Icon(_), Some(whole @ Sign::Icon(_))) => whole,
+            (sign, _) => sign.clone(),
+        };
+        set_corner(shown.clone(), window, cx);
         if self.signed.as_ref() == Some(&now) {
             return;
         }
-        match (&now.0, of_whole) {
-            // The system lists our windows beside those of other programs. Who somebody writes with tells them apart there,
-            // but the icon of a place would hide what part of the app it is.
-            (Sign::Icon(_), Some(Sign::Icon(whole))) => set_window_icon(whole, window, cx),
-            (Sign::Icon(icon), _) => set_window_icon(*icon, window, cx),
-            (Sign::Face { name, person }, _) => {
-                set_window_face(name, |pixels, cx| face_icon((*person)?, pixels, cx), window, cx);
+        match &shown {
+            Sign::Icon(icon) => set_window_icon(*icon, window, cx),
+            Sign::Face { name, person } => {
+                set_window_face(name, *person, window, cx);
             }
+            Sign::Emoji { emoji, .. } => set_window_emoji(emoji, window, cx),
+            Sign::Photo { name, of } => set_window_face(name, Some(*of), window, cx),
+            // The system shows it too small for two faces.
+            Sign::Two { .. } => set_window_icon(Icon::Named("group"), window, cx),
         }
+        taskbar::follow_style(cx);
         if self.signed.as_ref().is_none_or(|before| before.1 != now.1) {
             taskbar::join(&now.1, window, cx);
         }
@@ -1173,7 +1585,7 @@ impl HubWindow {
         // anything then.
         let view = (thing.make)(window, cx);
         let (key, title, sign) = (thing.key.clone(), thing.title.clone(), thing.sign.clone());
-        self.tabs.insert(at, Tab { id, key, title, sign, made: thing, view, focus: None });
+        self.tabs.insert(at, Tab { id, key, title, sign, made: thing, view, focus: None, asks: None });
         self.active = at;
         self.scroll.scroll_to_item(at);
         self.tell(window, cx);
@@ -1194,6 +1606,47 @@ impl HubWindow {
         self.scroll.scroll_to_item(self.active);
         self.tell(window, cx);
         cx.notify();
+    }
+
+    /// Shows the next thing that somebody looks at in this tab, unless it does so already.
+    fn look_at(&mut self, at: usize, thing: Thing, window: &mut Window, cx: &mut Context<Self>) {
+        self.turn_to(at, window, cx);
+        let (Some(look), Some(its)) = (&thing.look, &self.tabs[at].made.look) else { return };
+        if self.tabs[at].key == thing.key && look.is_done_by(its) {
+            return;
+        }
+        let whole_screen = look.whole_screen;
+        self.add(thing, Some(at + 1), window, cx);
+        // As if it had always been there. Nobody looks for what they saw before among what they closed.
+        let gone = self.tabs.remove(at);
+        kept::tab_closed(window.window_handle().window_id(), gone.id, cx);
+        self.active = at;
+        self.tell(window, cx);
+        if whole_screen && !window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+    }
+
+    /// Asks about what isn't saved in a tab, and goes on once that is settled.
+    fn ask(
+        &mut self,
+        at: usize,
+        then: impl FnOnce(&mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.turn_to(at, window, cx);
+        let Tab { id, asks: Some(asks), .. } = &self.tabs[at] else { return };
+        let (id, asks, this) = (*id, asks.clone(), cx.weak_entity());
+        let settled = move |window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, _| {
+                if let Some(tab) = this.tabs.iter_mut().find(|tab| tab.id == id) {
+                    tab.asks = None;
+                }
+            });
+            then(window, cx);
+        };
+        window.defer(cx, move |window, cx| asks(Box::new(settled), window, cx));
     }
 
     fn shown_mut(&mut self) -> &mut Tab {
@@ -1217,6 +1670,10 @@ impl HubWindow {
     }
 
     fn close(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs[at].asks.is_some() {
+            let tab = InTab { window: window.window_handle().window_id(), tab: self.tabs[at].id };
+            return self.ask(at, move |window, cx| tab.close(window, cx), window, cx);
+        }
         if self.tabs.len() == 1 {
             window.remove_window();
             return;
@@ -1249,8 +1706,8 @@ impl HubWindow {
             let tab = self.tabs.remove(was);
             self.tabs.insert(at.min(self.tabs.len()), tab);
             self.active = self.tabs.iter().position(|tab| tab.id == active).unwrap_or_default();
+            self.show_tabs(window, cx);
             save_soon(cx);
-            cx.notify();
             return;
         }
         let other = cx.global::<Open>().windows.iter().find(|(window, _)| window.window_id() == from).cloned();
@@ -1312,7 +1769,12 @@ impl HubWindow {
                         2 => view.close(at, window, cx),
                         _ => {
                             view.turn_to(at, window, cx);
-                            while let Some(other) = view.tabs.iter().position(|tab| tab.id != id) {
+                            let goes = |tab: &Tab| tab.id != id && tab.asks.is_none();
+                            while let Some(other) = view.tabs.iter().position(goes) {
+                                view.close(other, window, cx);
+                            }
+                            // One question at a time.
+                            if let Some(other) = view.tabs.iter().position(|tab| tab.id != id) {
                                 view.close(other, window, cx);
                             }
                         }
@@ -1334,7 +1796,7 @@ impl HubWindow {
             true => (true, room >= px(100.)),
             false => (room >= px(110.), room >= px(60.)),
         };
-        let least = if is_active { px(64.) } else { TAB_LEAST };
+        let least = if is_active { px(74.) } else { TAB_LEAST };
         let id = tab.id;
         let (sign, title) = (tab.sign.clone(), tab.title.clone());
         let group = SharedString::from(format!("tab-{id}"));
@@ -1348,20 +1810,24 @@ impl HubWindow {
             .block_mouse_except_scroll()
             .relative()
             .flex()
-            .flex_shrink(1.)
-            .w(TAB)
+            // They share the row, as in Safari.
+            .flex_1()
             .min_w(least)
             .overflow_hidden()
-            .h(high(32.))
+            .h_full()
             .items_center()
-            .gap(px(8.))
-            .pl(px(10.))
-            .pr(px(4.))
-            .rounded_t(px(8.))
-            .text_body(&style)
+            .justify_center()
+            .gap(px(7.))
+            .px(px(if has_button { 28. } else { 8. }))
+            .rounded(high(TAB) / 2.)
+            .text_caption(&style)
             .map(|this| match is_active {
-                true => this.bg(c.pane),
-                false => this.text_color(c.text_secondary).hover(|this| this.bg(c.subtle_hover)),
+                true => this.bg(c.in_front).text_color(c.text).shadow_xs(),
+                false => this.hover(|this| this.bg(c.subtle_hover)),
+            })
+            // A line tells two of them apart, but not from the one in front, which is told by its ground.
+            .when(at > 0 && !is_active && at - 1 != self.active, |this| {
+                this.child(div().absolute().left_0().top(px(7.)).bottom(px(7.)).w(px(1.)).bg(c.divider))
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -1398,16 +1864,22 @@ impl HubWindow {
                 let at = this.tabs.iter().position(|tab| tab.id == id).unwrap_or_default();
                 this.dropped(at, window, cx);
             }))
-            .child(div().flex_none().child(tab.sign.small()))
-            .child(div().flex_1().min_w_0().truncate().children(has_name.then(|| tab.title.clone())))
+            .child(div().relative().flex_none().child(tab.sign.small()))
+            .children(has_name.then(|| div().relative().min_w_0().truncate().child(tab.title.clone())))
             .when(!has_button || !has_name, |this| {
                 let title = tab.title.clone();
                 this.tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
             })
+            // As in Safari it is at the left, and there once the pointer is on the tab.
             .children(has_button.then(|| {
                 div()
-                    .flex_none()
-                    .when(!is_active, |this| this.invisible().group_hover(group, |this| this.visible()))
+                    .absolute()
+                    .left(px(5.))
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .when(has_name, |this| this.opacity(0.).group_hover(group, |this| this.opacity(1.)))
                     .child(
                         div()
                             .id(("close-tab", id))
@@ -1416,8 +1888,8 @@ impl HubWindow {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .size(px(24.))
-                            .rounded(px(5.))
+                            .size(px(20.))
+                            .rounded_full()
                             .hover(|this| this.bg(style.colors.subtle_pressed))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -1425,7 +1897,7 @@ impl HubWindow {
                                     this.close(at, window, cx);
                                 }
                             }))
-                            .child(Icon::Close.size(px(12.))),
+                            .child(Icon::Close.size(px(11.))),
                     )
             }))
     }
@@ -1450,76 +1922,53 @@ impl HubWindow {
                     .flex()
                     .items_center()
                     .px(px(16.))
-                    .rounded_full()
-                    .bg(style.colors.flyout)
-                    .border_1()
-                    .border_color(style.colors.control_border)
-                    .shadow_md()
+                    .on_glass(glass(px(17.)))
                     .text_body(&style)
-                    .child("Drop to open in this window"),
+                    .child(div().relative().child("Drop to open in this window")),
             )
     }
 
-    /// The row of tabs. It moves the window, like any title bar.
-    fn strip(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let mac = style.platform == hub_ui::Platform::MacOs;
-        // What is left beside the buttons, about.
-        let room = window.viewport_size().width - px(300.);
-        let room = room / self.tabs.len() as f32;
+    /// The row of tabs, which the page draws below its tools.
+    fn row(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        // What is left beside a list, about.
+        let room = (window.viewport_size().width - px(300.)) / self.tabs.len() as f32;
         let tabs: Vec<_> = self.tabs.iter().enumerate().map(|(at, tab)| self.tab(at, tab, room, cx)).collect();
         div()
             .id("tabs")
-            .relative()
             .flex()
-            .flex_none()
-            .w_full()
-            .h(STRIP)
-            // At night the page is hardly brighter than the window, and the tab in front would not stand out.
-            .when(style.dark, |this| this.bg(gpui_kit::black().opacity(0.3)))
-            .child(drag_area())
+            .size_full()
+            .gap(px(4.))
+            .pl(px(10.))
+            .pr(px(6.))
+            // They get narrower to make room for more of them, and after that they can be scrolled.
             .child(
                 div()
-                    .relative()
+                    .id("row")
+                    .occlude()
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .items_end()
-                    .pl(px(if mac { 78. } else { 8. }))
-                    .gap(px(2.))
-                    // They get narrower to make room for more of them, and after that they can be scrolled.
-                    .child(
-                        div()
-                            .id("row")
-                            .flex()
-                            .flex_shrink(1.)
-                            .min_w_0()
-                            .items_end()
-                            .gap(px(2.))
-                            .overflow_x_scroll()
-                            .track_scroll(&self.scroll)
-                            .children(tabs),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .occlude()
-                            .pl(px(2.))
-                            .pb(px(2.))
-                            .child(
-                                Button::icon_only("new-tab", Icon::Add, "New tab")
-                                    .on_click(|_, window, cx| new_tab(window, cx)),
-                            )
-                            .children(window_menu_arrow(window, cx)),
-                    )
-                    .child(div().id("after-tabs").flex_1().min_w(px(40.)).h_full().on_drop(cx.listener(
-                        |this, _: &TabRef, window, cx| {
-                            this.dropped(this.tabs.len(), window, cx);
-                        },
-                    ))),
+                    .h(high(TAB))
+                    .rounded(high(TAB) / 2.)
+                    .bg(cx.style().colors.control)
+                    .overflow_x_scroll()
+                    .track_scroll(&self.scroll)
+                    .children(tabs),
             )
-            .when(!mac, |this| this.child(window_buttons(&style, window)))
+            .child(
+                div()
+                    .id("after-tabs")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(high(TAB))
+                    .occlude()
+                    .on_drop(cx.listener(|this, _: &TabRef, window, cx| this.dropped(this.tabs.len(), window, cx)))
+                    .child(
+                        Button::icon_only("new-tab", Icon::Add, "New tab")
+                            .on_click(|_, window, cx| new_tab(window, cx)),
+                    ),
+            )
     }
 }
 
@@ -1528,20 +1977,12 @@ struct TabRef;
 
 impl Render for HubWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_strip = self.has_strip();
-        let strip = has_strip.then(|| self.strip(window, cx).into_any_element());
         let page = self.shown().view.clone();
         let here = window.window_handle().window_id();
         let comes = cx.has_active_drag() && cx.global::<Open>().dragged.is_some_and(|(from, _)| from != here);
         let place = comes.then(|| self.place_for_tab(cx));
         let page = turns("tab", page, window, cx);
-        let content = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .children(strip)
-            .child(div().relative().flex_1().min_h_0().w_full().child(page).children(place));
-        frame(content, window, cx)
+        frame(div().relative().size_full().child(page).children(place), window, cx)
     }
 }
 
@@ -1585,7 +2026,7 @@ fn drags_go_on() -> impl IntoElement {
                 cx.defer(|cx| {
                     let open = cx.global_mut::<Open>();
                     (open.dragged, open.over) = (None, None);
-                    cx.refresh_windows();
+                    cx.draw_changed();
                 });
                 if !is_outside(event.position, window) {
                     return;
@@ -1668,22 +2109,39 @@ pub fn connection_line(cx: &App) -> impl IntoElement + use<> {
 
 /// The same for a window that says itself how the connection is.
 pub fn plain_frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::Div {
+    frame_on(ground(), content, window, cx)
+}
+
+/// The same on something else than the [`ground`] of all others.
+pub fn frame_on(ground: impl IntoElement, content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::Div {
     let style = cx.style();
     div()
         .relative()
         .flex()
         .flex_col()
         .size_full()
-        // The material of the system is behind it, where there is one.
-        .when(!has_material(cx), |this| this.bg(style.ground()))
         .font_family(style.text_font.clone())
         .text_body(&style)
-        .child(div().flex_1().min_h_0().w_full().child(content))
+        .capture_any_mouse_down(|_, window, cx| note_use(window, cx))
+        .capture_key_down(|_, window, cx| note_use(window, cx))
+        .child(ground)
+        .child(div().relative().flex_1().min_h_0().w_full().child(content))
         .children(undo::line(window, cx))
         .children(menu_layer(window, cx))
         .child(drags_go_on())
         .child(notice_use())
         .child(glides())
+}
+
+/// What a window on the desktop has around what it shows: menus, and a few words about what somebody did in it.
+pub fn desktop_frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::Div {
+    div()
+        .relative()
+        .size_full()
+        .capture_any_mouse_down(|_, window, cx| note_use(window, cx))
+        .child(content)
+        .children(undo::short_line(window, cx))
+        .children(menu_layer(window, cx))
 }
 
 #[cfg(test)]

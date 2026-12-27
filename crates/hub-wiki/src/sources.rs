@@ -3,10 +3,11 @@
 //! A source is added and taken away, and never changed. When it goes, everything goes that rests on it, in every version
 //! of every page.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hub_index::Audience;
-use hub_protocol::wiki::WikiMemo;
+use hub_postgres::trash;
+use hub_protocol::wiki::{SaidIn, WikiMemo};
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::ToSqlx;
 use sqlx::PgConnection;
@@ -15,7 +16,7 @@ use uuid::Uuid;
 use crate::{
     MEMOS, PAGES, Person, Result, Wiki, Wikis,
     check::{Ground, proven, says},
-    finds::private_part,
+    finds::with_private_lines,
     page::{SOURCE, Sight, Source},
     refused,
 };
@@ -25,13 +26,14 @@ const LONGEST_MEMO: usize = 2000;
 /// Longer texts are not said, they are pasted.
 const LONGEST: usize = 20_000;
 
-/// The place in a chat, or in a conversation with the AI, where something was said.
+/// The place where something was said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Origin {
-    /// The chat between people, or the conversation.
+    /// The chat between people, the conversation with the AI, or the post.
     pub talk: Uuid,
+    /// The message or the comment, or the post again.
     pub message: Uuid,
-    pub is_chat: bool,
+    pub said_in: SaidIn,
 }
 
 /// A wiki that gets a memo.
@@ -122,15 +124,18 @@ impl Wikis {
     }
 
     /// The memo that says the same, if all of them have one, because people repeat themselves. When somebody else says so, or
-    /// the same person at another time, that is worth more than the one there is.
+    /// the same person at another time, that is worth more than the one there is. What a post says goes away with it, so
+    /// another post or a chat that says the same has a memo of its own.
     async fn known(&self, memo: &NewMemo, whose: &[For]) -> Result<Option<Uuid>> {
+        let post = memo.origin.filter(|origin| origin.said_in == SaidIn::Post).map(|origin| origin.talk);
         let mut known = None;
         for For { whose, private } in whose {
             let Some(wiki) = self.if_there(*whose).await? else { return Ok(None) };
             let query = "select id from sources
-                         where kind = 'memo' and lower(text) = lower($1) and (not private or $2)
+                         where kind = 'memo' and deleted_at is null and lower(text) = lower($1) and (not private or $2)
                              and said_by is not distinct from $3 and said_by_name = $4
                              and said_at between $5 - interval '1 day' and $5 + interval '1 day'
+                             and case said_in when 'post' then talk end is not distinct from $6
                          limit 1";
             let there: Option<Uuid> = sqlx::query_scalar(query)
                 .bind(&memo.text)
@@ -138,6 +143,7 @@ impl Wikis {
                 .bind(memo.by)
                 .bind(&memo.by_name)
                 .bind(memo.at.to_sqlx())
+                .bind(post)
                 .fetch_optional(&wiki.pool)
                 .await?;
             if there.is_none() {
@@ -183,18 +189,17 @@ impl Wikis {
     /// Everything that is kept from a chat or a conversation, wherever it is kept.
     pub async fn kept_from(&self, talk: Uuid) -> Result<Vec<KeptFrom>> {
         let query = "select memo, array_agg(whose) as whose, array_remove(array_agg(message), null) as messages
-                     from kept where talk = $1 group by memo order by memo";
+                     from kept where talk = $1 and deleted_at is null group by memo order by memo";
         Ok(sqlx::query_as(query).bind(talk).fetch_all(&self.0.home).await?)
     }
 
     async fn forget_where(&self, query: &'static str, id: Uuid) -> Result<()> {
         let kept: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(query).bind(id).fetch_all(&self.0.home).await?;
         for (memo, whose) in kept {
-            let audience = whose.map_or(Audience::Home, Audience::Own);
-            if let Some(wiki) = self.if_there(audience).await? {
-                wiki.take_away(memo).await?;
+            match self.if_there(whose.map_or(Audience::Home, Audience::Own)).await? {
+                Some(wiki) => wiki.forget(memo).await?,
+                None => self.no_longer_kept(memo, whose).await?,
             }
-            self.no_longer_kept(memo, whose).await?;
         }
         Ok(())
     }
@@ -263,7 +268,7 @@ impl Wiki {
         }
         tx.commit().await?;
         self.all.changed(self.audience, MEMOS, [source]);
-        self.all.changed(self.audience, PAGES, pages.iter().flat_map(|page| [*page, private_part(*page)]));
+        self.all.changed(self.audience, PAGES, with_private_lines(&pages));
         Ok(())
     }
 }
@@ -282,8 +287,8 @@ async fn tidy_page(tx: &mut PgConnection, page: Uuid) -> Result<()> {
     }
     sqlx::query(
         "with new as (update pages set version = version + 1 where id = $1 returning *)
-         insert into edits (page, version, folder, name, always, why)
-         select id, version, folder, name, always, 'What it was known from was taken away' from new",
+         insert into edits (page, version, folder, name, always, applies_to, why)
+         select id, version, folder, name, always, applies_to, 'What it was known from was taken away' from new",
     )
     .bind(page)
     .execute(tx)
@@ -294,7 +299,7 @@ async fn tidy_page(tx: &mut PgConnection, page: Uuid) -> Result<()> {
 impl Wiki {
     async fn keep(&self, Kept { id, memo }: &Kept, private: bool) -> Result<()> {
         sqlx::query(
-            "insert into sources (id, kind, text, quote, said_by, said_by_name, said_at, talk, message, is_chat, private,
+            "insert into sources (id, kind, text, quote, said_by, said_by_name, said_at, talk, message, said_in, private,
                                   outside)
              values ($1, 'memo', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         )
@@ -306,7 +311,7 @@ impl Wiki {
         .bind(memo.at.to_sqlx())
         .bind(memo.origin.map(|origin| origin.talk))
         .bind(memo.origin.map(|origin| origin.message))
-        .bind(memo.origin.is_some_and(|origin| origin.is_chat))
+        .bind(memo.origin.map(|origin| origin.said_in).unwrap_or_default().as_str())
         .bind(private)
         .bind(memo.outside)
         .execute(&self.pool)
@@ -317,13 +322,15 @@ impl Wiki {
     /// Takes a source out of this wiki, with what rests on it. If it was kept elsewhere too, it stays there.
     pub async fn forget(&self, source: Uuid) -> Result<()> {
         self.take_away(source).await?;
+        self.let_go_in_tables(source).await?;
+        trash::lose(&self.pool, &[source]).await?;
         let whose = if let Audience::Own(whose) = self.audience { Some(whose) } else { None };
         self.all.no_longer_kept(source, whose).await
     }
 
     /// One of them, if it is here.
     pub async fn memo(&self, id: Uuid) -> Result<Option<WikiMemo>> {
-        let query = format!("select {SOURCE} from sources where kind = 'memo' and id = $1");
+        let query = format!("select {SOURCE} from sources where kind = 'memo' and id = $1 and deleted_at is null");
         let memo = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(id).fetch_all(&self.pool).await?;
         Ok(self.with_pages(memo).await?.pop())
     }
@@ -337,17 +344,29 @@ impl Wiki {
     pub(crate) async fn memos_by(&self, who: Option<Uuid>, most: u32, before: Option<Uuid>) -> Result<Vec<WikiMemo>> {
         let query = format!(
             "select {SOURCE} from sources
-             where kind = 'memo' and ($1::uuid is null or said_by = $1) and ($2::uuid is null or id < $2)
+             where kind = 'memo' and deleted_at is null
+                 and ($1::uuid is null or said_by = $1) and ($2::uuid is null or id < $2)
              order by id desc limit $3"
         );
         let memos = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(who).bind(before).bind(i64::from(most));
         self.with_pages(memos.fetch_all(&self.pool).await?).await
     }
 
+    /// The last ones that come from there, such as from posts, the last first.
+    pub async fn memos_from(&self, place: SaidIn, most: u32) -> Result<Vec<WikiMemo>> {
+        let query = format!(
+            "select {SOURCE} from sources where kind = 'memo' and said_in = $1 and deleted_at is null
+             order by id desc limit $2"
+        );
+        let memos = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(place.as_str()).bind(i64::from(most));
+        self.with_pages(memos.fetch_all(&self.pool).await?).await
+    }
+
     /// The last ones that nobody has looked at yet to see whether a page needs them, the first of them first.
     pub async fn waiting_memos(&self, sight: Sight, most: u32) -> Result<Vec<WikiMemo>> {
         let query = format!(
-            "select {SOURCE} from sources where kind = 'memo' and worked_in_at is null and ($1 or not private)
+            "select {SOURCE} from sources
+             where kind = 'memo' and worked_in_at is null and deleted_at is null and ($1 or not private)
              order by id desc limit $2"
         );
         let memos = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(sight == Sight::All).bind(i64::from(most));
@@ -356,16 +375,18 @@ impl Wiki {
         self.with_pages(memos).await
     }
 
-    async fn with_pages(&self, memos: Vec<Source>) -> Result<Vec<WikiMemo>> {
+    pub(crate) async fn with_pages(&self, memos: Vec<Source>) -> Result<Vec<WikiMemo>> {
         let ids: Vec<Uuid> = memos.iter().map(|memo| memo.id).collect();
         let on: Vec<(Uuid, String)> = sqlx::query_as(
             "select distinct s.source, p.name from line_sources s
              join lines l on l.id = s.line and l.gone_in is null join pages p on p.id = l.page and p.gone_at is null
              where s.source = any($1) order by p.name",
         )
-        .bind(ids)
+        .bind(&ids)
         .fetch_all(&self.pool)
         .await?;
+        let tables = self.tables_resting_on(&ids).await?;
+        let on: Vec<(Uuid, String)> = on.into_iter().chain(tables).collect();
         let pages = |id: Uuid| on.iter().filter(|(of, _)| *of == id).map(|(_, name)| name.clone()).collect();
         Ok(memos
             .into_iter()
@@ -380,7 +401,7 @@ impl Wiki {
                 at: memo.said_at.unwrap_or(memo.added_at).to_jiff(),
                 talk: memo.talk,
                 message: memo.message,
-                is_chat: memo.is_chat,
+                said_in: memo.said_in,
                 private: memo.private,
                 outside: memo.outside,
             })
@@ -394,9 +415,10 @@ impl Wiki {
         Ok(())
     }
 
-    /// Lets go of what other parts of the hub do not have any more. What is only not shared for now stays hidden, and comes
-    /// back when it is.
+    /// Lets go of what other parts of the hub do not have any more, and of what somebody deleted here. What is only not
+    /// shared for now stays hidden, and comes back when it is.
     pub(crate) async fn forget_what_is_gone(&self) -> Result<()> {
+        self.forget_what_was_deleted().await?;
         const PATIENCE: &str = "30 days";
         let query = format!("select {SOURCE} from sources where part is not null");
         let sources: Vec<Source> = sqlx::query_as(sqlx::AssertSqlSafe(query)).fetch_all(&self.pool).await?;
@@ -424,20 +446,23 @@ impl Wiki {
             self.forget(source).await?;
         }
         // Nobody can look at these, and nothing rests on them.
-        sqlx::query(
-            "delete from sources s where kind <> 'memo' and added_at < now() - interval '1 day'
+        let unused = "kind <> 'memo' and added_at < now() - interval '1 day'
                  and not exists (select from line_sources where source = s.id)
-                 and not exists (select from questions where source = s.id)",
-        )
-        .execute(&self.pool)
-        .await?;
+                 and not exists (select from questions where source = s.id)";
+        let query = sqlx::AssertSqlSafe(format!("select id from sources s where {unused}"));
+        let mut without_lines: Vec<Uuid> = sqlx::query_scalar(query).fetch_all(&self.pool).await?;
+        let in_tables = self.tables_resting_on(&without_lines).await?;
+        without_lines.retain(|id| !in_tables.iter().any(|(source, _)| source == id));
+        let query = sqlx::AssertSqlSafe(format!("delete from sources s where id = any($1) and {unused}"));
+        sqlx::query(query).bind(without_lines).execute(&self.pool).await?;
         Ok(())
     }
 
     /// What the wiki keeps itself is found by the search, too.
     pub(crate) async fn memo_rows(&self, only: Option<&[Uuid]>) -> Result<Vec<Source>> {
         let query = format!(
-            "select {SOURCE} from sources where kind = 'memo' and ($1::uuid[] is null or id = any($1)) order by id desc"
+            "select {SOURCE} from sources
+             where kind = 'memo' and deleted_at is null and ($1::uuid[] is null or id = any($1)) order by id desc"
         );
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(only).fetch_all(&self.pool).await?)
     }
@@ -501,6 +526,12 @@ pub(crate) fn by_hand(who: &Person, private: bool) -> Source {
     }
 }
 
+/// Which of these sources stand for what this person has written here before.
+pub(crate) async fn written_by(tx: &mut PgConnection, who: &Person, ids: &[Uuid]) -> Result<HashSet<Uuid>> {
+    let query = sqlx::query_scalar("select id from sources where id = any($1) and kind = 'hand' and said_by = $2");
+    Ok(query.bind(ids).bind(who.id).fetch_all(tx).await?.into_iter().collect())
+}
+
 impl Source {
     pub fn new(kind: &str) -> Self {
         Self {
@@ -517,10 +548,12 @@ impl Source {
             said_at: None,
             talk: None,
             message: None,
-            is_chat: false,
+            said_in: SaidIn::default(),
             private: false,
             outside: false,
             added_at: Timestamp::now().to_sqlx(),
+            is_deleted: false,
+            came_with: None,
         }
     }
 }

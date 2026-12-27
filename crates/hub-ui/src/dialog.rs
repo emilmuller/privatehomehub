@@ -1,19 +1,36 @@
 //! Questions and forms. Each is a small window of its own, so it can be moved away from what it is about, and it is as
 //! high as what is in it.
 
-use std::{cell::Cell, collections::HashMap, rc::Rc};
+use std::{
+    cell::Cell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    time::Duration,
+};
 
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, AnyWindowHandle, App, Bounds, Context, FocusHandle, Global, KeyBinding, Pixels, Point, Role, SharedString,
-    Size, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, actions, canvas, div,
-    point, px, size,
+    AnyElement, AnyView, AnyWindowHandle, App, Bounds, Context, FocusHandle, Global, KeyBinding, Pixels, Point, Pose,
+    Role, SharedString, Size, Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowId,
+    WindowKind, WindowOptions, actions, canvas, div, point, posed, px, size,
 };
 
 use crate::{
-    ActiveStyle, Button, Kind, Platform, Scrolls, Style, StyledText, choose::menu_layer, frame::drag_area,
-    glide::glides, smooth::take_to_come, style::Follows, style::wide, system::has_material, window::close_button,
+    ActiveStyle, Button, CheckBox, Kind, Scrolls, Style, StyledText, cancel,
+    choose::menu_layer,
+    frame::{Says, drag_area},
+    glide::glides,
+    ground::ground,
+    in_front::foremost,
+    motion::DIMS,
+    smooth::{limit_to_come, take_to_come},
+    style::Follows,
+    style::wide,
+    taskbar::share_taskbar_group,
+    window::close_button,
+    window::number_of,
+    window_icon::share_icon,
     window_options,
 };
 
@@ -23,6 +40,12 @@ const KEYS: &str = "Dialog";
 const TITLE: Pixels = px(42.);
 /// Left and right of what it asks.
 const SIDE: Pixels = px(22.);
+/// How wide a question is.
+const QUESTION: Pixels = px(280.);
+/// Whether it draws the line around itself. Elsewhere the system does it, or the page in a browser.
+const HAS_LINE: bool = !cfg!(any(target_os = "windows", target_os = "macos", target_family = "wasm"));
+/// How much more something can need that people look at for a while.
+const ROOM_TO_GROW: Pixels = px(96.);
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", CloseDialog, Some(KEYS))]);
@@ -46,17 +69,122 @@ impl Asked {
     }
 }
 
-/// How high dialogs were the last time, so that they open at the right size.
+/// By its title, how high each dialog was the last time, so that it opens at the right size, and how high it can get, so
+/// that it opens where there is room for that.
 #[derive(Default)]
-struct Heights(HashMap<SharedString, Pixels>);
+struct Heights(HashMap<SharedString, Height>);
+
+#[derive(Clone, Copy)]
+struct Height {
+    now: Pixels,
+    most: Pixels,
+}
 
 impl Global for Heights {}
+
+/// What each dialog that is open is called.
+#[derive(Default)]
+struct Titles(HashMap<WindowId, SharedString>);
+
+impl Global for Titles {}
 
 /// The dialogs that are open, and by its key each of which there is one.
 #[derive(Default)]
 struct Open(Vec<AnyWindowHandle>, HashMap<SharedString, AnyWindowHandle>);
 
 impl Global for Open {}
+
+#[derive(Clone, PartialEq)]
+struct InDialog;
+
+/// Whether this is drawn in a dialog or an alert, for something that looks different there.
+pub(crate) fn is_in_dialog(window: &Window) -> bool {
+    window.surroundings::<InDialog>().is_some()
+}
+
+/// The windows that close as soon as somebody goes to another one.
+#[derive(Default)]
+struct Passing(HashSet<WindowId>);
+
+impl Global for Passing {}
+
+/// Says that this window closes as soon as somebody goes to another one, such as the search. It stays for as long as it
+/// [`waits_for_a_dialog`]. What it opens still stands by itself, because on Windows a dialog closes together with the
+/// window that it belongs to.
+pub fn closes_by_itself(window: &Window, cx: &mut App) {
+    let open: Vec<_> = cx.windows().iter().map(|window| window.window_id()).collect();
+    let passing = &mut cx.default_global::<Passing>().0;
+    passing.retain(|window| open.contains(window));
+    passing.insert(window.window_handle().window_id());
+}
+
+fn closes_when_left(window: AnyWindowHandle, cx: &App) -> bool {
+    cx.try_global::<Passing>().is_some_and(|passing| passing.0.contains(&window.window_id()))
+}
+
+/// How many dialogs each window waits for.
+#[derive(Default)]
+struct Waiting(HashMap<WindowId, usize>);
+
+impl Global for Waiting {}
+
+/// Whether somebody has to answer a dialog of this window before they go on with it.
+pub fn waits_for_a_dialog(window: &Window, cx: &App) -> bool {
+    cx.try_global::<Waiting>().is_some_and(|waiting| waiting.0.contains_key(&window.window_handle().window_id()))
+}
+
+/// How long it takes until the system has decided which window is in front after a dialog. On X11, each window under the
+/// pointer is that for an instant.
+const SETTLES: Duration = Duration::from_millis(200);
+
+/// Makes a window wait for this dialog until that is closed.
+fn holds_up(window: AnyWindowHandle, cx: &mut Context<DialogWindow>) {
+    // The window may be the one that something is being done to.
+    let draw = move |cx: &mut App| cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.draw_changed())));
+    *cx.default_global::<Waiting>().0.entry(window.window_id()).or_default() += 1;
+    draw(cx);
+    let goes_on = move |cx: &mut App| {
+        let waiting = &mut cx.default_global::<Waiting>().0;
+        if let Some(dialogs) = waiting.get_mut(&window.window_id()) {
+            *dialogs -= 1;
+            if *dialogs == 0 {
+                waiting.remove(&window.window_id());
+            }
+        }
+        draw(cx);
+    };
+    cx.on_release(move |_, cx| {
+        if !closes_when_left(window, cx) {
+            return goes_on(cx);
+        }
+        // Otherwise the system would choose who comes next, and the window would close.
+        cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.activate_window())));
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(SETTLES).await;
+            cx.update(goes_on);
+        })
+        .detach();
+    })
+    .detach();
+}
+
+/// Makes a window darker while it waits for a dialog, so that everybody sees where the answer is wanted.
+pub(crate) fn waiting_veil(window: &Window, cx: &App) -> Option<AnyElement> {
+    /// As much as on a Mac.
+    const DARK: f32 = 0.2;
+    cx.try_global::<Waiting>()?;
+    // Most of these windows is air around what one sees.
+    if closes_when_left(window.window_handle(), cx) {
+        return None;
+    }
+    let veil = waits_for_a_dialog(window, cx).then(|| {
+        let veil = div().size_full().bg(gpui_kit::black().opacity(DARK));
+        posed("veil", veil).comes(Pose::AWAY, DIMS).goes(Pose::AWAY, DIMS)
+    });
+    // This one stays, so that the veil has something to leave from.
+    let place = div().id("waiting").absolute().inset_0().children(veil);
+    Some(foremost(place, 3).into_any_element())
+}
 
 /// Opens a dialog. The window it belongs to waits until it is closed.
 ///
@@ -69,7 +197,7 @@ pub fn open_dialog<A: Into<Asked>>(
     window: &mut Window,
     cx: &mut App,
 ) {
-    open(title.into(), width, WindowKind::Dialog, make, window, cx);
+    open(title.into(), width, Look::Dialog, make, window, cx);
 }
 
 /// The same for something that people look at or fill in while they go on using the app, such as an event.
@@ -80,7 +208,7 @@ pub fn open_beside<A: Into<Asked>>(
     window: &mut Window,
     cx: &mut App,
 ) {
-    open(title.into(), width, WindowKind::Floating, make, window, cx);
+    open(title.into(), width, Look::Beside, make, window, cx);
 }
 
 /// The same for something that there is one of, whatever `key` says that is. Whoever asks for it again gets the one that
@@ -103,28 +231,60 @@ pub fn open_one_beside<A: Into<Asked>>(
         cx.default_global::<Open>().1.insert(key, handle);
         make(window, cx)
     };
-    open(title.into(), width, WindowKind::Floating, make, window, cx);
+    open(title.into(), width, Look::Beside, make, window, cx);
+}
+
+/// Says how high a dialog can get before it opens. Without that, there is only sure to be room for what it showed the last
+/// time, because it opens where whatever it belongs to is and stays there.
+pub fn expect_height(title: impl Into<SharedString>, height: Pixels, cx: &mut App) {
+    cx.default_global::<Heights>().0.entry(title.into()).or_insert(Height { now: height, most: height });
+}
+
+/// Remembers that a dialog wants to be this much higher than it can get where it is.
+fn expect_more(more: Pixels, window: &Window, cx: &mut App) {
+    let title = cx.try_global::<Titles>().and_then(|titles| titles.0.get(&window.window_handle().window_id())).cloned();
+    if more > px(0.)
+        && let Some(title) = title
+        && let Some(height) = cx.default_global::<Heights>().0.get_mut(&title)
+    {
+        height.most = height.most.max(window.viewport_size().height + more);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Dialog,
+    /// Other windows can be used while it is open.
+    Beside,
+    /// Without a title bar. It shows its title itself, and is answered with its buttons.
+    Question,
 }
 
 fn open<A: Into<Asked>>(
     title: SharedString,
     width: Pixels,
-    kind: WindowKind,
+    look: Look,
     make: impl FnOnce(&mut Window, &mut App) -> A + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
     let width = wide(width.into());
+    let kind = match look {
+        Look::Beside => WindowKind::Floating,
+        _ if closes_when_left(window.window_handle(), cx) => WindowKind::Floating,
+        Look::Dialog | Look::Question => WindowKind::Dialog,
+    };
     // The first time nobody knows how high it will be, so it leaves room to grow.
     let known = cx.default_global::<Heights>().0.get(&title).copied();
-    let height = known.unwrap_or(px(320.));
-    let whole = size(width, height);
+    let whole = size(width, known.map_or(px(320.), |height| height.now));
     let around = window.bounds();
-    let up = known.map_or(around.size.height * 0.38, |height| height / 2.);
+    let up = known.map_or(around.size.height * 0.38, |height| height.now / 2.);
     let mut origin = point(around.center().x - width / 2., around.center().y - up);
     let display = window.display(cx);
     if let Some(screen) = display.as_ref().map(|display| display.visible_bounds().inset(px(8.))) {
-        let height = known.unwrap_or(px(720.)).min(screen.size.height);
+        // Nobody can move it up later, when something more comes into it.
+        let to_grow = if look == Look::Beside { ROOM_TO_GROW } else { px(0.) };
+        let height = known.map_or(px(720.), |height| height.most + to_grow).min(screen.size.height);
         // Something small is next to what was clicked, and does not cover it.
         let pointer = window.mouse_position();
         if kind == WindowKind::Floating && Bounds::new(Point::default(), around.size).contains(&pointer) {
@@ -137,12 +297,14 @@ fn open<A: Into<Asked>>(
         origin.x = origin.x.min(screen.right() - width).max(screen.left());
         origin.y = origin.y.min(screen.bottom() - height).max(screen.top());
     }
+    let behind = (look != Look::Beside).then(|| window.window_handle());
+    let (from, number) = (window.window_handle().window_id(), number_of(window));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
         titlebar: Some(TitlebarOptions {
             title: Some(title.clone()),
             appears_transparent: true,
-            traffic_light_position: Some(point(px(14.), px(13.))),
+            traffic_light_position: Some(point(px(14.), px(14.))),
         }),
         app_owns_titlebar_drag: true,
         kind,
@@ -155,8 +317,18 @@ fn open<A: Into<Asked>>(
         ..window_options()
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+        // The system lists it with the others of the same app, unless it holds one of them up.
+        if behind.is_none() {
+            share_taskbar_group(number, window);
+            share_icon(from, window, cx);
+        }
         let Asked { view, focus } = make(window, cx).into();
-        cx.new(|cx| DialogWindow::new(title, view, focus, window, cx))
+        cx.new(|cx| {
+            if let Some(behind) = behind {
+                holds_up(behind, cx);
+            }
+            DialogWindow::new(title, look, view, focus, window, cx)
+        })
     });
     cx.spawn(async move |cx| match opening.await {
         Ok((handle, _)) => cx.update(|cx| cx.default_global::<Open>().0.push(handle)),
@@ -180,16 +352,19 @@ pub fn close_dialogs(cx: &mut App) {
 
 struct DialogWindow {
     title: SharedString,
+    look: Look,
     view: AnyView,
     here: FocusHandle,
     /// Whether it was measured and can be seen.
     is_shown: Rc<Cell<bool>>,
     _follows: Follows,
+    _returns: Subscription,
 }
 
 impl DialogWindow {
     fn new(
         title: SharedString,
+        look: Look,
         view: AnyView,
         focus: Option<FocusHandle>,
         window: &mut Window,
@@ -197,20 +372,27 @@ impl DialogWindow {
     ) -> Self {
         let here = cx.focus_handle();
         window.focus(focus.as_ref().unwrap_or(&here), cx);
-        Self { title, view, here, is_shown: Rc::default(), _follows: Style::follow_system(window, cx) }
+        // What had it may be gone after the first step. Without it, Escape would not be heard.
+        let _returns = cx.on_focus_lost(window, |this, window, cx| window.focus(&this.here, cx));
+        let id = window.window_handle().window_id();
+        cx.default_global::<Titles>().0.insert(id, title.clone());
+        cx.on_release(move |_, cx| drop(cx.default_global::<Titles>().0.remove(&id))).detach();
+        Self { title, look, view, here, is_shown: Rc::default(), _follows: Style::follow_system(window, cx), _returns }
     }
 }
 
-/// The most that fits on the screen.
+/// How high it can get. It stays where it is, so it only grows as far as the screen goes below it. Somebody who has moved it
+/// further down keeps what they saw.
 fn most(window: &Window, cx: &App) -> Pixels {
-    window.display(cx).map_or(px(720.), |display| display.visible_bounds().size.height - px(80.))
+    let Some(display) = window.display(cx) else { return px(720.) };
+    let screen = display.visible_bounds();
+    let below = screen.bottom() - px(8.) - window.bounds().top();
+    below.max(window.viewport_size().height).min(screen.size.height - px(80.))
 }
 
 impl Render for DialogWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let c = &style.colors;
-        let mac = style.platform == Platform::MacOs;
         let title = self.title.clone();
         // Other windows are none of its business.
         take_to_come();
@@ -223,8 +405,12 @@ impl Render for DialogWindow {
                 let to_come = take_to_come();
                 let wanted = (bounds.size.height + to_come).ceil().min(most);
                 let now = window.viewport_size();
-                if to_come >= px(0.) && (now.height - wanted).abs() > px(1.) {
-                    cx.default_global::<Heights>().0.insert(title, wanted);
+                // Nobody sees a pixel too many, but one too few already shows a scroll bar.
+                let is_off = now.height - wanted > px(1.) || wanted - now.height > px(0.5);
+                if to_come >= px(0.) && is_off {
+                    let heights = &mut cx.default_global::<Heights>().0;
+                    let height = heights.entry(title).or_insert(Height { now: wanted, most: wanted });
+                    *height = Height { now: wanted, most: height.most.max(wanted) };
                     window.defer(cx, move |window, _| window.resize(size(now.width, wanted)));
                 }
                 if !is_shown.replace(true) {
@@ -235,96 +421,118 @@ impl Render for DialogWindow {
         )
         .absolute()
         .inset_0();
-        let content = div()
+        let bar = (self.look != Look::Question).then(|| {
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .h(TITLE)
+                .child(drag_area())
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .justify_center()
+                        // As much on both sides, so that it is in the middle of the window.
+                        .px(px(48.))
+                        .child(div().text_subtitle(&style).truncate().child(self.title.clone())),
+                )
+                .children(
+                    close_button(window, cx).map(|button| div().absolute().top_0().right_0().h_full().child(button)),
+                )
+        });
+        let content = div().relative().child(Says(InDialog, self.view.clone().into_any_element()));
+        let content = match self.look {
+            Look::Question => content.p(px(17.)),
+            Look::Dialog | Look::Beside => content.px(SIDE).pt(px(8.)).pb(px(20.)),
+        };
+        let whole = div()
             .id("dialog")
             .role(Role::Dialog)
             .aria_label(self.title.clone())
             .key_context(KEYS)
             .track_focus(&self.here)
             .on_action(cx.listener(|_, _: &CloseDialog, window, cx| {
-                // A list that is open inside of it goes first.
-                if !window.has_active_dialog(cx) {
+                // A list that is open inside of it goes first, and then a question.
+                if !window.has_active_dialog(cx) && !cancel(window, cx) {
                     window.remove_window();
                 }
             }))
             .size_full()
             .scrolls()
-            // Made of the same as the pages, where the system lets something of the desktop through.
-            .bg(if has_material(cx) { c.pane } else { c.flyout })
             .font_family(style.text_font.clone())
             .text_body(&style)
-            .when(!cfg!(any(target_os = "windows", target_os = "macos")), |this| {
-                this.border_1().border_color(cx.theme().border)
-            })
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .flex_none()
-                            .h(TITLE)
-                            .child(drag_area())
-                            .child(
-                                div()
-                                    .relative()
-                                    .flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .items_center()
-                                    .pl(px(if mac { 84. } else { 22. }))
-                                    .child(div().text_subtitle(&style).truncate().child(self.title.clone())),
-                            )
-                            .when(!mac, |this| this.child(close_button(&style, window))),
-                    )
-                    .child(div().relative().px(SIDE).pt(px(8.)).pb(px(20.)).child(self.view.clone()))
-                    .child(measure),
-            );
+            .when(HAS_LINE, |this| this.border_1().border_color(cx.theme().border))
+            .child(div().relative().flex().flex_col().w_full().children(bar).child(content).child(measure));
         // Lists that open are not part of what is measured or scrolls.
-        div().relative().size_full().child(content).children(menu_layer(window, cx)).child(glides())
+        div()
+            .relative()
+            .size_full()
+            .child(ground())
+            .child(drag_area())
+            .child(whole)
+            .children(menu_layer(window, cx))
+            .child(glides())
     }
 }
 
+/// The title, the buttons and a line that says what went wrong.
+pub const AROUND_DIALOG: Pixels = px(170.);
+
 /// How much room there is for what a dialog asks: as wide as it is, and as high as the screen lets it grow.
 pub fn dialog_room(window: &Window, cx: &App) -> Size<Pixels> {
-    // The title, the buttons and a line that says what went wrong.
-    let height = most(window, cx) - px(170.);
-    let line = if cfg!(any(target_os = "windows", target_os = "macos")) { px(0.) } else { px(1.) };
+    let height = most(window, cx) - AROUND_DIALOG;
+    let line = if HAS_LINE { px(1.) } else { px(0.) };
     size(window.viewport_size().width - (SIDE + line) * 2., height)
 }
 
 /// What a dialog asks. Scrolls if the screen is too small for it, so that the buttons under it always stay in view.
 pub fn dialog_content(content: impl IntoElement, window: &Window, cx: &App) -> impl IntoElement {
-    let most = dialog_room(window, cx).height;
-    // Rings around whatever has the focus need a little room at the sides.
-    div().id("dialog-content").max_h(most).mx(px(-6.)).px(px(6.)).scrolls().child(content)
+    dialog_content_above(px(0.), content, window, cx)
 }
 
-/// The buttons at the end of a dialog: `main` does it, `other` leaves it. Windows has the main one first, macOS and
-/// GNOME last. `aside` stands on the opposite side.
+/// The same if something else stays in view under it besides the buttons, which is this high.
+pub fn dialog_content_above(under: Pixels, content: impl IntoElement, window: &Window, cx: &App) -> impl IntoElement {
+    let most = dialog_room(window, cx).height - under;
+    // What still opens in there makes the window no higher than this.
+    let limit = canvas(move |bounds, _, _| limit_to_come(most - bounds.size.height), |_, (), _, _| ());
+    // Where some of it is out of sight, the next one opens where there is room for all of it.
+    let whole = canvas(move |bounds, window, cx| expect_more(bounds.size.height - most, window, cx), |_, (), _, _| ());
+    // Rings around whatever has the focus need a little room at the sides.
+    let content = div().relative().child(content).child(whole.absolute().inset_0());
+    let content = div().id("dialog-content").max_h(most).px(px(6.)).scrolls().child(content);
+    div().relative().mx(px(-6.)).child(content).child(limit.absolute().inset_0())
+}
+
+/// The buttons at the end of a dialog: `main` does it and is the last one, `other` leaves it. `aside` stands on the
+/// opposite side.
 pub fn dialog_buttons(
     main: impl IntoElement,
     other: impl IntoElement,
     aside: Option<gpui_kit::AnyElement>,
-    cx: &App,
+    _: &App,
 ) -> impl IntoElement {
-    let (main, other) = (main.into_any_element(), other.into_any_element());
-    let main_first = cx.style().platform == Platform::Windows;
-    let pair = if main_first { [main, other] } else { [other, main] };
-    div().flex().items_center().gap(px(8.)).pt(px(8.)).children(aside).child(div().flex_1()).children(pair)
+    let row = div().flex().items_center().gap(px(8.)).pt(px(8.));
+    row.children(aside).child(div().flex_1()).child(other).child(main)
 }
 
 /// Asks before something that others notice or that cannot be undone.
 pub struct Sure {
+    title: SharedString,
     words: SharedString,
     yes: SharedString,
     no: SharedString,
     stress: Stress,
-    act: Rc<dyn Fn(&mut App)>,
+    act: Rc<dyn Fn(bool, &mut App)>,
+    /// Further ways to say yes, below the first one.
+    more: Vec<(SharedString, Rc<dyn Fn(&mut App)>)>,
+    /// What the other button does, if it does not only close the question.
+    instead: Option<Rc<dyn Fn(&mut App)>>,
+    /// Whether they do not want to be asked again, which `act` hears. None where they always are.
+    never_again: Option<bool>,
 }
 
 /// What stands out in a question.
@@ -338,6 +546,31 @@ enum Stress {
 }
 
 impl Sure {
+    fn new(
+        title: impl Into<SharedString>,
+        words: impl Into<SharedString>,
+        yes: impl Into<SharedString>,
+        no: impl Into<SharedString>,
+        stress: Stress,
+        act: impl Fn(&mut App) + 'static,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            words: words.into(),
+            yes: yes.into(),
+            no: no.into(),
+            stress,
+            act: Rc::new(move |_, cx| act(cx)),
+            more: Vec::new(),
+            instead: None,
+            never_again: None,
+        }
+    }
+
+    fn open(self, window: &mut Window, cx: &mut App) {
+        open(self.title.clone(), QUESTION, Look::Question, |_, cx| cx.new(|_| self), window, cx);
+    }
+
     /// `yes` says what happens, such as “Leave”, and not only yes.
     pub fn ask(
         title: impl Into<SharedString>,
@@ -348,23 +581,81 @@ impl Sure {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let words = words.into();
-        let sure = Self { words, yes: yes.into(), no: no.into(), stress: Stress::Yes, act: Rc::new(act) };
-        open_dialog(title, px(420.), |_, cx| cx.new(|_| sure), window, cx);
+        Self::new(title, words, yes, no, Stress::Yes, act).open(window, cx);
+    }
+
+    /// The same for something that people do again and again, such as a tick each day. They can say that they do not want
+    /// to be asked again, which `act` hears with the answer.
+    pub fn ask_until_told(
+        title: impl Into<SharedString>,
+        words: impl Into<SharedString>,
+        yes: impl Into<SharedString>,
+        act: impl Fn(bool, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let asked = Self::new(title, words, yes, "Cancel", Stress::Yes, |_| {});
+        Self { act: Rc::new(act), never_again: Some(false), ..asked }.open(window, cx);
+    }
+
+    /// The same where both are something to do. Whoever only closes the question has not decided.
+    pub fn either(
+        title: impl Into<SharedString>,
+        words: impl Into<SharedString>,
+        (yes, act): (impl Into<SharedString>, impl Fn(&mut App) + 'static),
+        (no, instead): (impl Into<SharedString>, impl Fn(&mut App) + 'static),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let asked = Self::new(title, words, yes, no, Stress::Yes, act);
+        Self { instead: Some(Rc::new(instead)), ..asked }.open(window, cx);
+    }
+
+    /// The same where there are several ways to do it, such as for one event or for all that repeat. `act` hears which of
+    /// the `ways` it is. They are red when something is lost with each of them.
+    pub fn which(
+        title: impl Into<SharedString>,
+        words: impl Into<SharedString>,
+        (ways, is_loss): (&[&'static str], bool),
+        act: impl Fn(usize, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let act = Rc::new(act);
+        let way = |(index, way): (usize, &&'static str)| -> (SharedString, Rc<dyn Fn(&mut App)>) {
+            let act = act.clone();
+            ((*way).into(), Rc::new(move |cx| act(index, cx)))
+        };
+        let mut ways = ways.iter().enumerate().map(way);
+        let Some((yes, first)) = ways.next() else { return };
+        let stress = if is_loss { Stress::Loss } else { Stress::Yes };
+        let asked = Self::new(title, words, yes, "Cancel", stress, move |cx| first(cx));
+        Self { more: ways.collect(), ..asked }.open(window, cx);
     }
 
     /// The same for something that nobody can bring back. `yes` is red, and the other button cancels.
     pub fn lose(
         title: impl Into<SharedString>,
         words: impl Into<SharedString>,
-        yes: &'static str,
+        yes: impl Into<SharedString>,
         act: impl Fn(&mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let words = words.into();
-        let sure = Self { words, yes: yes.into(), no: "Cancel".into(), stress: Stress::Loss, act: Rc::new(act) };
-        open_dialog(title, px(440.), |_, cx| cx.new(|_| sure), window, cx);
+        Self::new(title, words, yes, "Cancel", Stress::Loss, act).open(window, cx);
+    }
+
+    /// What happens after the answer in the view that asks, for all of these questions. It goes on in its own window, such
+    /// as a dialog that closes together with what it was about.
+    pub fn then<V: 'static, F: Fn(&mut V, &mut Window, &mut Context<V>) + 'static>(
+        act: F,
+        window: &Window,
+        cx: &Context<V>,
+    ) -> impl Fn(&mut App) + use<V, F> {
+        let (this, place) = (cx.weak_entity(), window.window_handle());
+        move |cx| {
+            let _ = place.update(cx, |_, window, cx| this.update(cx, |this, cx| act(this, window, cx)));
+        }
     }
 
     /// The same for something that is most likely a mistake, so that `no` is what stands out.
@@ -377,30 +668,73 @@ impl Sure {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let words = words.into();
-        let sure = Self { words, yes: yes.into(), no: no.into(), stress: Stress::No, act: Rc::new(act) };
-        open_dialog(title, px(420.), |_, cx| cx.new(|_| sure), window, cx);
+        Self::new(title, words, yes, no, Stress::No, act).open(window, cx);
     }
 }
 
 impl Render for Sure {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let act = self.act.clone();
+        let (act, never_again) = (self.act.clone(), self.never_again);
         let yes = Button::new("yes", self.yes.clone()).on_click(move |_, window, cx| {
             close_dialog(window, cx);
-            act(cx);
+            act(never_again == Some(true), cx);
         });
-        let no = Button::new("no", self.no.clone()).on_click(|_, window, cx| close_dialog(window, cx));
-        let buttons = match self.stress {
-            Stress::Yes => dialog_buttons(yes.kind(Kind::Primary), no, None, cx).into_any_element(),
-            Stress::Loss => dialog_buttons(yes.kind(Kind::Danger), no, None, cx).into_any_element(),
-            Stress::No => dialog_buttons(no.kind(Kind::Primary), yes, None, cx).into_any_element(),
+        let instead = self.instead.clone();
+        let no = Button::new("no", self.no.clone()).on_click(move |_, window, cx| {
+            close_dialog(window, cx);
+            if let Some(instead) = &instead {
+                instead(cx);
+            }
+        });
+        let (yes, no) = match self.stress {
+            Stress::Yes => (yes.kind(Kind::Primary), no),
+            Stress::Loss => (yes.kind(Kind::Danger), no),
+            // What stands out is always the last one.
+            Stress::No => (no.kind(Kind::Primary), yes),
         };
-        gpui_kit::div()
+        let more = self.more.iter().enumerate().map(|(index, (words, act))| {
+            let act = act.clone();
+            let button = Button::new(("way", index), words.clone()).on_click(move |_, window, cx| {
+                close_dialog(window, cx);
+                act(cx);
+            });
+            if self.stress == Stress::Loss { button.kind(Kind::Danger) } else { button }
+        });
+        let more: Vec<_> = more.collect();
+        let style = cx.style();
+        let button = |button: Button| div().flex_1().min_w_0().child(button.wide());
+        // More than two stand below each other, and the one that cancels is the last.
+        let buttons = match more.is_empty() {
+            true => div().flex().gap(px(8.)).child(button(no)).child(button(yes)),
+            false => {
+                let all = [yes].into_iter().chain(more).chain([no]);
+                div().flex().flex_col().gap(px(6.)).children(all.map(Button::wide))
+            }
+        };
+        div()
             .flex()
             .flex_col()
-            .gap(px(18.))
-            .child(gpui_kit::div().text_body(&cx.style()).child(self.words.clone()))
-            .child(buttons)
+            .gap(px(8.))
+            // The words begin where the round ends of the buttons are full.
+            .child(div().px(px(7.)).text_strong(&style).child(self.title.clone()))
+            // A long list scrolls, so that the buttons stay in sight.
+            .child(
+                div()
+                    .id("words")
+                    .max_h(px(360.))
+                    .scrolls()
+                    .child(div().px(px(7.)).text_body(&style).child(self.words.clone())),
+            )
+            .children(never_again.map(|is_on| {
+                let turn = cx.listener(|this, is_on: &bool, _, cx| {
+                    this.never_again = Some(*is_on);
+                    cx.notify();
+                });
+                let ask = CheckBox::new("never-again", "Don't ask again", is_on, move |is_on, window, cx| {
+                    turn(&is_on, window, cx)
+                });
+                div().px(px(7.)).pt(px(6.)).child(ask)
+            }))
+            .child(buttons.pt(px(10.)))
     }
 }

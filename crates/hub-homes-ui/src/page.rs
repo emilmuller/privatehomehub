@@ -2,14 +2,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, Entity, EventEmitter, Role as Aria, SharedString, Window, div, px, white,
 };
-use hub_app::{Account, HomePeople, Loaded, every_minute, failure, keep_in, online, words::until};
+use hub_app::{Account, AskHub, HomePeople, Loaded, every_minute, failure, keep_in, words::until};
 use hub_client::{
     Error, Session,
     protocol::homes::{HomeState, Homes, OtherHome},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Notice, Painting, Picked, Scrolls, Sky, StyledText, Tone, Toolbar, home_place,
-    menu, paper, row, screen, smooth,
+    ActiveStyle, Button, Card, Icon, Notice, PAGE_EDGE, Painting, Picked, Scrolls, Sky, StyledText, Tone, Toolbar,
+    home_place, menu, paper, row, screen, screen_about, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -66,15 +66,11 @@ impl HomesPage {
         F: Future<Output = Result<(), Error>> + Send + 'static,
     {
         self.trouble = None;
-        let call = online(cx, call(Account::session(cx)));
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                if let Err(error) = answer {
-                    this.trouble = Some(failure(&error, cx));
-                    cx.notify();
-                }
-            })
+        cx.ask(call(Account::session(cx)), |this, answer, cx| {
+            if let Err(error) = answer {
+                this.trouble = Some(failure(&error, cx));
+                cx.notify();
+            }
         })
         .detach();
         cx.notify();
@@ -140,6 +136,7 @@ impl HomesPage {
                     .id(("house", index_of(id)))
                     .role(Aria::Button)
                     .aria_label(format!("{}, {state}", home.name))
+                    .hover(|this| this.opacity(0.85))
                     .on_click(look)
                     .into_any_element(),
             );
@@ -353,6 +350,7 @@ impl Render for HomesPage {
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
         let trouble = smooth("trouble").in_gap(px(18.)).children(trouble);
         let page = div().flex().flex_col().gap(px(18.)).max_w(px(WIDTH)).mx_auto();
+        let name = one.as_ref().map(|home| home.name.clone());
         let (toolbar, content) = match (one, &self.homes) {
             (Some(home), Loaded::Ready(homes)) => {
                 let content = page.child(trouble).child(one::page(&home, homes, is_in_charge, cx));
@@ -368,7 +366,10 @@ impl Render for HomesPage {
             }
         };
         let id = SharedString::from(showing.map_or_else(|| "homes".to_owned(), |home| format!("home-{home}")));
-        let content = div().id(id).size_full().scrolls().px(px(28.)).pt(px(20.)).pb(px(36.)).child(content);
-        screen(toolbar.inner(), content, cx)
+        let content = div().id(id).size_full().scrolls().px(PAGE_EDGE).pt(px(20.)).pb(px(36.)).child(content);
+        match name {
+            Some(name) => screen_about(None, &name, toolbar.inner(), content, cx),
+            None => screen(toolbar.inner(), content, cx),
+        }
     }
 }

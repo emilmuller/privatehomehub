@@ -5,16 +5,16 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, ExternalPaths, MouseButton, MouseDownEvent, Role, SharedString, Stateful,
     Task, Window, div, px,
 };
-use hub_app::{Circles, DraggedFiles, ToShare, edit_group, faces, go_to, share};
-use hub_client::protocol::{Audience, Circle, homes::FILES};
+use hub_app::{Circles, DraggedFiles, ToShare, add_group, edit_group, go_to, group_face, open_group, share};
+use hub_client::protocol::{Audience, Circle, Destination, homes::FILES};
 use hub_ui::{
-    ActiveStyle, AskName, Branch, Edge, FileIcon, Icon, ListKey, Picked, Scrolls, Side, branches, fold_arrow,
-    home_sign, open_menu, shortcut, side, side_heading, side_item, side_title,
+    ActiveStyle, AskName, Branch, Edge, FileIcon, Icon, ListKey, Picked, Scrolls, Side, Tools, branches, fold_arrow,
+    home_sign, in_order, open_menu, shortcut, side, side_heading, side_item, side_title,
 };
+use hub_views::files::{deeds::Deed, places::Where};
 use uuid::Uuid;
 
-use super::{Explorer, TREE, deeds::Deed, places::Where, spans};
-use crate::uploads::Target;
+use super::{Explorer, TREE, places::icon};
 
 const DEEPER: f32 = 14.;
 
@@ -54,7 +54,7 @@ impl Explorer {
         let pinned: Vec<Uuid> = pinned.filter(|id| folders.get(**id).is_some()).copied().collect();
 
         let named = |row: Row| {
-            let name = folders.name(&row.place());
+            let name = SharedString::from(folders.name(&row.place()));
             (row, name)
         };
         let mut all = vec![(Row::To(Where::Recent), "Recent".into())];
@@ -66,16 +66,16 @@ impl Explorer {
 
         let rows = rows.into_iter().map(|(place, depth, open, _)| {
             let id = SharedString::from(format!("in-{}", place.key()));
-            Branch { line: self.branch(place, depth, open, cx), depth, opens: open.map(|open| (id.into(), open)) }
+            Branch { key: id.into(), line: self.branch(place, depth, open, cx), depth, opens: open }
         });
-        let rows = branches(rows, px(1.));
-        let pins: Vec<AnyElement> = pinned
+        let rows = branches("folders", px(1.), rows);
+        let pins: Vec<_> = pinned
             .into_iter()
             .map(|pinned| {
                 let name = self.folders.read(cx).name(&Where::Folder(pinned));
                 let (id, is_here) = (format!("pinned-{pinned}"), selected == Row::Pinned(pinned));
                 let item = self.tree_keys.item_with(id, FileIcon::folder(), name, None, is_here, cx);
-                self.place(item, Row::Pinned(pinned), cx).into_any_element()
+                (pinned, self.place(item, Row::Pinned(pinned), cx))
             })
             .collect();
         let is_at = |place: Where| selected == Row::To(place);
@@ -89,7 +89,9 @@ impl Explorer {
         let trash = self
             .tree_keys
             .item("trash-place", Icon::Delete, "Trash", is_at(Where::Trash), cx)
-            .drag_over::<DraggedFiles>(move |this, _, _, _| this.bg(c.critical_background).text_color(c.critical))
+            .drag_over::<DraggedFiles>(move |this, _, _, _| {
+                this.bg(c.critical_control).text_color(c.on_critical_control)
+            })
             .on_drop(cx.listener(|this, dragged: &DraggedFiles, window, cx| {
                 this.with_dropped(dragged, window, cx, |this, files, window, cx| {
                     this.act(Deed::Trash, &files, window, cx)
@@ -114,15 +116,15 @@ impl Explorer {
             .pb(px(8.))
             .child(recent)
             .child(photos)
-            .when(!pins.is_empty(), |this| this.child(side_heading("Pinned", cx)).children(pins))
+            .when(!pins.is_empty(), |this| {
+                this.child(side_heading("Pinned", cx)).child(in_order("pinned", px(1.), pins))
+            })
             .child(side_heading("Folders", cx))
-            .children(rows)
+            .child(rows)
             .child(div().flex_none().h(px(10.)))
             .child(trash);
-        // The path is above it then, and the corner of the window says that these are the files.
-        let title = (!spans(cx)).then(|| side_title("Files", div(), window, cx));
-        let list = list.when(title.is_none(), |this| this.pt(px(8.)));
-        let content = div().size_full().flex().flex_col().children(title).child(list);
+        let title = side_title("Files", Tools::new(), window, cx);
+        let content = div().size_full().flex().flex_col().child(title).child(list);
         side(TREE.0, Edge::Left, TREE.1, content, cx)
     }
 
@@ -248,11 +250,11 @@ impl Explorer {
                 let sign = shared_by.map(|home| div().flex_none().ml_auto().child(home_sign(&home, px(16.))));
                 self.tree_keys.item_with(id, FileIcon::folder(), name, None, is_here, cx).children(sign)
             }
-            Where::Top(space) => {
-                let faces = faces(space, 16., cx.style().colors.side, cx);
-                self.tree_keys.item(id, place.icon(), name, is_here, cx).children(faces)
+            Where::Top(Audience::Circle(id_of_circle)) if let Some(circle) = Circles::get(id_of_circle, cx) => {
+                let face = div().text_color(c.accent_sign).child(group_face(circle, px(18.), cx));
+                self.tree_keys.item_with(id, face, name, None, is_here, cx)
             }
-            _ => self.tree_keys.item(id, place.icon(), name, is_here, cx),
+            _ => self.tree_keys.item(id, icon(&place), name, is_here, cx),
         };
         let item = item.pl(px(DEEPER * depth as f32 + 22.)).child(arrow);
         self.place(item, Row::To(place), cx).into_any_element()
@@ -301,12 +303,14 @@ impl Explorer {
             Tab,
             Window,
             NewFolder,
-            Paste(Target),
+            Paste(Destination),
             Pin(Uuid, bool),
             Share(ToShare),
             Rename,
             Trash,
-            Group(Circle),
+            OpenGroup(Uuid),
+            EditGroup(Circle),
+            NewGroup,
         }
         let mut all = vec![
             (Picked::from("Open").icon(Icon::Eye), Act::Open),
@@ -322,7 +326,11 @@ impl Explorer {
         if let Where::Top(Audience::Circle(id)) = place
             && let Some(group) = Circles::get(id, cx).filter(|circle| circle.name.is_some())
         {
-            all.push((Picked::from("Edit group").icon(Icon::Edit).divided(), Act::Group(group.clone())));
+            all.push((Picked::from("Open group").icon(Icon::Named("group")).divided(), Act::OpenGroup(id)));
+            all.push((Picked::from("Edit group").icon(Icon::Edit), Act::EditGroup(group.clone())));
+        }
+        if let Where::Top(Audience::Home | Audience::Private) = place {
+            all.push((Picked::from("New group").icon(Icon::Named("group")).divided(), Act::NewGroup));
         }
         if let Where::Folder(id) = place {
             let pinned = self.habits.read(cx).pinned().contains(&id);
@@ -352,7 +360,9 @@ impl Explorer {
                 Act::Share(thing) => share(thing, window, cx),
                 Act::Rename => page.rename_place(&place, window, cx),
                 Act::Trash => page.trash_place(&place, window, cx),
-                Act::Group(group) => edit_group(group, window, cx),
+                Act::OpenGroup(id) => open_group(id, window, cx),
+                Act::EditGroup(group) => edit_group(group, window, cx),
+                Act::NewGroup => add_group(window, cx),
                 Act::Pin(id, pin) => page.habits.update(cx, |habits, cx| habits.pin(id, pin, cx)),
             });
         };

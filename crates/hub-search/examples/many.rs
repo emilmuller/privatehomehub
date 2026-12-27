@@ -1,17 +1,25 @@
 //! Fills a shelf with as many made-up mails as somebody gets in many years, and measures what that costs.
 //!
 //! `cargo run --release -p hub-search --example many -- 300000`
+//!
+//! With `stay` after the number, the shelf stays there until this is stopped. SHELF_AT is the address of such a shelf, and
+//! then this only asks.
+
+#[path = "../tests/room/mod.rs"]
+mod room;
 
 use std::{
     collections::BTreeMap,
     error::Error,
     fs,
-    path::Path,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use hub_search::{Key, Model, Question, Shelf, Thing, search};
 use jiff::{SignedDuration, Timestamp};
+use room::Room;
+use sqlx::PgPool;
 use uuid::Uuid;
 
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
@@ -114,59 +122,61 @@ impl Model for Made {
     }
 }
 
-fn main() -> Result<()> {
+#[tokio::main]
+async fn main() -> Result<()> {
+    if let Ok(at) = std::env::var("SHELF_AT") {
+        let shelf = Shelf::open(PgPool::connect(&at).await?).await?;
+        let model: Arc<dyn Model> = Arc::new(Made);
+        return ask(&shelf, &model).await;
+    }
     let count: usize = std::env::args().nth(1).map_or(Ok(100_000), |count| count.parse())?;
-    let folder = tempfile::tempdir()?;
-    let shelf = Shelf::open(folder.path())?;
+    let room = Room::new().await;
+    let database = room.database("shelf").await;
+    let shelf = Shelf::open(database.clone()).await?;
+    let model: Arc<dyn Model> = Arc::new(Made);
 
     let begin = Instant::now();
     let mut slowest = Duration::ZERO;
     for from in (0..count).step_by(AT_ONCE) {
         let mails: Vec<Thing> = (from..count.min(from + AT_ONCE)).map(|n| mail(n, count)).collect();
         let one = Instant::now();
-        shelf.change(&mails, &[])?;
+        shelf.change(&mails, &[]).await?;
         slowest = slowest.max(one.elapsed());
     }
-    let (_, pieces) = shelf.progress("made")?;
+    let (_, pieces) = shelf.progress("made").await?;
     println!("{count} mails in {pieces} pieces: {:.0?}, at most {slowest:.0?} for {AT_ONCE}", begin.elapsed());
-    println!("on the disk: {}", size(folder.path())?);
 
     let begin = Instant::now();
-    while shelf.read_some(&Made)? > 0 {}
+    while shelf.read_some(model.clone()).await? {}
     println!("what they mean, without the time that a real model takes: {:.0?}", begin.elapsed());
-    println!("on the disk: {}", size(folder.path())?);
-
-    shelf.rest();
-    println!("memory at rest: {}", memory()?);
-    drop(shelf);
     let begin = Instant::now();
-    let shelf = Shelf::open(folder.path())?;
-    println!("opens in {:.0?}", begin.elapsed());
-    let begin = Instant::now();
-    let question = Question { text: "first", most: 8, ..Question::default() };
-    search(&[&shelf], &question, &[&Made])?;
-    println!("first question: {:.0?}", begin.elapsed());
+    shelf.tidy().await?;
+    println!("tidied: {:.1?}", begin.elapsed());
+    println!("on the disk:\n{}", size(&database).await?);
 
-    ask(&shelf)?;
-    println!("memory after them: {}", memory()?);
+    ask(&shelf, &model).await?;
+    println!("memory of this program: {}", memory()?);
 
     let begin = Instant::now();
-    shelf.change(&[mail(count / 2, count)], &[])?;
+    shelf.change(&[mail(count / 2, count)], &[]).await?;
     println!("one mail is different: {:.1?}", begin.elapsed());
     let begin = Instant::now();
     let gone: Vec<Key> = (0..AT_ONCE).map(|n| Key::new("mail", id(n * 7))).collect();
-    shelf.change(&[], &gone)?;
+    shelf.change(&[], &gone).await?;
     println!("{AT_ONCE} are deleted: {:.1?}", begin.elapsed());
     let begin = Instant::now();
-    shelf.tidy()?;
+    shelf.tidy().await?;
     println!("tidied: {:.1?}", begin.elapsed());
-    println!("on the disk: {}", size(folder.path())?);
-    println!("memory at the end: {}", memory()?);
+    if std::env::args().any(|word| word == "stay") {
+        println!("{:?}", database.connect_options());
+        std::future::pending::<()>().await;
+    }
+    room.end().await;
     Ok(())
 }
 
 /// Asks many questions of each kind, and prints how long the middle one and the slowest took.
-fn ask(shelf: &Shelf) -> Result<()> {
+async fn ask(shelf: &Shelf, model: &Arc<dyn Model>) -> Result<()> {
     let mailbox = [vec![Uuid::from_u128(2)]];
     let year = Timestamp::now() - SignedDuration::from_hours(365 * 24);
     let mut times: BTreeMap<&str, Vec<Duration>> = BTreeMap::new();
@@ -190,7 +200,7 @@ fn ask(shelf: &Shelf) -> Result<()> {
         ];
         for (name, question) in questions {
             let begin = Instant::now();
-            search(&[shelf], &question, &[&Made])?;
+            search(&[shelf], &question, std::slice::from_ref(model)).await?;
             times.entry(name).or_default().push(begin.elapsed());
         }
     }
@@ -201,21 +211,17 @@ fn ask(shelf: &Shelf) -> Result<()> {
     Ok(())
 }
 
-fn size(folder: &Path) -> Result<String> {
-    fn of(folder: &Path) -> std::io::Result<u64> {
-        let mut all = 0;
-        for entry in fs::read_dir(folder)? {
-            let entry = entry?;
-            all += if entry.file_type()?.is_dir() { of(&entry.path())? } else { entry.metadata()?.len() };
-        }
-        Ok(all)
-    }
-    let book = fs::metadata(folder.join("book.redb"))?.len();
-    let megabytes = |bytes: u64| bytes / 1_000_000;
-    Ok(format!("{} MB of words, {} MB of meanings", megabytes(of(folder)? - book), megabytes(book)))
+async fn size(database: &PgPool) -> Result<String> {
+    let query = "
+        select format('  %s: %s, and %s of indexes', relname, pg_size_pretty(pg_table_size(oid)),
+            pg_size_pretty(pg_indexes_size(oid)))
+        from pg_class where relkind = 'r' and relnamespace = 'search'::regnamespace
+        order by pg_total_relation_size(oid) desc limit 5";
+    let tables: Vec<String> = sqlx::query_scalar(query).fetch_all(database).await?;
+    Ok(tables.join("\n"))
 }
 
-/// What the program itself needs. The files of the index are in memory as well, as long as nothing else wants it.
+/// What the program itself needs, without PostgreSQL.
 fn memory() -> Result<String> {
     let status = fs::read_to_string("/proc/self/status")?;
     let line = |name: &str| status.lines().find_map(|line| line.strip_prefix(name)).unwrap_or("?").trim().to_owned();

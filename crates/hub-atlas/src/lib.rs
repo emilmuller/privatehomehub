@@ -19,7 +19,7 @@ use std::{
     collections::HashMap,
     fs,
     path::PathBuf,
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
     time::{Duration, SystemTime},
 };
 
@@ -36,6 +36,7 @@ use hub_home::{Entry, Journal};
 use hub_map::{Map, Pack, Piece, Spot, Tile, Town};
 use hub_protocol::{FindPlaces, MapPlace};
 use hub_web::{ApiError, Gate, SignedIn};
+use parking_lot::Mutex;
 use serde::Deserialize;
 use tokio::sync::Mutex as Slow;
 
@@ -139,7 +140,7 @@ impl Atlas {
 
     async fn fetch(&self, part: Part, again: bool) -> anyhow::Result<Bytes> {
         let turn = {
-            let mut fetching = self.0.fetching.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut fetching = self.0.fetching.lock();
             fetching.entry(part).or_default().clone()
         };
         let _turn = turn.lock().await;
@@ -154,7 +155,7 @@ impl Atlas {
                 Err(error) => Err(error),
             },
         };
-        self.0.fetching.lock().unwrap_or_else(PoisonError::into_inner).remove(&part);
+        self.0.fetching.lock().remove(&part);
         let fetched = Bytes::from(fetched?);
         if let Some(journal) = &self.0.journal {
             let (to, what) = match part {

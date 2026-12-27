@@ -1,13 +1,11 @@
 //! Apps that wait to be let in, and those that were a moment ago. Only in memory: it is over within minutes.
 
-use std::{
-    collections::HashMap,
-    sync::{Mutex, MutexGuard},
-};
+use std::collections::HashMap;
 
 use hub_crypto::secret::{new_code, new_secret, tidy_password};
 use hub_protocol::apps::Allowed;
 use jiff::{SignedDuration, Timestamp};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 /// Enough to find the phone, unlock it and type a code.
@@ -60,15 +58,11 @@ pub struct Requests {
     granted: Mutex<HashMap<String, Granted>>,
 }
 
-fn lock<T>(list: &Mutex<T>) -> MutexGuard<'_, T> {
-    list.lock().unwrap_or_else(|e| e.into_inner())
-}
-
 impl Requests {
     /// Returns the secret of the page and the code to show. Empty if too many are waiting already.
     pub fn add(&self, wish: Wish) -> Option<(String, String)> {
         let now = Timestamp::now();
-        let mut waiting = lock(&self.waiting);
+        let mut waiting = self.waiting.lock();
         waiting.retain(|_, one| one.expires_at > now);
         if waiting.len() >= MOST {
             return None;
@@ -82,7 +76,7 @@ impl Requests {
     /// What is waiting behind a code that somebody typed.
     pub fn look<T>(&self, code: &str, read: impl FnOnce(&Waiting) -> T) -> Option<T> {
         let (code, now) = (tidy_password(code), Timestamp::now());
-        let waiting = lock(&self.waiting);
+        let waiting = self.waiting.lock();
         waiting.values().find(|one| one.code == code && one.goes_on.is_none() && one.expires_at > now).map(read)
     }
 
@@ -95,7 +89,7 @@ impl Requests {
         goes_on: impl FnOnce(&Wish, Option<&str>) -> String,
     ) -> bool {
         let (code, now) = (tidy_password(code), Timestamp::now());
-        let mut waiting = lock(&self.waiting);
+        let mut waiting = self.waiting.lock();
         let found = waiting.values_mut().find(|one| one.code == code && one.goes_on.is_none() && one.expires_at > now);
         let Some(one) = found else { return false };
         let authorization_code = allowed.map(|allowed| {
@@ -109,7 +103,7 @@ impl Requests {
                 expires_at: now + EXCHANGE,
             };
             let secret = new_secret();
-            let mut list = lock(&self.granted);
+            let mut list = self.granted.lock();
             list.retain(|_, granted| granted.expires_at > now);
             list.insert(secret.clone(), granted);
             secret
@@ -120,12 +114,12 @@ impl Requests {
 
     /// For the page: nothing if it waited too long, otherwise where to go if there is an answer.
     pub fn progress(&self, page: &str) -> Option<Option<String>> {
-        let waiting = lock(&self.waiting);
+        let waiting = self.waiting.lock();
         waiting.get(page).filter(|one| one.expires_at > Timestamp::now()).map(|one| one.goes_on.clone())
     }
 
     /// Takes the permission behind an authorization code. It works once, even if the rest of the request is wrong.
     pub fn redeem(&self, authorization_code: &str) -> Option<Granted> {
-        lock(&self.granted).remove(authorization_code).filter(|granted| granted.expires_at > Timestamp::now())
+        self.granted.lock().remove(authorization_code).filter(|granted| granted.expires_at > Timestamp::now())
     }
 }

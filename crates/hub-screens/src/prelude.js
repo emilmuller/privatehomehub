@@ -21,12 +21,12 @@
     const query = place => (strings, ...values) =>
         call_hub(place, { strings: Array.isArray(strings) ? strings : [String(strings)], values });
 
-    // QuickJS knows no countries. Thin spaces between thousands are understood in all of them.
+    // QuickJS knows no countries. Spaces between thousands are understood in all of them.
     Number.prototype.toLocaleString = function (_, { minimumFractionDigits: least = 0, maximumFractionDigits: most } = {}) {
         const digits = Math.max(least, Math.min(most ?? Math.max(least, 2), 20));
         const [whole, rest = ''] = Math.abs(this).toFixed(digits).split('.');
         const kept = rest.replace(/0+$/, '').padEnd(least, '0');
-        const grouped = whole.replace(/\B(?=(\d{3})+$)/g, '\u202f');
+        const grouped = whole.replace(/\B(?=(\d{3})+$)/g, '\u00a0');
         return `${this < 0 ? '\u2212' : ''}${grouped}${kept && `.${kept}`}`;
     };
 
@@ -34,7 +34,23 @@
     const tidy = parts => [parts].flat(Infinity)
         // `things.length && list(things)` leaves a 0 when there are none.
         .filter(part => part && part !== true)
+        // Data can look like a design, but only html`…` makes one.
+        .filter(part => part.part !== 'html' || __hub.is_design(part))
         .map(part => isPlain(part) ? part : { part: 'text', text: part });
+    // What a small program ends with, when it does not return anything.
+    const last = program => {
+        if (!program) return [];
+        globalThis.state = remembered;
+        try {
+            return (0, eval)(program);
+        } catch (error) {
+            // It does return something in some cases, and this is another one.
+            if (error instanceof SyntaxError) return [];
+            throw error;
+        } finally {
+            delete globalThis.state;
+        }
+    };
     const press = act => typeof act === 'string' ? act_(act) : act;
     const act_ = (action, input = {}, more = {}) => ({ run: { action, with: input, ...more } });
     const with_press = (thing, ...names) => {
@@ -44,8 +60,8 @@
     };
     const item = thing => {
         if (!isPlain(thing)) return { title: thing };
-        const made = with_press(thing, 'press', 'check');
-        if (made.tags) made.tags = made.tags.filter(Boolean).map(tag => isPlain(tag) ? tag : { text: tag });
+        const made = with_press(thing, 'press', 'check', 'uncheck');
+        if (made.tags) made.tags = made.tags.filter(Boolean).map(tag => isPlain(tag) ? with_press(tag, 'press') : { text: tag });
         if (made.buttons) made.buttons = made.buttons.filter(Boolean);
         return made;
     };
@@ -53,6 +69,29 @@
     const form = (fields, done, more = {}) =>
         ({ ...more, fields: fields.filter(Boolean).map(f => isPlain(f) ? f : field(f)), done: press(done) });
     const field = (name, label = '', more = {}) => ({ name, label, ...more });
+
+    /// The page of a program that runs on a device. A function goes there as it is written, so nothing around it exists
+    /// there.
+    const page_of = (what, { html = '', css = '' }) => {
+        if (typeof what !== 'function') return String(what ?? '');
+        const code = Function.prototype.toString.call(what).replace(/<\/(script)/gi, '<\\/$1').replaceAll('<!--', '<\\!--');
+        // Runs once the page is there, wherever it is. Here, the lines of a mistake are those of the function.
+        return `<script type="module">await (${code})(hub);</script>${css && `<style>${css}</style>`}${html}`;
+    };
+    const on_device = (what, { data = null, files = [], acts = {}, html, css, ratio, height, about = '', key = '' } = {}) => {
+        const given = [files].flat().filter(Boolean);
+        return {
+            part: 'on_device',
+            id: String(key),
+            page: page_of(what, { html, css }),
+            about,
+            data: json(data ?? null),
+            ...(given.length && { files: given }),
+            acts: Object.entries(acts).filter(([, act]) => act).map(([name, act]) => ({ name, act: press(act) })),
+            ratio: ratio ?? (height ? null : 16 / 10),
+            height: height === 'auto' ? null : height,
+        };
+    };
 
     const found = which => Array.isArray(which) ? { ids: which } : { search: which };
 
@@ -62,12 +101,23 @@
     const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+    /// Whether somebody has pressed something, and the action of it runs.
+    let acts = false;
+    /// Looks something up in the app, or does something with it. While a page is drawn, that is what a press will do.
+    const use = (name, input = {}, more = {}) => {
+        const title = typeof more === 'string' ? more : more.title;
+        const said = call_hub('use', { now: acts, name, input, title });
+        if ('answer' in said) return said.answer;
+        return acts ? undefined : { run: { action: 'hub.use', with: { name, input, title }, confirm: more.confirm } };
+    };
+
     let zone = 'UTC';
     const dates = (repeat, first, more) => call_hub('dates', { repeat, first, zone, ...more });
 
     Object.assign(globalThis, {
         sql: query('own'),
         family_sql: query('family'),
+        use,
         use_device: (id, command, to = null) => call_hub('device', { id, do: command, to }),
 
         text: (text, more = {}) => ({ part: 'text', text, ...more }),
@@ -102,6 +152,8 @@
             const first = options[0];
             return { part: 'tabs', name, options, value: state()[name] ?? (isPlain(first) ? first.value : first) };
         },
+        slider: (name, { least = 0, most = 100, value = least, ...more } = {}) =>
+            ({ part: 'slider', name, least, most, ...more, value: Number(state()[name] ?? value) || 0 }),
         search: (name, placeholder) => ({ part: 'search', name, placeholder, value: state()[name] ?? '' }),
         empty: (title, more = {}) => ({ part: 'empty', title, ...more }),
         divider: () => ({ part: 'divider' }),
@@ -109,15 +161,20 @@
         agenda: (from, until, more = {}) => ({ part: 'agenda', from, until, ...more }),
         photos: (which, more) => ({ part: 'photos', ...found(which), ...more }),
         files: (which, more) => ({ part: 'files', ...found(which), ...more }),
+        attachments: (id, more = {}) => ({ part: 'attachments', id, ...more }),
         devices: (which = {}, more) => ({ part: 'devices', ...(Array.isArray(which) ? { ids: which } : which), ...more }),
         drawing: (svg, about = '') => ({ part: 'drawing', svg, about }),
+        on_device,
 
         field,
         act: act_,
-        set: changes => ({ set: changes }),
+        set: changes => ({ set: { to: changes, forget: Object.keys(changes).filter(name => changes[name] === undefined) } }),
         dialog: (fields, done, more) => ({ form: form(fields, done, more) }),
         ask: text => ({ ask: text }),
         screen: name => ({ screen: name }),
+        link: address => ({ link: address }),
+        copy: text => ({ copy: String(text) }),
+        open_thing: (kind, id) => ({ open: { kind, id: String(id) } }),
         share: (id, name) => ({ share: { id, name } }),
 
         days_until: text => Math.round((date(text) - date(today)) / DAY),
@@ -127,7 +184,8 @@
             const away = days_until(text), then = date(text);
             if (away >= -1 && away <= 1) return ['Yesterday', 'Today', 'Tomorrow'][away + 1];
             if (away > 1 && away < 7) return WEEKDAYS[then.getUTCDay()];
-            const year = then.getUTCFullYear() === date(today).getUTCFullYear() ? '' : ` ${then.getUTCFullYear()}`;
+            // Nobody needs the year for a day in January when it is December.
+            const is_clear = then.getUTCFullYear() === date(today).getUTCFullYear() || Math.abs(away) < 180, year = is_clear ? '' : ` ${then.getUTCFullYear()}`;
             return `${then.getUTCDate()} ${MONTHS[then.getUTCMonth()]}${year}`;
         },
         next_day: (repeat, first, after = null) => dates(repeat, first, { ask: 'next', after }),
@@ -140,12 +198,34 @@
     const nothing = value => value === undefined ? null : value;
 
     globalThis.__hub = {
+        press,
         begin(about) {
             remembered = about.state ?? {};
             zone = about.zone ?? 'UTC';
             Object.assign(globalThis, { me: about.me, today: about.today, now: about.now, zone, shared: about.shared, audience: about.audience });
+            // Its own data comes first, and only a private screen that shows everything has more.
+            globalThis.everywhere = [
+                { at: null, audience, name: { home: 'Everyone at home', group: 'Everyone in the group', private: 'Private' }[audience], sql },
+                ...(about.everywhere ?? []).map(({ place, ...one }) => ({ ...one, sql: query(place) })),
+            ];
         },
+        remember(state) {
+            remembered = state ?? {};
+        },
+        state: () => json(remembered),
         act({ action, with: given, values }, actions) {
+            acts = true;
+            try {
+                return this.does({ action, given, values }, actions);
+            } finally {
+                acts = false;
+            }
+        },
+        does({ action, given, values }, actions) {
+            if (action === 'hub.use') {
+                use(given.name, { ...given.input, ...values }, given.title);
+                return json({ said: null });
+            }
             if (typeof actions?.[action] !== 'function') throw new Error(`No action named ${action}`);
             try {
                 let repeats = action === 'plan' && values?.repeat;
@@ -178,15 +258,23 @@
             const all = (calendar(from, to) ?? []).flat(Infinity).filter(Boolean);
             return json(all.map(thing => with_press(item(thing), 'move')));
         },
+        /// Which widgets there are. Without a list of them there is one.
+        widgets(widgets) {
+            const all = widgets ? [widgets() ?? []].flat(Infinity).filter(Boolean) : [{}];
+            return json(all.map(({ id = '', open = {}, ...one }) => ({ ...one, id: String(id), open: open.set?.to ?? open })));
+        },
+        widget: (widget, id) => json({ parts: tidy(widget(id, remembered)), state: remembered }),
         notices(notices) {
             const all = (notices() ?? []).flat(Infinity).filter(Boolean);
             return json(all.map(thing => ({
-                ...thing,
+                ...with_press(thing, 'press'),
                 buttons: (thing.buttons ?? []).filter(Boolean).map(button => with_press(button, 'press', 'undo')),
             })));
         },
-        brings: (has, adds, replaces, rules) => json({
+        brings: (has, adds, replaces, rules, example, everything) => json({
             ...has,
+            everything,
+            element: example ? { example } : null,
             adds: Object.keys(adds ?? {}),
             replaces,
             rules: typeof rules?.run === 'function' ? { when: [rules.when ?? []].flat(), every: rules.every ?? null } : null,
@@ -197,7 +285,12 @@
             return json(typeof said === 'string' ? said : null);
         },
         changes: () => call_hub('changes', null),
-        view: view => json({ parts: tidy(view(remembered)), state: remembered }),
+        /// What an element looks like with its own example.
+        sample: (draw, example) => json({
+            parts: [{ part: 'html', inside: JSON.parse(__hub.draw(draw, example, [], remembered)) }],
+            state: remembered,
+        }),
+        view: view => json({ parts: tidy(view(remembered) ?? last(view.whole)), state: remembered }),
         glance(glance) {
             const seen = glance();
             return json(nothing(isPlain(seen) || !seen ? seen || null : { big: seen }));

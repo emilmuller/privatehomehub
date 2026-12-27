@@ -6,12 +6,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use hub_ai::{Message, Stop, ToolDefinition};
+use hub_ai::ToolDefinition;
 use hub_calendar::{CalendarError, Viewer};
 use hub_protocol::{
     Audience,
     calendar::{AgendaRequest, Calendar, CalendarContent, EventDetails, EventStatus, Occurrence, When},
-    mail::{Author, DayPlan, MailAccess, Overview, OverviewLine, ReplyIdea, Thread},
+    mail::{Author, DayPlan, Overview, OverviewLine, ReplyIdea, Thread},
 };
 use jiff::{
     Timestamp, ToSpan,
@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 use crate::{
     Mail, MailError, Purpose, Reader, Result,
+    awaiting::follow_up,
     history::By,
     store::{LONG, Store},
     text,
@@ -57,6 +58,8 @@ days, amounts and places. Only if it is long or the person asks for it. Otherwis
 to_do: the one thing that the person still has to do because of it, in at most 9 words. It begins with what to do: \
 \"Pick a time for the parents' evening\", \"Pay 1,284 kr to Nordlys Energy\", \"Tell Erik whether to sell the boat\". \
 Leave it empty if there is nothing to do, if it is only an offer, or if they have done it already.
+Something may be on their to-do list because of this conversation already. If they still have to do that, write it down \
+again in the same words, and only change what the newest mail has changed. If it is settled by now, leave it empty.
 due: the last day for it as YYYY-MM-DD, only if the conversation says one. Otherwise leave it empty.
 replies: only if someone waits for a reply from the person. 2 or 3 replies that someone in their place may want to send, \
 as different as it makes sense, such as yes, no and a question back. If they can choose between times or days, write one \
@@ -177,7 +180,7 @@ impl Agreed {
             status: EventStatus::Confirmed,
             reminders: if matches!(self.when, When::Times { .. }) { vec![REMIND] } else { vec![] },
             people: vec![],
-            about: vec![],
+            guests: None,
             meeting: None,
         }
     }
@@ -262,8 +265,9 @@ fn tool() -> ToolDefinition {
 impl Mail {
     /// Has the AI read all the conversations that it should.
     pub(crate) async fn read_whole(&self, user: Uuid, store: &Store) -> anyhow::Result<()> {
+        let mailboxes = self.reads_by_itself(user, store).await?;
         loop {
-            let threads = store.undigested(TOGETHER as i64).await?;
+            let threads = store.undigested(&mailboxes, TOGETHER as i64).await?;
             if threads.is_empty() {
                 return Ok(());
             }
@@ -275,14 +279,13 @@ impl Mail {
     }
 
     async fn digest(&self, user: Uuid, store: &Store, thread: Uuid, wanted: Option<By>) -> anyhow::Result<()> {
-        let zone = self.zone().await;
+        let (zone, is_asked) = (self.zone().await, wanted.is_some());
         let looked_at = Timestamp::now();
         let line = store.thread(thread).await?.line;
         let mut facts = format!("Now: {}\n", zone.to_datetime(looked_at).strftime("%A, %Y-%m-%d %H:%M"));
-        if let Some(done) = line.to_do.as_ref().filter(|to_do| to_do.is_done) {
-            facts += &format!("The person has done this already: {}\n", done.text);
-        }
-        if wanted.is_some() {
+        facts += &store.said_to_do(thread).await?;
+        facts += &self.mistakes(user).await;
+        if is_asked {
             facts += "The person asks for the points.\n";
         }
         if !store.with_invitations(&[thread]).await?.is_empty() {
@@ -296,12 +299,9 @@ impl Mail {
             None => "It seemed to ask you to do something",
         };
         let purpose = Purpose { title: "Summarized an email conversation", reason: Some(reason) };
-        let answered = (self.0.setup.sorter)(user, purpose, READER, &[tool()], &[Message::user(facts)]).await?;
-        let reply = &answered.reply;
-        let form = reply.calls().find(|call| call.name == "note_down").filter(|_| reply.stop != Stop::Refused);
-        let form = form.and_then(|call| serde_json::from_value::<Form>(call.input.clone()).ok()).unwrap_or_default();
+        let (form, answered): (Form, _) = self.fill_in(user, purpose, (READER, tool()), facts, |_| None).await?;
         let by = wanted.unwrap_or_else(|| By::new(Author::Sorter).because(reason)).asked(&answered);
-        store.digested(thread, &Digest::new(form, looked_at, &zone), looked_at, &by).await?;
+        store.digested(thread, &Digest::new(form, looked_at, &zone), looked_at, is_asked, &by).await?;
         Ok(())
     }
 
@@ -309,9 +309,8 @@ impl Mail {
     pub async fn summarize(&self, reader: Reader, thread: Uuid) -> Result<Thread> {
         let store = self.open(reader).await?;
         let line = store.thread(thread).await?.line;
-        self.allow(reader, &store, &[line.mailbox], MailAccess::Organize).await?;
         // Whoever presses the button, the AI reads it.
-        store.mailbox(line.mailbox).await?.allow(MailAccess::Read)?;
+        store.mailbox(line.mailbox).await?.allow()?;
         self.digest(reader.user, &store, line.id, Some(By::sorter_for(reader))).await.map_err(|error| {
             tracing::warn!("The AI could not summarize a conversation: {error:#}");
             MailError::Service("The AI isn't available right now".into())
@@ -332,10 +331,16 @@ impl Mail {
         let ids: Vec<Uuid> = to_do.iter().map(|line| line.id).collect();
         let mut replies = self.ideas(reader, &store, &ids).await?;
         let mut invitations = self.waiting_invitations(reader, &store, &ids).await?;
+        let mailboxes = store.mailboxes().await?;
+        let has_ai = (self.0.setup.has_ai)();
         let to_do = to_do.into_iter().map(|line| {
             let invitation = invitations.remove(&line.id).map(|(mail, invitation)| (mail, Box::new(invitation)));
             // One question at a time.
-            let replies = replies.remove(&line.id).filter(|_| invitation.is_none()).unwrap_or_default();
+            let mut replies = replies.remove(&line.id).filter(|_| invitation.is_none()).unwrap_or_default();
+            let is_open = mailboxes.iter().any(|mailbox| mailbox.id == line.mailbox && mailbox.assistant);
+            replies.extend(follow_up(&line, is_open));
+            // Nothing is offered that no one could write.
+            replies.retain(|_| has_ai);
             OverviewLine { replies, invitation, line }
         });
         Ok(Overview { to_do: to_do.collect(), news, newsletters })
@@ -385,13 +390,19 @@ impl Mail {
         let days = whens.iter().map(|when| when.start().date());
         let (Some(first), Some(last)) = (days.clone().min(), days.max()) else { return Ok(None) };
         let viewer = Viewer { user: reader.user, person: reader.person };
-        let calendars = self.0.setup.calendars.calendars(viewer).await?;
+        // Holidays, the moon and the weather keep nobody busy, and working them out takes a while.
+        let mut calendars = self.0.setup.calendars.calendars(viewer).await?;
+        calendars.retain(|calendar| calendar.details.content.has_events());
         let zone = self.zone().await;
+        // Without any, it would mean all of them.
+        if calendars.is_empty() {
+            return Ok(Some(Plans { zone, theirs: vec![] }));
+        }
         let request = AgendaRequest {
             from: first.saturating_sub(1.day()),
             to: last.min(first.saturating_add(FURTHEST.days())).saturating_add(2.days()),
             time_zone: zone.iana_name().unwrap_or("UTC").into(),
-            calendars: vec![],
+            calendars: calendars.iter().map(|calendar| calendar.id).collect(),
         };
         let agenda = self.0.setup.calendars.agenda(viewer, &request).await?;
         let theirs = agenda.occurrences.into_iter().filter(|plan| {

@@ -1,6 +1,6 @@
 use hub_messages::{Messages, MessagesError, Sender};
 use hub_messenger::{Post, PostError};
-use hub_protocol::chats::*;
+use hub_protocol::{Circle, chats::*};
 use uuid::Uuid;
 
 /// The way to the post office for somebody who lives in the same house.
@@ -22,6 +22,11 @@ fn problem(error: MessagesError) -> PostError {
 impl Post for InHouse {
     async fn contacts(&self) -> Result<Vec<Contact>, PostError> {
         self.messages.contacts().await.map_err(problem)
+    }
+
+    /// It is in none itself. What a group shares is looked up when somebody in its chat asks for it.
+    async fn groups(&self) -> Result<Vec<Circle>, PostError> {
+        Ok(Vec::new())
     }
 
     async fn set_identity(&self, identity: &PublicIdentity) -> Result<(), PostError> {

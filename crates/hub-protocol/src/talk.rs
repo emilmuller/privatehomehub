@@ -21,6 +21,13 @@ pub struct Who {
     pub home: Option<String>,
 }
 
+impl Who {
+    /// What people at home call them.
+    pub fn first_name(&self) -> &str {
+        self.name.split_whitespace().next().unwrap_or(&self.name)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Talk {
     /// Who loves it.

@@ -10,6 +10,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::weather::LaterDay;
 use hub_ui::{ActiveStyle, StyledText, high, region};
+use hub_views::weather;
 use jiff::civil::{Date, Weekday};
 
 use crate::{lines, words};
@@ -92,7 +93,7 @@ pub fn draw(
 
     let water = words::water(&style);
     let columns = days.iter().enumerate().map(|(at, day)| {
-        let (date, on_pick, about) = (day.day, on_pick.clone(), about(day, today));
+        let (date, on_pick, about) = (day.day, on_pick.clone(), weather::about_later(day, today, region()));
         let has_forecast = date <= last;
         let bar = (day.precipitation / FULL).clamp(0., 1.).sqrt() as f32 * (BARS - 18.);
         let amount = (day.precipitation >= 0.5 && has_words(at)).then(|| format!("{:.0}", day.precipitation));
@@ -187,23 +188,6 @@ pub fn draw(
 }
 
 const SHADE: f32 = 0.13;
-
-fn about(day: &LaterDay, today: Date) -> String {
-    let degrees = |celsius| region().temperature(celsius);
-    let name = if day.day == today { "Today".into() } else { day.day.strftime("%A %-d %B").to_string() };
-    let mut lines = vec![name, format!("{} to {}", degrees(day.low), degrees(day.high))];
-    lines.push(format!("80 % chance of {} to {}", degrees(day.range.0), degrees(day.range.1)));
-    let chance = day.chance.map(|chance| format!("{chance:.0} % chance of precipitation"));
-    let amount = (day.precipitation >= 0.05).then(|| words::millimetres(day.precipitation));
-    let falls: Vec<_> = amount.into_iter().chain(chance).collect();
-    if !falls.is_empty() {
-        lines.push(falls.join(", "));
-    }
-    lines.extend(
-        day.frost.filter(|frost| (5. ..95.).contains(frost)).map(|frost| format!("{frost:.0} % chance of frost")),
-    );
-    lines.join("\n")
-}
 
 /// From the coldest that is likely to the warmest.
 struct Scale {

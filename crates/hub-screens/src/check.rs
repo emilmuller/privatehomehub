@@ -1,6 +1,12 @@
 //! Reads what a program returned, and says exactly what is wrong with it. The AI corrects itself with that.
 
-use hub_protocol::screens::{Look, Part};
+use std::collections::HashSet;
+
+use hub_design::compare;
+use hub_protocol::{
+    design::Node,
+    screens::{Look, OnDevice, Part},
+};
 use serde_json::Value;
 
 use crate::{
@@ -9,6 +15,10 @@ use crate::{
 };
 
 const LARGEST_DRAWING: usize = 200_000;
+/// Whatever is larger than this has a picture or a library written into it.
+const LARGEST_PAGE: usize = 1_500_000;
+/// Each one is loaded once the program asks for it.
+const MOST_FILES: usize = 200;
 
 pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError> {
     let mut looks = Vec::new();
@@ -21,7 +31,11 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
         if doubt {
             compare(&value["parts"], &serde_json::to_value(&look.parts).unwrap_or_default(), "", &mut doubts);
         }
+        let mut look = look;
+        // Only the hub asks this.
+        look.asks = None;
         drawings(&look.parts)?;
+        programs(&mut look.parts)?;
         Ok(look)
     };
     let mut additions = Vec::new();
@@ -32,6 +46,11 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
         });
         additions.push(looks.collect::<std::result::Result<Vec<_>, _>>()?);
     }
+    let mut on_widgets = Vec::new();
+    for (name, value) in &seen.on_widgets {
+        let look = one(value).map_err(|problem| ScreenError::Broken(format!("The widget {name}: {problem}")))?;
+        on_widgets.push((name.clone(), look));
+    }
     for value in seen.looks {
         let mut look = one(&value).map_err(ScreenError::Broken)?;
         look.say = look.say.or_else(|| seen.said.clone());
@@ -40,9 +59,14 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
     for behind in seen.behind {
         let look = serde_json::from_value::<Look>(behind.clone()).map_err(|error| {
             let place = innermost(&behind["parts"]).map(|(place, error)| format!("{place}: {error}"));
-            ScreenError::Broken(format!("Behind a tab, {}", place.unwrap_or_else(|| error.to_string())))
+            ScreenError::Broken(format!("After a pick, {}", place.unwrap_or_else(|| error.to_string())))
         })?;
         drawings(&look.parts).map_err(ScreenError::Broken)?;
+    }
+    if doubt {
+        doubts.extend(seen.doubts);
+        let all = looks.iter().chain(on_widgets.iter().map(|(_, look)| look));
+        doubts.extend(all.flat_map(|look| hub_snapshot::unread(&look.parts)));
     }
     doubts.extend(seen.missing.iter().map(|id| format!("There is no event, photo, file or device {id} here")));
     doubts.sort();
@@ -54,8 +78,12 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
     let dated = dated.map_err(|error| ScreenError::Broken(format!("calendar: {error}")))?.unwrap_or_default();
     let noticed = seen.noticed.map(serde_json::from_value).transpose();
     let noticed = noticed.map_err(|error| ScreenError::Broken(format!("notices: {error}")))?.unwrap_or_default();
+    let offers = seen.offers.map(serde_json::from_value).transpose();
+    let offers = offers.map_err(|error| ScreenError::Broken(format!("widgets: {error}")))?.unwrap_or_default();
     Ok(Result {
         looks,
+        offers,
+        on_widgets,
         glance,
         dated,
         noticed,
@@ -65,6 +93,7 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
         has_changed: seen.has_changed,
         said: seen.said,
         used: seen.used,
+        asks: seen.asks,
     })
 }
 
@@ -74,6 +103,15 @@ pub(crate) fn drawings(parts: &[Part]) -> std::result::Result<(), String> {
     for part in parts {
         match part {
             Part::Row { parts } | Part::Grid { parts, .. } | Part::Card { parts, .. } => drawings(parts)?,
+            Part::Design(node) => {
+                let mut result = Ok(());
+                node.each(&mut |node| {
+                    if let (Ok(()), Some(part)) = (&result, &node.part) {
+                        result = drawings(std::slice::from_ref(part));
+                    }
+                });
+                result?;
+            }
             Part::Drawing { svg, .. } => {
                 let small = svg.to_lowercase();
                 if !small.trim_start().starts_with("<svg") || !small.trim_end().ends_with("</svg>") {
@@ -104,6 +142,52 @@ pub(crate) fn drawings(parts: &[Part]) -> std::result::Result<(), String> {
     Ok(())
 }
 
+/// Gives everything that runs on devices a name of its own.
+fn programs(parts: &mut [Part]) -> std::result::Result<(), String> {
+    let mut names = HashSet::new();
+    each_on_device(parts, &mut |program| {
+        if program.page.trim().is_empty() {
+            return Err("on_device: It needs a function or HTML, such as on_device(hub => { … })".into());
+        }
+        if program.page.len() > LARGEST_PAGE {
+            return Err("on_device: It is too large. Hand over what it shows as data, and import libraries".into());
+        }
+        if program.files.len() > MOST_FILES {
+            return Err(format!("on_device: It can have {MOST_FILES} files at most"));
+        }
+        let mut number = 1;
+        let given = std::mem::take(&mut program.id);
+        program.id.clone_from(&given);
+        while !names.insert(program.id.clone()) {
+            number += 1;
+            program.id = format!("{given}#{number}");
+        }
+        Ok(())
+    })
+}
+
+/// Visits everything that runs on devices, also in designs.
+pub fn each_on_device<E>(
+    parts: &mut [Part],
+    visit: &mut impl FnMut(&mut OnDevice) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    fn in_node<E>(
+        node: &mut Node,
+        visit: &mut impl FnMut(&mut OnDevice) -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), E> {
+        if let Some(part) = &mut node.part {
+            each_on_device(std::slice::from_mut(part), visit)?;
+        }
+        node.inside.iter_mut().try_for_each(|node| in_node(node, visit))
+    }
+    parts.iter_mut().try_for_each(|part| match part {
+        Part::OnDevice(program) => visit(program),
+        Part::Row { parts } | Part::Grid { parts, .. } | Part::Card { parts, .. } => each_on_device(parts, visit),
+        Part::Design(node) => in_node(node, visit),
+        _ => Ok(()),
+    })
+}
+
 /// Where the smallest part is that cannot be read.
 fn innermost(parts: &Value) -> Option<(String, String)> {
     for (number, part) in parts.as_array()?.iter().enumerate() {
@@ -117,48 +201,6 @@ fn innermost(parts: &Value) -> Option<(String, String)> {
         }
     }
     None
-}
-
-/// Finds what the app would silently leave out: options that do not exist and icons nobody has drawn.
-fn compare(given: &Value, understood: &Value, place: &str, found: &mut Vec<String>) {
-    match (given, understood) {
-        (Value::Object(given), Value::Object(understood)) => {
-            let place = given.get("part").and_then(Value::as_str).unwrap_or(place);
-            if understood.get("part").is_some_and(|part| part == "unknown") {
-                found.push(format!("There is no part called {place}"));
-                return;
-            }
-            for (name, value) in given {
-                match understood.get(name) {
-                    Some(same) if name != "with" && name != "drag" && name != "set" => {
-                        compare(value, same, name, found);
-                    }
-                    Some(_) => {}
-                    None if value.is_null() || name == "part" => {}
-                    None => found.push(format!("{place} has no option “{name}”")),
-                }
-            }
-            if let Some(icon) = given.get("icon").and_then(Value::as_str).filter(|icon| !is_icon(icon)) {
-                found.push(no_icon(icon));
-            }
-        }
-        (Value::Array(given), Value::Array(understood)) => {
-            for (given, understood) in given.iter().zip(understood) {
-                compare(given, understood, place, found);
-            }
-        }
-        _ => {}
-    }
-}
-
-pub fn is_icon(name: &str) -> bool {
-    hub_icons::find(name).is_some()
-}
-
-pub fn no_icon(name: &str) -> String {
-    let like = hub_icons::similar(name).into_iter().take(6).collect::<Vec<_>>().join(", ");
-    let like = if like.is_empty() { String::new() } else { format!(". Similar ones: {like}") };
-    format!("There is no icon called “{name}”{like}")
 }
 
 #[cfg(test)]
@@ -190,7 +232,7 @@ mod tests {
         let list = list.lines().next().unwrap_or_default();
         let listed: Vec<_> = list.split([' ', ',', '.']).collect();
         // Those of the app itself.
-        const OWN: [&str; 3] = ["homehub", "more-pages", "fewer-pages"];
+        const OWN: [&str; 2] = ["homehub", "live-activities"];
         let names = hub_icons::names().filter(|name| hub_icons::is_thing(name) && !OWN.contains(name));
         let missing: Vec<_> = names.filter(|name| !listed.contains(name)).collect();
         assert!(missing.is_empty(), "the guide does not mention {missing:?}");

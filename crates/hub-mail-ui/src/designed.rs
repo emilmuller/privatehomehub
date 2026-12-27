@@ -3,25 +3,27 @@
 
 use std::{collections::BTreeMap, ops::Range, sync::Arc, time::Duration};
 
-use data_encoding::BASE64;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, Corners, CursorStyle, EventEmitter, FocusHandle, Global, HitboxBehavior, Hsla,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Rgba, Role,
-    SharedString, Window, canvas, div, point, px, size,
+    SharedString, Task, Window, canvas, div, point, px, size,
 };
-use hub_app::{Account, online};
+use hub_app::{Account, online, online_aside};
 use hub_client::{
     Session,
     protocol::mail::{Mail, MailPage},
 };
 use hub_page::{Look, Over, PIECE, Page, Paper, Piece, Reading, Said};
-use hub_ui::{ActiveStyle, Button, Coming, Icon, READING_FONTS, ReadingFont, StyledText, progress_ring};
-use image::{Frame, RgbaImage};
+use hub_ui::{
+    ActiveStyle, Button, Coming, Icon, ReadingFont, StyledText, TEXT_FONTS, blue_first, progress_ring, small_letters,
+};
+use hub_views::mail::{links::Sender, page::with_pictures};
+use image::RgbaImage;
 use tokio::sync::mpsc::unbounded_channel;
 use uuid::Uuid;
 
-use crate::links::{Sender, follow};
+use crate::links::follow;
 
 /// How long the pictures may take before the page is shown without them. The hub mostly has them already.
 const PATIENCE: Duration = Duration::from_millis(700);
@@ -35,11 +37,41 @@ const STILL: f32 = 3.;
 /// can be drawn before anybody sees it.
 #[derive(Default)]
 struct Room {
+    /// The one of everything around it that this is for.
+    around: (f32, f32),
     sheet: Option<(f32, f32)>,
     clear: Option<(f32, f32)>,
 }
 
 impl Global for Room {}
+
+/// Call it before there is any page.
+pub fn get_ready() {
+    hub_page::add_fonts(&TEXT_FONTS);
+    hub_page::get_ready();
+}
+
+/// Says how much room there will be, with and without a sheet, before there was any page in a place like this. `around` is
+/// the width of all that there is for a conversation.
+pub fn expect(around: Pixels, sheet: Pixels, clear: Pixels, scale: f32, cx: &mut App) {
+    let (room, around) = (cx.default_global::<Room>(), (around.as_f32(), scale));
+    if room.around != around {
+        // A sheet has an edge.
+        let (sheet, clear) = (Some((sheet.as_f32() - 2., scale)), Some((clear.as_f32(), scale)));
+        *room = Room { around, sheet, clear };
+    }
+}
+
+/// When a page is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Made {
+    /// Before anybody opened the conversation, because somebody may do so soon. The sender learns nothing of that.
+    Ahead,
+    /// With the conversation, which nobody can see yet.
+    Along,
+    /// While somebody looks at the conversation.
+    InView,
+}
 
 /// As much of a page as is drawn before it has a place.
 const FIRST: Range<f32> = 0. ..1200.;
@@ -54,8 +86,16 @@ pub enum Did {
     Shown,
 }
 
+/// Where the hub has a page.
+#[derive(Debug, Clone, Copy)]
+enum Of {
+    Mail(Uuid),
+    /// What goes out below a draft.
+    Draft(Uuid),
+}
+
 pub struct Designed {
-    mail: Uuid,
+    of: Of,
     /// What it says, for those who cannot see it.
     words: SharedString,
     /// Whether it lies there like a sheet of paper. Others go on where the mail around them stops.
@@ -68,6 +108,9 @@ pub struct Designed {
     about: Option<MailPage>,
     /// There is nothing to see until the pictures are here, or for too long.
     waits: bool,
+    /// Nobody has opened it yet.
+    is_ahead: bool,
+    /// Whether to show something else until it is there.
     is_slow: bool,
     height: Option<f32>,
     pieces: BTreeMap<u32, Arc<RenderImage>>,
@@ -95,25 +138,54 @@ fn rgb(color: Hsla) -> [u8; 3] {
     [color.r, color.g, color.b].map(|part| (part * 255.).round() as u8)
 }
 
-fn image_of(piece: Piece) -> Option<Arc<RenderImage>> {
-    let pixels = RgbaImage::from_raw(piece.width, piece.height, piece.pixels)?;
-    Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
+/// What the thread of the page tells this one.
+enum Heard {
+    /// A piece of the page, and its number.
+    Piece(u32, Arc<RenderImage>),
+    Said(Said),
+}
+
+impl Heard {
+    /// Makes the pictures of the pieces while the window can do something else.
+    fn from(said: Said) -> Option<Self> {
+        let Said::Piece(Piece { number, width, height, pixels, .. }) = said else { return Some(Self::Said(said)) };
+        Some(Self::Piece(number, blue_first(RgbaImage::from_raw(width, height, pixels)?)))
+    }
 }
 
 impl Designed {
-    pub fn new(mail: &Mail, shows_earlier: bool, cx: &mut Context<Self>) -> Self {
+    pub fn new(mail: &Mail, shows_earlier: bool, made: Made, cx: &mut Context<Self>) -> Self {
+        let (of, words) = (Of::Mail(mail.id), mail.text.clone().into());
+        Self::made(of, words, mail.is_designed, Sender::of(mail), shows_earlier, made, cx)
+    }
+
+    /// The mail that goes out below a draft, as whoever gets it sees it.
+    pub fn below(draft: Uuid, is_sheet: bool, sender: Sender, cx: &mut Context<Self>) -> Self {
+        Self::made(Of::Draft(draft), "Original email".into(), is_sheet, sender, true, Made::InView, cx)
+    }
+
+    fn made(
+        of: Of,
+        words: SharedString,
+        is_sheet: bool,
+        sender: Sender,
+        shows_earlier: bool,
+        made: Made,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         cx.on_release(|this: &mut Self, cx| this.forget(cx)).detach();
         let this = Self {
-            mail: mail.id,
-            words: mail.text.clone().into(),
-            is_sheet: mail.is_designed,
-            sender: Sender::of(mail),
+            of,
+            words,
+            is_sheet,
+            sender,
             page: None,
-            coming: Some(Coming::new(cx)),
+            coming: (made != Made::Ahead).then(|| Coming::new(cx)),
             about: None,
             waits: true,
-            is_slow: false,
+            is_ahead: made == Made::Ahead,
+            is_slow: made != Made::InView,
             height: None,
             pieces: BTreeMap::new(),
             look: None,
@@ -128,25 +200,51 @@ impl Designed {
             focus,
         };
         this.load(cx);
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(QUICK).await;
-            this.update(cx, |this, cx| {
-                this.is_slow = true;
-                cx.emit(Did::Shown);
-                cx.notify();
+        if made == Made::InView {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(QUICK).await;
+                this.update(cx, |this, cx| {
+                    this.is_slow = true;
+                    cx.emit(Did::Shown);
+                    cx.notify();
+                })
             })
-        })
-        .detach();
+            .detach();
+        }
         this
+    }
+
+    /// Somebody opens the conversation that this was made ahead for.
+    pub fn come(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.is_ahead) {
+            return;
+        }
+        // Whoever opens it now waits for what is left.
+        if self.pieces.is_empty() && (self.waits || self.look.is_some()) {
+            self.coming = Some(Coming::new(cx));
+        }
+        if self.about.as_ref().is_some_and(|about| about.reaches_out) {
+            self.load_pictures(cx);
+        }
     }
 
     fn forget(&mut self, cx: &mut App) {
         std::mem::take(&mut self.pieces).into_values().for_each(|image| cx.drop_image(image, None));
     }
 
+    /// Asks the hub for something. While nobody has opened it, nobody waits for that.
+    fn ask<T: Send + 'static>(&self, cx: &App, call: impl Future<Output = T> + Send + 'static) -> Task<T> {
+        if self.is_ahead { online_aside(cx, call) } else { online(cx, call) }
+    }
+
     fn load(&self, cx: &mut Context<Self>) {
-        let (session, mail) = (Account::session(cx), self.mail);
-        let page = online(cx, async move { session.mail_page(mail).await });
+        let (session, of) = (Account::session(cx), self.of);
+        let page = self.ask(cx, async move {
+            match of {
+                Of::Mail(mail) => session.mail_page(mail).await,
+                Of::Draft(draft) => session.draft_original(draft).await,
+            }
+        });
         cx.spawn(async move |this, cx| {
             let page = page.await;
             this.update(cx, |this, cx| match page {
@@ -163,8 +261,8 @@ impl Designed {
 
     fn open(&mut self, about: MailPage, cx: &mut Context<Self>) {
         let (say, mut said) = unbounded_channel();
-        hub_page::add_fonts(&READING_FONTS);
-        self.page = Some(Page::open(about.html.clone(), move |what| drop(say.send(what))));
+        self.page =
+            Some(Page::open(about.html.clone(), move |what| drop(Heard::from(what).map(|what| say.send(what)))));
         cx.spawn(async move |this, cx| {
             while let Some(what) = said.recv().await {
                 if this.update(cx, |this, cx| this.hear(what, cx)).is_err() {
@@ -173,8 +271,11 @@ impl Designed {
             }
         })
         .detach();
+        let waits_for_somebody = self.is_ahead && about.reaches_out;
         self.about = Some(about);
-        self.load_pictures(cx);
+        if !waits_for_somebody {
+            self.load_pictures(cx);
+        }
     }
 
     fn load_pictures(&mut self, cx: &mut Context<Self>) {
@@ -182,8 +283,13 @@ impl Designed {
         self.waits = true;
         let (done, mut all) = unbounded_channel::<()>();
         for number in 0..count {
-            let (session, mail, done) = (Account::session(cx), self.mail, done.clone());
-            let picture = online(cx, async move { session.mail_picture(mail, number).await });
+            let (session, of, done) = (Account::session(cx), self.of, done.clone());
+            let picture = self.ask(cx, async move {
+                match of {
+                    Of::Mail(mail) => session.mail_picture(mail, number).await,
+                    Of::Draft(draft) => session.draft_picture(draft, number).await,
+                }
+            });
             cx.spawn(async move |this, cx| {
                 let picture = picture.await.ok();
                 let _ = this.update(cx, |this, _| {
@@ -212,7 +318,8 @@ impl Designed {
 
     /// The person wants to see its pictures, whoever learns of it.
     pub fn show_pictures(&mut self, cx: &mut Context<Self>) {
-        let (session, mail) = (Account::session(cx), self.mail);
+        let Of::Mail(mail) = self.of else { return };
+        let session = Account::session(cx);
         if let Some(about) = &mut self.about {
             about.holds_back = false;
         }
@@ -265,24 +372,29 @@ impl Designed {
         cx.notify();
     }
 
-    fn hear(&mut self, said: Said, cx: &mut Context<Self>) {
+    fn hear(&mut self, heard: Heard, cx: &mut Context<Self>) {
+        let said = match heard {
+            Heard::Piece(number, image) => {
+                if self.pieces.is_empty() {
+                    self.coming = None;
+                    cx.emit(Did::Shown);
+                }
+                if let Some(old) = self.pieces.insert(number, image) {
+                    cx.drop_image(old, None);
+                }
+                return cx.notify();
+            }
+            Heard::Said(said) => said,
+        };
         match said {
+            // Made into a picture already.
+            Said::Piece(_) => {}
             Said::Height(height) => {
                 self.height = Some(height);
                 let count = self.look.as_ref().map_or(0, |look| ((height * look.scale).ceil() as u32).div_ceil(PIECE));
                 // What somebody sees stays until the new pieces are there.
                 for image in self.pieces.split_off(&count).into_values() {
                     cx.drop_image(image, None);
-                }
-            }
-            Said::Piece(piece) => {
-                let number = piece.number;
-                if self.pieces.is_empty() {
-                    self.coming = None;
-                    cx.emit(Did::Shown);
-                }
-                if let Some(old) = image_of(piece).and_then(|image| self.pieces.insert(number, image)) {
-                    cx.drop_image(old, None);
                 }
             }
             Said::Gone(number) => {
@@ -386,8 +498,10 @@ impl Designed {
         let metrics = &style.metrics;
         let reading = Reading {
             size: metrics.reading.size.as_f32(),
+            small: small_letters(&style.reading_font, metrics.reading.size, cx).into(),
             line: metrics.measure.as_f32(),
             font: cx.global::<ReadingFont>().name.as_ref().map(|name| Arc::from(name.as_ref())),
+            link: rgb(style.colors.accent_text),
         };
         let paper = self.paper(cx).0;
         Look { width, scale, text: metrics.text, reading, paper, hides_earlier: !self.shows_earlier }
@@ -421,8 +535,10 @@ impl Designed {
         self.place = place;
         let width = place.size.width.as_f32().max(80.);
         let is_sheet = self.is_sheet(cx);
-        let room = cx.default_global::<Room>();
-        *(if is_sheet { &mut room.sheet } else { &mut room.clear }) = Some((width, scale));
+        if let Of::Mail(_) = self.of {
+            let room = cx.default_global::<Room>();
+            *(if is_sheet { &mut room.sheet } else { &mut room.clear }) = Some((width, scale));
+        }
         if self.waits {
             return;
         }
@@ -468,28 +584,6 @@ pub async fn whole(session: &Session, mail: Uuid) -> Result<String, hub_client::
         pictures.push(session.mail_picture(mail, number).await.unwrap_or_default());
     }
     Ok(with_pictures(&page.html, &pictures))
-}
-
-fn with_pictures(html: &str, pictures: &[Vec<u8>]) -> String {
-    let mut whole = String::from(
-        "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; \
-         img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'\"><meta name=\"referrer\" \
-         content=\"no-referrer\">",
-    );
-    let mut parts = html.split("picture:");
-    whole.push_str(parts.next().unwrap_or_default());
-    for part in parts {
-        let (number, rest) = part.split_at(part.find(|c: char| !c.is_ascii_digit()).unwrap_or(part.len()));
-        // The words of an email can say the same.
-        let is_address = whole.ends_with("=\"") || whole.ends_with("url(");
-        match number.parse::<usize>().ok().and_then(|number| pictures.get(number)).filter(|_| is_address) {
-            // A browser looks at the picture itself to learn what kind it is.
-            Some(picture) => whole += &format!("data:image/png;base64,{}", BASE64.encode(picture)),
-            None => whole += &format!("picture:{number}"),
-        }
-        whole.push_str(rest);
-    }
-    whole
 }
 
 impl Render for Designed {
@@ -562,7 +656,7 @@ impl Render for Designed {
             None => px(if is_sheet { 160. } else { 40. }),
         };
         let sheet = div()
-            .id(SharedString::from(format!("designed-{}", self.mail)))
+            .id(SharedString::from(format!("designed-{:?}", self.of)))
             .role(Role::Document)
             .aria_label(self.words.clone())
             .track_focus(&self.focus)
@@ -576,8 +670,7 @@ impl Render for Designed {
             .on_key_down(cx.listener(Self::on_key))
             .children(waiting)
             .child(page.size_full());
-        let frame =
-            div().when(is_sheet, |this| this.rounded(RADIUS).border_1().border_color(c.card_border)).child(sheet);
+        let frame = div().when(is_sheet, |this| this.rounded(RADIUS).border_1().border_color(c.edge)).child(sheet);
         div().w_full().children(hidden).child(frame)
     }
 }
@@ -589,20 +682,5 @@ pub fn trackers_said(trackers: &[String]) -> Option<SharedString> {
         0 => None,
         1 => Some(format!("Tracker blocked: {names}").into()),
         count => Some(format!("{count} trackers blocked: {names}").into()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::with_pictures;
-
-    #[test]
-    fn a_browser_gets_all_of_it_and_reaches_nowhere() {
-        let whole = with_pictures(
-            "<img src=\"picture:1\"><p style=\"background:url(picture:0)\">picture:1",
-            &[vec![1], vec![2]],
-        );
-        assert!(whole.contains("base64,Ag==\"") && whole.contains("base64,AQ==)") && whole.ends_with(">picture:1"));
-        assert!(whole.contains("default-src 'none'"));
     }
 }

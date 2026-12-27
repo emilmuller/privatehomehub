@@ -119,6 +119,7 @@ pub struct D3D11Renderer {
     pub(crate) fast_composition: crate::fast::composition::DirectXComposition,
     pub(crate) fast_recovery: crate::fast::device_recovery::RecoveryState,
     pub(crate) fast_partial: crate::fast::partial::Partial,
+    pub(crate) fast_clock: crate::fast::gpu_time::Clock,
 }
 
 /// Direct3D objects
@@ -295,6 +296,7 @@ impl D3D11Renderer {
             fast_composition: crate::fast::composition::DirectXComposition::default(),
             fast_recovery: crate::fast::device_recovery::RecoveryState::default(),
             fast_partial,
+            fast_clock: Default::default(),
         })
     }
 
@@ -462,6 +464,7 @@ impl D3D11Renderer {
             &devices.adapter,
         );
         self.fast_partial = crate::fast::partial::Partial::for_adapter(&devices.adapter);
+        self.fast_clock = Default::default();
         let resources = DirectXResources::new(&devices, self.width, self.height, target)
             .context("Creating DirectX resources")?;
         let globals = DirectXGlobalElements::new(&devices.device)
@@ -501,9 +504,16 @@ impl D3D11Renderer {
             // and so likely do not have the textures anymore that are required for drawing
             return Ok(());
         }
+        if let Some(devices) = &self.devices {
+            self.fast_clock.begin(&devices.device, &devices.device_context);
+        }
         if !crate::fast::partial::draw(self, scene, background_appearance)? {
             self.render(scene, clear_color(background_appearance))?;
         }
+        if let Some(devices) = &self.devices {
+            self.fast_clock.end(&devices.device_context);
+        }
+        crate::fast::ready_textures::sweep();
         self.present()
     }
 
@@ -709,7 +719,7 @@ impl D3D11Renderer {
                 .batch_params_buffer
                 .as_ref()
                 .context("batch params buffer missing")?,
-            quad_count as u32,
+            0..quad_count as u32,
         )
     }
 
@@ -1189,7 +1199,8 @@ impl DirectXRenderPipelines {
 impl DirectComposition {
     fn new(dxgi_device: &IDXGIDevice, hwnd: HWND) -> Result<Self> {
         let comp_device = get_comp_device(dxgi_device)?;
-        let comp_target = unsafe { comp_device.CreateTargetForHwnd(hwnd, false) }?;
+        // In front of the glass that the window can be made of, which has the place below.
+        let comp_target = unsafe { comp_device.CreateTargetForHwnd(hwnd, true) }?;
         let comp_visual = unsafe { comp_device.CreateVisual() }?;
 
         Ok(Self {
@@ -1451,22 +1462,23 @@ impl OpaqueQuadPipeline {
         })
     }
 
-    /// Draws every quad, last first. The vertex shader drops all but opaque
+    /// Draws these quads, last first. The vertex shader drops all but opaque
     /// rectangles.
     pub(crate) fn draw(
         &self,
         device_context: &ID3D11DeviceContext,
         quad_pipeline: &PipelineState<Quad>,
         batch_params_buffer: &ID3D11Buffer,
-        quad_count: u32,
+        quads: std::ops::Range<u32>,
     ) -> Result<()> {
-        if quad_count == 0 {
+        if quads.start >= quads.end {
             return Ok(());
         }
-        quad_pipeline.ensure_range(0, quad_count)?;
+        let quad_count = quads.end - quads.start;
+        quad_pipeline.ensure_range(quads.start, quad_count)?;
         // Drawing front to back lets the depth test skip pixels that a later
         // quad already covers.
-        update_batch_start(device_context, batch_params_buffer, quad_count - 1)?;
+        update_batch_start(device_context, batch_params_buffer, quads.end - 1)?;
         set_pipeline_state(
             device_context,
             slice::from_ref(&quad_pipeline.instances.view),

@@ -97,7 +97,9 @@ impl Screens {
 
 fn notice(row: &Row, noticed: Noticed, asked: &Asked) -> Notice {
     let deed = |act: Option<Act>| match act {
-        Some(Act::Run { action, with, confirm: None }) => Some(Doing { action, with, values: Map::new() }),
+        Some(Act::Run { action, with, confirm: None, of, shares: None, at: None }) => {
+            Some(Doing { action, with, values: Map::new(), of, at: None })
+        }
         _ => None,
     };
     let presses = noticed.buttons.into_iter().filter_map(|button| {
@@ -114,6 +116,10 @@ fn notice(row: &Row, noticed: Noticed, asked: &Asked) -> Notice {
         Some(time) => asked.zone.to_timestamp(day.to_datetime(time)).unwrap_or(asked.now),
         None => hub_dates::day_start(day, &asked.zone),
     });
+    let opens = match noticed.press {
+        Some(Act::Open(thing)) => thing,
+        _ => Thing::new(ThingKind::Screen, row.screen),
+    };
     let icon = noticed.icon.as_deref().and_then(emoji).or_else(|| emoji(&row.icon));
     Notice {
         id: format!("{}:{}", row.screen, noticed.id),
@@ -127,7 +133,7 @@ fn notice(row: &Row, noticed: Noticed, asked: &Asked) -> Notice {
         people: vec![],
         private: false,
         about: None,
-        opens: Some(Thing::new(ThingKind::Screen, row.screen)),
+        opens: Some(opens),
         presses: presses.collect(),
     }
 }

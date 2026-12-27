@@ -1,0 +1,15 @@
+[package]
+name = "hub-words"
+description = "How every part of the hub says lists, amounts, sizes, distances and when something was"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+jiff.workspace = true
+serde.workspace = true
+unicode-normalization.workspace = true
+
+[lints]
+workspace = true

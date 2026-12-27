@@ -1,9 +1,9 @@
-//! Which things are on Home, in which order and how large: by plain rules, or as the assistant or somebody said.
+//! Which things are on Home, in which order and how large: by plain rules, or as the assistant said.
 
 use std::collections::HashMap;
 
 use hub_protocol::{
-    front::{ChosenBy, HomeKind, HomeOther, HomePlaced, HomeSize, Wish},
+    front::{ChosenBy, HomeKind, HomeOther, HomePlaced, HomeSize, HomeThing, Wish},
     notices::Thing,
 };
 use jiff::Timestamp;
@@ -11,10 +11,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::offer::{Offer, Worth, key, kind_name};
 
-/// More than this is no longer a page that somebody takes in at a glance.
-pub const MOST: usize = 6;
-/// So many with more to read than two lines, in front of a picture. The others have their place under them.
-const MOST_MEDIUM: usize = 2;
+/// So many panes stand beside each other at most. More is no longer a page that somebody takes in at a glance.
+pub const MOST: usize = 4;
+/// So many rows a pane with things to do has room for.
+const TO_DO: usize = 3;
+
+/// Whether somebody can do something about it. All of those share one widget, one below the other.
+fn is_to_do(thing: &HomeThing) -> bool {
+    thing.kind == HomeKind::Notice
+}
+
+/// How many panes these take. The summary of the day has none, because it is the headline.
+pub(crate) fn panes<'a>(things: impl Iterator<Item = &'a HomeThing>) -> usize {
+    let (to_do, others): (Vec<_>, Vec<_>) =
+        things.filter(|thing| thing.kind != HomeKind::Day).partition(|thing| is_to_do(thing));
+    others.len() + to_do.len().min(1)
+}
 
 /// One thing that was chosen for Home.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -60,11 +72,8 @@ pub fn decided(offers: &[Offer], mut wishes: HashMap<String, (Wish, Timestamp)>)
         }
     }
     // Only one can be behind the others, so a new one takes the place of the one before.
-    let is_behind = |name: &str, wish: &Wish| {
-        let offer = offers.iter().find(|offer| key(&offer.thing) == name);
-        offer.is_some_and(|offer| wish.size.unwrap_or(offer.sizes[0]) == HomeSize::Background)
-    };
-    let behind = wishes.iter().filter(|(name, (wish, _))| wish.show == Some(true) && is_behind(name, wish));
+    let is_behind = |name: &str| offers.iter().any(|offer| offer.is_behind() && key(&offer.thing) == name);
+    let behind = wishes.iter().filter(|(name, (wish, _))| wish.show == Some(true) && is_behind(name));
     let mut behind: Vec<(Timestamp, String)> = behind.map(|(name, (_, at))| (*at, name.clone())).collect();
     behind.sort_unstable();
     behind.pop();
@@ -101,7 +110,7 @@ pub fn say_once(offers: &mut [Offer], wishes: &HashMap<String, Wish>) {
 /// Everything that a choice depends on.
 pub struct Table {
     pub offers: Vec<Offer>,
-    /// What somebody decided by hand, by the name of the thing. See [`decided`].
+    /// What somebody always or never wants to see, by the name of the thing. See [`decided`].
     pub wishes: HashMap<String, Wish>,
     /// So that nothing moves without a reason.
     pub last: Last,
@@ -128,30 +137,14 @@ impl Table {
             Worth::Usual => 4,
             Worth::Little => 5,
         };
-        offers.sort_by_key(|offer| (is_across(&offer.key(), offer.sizes[0]), worth(offer), before(offer)));
+        offers.sort_by_key(|offer| (worth(offer), before(offer)));
         let enough = offers.iter().filter(|offer| offer.worth > Worth::Little).count() >= 3;
-        let behind = self.background(&[]);
-        // Without a picture there is room for more to read.
-        let (usual, most_medium) = match behind {
-            Some(_) => (None, MOST_MEDIUM),
-            None => (Some(HomeSize::Medium), MOST),
-        };
-        let mut medium = 0;
-        let mut picks: Vec<Pick> = Vec::new();
-        for offer in offers.into_iter().filter(|offer| !enough || offer.worth > Worth::Little).take(MOST) {
-            let mut size = offer.sizes[0];
-            if size == HomeSize::Small {
-                size = usual.filter(|usual| offer.sizes.contains(usual)).unwrap_or(size);
-            }
-            if size == HomeSize::Medium {
-                medium += 1;
-                if medium > most_medium && offer.sizes.contains(&HomeSize::Small) {
-                    size = HomeSize::Small;
-                }
-            }
-            picks.push(Pick::by_rules(offer, size));
+        offers.retain(|offer| !enough || offer.worth > Worth::Little);
+        while panes(offers.iter().map(|offer| &offer.thing)) > MOST {
+            offers.pop();
         }
-        picks.extend(behind.map(|offer| Pick::by_rules(offer, HomeSize::Background)));
+        let mut picks: Vec<Pick> = offers.iter().map(|offer| Pick::by_rules(offer, offer.sizes[0])).collect();
+        picks.extend(self.background(&[]).map(|offer| Pick::by_rules(offer, HomeSize::Background)));
         picks
     }
 
@@ -160,8 +153,7 @@ impl Table {
         let before = |offer: &Offer| self.last.picks.iter().any(|pick| pick.key == offer.key() && pick.is_behind());
         let is_free = |offer: &&Offer| placed.iter().all(|placed| placed.thing != offer.thing);
         let offers = self.offers.iter().filter(|offer| offer.is_behind() && self.wish(offer).show != Some(false));
-        let size = |offer: &Offer| self.wish(offer).size.unwrap_or(HomeSize::Background);
-        let offers = offers.filter(is_free).filter(|offer| size(offer) == HomeSize::Background);
+        let offers = offers.filter(is_free);
         offers.min_by_key(|offer| (std::cmp::Reverse(offer.worth), !before(offer)))
     }
 
@@ -216,27 +208,27 @@ impl Table {
             pick.size = before(&pick).map_or(pick.size, |before| last[before].size);
             picks[at] = pick;
         }
-        picks.sort_by_key(|pick| (pick.is_behind(), is_across(&pick.key, pick.size)));
+        picks.sort_by_key(Pick::is_behind);
         picks
     }
 
     /// Puts together what is on Home. Whoever chose it can only choose what there is, in a size that it has. What
-    /// somebody decided by hand counts more, and what is urgent is always there.
+    /// somebody said about it counts more, and what is urgent is always there.
     pub fn settle(&self, picks: &[Pick]) -> (Vec<HomePlaced>, Vec<HomeOther>) {
         let mut left: Vec<&Offer> = self.offers.iter().collect();
         let mut placed: Vec<HomePlaced> = Vec::new();
         let place = |offer: &Offer, size: Option<HomeSize>, why: &str, by: ChosenBy| {
-            let wish = self.wish(offer);
-            let size = [wish.size, size].into_iter().flatten().find(|size| offer.sizes.contains(size));
+            let size = size.filter(|size| offer.sizes.contains(size));
+            // The widgets of the app also have sizes that nobody would choose for them.
+            let size = self.wish(offer).size.filter(|_| !offer.is_behind()).or(size);
             HomePlaced {
                 thing: offer.thing.clone(),
                 name: offer.name.clone(),
                 size: size.unwrap_or(offer.sizes[0]),
-                sizes: offer.sizes.to_vec(),
                 why: if why.is_empty() { offer.why.clone() } else { why.into() },
                 by,
                 urgent: offer.worth >= Worth::Urgent,
-                wish,
+                wish: self.wish(offer),
             }
         };
         let dangers: Vec<&Offer> = left.extract_if(.., |offer| offer.worth == Worth::Danger).collect();
@@ -261,25 +253,32 @@ impl Table {
             }
         }
 
+        // Where something to do is anyway, there is room for what comes after it.
+        if let Some(last) = placed.iter().rposition(|placed| is_to_do(&placed.thing)) {
+            let there = placed.iter().filter(|placed| is_to_do(&placed.thing)).count();
+            let is_open = |offer: &&Offer| {
+                let is_there = placed.iter().any(|placed| placed.thing == offer.thing);
+                is_to_do(&offer.thing) && !is_there && offer.worth > Worth::Little && offer.worth < Worth::Danger
+            };
+            let more = self.offers.iter().filter(is_open).filter(|offer| self.wish(offer).show != Some(false));
+            let more = more.take(TO_DO.saturating_sub(there));
+            let more: Vec<_> = more.map(|offer| place(offer, None, "", ChosenBy::Rules)).collect();
+            placed.splice(last + 1..last + 1, more);
+        }
+
         let (behind, mut front): (Vec<_>, Vec<_>) =
             placed.into_iter().partition(|placed| placed.size == HomeSize::Background);
-        let mut many = front.len();
-        while many > MOST {
-            // The last one that nobody asked for.
-            let spare = front.iter().rposition(|placed| !placed.urgent && placed.wish.show != Some(true));
+        while panes(front.iter().map(|placed| &placed.thing)) > MOST {
+            // The last one that nobody asked for. One of several in a pane would leave no more room.
+            let is_spare = |placed: &HomePlaced| !placed.urgent && placed.wish.show != Some(true);
+            let is_alone = |placed: &HomePlaced| is_spare(placed) && !is_to_do(&placed.thing);
+            let spare = front.iter().rposition(is_alone).or_else(|| front.iter().rposition(is_spare));
             let Some(spare) = spare else { break };
             front.remove(spare);
-            many -= 1;
         }
-        let mut by_hand: Vec<HomePlaced> = front.extract_if(.., |placed| placed.wish.place.is_some()).collect();
-        by_hand.sort_by_key(|placed| placed.wish.place);
-        for placed in by_hand {
-            let at = placed.wish.place.map_or(front.len(), |place| place as usize).min(front.len());
-            front.insert(at, placed);
-        }
-        // Only one can be behind the others. What somebody chose by hand counts more.
-        let by_hand = behind.iter().position(|placed| placed.wish.show == Some(true)).unwrap_or(0);
-        let behind = behind.into_iter().nth(by_hand);
+        // Only one can be behind the others. What somebody asked for counts more.
+        let asked_for = behind.iter().position(|placed| placed.wish.show == Some(true)).unwrap_or(0);
+        let behind = behind.into_iter().nth(asked_for);
         // Nobody can choose that there is none. Whoever wants a plain page hides what is there.
         let background = || Some(place(self.background(&front)?, Some(HomeSize::Background), "", ChosenBy::Rules));
         let behind = behind.or_else(background);
@@ -295,7 +294,7 @@ impl Table {
             why: match offer.worth {
                 _ if self.wish(offer).show == Some(false) => "You chose to never show it",
                 _ if offer.is_behind() && has_background => "Something else is in the background",
-                _ if offer.is_told => "Something else on Home already says it",
+                _ if offer.is_told => "Something else already says it",
                 Worth::Little => "There's little to see in it right now",
                 _ => "Other things matter more right now",
             }
@@ -306,12 +305,6 @@ impl Table {
         let others = others.collect();
         (front, others)
     }
-}
-
-/// Whether something takes the whole width. It comes last, because it would part what is above it from what is below. Only
-/// the day begins the page.
-fn is_across(key: &str, size: HomeSize) -> bool {
-    size == HomeSize::Large && key != kind_name(HomeKind::Day)
 }
 
 /// Where something goes that has to be seen first.

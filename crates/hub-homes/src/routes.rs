@@ -54,6 +54,7 @@ impl From<HomesError> for ApiError {
                 tracing::debug!(%error, "another home could not be asked");
                 Self::refused("The other home isn't responding right now")
             }
+            HomesError::NotSupported => Self::refused("The other home's hub doesn't support this"),
             // What they say about it is for them. What it means here, this hub says itself.
             HomesError::Answered(problem) => match problem.code {
                 ProblemCode::NotFound => Self::not_found(),

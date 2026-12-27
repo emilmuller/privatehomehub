@@ -1,39 +1,15 @@
 //! Moving what the AI made from one database to another.
 
-use std::path::PathBuf;
+mod common;
 
-use hub_home::{Home, HomeError, Moving, RestorePoints, move_between, own_tables};
-use hub_live::{Live, To};
-use hub_postgres::{Database, Engine};
-use sqlx::{AssertSqlSafe, PgPool, postgres::PgConnectOptions};
+use std::{path::PathBuf, time::Duration};
+
+use common::{BOOKS, all, has, open, run};
+use hub_home::{HomeError, Moving, Someone, move_between, own_tables, turn_into};
+use hub_postgres::Engine;
+use hub_protocol::contacts::Is;
+use sqlx::Connection;
 use uuid::Uuid;
-
-async fn open(admin: &PgConnectOptions, name: &'static str) -> Home {
-    let database = Database { name, role: name, password: "home", max_connections: 20 };
-    let administrator = PgPool::connect_with(admin.clone()).await.unwrap();
-    database.ensure(&administrator).await.unwrap();
-    administrator.close().await;
-    let restore_points = RestorePoints::new(admin.clone(), &database, &Live::default(), To::Everyone);
-    Home::open(database.pool(admin), &restore_points, &Live::default(), To::Everyone).await.unwrap()
-}
-
-async fn run(home: &Home, sql: &str) {
-    let mut connection = home.connection().await.unwrap();
-    sqlx::raw_sql(AssertSqlSafe(sql.to_owned())).execute(&mut *connection).await.unwrap();
-    home.announce_new_tables(&mut connection).await.unwrap();
-}
-
-/// Every row of a query as text.
-async fn all(home: &Home, sql: &str) -> Vec<String> {
-    let rows = format!("set timezone = 'UTC'; select to_jsonb(q)::text from ({sql}) q order by 1");
-    let (_, rows) = rows.split_once("; ").unwrap();
-    let mut connection = home.connection().await.unwrap();
-    sqlx::query_scalar(AssertSqlSafe(rows.to_owned())).fetch_all(&mut *connection).await.unwrap()
-}
-
-async fn has(home: &Home, table: &str) -> bool {
-    all(home, &format!("select to_regclass('{table}') is not null as is_there")).await[0].contains("true")
-}
 
 fn why<T: std::fmt::Debug>(answer: Result<T, HomeError>) -> String {
     match answer {
@@ -44,34 +20,6 @@ fn why<T: std::fmt::Debug>(answer: Result<T, HomeError>) -> String {
 
 const LEO: Uuid = Uuid::from_u128(1);
 const FRIEND: Uuid = Uuid::from_u128(2);
-
-/// What the AI could have made for somebody who collects books.
-const BOOKS: &str = "
-    create type mood as enum ('sad', 'funny ''ha''');
-    create table shelves (id int generated always as identity primary key, name text not null unique);
-    comment on table shelves is 'Where the books are, says \"Leo\"';
-    create table books (
-        id uuid primary key references entities on delete cascade,
-        shelf int references shelves on delete set null,
-        reader uuid references people,
-        gift_of uuid references entities on delete set null,
-        mood mood not null default 'sad',
-        moods mood[],
-        price numeric(30, 20) check (price > 0),
-        read_at timestamptz,
-        cover bytea,
-        after uuid references books,
-        loud text generated always as (upper(coalesce(price::text, 'free'))) stored,
-        added_at timestamptz not null default now()
-    );
-    create index books_by_price on books (price desc) where price is not null;
-    comment on column books.price is '100% exact';
-    create table \"Reading notes\" (n serial primary key, book uuid not null references books on delete cascade, words text);
-    create function count_notes() returns trigger language plpgsql as $$
-        begin update shelves set name = name || '+' where id = (select shelf from books b where b.id = new.book); return null; end $$;
-    create trigger counts after insert on \"Reading notes\" for each row execute function count_notes();
-    create view long_books as select e.name, b.price from books b join entities e using (id);
-    create function dearest() returns text language sql stable as 'select name from long_books order by price desc limit 1';";
 
 const PAGE: &str =
     "const view = () => [sql`select * from dearest()`, sql`select * from \"Reading notes\"`, sql`select from links`]";
@@ -85,7 +33,7 @@ async fn what_the_ai_made_moves_with_everything_in_it() {
     family.ensure_person(LEO, "Leo").await.unwrap();
     own.ensure_person(LEO, "Leo").await.unwrap();
     // Somebody that only one person knows.
-    own.ensure_person(FRIEND, "A secret friend").await.unwrap();
+    run(&own, &format!("insert into entities (id, kind, name) values ('{FRIEND}', 'person', 'A secret friend'); insert into people values ('{FRIEND}')")).await;
     run(&own, BOOKS).await;
     run(
         &own,
@@ -120,7 +68,7 @@ async fn what_the_ai_made_moves_with_everything_in_it() {
          join entities o on o.id = l.to_id where o.kind = 'book'",
     ];
     let before = futures::future::join_all(looks.iter().map(|look| all(&own, look))).await;
-    let what = || Moving { tables: tables.clone(), rows: vec![], code: PAGE };
+    let what = || Moving { tables: tables.clone(), rows: vec![], code: PAGE, ..Moving::default() };
     move_between(&own, &family, &family, &what()).await.unwrap();
 
     for (look, before) in looks.iter().zip(&before) {
@@ -177,5 +125,129 @@ async fn what_the_ai_made_moves_with_everything_in_it() {
     .await;
     assert_eq!(there, [r#"{"name": "Momo", "notes": 3, "shelf": null, "stars": 5}"#]);
     assert_eq!(all(&own, names).await, [r#"{"name": "Heidi"}"#, r#"{"name": "The shop"}"#]);
+
+    // When something else changes the same at that moment, it begins again.
+    let heidi = Uuid::from_u128(12);
+    let change = format!("values (gen_random_uuid(), false, 'entities', '{{\"id\": \"{heidi}\"}}')");
+    run(&own, &format!("insert into hub.changes (deed, by_assistant, tab, became) {change}")).await;
+    let mut other = own.connection().await.unwrap();
+    let mut other = other.begin().await.unwrap();
+    sqlx::query("delete from hub.changes").execute(&mut *other).await.unwrap();
+    let in_the_way = async {
+        while all(&own, "select from pg_stat_activity where wait_event_type = 'Lock'").await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        other.commit().await.unwrap();
+    };
+    let one = Moving { rows: vec![("entities", "id", heidi)], ..Moving::default() };
+    let (moved, ()) = tokio::join!(move_between(&own, &family, &family, &one), in_the_way);
+    moved.unwrap();
+    assert_eq!(all(&own, names).await, [r#"{"name": "The shop"}"#]);
+    engine.stop().await.unwrap();
+}
+
+/// Somebody whom Nora knows and who doesn't belong to this home.
+const TEACHER: Uuid = Uuid::from_u128(21);
+
+#[tokio::test]
+async fn what_somebody_wrote_about_a_person_stays_when_others_get_to_know_that_person() {
+    let folder = tempfile::tempdir().unwrap();
+    let programs = std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from);
+    let engine = Engine::start(&folder.path().join("postgres"), programs.as_deref(), "admin").await.unwrap();
+    let (family, nora) = (open(engine.admin(), "family").await, open(engine.admin(), "nora").await);
+    family.ensure_person(LEO, "Leo").await.unwrap();
+    nora.stand_in(&family.known(None).await.unwrap()).await.unwrap();
+    run(
+        &nora,
+        &format!(
+            "create table secrets (person uuid not null references people on delete cascade, words text);
+             insert into entities (id, kind, name, attributes) values ('{TEACHER}', 'person', 'Kim', '{{\"a\": 1}}');
+             insert into people (id, birthday, about) values ('{TEACHER}', '1990-05-04', 'Leo''s teacher');
+             insert into secrets values ('{TEACHER}', 'Is looking for another job'), ('{LEO}', 'Gets a bike')"
+        ),
+    )
+    .await;
+    let who = "select e.name, e.kind, e.attributes, p.about, p.birthday, p.stands_in, p.at_home
+        from people p join entities e using (id) where not p.at_home";
+    let whole = all(&nora, who).await;
+    assert_eq!(all(&family, who).await.len(), 0);
+
+    // Everyone at home gets to know the teacher, and only Nora what is between them.
+    let alone = || Moving {
+        rows: vec![("entities", "id", TEACHER), ("people", "id", TEACHER)],
+        alone: true,
+        ..Moving::default()
+    };
+    move_between(&nora, &family, &family, &alone()).await.unwrap();
+    assert_eq!(all(&family, who).await, whole);
+    assert!(!has(&family, "secrets").await);
+    let left = r#"{"kind": "person", "name": "Kim", "about": "", "at_home": false, "birthday": null, "stands_in": true, "attributes": {}}"#;
+    assert_eq!(all(&nora, who).await, [left]);
+    assert_eq!(all(&nora, "select words from secrets").await.len(), 2);
+    let known = nora.known(None).await.unwrap();
+    assert_eq!(known, [Someone::at_home(LEO, "Leo")], "Whoever only stands in is somewhere else");
+
+    // They stand in for whatever the teacher becomes.
+    run(&family, &format!("update entities set name = 'Kim Berg' where id = '{TEACHER}'")).await;
+    assert!(family.set_at_home(TEACHER, true).await.unwrap());
+    nora.follow(&family.known(None).await.unwrap()).await.unwrap();
+    assert_eq!(nora.people().await.unwrap(), family.people().await.unwrap());
+    assert!(family.set_at_home(TEACHER, false).await.unwrap());
+    nora.follow(&family.known(None).await.unwrap()).await.unwrap();
+    assert_eq!(all(&nora, who).await, [left.replace("Kim", "Kim Berg")]);
+
+    // Hidden again, the teacher is back where the name stood in, with everything that others added.
+    run(&family, &format!("create table shoes (id uuid primary key references people on delete cascade, size int); insert into shoes values ('{TEACHER}', 41)")).await;
+    let one = Moving { rows: vec![("entities", "id", TEACHER)], ..Moving::default() };
+    move_between(&family, &nora, &family, &one).await.unwrap();
+    assert_eq!(all(&nora, who).await, [whole[0].replace("Kim", "Kim Berg")]);
+    assert_eq!(all(&nora, "select size from shoes").await, [r#"{"size": 41}"#]);
+    assert_eq!(all(&family, "select from entities where kind = 'person'").await.len(), 1);
+
+    // If nothing stays, nobody has to stand in.
+    run(&nora, "delete from secrets; drop table shoes").await;
+    move_between(&nora, &family, &family, &alone()).await.unwrap();
+    assert_eq!(all(&nora, "select from entities where kind = 'person'").await.len(), 1);
+    engine.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn somebody_can_turn_out_to_be_an_organization() {
+    let folder = tempfile::tempdir().unwrap();
+    let programs = std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from);
+    let engine = Engine::start(&folder.path().join("postgres"), programs.as_deref(), "admin").await.unwrap();
+    let family = open(engine.admin(), "family").await;
+    run(
+        &family,
+        &format!(
+            "create table people_details (id uuid primary key references entities on delete cascade, number text, since date, size int);
+             comment on column people_details.number is 'On every letter';
+             create table organizations_details (id uuid primary key references entities on delete cascade, since text);
+             insert into entities (id, kind, name) values ('{TEACHER}', 'person', 'City Clinic');
+             insert into people (id, about, phones) values ('{TEACHER}', 'Dentist', '[\"1\"]');
+             insert into people_details values ('{TEACHER}', 'A-17', '2026-03-04');"
+        ),
+    )
+    .await;
+    let mut connection = family.connection().await.unwrap();
+    turn_into(&mut connection, TEACHER, Is::Organization).await.unwrap();
+    let now = "select e.kind, o.about, o.phones, d.number, d.since, exists (select from people) as is_person
+        from organizations o join entities e using (id) join organizations_details d using (id)";
+    let as_expected = r#"{"kind": "organization", "about": "Dentist", "since": "2026-03-04", "number": "A-17", "phones": ["1"], "is_person": false}"#;
+    assert_eq!(all(&family, now).await, [as_expected]);
+    assert!(all(&family, "select from people_details").await.is_empty());
+    let about =
+        "select col_description('organizations_details'::regclass, 3) as about, to_jsonb(d) ? 'size' as has_size
+        from organizations_details d";
+    assert_eq!(all(&family, about).await, [r#"{"about": "On every letter", "has_size": false}"#]);
+    run(
+        &family,
+        "create table visits (at uuid references organizations); insert into visits select id from organizations",
+    )
+    .await;
+    let mut tx = connection.begin().await.unwrap();
+    assert!(why(turn_into(&mut tx, TEACHER, Is::Person).await).contains("Something else uses"));
+    drop(tx);
+    assert_eq!(all(&family, now).await, [as_expected]);
     engine.stop().await.unwrap();
 }

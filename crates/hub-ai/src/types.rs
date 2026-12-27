@@ -26,6 +26,10 @@ pub struct Endpoint {
     pub base_url: Option<String>,
     #[serde(default)]
     pub api_key: Option<String>,
+    /// The key belongs to somebody's subscription with this provider, such as ChatGPT Plus. Nobody pays for each answer
+    /// then, and not everything else that the provider has is allowed.
+    #[serde(default)]
+    pub plan: bool,
 }
 
 impl std::fmt::Debug for Endpoint {
@@ -38,7 +42,7 @@ impl std::fmt::Debug for Endpoint {
 impl Endpoint {
     /// Whether this is the provider's own service, which has features that compatible servers lack.
     pub fn is_original(&self) -> bool {
-        self.base_url.is_none()
+        self.base_url.is_none() || self.plan
     }
 
     /// Whether it runs on a computer at home, so that nothing it reads leaves the house.
@@ -220,6 +224,12 @@ pub struct Reply {
     /// can hold reasoning that only this model can read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<Original>,
+}
+
+impl AsRef<Reply> for Reply {
+    fn as_ref(&self) -> &Reply {
+        self
+    }
 }
 
 impl Reply {

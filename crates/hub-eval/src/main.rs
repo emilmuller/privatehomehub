@@ -8,17 +8,29 @@ mod model;
 #[macro_use]
 mod tasks;
 mod acts;
+mod again;
 mod alone;
+mod arrivals;
 mod audience;
+mod board;
 mod builds;
 mod chats;
 mod coding;
+mod designs;
+mod features;
+mod how_to;
 mod judgment;
 mod keeper;
+mod large;
+mod letters;
 mod library;
 mod opinion;
 mod papers;
+mod pdf;
+mod programs;
 mod standing;
+mod teams;
+mod useful;
 mod world;
 
 use std::{
@@ -93,6 +105,14 @@ struct Outcome {
     /// Why the task ended early.
     problem: Option<String>,
     seconds: f64,
+    /// How much of that people waited for the AI.
+    waited: f64,
+    /// How often it asked somebody something, or for permission.
+    asked: usize,
+    /// How many of these questions nobody would want to be asked.
+    needless: usize,
+    /// How many helpers it started.
+    helpers: usize,
     steps: usize,
     input_tokens: u64,
     cached_tokens: u64,
@@ -120,15 +140,25 @@ async fn start() -> anyhow::Result<()> {
         .chain(chats::ALL.iter().map(|task| (Place::Chat, task)))
         .chain(acts::ALL.iter().map(|task| (Place::Acts, task)))
         .chain(papers::ALL.iter().map(|task| (Place::Papers, task)))
+        .chain(large::ALL.iter().map(|task| (Place::Large, task)))
         .chain(library::ALL.iter().map(|task| (Place::Library, task)))
         .chain(coding::ALL.iter().map(|task| (Place::Folder, task)))
         .chain(alone::ALL.iter().map(|task| (Place::Alone, task)))
         .chain(standing::ALL.iter().map(|task| (Place::Alone, task)))
+        .chain(arrivals::ALL.iter().map(|task| (Place::Alone, task)))
         .chain(opinion::ALL.iter().map(|task| (Place::Opinion, task)))
         .chain(judgment::ALL.iter().map(|task| (Place::Judgment, task)))
         .chain(audience::ALL.iter().map(|task| (Place::Audience, task)))
         .chain(builds::ALL.iter().map(|task| (Place::Builds, task)))
+        .chain(features::ALL.iter().map(|task| (Place::Features, task)))
+        .chain(how_to::ALL.iter().map(|task| (Place::HowTo, task)))
+        .chain(designs::ALL.iter().map(|task| (Place::Designs, task)))
+        .chain(programs::ALL.iter().map(|task| (Place::Programs, task)))
+        .chain(useful::ALL.iter().map(|task| (Place::Useful, task)))
         .chain(keeper::ALL.iter().map(|task| (Place::Keeper, task)))
+        .chain(letters::ALL.iter().map(|task| (Place::Letters, task)))
+        .chain(teams::ALL.iter().map(|task| (Place::Teams, task)))
+        .chain(again::ALL.iter().map(|task| (Place::Again, task)))
         .filter(|(place, task)| match args.tasks.as_slice() {
             [] => args.set.has(*place, task),
             names => names.iter().any(|name| task.name.contains(name.as_str())),
@@ -146,8 +176,14 @@ async fn start() -> anyhow::Result<()> {
             if purse.is_empty() {
                 return None;
             }
-            let (outcome, conversations) = run(task, &models, programs, purse, longest).await;
+            let (outcome, conversations, pictures) = run(task, &models, programs, purse, longest).await;
             show(&outcome);
+            for (index, picture) in pictures.iter().enumerate() {
+                let file = folder.join(format!("{number:03}-{}-{index}.png", task.name));
+                if let Err(error) = std::fs::write(&file, picture) {
+                    eprintln!("{} could not be written: {error}", file.display());
+                }
+            }
             let file = folder.join(format!("{number:03}-{}.md", task.name));
             if let Err(error) = std::fs::write(&file, conversations) {
                 eprintln!("{} could not be written: {error}", file.display());
@@ -201,7 +237,7 @@ async fn run(
     programs: &std::path::Path,
     purse: &Purse,
     longest: Duration,
-) -> (Outcome, String) {
+) -> (Outcome, String, Vec<Vec<u8>>) {
     let start = Instant::now();
     let mut outcome = Outcome {
         task: task.name,
@@ -210,6 +246,10 @@ async fn run(
         checks: Vec::new(),
         problem: None,
         seconds: 0.0,
+        waited: 0.0,
+        asked: 0,
+        needless: 0,
+        helpers: 0,
         steps: 0,
         input_tokens: 0,
         cached_tokens: 0,
@@ -220,7 +260,7 @@ async fn run(
         Ok(world) => world,
         Err(error) => {
             outcome.problem = Some(format!("the hub did not start: {error:#}"));
-            return (outcome, String::new());
+            return (outcome, String::new(), Vec::new());
         }
     };
     let (owner, known) = (world.emil.clone(), Cell::new(0.0));
@@ -241,6 +281,10 @@ async fn run(
     };
     dollars += world.judging();
     purse.pay(&known, dollars);
+    outcome.waited = world.waited.as_secs_f64();
+    outcome.asked = world.all_asked();
+    outcome.needless = outcome.asked.saturating_sub(world.wanted);
+    outcome.helpers = steps.helpers;
     outcome.steps = steps.count;
     outcome.input_tokens = steps.usage.input;
     outcome.cached_tokens = steps.usage.cached;
@@ -250,24 +294,31 @@ async fn run(
     // What a task did not get to counts as failed.
     let all = outcome.checks.len().max(task.checks);
     outcome.score = outcome.checks.iter().filter(|check| check.passed).count() as f64 / all as f64;
+    let conversations = format!("{}{conversations}", world.story);
+    let pictures = std::mem::take(&mut world.pictures);
     world.stop().await;
-    (outcome, conversations)
+    (outcome, conversations, pictures)
 }
 
 fn show(outcome: &Outcome) {
     println!(
-        "{:>4.0}%  {:<28} {:>4.0} s  {:>3} steps  {:>7} in ({:>2.0}% cached)  {:>6} out  ${:.4}",
+        "{:>4.0}%  {:<28} {:>4.0} s  {:>3} steps  {:>2} helpers  asked {:>2}x ({} needless)  {:>7} in ({:>2.0}% cached)  {:>6} out  ${:.4}",
         outcome.score * 100.0,
         outcome.task,
         outcome.seconds,
         outcome.steps,
+        outcome.helpers,
+        outcome.asked,
+        outcome.needless,
         outcome.input_tokens,
         100.0 * outcome.cached_tokens as f64 / outcome.input_tokens.max(1) as f64,
         outcome.output_tokens,
         outcome.dollars,
     );
     for check in outcome.checks.iter().filter(|check| !check.passed) {
-        println!("       ✗ {}{}", check.what, check.saw.as_ref().map(|saw| format!(": {saw}")).unwrap_or_default());
+        // All of it is in the results.
+        let saw = check.saw.as_ref().map(|saw| format!(": {}", saw.chars().take(300).collect::<String>()));
+        println!("       ✗ {}{}", check.what, saw.unwrap_or_default());
     }
     if let Some(problem) = &outcome.problem {
         println!("       ! {problem}");
@@ -284,6 +335,9 @@ fn summarize(outcomes: &[Outcome], skipped: usize) {
             println!("{name}: {:.1}% on average, {perfect} of {} perfect", mean(&set) * 100.0, set.len());
         }
     }
+    let count = |of: fn(&Outcome) -> usize| outcomes.iter().map(of).sum::<usize>();
+    let (asked, needless) = (count(|outcome| outcome.asked), count(|outcome| outcome.needless));
+    println!("Questions to people: {asked}, of which {needless} were needless");
     let dollars: f64 = outcomes.iter().map(|outcome| outcome.dollars).sum();
     println!("Cost: about ${dollars:.2}");
     if skipped > 0 {

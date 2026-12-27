@@ -5,101 +5,145 @@
 //! up. [`happenings`] does so when something happens that a conversation waits for. [`books`] is where all of it is written down.
 
 mod account;
+mod allowed;
 mod answer;
+mod backs;
 mod begun;
 mod books;
 mod chat;
 mod children;
+mod claims;
 mod clock;
+mod computers;
+mod consents;
 mod context;
+mod copies;
 mod deeds;
+mod deleted;
+mod devices;
+mod documents;
+mod doubts;
 mod engines;
+mod filing;
 mod finds;
 mod folder;
 mod groups;
 mod guides;
+mod handling;
 mod happenings;
+mod helpers;
 mod hidden;
 mod ideas;
+mod impersonal;
 mod initiative;
+mod instructions;
 mod journal;
 mod knowledge;
+mod lending;
+mod lessons;
+mod lookback;
 mod mcp;
 mod minutes;
+mod moving;
+mod notes;
+mod on_the_hub;
+mod own;
+mod parcels;
 mod people;
+mod plans;
 mod post;
+mod presses;
 mod previews;
+mod programs;
 mod projects;
+mod put_away;
+mod questions;
 mod recorder;
 mod routes;
+mod saved;
 mod secrecy;
 mod settings;
 mod show;
-mod skills;
 mod spending;
+mod standing;
 mod standins;
+mod taken_back;
 mod tasks;
 mod tidy;
 mod timer;
+mod to_dos;
 mod tools;
 mod unasked;
 mod watching;
 mod websites;
 mod whereabouts;
 mod work;
+mod workspace;
 mod writing;
+mod written;
 
-pub use chat::{Kind, Member, OtherAi, Room, Said, Spoken, TouchError, calls};
+pub use chat::{Kind, Member, OtherAi, Room, RoomWish, Said, Spoken, TouchError, calls};
 pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};
+pub use handling::Arrival;
 pub use happenings::Happening;
 pub use journal::Occasion;
 pub use mcp::AREA;
 pub use minutes::{Amends, Minute, Shown};
-pub use post::{Chats, Line, Neighbour, SharedChat};
+pub use on_the_hub::{HubLine, Workroom};
+pub use post::{Chats, Line, Listener, Neighbour, SentFile, SharedChat};
 pub use routes::{outside_router, router};
 pub use whereabouts::Located;
+pub use written::{Heard, Wrote};
 
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Instant,
 };
 
 use futures::future::BoxFuture;
-use hub_ai::{Effort, Message, Model, Piece, Reply, Request, Stop, ToolDefinition};
+use hub_accounts::Accounts;
+use hub_ai::{Effort, Message, Model, Piece, Price, Reply, Request, Stop, ToolDefinition};
 use hub_atlas::Atlas;
-use hub_browser::{Browsers, Reach};
+use hub_browser::{Browsers, Reach, ThisComputer};
+use hub_connectors::Connectors;
 use hub_files::Files;
 use hub_home::{Home, Journal, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
+use hub_libraries::Libraries;
 use hub_live::Live;
 use hub_notice::Notices;
 use hub_plugins::Plugins;
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
-    Era, PersonSummary,
-    ai::{Absence, AiChoice, AiTrouble, AiUse},
+    Audience, Device, Era, PersonSummary,
+    ai::{Absence, AiChoice, AiMaySee, AiSees, AiTrouble, AiUse, Autonomy},
 };
 use hub_safe::Safe;
 use hub_screens::Screens;
+use hub_source_code::Source;
+use hub_to_dos::ToDos;
 use hub_wiki::Wikis;
+use parking_lot::Mutex;
 use tokio::sync::{OnceCell, broadcast, watch};
 use uuid::Uuid;
 
-use account::{Account, Space, WorksFor, lock};
+use account::{Account, Space, WorksFor};
 use books::Books;
+use consents::{Consents, Whose};
 use engines::Engines;
 use groups::{Group, Groups};
+use lending::Lending;
 use post::Post;
-use settings::{Settings, Wishes};
+use settings::{Limits, Settings, Wishes};
 use spending::Spending;
-use standins::{Candidate, Standins};
+use standins::{Candidate, Payer, Standins};
 use websites::Seal;
 use whereabouts::Whereabouts;
 
@@ -110,38 +154,62 @@ pub struct Setup {
     pub era: Era,
     /// Where the keys of the providers are kept.
     pub safe: Safe,
+    /// Where people sign in to use a subscription that they have with a provider.
+    pub accounts: Accounts,
     pub home: Home,
     pub restore_points: RestorePoints,
     pub databases: AccountDatabases,
     pub private_homes: PrivateHomes,
     /// Where the databases say that something in them has changed.
     pub live: Live,
+    /// Where it writes down what the AI does.
+    pub journal: Journal,
     /// False lets the AI open web pages on this computer and in the network at home. Only for tests.
     pub only_public_web: bool,
+    /// The port of this computer with made-up websites, which the AI may open in any case.
+    pub pretend_web: Option<u16>,
     /// Where browsers may leave their things while they run. It is emptied.
     pub browser_folder: PathBuf,
     /// The parts of the hub that fill calendars.
     pub calendar_providers: hub_calendar::Providers,
+    /// Which contacts come to events, and what is attached to them and to anything else.
+    pub linked: hub_calendar::Linked,
     /// What the AI looks into for the person it works for.
     pub files: Files,
     /// Says in words where something is.
     pub atlas: Atlas,
     /// Whether an account has a mailbox on the hub.
     pub has_mail: HasMail,
+    /// Hears of an account whose owner has chosen how much the AI does by itself, in everything or somewhere.
+    pub on_levels: OnLevels,
+    /// The devices that an account is signed in on.
+    pub devices: Devices,
+    /// Every account that somebody can sign in to, with the person it belongs to.
+    pub owners: Owners,
     /// Everybody whom the home knows, and who looks after whom.
     pub people: People,
     /// The devices of the house, and whatever else plugins can do.
     pub plugins: Plugins,
+    /// Servers outside of the home that people let their assistant use.
+    pub connectors: Connectors,
     /// The homes that are connected with this one, and what they see here.
     pub homes: Homes,
     /// The pages that people and the AI made.
     pub screens: Screens,
+    /// The libraries that programs on devices import.
+    pub libraries: Libraries,
+    /// Lets the AI work on the hub itself. None if a script can't be shut in here.
+    pub workroom: Option<Arc<dyn Workroom>>,
     /// Everything that can be found.
     pub index: Index,
+    /// How the hub and the app work, for whoever asks.
+    pub source_code: Source,
     /// What everybody knows. The AI writes it, and asks it before every conversation.
     pub wikis: Wikis,
     /// What all parts of the hub noticed for somebody.
     pub notices: Notices,
+    /// The lists of what people have to do.
+    pub to_dos: ToDos,
 }
 
 /// Stands for everybody at home where an account would. It is not one, so nobody can sign in with it.
@@ -149,9 +217,14 @@ const FAMILY: Uuid = Uuid::from_bytes(*b"the family's hub");
 
 pub type HasMail = Box<dyn Fn(Uuid) -> bool + Send + Sync>;
 
+pub type OnLevels = Box<dyn Fn(Uuid) + Send + Sync>;
+
+pub type Devices = Box<dyn Fn(Uuid) -> BoxFuture<'static, anyhow::Result<Vec<Device>>> + Send + Sync>;
+
+pub type Owners = Box<dyn Fn() -> BoxFuture<'static, anyhow::Result<Vec<(Uuid, Uuid)>>> + Send + Sync>;
+
 pub type People = Box<dyn Fn() -> BoxFuture<'static, anyhow::Result<Vec<PersonSummary>>> + Send + Sync>;
 
-/// What the work for all accounts has in common.
 /// What a model said to a part of the hub.
 pub struct Answered {
     pub reply: Reply,
@@ -159,34 +232,63 @@ pub struct Answered {
     pub by: AiChoice,
     /// Under this id people can read what exactly it was asked, see [`Shared::note_request`].
     pub request: Uuid,
+    /// What it cost.
+    pub dollars: f64,
 }
 
+impl AsRef<Reply> for Answered {
+    fn as_ref(&self) -> &Reply {
+        &self.reply
+    }
+}
+
+/// What the work for all accounts has in common.
 pub struct Shared {
     era: Era,
     settings: Settings,
     spending: Spending,
+    /// What the AI may look at without being asked to.
+    consents: Consents,
+    /// The models that people brought for themselves.
+    own: own::Shelf,
     standins: Standins,
     internet: Internet,
     engines: Engines,
     browsers: Browsers,
+    programs: programs::Programs,
     seal: Seal,
     home: Space,
     calendar_providers: hub_calendar::Providers,
+    linked: hub_calendar::Linked,
     files: Files,
     has_mail: HasMail,
+    /// Hears when somebody has chosen how much the AI does by itself.
+    on_levels: OnLevels,
+    devices: Devices,
+    owners: Owners,
+    /// Who may use computers of others.
+    lending: Lending,
     people: People,
     atlas: Atlas,
     plugins: Plugins,
+    connectors: Connectors,
     homes: Homes,
     screens: Screens,
+    workroom: Option<Arc<dyn Workroom>>,
     index: Index,
+    source_code: Source,
     wikis: Wikis,
     notices: Notices,
+    to_dos: ToDos,
     /// Where people can read what the AI did.
     journal: Journal,
     whereabouts: Whereabouts,
     post: Post,
     hands: deeds::Held,
+    /// Tells the apps what is new.
+    live: Live,
+    /// Deeds that somebody has undone since the hub was started. What is done after that belongs to another one.
+    undone: Mutex<HashSet<Uuid>>,
     stopping: AtomicBool,
 }
 
@@ -194,12 +296,12 @@ impl Shared {
     /// Asks a model, within the limit of the owner, and remembers whether it answered.
     async fn reply(
         &self,
-        who @ (model, choice): &Candidate,
+        who: &Candidate,
         request: &Request<'_>,
         mut on_piece: impl FnMut(Piece) + Send,
     ) -> hub_ai::Result<Reply> {
         // People can see what a step asks a model for, and what that model does.
-        let mut recorded = recorder::Request::begin(choice);
+        let mut recorded = recorder::Request::begin(&who.choice);
         let began = Instant::now();
         let on_piece = |piece| {
             if let Some(recorded) = &mut recorded {
@@ -207,23 +309,67 @@ impl Shared {
             }
             on_piece(piece);
         };
-        let reply = self.spending.reply(self.settings.monthly_limit(), model, request, on_piece).await;
+        let reply = self.ask(who, request, on_piece).await;
         if let Some(recorded) = recorded {
             let took = began.elapsed().as_millis() as u64;
             let answer = reply.as_ref().map(|reply| (reply, journal::made(who, request, reply.usage, took)));
             recorded.end(request, answer.map_err(ToString::to_string)).await;
         }
         match &reply {
-            Ok(_) => self.standins.answered(choice),
-            Err(error) => self.standins.failed(choice, error),
+            Ok(_) => self.standins.answered(who),
+            Err(error) => self.standins.failed(who, error),
         }
         reply
     }
 
+    async fn ask(
+        &self,
+        who: &Candidate,
+        request: &Request<'_>,
+        mut on_piece: impl FnMut(Piece) + Send,
+    ) -> hub_ai::Result<Reply> {
+        let (spending, limits, person) = self.purse(&who.payer);
+        let Payer::Person(own) = &who.payer else {
+            return spending.reply((limits, person), &who.model, request, on_piece).await;
+        };
+        for again in [false, true] {
+            let model = Model { endpoint: own.endpoint_of(who, again).await?, ..who.model.clone() };
+            match spending.reply((limits, person), &model, request, &mut on_piece).await {
+                Err(hub_ai::Error::NotAllowed(_)) if model.endpoint.plan && !again => {}
+                reply => return reply,
+            }
+        }
+        unreachable!("the second time is the last")
+    }
+
     /// Why there is no use in asking this one now.
-    fn absence(&self, (model, choice): &Candidate) -> Option<Absence> {
-        let is_too_expensive = || !self.spending.has_room(model, self.settings.monthly_limit());
-        self.standins.absence(choice).or_else(|| is_too_expensive().then_some(Absence::LimitReached))
+    fn absence(&self, who: &Candidate) -> Option<Absence> {
+        let (spending, limits, person) = self.purse(&who.payer);
+        let is_too_expensive = || !spending.has_room(&who.model, limits, person);
+        self.standins.absence(who).or_else(|| is_too_expensive().then_some(Absence::LimitReached))
+    }
+
+    /// Where it is counted what somebody pays, how much that may be, and for whom it is.
+    fn purse<'a>(&'a self, payer: &'a Payer) -> (&'a Spending, Limits, Option<Uuid>) {
+        match payer {
+            Payer::Home(person) => (&self.spending, self.settings.limits(*person), *person),
+            Payer::Person(own) => (&own.spending, own.limits(), None),
+        }
+    }
+
+    /// Asks a model something that takes little thought. Searching the web would tell others what is in the request.
+    async fn ask_once(
+        &self,
+        line: Vec<Candidate>,
+        occasion: &Occasion,
+        request: Request<'_>,
+    ) -> Result<Answered, AskError> {
+        let at_ease =
+            |one: Candidate| Candidate { model: Model { effort: Effort::Low, web_search: false, ..one.model }, ..one };
+        let line: Vec<_> = line.into_iter().map(at_ease).collect();
+        let (who, reply, request) = self.reply_in_turn(&line, occasion, &request).await?;
+        let dollars = hub_ai::cost(&who.model, reply.usage);
+        Ok(Answered { reply, by: who.choice, request, dollars })
     }
 
     /// Asks one after the other until somebody answers, for jobs that nobody watches. When none of them is there, the
@@ -237,7 +383,7 @@ impl Shared {
         let mut failed = HashSet::new();
         let mut problem = AskError::NoModel;
         loop {
-            let absence = |candidate: &Candidate| match failed.contains(&candidate.1.name) {
+            let absence = |candidate: &Candidate| match failed.contains(&candidate.choice.name) {
                 true => Some(Absence::Failed),
                 false => self.absence(candidate),
             };
@@ -256,7 +402,7 @@ impl Shared {
                 Ok((reply, request)) => return Ok((who.clone(), reply, request)),
                 Err(error) => problem = error.into(),
             }
-            failed.insert(who.1.name.clone());
+            failed.insert(who.choice.name.clone());
         }
     }
 
@@ -282,13 +428,11 @@ impl Shared {
         job: &'static str,
         occasion: &Occasion,
         system: &str,
-        question: String,
+        question: Message,
     ) -> Result<String, AskError> {
         const MOST: u32 = 6000;
-        // Whoever goes through the messages of a chat one by one has thought about each of them in the end. Before that, a
-        // small model goes round in circles until it has to stop, and then forgets half of it.
-        let most_thinking = if job == minutes::WORTH_KEEPING { 0 } else { 3000 };
-        let messages = [Message::user(question)];
+        const MOST_THINKING: u32 = 3000;
+        let messages = [question];
         let request = |max_thinking| Request {
             system,
             messages: &messages,
@@ -297,14 +441,14 @@ impl Shared {
             max_thinking: Some(max_thinking),
             ..Request::default()
         };
-        let (who, mut reply, _) = self.reply_in_turn(line, occasion, &request(most_thinking)).await?;
+        let (who, mut reply, _) = self.reply_in_turn(line, occasion, &request(MOST_THINKING)).await?;
         // The others stop by themselves, and asking them again would only cost the same once more.
-        if reply.stop == Stop::Length && who.0.endpoint.is_at_home() && most_thinking > 0 {
-            tracing::info!(model = who.0.name, job, "The model thought for too long, so it answers without");
+        if reply.stop == Stop::Length && who.model.endpoint.is_at_home() {
+            tracing::info!(model = who.model.name, job, "The model thought for too long, so it answers without");
             (reply, _) = self.reply_and_note(&who, occasion, &request(0)).await?;
         }
         if reply.stop == Stop::Length {
-            tracing::warn!(model = who.0.name, job, "The answer was cut off, because the model wrote too much");
+            tracing::warn!(model = who.model.name, job, "The answer was cut off, because the model wrote too much");
             return Err(AskError::CutOff);
         }
         Ok(reply.text().trim().to_owned())
@@ -312,7 +456,7 @@ impl Shared {
 
     /// None until the hub has started.
     fn hands(&self) -> Option<Arc<dyn Hands>> {
-        self.hands.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.hands.read().clone()
     }
 
     fn is_stopping(&self) -> bool {
@@ -323,7 +467,7 @@ impl Shared {
 /// Why [`Agents::ask`] has no answer.
 #[derive(Debug, thiserror::Error)]
 pub enum AskError {
-    #[error("no administrator has chosen an AI yet")]
+    #[error("no AI model is available for this")]
     NoModel,
     #[error(transparent)]
     Ai(#[from] hub_ai::Error),
@@ -339,7 +483,6 @@ struct Inner {
     shared: Arc<Shared>,
     books: PerAccount<Books>,
     private_homes: PrivateHomes,
-    live: Live,
     accounts: Mutex<HashMap<Uuid, Arc<OnceCell<Arc<Account>>>>>,
     /// What the AI says in chats without being asked right then.
     spoken: broadcast::Sender<Spoken>,
@@ -349,48 +492,70 @@ struct Inner {
 
 impl Agents {
     pub fn new(setup: Setup) -> anyhow::Result<Self> {
+        let folder = setup.settings_file.parent().unwrap_or(Path::new("."));
+        let this_computer = match (setup.only_public_web, setup.pretend_web) {
+            (false, _) => ThisComputer::Everything,
+            (true, Some(port)) => ThisComputer::Port(port),
+            (true, None) => ThisComputer::Nothing,
+        };
+        let reach = Reach { this_computer, ..Reach::PUBLIC };
+        let browsers = Browsers::new(setup.browser_folder, reach);
         let shared = Shared {
             era: setup.era,
             spending: Spending::open(setup.settings_file.with_file_name("ai-spending.json")),
+            consents: Consents::open(setup.settings_file.with_file_name("ai-consents.json")),
             seal: Seal::new(setup.safe.clone()),
-            settings: Settings::open(setup.settings_file, setup.safe)?,
+            own: own::Shelf::new(folder, setup.safe.clone(), setup.accounts, !setup.only_public_web)?,
+            settings: Settings::open(setup.settings_file.clone(), setup.safe, settings::OF_THE_HOME)?,
             standins: Standins::default(),
             internet: Internet::new(setup.only_public_web)?,
             engines: Engines::new()?,
-            browsers: Browsers::new(
-                setup.browser_folder,
-                // Tests run their web server on the same computer.
-                Reach { this_computer: !setup.only_public_web, ..Reach::PUBLIC },
-            ),
-            journal: Journal::new(setup.home.clone(), setup.private_homes.clone()),
+            programs: programs::Programs::new(browsers.clone(), setup.libraries),
+            browsers,
+            journal: setup.journal,
             home: Space { home: setup.home, restore_points: setup.restore_points },
             calendar_providers: setup.calendar_providers,
+            linked: setup.linked,
             files: setup.files,
             atlas: setup.atlas,
             has_mail: setup.has_mail,
+            on_levels: setup.on_levels,
+            devices: setup.devices,
+            owners: setup.owners,
+            lending: Lending::open(
+                setup.settings_file.with_file_name("ai-computers.json"),
+                setup.private_homes.circles().clone(),
+            ),
             people: setup.people,
             plugins: setup.plugins,
+            connectors: setup.connectors,
             homes: setup.homes,
             screens: setup.screens,
+            workroom: setup.workroom,
             index: setup.index,
+            source_code: setup.source_code,
             wikis: setup.wikis,
+            to_dos: setup.to_dos,
             notices: setup.notices,
             whereabouts: Whereabouts::new(),
             post: Post::default(),
             hands: Default::default(),
+            live: setup.live,
+            undone: Mutex::default(),
             stopping: AtomicBool::new(false),
         };
         let agents = Self(Arc::new(Inner {
             shared: Arc::new(shared),
             books: setup.databases.each("chats"),
             private_homes: setup.private_homes,
-            live: setup.live,
             accounts: Mutex::default(),
             spoken: broadcast::channel(256).0,
             closing: broadcast::channel(1).0,
         }));
         finds::add_to(&agents.0.shared.index, &agents);
         ideas::add_to(&agents);
+        questions::add_to(&agents);
+        agents.follow_lending();
         Ok(agents)
     }
 
@@ -416,10 +581,11 @@ impl Agents {
 
     /// Stops working for an account that was removed. What is not finished goes on when it is restored.
     pub fn let_go(&self, user: Uuid) {
-        let account = lock(&self.0.accounts).remove(&user).and_then(|cell| cell.get().cloned());
+        let account = self.0.accounts.lock().remove(&user).and_then(|cell| cell.get().cloned());
         if let Some(account) = account {
             // Tools that are running get a moment.
             tokio::spawn(async move {
+                account.hang_up(|_| true);
                 account.stop().await;
                 account.put_browsers_away().await;
             });
@@ -453,7 +619,7 @@ impl Agents {
 
     /// Lets the AI do what people do in the app. For when the hub starts. They are let go when it stops.
     pub fn give_hands(&self, hands: Arc<dyn Hands>) {
-        *self.0.shared.hands.write().unwrap_or_else(|e| e.into_inner()) = Some(hands);
+        *self.0.shared.hands.write() = Some(hands);
     }
 
     /// Everybody who shares where they are and lets the AI know, whenever that changes.
@@ -466,6 +632,18 @@ impl Agents {
         self.0.shared.settings.has_models()
     }
 
+    /// Whether it reads what people write for everyone at home, without being asked.
+    pub fn reads_along(&self) -> bool {
+        self.is_ready() && self.0.shared.settings.household().shared.highest() > Autonomy::OnlyWhenAsked
+    }
+
+    /// Who runs the models that may read something for this person, such as `Anthropic`. Those at home are left out, because
+    /// nothing leaves the home on the way to them.
+    pub async fn sends_to(&self, user: Uuid, person: Uuid) -> anyhow::Result<Vec<String>> {
+        let wishes = self.account(user, person).await?.wishes().await?;
+        Ok(self.0.shared.settings.sends_to(&AiUse::ALL, &wishes))
+    }
+
     /// What all parts of the hub noticed for somebody, the AI among them.
     pub fn notices(&self) -> &Notices {
         &self.0.shared.notices
@@ -476,37 +654,119 @@ impl Agents {
     /// of the owner. When they have chosen a model at home, it stays there. What is easy and comes up often is a small job.
     pub async fn ask_for(
         &self,
-        (user, person): (Uuid, Uuid),
+        who: (Uuid, Uuid),
         is_small: bool,
         occasion: &Occasion,
         system: &str,
         tools: &[ToolDefinition],
         messages: &[Message],
     ) -> Result<Answered, AskError> {
-        // Without knowing what they have chosen, nobody else may see it.
         let what = if is_small { AiUse::Reading } else { AiUse::Assistant };
-        let line = async { anyhow::Ok(self.account(user, person).await?.line_for(what).await?) };
-        let line = line.await.map_err(|error| {
-            tracing::error!("Cannot say which model somebody has chosen: {error:#}");
-            AskError::NoModel
-        })?;
-        // None of this takes much thought. Searching the web would tell others what is in the request.
-        let at_ease = |(model, choice)| (Model { effort: Effort::Low, web_search: false, ..model }, choice);
-        let line: Vec<_> = line.into_iter().map(at_ease).collect();
-        let request = Request { system, tools, messages, job: "part of the hub", ..Request::default() };
-        let ((_, by), reply, request) = self.0.shared.reply_in_turn(&line, occasion, &request).await?;
-        Ok(Answered { reply, by, request })
-    }
-
-    /// One short answer from the model for small jobs, such as a better name for something. None without an AI, or
-    /// when the limit of the owner is reached, so whoever asks needs a way to do without.
-    pub async fn ask_briefly(&self, occasion: &Occasion, system: &str, facts: String) -> Option<String> {
-        self.answer_briefly(self.0.shared.settings.line(AiUse::Small, &Wishes::default()), occasion, system, facts)
+        let line = self.line_for(Some(who), what).await?;
+        self.0
+            .shared
+            .ask_once(line, occasion, Request { system, tools, messages, job: "part of the hub", ..Request::default() })
             .await
     }
 
-    /// Like [`Agents::ask_briefly`], about something that is only for this person. When they have chosen a model at home,
-    /// it stays there.
+    /// The same about photos of `whose`. That is one person, who comes with their account, or a group or everybody at home.
+    /// Nothing is sent unless they have allowed it.
+    pub async fn ask_about_photos(
+        &self,
+        (whose, who): (Whose, Option<(Uuid, Uuid)>),
+        occasion: &Occasion,
+        system: &str,
+        tools: &[ToolDefinition],
+        messages: &[Message],
+    ) -> Result<Answered, AskError> {
+        let line = self.line_that_sees(AiSees::Photos, whose, who).await?;
+        self.0
+            .shared
+            .ask_once(line, occasion, Request { system, tools, messages, job: "photos", ..Request::default() })
+            .await
+    }
+
+    /// Who looks at these photos, and what that costs. None if nobody may, and no price if it costs nothing.
+    pub async fn looks_at_photos(
+        &self,
+        (whose, who): (Whose, Option<(Uuid, Uuid)>),
+    ) -> Option<(AiChoice, Option<Price>)> {
+        let first = self.line_that_sees(AiSees::Photos, whose, who).await.ok()?.into_iter().next()?;
+        Some((first.choice, Price::of(&first.model)))
+    }
+
+    /// The models that may look at something that nobody shows them right now.
+    async fn line_that_sees(
+        &self,
+        what: AiSees,
+        whose: Whose,
+        who: Option<(Uuid, Uuid)>,
+    ) -> Result<Vec<Candidate>, AskError> {
+        let line = self.0.shared.consents.allowed(what, whose, self.line_for(who, what.is_for()).await?);
+        if line.is_empty() { Err(AskError::NoModel) } else { Ok(line) }
+    }
+
+    /// Whether the AI may look at everything of `whose` that there is to ask about. Says nothing about who decides it.
+    async fn may_see(&self, whose: Whose, who: Option<(Uuid, Uuid)>) -> Vec<AiMaySee> {
+        let mut all = Vec::new();
+        // Nobody uploads something for others without choosing them.
+        for what in AiSees::ALL.into_iter().filter(|what| *what != AiSees::Uploads || who.is_some()) {
+            let line = self.line_for(who, what.is_for()).await.unwrap_or_default();
+            let (model, price) = line.into_iter().next().map(|one| (one.choice, Price::of(&one.model))).unzip();
+            let consents = &self.0.shared.consents;
+            let (allowed, asks) = model.as_ref().map_or((false, false), |model| {
+                let allowed = consents.allows(what, whose, model);
+                (allowed, !allowed && consents.answer(what, whose, model).is_none())
+            });
+            let most = match what {
+                AiSees::Photos => price.flatten().map(|_| hub_files::FREELY),
+                AiSees::Uploads | AiSees::Other => None,
+            };
+            let space = match (whose, who) {
+                (_, Some(_)) => Audience::Private,
+                (Some(circle), None) => Audience::Circle(circle),
+                (None, None) => Audience::Home,
+            };
+            all.push(AiMaySee { what, space, model, allowed, asks, yours: true, most });
+        }
+        all
+    }
+
+    /// Lets somebody choose other models. Whoever goes to another provider agrees that it looks at what the last one was
+    /// allowed to look at, because they choose who that is. For everybody else that provider is a new one.
+    async fn choosing<T, E>(
+        &self,
+        (whose, who): (Whose, Option<(Uuid, Uuid)>),
+        person: Uuid,
+        choose: impl Future<Output = Result<T, E>>,
+    ) -> Result<T, E> {
+        let consents = &self.0.shared.consents;
+        let said_yes = |one: &AiMaySee| {
+            one.model.as_ref().is_some_and(|model| consents.answer(one.what, whose, model) == Some(true))
+        };
+        let before: Vec<_> = self.may_see(whose, who).await.into_iter().filter(said_yes).map(|one| one.what).collect();
+        let done = choose.await?;
+        for now in self.may_see(whose, who).await.iter().filter(|one| before.contains(&one.what) && !said_yes(one)) {
+            if let Err(error) = consents.set((now.what, whose), true, now.model.as_ref(), person) {
+                tracing::error!("Cannot keep what the AI may look at, so people are asked again: {error}");
+            }
+        }
+        Ok(done)
+    }
+
+    async fn line_for(&self, who: Option<(Uuid, Uuid)>, what: AiUse) -> Result<Vec<Candidate>, AskError> {
+        let Some((user, person)) = who else { return Ok(self.0.shared.settings.line(what, &Wishes::default())) };
+        let line = async { anyhow::Ok(self.account(user, person).await?.line_for(what).await?) };
+        // Without knowing what they have chosen, nobody else may see it.
+        line.await.map_err(|error| {
+            tracing::error!("Cannot say which model somebody has chosen: {error:#}");
+            AskError::NoModel
+        })
+    }
+
+    /// One short answer from the model for small jobs, such as a better name for something that is only for this person. None
+    /// without an AI, or when the limit of the owner is reached, so whoever asks needs a way to do without. When they have
+    /// chosen a model at home, it stays there.
     pub async fn ask_briefly_for(
         &self,
         (user, person): (Uuid, Uuid),
@@ -515,33 +775,23 @@ impl Agents {
         facts: String,
     ) -> Option<String> {
         let line = self.account(user, person).await.ok()?.line_for(AiUse::Small).await.ok()?;
-        self.answer_briefly(line, occasion, system, facts).await
-    }
-
-    async fn answer_briefly(
-        &self,
-        line: Vec<Candidate>,
-        occasion: &Occasion,
-        system: &str,
-        facts: String,
-    ) -> Option<String> {
         // Searching the web would tell others what is in the request.
-        let alone = |(model, choice)| (Model { web_search: false, ..model }, choice);
+        let alone = |one: Candidate| Candidate { model: Model { web_search: false, ..one.model }, ..one };
         let line: Vec<_> = line.into_iter().map(alone).collect();
-        let answer = self.0.shared.few_words(&line, "few words", occasion, system, facts).await;
+        let answer = self.0.shared.few_words(&line, "few words", occasion, system, Message::user(facts)).await;
         answer.ok().filter(|text| !text.is_empty())
     }
 
     async fn account(&self, user: Uuid, person: Uuid) -> anyhow::Result<Arc<Account>> {
         anyhow::ensure!(!self.0.shared.is_stopping(), "the hub is being switched off");
-        let cell = lock(&self.0.accounts).entry(user).or_default().clone();
+        let cell = self.0.accounts.lock().entry(user).or_default().clone();
         Ok(cell.get_or_try_init(|| self.open(user, WorksFor::Person { user, person })).await?.clone())
     }
 
     /// The AI as the one who looks after the wiki of the family. It works for nobody in particular.
     async fn keeper(&self) -> anyhow::Result<Arc<Account>> {
         anyhow::ensure!(!self.0.shared.is_stopping(), "the hub is being switched off");
-        let cell = lock(&self.0.accounts).entry(FAMILY).or_default().clone();
+        let cell = self.0.accounts.lock().entry(FAMILY).or_default().clone();
         Ok(cell.get_or_try_init(|| self.open(FAMILY, WorksFor::Home)).await?.clone())
     }
 
@@ -552,8 +802,17 @@ impl Agents {
         let circles = self.0.private_homes.circles();
         anyhow::ensure!(circles.is_there(group), "this group is gone");
         let works_for = || WorksFor::Group(Group::new(group, circles.clone()));
-        let cell = lock(&self.0.accounts).entry(group).or_default().clone();
+        let cell = self.0.accounts.lock().entry(group).or_default().clone();
         Ok(cell.get_or_try_init(|| self.open(group, works_for())).await?.clone())
+    }
+
+    /// Whoever looks after what a group shares, or after what everybody at home does. None if there is nothing yet.
+    async fn who_looks_after(&self, group: Option<Uuid>) -> anyhow::Result<Option<Arc<Account>>> {
+        match group {
+            Some(group) => self.keeper_if_needed(group).await,
+            None if self.0.books.is_there(FAMILY).await? => Ok(Some(self.keeper().await?)),
+            None => Ok(None),
+        }
     }
 
     /// The same, as long as there is something to look after. Most groups only share a photo or an event.
@@ -573,10 +832,13 @@ impl Agents {
             WorksFor::Person { person, .. } => Some(person),
             WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
         };
-        let news = self.0.live.listen(id, person);
+        let [news, news_of_connectors] = [(); 2].map(|()| self.0.shared.live.listen(id, person));
         let groups = Groups::new(&works_for, self.0.shared.home.home.clone(), self.0.private_homes.clone());
-        let account = Account::new(works_for, self.0.shared.clone(), books, private, groups, news);
+        let own = person.map(|person| self.0.shared.own.open(id, person)).transpose()?;
+        let account =
+            Account::new(works_for, self.0.shared.clone(), books, private, groups, own, news, news_of_connectors);
         account.load_autonomy().await?;
+        account.note_the_hub().await?;
         account.resume().await?;
         Ok(account)
     }
@@ -586,6 +848,11 @@ impl Agents {
         Ok(self.account(user, person).await?.notify(None, title, text, false).await?)
     }
 
+    /// Somebody has given one of their devices another name.
+    pub async fn devices_renamed(&self, user: Uuid, person: Uuid) -> anyhow::Result<()> {
+        self.account(user, person).await?.names_of_computers().await
+    }
+
     /// Says when somebody has to put money into the account with a provider, or a new key into the settings.
     pub fn troubles(&self) -> watch::Receiver<Option<AiTrouble>> {
         self.0.shared.standins.listen()
@@ -593,25 +860,23 @@ impl Agents {
 
     /// Work that waits for a model tries again, because the owner has changed something about the models.
     async fn go_on_everywhere(&self) -> sqlx::Result<()> {
-        self.0.shared.standins.forget();
+        self.0.shared.standins.forget(None);
         for account in self.opened() {
-            for conversation in account.books.stop_waiting().await? {
-                account.nudge(conversation);
-            }
+            account.go_on().await?;
         }
         Ok(())
     }
 
     /// Everybody who has used the AI since the hub was started.
     fn opened(&self) -> Vec<Arc<Account>> {
-        lock(&self.0.accounts).values().filter_map(|cell| cell.get().cloned()).collect()
+        self.0.accounts.lock().values().filter_map(|cell| cell.get().cloned()).collect()
     }
 
     /// Finishes what only takes a moment. Everything else goes on after the next start.
     pub async fn stop(&self) {
         self.0.shared.stopping.store(true, Ordering::SeqCst);
         let _ = self.0.closing.send(());
-        *self.0.shared.hands.write().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.0.shared.hands.write() = None;
         let accounts = self.opened();
         futures::future::join_all(accounts.iter().map(|account| account.stop())).await;
         // What they remember goes into the books.

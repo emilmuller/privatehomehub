@@ -3,12 +3,14 @@
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
+use hub_homes::Parcel;
 use hub_protocol::{HubKey, chats::*};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{Messages, MessagesError, Result, Sender};
@@ -17,14 +19,24 @@ use crate::{Messages, MessagesError, Result, Sender};
 const TOO_LATE: Duration = Duration::from_secs(5);
 /// What waits for one hub at most.
 const MOST: usize = 500;
+/// As JSON, for what this version cannot look into.
+const LARGEST_UNKNOWN: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Now {
     Writing,
     Signal(NewSignal),
-    Position { share: Uuid, position: NewPosition },
-    PositionEnds { share: Uuid },
+    Position {
+        share: Uuid,
+        position: NewPosition,
+    },
+    PositionEnds {
+        share: Uuid,
+    },
+    /// Something from a newer version. Others in the chat may know what it is, so it is passed on.
+    #[serde(untagged)]
+    Unknown(Value),
 }
 
 impl Now {
@@ -77,7 +89,7 @@ impl Messages {
         if !self.0.homes.is_here(home) {
             return;
         }
-        let mut queues = self.0.between.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut queues = self.0.between.queues.lock();
         let is_busy = queues.contains_key(&home);
         let queue = queues.entry(home).or_default();
         queue.retain(|old| (old.by, old.chat) != (by, chat) || !what.replaces(&old.what));
@@ -93,7 +105,7 @@ impl Messages {
     async fn bring(&self, home: Uuid) {
         loop {
             let next = {
-                let mut queues = self.0.between.queues.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut queues = self.0.between.queues.lock();
                 match queues.get_mut(&home).and_then(VecDeque::pop_front) {
                     Some(next) => next,
                     None => return drop(queues.remove(&home)),
@@ -148,6 +160,12 @@ impl Messages {
                 self.keep_position(by, chat, *share, &position).await?;
             }
             Now::PositionEnds { share } => self.forget_position(by, chat, *share).await?,
+            Now::Unknown(what) => {
+                self.require_member(by, chat).await?;
+                if what.to_string().len() > LARGEST_UNKNOWN {
+                    return Err(MessagesError::bad("This is too large"));
+                }
+            }
         }
         self.pass_on(by, chat, what, Some(from)).await
     }
@@ -180,7 +198,11 @@ impl Messages {
         let what = Now::Position { share, position: NewPosition { for_ai: None, ..position.clone() } };
         let is_passed_on = self.ask_keeper(me, chat, &what).await?;
         self.keep_position(me, chat, share, position).await?;
-        if !is_passed_on { self.pass_on(me, chat, what, None).await } else { Ok(()) }
+        if !is_passed_on {
+            self.pass_on(me, chat, what, None).await?;
+        }
+        self.note_sent(me, chat, Parcel::Location);
+        Ok(())
     }
 
     /// Any device of the person who shares can end it.

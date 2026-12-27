@@ -3,21 +3,31 @@
 use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, EntityId, FontWeight, Role, SharedString, Stateful, Window, div, px};
-use hub_app::HomePeople;
-use hub_client::protocol::screens::{Act, Column, Item, Tag};
+use gpui_kit::{
+    AnyElement, App, Context, Div, EntityId, FontWeight, Pixels, Role, SharedString, Stateful, Window, div, px,
+};
+use hub_app::{HomePeople, stands};
+use hub_client::protocol::{
+    screens::{Act, Color, Column, Item, Tag},
+    search::Named,
+};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Nearby, Reachable, Scrolls, Style, StyledText, Tick, motion::Rise, together,
-    up_and_down,
+    ActiveStyle, Avatar, Button, CARD_EDGE, HomeTile, Icon, LEAST_FACE, LineAbove, Nearby, OnGlass, Reachable, Scrolls,
+    Style, StyledText, Tick, glass, high, in_order, page_width, up_and_down, wide,
 };
 use serde_json::{Map, Value};
 
 use crate::{
     draw::Draw,
     icon,
-    live::Live,
+    live::{Live, OnWidget, Room},
     paint::{ink, paint},
 };
+
+/// How high a row on a widget is, for [`high`], and how large what can be ticked there. Four of them fit a small and a
+/// medium one, and eleven a large one.
+pub const LINE: f32 = 26.;
+pub const LINE_TICK: Pixels = px(17.);
 
 /// Something on its way from one column to another.
 struct Dragged {
@@ -38,10 +48,7 @@ impl Render for Ghost {
             .px(px(14.))
             .py(px(10.))
             .rounded(px(14.))
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.selected_border)
-            .shadow_lg()
+            .on_glass(glass(px(14.)).high(1.6))
             .font_family(style.text_font.clone())
             .text_color(c.text)
             .text_body(&style)
@@ -79,78 +86,217 @@ fn keys(items: &[Item], path: &str) -> Vec<String> {
     keys.collect()
 }
 
-fn tag(tag: &Tag, style: &Style) -> impl IntoElement {
-    let c = &style.colors;
-    let (background, text) = match tag.color {
-        Some(color) => (paint(color, style).opacity(if style.dark { 0.24 } else { 0.15 }), ink(color, style)),
-        None => (c.subtle_hover, c.text_secondary),
-    };
-    div()
-        .flex_none()
-        .px(px(9.))
-        .py(px(2.))
-        .rounded_full()
-        .bg(background)
-        .text_caption(style)
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(text)
-        .child(tag.text.clone())
-}
-
 impl Draw<'_, '_, '_> {
-    pub fn list(&mut self, items: &[Item], title: Option<&str>, path: &str) -> AnyElement {
+    /// The words that stand out in a line. Those that lead somewhere have a light of their own under the pointer. The
+    /// others are only words in a list, as due dates on a Mac are, and labels on a board.
+    fn tags(&mut self, item: &Item, key: &str, are_labels: bool) -> Vec<AnyElement> {
+        let tags = item.tags.iter().enumerate();
+        tags.map(|(number, one)| self.tag(one, &format!("{key} tag {number}"), are_labels)).collect()
+    }
+
+    fn tag(&mut self, tag: &Tag, id: &str, is_label: bool) -> AnyElement {
         let style = self.style.clone();
-        // What is ticked off no longer counts, unless all of it is.
+        let c = &style.colors;
+        let strong = if style.dark { 0.24 } else { 0.15 };
+        let (background, lit, text) = match tag.color {
+            Some(color) => {
+                let light = paint(color, &style);
+                (light.opacity(strong), light.opacity(strong + 0.1), ink(color, &style))
+            }
+            None => (c.subtle_hover, c.selected, c.text_secondary),
+        };
+        let sign = tag.icon.as_deref().map(|name| icon(name).size(px(13.)).text_color(text));
+        let words = div().min_w_0().truncate().child(tag.text.clone());
+        let shape = div()
+            .id(SharedString::from(id.to_owned()))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(5.))
+            .max_w(px(200.))
+            .text_caption(&style)
+            .text_color(text)
+            .when(is_label || tag.press.is_some(), |this| {
+                this.px(px(9.)).py(px(2.)).rounded_full().bg(background).font_weight(FontWeight::MEDIUM)
+            })
+            .children(sign)
+            .child(words);
+        let Some(press) = tag.press.clone() else { return shape.into_any_element() };
+        shape
+            .role(Role::Link)
+            .aria_label(tag.text.clone())
+            .cursor_pointer()
+            .hover(move |this| this.bg(lit))
+            .reachable(self.cx)
+            .on_click(self.cx.listener(move |page, _, window, cx| {
+                // The line it is in does something else.
+                cx.stop_propagation();
+                page.press(&press, Map::new(), window, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// A list on a widget: only what matters of each item, in one line.
+    fn lines(&mut self, items: &[Item], title: Option<&str>, path: &str) -> AnyElement {
+        let style = self.style.clone();
+        let is_narrow = self.page.widget().is_some_and(OnWidget::is_narrow);
+        let has_faces = !is_narrow && items.iter().any(|item| item.person.is_some() || !item.people.is_empty());
+        // All of them are equally high, and with faces as many as fit share the room, so that none is cut in half.
+        let line_high = self.page.widget().filter(|_| has_faces).map_or(high(LINE), |widget| {
+            let room = HomeTile::inside(widget.room).height;
+            let count = (room / high(LINE).max(LEAST_FACE + px(3.))).floor().max(1.);
+            (room / count).floor()
+        });
+        let mut lines = Vec::new();
+        for (item, key) in items.iter().zip(keys(items, path)) {
+            let line = self.line(item, &key, is_narrow).h(line_high);
+            lines.push((key, line.into_any_element()));
+        }
+        let head = title.map(|title| {
+            let title = div().truncate().child(title.to_owned());
+            div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).pt(px(4.)).child(title)
+        });
+        let id = SharedString::from(format!("{path} lines"));
+        div().flex().flex_col().w_full().children(head).child(in_order(id, px(0.), lines)).into_any_element()
+    }
+
+    fn line(&mut self, item: &Item, key: &str, is_narrow: bool) -> Stateful<Div> {
+        let style = self.style.clone();
+        let c = &style.colors;
+        let checked = item.checked.map(|checked| self.page.ticked.get(key).copied().unwrap_or(checked));
+        let done = checked == Some(true);
+        let loud = item.tags.iter().filter_map(|tag| tag.color).find(|color| *color != Color::Gray);
+        // Where a tag has no room, the box says that there is one.
+        let edge = loud.filter(|_| is_narrow).map_or(c.text.opacity(0.7), |color| ink(color, &style));
+        let tick =
+            self.tick(item, checked, key).map(|tick| tick.size(LINE_TICK).colors(edge, c.accent_ground, c.on_accent));
+        let icon = item.icon.as_deref().filter(|_| tick.is_none()).map(|name| {
+            icon(name).size(px(16.)).text_color(item.color.map_or(c.accent_text, |color| ink(color, &style)))
+        });
+        let dot = item.color.filter(|_| tick.is_none() && icon.is_none());
+        let dot = dot.map(|color| div().flex_none().size(px(8.)).rounded_full().bg(paint(color, &style)));
+        let title = div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_body(&style)
+            .when(done, |this| this.text_color(c.text_tertiary).line_through())
+            .child(item.title.clone());
+        let tags = item.tags.iter().filter(|_| !is_narrow && !done).map(|tag| {
+            let color = tag.color.filter(|color| *color != Color::Gray);
+            let color = color.map_or(c.text_secondary, |color| ink(color, &style));
+            div().flex_none().max_w(px(120.)).truncate().text_caption(&style).text_color(color).child(tag.text.clone())
+        });
+        let end = item.end.clone().map(|end| {
+            div().flex_none().max_w(px(120.)).truncate().text_caption(&style).text_color(c.text_secondary).child(end)
+        });
+        let faces = item.person.iter().chain(&item.people).take(if is_narrow { 0 } else { 2 });
+        let faces = faces.map(|name| Avatar::new(name.clone()).of(HomePeople::called(name, self.cx)).size(LEAST_FACE));
+        let faces: Vec<_> = faces.collect();
+        let seen = self.page.shows_row(key);
+        let line = div()
+            .id(SharedString::from(key.to_owned()))
+            .relative()
+            .flex()
+            .items_center()
+            .w_full()
+            .gap(px(10.))
+            .rounded(px(8.))
+            .children(seen)
+            .children(tick)
+            .children(icon)
+            .children(dot)
+            .child(title)
+            .children(tags.collect::<Vec<_>>())
+            .children(end)
+            .children(
+                (!faces.is_empty())
+                    .then(|| div().flex().flex_none().gap(px(3.)).when(done, |this| this.opacity(0.5)).children(faces)),
+            );
+        self.pressable(line, &item.title, item.press.as_ref())
+    }
+
+    pub fn list(&mut self, items: &[Item], title: Option<&str>, path: &str) -> AnyElement {
+        if self.page.room() == Room::Widget {
+            return self.lines(items, title, path);
+        }
+        let style = self.style.clone();
+        // What is ticked off no longer counts, unless all of it is, and then a tick says so.
         let open = items.iter().filter(|item| item.checked != Some(true)).count();
-        let count = if open == 0 { items.len() } else { open };
+        let is_done = open == 0 && !items.is_empty();
+        let count = if is_done { items.len() } else { open };
         let head = title.map(|title| {
             div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .px(px(20.))
-                .pt(px(15.))
-                .pb(px(4.))
-                .text_caption(&style)
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title.to_owned())
-                .child(div().text_color(style.colors.text_disabled).child(count.to_string()))
+                .px(CARD_EDGE)
+                .pt(px(6.))
+                .child(div().text_strong(&style).child(title.to_owned()))
+                .child(
+                    div()
+                        .text_body(&style)
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .text_color(style.colors.text_tertiary)
+                        .children(is_done.then(|| Icon::Check.size(px(12.)).text_color(style.colors.added)))
+                        .child(count.to_string()),
+                )
         });
-        let has_head = head.is_some();
-        let has_people = items.iter().any(|item| item.person.is_some() || !item.people.is_empty());
+        let faces = items.iter().map(|item| shown_faces(people_of(item).count())).max().unwrap_or_default();
         let mut rows = Vec::new();
         for (number, (item, key)) in items.iter().zip(keys(items, path)).enumerate() {
-            let row = self.row(item, &key, has_people);
-            let line = div()
-                .w_full()
-                .when(number > 0 && !has_head, |this| this.border_t_1().border_color(style.colors.divider))
-                .when(number > 0 && has_head, |this| this.border_t_1().border_color(style.colors.divider.opacity(0.04)))
-                .child(row);
-            rows.push(line.rise(SharedString::from(format!("{key} rises")), number.min(8)));
+            let row = self.row(item, &key, faces);
+            rows.push((key, div().w_full().when(number > 0, |this| this.line_above(&style)).child(row)));
         }
-        self.sheet(div().flex().flex_col().w_full().py(px(5.)).children(head).children(rows), path)
+        let rows = (!rows.is_empty())
+            .then(|| self.sheet(div().flex().flex_col().w_full().child(in_order("items", px(0.), rows)), path));
+        div().flex().flex_col().w_full().gap(px(8.)).children(head).children(rows).into_any_element()
     }
 
-    fn row(&mut self, item: &Item, key: &str, has_people: bool) -> AnyElement {
+    /// `faces` is how many there are in front of the row that has the most of them.
+    fn row(&mut self, item: &Item, key: &str, faces: usize) -> AnyElement {
         let style = self.style.clone();
         let c = &style.colors;
         let checked = item.checked.map(|checked| self.page.ticked.get(key).copied().unwrap_or(checked));
         let done = checked == Some(true);
         let group = SharedString::from(format!("{key} row"));
-        let buttons = self.small_buttons(item, key, &group);
+        // What leads somewhere has to stay when the pointer comes.
+        let is_link = item.tags.iter().map(|tag| tag.press.is_some());
+        let (links, tags): (Vec<_>, Vec<_>) =
+            is_link.zip(self.tags(item, key, false)).partition(|(is_link, _)| *is_link);
+        let end = item.end.clone().map(|end| div().text_body(&style).text_color(c.text_secondary).child(end));
+        let mut ends: Vec<_> = self.paperclip(item).into_iter().collect();
+        ends.extend(tags.into_iter().map(|(_, tag)| tag));
+        ends.extend(end.map(IntoElement::into_any_element));
+        // Where there is little room, the buttons take the place of what stands there otherwise, not of the title.
+        let is_narrower = |width| self.page.room() != Room::Page || page_width(self.window, self.cx) < wide(width);
+        let (is_narrow, takes_links) = (is_narrower(560.), !is_narrower(720.));
+        let at_rest = (is_narrow && !item.buttons.is_empty() && !ends.is_empty())
+            .then(|| div().flex().items_center().gap(px(14.)).children(ends.drain(..)));
+        let buttons = self.small_buttons(item, key, &group, at_rest);
+        let text = item.text.clone().map(|text| div().min_w_0().text_caption(&style).truncate().child(text));
+        // They would leave no room for the title.
+        let (below, beside) = if takes_links { (vec![], links) } else { (links, vec![]) };
+        let has_more = text.is_some() || !below.is_empty();
         let row = div()
             .id(SharedString::from(key.to_owned()))
             .group(group)
             .flex()
             .items_center()
-            .gap(px(14.))
-            .min_h(px(if item.text.is_some() { 62. } else { 50. }))
-            .mx(px(6.))
-            .px(px(14.))
-            .rounded(px(12.))
-            .py(px(8.))
+            .gap(px(12.))
+            .min_h(px(if has_more { 54. } else { 42. }))
+            // The light under the pointer keeps away from the edges.
+            .m(ROOM)
+            .px(CARD_EDGE - ROOM)
+            .rounded(style.metrics.card_radius - ROOM)
+            .py(px(4.))
             .children(self.tick(item, checked, key))
-            .children(front(item, done, &style, self.cx).or_else(|| has_people.then(|| nobody(&style))))
+            .children(front(item, done, &style, self.cx).or_else(|| (faces > 0).then(|| nobody(&style))).map(|front| {
+                // All titles begin at the same place.
+                div().flex().flex_none().when(faces > 0, |this| this.w(width_of(faces))).child(front)
+            }))
             .child(
                 div()
                     .flex()
@@ -159,14 +305,40 @@ impl Draw<'_, '_, '_> {
                     .min_w_0()
                     .gap(px(1.))
                     .child(title(item, done, &style).truncate())
-                    .children(item.text.clone().map(|text| div().text_caption(&style).truncate().child(text))),
+                    .when(has_more, |this| {
+                        this.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .min_w_0()
+                                .children(text)
+                                .children(below.into_iter().map(|(_, link)| link)),
+                        )
+                    }),
             )
             .children(buttons)
-            .children(item.tags.iter().map(|one| tag(one, &style)).collect::<Vec<_>>())
-            .children(
-                item.end.clone().map(|end| div().flex_none().text_body(&style).text_color(c.text_secondary).child(end)),
-            );
+            .children(beside.into_iter().map(|(_, link)| link))
+            .children(ends.into_iter().map(|end| div().flex_none().child(end)));
         self.pressable(row, &item.title, item.press.as_ref()).into_any_element()
+    }
+
+    /// Says how many things are attached to what it stands for, if there are any.
+    fn paperclip(&mut self, item: &Item) -> Option<AnyElement> {
+        let there = stands(&Named::thing(item.attachments?), self.cx)??;
+        let color = self.style.colors.text_tertiary;
+        (there.attachments > 0).then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(3.))
+                .text_caption(&self.style)
+                .text_color(color)
+                .child(Icon::Attach.size(px(13.)).text_color(color))
+                .child(there.attachments.to_string())
+                .into_any_element()
+        })
     }
 
     /// Lets the whole of it be pressed. `name` is what a screen reader says.
@@ -184,15 +356,22 @@ impl Draw<'_, '_, '_> {
     fn tick(&mut self, item: &Item, checked: Option<bool>, key: &str) -> Option<Tick> {
         let tick = Tick::new(SharedString::from(format!("{key} tick")), item.title.clone(), checked?);
         let Some(check) = item.check.clone() else { return Some(tick) };
-        let key = key.to_owned();
+        let (key, uncheck) = (key.to_owned(), item.uncheck.clone());
         let change = self.cx.listener(move |page, on: &bool, window, cx| {
-            page.tick(key.clone(), *on, &check, window, cx);
+            let act = uncheck.as_ref().filter(|_| !on).unwrap_or(&check);
+            page.tick(key.clone(), *on, act, window, cx);
         });
         Some(tick.on_change(move |on, window, cx| change(&on, window, cx)))
     }
 
-    /// They stay out of the way until somebody is there.
-    fn small_buttons(&mut self, item: &Item, key: &str, group: &SharedString) -> Option<AnyElement> {
+    /// They stay out of the way until somebody is there. `at_rest` stands in their place until then.
+    fn small_buttons(
+        &mut self,
+        item: &Item,
+        key: &str,
+        group: &SharedString,
+        at_rest: Option<Div>,
+    ) -> Option<AnyElement> {
         if item.buttons.is_empty() {
             return None;
         }
@@ -210,7 +389,8 @@ impl Draw<'_, '_, '_> {
             });
         }
         let id = SharedString::from(format!("{key} buttons"));
-        Some(div().my(px(-4.)).child(Nearby::new(id, group.clone()).children(drawn)).into_any_element())
+        let buttons = Nearby::new(id, group.clone()).instead_of(at_rest).children(drawn);
+        Some(div().flex_none().my(px(-4.)).child(buttons).into_any_element())
     }
 
     pub fn board(&mut self, columns: &[Column], path: &str) -> AnyElement {
@@ -236,9 +416,9 @@ impl Draw<'_, '_, '_> {
         let style = self.style.clone();
         let c = &style.colors;
         let mut cards = Vec::new();
-        for (number, (item, key)) in column.items.iter().zip(keys(&column.items, "board")).enumerate() {
+        for (item, key) in column.items.iter().zip(keys(&column.items, "board")) {
             let card = self.on_board(item, &key);
-            cards.push(div().w_full().child(card).rise(SharedString::from(format!("{path} {key} rises")), number));
+            cards.push((key, card));
         }
         let is_empty = cards.is_empty();
         let color = column.color.map(|color| paint(color, &style));
@@ -261,7 +441,7 @@ impl Draw<'_, '_, '_> {
             .gap(px(8.))
             .p(px(12.))
             .child(head)
-            .children(cards)
+            .child(in_order("cards", px(8.), cards))
             .when(is_empty, |this| {
                 this.child(
                     div()
@@ -305,18 +485,22 @@ impl Draw<'_, '_, '_> {
         let checked = item.checked.map(|checked| self.page.ticked.get(key).copied().unwrap_or(checked));
         let done = checked == Some(true);
         let group = SharedString::from(format!("{key} card"));
-        let buttons = self.small_buttons(item, key, &group);
-        let foot = (!item.tags.is_empty() || item.end.is_some() || buttons.is_some()).then(|| {
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.))
-                .children(item.tags.iter().map(|one| tag(one, &style)).collect::<Vec<_>>())
-                .child(div().flex_1())
-                .children(buttons)
-                .children(item.end.clone().map(|end| div().text_caption(&style).child(end)))
-        });
+        let buttons = self.small_buttons(item, key, &group, None);
+        let tags = self.tags(item, key, true);
+        let paperclip = self.paperclip(item);
+        let foot =
+            (!item.tags.is_empty() || paperclip.is_some() || item.end.is_some() || buttons.is_some()).then(|| {
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.))
+                    .children(tags)
+                    .children(paperclip)
+                    .child(div().flex_1())
+                    .children(buttons)
+                    .children(item.end.clone().map(|end| div().text_caption(&style).child(end)))
+            });
         let card = div()
             .id(SharedString::from(key.to_owned()))
             .group(group)
@@ -365,37 +549,68 @@ impl Draw<'_, '_, '_> {
 
 fn title(item: &Item, done: bool, style: &Style) -> Div {
     let c = &style.colors;
-    div()
-        .text_body(style)
-        .font_weight(FontWeight::MEDIUM)
-        .when(done, |this| this.text_color(c.text_tertiary).line_through())
-        .child(item.title.clone())
+    div().text_body(style).when(done, |this| this.text_color(c.text_tertiary).line_through()).child(item.title.clone())
+}
+
+const FACE: Pixels = LEAST_FACE;
+/// How far each lies over the one before.
+const OVER: Pixels = px(9.);
+/// How many there are at most. A number says how many more there are.
+const MOST: usize = 2;
+
+/// Those whose it is.
+fn people_of(item: &Item) -> impl Iterator<Item = &String> {
+    item.person.iter().chain(&item.people)
+}
+
+/// How many places are taken by the faces of this many people, with the number of the others.
+fn shown_faces(people: usize) -> usize {
+    if people > MOST { MOST + 1 } else { people }
+}
+
+/// How wide that is.
+fn width_of(faces: usize) -> Pixels {
+    FACE + (FACE - OVER) * faces.saturating_sub(1) as f32
 }
 
 /// Stands where the others have a portrait, so that all titles begin at the same place.
 fn nobody(style: &Style) -> AnyElement {
-    let ring = div().flex_none().size(px(30.)).rounded_full().border_1().border_dashed();
+    let ring = div().flex_none().size(FACE).rounded_full().border_1().border_dashed();
     ring.border_color(style.colors.text_disabled.opacity(0.6)).into_any_element()
 }
+
+/// Between the edges of a row and what lights up in it.
+const ROOM: Pixels = px(3.);
 
 /// What an item is recognised by: those whose it is, an icon, or a colour.
 fn front(item: &Item, done: bool, style: &Style, cx: &App) -> Option<AnyElement> {
     let c = &style.colors;
     let tint = item.color.map_or(c.accent_text, |color| ink(color, style));
     let face = |name: &String| Avatar::new(name.clone()).of(HomePeople::called(name, cx));
-    let people: Vec<&String> = item.person.iter().chain(&item.people).collect();
-    let drawn = if let [first, second, ..] = people[..] {
-        together(face(first), face(second), px(30.), c.card).into_any_element()
-    } else if let [only] = people[..] {
-        face(only).size(px(30.)).into_any_element()
+    let people: Vec<&String> = people_of(item).collect();
+    let drawn = if !people.is_empty() {
+        // A line in the color of what is behind them parts each from the one before.
+        let place = |index: usize| {
+            let edge = px(if index > 0 { 2. } else { 0. });
+            div().flex_none().when(index > 0, |this| this.ml(-OVER - edge)).p(edge).rounded_full().bg(c.card)
+        };
+        let faces = people.iter().take(MOST).enumerate();
+        let faces = faces.map(|(index, name)| place(index).child(face(name).size(FACE)));
+        let more = people.len().checked_sub(MOST).filter(|more| *more > 0).map(|more| {
+            let more = div().text_caption(style).child(format!("+{more}"));
+            let more =
+                div().flex().items_center().justify_center().size(FACE).rounded_full().bg(c.subtle_hover).child(more);
+            place(MOST).child(more)
+        });
+        div().flex().items_center().children(faces.collect::<Vec<_>>()).children(more).into_any_element()
     } else if let Some(name) = &item.icon {
         div()
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(34.))
-            .rounded(px(11.))
+            .size(FACE)
+            .rounded(px(7.))
             .bg(item
                 .color
                 .map_or(c.subtle_hover, |color| paint(color, style).opacity(if style.dark { 0.24 } else { 0.15 })))

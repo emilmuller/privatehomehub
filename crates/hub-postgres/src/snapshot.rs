@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     fs, io,
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -75,11 +76,14 @@ fn add_folder<W: Write>(archive: &mut tar::Builder<W>, from: &Path, to: &Path, t
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         entries => entries?,
     };
+    let entries = entries.collect::<io::Result<Vec<_>>>()?;
+    let names = entries.iter().map(|entry| entry.file_name().into_string());
+    let unlogged: HashSet<String> =
+        names.flatten().filter_map(|name| Some(name.strip_suffix("_init")?.to_owned())).collect();
     for entry in entries {
-        let entry = entry?;
         let name = entry.file_name();
         let name = name.to_str().context("PostgreSQL only uses plain names")?;
-        if name.starts_with("pgsql_tmp") || (top && LEFT_OUT.contains(&name)) {
+        if name.starts_with("pgsql_tmp") || (top && LEFT_OUT.contains(&name)) || is_emptied(name, &unlogged) {
             continue;
         }
         let kind = match entry.file_type() {
@@ -93,6 +97,13 @@ fn add_folder<W: Write>(archive: &mut tar::Builder<W>, from: &Path, to: &Path, t
         }
     }
     Ok(())
+}
+
+/// Whether this is what an unlogged table holds. PostgreSQL empties these whenever it starts from a copy, so all it needs is
+/// the file that says how an empty one looks.
+fn is_emptied(name: &str, unlogged: &HashSet<String>) -> bool {
+    let table = name.split(['.', '_']).next().unwrap_or(name);
+    unlogged.contains(table) && !name.ends_with("_init")
 }
 
 /// The file may grow, shrink or vanish at any moment.
@@ -114,4 +125,25 @@ fn add_bytes<W: Write>(archive: &mut tar::Builder<W>, to: &Path, content: &[u8])
     header.set_mode(0o600);
     header.set_size(content.len() as u64);
     archive.append_data(&mut header, to, content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_is_unlogged_is_left_out() {
+        let unlogged = HashSet::from(["16401".to_owned()]);
+        for (name, leaves) in [
+            ("16401", true),
+            ("16401.1", true),
+            ("16401_fsm", true),
+            ("16401_init", false),
+            ("164010", false),
+            ("16402", false),
+            ("PG_VERSION", false),
+        ] {
+            assert_eq!(is_emptied(name, &unlogged), leaves, "{name}");
+        }
+    }
 }

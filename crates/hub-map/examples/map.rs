@@ -43,11 +43,11 @@ fn main() {
         let picture = RgbaImage::from_raw(picture.width, picture.height, picture.pixels).unwrap();
         imageops::replace(&mut all, &picture, (x * 1.5).round() as i64, (y * 1.5).round() as i64);
     }
-    let fonts = concat!(env!("CARGO_MANIFEST_DIR"), "/../hub-ui/fonts/Onest-");
+    let fonts = concat!(env!("CARGO_MANIFEST_DIR"), "/../hub-ui/fonts/Inter-");
     let font = |name: &str| -> &'static [u8] { fs::read(format!("{fonts}{name}.ttf")).unwrap().leak() };
     let letters = Lettering::new(font("Medium"), font("SemiBold")).unwrap();
     let start = Instant::now();
-    let names = labels(&map, &frame, &letters, &palette).unwrap();
+    let names = labels(&map, &frame, &letters, &palette, &[]).unwrap();
     println!("{} sights", names.sights.len());
     let names = names.picture;
     println!("names in {:?}", start.elapsed());

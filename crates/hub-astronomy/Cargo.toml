@@ -10,6 +10,7 @@ publish.workspace = true
 astro-rust.workspace = true
 hub-dates.workspace = true
 hub-protocol.workspace = true
+hub-words.workspace = true
 jiff.workspace = true
 
 [lints]

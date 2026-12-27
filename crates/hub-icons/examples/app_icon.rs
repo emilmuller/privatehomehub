@@ -1,7 +1,7 @@
 //! Writes the icon of the Windows programs, with a drawing of its own for every size that Windows asks for:
 //! `cargo run -p hub-icons --example app_icon`. Run it again after a change to `homehub` in the drawings.
 
-use hub_icons::{Layer, Lead};
+use hub_icons::Look;
 use resvg::{
     tiny_skia::{Pixmap, Transform},
     usvg::{Options, Tree},
@@ -12,7 +12,9 @@ const SIZES: [u32; 16] = [16, 20, 24, 28, 30, 32, 36, 40, 48, 56, 60, 64, 72, 80
 
 fn main() {
     let pictures = SIZES.map(|size| {
-        let svg = hub_icons::svg("homehub", size, Layer::Colors(Lead::default())).expect("the app has an icon");
+        // On the taskbar and in lists every pixel counts. Larger ones have room for a shadow.
+        let air = if size <= 32 { 0. } else { 0.045 };
+        let svg = hub_icons::app_svg("homehub", size, Look::Default, air).expect("the app has an icon");
         let tree = Tree::from_str(&svg, &Options::default()).expect("it is an SVG");
         let mut picture = Pixmap::new(size, size).expect("it has a size");
         resvg::render(&tree, Transform::identity(), &mut picture.as_mut());

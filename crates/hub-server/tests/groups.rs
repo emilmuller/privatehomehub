@@ -5,26 +5,27 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    TestHub, database, family_with_leo,
+    TestHub, connect, database, family_with_leo, form,
     friends::{until, upload},
-    refusal,
+    refusal, role,
 };
 use futures::{Stream, StreamExt};
 use hub_client::{
-    Session,
+    Error, Hub as FoundHub, Session,
     protocol::{
-        Audience, ChangeFile, Changed, Circle, Destination, NewAlbum, NewFolder, NewPlace, ProblemCode, SavePlace,
+        Audience, ChangeFile, Changed, Chosen, Circle, Destination, HubLink, NewAlbum, NewFolder, NewPlace,
+        ProblemCode, SavePlace,
         calendar::*,
         changes::Change,
         contacts::Contact,
-        homes::{ALBUMS, CALENDARS, FILES, SCREENS, THINGS},
+        homes::{ALBUMS, CALENDARS, CONTACTS, FILES, SCREENS, THINGS, WIKI},
         screens::{Doing, Look, Part, Touch},
         search::Find,
         wiki::{NewWikiMemo, SaveWikiPage},
     },
 };
 use jiff::civil::date;
-use serde_json::{Map, json};
+use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -58,7 +59,7 @@ fn event(calendar: Uuid, title: &str) -> EventDetails {
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: vec![],
-        about: vec![],
+        guests: None,
         meeting: None,
     }
 }
@@ -117,6 +118,7 @@ async fn nobody_else_notices_a_surprise() {
         name: "What Leo wants".into(),
         about: "Ideas for presents".into(),
         always: false,
+        applies_to: None,
         private: false,
         text: "A telescope, the red one.".into(),
         version: 0,
@@ -187,7 +189,7 @@ async fn nobody_else_notices_a_surprise() {
         refusal(leo.album(album.id, 0).await.unwrap_err()),
         refusal(leo.files(of, None, 0).await.unwrap_err()),
         refusal(leo.wiki_page(of, page).await.unwrap_err()),
-        refusal(leo.forget_wiki_memo(of, memo.id).await.unwrap_err()),
+        refusal(leo.delete_wiki_memo(of, memo.id).await.unwrap_err()),
         refusal(leo.add_calendar(&calendar("Mine", of)).await.unwrap_err()),
         refusal(leo.create_folder(&folder).await.unwrap_err()),
         refusal(leo.change_circle(circle.id, "Us".into(), vec![anna_id]).await.unwrap_err()),
@@ -231,8 +233,14 @@ async fn whoever_leaves_a_group_sees_nothing_of_it_at_once() {
     let matches = leo.add_calendar(&calendar("Matches", of)).await.unwrap();
     leo.add_event(&event(matches.id, "Final")).await.unwrap();
     let plan = upload(&leo, of, "plan.txt", b"Four four two").await;
-    let spot =
-        NewPlace { name: "Football field".into(), address: "Harbour Park".into(), latitude: 55.7, longitude: 12.6 };
+    let spot = NewPlace {
+        name: "Football field".into(),
+        address: "Harbour Park".into(),
+        latitude: 55.7,
+        longitude: 12.6,
+        icon: None,
+        country: None,
+    };
     leo.save_place(&SavePlace { audience: of, place: spot }).await.unwrap();
     assert_eq!(emil.saved_places().await.unwrap().len(), 1);
     assert_eq!(anna.saved_places().await.unwrap().len(), 0);
@@ -269,6 +277,141 @@ async fn whoever_leaves_a_group_sees_nothing_of_it_at_once() {
     let _hub = hub.restart().await;
     assert!(sees_calendar(&leo, matches.id).await && !sees_calendar(&emil, matches.id).await);
     assert_eq!(anna.circles().await.unwrap()[0].people.len(), 2);
+}
+
+async fn is_told(session: &Session, title: &str) {
+    let is_told =
+        || async { session.ai().notifications().await.unwrap().iter().any(|told| told.title == title).then_some(()) };
+    until(title, is_told).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_group_can_be_restored() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let (anna_id, leo_id) = (person(&anna).await, person(&leo).await);
+    let Circle { id, .. } = emil.choose_people(Some("Boat".into()), vec![anna_id]).await.unwrap();
+    let of = Audience::Circle(id);
+    is_told(&anna, "Emil Müller added you to the group “Boat”").await;
+    let trips = anna.add_calendar(&calendar("Trips", of)).await.unwrap();
+    let map = upload(&emil, of, "map.txt", b"Past the lighthouse, then left").await;
+
+    let unnamed = emil.choose_people(None, vec![anna_id]).await.unwrap();
+    assert_eq!(refusal(emil.delete_circle(unnamed.id).await.unwrap_err()), ProblemCode::Refused);
+    assert_eq!(refusal(leo.delete_circle(id).await.unwrap_err()), ProblemCode::NotFound);
+
+    // It is gone for both of them at once, and their search does not find it either.
+    anna.delete_circle(id).await.unwrap();
+    is_told(&emil, "Anna deleted the group “Boat”").await;
+    for session in [&emil, &anna] {
+        assert!(session.circles().await.unwrap().iter().all(|circle| circle.id != id));
+        assert!(!sees_calendar(session, trips.id).await);
+        assert_eq!(refusal(session.file(map.id).await.unwrap_err()), ProblemCode::NotFound);
+        assert_eq!(finds(session, "lighthouse").await, [] as [&str; 0]);
+    }
+    let name = emil.choose_people(Some("Boat".into()), vec![leo_id]).await.unwrap();
+
+    // Only those who were in it know of it, also after the hub has started again.
+    let hub = hub.restart().await;
+    assert_eq!(leo.deleted_circles().await.unwrap(), []);
+    assert_eq!(refusal(leo.restore_circle(id).await.unwrap_err()), ProblemCode::NotFound);
+    let deleted = emil.deleted_circles().await.unwrap();
+    assert_eq!((deleted.len(), deleted[0].circle.id, deleted[0].by), (1, id, anna_id));
+
+    // Nobody would know which of two with the same name is which.
+    assert_eq!(refusal(emil.restore_circle(id).await.unwrap_err()), ProblemCode::Refused);
+    emil.change_circle(name.id, "Canoe".into(), name.people).await.unwrap();
+    emil.restore_circle(id).await.unwrap();
+    assert_eq!(emil.deleted_circles().await.unwrap(), []);
+    assert!(sees_calendar(&anna, trips.id).await);
+    assert_eq!(anna.file(map.id).await.unwrap().name, "map.txt");
+    drop(hub);
+}
+
+fn chosen(groups: &[Uuid], people: &[Uuid]) -> Chosen {
+    Chosen { groups: groups.iter().copied().collect(), people: people.iter().copied().collect() }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn groups_and_people_share_something_together() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let ida = emil.add_person("Ida").await.unwrap();
+    let link: HubLink = emil.invite(ida.id, false).await.unwrap().link.parse().unwrap();
+    let ida = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("ida", "Ida", "red kites")).await.unwrap();
+    let [emil_id, anna_id, leo_id, ida_id] =
+        [person(&emil).await, person(&anna).await, person(&leo).await, person(&ida).await];
+    let football = emil.choose_people(Some("Football".into()), vec![leo_id]).await.unwrap().id;
+    let parents = emil.choose_people(Some("Parents".into()), vec![anna_id]).await.unwrap().id;
+
+    // Emil is in the group already, and so is Leo.
+    let together = emil.choose(chosen(&[football], &[emil_id, leo_id, anna_id])).await.unwrap();
+    let everyone = |mut people: Vec<Uuid>| {
+        people.sort();
+        people
+    };
+    assert_eq!((together.name.as_ref(), &together.groups, &together.besides), (None, &vec![football], &vec![anna_id]));
+    assert_eq!(together.people, everyone(vec![emil_id, leo_id, anna_id]));
+    assert_eq!(leo.choose(chosen(&[football], &[anna_id])).await.unwrap().id, together.id, "there is only one of it");
+    assert_eq!(emil.choose(chosen(&[football], &[leo_id])).await.unwrap().id, football, "this is only the group");
+    let people = emil.choose_people(None, vec![anna_id, leo_id]).await.unwrap();
+    assert_ne!(people.id, together.id, "these stay the same whoever joins the group");
+
+    // Anna sees who is in it, and does not learn that they are a group.
+    let of_anna = anna.circles().await.unwrap();
+    let as_anna = of_anna.iter().find(|circle| circle.id == together.id).unwrap();
+    assert_eq!((&as_anna.people, as_anna.groups.len(), as_anna.besides.len()), (&together.people, 0, 0));
+    assert!(as_anna.can_grow && !together.can_grow, "somebody can come in whom Anna has no say about");
+    assert!(!serde_json::to_string(&of_anna).unwrap().contains(&football.to_string()));
+    assert_eq!(refusal(anna.choose(chosen(&[football], &[])).await.unwrap_err()), ProblemCode::NotFound);
+
+    let of = Audience::Circle(together.id);
+    let songs = upload(&emil, of, "songs.txt", "Olé olé olé".as_bytes()).await;
+    assert_eq!(anna.file(songs.id).await.unwrap().space, of);
+    assert_eq!(leo.file(songs.id).await.unwrap().space, of);
+    assert_eq!(refusal(ida.file(songs.id).await.unwrap_err()), ProblemCode::NotFound);
+
+    // Whoever comes into the group sees it from then on, and hears of it.
+    let mut to_ida = Box::pin(ida.changes());
+    quiet(&mut to_ida).await;
+    leo.change_circle(football, "Football".into(), vec![emil_id, leo_id, ida_id]).await.unwrap();
+    assert_eq!(hears_something(&mut to_ida, Duration::from_secs(5)).await, Some(Changed::EVERYTHING));
+    assert_eq!(ida.file(songs.id).await.unwrap().space, of);
+    assert_eq!(now_of(&anna, together.id).await.people.len(), 4);
+    // Whoever leaves does not, unless they are in it in another way.
+    leo.change_circle(football, "Football".into(), vec![leo_id, anna_id]).await.unwrap();
+    assert_eq!(refusal(ida.file(songs.id).await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(refusal(emil.file(songs.id).await.unwrap_err()), ProblemCode::NotFound);
+    let as_leo = now_of(&leo, together.id).await;
+    assert_eq!((as_leo.groups, as_leo.besides), (vec![football], vec![anna_id]), "Anna was chosen herself, too");
+    leo.change_circle(football, "Football".into(), vec![leo_id, emil_id]).await.unwrap();
+    assert_eq!(anna.file(songs.id).await.unwrap().space, of);
+
+    // Two groups at once.
+    let both = emil.choose(chosen(&[football, parents], &[])).await.unwrap();
+    assert_eq!((both.groups.len(), both.besides.len()), (2, 0));
+    let as_anna = now_of(&anna, both.id).await;
+    assert_eq!((as_anna.groups, as_anna.besides), (vec![parents], everyone(vec![emil_id, leo_id])));
+
+    // Nobody loses what was shared with others when somebody deletes the group, also after it is gone for good.
+    leo.delete_circle(football).await.unwrap();
+    assert!(now_of(&emil, together.id).await.groups.is_empty());
+    assert!(!now_of(&anna, together.id).await.can_grow);
+    assert_eq!(leo.file(songs.id).await.unwrap().space, of);
+    let hub = hub.restart().await;
+    assert_eq!(leo.file(songs.id).await.unwrap().space, of);
+    let mut circles = connect(&role(hub.folder.path(), "circles", "hub_circles")).await;
+    let long_ago = sqlx::query("update circles set deleted_at = now() - interval '31 days' where id = $1");
+    long_ago.bind(football).execute(&mut circles).await.unwrap();
+    let _hub = hub.restart().await;
+    let is_gone = || async { leo.deleted_circles().await.unwrap().is_empty().then_some(()) };
+    until("the group to be gone", is_gone).await;
+    assert_eq!(now_of(&leo, together.id).await.people, everyone(vec![emil_id, leo_id, anna_id]));
+    assert_eq!(leo.file(songs.id).await.unwrap().space, of);
+}
+
+async fn now_of(session: &Session, id: Uuid) -> Circle {
+    session.circles().await.unwrap().into_iter().find(|circle| circle.id == id).unwrap()
 }
 
 fn picture(color: [u8; 3]) -> Vec<u8> {
@@ -346,7 +489,7 @@ async fn whatever_is_shared_can_change_who_sees_it() {
 
 /// Runs what a page or a person does on it.
 async fn act(session: &Session, screen: Uuid, action: &str, with: serde_json::Value) -> Look {
-    let doing = Doing { action: action.into(), with: serde_json::from_value(with).unwrap(), values: Map::new() };
+    let doing = Doing { action: action.into(), with: serde_json::from_value(with).unwrap(), ..Doing::default() };
     session.screen(screen, &Touch { act: Some(doing), ..Touch::default() }).await.unwrap()
 }
 
@@ -468,7 +611,9 @@ async fn a_single_list_can_be_shared() {
     assert_eq!(titles(&anna.screen(shared, &open).await.unwrap()), ["Order the cake"]);
     let first = anna.screen(shared, &Touch::default()).await.unwrap();
     assert_eq!(titles(&first), ["Order the cake"], "the only list is open right away");
-    assert!(!titles(&emil.screen(page.mine().unwrap(), &Touch::default()).await.unwrap()).contains(&"Party"));
+    // Their own page has everything, and says who else sees it.
+    let all = emil.screen(page.mine().unwrap(), &Touch::default()).await.unwrap();
+    assert!(titles(&all).contains(&"Party") && format!("{all:?}").contains("You and Anna"), "{all:?}");
 
     // Leo cannot find it, and Anna cannot take it away from Emil.
     assert_eq!(refusal(leo.sharing(THINGS, &list).await.unwrap_err()), ProblemCode::NotFound);
@@ -483,4 +628,63 @@ async fn a_single_list_can_be_shared() {
     let anna = person(&anna).await.to_string();
     assert_eq!(refusal(emil.sharing(THINGS, &anna).await.unwrap_err()), ProblemCode::NotFound);
     assert_eq!(refusal(emil.show_to(THINGS, &anna, of).await.unwrap_err()), ProblemCode::NotFound);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_says_beforehand_what_it_would_refuse() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let [annas, leos] = [person(&anna).await, person(&leo).await];
+    let both = Audience::Circle(emil.choose_people(None, vec![annas]).await.unwrap().id);
+    let all_three = Audience::Circle(anna.choose_people(None, vec![person(&emil).await, leos]).await.unwrap().id);
+    let without_emil = Audience::Circle(anna.choose_people(None, vec![leos]).await.unwrap().id);
+
+    let folder = NewFolder { space: both, parent: None, name: "Party".into(), keep_out_of_photos: false };
+    let folder = emil.create_folder(&folder).await.unwrap().id;
+    let cake = upload(&emil, both, "cake.txt", b"Three eggs").await.id;
+    let into = Destination { space: both, parent: Some(folder) };
+    emil.change_file(cake, &ChangeFile { move_to: Some(into), ..ChangeFile::default() }).await.unwrap();
+    let album = emil.create_album(&NewAlbum { space: both, name: "Cakes".into() }).await.unwrap().id;
+    let photo = upload(&emil, both, "cake.png", &picture([200, 40, 40])).await.id;
+    emil.add_to_album(album, photo).await.unwrap();
+    let baker = Contact { audience: both, name: "Baker Olsen".into(), ..Contact::new() };
+    emil.save_contact(&baker).await.unwrap();
+    let page = SaveWikiPage {
+        of: both,
+        id: None,
+        folder: "Leo".into(),
+        name: "What Leo wants".into(),
+        about: "Ideas for presents".into(),
+        always: false,
+        applies_to: None,
+        private: false,
+        text: "A kite.".into(),
+        version: 0,
+        shown: vec![],
+        sources: vec![],
+    };
+    let page = emil.save_wiki_page(&page).await.unwrap().page.card.id;
+
+    for (area, item) in [(FILES, folder), (ALBUMS, album), (CONTACTS, baker.id), (WIKI, page)] {
+        let item = item.to_string();
+        let own = emil.sharing(area, &item).await.unwrap();
+        assert_eq!((own.can_move, own.why_stays), (true, None), "{area}: Emil added it");
+        let sharing = anna.sharing(area, &item).await.unwrap();
+        let why = sharing.why_stays.unwrap_or_else(|| panic!("{area}: Anna did not add it"));
+        assert!(sharing.can_move, "{area}: Leo could see it as well");
+        for fewer in [Audience::Private, without_emil] {
+            match anna.show_to(area, &item, fewer).await.unwrap_err() {
+                Error::Refused(problem) => assert_eq!((problem.code, &problem.title), (ProblemCode::Refused, &why)),
+                other => panic!("{area}: {other:?}"),
+            }
+        }
+        // With more people, nobody loses it.
+        anna.show_to(area, &item, all_three).await.unwrap_or_else(|error| panic!("{area}: {error:?}"));
+        assert_eq!(leo.sharing(area, &item).await.unwrap().audience, all_three);
+        anna.show_to(area, &item, Audience::Home).await.unwrap();
+        let sharing = anna.sharing(area, &item).await.unwrap();
+        assert!(!sharing.can_move && sharing.why_stays.is_some(), "{area}: everyone sees it already");
+        emil.show_to(area, &item, Audience::Private).await.unwrap();
+        assert_eq!(emil.sharing(area, &item).await.unwrap().why_stays, None, "{area}: there is nobody to hide it from");
+    }
 }

@@ -1,10 +1,13 @@
 use std::{
-    collections::BTreeSet,
-    sync::{Arc, PoisonError, RwLock},
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
 };
 
 use hub_live::Live;
-use hub_protocol::{Circle, clean_name};
+use hub_protocol::{Audience, Chosen, Circle, DeletedCircle, KEEP_DELETED_CIRCLES, clean_name};
+use jiff::{SignedDuration, Timestamp};
+use jiff_sqlx::ToSqlx;
+use parking_lot::RwLock;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -17,26 +20,112 @@ use crate::{HomeError, Result};
 /// everything that can be private can also be in a circle, and whoever is not in it cannot tell that it exists.
 ///
 /// Circles name people and not accounts. Who is in them is kept in memory, because every request asks.
+///
+/// A circle can also be for several groups and people at once. It follows the groups: whoever comes into one of them is in
+/// it from then on, and whoever leaves is not, unless they are in it in another way as well. What it is made of only shows
+/// to those who are in the groups themselves, see [`All::as_known_to`].
+///
+/// Somebody can delete one that has a name. Then it is as if it were not there, for everybody, until one of those who were
+/// in it brings it back. The hub deletes for good what nobody wanted back for [`KEEP_DELETED_CIRCLES`].
 #[derive(Clone)]
 pub struct Circles {
     pool: PgPool,
-    all: Arc<RwLock<Vec<Circle>>>,
+    all: Arc<RwLock<All>>,
     live: Live,
     /// Held while something changes, so that two do not make the same circle.
     turn: Arc<tokio::sync::Mutex<()>>,
 }
 
+#[derive(Clone, Default)]
+struct All {
+    /// These never say which groups they are made of. Nobody gets that by accident.
+    there: Vec<Circle>,
+    deleted: Vec<DeletedCircle>,
+    /// What those are made of that are for groups, by their ids.
+    parts: HashMap<Uuid, Parts>,
+}
+
+/// Several groups and people at once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Parts {
+    groups: BTreeSet<Uuid>,
+    /// Those who were chosen besides.
+    people: BTreeSet<Uuid>,
+}
+
+impl All {
+    /// Whoever is in a group, also if somebody has deleted it. What it shares with others stays with all who have it.
+    fn people_in(&self, group: Uuid) -> &[Uuid] {
+        let deleted = self.deleted.iter().map(|gone| &gone.circle);
+        self.there.iter().chain(deleted).find(|circle| circle.id == group).map_or(&[], |circle| &circle.people)
+    }
+
+    /// Finds out again who is in those that are for groups.
+    fn count(&mut self) {
+        let now: HashMap<Uuid, Vec<Uuid>> = (self.parts.iter())
+            .map(|(id, parts)| {
+                let in_groups = parts.groups.iter().flat_map(|group| self.people_in(*group));
+                let all: BTreeSet<Uuid> = parts.people.iter().chain(in_groups).copied().collect();
+                (*id, all.into_iter().collect())
+            })
+            .collect();
+        for circle in &mut self.there {
+            if let Some(people) = now.get(&circle.id) {
+                circle.people.clone_from(people);
+            }
+        }
+    }
+
+    /// The circle with those of its groups that this person is in. Whoever is in another one looks the same to them as
+    /// somebody who was chosen. They only hear that somebody else can let more people in.
+    fn as_known_to(&self, person: Uuid, circle: &Circle) -> Circle {
+        let Some(parts) = self.parts.get(&circle.id) else { return circle.clone() };
+        let of_these = || self.there.iter().filter(|one| parts.groups.contains(&one.id));
+        let groups: Vec<Uuid> = of_these().filter(|one| one.people.contains(&person)).map(|one| one.id).collect();
+        let can_grow = of_these().any(|one| !one.people.contains(&person));
+        if groups.is_empty() {
+            return Circle { can_grow, ..circle.clone() };
+        }
+        let unknown = parts.groups.iter().filter(|group| !groups.contains(group));
+        let in_unknown = unknown.flat_map(|group| self.people_in(*group));
+        let besides: BTreeSet<Uuid> = parts.people.iter().chain(in_unknown).copied().collect();
+        Circle { groups, besides: besides.into_iter().collect(), can_grow, ..circle.clone() }
+    }
+}
+
+type Time = jiff_sqlx::Timestamp;
+type Row = (Uuid, Option<String>, Time, Option<Uuid>, Option<Uuid>, Option<Time>, Option<Uuid>, Vec<Uuid>);
+
 impl Circles {
     pub async fn open(pool: PgPool, live: Live) -> Result<Self> {
-        sqlx::migrate!("./circles").run(&pool).await?;
-        let rows: Vec<(Uuid, Option<String>, Vec<Uuid>)> = sqlx::query_as(
-            "select id, name, array(select person_id from circle_people where circle_id = id order by person_id)
+        hub_migrations::update(sqlx::migrate!("./circles"), &pool).await?;
+        let rows: Vec<Row> = sqlx::query_as(
+            "select id, name, changed_at, changed_by, chat_by, deleted_at, deleted_by,
+                    array(select person_id from circle_people where circle_id = id order by person_id)
              from circles order by created_at, id",
         )
         .fetch_all(&pool)
         .await?;
-        let all: Vec<Circle> = rows.into_iter().map(|(id, name, people)| Circle { id, name, people }).collect();
-        for circle in &all {
+        let of_groups: Vec<(Uuid, Vec<Uuid>)> =
+            sqlx::query_as("select circle_id, array_agg(group_id) from circle_groups group by circle_id")
+                .fetch_all(&pool)
+                .await?;
+        let of_groups: HashMap<Uuid, Vec<Uuid>> = of_groups.into_iter().collect();
+        let mut all = All::default();
+        for (id, name, changed, changed_by, chat_by, deleted, by, people) in rows {
+            if let Some(groups) = of_groups.get(&id) {
+                let parts =
+                    Parts { groups: groups.iter().copied().collect(), people: people.iter().copied().collect() };
+                all.parts.insert(id, parts);
+            }
+            let circle = Circle { id, name, changed_by, chat_by, changed: changed.to_jiff(), ..Circle::of(people) };
+            match deleted.zip(by) {
+                Some((deleted, by)) => all.deleted.push(DeletedCircle { circle, deleted: deleted.to_jiff(), by }),
+                None => all.there.push(circle),
+            }
+        }
+        all.count();
+        for circle in &all.there {
             live.set_circle(circle.id, circle.people.iter().copied());
         }
         Ok(Self { pool, all: Arc::new(RwLock::new(all)), live, turn: Arc::default() })
@@ -44,14 +133,20 @@ impl Circles {
 
     /// Those that this person is in, the ones with a name first. Nobody hears of any others.
     pub fn of(&self, person: Uuid) -> Vec<Circle> {
-        let mut circles = self.look(|circle| circle.people.contains(&person));
+        let mut circles = self.known_to(person, |_| true);
         circles.sort_by_key(|circle| (circle.name.is_none(), circle.name.as_ref().map(|name| name.to_lowercase())));
         circles
     }
 
     /// `None` as well if this person is not in it.
     pub fn for_person(&self, id: Uuid, person: Uuid) -> Option<Circle> {
-        self.look(|circle| circle.id == id && circle.people.contains(&person)).pop()
+        self.known_to(person, |circle| circle.id == id).pop()
+    }
+
+    fn known_to(&self, person: Uuid, is_wanted: impl Fn(&Circle) -> bool) -> Vec<Circle> {
+        let all = self.all.read();
+        let theirs = all.there.iter().filter(|circle| circle.people.contains(&person) && is_wanted(circle));
+        theirs.map(|circle| all.as_known_to(person, circle)).collect()
     }
 
     /// Whether an id is that of a circle, and not of an account or a chat.
@@ -60,9 +155,23 @@ impl Circles {
     }
 
     /// For parts of the hub that work for all who are in it. Whoever asks for a person uses
-    /// [`for_person`](Self::for_person).
+    /// [`for_person`](Self::for_person), which also says the groups that it is for.
     pub fn get(&self, id: Uuid) -> Option<Circle> {
         self.look(|circle| circle.id == id).pop()
+    }
+
+    /// Whether somebody who sees what is for `now` doesn't see what is for `to`. `me` is the one that is private to.
+    pub fn takes_away(&self, me: Uuid, now: Audience, to: Audience) -> bool {
+        let all = self.all.read();
+        match (now, to) {
+            (_, Audience::Home) | (Audience::Private, _) => false,
+            (Audience::Home, _) => true,
+            (Audience::Circle(now), Audience::Private) => all.people_in(now).iter().any(|person| *person != me),
+            (Audience::Circle(now), Audience::Circle(to)) => {
+                let still = all.people_in(to);
+                all.people_in(now).iter().any(|person| !still.contains(person))
+            }
+        }
     }
 
     /// For parts of the hub that work for everybody, such as the search. It must not get to people.
@@ -70,26 +179,81 @@ impl Circles {
         self.look(|_| true)
     }
 
+    /// Whether an id is that of a circle, also of one that somebody has deleted and can still bring back.
+    pub(crate) fn is_known(&self, id: Uuid) -> bool {
+        self.is_there(id) || !self.look_deleted(|gone| gone.circle.id == id).is_empty()
+    }
+
     fn look(&self, is_wanted: impl Fn(&Circle) -> bool) -> Vec<Circle> {
-        let all = self.all.read().unwrap_or_else(PoisonError::into_inner);
-        all.iter().filter(|circle| is_wanted(circle)).cloned().collect()
+        let all = self.all.read();
+        all.there.iter().filter(|circle| is_wanted(circle)).cloned().collect()
     }
 
-    /// The circle without a name that has exactly these people in it. It is made if it is not there yet.
-    pub async fn with(&self, by: Uuid, people: impl IntoIterator<Item = Uuid>) -> Result<Circle> {
-        let people = chosen(by, people)?;
+    fn look_deleted(&self, is_wanted: impl Fn(&DeletedCircle) -> bool) -> Vec<DeletedCircle> {
+        let all = self.all.read();
+        all.deleted.iter().filter(|gone| is_wanted(gone)).cloned().collect()
+    }
+
+    /// The circle without a name that is for exactly these people and groups, and for whoever asks. For one group and nobody
+    /// else, it is the group. `None` if nothing is shared with only them yet.
+    pub fn find(&self, by: Uuid, wanted: &Chosen) -> Result<Option<Circle>> {
+        Ok(self.with_parts(by, &self.parts(by, wanted)?))
+    }
+
+    /// The same, and makes it if it is not there yet.
+    pub async fn with(&self, by: Uuid, wanted: &Chosen) -> Result<Circle> {
         let _turn = self.turn.lock().await;
-        if let Some(there) = self.look(|circle| circle.name.is_none() && circle.people == people).pop() {
-            return Ok(there);
+        let parts = self.parts(by, wanted)?;
+        match self.with_parts(by, &parts) {
+            Some(there) => Ok(there),
+            None => self.make(by, None, parts.people.into_iter().collect(), None, parts.groups).await,
         }
-        self.make(None, people).await
     }
 
-    /// A circle that keeps its things when other people come in.
-    pub async fn add(&self, by: Uuid, name: &str, people: impl IntoIterator<Item = Uuid>) -> Result<Circle> {
-        let (name, people) = (self.free_name(by, name, None)?, chosen(by, people)?);
+    /// Whoever is in one of the groups comes and goes with it, also whoever asks. Without a group, they are one of the
+    /// people.
+    fn parts(&self, by: Uuid, Chosen { groups, people }: &Chosen) -> Result<Parts> {
+        if groups.is_empty() {
+            let people = chosen(by, people.iter().copied())?.into_iter().collect();
+            return Ok(Parts { groups: BTreeSet::new(), people });
+        }
+        // Whoever is not in a group does not hear that there is one.
+        let known = groups.iter().map(|id| self.for_person(*id, by).filter(|group| group.name.is_some()));
+        let known: Vec<Circle> = known.collect::<Option<_>>().ok_or(HomeError::NoSuchCircle)?;
+        let is_besides = |person: &&Uuid| !known.iter().any(|group| group.people.contains(person));
+        Ok(Parts { groups: groups.clone(), people: people.iter().filter(is_besides).copied().collect() })
+    }
+
+    fn with_parts(&self, by: Uuid, parts: &Parts) -> Option<Circle> {
+        let all = self.all.read();
+        let groups = &parts.groups;
+        let is_it = |circle: &&Circle| match (all.parts.get(&circle.id), groups.len()) {
+            // Who is in it now can be the same without the group.
+            (Some(of_groups), _) => of_groups == parts,
+            (None, 0) => circle.name.is_none() && circle.people.iter().eq(&parts.people),
+            (None, 1) => parts.people.is_empty() && groups.contains(&circle.id),
+            (None, _) => false,
+        };
+        let there = all.there.iter().find(is_it)?;
+        Some(all.as_known_to(by, there))
+    }
+
+    /// A circle that keeps its things when other people come in. Unless `starts_chat`, the app of whoever makes it hears
+    /// that it needs a chat. If they start it themselves, those who are in it with them can all be from other homes.
+    pub async fn add(
+        &self,
+        by: Uuid,
+        name: &str,
+        people: impl IntoIterator<Item = Uuid>,
+        starts_chat: bool,
+    ) -> Result<Circle> {
+        let name = self.free_name(by, name, None)?;
+        let people = match starts_chat {
+            true => people.into_iter().chain([by]).collect::<BTreeSet<_>>().into_iter().collect(),
+            false => chosen(by, people)?,
+        };
         let _turn = self.turn.lock().await;
-        self.make(Some(name), people).await
+        self.make(by, Some(name), people, Some(by).filter(|_| !starts_chat), BTreeSet::new()).await
     }
 
     /// Whoever comes in can see everything that is in it already, and whoever goes out nothing any more. Everybody in the
@@ -107,50 +271,183 @@ impl Circles {
             return Err(HomeError::Circle("Select at least one person".into()));
         }
         let _turn = self.turn.lock().await;
-        self.for_person(id, by).ok_or(HomeError::NoSuchCircle)?;
-        let circle = Circle { id, name: Some(name), people: people.into_iter().collect() };
+        let before = self.for_person(id, by).ok_or(HomeError::NoSuchCircle)?;
+        let people = people.into_iter().collect();
+        let changed = later_than(before.changed);
+        // Whoever gives a name to people that were only chosen for something makes a group of them, which says itself who is
+        // in it.
+        let circle = Circle {
+            name: Some(name),
+            people,
+            changed,
+            changed_by: Some(by),
+            groups: Vec::new(),
+            besides: Vec::new(),
+            can_grow: false,
+            ..before
+        };
         let mut tx = self.pool.begin().await?;
-        sqlx::query("update circles set name = $2 where id = $1").bind(id).bind(&circle.name).execute(&mut *tx).await?;
+        let change = sqlx::query("update circles set name = $2, changed_at = $3, changed_by = $4 where id = $1");
+        change.bind(id).bind(&circle.name).bind(changed.to_sqlx()).bind(by).execute(&mut *tx).await?;
+        sqlx::query("delete from circle_groups where circle_id = $1").bind(id).execute(&mut *tx).await?;
         put_people(&mut tx, &circle).await?;
         tx.commit().await?;
-        self.now(circle.clone());
+        self.now(|all| {
+            all.parts.remove(&id);
+            all.there.retain(|one| one.id != id);
+            all.there.push(circle.clone());
+        });
         Ok(circle)
     }
 
-    /// Takes somebody out of every circle, because they are gone. Returns the circles that nobody is left in. Whatever is in
-    /// those can be deleted, and [`remove`](Self::remove) has to follow then.
-    pub async fn forget(&self, person: Uuid) -> Result<Vec<Uuid>> {
+    /// Hides it from everybody, with all that is in it. Whoever is in it may do this, as they may change it.
+    pub async fn delete(&self, by: Uuid, id: Uuid) -> Result<DeletedCircle> {
         let _turn = self.turn.lock().await;
-        sqlx::query("delete from circle_people where person_id = $1").bind(person).execute(&self.pool).await?;
-        let mut empty = Vec::new();
-        for mut circle in self.of(person) {
-            circle.people.retain(|one| *one != person);
-            if circle.people.is_empty() {
-                empty.push(circle.id);
-            }
-            self.now(circle);
+        let circle = self.for_person(id, by).ok_or(HomeError::NoSuchCircle)?;
+        if circle.name.is_none() {
+            return Err(HomeError::Circle("Only groups with a name can be deleted".into()));
         }
-        Ok(empty)
+        let gone = DeletedCircle { circle, deleted: later_than(Timestamp::MIN), by };
+        let delete = sqlx::query("update circles set deleted_at = $2, deleted_by = $3 where id = $1");
+        delete.bind(id).bind(gone.deleted.to_sqlx()).bind(by).execute(&self.pool).await?;
+        self.now(|all| {
+            all.there.retain(|circle| circle.id != id);
+            all.deleted.push(gone.clone());
+        });
+        Ok(gone)
     }
 
-    /// Deletes the circle, but not what is in it.
-    pub async fn remove(&self, id: Uuid) -> Result<()> {
+    /// Those that this person was in and can bring back, the one that was deleted last first.
+    pub fn deleted_of(&self, person: Uuid) -> Vec<DeletedCircle> {
+        let mut gone = self.look_deleted(|gone| gone.circle.people.contains(&person));
+        gone.sort_by_key(|gone| std::cmp::Reverse(gone.deleted));
+        gone
+    }
+
+    /// Brings a deleted one back, with everything that was in it.
+    pub async fn restore(&self, by: Uuid, id: Uuid) -> Result<Circle> {
         let _turn = self.turn.lock().await;
-        sqlx::query("delete from circles where id = $1").bind(id).execute(&self.pool).await?;
-        self.all.write().unwrap_or_else(PoisonError::into_inner).retain(|circle| circle.id != id);
-        self.live.set_circle(id, []);
+        let is_it = |gone: &DeletedCircle| gone.circle.id == id && gone.circle.people.contains(&by);
+        let gone = self.look_deleted(is_it).pop().filter(|_| !self.expired(Timestamp::now()).contains(&id));
+        let circle = gone.ok_or(HomeError::NoSuchCircle)?.circle;
+        self.free_name(by, circle.name.as_deref().unwrap_or_default(), Some(id))?;
+        let restore = sqlx::query("update circles set deleted_at = null, deleted_by = null where id = $1");
+        restore.bind(id).execute(&self.pool).await?;
+        self.now(|all| {
+            all.deleted.retain(|gone| gone.circle.id != id);
+            all.there.push(circle.clone());
+        });
+        Ok(circle)
+    }
+
+    /// Those that nobody can bring back any more, because it is too late or nobody is in them. Whatever is in them can be
+    /// deleted, and [`remove`](Self::remove) has to follow then.
+    pub fn expired(&self, now: Timestamp) -> Vec<Uuid> {
+        let is_expired = |gone: &DeletedCircle| {
+            gone.circle.people.is_empty() || now.duration_since(gone.deleted) >= KEEP_DELETED_CIRCLES
+        };
+        self.look_deleted(is_expired).into_iter().map(|gone| gone.circle.id).collect()
+    }
+
+    /// Takes somebody out of every circle, because they are gone. Those that nobody is left in are
+    /// [`expired`](Self::expired) from then on.
+    pub async fn forget(&self, person: Uuid) -> Result<()> {
+        let _turn = self.turn.lock().await;
+        let now = later_than(Timestamp::MIN);
+        let take_out = |all: &mut All| {
+            let All { there, deleted, parts } = &mut *all;
+            for circle in there.iter_mut().chain(deleted.iter_mut().map(|gone| &mut gone.circle)) {
+                circle.people.retain(|one| *one != person);
+            }
+            for parts in parts.values_mut() {
+                parts.people.remove(&person);
+            }
+            all.count();
+            let empty = all.there.extract_if(.., |circle| circle.people.is_empty());
+            all.deleted.extend(empty.map(|circle| DeletedCircle { circle, deleted: now, by: person }));
+        };
+        let mut then = self.all.read().clone();
+        take_out(&mut then);
+        let empty = then.deleted.iter().filter(|gone| gone.deleted == now).map(|gone| gone.circle.id);
+        let empty: Vec<Uuid> = empty.collect();
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("delete from circle_people where person_id = $1").bind(person).execute(&mut *tx).await?;
+        let delete = sqlx::query("update circles set deleted_at = $1, deleted_by = $2 where id = any($3)");
+        delete.bind(now.to_sqlx()).bind(person).bind(&empty).execute(&mut *tx).await?;
+        tx.commit().await?;
+        self.now(take_out);
         Ok(())
     }
 
-    async fn make(&self, name: Option<String>, people: Vec<Uuid>) -> Result<Circle> {
-        let circle = Circle { id: Uuid::now_v7(), name, people };
+    /// Deletes the circle for good, but not what is in it. What a group had together with others stays theirs: whoever was
+    /// in the group takes its place there.
+    pub async fn remove(&self, id: Uuid) -> Result<()> {
+        let _turn = self.turn.lock().await;
+        let (people, with_others): (Vec<Uuid>, Vec<Uuid>) = {
+            let all = self.all.read();
+            let with_others = all.parts.iter().filter(|(_, parts)| parts.groups.contains(&id));
+            (all.people_in(id).to_vec(), with_others.map(|(id, _)| *id).collect())
+        };
         let mut tx = self.pool.begin().await?;
-        let new = sqlx::query("insert into circles (id, name) values ($1, $2)").bind(circle.id).bind(&circle.name);
-        new.execute(&mut *tx).await?;
-        put_people(&mut tx, &circle).await?;
+        sqlx::query(
+            "insert into circle_people (circle_id, person_id)
+             select circle, person from unnest($1::uuid[]) as circle, unnest($2::uuid[]) as person
+             on conflict do nothing",
+        )
+        .bind(&with_others)
+        .bind(&people)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("delete from circle_groups where group_id = $1").bind(id).execute(&mut *tx).await?;
+        sqlx::query("delete from circles where id = $1").bind(id).execute(&mut *tx).await?;
         tx.commit().await?;
-        self.now(circle.clone());
-        Ok(circle)
+        self.now(|all| {
+            for of_others in &with_others {
+                if let Some(parts) = all.parts.get_mut(of_others) {
+                    parts.groups.remove(&id);
+                    parts.people.extend(&people);
+                }
+            }
+            all.parts.retain(|one, parts| *one != id && !parts.groups.is_empty());
+            all.there.retain(|circle| circle.id != id);
+            all.deleted.retain(|gone| gone.circle.id != id);
+        });
+        Ok(())
+    }
+
+    async fn make(
+        &self,
+        by: Uuid,
+        name: Option<String>,
+        people: Vec<Uuid>,
+        chat_by: Option<Uuid>,
+        groups: BTreeSet<Uuid>,
+    ) -> Result<Circle> {
+        let (id, changed) = (Uuid::now_v7(), later_than(Timestamp::MIN));
+        let circle = Circle { id, name, changed, changed_by: Some(by), chat_by, ..Circle::of(people) };
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("insert into circles (id, name, changed_at, changed_by, chat_by) values ($1, $2, $3, $4, $5)")
+            .bind(id)
+            .bind(&circle.name)
+            .bind(changed.to_sqlx())
+            .bind(by)
+            .bind(chat_by)
+            .execute(&mut *tx)
+            .await?;
+        put_people(&mut tx, &circle).await?;
+        sqlx::query("insert into circle_groups (circle_id, group_id) select $1, unnest($2::uuid[])")
+            .bind(id)
+            .bind(groups.iter().copied().collect::<Vec<_>>())
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        self.now(|all| {
+            if !groups.is_empty() {
+                all.parts.insert(id, Parts { groups, people: circle.people.iter().copied().collect() });
+            }
+            all.there.push(circle);
+        });
+        self.for_person(id, by).ok_or(HomeError::NoSuchCircle)
     }
 
     /// Two circles of the same person must not have the same name, or nobody knows which one is meant.
@@ -166,17 +463,30 @@ impl Circles {
         Ok(name)
     }
 
-    /// First what everybody may see, and then the news about it.
-    fn now(&self, circle: Circle) {
-        {
-            let mut all = self.all.write().unwrap_or_else(PoisonError::into_inner);
-            match all.iter_mut().find(|one| one.id == circle.id) {
-                Some(there) => *there = circle.clone(),
-                None => all.push(circle.clone()),
+    /// First what everybody may see, and then the news for those whom it is about.
+    fn now(&self, change: impl FnOnce(&mut All)) {
+        let (before, now) = {
+            let mut all = self.all.write();
+            let before = all.there.clone();
+            change(&mut all);
+            all.count();
+            (before, all.there.clone())
+        };
+        for circle in &now {
+            if !before.contains(circle) {
+                self.live.set_circle(circle.id, circle.people.iter().copied());
             }
         }
-        self.live.set_circle(circle.id, circle.people);
+        for gone in before.iter().filter(|circle| now.iter().all(|one| one.id != circle.id)) {
+            self.live.set_circle(gone.id, []);
+        }
     }
+}
+
+/// Now, as exactly as the database can say it, and later than another time whatever the clock says.
+fn later_than(before: Timestamp) -> Timestamp {
+    let now = Timestamp::from_microsecond(Timestamp::now().as_microsecond()).unwrap_or(before);
+    now.max(before.saturating_add(SignedDuration::from_micros(1)).unwrap_or(before))
 }
 
 /// Whoever makes a circle is in it. Otherwise they would lose what they put in.

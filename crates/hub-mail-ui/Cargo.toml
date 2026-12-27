@@ -7,30 +7,30 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-data-encoding.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
 hub-accounts-ui.workspace = true
+hub-activity-ui.workspace = true
 hub-app.workspace = true
 hub-calendar-ui.workspace = true
 hub-chat-ui.workspace = true
 hub-client.workspace = true
-hub-elements-ui.workspace = true
+hub-files-ui.workspace = true
+hub-disk.workspace = true
 hub-format.workspace = true
+hub-instructions-ui.workspace = true
 hub-page.workspace = true
 hub-papers-ui.workspace = true
 hub-sites.workspace = true
+hub-tasks.workspace = true
 hub-ui.workspace = true
+hub-viewer-ui.workspace = true
+hub-views.workspace = true
 image.workspace = true
 jiff.workspace = true
-percent-encoding.workspace = true
-tokio.workspace = true
+tokio = { version = "1.55.0", features = ["macros", "sync"] }
 tracing.workspace = true
-url.workspace = true
 uuid.workspace = true
-
-[dev-dependencies]
-serde_json.workspace = true
 
 [lints]
 workspace = true

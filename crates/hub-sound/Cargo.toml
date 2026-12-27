@@ -12,9 +12,9 @@ rten.workspace = true
 rten-tensor.workspace = true
 sonora.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
 
 [dev-dependencies]
+hub-extras.workspace = true
 hound.workspace = true
 
 [lints]

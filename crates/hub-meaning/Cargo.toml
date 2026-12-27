@@ -10,6 +10,7 @@ publish.workspace = true
 data-encoding.workspace = true
 hub-models.workspace = true
 hub-search.workspace = true
+parking_lot.workspace = true
 rten.workspace = true
 rten-tensor.workspace = true
 serde.workspace = true

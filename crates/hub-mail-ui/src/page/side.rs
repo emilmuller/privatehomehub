@@ -1,7 +1,9 @@
 //! The places on the left. Conversations can be dropped on them.
 
+use hub_app::app_settings;
+
 use super::*;
-use crate::labels;
+use crate::{labels, settings::MAIL_SETTINGS, signs};
 
 const INBOX: Place = Place::Inbox(Some(Kind::ForYou));
 
@@ -15,24 +17,31 @@ fn takes(item: Stateful<Div>, change: Change, cx: &mut Context<MailPage>) -> Sta
 }
 
 impl MailPage {
-    pub(super) fn places(&self, mailboxes: &[Mailbox], window: &Window, cx: &mut Context<Self>) -> Side {
+    pub(super) fn places(mailboxes: Vec<Mailbox>, window: &mut Window, cx: &mut Context<Self>) -> Side {
+        let places = apart("mail-places", mailboxes, window, cx, |this, mailboxes, window, cx| {
+            this.all_places(mailboxes, window, cx)
+        });
+        side("mail-places", Edge::Left, PLACES, places, cx)
+    }
+
+    fn all_places(&self, mailboxes: &[Mailbox], window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let post = self.post.read(cx);
         let (counts, drafts, scheduled) = (post.counts, post.open_drafts().count(), post.scheduled().len());
         let labels = post.labels.clone();
         let is_searching = !self.words(cx).is_empty();
         let number = |count: u32| Some(count).filter(|count| *count > 0).map(|count| count.to_string().into());
         let item = |place: Place, count: Option<SharedString>, cx: &mut Context<Self>| {
-            let (name, icon) = words::place(place);
+            let (name, icon) = (mail::place_name(place), signs::icon_of(place));
             let is_here = match (self.here, place) {
                 (Here::In(Place::Inbox(_)), Place::Inbox(_)) => !is_searching,
                 (here, place) => here == Here::In(place) && !is_searching,
             };
             let mailbox = self.mailbox;
-            let item = self.place_item(name, side_icon(icon, is_here, cx), name, count, is_here, cx).on_click(
-                cx.listener(move |this, _, window, cx| {
+            let item = self.place_item(name, side_icon(icon, cx), name, count, is_here, cx).on_click(cx.listener(
+                move |this, _, window, cx| {
                     this.go_to(Here::In(place), mailbox, window, cx);
-                }),
-            );
+                },
+            ));
             let taken = match place {
                 Place::Inbox(_) => Change::Move(FolderRole::Inbox),
                 Place::ToAnswer => Change::ToAnswer(true),
@@ -47,7 +56,7 @@ impl MailPage {
         let of_writing = |here: Here, name: &'static str, icon: Icon, count: usize, cx: &mut Context<Self>| {
             let mailbox = self.mailbox;
             let is_here = self.here == here && !is_searching;
-            self.place_item(name, side_icon(icon, is_here, cx), name, number(count as u32), is_here, cx)
+            self.place_item(name, side_icon(icon, cx), name, number(count as u32), is_here, cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.go_to(here, mailbox, window, cx)))
         };
         let snoozed = item(Place::Snoozed, None, cx)
@@ -55,6 +64,8 @@ impl MailPage {
             .on_drop(cx.listener(|this, dragged: &DraggedMail, window, cx| {
                 this.ask_until(dragged.threads.clone(), window.mouse_position(), window, cx);
             }));
+        // Most people have never set a reminder, and need no place for them.
+        let shows_awaiting = counts.awaiting > 0 || self.here == Here::In(Place::Awaiting);
         let questions = self.assistant.read(cx).questions(cx);
         let is_here = self.here == Here::Assistant && !is_searching;
         let mailbox = self.mailbox;
@@ -68,6 +79,7 @@ impl MailPage {
             Some(assistant),
             Some(item(INBOX, number(counts.for_you), cx)),
             Some(item(Place::ToAnswer, number(counts.to_answer), cx)),
+            shows_awaiting.then(|| item(Place::Awaiting, number(counts.awaiting), cx)),
             Some(item(Place::Flagged, None, cx)),
             Some(snoozed),
             Some(of_writing(Here::Drafts, "Drafts", Icon::Edit, drafts, cx)),
@@ -79,8 +91,10 @@ impl MailPage {
             Some(item(Place::Trash, None, cx)),
         ];
         let mut rows: Vec<(Here, SharedString)> = vec![(Here::Assistant, HomeAssistant::name(cx).into())];
-        let of_place = |place: Place| (Here::In(place), words::place(place).0.into());
-        rows.extend([INBOX, Place::ToAnswer, Place::Flagged, Place::Snoozed].map(of_place));
+        let of_place = |place: Place| (Here::In(place), mail::place_name(place).into());
+        rows.extend([INBOX, Place::ToAnswer].map(of_place));
+        rows.extend(shows_awaiting.then(|| of_place(Place::Awaiting)));
+        rows.extend([Place::Flagged, Place::Snoozed].map(of_place));
         rows.push((Here::Drafts, "Drafts".into()));
         rows.extend((scheduled > 0 || self.here == Here::Scheduled).then(|| (Here::Scheduled, "Scheduled".into())));
         rows.extend([Place::Sent, Place::Archive, Place::Spam, Place::Trash].map(of_place));
@@ -101,7 +115,7 @@ impl MailPage {
         });
         let folders = folders.filter(|folders| !folders.is_empty());
         let add = side_item("add-mailbox", Icon::Add, "Add mailbox", None, false, cx)
-            .on_click(|_, window, cx| Connect::ask(window, cx));
+            .on_click(|_, window, cx| add_mailbox(window, cx));
         let new_label = Button::icon_only("new-label", Icon::Add, "New label")
             .small()
             .on_click(|_, window, cx| labels::make_label(|_, _, _| {}, window, cx));
@@ -113,21 +127,10 @@ impl MailPage {
             .pr(px(4.))
             .child(side_heading("Labels", cx))
             .child(new_label);
-        let is_settings = matches!(self.here, Here::Settings(_));
-        let mailbox = self.mailbox;
-        let tools = div()
-            .flex()
-            .child(
-                Button::icon_only("mail-settings", Icon::Settings, "Mail settings")
-                    .kind(if is_settings { Look::Standard } else { Look::Subtle })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.go_to(Here::Settings(Topic::Rules), mailbox, window, cx);
-                    })),
-            )
-            .child(
-                Button::icon_only("write", Icon::Compose, "New email")
-                    .on_click(cx.listener(|this, _, window, cx| this.write_new(window, cx))),
-            );
+        let tools = Tools::new().tool(app_settings(MAIL_SETTINGS)).tool(
+            Button::icon_only("write", Icon::Compose, "New email")
+                .on_click(cx.listener(|this, _, window, cx| this.write_new(window, cx))),
+        );
         // All parts of the inbox are one place here.
         let here = match self.here {
             Here::In(Place::Inbox(_)) => Here::In(INBOX),
@@ -135,7 +138,7 @@ impl MailPage {
         };
         let on_key = cx.listener(Self::on_place_key);
         let on_key = move |key: ListKey<Here>, window: &mut Window, cx: &mut App| on_key(&key, window, cx);
-        let content = div().size_full().flex().flex_col().child(side_title(MAIL.name, tools, window, cx)).child(
+        let places = div().size_full().flex().flex_col().child(side_title(MAIL.name, tools, window, cx)).child(
             self.places
                 .over(div(), rows, Some(&here).filter(|_| !is_searching), on_key, cx)
                 .id("mail-places")
@@ -160,7 +163,7 @@ impl MailPage {
                 .children(boxes)
                 .child(add),
         );
-        side("mail-places", Edge::Left, PLACES, content, cx)
+        places.into_any_element()
     }
 
     /// One of the places, which are gone through with the arrow keys.
@@ -192,7 +195,7 @@ impl MailPage {
             }
             ListKey::Delete(here) => {
                 if let Some(label) = label(here, cx) {
-                    labels::remove_label(&label, window, cx);
+                    labels::remove_label(label.id, cx);
                 }
             }
             ListKey::Fold(_) | ListKey::Close => {}
@@ -216,7 +219,7 @@ impl MailPage {
                 let options = vec![Picked::from("Edit").icon(Icon::Edit), Picked::from("Delete").icon(Icon::Delete)];
                 let run = move |index: usize, window: &mut Window, cx: &mut App| match index {
                     0 => labels::change_label(known.clone(), window, cx),
-                    _ => labels::remove_label(&known, window, cx),
+                    _ => labels::remove_label(known.id, cx),
                 };
                 (options, run)
             })
@@ -228,7 +231,7 @@ impl MailPage {
         let count = Some(folder.unread).filter(|count| *count > 0).map(|count| count.to_string().into());
         let mailbox = self.mailbox;
         let is_here = self.here == place && !is_searching;
-        let icon = side_icon(Icon::Folder, is_here, cx);
+        let icon = side_icon(Icon::Folder, cx);
         let item = self
             .place_item(folder.id, icon, folder.name.clone(), count, is_here, cx)
             .on_click(cx.listener(move |this, _, window, cx| this.go_to(place, mailbox, window, cx)));
@@ -252,21 +255,19 @@ impl MailPage {
             }
         };
         let front = div().flex_none().child(service_tile(&mailbox.service, px(16.), cx));
-        let settings = mailbox.clone();
         let look = Button::icon_only(("mailbox", id.as_u64_pair().1), Icon::More, "Mailbox settings").on_click(
             move |_, window, cx| {
                 cx.stop_propagation();
-                Connect::look_at(settings.clone(), false, window, cx);
+                look_at_mailbox(id, window, cx);
             },
         );
-        let about = mailbox.clone();
         side_item_with(id, front, mailbox.address.clone(), None, is_here, cx)
             .pr(px(2.))
             .children(state)
             .child(look)
             .on_click(cx.listener(move |this, _, window, cx| {
                 if !is_one_of_many {
-                    return Connect::look_at(about.clone(), false, window, cx);
+                    return look_at_mailbox(id, window, cx);
                 }
                 let mailbox = (this.mailbox != Some(id)).then_some(id);
                 // Its folders are not in the others.

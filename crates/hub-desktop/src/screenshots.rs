@@ -12,8 +12,7 @@ use std::{
 
 use gpui_kit::{App, RenderImage, SharedString, Task};
 use hub_app::{Deed, Front, Live, LiveAbout, Says, keep, show_live, shows_live};
-use hub_ui::Icon;
-use image::Frame;
+use hub_ui::{Icon, for_screen};
 use notify::{EventKind, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
@@ -123,10 +122,7 @@ fn has_name_of_one(name: &str) -> bool {
 /// As small as the pill needs it.
 fn small(path: &Path) -> Option<Arc<RenderImage>> {
     let whole = image::open(path).ok()?;
-    let mut pixels = whole.thumbnail(160, 160).into_rgba8();
-    // The graphics card wants blue first.
-    pixels.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
-    Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
+    Some(for_screen(whole.thumbnail(160, 160).into_rgba8()))
 }
 
 fn show(path: PathBuf, picture: Arc<RenderImage>, cx: &mut App) {

@@ -2,10 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Weak, atomic::Ordering},
     time::Duration,
 };
 
@@ -14,7 +11,7 @@ use hub_protocol::ai::page::Step;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
-    sync::{Mutex, broadcast, watch},
+    sync::{Mutex, broadcast, oneshot},
     task::JoinHandle,
 };
 use url::Url;
@@ -23,12 +20,14 @@ use crate::{
     BrowserError, Result,
     cdp::{Connection, Event, GONE},
     deed::{Alone, Along, Deed, Plan, Target as Used},
-    gate::{Gate, Internet, Reach, is_this_computer},
+    gate::{Gate, Internet, Reach, ThisComputer, is_this_computer},
     keys::Key,
+    passkeys,
     view::{Press, Shown, Sight, Size, View},
+    way_in::{self, Helps, Progress, Usher, WayIn},
 };
 
-const SCRIPT: &str = include_str!("page.js");
+pub(crate) const SCRIPT: &str = include_str!("page.js");
 /// A page counts as finished when nothing on it has moved for this long.
 const QUIET: u32 = 350;
 const LONGEST_REST: u32 = 6000;
@@ -53,6 +52,8 @@ pub struct Seen {
 struct Page {
     target: String,
     session: String,
+    /// What says there whether there are passkeys, as the browser calls it.
+    passkeys: String,
 }
 
 /// What a tab belongs to.
@@ -85,6 +86,8 @@ pub struct Tab {
     gate: Arc<Gate>,
     /// For people who look on.
     shown: Arc<Shown>,
+    /// Goes along while somebody signs in.
+    usher: Option<Usher>,
 }
 
 /// What happened that the page itself does not show.
@@ -177,16 +180,7 @@ impl Tab {
         }
         connection.call(None, "Browser.setDownloadBehavior", deny).await?;
         let news = Arc::<Mutex<News>>::default();
-        let shown = Arc::new(Shown {
-            is_private: AtomicBool::new(false),
-            says_yes: AtomicBool::new(sites.is_empty()),
-            front: watch::Sender::default(),
-            size: watch::Sender::default(),
-            sights: broadcast::Sender::new(64),
-            fitted: Mutex::default(),
-            filming: Mutex::default(),
-            looks: watch::Sender::default(),
-        });
+        let shown = Arc::new(Shown::new(Size::default(), sites.is_empty()));
         let listener = tokio::spawn(listen(connection.clone(), news.clone(), shown.clone()));
         let mut tab = Self {
             connection,
@@ -201,6 +195,7 @@ impl Tab {
             listener,
             gate,
             shown,
+            usher: None,
         };
         let made = tab.connection.call(None, "Target.createTarget", blank).await?;
         tab.bring(made["targetId"].as_str().unwrap_or_default()).await?;
@@ -209,6 +204,7 @@ impl Tab {
 
     /// Closes its pages, and forgets everything if it is a clean one.
     pub(crate) async fn close(&mut self) {
+        self.usher = None;
         match &self.context {
             Some(context) => {
                 let context = json!({ "browserContextId": context });
@@ -227,16 +223,42 @@ impl Tab {
         self.sites.first().map(String::as_str)
     }
 
+    pub(crate) fn sites(&self) -> &[String] {
+        &self.sites
+    }
+
+    /// Somebody signs in here now. `me` is this tab, and `known` how they did it before. What it returns says when they
+    /// can begin.
+    pub(crate) fn lead_in(
+        &mut self,
+        me: Weak<Mutex<Self>>,
+        known: Option<WayIn>,
+        helps: Helps,
+    ) -> oneshot::Receiver<()> {
+        self.shown.sign_in.send_replace(Progress::ByHand);
+        let (usher, is_listening) = Usher::begin(self.connection.clone(), self.shown.clone(), me, known, helps);
+        self.usher = Some(usher);
+        is_listening
+    }
+
+    /// Somebody is signed in now. Returns how they did it, to do the same the next time.
+    pub async fn way_in(&mut self) -> Option<WayIn> {
+        let usher = self.usher.take()?;
+        let _ = self.follow().await;
+        let address = self.address().await.ok();
+        usher.end(address.as_ref().map(Url::as_str), &self.sites).await
+    }
+
+    /// The page in front and the frames in it, as the browser calls them.
+    pub(crate) async fn in_front(&self) -> Result<Vec<String>> {
+        let page = self.front()?.target.clone();
+        let frames = self.frames_in_front().await?.into_iter().map(|frame| frame.id);
+        Ok(std::iter::once(page).chain(frames).take(MOST_FRAMES + 1).collect())
+    }
+
     /// Whether the AI may read and use this address here.
     pub fn may_use(&self, address: &str) -> bool {
         self.sites.is_empty() || hub_sites::site(address).is_some_and(|site| self.sites.contains(&site))
-    }
-
-    /// Another website belongs to what somebody is signed in to here.
-    pub fn add_site(&mut self, site: String) {
-        if !self.sites.is_empty() && !self.sites.contains(&site) {
-            self.sites.push(site);
-        }
     }
 
     /// Only the person uses the page and sees it, until this is taken back. Meanwhile, the AI gets nothing from it.
@@ -307,15 +329,39 @@ impl Tab {
     async fn attach(&self, target: &str) -> Result<Page> {
         let attach = json!({ "targetId": target, "flatten": true });
         let attached = self.connection.call(None, "Target.attachToTarget", attach).await?;
-        let page = Page { target: target.into(), session: attached["sessionId"].as_str().unwrap_or_default().into() };
-        self.news.lock().await.sessions.insert(page.session.clone());
-        self.connection.call(Some(&page.session), "Page.enable", json!({})).await?;
-        if self.reach().this_computer {
+        let session = attached["sessionId"].as_str().unwrap_or_default().to_owned();
+        self.news.lock().await.sessions.insert(session.clone());
+        self.connection.call(Some(&session), "Page.enable", json!({})).await?;
+        let passkeys = self.say_passkeys(&session).await?;
+        let page = Page { target: target.into(), session, passkeys };
+        if self.reach().this_computer == ThisComputer::Everything {
             // Whoever makes a page wants to know what goes wrong on it.
             self.connection.call(Some(&page.session), "Runtime.enable", json!({})).await?;
             self.connection.call(Some(&page.session), "Log.enable", json!({})).await?;
         }
         Ok(page)
+    }
+
+    async fn say_passkeys(&self, session: &str) -> Result<String> {
+        let script = passkeys::script(self.shown.has_passkeys.load(Ordering::Relaxed));
+        let first = json!({ "source": script, "runImmediately": true });
+        let first = self.connection.call(Some(session), "Page.addScriptToEvaluateOnNewDocument", first).await?;
+        Ok(first["identifier"].as_str().unwrap_or_default().to_owned())
+    }
+
+    /// Whether pages may ask for passkeys from now on, because somebody looks on who can be asked. Only for pages that they
+    /// open next.
+    pub async fn let_passkeys(&mut self, may: bool) -> Result<()> {
+        if self.shown.has_passkeys.swap(may, Ordering::Relaxed) == may {
+            return Ok(());
+        }
+        for at in 0..self.pages.len() {
+            let Page { session, passkeys, .. } = self.pages[at].clone();
+            let old = json!({ "identifier": passkeys });
+            self.connection.call(Some(&session), "Page.removeScriptToEvaluateOnNewDocument", old).await?;
+            self.pages[at].passkeys = self.say_passkeys(&session).await?;
+        }
+        Ok(())
     }
 
     fn front(&self) -> Result<&Page> {
@@ -346,7 +392,7 @@ impl Tab {
         let went = self.connection.call(Some(&session), "Page.navigate", json!({ "url": url.as_str() })).await?;
         match went["errorText"].as_str() {
             Some("net::ERR_ABORTED") => {
-                Err(BrowserError::Page("This is a file to download, not a page. Try web_fetch".into()))
+                Err(BrowserError::Page("This is a file to download, not a page. Try open".into()))
             }
             Some("net::ERR_TUNNEL_CONNECTION_FAILED" | "net::ERR_PROXY_CONNECTION_FAILED") => {
                 let reason = match self.reach().internet {
@@ -431,7 +477,7 @@ impl Tab {
         along.before(&deed).await?;
         self.step(step).await?;
         self.rest().await?;
-        self.follow_new_pages().await?;
+        self.follow_new_pages(true).await?;
         along.after(&deed, self).await;
         Ok(())
     }
@@ -517,18 +563,13 @@ impl Tab {
                     // So that people can follow it with their eyes.
                     tokio::time::sleep(Duration::from_millis(320)).await;
                 }
-                for (kind, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
-                    let button = if kind == "mouseMoved" { "none" } else { "left" };
-                    let clicks = i32::from(kind != "mouseMoved");
-                    let event = json!({ "type": kind, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": clicks });
-                    self.connection.call(Some(&page.session), "Input.dispatchMouseEvent", event).await?;
-                }
+                click(&self.connection, &page.session, (&x, &y)).await?;
             }
             Step::Type { into, text, enter } => {
                 let (page, number) = self.owner(*into)?;
                 // Whoever makes a page that asks for a password has to try it. Everywhere else they are for people.
-                let is_mine =
-                    self.reach().this_computer && self.address().await?.host_str().is_some_and(is_this_computer);
+                let is_mine = self.reach().this_computer == ThisComputer::Everything
+                    && self.address().await?.host_str().is_some_and(is_this_computer);
                 let is_open = self.ask(&page, &format!("__hub.focus({number}, {}, {is_mine})", json!(text))).await?;
                 if is_open == false {
                     // It says so already.
@@ -606,22 +647,7 @@ impl Tab {
 
     /// Runs a piece of our script in the page.
     async fn ask(&self, page: &Page, code: &str) -> Result<Value> {
-        let session = Some(page.session.as_str());
-        let tree = self.connection.call(session, "Page.getFrameTree", json!({})).await?;
-        let world = json!({ "frameId": tree["frameTree"]["frame"]["id"], "worldName": "hub" });
-        // The same name leads to the same world as long as the page stays.
-        let world = self.connection.call(session, "Page.createIsolatedWorld", world).await?;
-        let run = json!({
-            "expression": format!("{SCRIPT}\n{code}"), "contextId": world["executionContextId"],
-            "awaitPromise": true, "returnByValue": true,
-        });
-        let mut answer = self.connection.call(session, "Runtime.evaluate", run).await?;
-        if let Some(problem) = answer.get("exceptionDetails") {
-            let text = problem["exception"]["description"].as_str().or(problem["text"].as_str()).unwrap_or_default();
-            let text = text.lines().next().unwrap_or_default();
-            return Err(BrowserError::Page(text.strip_prefix("Error: ").unwrap_or(text).to_owned()));
-        }
-        Ok(answer["result"]["value"].take())
+        ask(&self.connection, &page.session, code).await
     }
 
     /// Waits until the page in front has loaded and nothing moves any more.
@@ -700,7 +726,23 @@ impl Tab {
         Ok(Some(site).filter(|_| asks == false && !is_to_sign_in(&now)))
     }
 
-    async fn follow_new_pages(&mut self) -> Result<()> {
+    /// Whether somebody has to sign in before there is anything for them here. `way` is how they did it before.
+    pub async fn asks_to_sign_in(&mut self, way: Option<&WayIn>) -> Result<bool> {
+        self.rest().await?;
+        let is_elsewhere = async |tab: &Self| Ok::<_, BrowserError>(tab.strange_host().await?.is_some());
+        // Some send people on only after they have looked at who they are.
+        if !is_elsewhere(self).await? {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            self.rest().await?;
+        }
+        if is_elsewhere(self).await? {
+            return Ok(true);
+        }
+        way_in::is_on(&self.connection, &self.front()?.session, way).await
+    }
+
+    /// If it `rests`, a new page is ready afterwards.
+    async fn follow_new_pages(&mut self, rests: bool) -> Result<()> {
         let there = self.targets("page").await?;
         self.pages.retain(|page| there.iter().any(|target| target.id == page.target));
         if let Some(page) = self.pages.last() {
@@ -718,7 +760,9 @@ impl Tab {
                     .await
                     .notes
                     .push("This opened in a new page. Go back to return to the previous one.".into());
-                self.rest().await?;
+                if rests {
+                    self.rest().await?;
+                }
             }
         }
         if self.pages.is_empty() { Err(BrowserError::Gone) } else { Ok(()) }
@@ -730,7 +774,7 @@ impl Tab {
         if there.len() != self.pages.len()
             || !self.pages.iter().all(|page| there.iter().any(|target| target.id == page.target))
         {
-            self.follow_new_pages().await?;
+            self.follow_new_pages(false).await?;
         }
         Ok(())
     }
@@ -811,6 +855,37 @@ impl Tab {
         self.is_anew = false;
         Ok(seen)
     }
+}
+
+/// Runs a piece of our script in a page.
+pub(crate) async fn ask(connection: &Connection, session: &str, code: &str) -> Result<Value> {
+    let session = Some(session);
+    let tree = connection.call(session, "Page.getFrameTree", json!({})).await?;
+    let world = json!({ "frameId": tree["frameTree"]["frame"]["id"], "worldName": "hub" });
+    // The same name leads to the same world as long as the page stays.
+    let world = connection.call(session, "Page.createIsolatedWorld", world).await?;
+    let run = json!({
+        "expression": format!("{SCRIPT}\n{code}"), "contextId": world["executionContextId"],
+        "awaitPromise": true, "returnByValue": true,
+    });
+    let mut answer = connection.call(session, "Runtime.evaluate", run).await?;
+    if let Some(problem) = answer.get("exceptionDetails") {
+        let text = problem["exception"]["description"].as_str().or(problem["text"].as_str()).unwrap_or_default();
+        let text = text.lines().next().unwrap_or_default();
+        return Err(BrowserError::Page(text.strip_prefix("Error: ").unwrap_or(text).to_owned()));
+    }
+    Ok(answer["result"]["value"].take())
+}
+
+/// Presses the main button of the mouse once.
+pub(crate) async fn click(connection: &Connection, session: &str, (x, y): (&Value, &Value)) -> Result<()> {
+    for (kind, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
+        let button = if kind == "mouseMoved" { "none" } else { "left" };
+        let clicks = i32::from(kind != "mouseMoved");
+        let event = json!({ "type": kind, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": clicks });
+        connection.call(Some(session), "Input.dispatchMouseEvent", event).await?;
+    }
+    Ok(())
 }
 
 /// Whether an address looks like one where people sign in, or say who may use their account.

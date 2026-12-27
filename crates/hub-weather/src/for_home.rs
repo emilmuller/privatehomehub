@@ -62,7 +62,7 @@ fn offer(forecast: &Forecast, asked: &Asked) -> Option<Offer> {
         (None, None, None) if now.sky.is_wet() => (Worth::Useful, now.sky.words()),
         (None, None, None) => (Worth::Usual, "No rain in the next hours".into()),
     };
-    let sizes = &[HomeSize::Small, HomeSize::Medium, HomeSize::Large];
+    let sizes = &[HomeSize::Medium, HomeSize::Small, HomeSize::Large];
     let offer = Offer::new(HomeKind::Weather, "Weather", sizes).facts(facts.join(". ")).worth(worth, why);
     Some(offer.tells([Thing::new(ThingKind::Weather, "")]))
 }

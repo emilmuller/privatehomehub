@@ -41,20 +41,25 @@ impl Look {
         }
     }
 
-    /// A JPEG of one page, with as many pixels as that along its longer side. Photos do not get larger than they are.
-    pub fn draw(&self, page: usize, side: u32) -> Option<Vec<u8>> {
-        let picture = match &self.0 {
-            What::Photo(photo) if page == 0 => match photo.width().max(photo.height()) > side {
+    /// One page, with as many pixels as that along its longer side. Photos do not get larger than they are.
+    pub fn page(&self, page: usize, side: u32) -> Option<DynamicImage> {
+        match &self.0 {
+            What::Photo(photo) if page == 0 => Some(match photo.width().max(photo.height()) > side {
                 true => photo.thumbnail(side, side),
                 false => photo.clone(),
-            },
-            What::Photo(_) => return None,
+            }),
+            What::Photo(_) => None,
             What::Pages(document) => {
                 let mut pages = document.pages();
                 pages.go_to(page);
-                pages.next_page()?.picture_as_long_as(side.into())?
+                pages.next_page()?.picture_as_long_as(side.into())
             }
-        };
+        }
+    }
+
+    /// The same as a JPEG.
+    pub fn draw(&self, page: usize, side: u32) -> Option<Vec<u8>> {
+        let picture = self.page(page, side)?;
         jpeg(&picture.to_rgb8().into(), 84).ok()
     }
 }

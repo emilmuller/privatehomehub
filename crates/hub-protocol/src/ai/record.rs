@@ -11,6 +11,9 @@ pub struct Record {
     /// In the order in which they began.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub acts: Vec<Act>,
+    /// What the step does, for one whose title cannot say it before it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// The name of what it works on, such as the subject of an email. For steps that only find out while they run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<String>,

@@ -1,6 +1,7 @@
 use hub_dates::{
-    DateError, catalogue, day_start, describe, end_on, expand, happens_at, move_rule, next, read::KnownPerson,
-    read::read_event, stop_before, tidy_rule, time_zone, without_end,
+    DateError, catalogue, day_start, describe, describe_task, end_on, expand, happens_at, move_rule, next,
+    read::{KnownPerson, read_event, read_task},
+    stop_before, tidy_rule, time_zone, without_end,
 };
 use hub_protocol::calendar::{Anchor, DayRule, Meaning, ReadText, Repeat, Shift, When};
 use jiff::civil::{Date, DateTime, date};
@@ -173,9 +174,22 @@ fn nonsense_is_refused() {
 
 /// Reads a text on Tuesday, 22 December 2026 at half past two.
 fn read(text: &str) -> (String, hub_protocol::calendar::EventDraft) {
-    let person = |id, name: &str, birthday| KnownPerson { id: Uuid::from_u128(id), name: name.into(), birthday };
-    let people =
-        [person(1, "Emma Møller", Some(date(2018, 5, 4))), person(2, "Anna Berg", None), person(3, "Anna Lund", None)];
+    let person = |id, name: &str, birthday| KnownPerson {
+        id: Uuid::from_u128(id),
+        name: name.into(),
+        birthday,
+        is_contact: id > 10,
+    };
+    let people = [
+        person(1, "Emma Møller", Some(date(2018, 5, 4))),
+        person(2, "Anna Berg", None),
+        person(3, "Anna Lund", None),
+        person(11, "Selma Vik", None),
+        person(12, "May Dahl", None),
+        person(13, "Emma Strand", None),
+        person(14, "Dag Holm", None),
+        person(15, "Oslo Dental", None),
+    ];
     let typed = ReadText {
         text: text.into(),
         now: "2026-12-22T14:30".parse().unwrap(),
@@ -237,4 +251,74 @@ fn people_are_recognised_when_it_is_clear_who() {
     // There are two called Anna.
     assert!(read("Dentist with Anna tomorrow at 10").1.people.is_empty());
     assert_eq!(read("Dentist with Anna Lund tomorrow at 10").1.people, [Uuid::from_u128(3)]);
+}
+
+#[test]
+fn contacts_come_along_when_something_is_with_them() {
+    let mut wrong = Vec::new();
+    for (text, people, guests) in [
+        ("Lunch with Selma on Friday at 12", vec![], vec!["Selma Vik"]),
+        ("Lunsj med Selma og Dag på fredag kl 12", vec![], vec!["Selma Vik", "Dag Holm"]),
+        ("Dinner with Emma, Selma and May on Friday", vec![1], vec!["Selma Vik", "May Dahl"]),
+        // Whoever lives here is meant before somebody else with the same first name.
+        ("Dinner with Emma on Friday", vec![1], vec![]),
+        ("Dinner with Emma Strand on Friday", vec![], vec!["Emma Strand"]),
+        ("Holiday in May", vec![], vec![]),
+        ("Write to Selma on Friday", vec![], vec![]),
+        ("Leo to the dentist at Oslo Dental tomorrow at 9", vec![], vec![]),
+    ] {
+        let (summary, draft) = read(text);
+        let found: Vec<&str> = draft.guests.iter().map(|guest| guest.name.as_str()).collect();
+        if draft.people != people.into_iter().map(Uuid::from_u128).collect::<Vec<_>>() || found != guests {
+            wrong.push(format!("{text}: {summary}, with {:?} and {found:?}", draft.people));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let (summary, _) = read("Lunch with May on Friday at 12");
+    assert_eq!(summary, "Lunch with May | 2026-12-25T12:00:00..2026-12-25T13:00:00 | once | ");
+}
+
+#[test]
+fn a_task_can_count_from_when_it_was_done() {
+    let read = |text: &str| {
+        let typed = ReadText {
+            text: text.into(),
+            now: date(2026, 12, 26).at(0, 0, 0, 0),
+            time_zone: "UTC".into(),
+            clock_24: true,
+        };
+        let (draft, repeat) = read_task(&typed, &[]).unwrap();
+        let said = repeat.map(|repeat| describe_task(&repeat, draft.when.start().date())).unwrap_or_default();
+        (draft.title, said)
+    };
+    for (text, title, repeats) in [
+        ("Clean the filter 3 months after completion", "Clean the filter", "3 months after completion"),
+        ("Clean the filter three months after it was last done", "Clean the filter", "3 months after completion"),
+        ("Cut the grass every week after it\u{2019}s done", "Cut the grass", "1 week after completion"),
+        ("Water the plants 10 days after someone did it", "Water the plants", "10 days after completion"),
+        ("Descale the kettle a month after we've done it", "Descale the kettle", "1 month after completion"),
+        ("Rense filteret 3 måneder etter at det ble gjort", "Rense filteret", "3 months after completion"),
+        ("Vaske bilen to uker etter fullføring", "Vaske bilen", "2 weeks after completion"),
+        ("Water the plants every Monday", "Water the plants", "Every Monday"),
+        ("Call the dentist a week after the operation", "", ""),
+    ] {
+        let found = read(text);
+        assert_eq!(found.1, repeats, "{text}");
+        if !title.is_empty() {
+            assert_eq!(found.0, title, "{text}");
+        }
+    }
+    assert_eq!(read("3 months after completion"), (String::new(), "3 months after completion".into()));
+}
+
+#[test]
+fn every_other_week_begins_with_the_next_one() {
+    let first = |text: &str| {
+        let now = date(2026, 12, 26).at(0, 0, 0, 0);
+        let typed = ReadText { text: text.into(), now, time_zone: "UTC".into(), clock_24: true };
+        read_event(&typed, &[]).unwrap().when.start().date()
+    };
+    assert_eq!(first("Bins every other Friday"), date(2027, 1, 1));
+    assert_eq!(first("Change the sheets every 2 weeks on Saturday"), date(2026, 12, 26));
+    assert_eq!(first("Pay rent every 2 months on the 1st"), date(2027, 1, 1));
 }

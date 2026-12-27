@@ -5,36 +5,42 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    sync::{Arc, Mutex, PoisonError, Weak},
+    sync::{Arc, Weak},
 };
 
+use anyhow::Context;
 use futures::future::BoxFuture;
-use hub_index::{Audience, Index, Key, OPEN, OUTSIDE, Part, Source, Thing, version_from};
+use hub_index::{Audience, Index, Key, OPEN, OUTSIDE, Part, Rooms, Source, Thing, version_from};
+use hub_protocol::{
+    wiki::{AppliesTo, private_lines},
+    wiki_data::LiveBlock,
+};
+use parking_lot::Mutex;
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
     Inner, Wiki, Wikis,
     page::{Line, PageRow, Seen, Sight, Source as From},
-    text::{heading, without_links},
+    text::{heading, without_links, without_values},
 };
 
 pub const PAGES: &str = "wiki";
 pub const MEMOS: &str = "memos";
 /// Another one has all pages read again, after a change to [`Found::thing`].
-const VERSION: &str = "2";
+const VERSION: &str = "4";
 
 /// Lets everything be found that is in one of the wikis.
 pub fn add_to(index: &Index, wikis: &Wikis) {
     let library = Library(Arc::downgrade(&wikis.0));
+    index.keep_in(Arc::new(library.clone()));
     index.add(Arc::new(Pages { library: library.clone(), shown: Mutex::default() }));
     index.add(Arc::new(Memos(library)));
 }
 
-/// What the search calls the private lines of a page.
-pub(crate) fn private_part(page: Uuid) -> Uuid {
-    let hash = blake3::derive_key("Private Home Hub: the private lines of a page of the wiki", page.as_bytes());
-    let bytes = hash.first_chunk().copied().unwrap_or_default();
-    uuid::Builder::from_custom_bytes(bytes).into_uuid()
+/// These pages, as the search knows them.
+pub(crate) fn with_private_lines(pages: &[Uuid]) -> impl Iterator<Item = Uuid> {
+    pages.iter().flat_map(|page| [*page, private_lines(*page)])
 }
 
 /// The index belongs to the wikis and not the other way round.
@@ -45,6 +51,20 @@ impl Library {
     async fn wiki(&self, audience: Audience) -> anyhow::Result<Option<Wiki>> {
         let Some(inner) = self.0.upgrade() else { return Ok(None) };
         Ok(Wikis(inner).if_there(audience).await?)
+    }
+}
+
+/// What the search needs is kept next to the wiki of the same people. They share a few connections, and a database each
+/// would take eight megabytes before there is anything in it.
+impl Rooms for Library {
+    fn room(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<PgPool>> {
+        Box::pin(async move {
+            let wikis = Wikis(self.0.upgrade().context("the wikis are closed")?);
+            Ok(match audience {
+                Audience::Home => wikis.home().pool,
+                Audience::Own(whose) => wikis.own(whose).await?.pool,
+            })
+        })
     }
 }
 
@@ -65,13 +85,15 @@ struct Found {
 
 impl Found {
     fn id(&self) -> Uuid {
-        if self.is_private { private_part(self.row.id) } else { self.row.id }
+        if self.is_private { private_lines(self.row.id) } else { self.row.id }
     }
 
     /// The lines never change, so their names are enough.
     fn version(&self) -> u64 {
         let lines = self.lines.iter().map(|line| line.id.to_string());
-        version_from([VERSION.into(), self.row.folder.clone(), self.row.name.clone()].into_iter().chain(lines))
+        version_from(
+            [VERSION.into(), self.row.cover.folder.clone(), self.row.cover.name.clone()].into_iter().chain(lines),
+        )
     }
 
     fn thing(&self, seen: &Seen) -> Thing {
@@ -87,8 +109,10 @@ impl Found {
                 let name = level.map(|level| without_links(line.text[level..].trim()));
                 parts.push(Part { name, id: Some(self.row.id), ..Part::default() });
             }
-            if let Some(part) = parts.last_mut().filter(|_| level.is_none()) {
-                part.text += &without_links(&line.text);
+            // A query says how to find something, and nobody searches for that.
+            let is_live = LiveBlock::read(&line.text).is_some();
+            if let Some(part) = parts.last_mut().filter(|_| level.is_none() && !is_live) {
+                part.text += &without_links(&without_values(&line.text));
                 part.text.push('\n');
             }
         }
@@ -103,12 +127,13 @@ impl Found {
         let sources =
             self.lines.iter().flat_map(|line| &line.cites.0).filter_map(|cite| seen.sources.get(&cite.source));
         let rests_on: BTreeSet<Uuid> = sources.filter_map(|source| source.thing).collect();
+        let is_skill = self.row.cover.applies_to() == Some(AppliesTo::WhenItFits);
         Thing {
             key: Key::new(PAGES, self.id()),
             version: self.version(),
-            kind: "wiki".into(),
-            title: self.row.name.clone(),
-            within: self.row.folder.clone(),
+            kind: if is_skill { "skill" } else { "wiki" }.into(),
+            title: self.row.cover.name.clone(),
+            within: self.row.cover.folder.clone(),
             parts,
             at: self.lines.iter().map(|line| line.made_at.to_jiff()).max(),
             labels,
@@ -123,7 +148,7 @@ impl Pages {
         let Some(wiki) = self.library.wiki(audience).await? else { return Ok((Vec::new(), None)) };
         let mut rows = wiki.rows().await?;
         if let Some(only) = only {
-            rows.retain(|row| only.contains(&row.id) || only.contains(&private_part(row.id)));
+            rows.retain(|row| only.contains(&row.id) || only.contains(&private_lines(row.id)));
         }
         let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
         let seen = wiki.seen(wiki.lines_on(&ids).await?, Sight::All, false).await?;
@@ -142,8 +167,8 @@ impl Pages {
         Ok((found, Some(seen)))
     }
 
-    fn shown(&self) -> std::sync::MutexGuard<'_, Shown> {
-        self.shown.lock().unwrap_or_else(PoisonError::into_inner)
+    fn shown(&self) -> parking_lot::MutexGuard<'_, Shown> {
+        self.shown.lock()
     }
 }
 

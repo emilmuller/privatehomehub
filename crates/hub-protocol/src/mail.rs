@@ -5,19 +5,17 @@
 
 mod history;
 mod invitations;
+mod inviting;
 
 use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{
-    accounts::{NewAccount, Service},
-    calendar::EventDetails,
-    contacts::Known,
-};
+use crate::{accounts::Service, calendar::EventDetails, contacts::Known, wiki::Topic};
 
-pub use history::{Author, Deed, Did, MailActivity, MailDeed};
+pub use history::{Author, Deed, Did};
 pub use invitations::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, Told};
+pub use inviting::{Changed, EventGuest, GuestAnswer, GuestList, Heard, News, TellGuests, Tells};
 
 /// What changes when mail comes, goes or is sorted. The hub says it only to the person whose mail it is.
 pub const MAIL: &str = "mail";
@@ -44,6 +42,18 @@ pub struct Mailbox {
     pub folders: Vec<Folder>,
 }
 
+impl Mailbox {
+    /// Where people decide how much the assistant does by itself with the mail in here, and how.
+    pub fn topic(&self) -> Topic {
+        Topic::mail_account(self.id)
+    }
+}
+
+/// Why the assistant can't do anything in the mailbox with this address.
+pub fn closed_to_the_assistant(address: &str) -> String {
+    format!("The assistant has no access to {address}. You can change this in Mail, in the mailbox's settings")
+}
+
 /// What people can change about a mailbox.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MailboxDetails {
@@ -52,11 +62,19 @@ pub struct MailboxDetails {
     /// Stands below everything written here.
     #[serde(default)]
     pub signature: String,
-    #[serde(default)]
-    pub access: MailAccess,
+    /// Whether the assistant gets to see any of it. How much it does there by itself is a matter of its
+    /// [`AutonomySettings`](crate::ai::AutonomySettings), and it asks before every mail that it sends.
+    #[serde(default = "yes")]
+    pub assistant: bool,
     /// Whether the hub gets the pictures of emails as they arrive. Otherwise somebody asks for them in each one.
     #[serde(default = "yes")]
     pub loads_pictures: bool,
+    /// Whether drafts are at the service as well, for other programs.
+    #[serde(default = "yes")]
+    pub syncs_drafts: bool,
+    /// Whether the AI looks at what somebody has sent and nobody has answered. See [`Reminder`].
+    #[serde(default = "yes")]
+    pub follows_up: bool,
 }
 
 /// An automatic reply, for a vacation. Everybody gets it once in a few days, and newsletters and programs never.
@@ -74,43 +92,6 @@ pub struct Away {
 impl Away {
     pub fn is_on(&self, now: Timestamp) -> bool {
         self.from <= now && self.until.is_none_or(|until| now < until)
-    }
-}
-
-/// What the assistant may do with the mail in a mailbox. Each of these includes those before it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MailAccess {
-    /// It gets to see none of it.
-    Off,
-    /// Finds and reads mail to answer questions.
-    #[default]
-    Read,
-    /// Also sorts what comes in and says in a line what it is about, files it, and writes drafts.
-    Organize,
-    /// Also sends. It asks before every mail, except to those whom the person has allowed.
-    Send,
-}
-
-impl MailAccess {
-    pub const ALL: [Self; 4] = [Self::Off, Self::Read, Self::Organize, Self::Send];
-
-    /// The name of it, in the app and in what the assistant is told.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::Read => "Read",
-            Self::Organize => "Organize",
-            Self::Send => "Send",
-        }
-    }
-
-    /// Why the assistant cannot do something in the mailbox with this address.
-    pub fn refusal(self, address: &str) -> String {
-        format!(
-            "The assistant's access to {address} is set to “{}”. You can change it in Mail, in the mailbox's settings",
-            self.name()
-        )
     }
 }
 
@@ -144,7 +125,7 @@ pub struct Folder {
 pub struct Label {
     pub id: Uuid,
     pub name: String,
-    /// As `#3f7ae0`.
+    /// As `#0088FF`, best one of [`COLORS`](crate::colors::COLORS).
     pub color: String,
     /// Conversations with something new.
     pub unread: u32,
@@ -168,24 +149,6 @@ pub enum FolderRole {
     Archive,
     Spam,
     Trash,
-}
-
-/// Lets the hub into a mailbox with a password.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct NewMailbox {
-    /// The address in it is the server that has the mail, if somebody had to say.
-    pub account: NewAccount,
-    /// The server that sends mail, the same.
-    #[serde(default)]
-    pub sends: Option<String>,
-}
-
-/// What an email address says about where its mail is.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FoundService {
-    pub service: Service,
-    /// The hub could not find out which servers to use.
-    pub needs_servers: bool,
 }
 
 /// The parts of the inbox.
@@ -241,6 +204,8 @@ pub enum Place {
     Flagged,
     /// Out of the inbox until some moment.
     Snoozed,
+    /// Those with a [`Reminder`], whatever folder they are in.
+    Awaiting,
     Sent,
     Archive,
     Spam,
@@ -266,6 +231,9 @@ pub struct Counts {
     pub updates: u32,
     pub news: u32,
     pub to_answer: u32,
+    /// Those in [`Place::Awaiting`].
+    #[serde(default)]
+    pub awaiting: u32,
 }
 
 /// A conversation in a list.
@@ -285,6 +253,9 @@ pub struct ThreadLine {
     pub at: Timestamp,
     pub mails: u32,
     pub unread: bool,
+    /// The assistant has marked it as read, and nobody has opened it since.
+    #[serde(default)]
+    pub read_by_assistant: bool,
     pub flagged: bool,
     pub has_files: bool,
     pub kind: Kind,
@@ -311,6 +282,22 @@ pub struct ThreadLine {
     pub is_doubtful: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_do: Option<ToDo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder: Option<Reminder>,
+}
+
+/// Somebody waits for an answer to what they have sent, and hears of it if there is none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reminder {
+    /// When the conversation comes back to the inbox if nobody has answered. It ends when somebody does.
+    pub at: Timestamp,
+    /// It has come back.
+    pub is_due: bool,
+    /// When they sent the last one.
+    pub sent_at: Timestamp,
+    /// What they wait for, such as `You asked whether Friday works`, if the AI noticed that by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// What somebody has to do because of a conversation, as the AI understood it.
@@ -323,6 +310,9 @@ pub struct ToDo {
     pub due: Option<Date>,
     #[serde(default)]
     pub is_done: bool,
+    /// The task on the lists of To-do. `None` if there are no lists, because the assistant took them away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<Uuid>,
 }
 
 /// A reply that would fit, so that somebody only has to choose.
@@ -388,9 +378,20 @@ pub struct NewMail {
     pub beginning: String,
     pub kind: Kind,
     pub unread: bool,
+    /// The assistant handles it, and decides whether the person hears of it.
+    #[serde(default)]
+    pub is_handled: bool,
     /// The code in it to sign in somewhere, if it came just now. Somebody waits for it then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+}
+
+/// Whether something could be an email address.
+pub fn is_address(text: &str) -> bool {
+    let is_fine = |part: &str| {
+        !part.is_empty() && !part.contains(|c: char| c.is_whitespace() || c.is_control() || "<>,;\"()".contains(c))
+    };
+    text.split_once('@').is_some_and(|(name, domain)| is_fine(name) && is_fine(domain) && !domain.contains('@'))
 }
 
 /// Somebody with an email address.
@@ -403,11 +404,19 @@ pub struct Party {
     /// Who that is, for whoever asked. The hub says it by the address, and never for a mail that it has doubts about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known: Option<Known>,
+    /// The logo of the company that has this address, by an id of its own. Only for mail that provably comes from there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<Uuid>,
 }
 
 impl Party {
     pub fn new(name: impl Into<String>, address: impl Into<String>) -> Self {
-        Self { name: name.into(), address: address.into(), known: None }
+        Self { name: name.into(), address: address.into(), known: None, picture: None }
+    }
+
+    /// Leaves out what the hub says about them, because that can change.
+    pub fn forget(&mut self) {
+        (self.known, self.picture) = (None, None);
     }
 
     /// What to call them. The person knows them by the name in their contacts.
@@ -493,6 +502,9 @@ pub struct Mail {
     /// What it asks them to come to, or has for their calendar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invitation: Option<Box<Invitation>>,
+    /// What somebody says in it to an invitation of the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest_answer: Option<Box<GuestAnswer>>,
 }
 
 /// What speaks against a mail. None of it is certain, so the mail stays where it is.
@@ -546,6 +558,9 @@ pub struct AboutAddress {
     pub blocked_by: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known: Option<Known>,
+    /// The site that the logo of this company came from, if the hub has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo_from: Option<String>,
     /// Somebody the person knows who is called what the mail says. Whether it is them is for the person to say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub may_be: Option<Known>,
@@ -584,7 +599,7 @@ pub struct FileLook {
 }
 
 /// Does something with conversations, by their ids or by those of mails in them. Each of these can be undone with another
-/// one.
+/// one. Whether something is read is up to each mail, so with the id of a mail only that one is marked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangeThreads {
     pub threads: Vec<Uuid>,
@@ -606,8 +621,12 @@ pub enum Change {
     ToAnswer(bool),
     /// Whether they did what there was to do. See [`ToDo`].
     Done(bool),
+    /// There was nothing to do in the first place, although the AI thought so.
+    NoToDo(bool),
     /// Out of the inbox until then. It comes back before that if somebody writes in it. Right away with no time.
     Snooze(Option<Timestamp>),
+    /// Somebody hears of it if nobody has answered them until then, or not any more. See [`Reminder`].
+    Remind(Option<Timestamp>),
     Label {
         label: Uuid,
         on: bool,
@@ -699,6 +718,40 @@ pub struct Fits {
 }
 
 impl Fits {
+    /// Which mail a rule is for, such as `from @shop.example, subject contains “sale”`.
+    pub fn in_words(&self) -> String {
+        let any = |all: &[String]| match all {
+            [first @ .., last] if !first.is_empty() => format!("{} or {last}", first.join(", ")),
+            all => all.join(", "),
+        };
+        let quoted = |all: &[String]| any(&all.iter().map(|one| format!("“{one}”")).collect::<Vec<_>>());
+        let mut parts = vec![];
+        if !self.from.is_empty() {
+            parts.push(format!("from {}", any(&self.from)));
+        }
+        if self.from_stranger == Some(true) {
+            parts.push("from someone new".into());
+        }
+        if !self.to.is_empty() {
+            parts.push(format!("to {}", any(&self.to)));
+        }
+        if !self.subject.is_empty() {
+            parts.push(format!("subject contains {}", quoted(&self.subject)));
+        }
+        if !self.words.is_empty() {
+            parts.push(format!("contains {}", quoted(&self.words)));
+        }
+        match self.has_files {
+            Some(true) => parts.push("has attachments".into()),
+            Some(false) => parts.push("has no attachments".into()),
+            None => {}
+        }
+        if !self.about.trim().is_empty() {
+            parts.push(format!("is about “{}”", self.about.trim()));
+        }
+        parts.join(", ")
+    }
+
     /// Everything fits this, which nobody means.
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
@@ -807,15 +860,38 @@ pub struct Draft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<Uuid>,
     pub state: DraftState,
-    /// The mail that goes out below the text, because this answers it or passes it on.
+    /// The mail that this answers or passes on. It goes out below the text, unless [`DraftContent::quotes`] says no.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub quotes: Option<Uuid>,
+    pub original: Option<Original>,
     /// Whether the AI wrote it and nobody changed it since.
     pub by_ai: bool,
+    /// Another program gave it colours, pictures between the words or something else that is lost once somebody changes the
+    /// text here.
+    #[serde(default)]
+    pub is_styled: bool,
+    /// Whether the service has it like this, so that other programs show it.
+    #[serde(default)]
+    pub is_synced: bool,
     /// When the conversation comes back to the inbox if nobody answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remind_at: Option<Timestamp>,
     pub changed_at: Timestamp,
+}
+
+/// What a draft answers or passes on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Original {
+    pub is_passed_on: bool,
+    /// As in [`Mail::is_designed`].
+    #[serde(default)]
+    pub is_designed: bool,
+    /// The rest is only known as long as the mailbox still has it. What somebody passes on goes out in any case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Party>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Timestamp>,
 }
 
 /// Lets a draft go out.
@@ -842,12 +918,45 @@ pub struct DraftContent {
     pub bcc: Vec<Party>,
     pub subject: String,
     pub text: String,
+    /// Whether the signature of the mailbox goes out below the text.
+    #[serde(default = "yes")]
+    pub signs: bool,
+    /// Whether the mail that this answers or passes on goes out below that.
+    #[serde(default = "yes")]
+    pub quotes: bool,
     /// What they agree to with it. The hub adds it to their calendar once the mail is out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<EventDetails>,
     /// What they say to the invitation in the mail that this answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<Answer>,
+    /// The event that it tells its guests about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tells: Option<Tells>,
+}
+
+impl DraftContent {
+    /// Nothing yet.
+    pub fn new(mailbox: Uuid) -> Self {
+        Self {
+            mailbox,
+            to: vec![],
+            cc: vec![],
+            bcc: vec![],
+            subject: String::new(),
+            text: String::new(),
+            signs: true,
+            quotes: true,
+            event: None,
+            answer: None,
+            tells: None,
+        }
+    }
+
+    /// Whether the hub writes most of it: an answer to an invitation, or an invitation.
+    pub fn is_for_calendars(&self) -> bool {
+        self.answer.is_some() || self.tells.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -857,6 +966,9 @@ pub enum DraftState {
     /// It goes out at this moment, and can be stopped until then.
     Waiting {
         until: Timestamp,
+        /// Why it is not out yet, if the hub has tried before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
     },
     /// It is on its way, and nothing can stop it any more.
     Sending,
@@ -904,6 +1016,9 @@ pub struct MailPage {
     /// Whether some of them stay where they are until somebody asks for them, because the sender would learn of it.
     #[serde(default)]
     pub holds_back: bool,
+    /// Whether the hub still has to get some of its pictures, so that the sender learns that somebody opened it.
+    #[serde(default)]
+    pub reaches_out: bool,
     /// The sites that would have told the sender when somebody reads this. What they put there is left out.
     #[serde(default)]
     pub trackers: Vec<String>,
@@ -933,6 +1048,19 @@ mod tests {
         assert_eq!(text, r#"{"do":"label","to":{"label":"00000000-0000-0000-0000-000000000000","on":true}}"#);
         assert_eq!(serde_json::from_str::<Change>(&text).unwrap(), label);
         assert_eq!(json(serde_json::to_value(Change::Snooze(None)).unwrap()), r#"{"do":"snooze","to":null}"#);
+    }
+
+    #[test]
+    fn rules_read_like_sentences() {
+        let fits = Fits {
+            from: vec!["kari@x.example".into(), "@shop.example".into()],
+            subject: vec!["sale".into()],
+            has_files: Some(true),
+            ..Fits::default()
+        };
+        assert_eq!(fits.in_words(), "from kari@x.example or @shop.example, subject contains “sale”, has attachments");
+        let about = Fits { about: "invitations for the kids".into(), ..Fits::default() };
+        assert_eq!(about.in_words(), "is about “invitations for the kids”");
     }
 
     #[test]

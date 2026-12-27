@@ -3,7 +3,11 @@
 
 use std::time::Duration;
 
-use crate::{line::Health, relay::REPORTS, voice::Way};
+use crate::{
+    line::Health,
+    relay::{PICTURE_LEAST, REPORTS},
+    voice::Way,
+};
 
 /// What is being shown besides the voice.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -34,8 +38,6 @@ pub fn pace(bits: u32) -> u32 {
     PACES.iter().rfind(|(from, _)| *from <= bits).map_or(PACES[0].1, |(_, pace)| *pace)
 }
 
-/// Less than this makes a picture nobody wants to look at.
-const LEAST: u32 = 60_000;
 /// What the small picture of a camera gets. More would hardly look better.
 const SMALL: u32 = 180_000;
 
@@ -76,6 +78,8 @@ pub struct Most {
     pub voice: u32,
     pub camera: u32,
     pub screen: u32,
+    /// Of the small picture of the camera.
+    pub small: u32,
     /// What gets lost between the hub and the one with the worst line, in percent.
     pub loss: f32,
     pub jammed: bool,
@@ -152,11 +156,11 @@ impl Budget {
         let left = left.saturating_sub(sound.map_or(0, Way::needs));
         let mut small = 0;
         if let Some(most) = self.most {
-            let wanted = SMALL.min(camera).min(left);
+            let wanted = SMALL.min(most.small).min(camera).min(left);
             (camera, screen) = (camera.min(most.camera), screen.min(most.screen));
             // Where there is hardly room for one picture, it is better to send a single one that looks good. The hub passes
             // that on to those as well who draw it small.
-            small = if left < SMALL * 3 && camera >= LEAST && screen == 0 { 0 } else { wanted };
+            small = if left < SMALL * 3 && camera >= PICTURE_LEAST && screen == 0 { 0 } else { wanted };
         }
         let left = left - small;
         let (camera, screen) = if screen == 0 {
@@ -166,7 +170,7 @@ impl Budget {
             let for_camera = camera.min(1_500_000).min(left / 6);
             (for_camera, screen.min(left - for_camera))
         };
-        let enough = |bits| if bits < LEAST { 0 } else { bits };
+        let enough = |bits| if bits < PICTURE_LEAST { 0 } else { bits };
         Split { voice, sound, camera: enough(camera), screen: enough(screen), small: enough(small) }
     }
 }
@@ -200,6 +204,17 @@ mod tests {
         assert!(split.voice.needs() + split.sound.unwrap().needs() < 200_000 && split.screen < 100_000, "{split:?}");
         budget.room(60_000);
         assert_eq!(budget.split().sound, None);
+    }
+
+    #[test]
+    fn the_small_picture_fits_for_whoever_has_the_worst_line() {
+        let mut budget = Budget::new(20_000_000);
+        budget.showing = Showing { camera: 6_000_000, ..Showing::default() };
+        let most = Most { voice: u32::MAX, camera: 4_000_000, screen: 0, small: u32::MAX, loss: 0., jammed: false };
+        budget.most = Some(most);
+        assert_eq!((budget.split().camera, budget.split().small), (4_000_000, SMALL));
+        budget.most = Some(Most { small: 70_000, ..most });
+        assert_eq!((budget.split().camera, budget.split().small), (4_000_000, 70_000));
     }
 
     #[test]

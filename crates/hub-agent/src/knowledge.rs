@@ -2,10 +2,11 @@
 //!
 //! The pages themselves, and the rules for them, are in [`hub_wiki`].
 
+use anyhow::Context;
 use hub_index::{Audience as Kept, Reader};
 use hub_protocol::{
     Audience,
-    wiki::{WikiCard, WikiMemo},
+    wiki::{SaidIn, WikiCard, WikiMemo},
 };
 use hub_wiki::{Evidence, For, InMind, NewMemo, Origin, Sight, Wiki, says};
 use jiff::tz::TimeZone;
@@ -89,12 +90,27 @@ impl Account {
         may_see.then(|| home_shelf(self.hub.wikis.home()))
     }
 
-    /// The one of a group that this person is in.
+    /// The one of those who also share this database. Nothing if somebody is here who must not see it.
+    pub async fn shelf_beside(&self, database: Audience) -> anyhow::Result<Option<Shelf>> {
+        Ok(match database {
+            Audience::Home => self.shelf_of_the_home(),
+            Audience::Private => Some(self.own_shelf(true).await?),
+            Audience::Circle(group) => Some(self.shelf_of_a_group(group).await?),
+        })
+    }
+
+    /// The one of a group within reach, see [`Groups`](crate::groups::Groups).
     pub async fn shelf_of_a_group(&self, group: Uuid) -> anyhow::Result<Shelf> {
-        let WorksFor::Person { user, person } = self.works_for else { anyhow::bail!("There are no groups here") };
         let audience = Audience::Circle(group);
+        let wiki = match self.works_for {
+            WorksFor::Person { user, person } => self.hub.wikis.of(audience, user, person).await?,
+            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => {
+                self.groups.get(group).context("There is no such group here")?;
+                self.hub.wikis.circle(group).await?
+            }
+        };
         Ok(Shelf {
-            wiki: self.hub.wikis.of(audience, user, person).await?,
+            wiki,
             // All of them know all of it.
             sight: Sight::All,
             is_private: false,
@@ -134,7 +150,10 @@ impl Account {
     pub fn reader(&self) -> Reader {
         match &self.works_for {
             WorksFor::Person { user, person } => Reader::who_lives_here(*user, *person),
-            WorksFor::Chat(chat) => Reader::chat(chat.memory(), !chat.has_guests()),
+            WorksFor::Chat(chat) => match self.groups.all().first() {
+                Some(group) => Reader::chat_of_a_circle(chat.memory(), group.id),
+                None => Reader::chat(chat.memory(), !chat.has_guests()),
+            },
             WorksFor::Home => Reader::home(),
             WorksFor::Group(group) => Reader::circle(group.id()),
         }
@@ -174,6 +193,15 @@ impl Shelf {
     pub fn whose(&self) -> &str {
         &self.whose
     }
+
+    /// Who may know what is on it.
+    pub fn secrecy(&self) -> Secrecy {
+        match self.audience {
+            // Of the person's own, there is what everyone may hear of.
+            Audience::Private => (self.sight == Sight::All).into(),
+            audience => audience.into(),
+        }
+    }
 }
 
 /// Where the AI finds something that a line rests on, by the id that the search or a page shows.
@@ -192,18 +220,18 @@ pub async fn who_said(account: &Account, talk: Uuid, is_private: bool, quote: &s
             let rows: Vec<(Uuid, Uuid, SqlTimestamp, Json<Body>)> = sqlx::query_as(
                 "select e.id, e.conversation_id, e.created_at, e.body
                  from entries e join conversations c on c.id = e.conversation_id
-                 where (e.kind = 'person' or e.kind = 'result' and e.body->>'name' = $1)
+                 where (e.kind = 'person' or e.kind = 'result' and e.body->>'name' = any($1))
                      and ($2 or c.id = $3 or not c.private)
                  order by e.conversation_id = $3 desc, e.id desc limit $4",
             )
-            .bind(tools::ASK_PERSON)
+            .bind([tools::ASK_PERSON, tools::ASK_WHO_SEES].as_slice())
             .bind(is_private)
             .bind(talk)
             .bind(MESSAGES)
             .fetch_all(&account.books.pool)
             .await?;
             let said = rows.into_iter().find(|(.., body)| match &body.0 {
-                Body::Person { content, .. } => says(&text_of(content), quote),
+                Body::Person { content, pressed: None, .. } => says(&text_of(content), quote),
                 Body::Result { output, failed, .. } => !failed && says(output, quote),
                 _ => false,
             });
@@ -214,7 +242,7 @@ pub async fn who_said(account: &Account, talk: Uuid, is_private: bool, quote: &s
                 by: Some(*user),
                 by_name: name_of(account, *person).await?,
                 at: at.to_jiff(),
-                origin: Some(Origin { talk, message, is_chat: false }),
+                origin: Some(Origin { talk, message, said_in: SaidIn::Assistant }),
                 also_from: Vec::new(),
                 outside: false,
             }))
@@ -235,7 +263,7 @@ pub async fn who_said(account: &Account, talk: Uuid, is_private: bool, quote: &s
                 by,
                 by_name: who,
                 at: at.to_jiff(),
-                origin: message.map(|message| Origin { talk: chat.room().chat, message, is_chat: true }),
+                origin: message.map(|message| Origin { talk: chat.room().chat, message, said_in: SaidIn::Chat }),
                 also_from: Vec::new(),
             }))
         }
@@ -249,17 +277,18 @@ pub async fn name_of(account: &Account, person: Uuid) -> anyhow::Result<String> 
 }
 
 /// What the AI has in mind about the family and whoever it works for, by topic, so that only what has changed is told
-/// again. Whoever works on files on somebody's computer only needs what is `only_own`. The rest is there when they look.
+/// again. Whoever works on files on somebody's computer only needs what is `only_own`, and all skills. The rest is there when
+/// they look.
 pub async fn topics(account: &Account, secrecy: &Secrecy, only_own: bool) -> anyhow::Result<Vec<(String, String)>> {
     let zone = account.zone().await?;
     let mut topics = Vec::new();
-    let shelves = match only_own {
-        true => vec![account.own_shelf(*secrecy == Secrecy::Own).await?],
-        false => account.shelves(secrecy).await?,
-    };
-    for shelf in shelves {
-        let InMind { always, memos, others, hidden } = shelf.wiki.in_mind(shelf.sight).await?;
+    for (n, shelf) in account.shelves(secrecy).await?.into_iter().enumerate() {
+        let InMind { always, memos, others, instructions, hidden } = shelf.wiki.in_mind(shelf.sight).await?;
         let whose = shelf.whose();
+        topics.push((format!("{SKILLS}{whose})"), list(&instructions)));
+        if only_own && n > 0 {
+            continue;
+        }
         for page in always {
             topics.push((format!("{PAGE}{}” ({whose})", page.card.name), page.text));
         }
@@ -292,6 +321,9 @@ pub async fn always_known(account: &Account) -> anyhow::Result<Vec<String>> {
     }
     Ok(known)
 }
+
+/// Skills, and what people want for something such as their mail. Both are read when it comes to that.
+const SKILLS: &str = "Skills and instructions to read before you do something like that (";
 
 /// What the topic of a page that is always in mind begins with.
 pub const PAGE: &str = "Page “";

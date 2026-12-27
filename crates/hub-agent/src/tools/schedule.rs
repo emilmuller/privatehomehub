@@ -1,6 +1,7 @@
 use hub_protocol::{
     Audience,
     ai::{Area, GroupWatch, Passing, PersonWatch, ScheduleChange, Watch, When},
+    changes::{ChangedThing, How},
 };
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use schemars::JsonSchema;
@@ -8,15 +9,17 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Place as Shared, Work, is_helper, web,
+    Failure, Job, Output, Place as Shared, Work, is_helper,
+    open::Opened,
+    web,
     whereabouts::{Place, place_or_home},
 };
 use crate::{
+    backs::Back,
     books::Talk,
     clock, recorder,
     secrecy::Secrecy,
     timer::{self, NewSchedule, Rework},
-    unasked::Back,
 };
 
 /// Fill in exactly one of the fields. Times are local times of the person.
@@ -245,74 +248,60 @@ impl Job for CreateSchedule {
             secrecy,
             about: input.about,
             asks_first: input.ask_first,
-            model: stays_at_home(work),
+            // All other tasks go to the model that was chosen for tasks.
+            model: work.account.stays_with(&work.talk.shown).await?,
             project: work.talk.shown.project,
             asked_in: Some(work.talk.shown.id).filter(|id| !id.is_nil()),
+            part_of: work.talk.shown.task.filter(|_| work.talk.source.is_none()),
         };
         let schedule = timer::create(account, new, conversation).await?;
-        work.can_go_back(Back::Schedule { id: schedule.id }).await?;
+        let told = ChangedThing::new(How::Added, "task", schedule.id, &*schedule.title);
+        work.can_go_back(Back::Schedule { id: schedule.id }, vec![told]).await?;
         let next = schedule.next_at.map(|at| clock::written(at, &zone)).unwrap_or_default();
         Ok(format!("Planned as {}. Next time: {next}", schedule.id).into())
     }
 }
 
-#[derive(Deserialize, JsonSchema)]
-pub struct ListInput {}
-
-/// The model of this conversation, if that runs at home. What somebody plans there stays there as well, and all other tasks
-/// go to the model that was chosen for tasks.
-fn stays_at_home(work: &Work) -> Option<String> {
-    let model = work.talk.shown.model.clone();
-    model.filter(|name| work.account.hub.settings.is_at_home(name))
-}
-
-pub struct ListSchedules;
-
-impl Job for ListSchedules {
-    type Input = ListInput;
-    const NAME: &'static str = "list_schedules";
-    const ABOUT: &'static str = "Shows everything that is planned for this person, with the ids.";
-
-    fn title(_: &Self::Input) -> String {
-        "Checking the tasks".into()
-    }
-
-    async fn run(work: &Work, _: Self::Input) -> Result<Output, Failure> {
-        let zone = clock::zone(&work.account.time_zone().await?);
-        let schedules = timer::list(&work.account).await?;
-        let lines: Vec<_> = schedules
-            .iter()
-            .filter(|(schedule, _)| !schedule.is_over())
-            .map(|(schedule, _)| {
-                let when = serde_json::to_string(&schedule.when).unwrap_or_default();
-                let watches = schedule.watches.as_ref().and_then(|watch| serde_json::to_string(watch).ok());
-                let next = schedule.next_at.map_or("never".into(), |at| clock::written(at, &zone));
-                let paused = if schedule.enabled { "" } else { ", paused" };
-                let problem = schedule.problem.as_ref().map(|problem| format!(", problem: {problem}"));
-                let words = match schedule.words.as_str() {
-                    "" => String::new(),
-                    words => format!("\n  In their words: “{words}”"),
-                };
-                format!(
-                    "{} “{}”{paused}: {when}{}, next: {next}{}{words}\n  {}",
-                    schedule.id,
-                    schedule.title,
-                    watches.map(|watches| format!(" when changed: {watches}")).unwrap_or_default(),
-                    problem.unwrap_or_default(),
-                    schedule.instructions,
-                )
-            })
-            .collect();
-        let text = if lines.is_empty() { "Nothing is planned.".into() } else { lines.join("\n") };
-        let secrecy = schedules.into_iter().fold(Secrecy::Open, |all, (_, secrecy)| all.and(secrecy));
-        Ok(Output::new(text, secrecy))
-    }
+/// Everything that is planned for this person, with the ids.
+pub(super) async fn list(work: &Work) -> Result<Opened, Failure> {
+    let zone = clock::zone(&work.account.time_zone().await?);
+    let schedules = timer::list(&work.account).await?;
+    let lines: Vec<_> = schedules
+        .iter()
+        .filter(|(schedule, _)| !schedule.is_over())
+        .map(|(schedule, _)| {
+            let when = serde_json::to_string(&schedule.when).unwrap_or_default();
+            let watches = schedule.watches.as_ref().and_then(|watch| serde_json::to_string(watch).ok());
+            let next = schedule.next_at.map_or("never".into(), |at| clock::written(at, &zone));
+            let paused = if schedule.enabled { "" } else { ", paused" };
+            let problem = schedule.problem.as_ref().map(|problem| format!(", problem: {problem}"));
+            let words = match schedule.words.as_str() {
+                "" => String::new(),
+                words => format!("\n  In their words: “{words}”"),
+            };
+            let words = match schedule.instruction {
+                Some(_) => format!("{words}\n  It is one of their instructions, and goes together with it."),
+                None => words,
+            };
+            format!(
+                "{} “{}”{paused}: {when}{}, next: {next}{}{words}\n  {}",
+                schedule.id,
+                schedule.title,
+                watches.map(|watches| format!(" when changed: {watches}")).unwrap_or_default(),
+                problem.unwrap_or_default(),
+                schedule.instructions,
+            )
+        })
+        .collect();
+    let text = if lines.is_empty() { "Nothing is planned.".into() } else { lines.join("\n") };
+    let secrecy = schedules.into_iter().fold(Secrecy::Open, |all, (_, secrecy)| all.and(secrecy));
+    Ok(Opened::new(text, secrecy))
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ChangeInput {
     id: Uuid,
-    /// True to remove it for good.
+    /// True to remove it. If it does what a line among their instructions says, that line goes as well.
     #[serde(default)]
     remove: bool,
     /// False to pause it, true to go on.
@@ -366,7 +355,15 @@ impl Job for ChangeSchedule {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
         if input.remove {
-            let removed = timer::remove(account, input.id).await?;
+            let is_theirs = timer::one(account, input.id).await?.is_some_and(|task| task.instruction.is_some());
+            if is_theirs && !account.books.was_asked_by_a_person(work.talk.shown.id).await? {
+                return Err(Failure(
+                    "It does what they have written among their instructions, so only they can remove it. If there is \
+                     nothing left to do, use done"
+                        .into(),
+                ));
+            }
+            let removed = account.remove_task(input.id).await?.is_some();
             return Ok(if removed { "Removed." } else { "There is no such schedule." }.into());
         }
         // What comes in while nobody watches, such as a mail, could ask for it.
@@ -388,6 +385,7 @@ impl Job for ChangeSchedule {
             enabled: input.enabled,
             asks_first: input.ask_first,
             words: None,
+            model: None,
         };
         let schedule = timer::change(account, input.id, change, Some(rework)).await?;
         recorder::about([&*schedule.title]);

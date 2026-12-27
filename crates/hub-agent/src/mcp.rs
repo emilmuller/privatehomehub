@@ -4,6 +4,8 @@
 //! An app gets a few of the tools the hub's AI has. It cannot do more than its person allowed: without access to
 //! private things, the private database does not exist for it.
 
+mod tasks;
+
 use std::{sync::Arc, time::Duration};
 
 use axum::{
@@ -11,15 +13,16 @@ use axum::{
     extract::{Request, State},
     response::Response,
 };
+use hub_connectors::words;
 use hub_home::Entry;
-use hub_protocol::ai::{Content, Conversation, ConversationKind, ConversationState};
+use hub_protocol::ai::{Content, ConversationKind};
 use hub_web::{ApiError, AppUser, Area, OutsideApp};
-use jiff::Timestamp;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
-        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListToolsResult,
-        PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool as McpTool, ToolAnnotations,
+        CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams, ContentBlock, GetTaskParams,
+        GetTaskResult, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
+        Tool as McpTool, ToolAnnotations, UpdateTaskParams,
     },
     service::RequestContext,
     transport::streamable_http_server::{
@@ -57,9 +60,9 @@ const OFFERED: [(&str, bool); 11] = [
     ("query", false),
     ("change_data", false),
     ("agenda", false),
-    ("read_document", true),
-    ("browse_files", true),
-    ("read_page", true),
+    ("save_event", false),
+    ("delete_event", false),
+    (tools::OPEN, true),
     ("remember", true),
     ("notify", true),
     (USE_DEVICES, false),
@@ -82,7 +85,7 @@ describe it with COMMENT ON.";
 const WITH_PRIVATE: &str = "\
 The database “private” belongs only to the person you work for. What they share with only some of the people at home, such \
 as “Anna” or “Anna, Ben”, is in a database with that name. Do not put anything from these into home unless they \
-want that. search and read_page show what the hub's own AI has learned about them.";
+want that. search and open show what the hub's own AI has learned about them.";
 
 const WITHOUT_PRIVATE: &str = "You have no access to private things, so always use the database “home”.";
 
@@ -135,16 +138,20 @@ impl Server {
             return false;
         }
         let Some((_, is_private)) = OFFERED.iter().find(|(offered, _)| *offered == name) else { return false };
-        let changes = tools::find(name).is_none_or(|tool| tool.changes()) || name == "remember";
+        let changes = tools::own(name).is_none_or(|tool| tool.changes()) || name == "remember";
         (self.user.private || !is_private) && (self.can_write || !changes)
     }
 
     fn tools(&self) -> Vec<McpTool> {
         let offered = OFFERED.iter().filter(|(name, _)| self.is_offered(name));
+        let places = tools::places(&self.account, &self.work().talk);
         let mut all: Vec<_> = offered
-            .filter_map(|(name, _)| tools::find(name))
+            .filter_map(|(name, _)| tools::own(name))
             .map(|tool| {
-                let definition = tool.definition();
+                let mut definition = tool.definition();
+                if tool.name() == tools::OPEN {
+                    definition.description.push_str(&places);
+                }
                 described(tool.name(), definition.description, definition.input, tool.changes())
             })
             .collect();
@@ -158,33 +165,39 @@ impl Server {
         all
     }
 
-    async fn call(&self, name: &str, input: Value) -> Result<String, Failure> {
+    async fn call(&self, name: &str, input: Value) -> Result<Vec<ContentBlock>, Failure> {
         if !self.is_offered(name) {
             return Err(Failure(format!("There is no tool called {name}, or this app may not use it")));
         }
         if name == ASK {
             let output = self.ask(serde_json::from_value(input)?).await?;
             self.note(vec![], None, "Answers of the assistant").await;
-            return Ok(output);
+            return Ok(vec![ContentBlock::text(output)]);
         }
         let is_open =
             |database: &Value| database.as_str().is_none_or(|name| Place::from(name.to_owned()) == Place::Home);
         if !self.user.private && !is_open(&input["database"]) {
             return Err(Failure("This app has no access to private things. Use the database home.".into()));
         }
-        let tool = tools::find(name).ok_or_else(|| Failure(format!("There is no tool called {name}")))?;
+        let tool = tools::own(name).ok_or_else(|| Failure(format!("There is no tool called {name}")))?;
         let work = self.work();
         if name == USE_DEVICES && tool.permission(&work, &input).await?.is_some() {
             return Err(Failure("This needs the person's approval, which only works in the hub's own app".into()));
         }
-        let output = work.doer.does(tool.run(&work, &input)).await?;
+        let output = tools::CALL.scope(String::new(), work.doer.does(tool.run(&work, &input))).await;
+        if tool.changes() {
+            self.account.show_changes();
+        }
+        let output = output?;
         if !output.secrecy.is_open() && !self.user.private {
             return Err(Failure("This app has no access to private things.".into()));
         }
         let title = hidden::text(&tool.title(&input));
         let deeds = if tool.changes() { vec![work.doer.deed] } else { vec![] };
         self.note(deeds, Some(title.clone()).filter(|_| !tool.changes()), &title).await;
-        Ok(output.text)
+        let pictures = work.extras_of("").pictures.into_iter();
+        let pictures = pictures.map(|picture| ContentBlock::image(picture.data, picture.media_type));
+        Ok(std::iter::once(ContentBlock::text(output.text)).chain(pictures).collect())
     }
 
     /// Lets the person read in Activity what the app looked at and changed. All of that has left the home with it.
@@ -197,61 +210,60 @@ impl Server {
 
     /// The tools expect a conversation. This one is not written down anywhere, because it happens in the other app.
     fn work(&self) -> Work {
-        let now = Timestamp::now();
-        let shown = Conversation {
-            id: Uuid::nil(),
-            title: String::new(),
-            kind: ConversationKind::Chat,
-            parent: None,
-            state: ConversationState::Working,
-            problem: None,
-            model: None,
-            project: None,
-            computer: None,
-            call: None,
-            task: None,
-            archived: false,
-            created_at: now,
-            updated_at: now,
-        };
         // Whatever the app writes down may repeat something private it has seen.
-        let mut work = Work::new(
-            self.account.clone(),
-            Talk { shown, head: None, secrecy: Secrecy::Own, asks_first: false, about: vec![], used: vec![] },
-            Origin::Person,
-        );
+        let mut work = Work::new(self.account.clone(), Talk::elsewhere(Secrecy::Own), Origin::Person);
         work.is_outside = !self.user.private;
         work
     }
 
-    async fn ask(&self, input: AskInput) -> Result<String, Failure> {
+    /// Gives the task to the AI, and returns the conversation about it.
+    async fn hand_over(&self, input: AskInput) -> Result<Talk, Failure> {
         let books = &self.account.books;
-        let id = match input.conversation {
-            Some(id) => books.talk(id).await?.ok_or_else(|| Failure("There is no such conversation".into()))?.shown.id,
-            None => books.new_talk(ConversationKind::Chat, None, "", None, None, &Secrecy::Open).await?.shown.id,
+        let talk = match input.conversation {
+            Some(id) => books.talk(id).await?.ok_or_else(|| Failure("There is no such conversation".into()))?,
+            None => books.new_talk(ConversationKind::Chat, "", None, None, &Secrecy::Open).await?,
         };
         match input.task.filter(|task| !task.trim().is_empty()) {
             Some(task) => {
                 let content = vec![Content::Text { text: task }];
                 let letter =
                     NewLetter { notice: false, content, ..NewLetter::notice(Origin::Person, String::new(), false) };
-                Books::post(&mut *books.pool.acquire().await?, id, &letter).await?;
+                Books::post(&mut *books.pool.acquire().await?, talk.shown.id, &letter).await?;
+                self.account.nudge(talk.shown.id);
             }
             None if input.conversation.is_none() => return Err(Failure("Say what it should do".into())),
             None => {}
         }
+        Ok(talk)
+    }
+
+    /// The conversation behind a task, for an app that may hand over work.
+    async fn task(&self, id: &str) -> Result<Talk, ErrorData> {
+        if !self.is_offered(ASK) {
+            return Err(ErrorData::invalid_params("This app may not hand over work", None));
+        }
+        tasks::find(&self.account, id).await
+    }
+
+    async fn ask(&self, input: AskInput) -> Result<String, Failure> {
+        let id = self.hand_over(input).await?.shown.id;
         let answer = tokio::time::timeout(PATIENCE, chat::finished(&self.account, id)).await;
-        let look = |text: String| format!("{text}\n\n[conversation {id}]");
+        let look = |text: String| with_conversation(text, id);
         Ok(match answer {
             Err(_) => look("It is still working on it. Call this again with only the conversation to wait on.".into()),
             Ok(Err(error)) => return Err(Failure(format!("{error}"))),
-            Ok(Ok(chat::Outcome::Asks(question))) => look(format!(
-                "It needs something from the person first, who can answer in the hub's app, in this conversation: \
-                 {question}"
+            Ok(Ok(chat::Outcome::Failed(problem))) => return Err(Failure(problem)),
+            Ok(Ok(chat::Outcome::Asks(calls))) => look(format!(
+                "It needs something from the person first, who can answer in the hub's app, in this conversation: {}",
+                calls.iter().find_map(chat::question).unwrap_or_default()
             )),
             Ok(Ok(chat::Outcome::Done(text))) => look(text),
         })
     }
+}
+
+fn with_conversation(text: String, id: Uuid) -> String {
+    format!("{text}\n\n[conversation {id}]")
 }
 
 fn described(name: &'static str, about: String, input: Value, changes: bool) -> McpTool {
@@ -259,10 +271,15 @@ fn described(name: &'static str, about: String, input: Value, changes: bool) -> 
         Value::Object(input) => input,
         _ => Default::default(),
     };
-    let mut hints = ToolAnnotations::default();
+    let title = if name == ASK { "Ask the hub's assistant".into() } else { words(name) };
+    let mut hints = ToolAnnotations::with_title(title.clone());
     hints.read_only_hint = Some(!changes);
+    // Everything else only adds something.
+    hints.destructive_hint = Some(["change_data", "delete_event", "save_event", USE_DEVICES, ASK].contains(&name));
     hints.open_world_hint = Some(false);
-    McpTool::new(name, about, input).with_annotations(hints)
+    let mut tool = McpTool::new(name, about, input).with_annotations(hints);
+    tool.title = Some(title);
+    tool
 }
 
 impl ServerHandler for Server {
@@ -273,7 +290,11 @@ impl ServerHandler for Server {
         }
         let mut name = Implementation::new("private-home-hub", env!("CARGO_PKG_VERSION"));
         name.title = Some("Private Home Hub".into());
-        let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build());
+        let mut can = ServerCapabilities::builder().enable_tools().build();
+        if self.is_offered(ASK) {
+            can.extensions = ServerCapabilities::builder().enable_tasks().build().extensions;
+        }
+        let mut info = ServerConfig::new(can);
         info.server_info = name;
         info.with_instructions(about.join("\n\n"))
     }
@@ -289,13 +310,49 @@ impl ServerHandler for Server {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let input = request.arguments.map_or_else(|| json!({}), Value::Object);
+        if request.name == ASK && self.is_offered(ASK) && tasks::knows_tasks(&context) {
+            let begun = match serde_json::from_value(input) {
+                Ok(input) => self.hand_over(input).await,
+                Err(error) => Err(error.into()),
+            };
+            return Ok(match begun {
+                Ok(talk) => tasks::begun(&talk).into(),
+                Err(failure) => CallToolResult::error(vec![ContentBlock::text(failure.0)]).into(),
+            });
+        }
         Ok(match self.call(&request.name, input).await {
-            Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
+            Ok(content) => CallToolResult::success(content),
             Err(failure) => CallToolResult::error(vec![ContentBlock::text(failure.0)]),
         }
         .into())
+    }
+
+    async fn get_task(
+        &self,
+        request: GetTaskParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<GetTaskResult, ErrorData> {
+        let talk = self.task(&request.task_id).await?;
+        let id = talk.shown.id;
+        let task = tasks::look(&self.account, &talk, &context, |text| with_conversation(text, id)).await?;
+        if task.status().is_terminal() {
+            self.note(vec![], None, "Answers of the assistant").await;
+        }
+        Ok(GetTaskResult::new(task))
+    }
+
+    async fn update_task(&self, request: UpdateTaskParams, _: RequestContext<RoleServer>) -> Result<(), ErrorData> {
+        let talk = self.task(&request.task_id).await?;
+        tasks::answer(&self.account, &talk, request.input_responses).await.map_err(tasks::failed)
+    }
+
+    async fn cancel_task(&self, request: CancelTaskParams, _: RequestContext<RoleServer>) -> Result<(), ErrorData> {
+        let talk = self.task(&request.task_id).await?;
+        self.account.books.ask_to_stop(talk.shown.id).await.map_err(tasks::failed)?;
+        self.account.nudge(talk.shown.id);
+        Ok(())
     }
 }

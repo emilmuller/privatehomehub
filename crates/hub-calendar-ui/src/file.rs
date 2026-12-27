@@ -5,13 +5,13 @@ use std::path::PathBuf;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, SharedString, Window, div, px};
-use hub_app::{Account, Handed, HandedKind, Handles, did_not_work, failure, go_to_and, online};
+use hub_app::{Account, AskHub, Handed, HandedKind, Handles, did_not_work, failure, go_to_and, online};
 use hub_client::protocol::calendar::*;
 use hub_ui::{
-    ActiveStyle, Button, Choice, Icon, Notice, Scrolls, StyledText, Tone, close_dialog, dialog_buttons, dialog_content,
-    high, open_dialog, smooth,
+    ActiveStyle, Button, CARD_EDGE, Choice, FormGroup, Icon, Notice, Scrolls, StyledText, Tone, close_dialog,
+    dialog_buttons, dialog_content, form_item, high, open_dialog, smooth,
 };
-use jiff::{ZonedDateTime, tz::TimeZone};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
@@ -29,6 +29,7 @@ pub const HANDLES: &[Handles] = &[
         name: "Calendar files",
         about: "Shows the events, and adds them to a calendar you choose",
         open,
+        is_ready: |_| true,
     },
     Handles {
         kinds: &[HandedKind::Link("webcal"), HandedKind::Link("webcals")],
@@ -36,6 +37,7 @@ pub const HANDLES: &[Handles] = &[
         name: "Calendar links",
         about: "Subscribes to a calendar on the web",
         open,
+        is_ready: |_| true,
     },
 ];
 
@@ -55,7 +57,7 @@ fn look_into(path: PathBuf, cx: &mut App) {
     let session = Account::session(cx);
     let looked = online(cx, async move {
         // Old programs do not always write UTF-8.
-        let text = String::from_utf8_lossy(&tokio::fs::read(&path).await?).into_owned();
+        let text = String::from_utf8_lossy(&hub_disk::read(&path).await?).into_owned();
         let file = session.look_into_events(&text).await?;
         Ok((text, file, session.calendars().await?))
     });
@@ -99,70 +101,37 @@ impl Import {
         let Some(calendar) = self.calendar.filter(|_| !self.busy) else { return };
         (self.busy, self.trouble) = (true, None);
         let (session, text) = (Account::session(cx), self.text.clone());
-        let imported = online(cx, async move { session.import_events(calendar, &text).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = imported.await;
-            this.update_in(cx, |this, window, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(_) => {
-                        // The next one of them, or the last if all are over.
-                        let now = ZonedDateTime::now().datetime();
-                        let mut starts = this.file.events.iter().map(|event| here(&event.when).start());
-                        let day = starts.clone().find(|start| *start >= now).or_else(|| starts.next_back());
-                        close_dialog(window, cx);
-                        if let Some(day) = day {
-                            show_day(day.date(), cx);
-                        }
+        cx.ask_in(window, async move { session.import_events(calendar, &text).await }, |this, answer, window, cx| {
+            this.busy = false;
+            match answer {
+                Ok(_) => {
+                    // The next one of them, or the last if all are over.
+                    let now = ZonedDateTime::now().datetime();
+                    let mut starts = this.file.events.iter().map(|event| words::here(&event.when).start());
+                    let day = starts.clone().find(|start| *start >= now).or_else(|| starts.next_back());
+                    close_dialog(window, cx);
+                    if let Some(day) = day {
+                        show_day(day.date(), cx);
                     }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
     }
 
     fn event(&self, event: &EventDetails, color: gpui_kit::Hsla, cx: &App) -> impl IntoElement + use<> {
-        let style = cx.style();
-        let c = &style.colors;
-        let when = words::when(&here(&event.when), ZonedDateTime::now().date());
+        let when = words::when(&event.when);
         let title = if event.title.trim().is_empty() { "No title".into() } else { event.title.clone() };
         let place = Some(event.location.trim()).filter(|place| !place.is_empty());
-        div()
-            .flex()
-            .gap(px(10.))
-            .child(div().flex_none().w(px(4.)).rounded(px(2.)).bg(color))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_strong(&style).truncate().child(title))
-                    .child(div().text_caption(&style).text_color(c.text_secondary).child(when))
-                    .children(place.map(|place| {
-                        div().text_caption(&style).text_color(c.text_secondary).truncate().child(place.to_owned())
-                    })),
-            )
-            .when(event.repeat.is_some(), |this| {
-                this.child(Icon::Repeat.size(px(16.)).flex_none().text_color(c.text_secondary))
-            })
+        let words = std::iter::once(when.as_str()).chain(place).collect::<Vec<_>>().join(", ");
+        let mark = div().flex_none().w(px(4.)).h(px(30.)).rounded(px(2.)).bg(color);
+        form_item(mark, title, words, cx).when(event.repeat.is_some(), |this| {
+            this.child(Icon::Repeat.size(px(16.)).flex_none().text_color(cx.style().colors.text_secondary))
+        })
     }
-}
-
-/// What the clocks say here at that time. Whole days are the same everywhere.
-fn here(when: &When) -> When {
-    let When::Times { start, end, time_zone, end_time_zone } = when else { return when.clone() };
-    let local = |time: jiff::civil::DateTime, zone: &str| {
-        let there = time.in_tz(zone).ok()?;
-        Some(there.with_time_zone(TimeZone::system()).datetime())
-    };
-    let ends_in = end_time_zone.as_ref().unwrap_or(time_zone);
-    let start = local(*start, time_zone).unwrap_or(*start);
-    let end = local(*end, ends_in).unwrap_or(*end);
-    When::Times { start, end, time_zone: hub_client::time_zone(), end_time_zone: None }
 }
 
 impl Render for Import {
@@ -171,7 +140,7 @@ impl Render for Import {
         let c = &style.colors;
         let is_one = self.file.count == 1;
         let chosen = self.calendars.iter().find(|calendar| Some(calendar.id) == self.calendar);
-        let color = chosen.map_or(c.accent, |calendar| Tint::of(&calendar.details.color, &style).solid);
+        let color = chosen.map_or(c.accent, |calendar| Tint::of(&calendar.details.color, &style).plain);
         let options = self.calendars.iter().map(|calendar| as_option(calendar, cx)).collect();
         let selected = self.calendars.iter().position(|calendar| Some(calendar.id) == self.calendar);
         let pick = cx.listener(|this, index: &usize, _, cx| {
@@ -180,7 +149,12 @@ impl Render for Import {
         });
         let events: Vec<_> = self.file.events.iter().map(|event| self.event(event, color, cx)).collect();
         let more = self.file.count - self.file.events.len();
-        let note = |words: String| div().text_caption(&style).text_color(c.text_secondary).child(words);
+        let events = (!events.is_empty()).then(|| {
+            let events = FormGroup::new().children(events).when(more > 0, |this| this.note(format!("And {more} more")));
+            let name = self.file.name.as_deref().map(|name| format!(" from {name}")).unwrap_or_default();
+            if is_one { events } else { events.title(format!("{} events{name}", self.file.count)) }
+        });
+        let note = |words: String| div().px(CARD_EDGE).text_caption(&style).child(words);
         let skipped = match self.file.skipped {
             0 => None,
             1 => Some("1 event couldn't be read.".to_owned()),
@@ -192,58 +166,25 @@ impl Render for Import {
             .flex_col()
             .gap(px(16.))
             .children(nothing)
-            .when(!is_one && self.file.count > 0, |this| {
-                let name = self.file.name.as_deref().map(|name| format!(" from {name}")).unwrap_or_default();
-                this.child(div().text_body(&style).child(format!("{} events{name}", self.file.count)))
-            })
-            .child(
-                div()
-                    .id("events")
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .max_h(high(320.))
-                    .scrolls()
-                    .children(events)
-                    .when(more > 0, |this| this.child(note(format!("And {more} more")))),
-            )
+            .children(events.map(|events| div().id("events").max_h(high(320.)).scrolls().child(events)))
             .children(skipped.map(note))
             .when(self.file.count > 0, |this| {
-                this.child(
-                    Choice::new("calendar", options, selected)
-                        .label("Calendar")
-                        .on_pick(move |index, window, cx| pick(&index, window, cx)),
-                )
+                let choice = Choice::new("calendar", options, selected).label("Calendar");
+                this.child(FormGroup::new().child(choice.on_pick(move |index, window, cx| pick(&index, window, cx))))
             })
-            .child(smooth("trouble").children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))));
+            .child(
+                smooth("trouble")
+                    .in_gap(px(16.))
+                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
+            );
         let add = Button::new("add", if is_one { "Add" } else { "Import" })
             .primary()
             .busy(self.busy)
-            .disabled(self.calendar.is_none() || self.file.count == 0)
+            .disabled(self.file.count == 0)
+            .needs(self.calendar.is_none().then_some("Select a calendar"))
             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
         let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
-        div().flex().flex_col().child(dialog_content(content, window, cx)).child(dialog_buttons(add, cancel, None, cx))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use jiff::{ToSpan, civil::date};
-
-    use super::*;
-
-    #[test]
-    fn whole_days_stay_where_they_are() {
-        let days = When::Days { first: date(2027, 1, 4), last: date(2027, 1, 5) };
-        assert_eq!(here(&days), days);
-        let start = date(2027, 1, 4).at(12, 0, 0, 0);
-        let here_too = |zone: &str| When::Times {
-            start,
-            end: start.saturating_add(1.hour()),
-            time_zone: zone.into(),
-            end_time_zone: None,
-        };
-        let shown = here(&here_too("Asia/Tokyo"));
-        assert_eq!(shown.end().duration_since(shown.start()).as_hours(), 1);
+        let buttons = dialog_buttons(add, cancel, None, cx);
+        div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(buttons)
     }
 }

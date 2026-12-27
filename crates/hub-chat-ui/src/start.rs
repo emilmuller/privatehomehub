@@ -3,40 +3,48 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, FontWeight, Stateful, Window, div, px};
-use hub_app::{Account, HomeAssistant, words::ago};
-use hub_client::protocol::ai::{Content, Conversation, ConversationState, Notification};
+use hub_app::{Account, HomeAssistant, open_thing_from_afar, words::ago};
+use hub_client::protocol::ai::{Content, Conversation, ConversationState, Notification, handling::CameFrom};
 use hub_ui::{ActiveStyle, Icon, Scrolls, StyledText, high, side_heading};
-use jiff::ZonedDateTime;
+use hub_views::{
+    conversation::{
+        begin::{STARTERS, Starter},
+        listening,
+    },
+    notices::beginning,
+};
+use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
-use crate::{assistant::InView, composer::WIDEST, news::beginning, page::Page};
+use crate::{assistant::InView, composer::WIDEST, page::Page, signs::mood};
+
+/// The icon of the assistant over the greeting.
+pub(crate) const GREETING: &str = "greeting";
 
 impl Page {
-    pub(crate) fn greeting(&self, cx: &App) -> AnyElement {
+    /// While the page goes with the first words, `calm` goes to 0 and nothing but the icon is left. The room under it gets
+    /// higher by `below` then, and it stays where it is until it glides to its place in the chat.
+    pub(crate) fn greeting(&self, calm: f32, below: f32, cx: &App) -> AnyElement {
         let style = cx.style();
-        let name = &cx.global::<Account>().me.person.name;
-        let name = name.split_whitespace().next().unwrap_or(name).to_owned();
-        let greeting = match ZonedDateTime::now().hour() {
-            5..=11 => "Good morning",
-            12..=17 => "Good afternoon",
-            _ => "Good evening",
-        };
+        let greeting = hub_views::home::greeting(&cx.global::<Account>().me.person.name, ZonedDateTime::now().hour());
+        let (mood, letters) = mood(listening(self.doing(), self.written));
         div()
             .size_full()
             .flex()
             .flex_col()
             .items_center()
             .justify_end()
-            .pb(px(28.))
+            .pb(px(28. + below))
             .gap(px(18.))
-            .child(HomeAssistant::face("greeting", px(72.), cx))
+            .child(HomeAssistant::face(GREETING, px(72.), cx).of(&self.light).mood(mood).letters(letters))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .items_center()
                     .gap(px(4.))
-                    .child(div().text_title(&style).child(format!("{greeting}, {name}")))
+                    .opacity(calm)
+                    .child(div().text_title(&style).child(greeting))
                     .child(
                         div()
                             .letters(style.metrics.subtitle)
@@ -48,17 +56,17 @@ impl Page {
     }
 
     pub(crate) fn first_steps(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        const IDEAS: [(Icon, &str, &str); 3] = [
-            (Icon::Table, "Make a shopping list", "Make a shopping list that everyone at home can add to"),
-            (Icon::Calendar, "Plan the weekend", "What should we do this weekend?"),
-            (Icon::Idea, "What can you do?", "What can you do for us?"),
-        ];
         let assistant = self.assistant.read(cx);
-        let waiting: Vec<Conversation> =
-            assistant.chats().filter(|chat| chat.state == ConversationState::Waiting).take(3).cloned().collect();
-        let news: Vec<Notification> = assistant.latest_news().cloned().collect();
+        let waiting: Vec<Conversation> = assistant
+            .lists()
+            .chats()
+            .filter(|chat| chat.state == ConversationState::Waiting)
+            .take(3)
+            .cloned()
+            .collect();
+        let news: Vec<Notification> = assistant.lists().latest_news(Timestamp::now()).cloned().collect();
         self.has_seen(&news, window, cx);
-        let ideas = IDEAS.into_iter().map(|(icon, name, words)| self.idea(icon, name, words, cx));
+        let ideas = STARTERS.iter().map(|starter| self.idea(starter, cx));
         // Nobody would guess that a photo of a letter becomes events and reminders.
         let letter = chip(Icon::Named("mail-open"), "Add a letter", cx).on_click(cx.listener(|this, _, window, cx| {
             if let Some(composer) = &this.composer {
@@ -108,10 +116,10 @@ impl Page {
     }
 
     /// Something to ask for with a click.
-    pub(crate) fn idea(&self, icon: Icon, name: &'static str, words: &'static str, cx: &Context<Self>) -> AnyElement {
-        chip(icon, name, cx)
+    pub(crate) fn idea(&self, starter: &'static Starter, cx: &Context<Self>) -> AnyElement {
+        chip(Icon::Named(starter.icon), starter.name, cx)
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.say(vec![Content::Text { text: words.into() }], window, cx);
+                this.say(vec![Content::Text { text: starter.words.into() }], window, cx);
                 this.write(window, cx);
             }))
             .into_any_element()
@@ -121,7 +129,7 @@ impl Page {
     fn news_card(&self, news: &Notification, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let about = news.conversation;
+        let (chat, about) = (news.conversation, news.about.clone());
         div()
             .id(("news", news.id.as_u64_pair().1))
             .flex()
@@ -129,11 +137,15 @@ impl Page {
             .px(px(12.))
             .py(px(10.))
             .rounded(style.metrics.control_radius)
-            .when_some(about, |this, about| {
+            .when(chat.is_some() || about.is_some(), |this| {
                 this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)).on_click(
-                    cx.listener(move |this, _, window, cx| {
-                        this.show(about, cx);
-                        this.write(window, cx);
+                    cx.listener(move |this, _, window, cx| match (&about, chat) {
+                        (Some(CameFrom { thing, .. }), _) => open_thing_from_afar(thing, cx),
+                        (None, Some(chat)) => {
+                            this.show(chat, cx);
+                            this.write(window, cx);
+                        }
+                        (None, None) => {}
                     }),
                 )
             })

@@ -14,6 +14,7 @@ alter table to_dos add column if not exists list uuid references to_do_lists on 
 alter table to_dos add column if not exists name text not null default '';
 alter table to_dos add column if not exists who uuid references people on delete set null;
 alter table to_dos add column if not exists due date;
+alter table to_dos add column if not exists notes text not null default '';
 alter table to_dos add column if not exists people uuid[];
 alter table to_dos add column if not exists repeat jsonb;
 alter table to_dos add column if not exists first_due date;
@@ -24,9 +25,17 @@ alter table to_dos drop constraint if exists to_dos_repeat_of_fkey;
 alter table to_dos add column if not exists done_at timestamptz;
 alter table to_dos add column if not exists done_by uuid references people on delete set null;
 alter table to_dos add column if not exists created_at timestamptz not null default now();
+alter table to_dos add column if not exists turns text not null default 'fair';
+alter table to_dos add column if not exists turn_of uuid;
+alter table to_dos add column if not exists away jsonb;
+alter table to_dos add column if not exists by_hand boolean not null default false;
+alter table to_dos add column if not exists when_away text;
 create index if not exists to_dos_list_idx on to_dos (list);
 create index if not exists to_dos_due_idx on to_dos (due);
 create index if not exists to_dos_repeat_of_idx on to_dos (repeat_of);
+
+-- The trips for which there already was a task to find someone, so that whoever deletes it does not get it again.
+create table if not exists to_do_trips (trip text primary key);
 
 -- They once repeated after an interval, and now like the events of the calendar.
 do $$
@@ -59,10 +68,20 @@ comment on column to_do_lists.ends is 'The day they come back.';
 comment on table to_dos is
     'What is on the lists, one row for each thing. Everything with a day in due is in the calendar too. What was on earlier packing lists shows what this family takes along.';
 comment on column to_dos.name is 'As short as people write it, with the number if it matters, such as 5 T-shirts.';
+comment on column to_dos.notes is 'What else matters for it, such as the account and the reference of a bill. Often empty.';
 comment on column to_dos.who is
     'Who does it, or whose thing it is. If several people take turns, the one whose turn it is. Null if that is open or it is for everybody.';
 comment on column to_dos.people is
-    'Only if it is for more than one person. If it repeats, they take turns in this order, and the page moves who on to the next one. Otherwise they do it together, and who is null.';
+    'Only if it is for more than one person. If it repeats, they take turns in this order unless turns is together, and the page moves who on to the next one. Otherwise they do it together, and who is null.';
+comment on column to_dos.turns is
+    'How the people share what repeats. fair: whoever did it the longest ago is next, so it evens out after someone has stepped in. fixed: always in the same order, such as exactly every other week, whoever has stepped in. together: all of them each time, and who is null.';
+comment on column to_dos.turn_of is 'Whose turn it really is, while someone else does it this time. The page sets it.';
+comment on column to_dos.when_away is
+    'What becomes of it while those who do it are away. waits: due again when they are back, such as cleaning. before: due before they leave, such as emptying the bins. someone: the same, and on a long trip there is a task to find somebody for it, such as watering plants. anywhere: nothing changes, such as paying a bill or taking medicine. Null as long as nobody chose, and then the page decides by its name. What does not repeat stays on its day if its name says nothing. Set it when the name does not tell.';
+comment on column to_dos.away is
+    'Why due or who are not as planned at the moment: someone is away or ill, see absences. The page sets it, and puts everything back by itself. To have one task as planned, set due and who yourself. To have all of them as planned during a trip, set counts in absences to false.';
+comment on column to_dos.by_hand is 'Whether somebody chose the day or the person themselves for this time, so that a trip does not change it. The page sets it.';
+comment on table to_do_trips is 'The trips for which the page already added a task to find someone. The page needs it.';
 comment on column to_dos.due is 'The day it should be done by. For what repeats, the next one.';
 comment on column to_dos.repeat is
     'How it repeats, like events.repeat, such as {"type": "rule", "rule": "FREQ=WEEKLY;BYDAY=SA"} for what has its days, such as the bins. With "after_done": true it is due again some time after it was done, such as {"type": "rule", "rule": "FREQ=WEEKLY;INTERVAL=2", "after_done": true} for cleaning or watering. Needs a day in due. Ticking it off on the page moves due on and leaves a row that is done. If one with its days is missed, due moves to the newest of them, so it is never there twice.';

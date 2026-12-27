@@ -3,7 +3,10 @@
 
 use std::sync::LazyLock;
 
-use hub_protocol::ai::record::{Act, Did, Record, WebPage};
+use hub_protocol::{
+    access::Saved,
+    ai::record::{Act, Did, Record, WebPage},
+};
 use regex_lite::{Captures, Regex};
 use serde_json::Value;
 
@@ -63,6 +66,10 @@ pub fn value(given: &Value) -> Value {
         ),
         other => other.clone(),
     }
+}
+
+pub fn saved(given: &[Saved]) -> Vec<Saved> {
+    given.iter().map(|one| Saved { name: text(&one.name), ..one.clone() }).collect()
 }
 
 pub fn record(given: &Record) -> Record {

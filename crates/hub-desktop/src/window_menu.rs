@@ -5,6 +5,7 @@ use hub_app::{
     bring_back, can_bring_back, forget_window_set, gather, is_on_top, new_tab, open_window_set, save_window_set,
     show_twice, shown_in, stay_on_top, tab_count, tab_to_window, window_count, window_sets,
 };
+use hub_pages_ui::leads;
 use hub_ui::{AskName, CAN_STAY_ON_TOP, Icon, Picked, WindowMenu, open_menu, shortcut};
 
 use crate::{commands, desk, search, shortcuts};
@@ -17,7 +18,7 @@ pub fn init(cx: &mut App) {
 
 fn open(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
-    let is_home = shown_in(id, cx).is_none();
+    let (is_home, has_home) = (shown_in(id, cx).is_none(), desk::has_home(cx));
     let mut options: Vec<Picked> = Vec::new();
     let mut deeds: Vec<Deed> = Vec::new();
     let mut add = |option: Picked, deed: Deed| {
@@ -25,8 +26,11 @@ fn open(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
         deeds.push(deed);
     };
     if !is_home {
-        add(Picked::from("Home").icon(Icon::Home).keys(shortcut("Ctrl+1")), Box::new(|_, cx| desk::show_home(cx)));
-        add(Picked::from("New tab").icon(Icon::Add).keys(shortcut("Ctrl+T")).divided(), Box::new(new_tab));
+        let new = Picked::from("New tab").icon(Icon::Add).keys(shortcut("Ctrl+T"));
+        if has_home {
+            add(Picked::from("Home").icon(Icon::Home).keys(shortcut("Ctrl+1")), Box::new(|_, cx| desk::open_hub(cx)));
+        }
+        add(if has_home { new.divided() } else { new }, Box::new(new_tab));
         add(Picked::from("Duplicate window").icon(Icon::Window).keys(shortcut("Ctrl+Shift+N")), Box::new(show_twice));
         if tab_count(id, cx) > 1 {
             add(
@@ -72,7 +76,7 @@ fn open(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     );
     add(
         Picked::from("Settings").icon(Icon::Settings).keys(shortcut("Ctrl+,")),
-        Box::new(|_, cx| desk::open_settings(None, cx)),
+        Box::new(|_, cx| leads::open_settings(None, cx)),
     );
     if is_home {
         add(Picked::from("Quit").icon(Icon::Power).divided(), Box::new(|_, cx| commands::quit(cx)));

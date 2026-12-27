@@ -15,7 +15,7 @@ use super::{
     merge::{Ways, merge},
 };
 use crate::{
-    CalendarError, Calendars, ics,
+    CalendarError, Calendars, Linked, ics,
     store::{Change, Row, Store},
 };
 
@@ -42,6 +42,7 @@ type Result<T> = std::result::Result<T, Failed>;
 struct Pair<'a> {
     client: Client<'a>,
     store: Store,
+    linked: Linked,
     calendar: Uuid,
     /// Where it is at the service.
     address: &'a str,
@@ -82,7 +83,8 @@ impl Calendars {
                 }
             };
             let client = Client::Internet { internet: &self.internet, key };
-            let mut pair = Pair::new(client, store.clone(), calendar, address, can_write).await?;
+            let mut pair =
+                Pair::new(client, (store.clone(), self.linked.clone()), calendar, address, can_write).await?;
             let went = pair.run(look).await;
             // A key can end before its time. The next one may still work.
             let is_refused = matches!(went, Err(Failed::There(Trouble::SignIn(_))));
@@ -120,10 +122,10 @@ impl Calendars {
         if !matches!(found.details.content, CalendarContent::Shared { .. }) {
             return Ok(());
         }
-        let client = Client::Home { homes: &self.homes, home: got.home };
+        let client = Client::Home { homes: &self.homes, home: got.home, item: &got.item };
         let address = address_there(got.home, &got.item);
         let can_write = found.details.content.can_change();
-        let mut pair = Pair::new(client, store, got.id, &address, can_write).await?;
+        let mut pair = Pair::new(client, (store, self.linked.clone()), got.id, &address, can_write).await?;
         match pair.run(look).await {
             Ok(token) if look => pair.store.went(got.id, token.as_deref(), None).await?,
             Ok(_) => {}
@@ -141,12 +143,19 @@ impl Calendars {
 }
 
 impl<'a> Pair<'a> {
-    async fn new(client: Client<'a>, store: Store, calendar: Uuid, address: &'a str, can_write: bool) -> Result<Self> {
+    async fn new(
+        client: Client<'a>,
+        (store, linked): (Store, Linked),
+        calendar: Uuid,
+        address: &'a str,
+        can_write: bool,
+    ) -> Result<Self> {
         let zone = TimeZone::system();
         let known = store.known(calendar).await?.into_iter().map(|known| (known.address.clone(), known)).collect();
         Ok(Self {
             client,
             store,
+            linked,
             calendar,
             address,
             can_write,
@@ -458,6 +467,7 @@ impl<'a> Pair<'a> {
     }
 
     async fn save(&mut self, changes: Vec<Change>, known: Vec<Known>) -> Result<()> {
+        self.linked.come_along(&changes).await?;
         self.store.bring_in_line(self.calendar, &changes, &known.iter().collect::<Vec<_>>()).await?;
         self.known.extend(known.into_iter().map(|known| (known.address.clone(), known)));
         Ok(())

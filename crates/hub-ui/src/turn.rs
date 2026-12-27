@@ -1,7 +1,7 @@
 //! One page takes the place of another, without a moment in which there is none.
 //!
 //! What a page shows is mostly still on its way when somebody goes there. So the page that was there stays until the next
-//! one has what it needs, which takes the hub a few hundredths of a second, and then one becomes the other. A new window
+//! one has what it needs, which takes the hub a few hundredths of a second, and then the next one is there. A new window
 //! waits in the same way before it shows itself, see [`Arrival`]. Every question to the hub says that its answer is on its
 //! way, with [`Coming`]. Whatever else a page has to wait for does the same.
 
@@ -9,9 +9,8 @@ use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
     future::poll_fn,
-    rc::Rc,
     task::Poll,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use futures::{
@@ -24,13 +23,9 @@ use futures::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, AsyncApp, Context, Div, ElementId, Global, Hsla, Task, WeakEntity, Window, div,
+    AnyElement, AnyView, App, AsyncApp, Context, Div, ElementId, Global, Task, WeakEntity, Window, div, posed,
 };
-
-use crate::{
-    motion::{TURN, settle},
-    style::ActiveStyle,
-};
+use web_time::Instant;
 
 /// After this long, a page that isn't there yet says itself what it's waiting for. Whoever clicks wants an answer.
 pub const PATIENCE: Duration = Duration::from_millis(250);
@@ -42,31 +37,41 @@ const JUST_NOW: Duration = Duration::from_millis(150);
 /// What the pages are waiting for.
 struct Waited {
     /// By their number, which says what began first.
-    coming: All,
+    coming: RefCell<BTreeMap<u64, Instant>>,
     next: Cell<u64>,
     /// Whoever waits for some of it.
     places: RefCell<Vec<LookAgain>>,
-    is_here: UnboundedSender<()>,
+    is_here: UnboundedSender<u64>,
     _hears: Task<()>,
 }
 
 impl Global for Waited {}
 
-type All = Rc<RefCell<BTreeMap<u64, Instant>>>;
 type LookAgain = Box<dyn FnOnce(&mut App)>;
 
 pub(crate) fn init(cx: &mut App) {
     let (is_here, mut came) = unbounded();
     let hears = cx.spawn(async move |cx| {
-        while came.next().await.is_some() {
+        while let Some(first) = came.next().await {
+            let mut here = vec![first];
+            while let Ok(another) = came.try_recv() {
+                here.push(another);
+            }
+            // Whoever asked puts the answer in place a few steps later, and may only then ask for more. Until then it
+            // still counts as on its way, or a page would be shown in between that has nothing in it yet.
+            for _ in 0..4 {
+                yield_now().await;
+            }
             cx.update(|cx| {
-                for look_again in cx.global::<Waited>().places.take() {
+                let waited = cx.global::<Waited>();
+                waited.coming.borrow_mut().retain(|number, _| !here.contains(number));
+                for look_again in waited.places.take() {
                     look_again(cx);
                 }
             });
         }
     });
-    let (coming, next, places) = (All::default(), Cell::default(), RefCell::default());
+    let (coming, next, places) = (RefCell::default(), Cell::default(), RefCell::default());
     cx.set_global(Waited { coming, next, places, is_here, _hears: hears });
 }
 
@@ -87,8 +92,7 @@ impl Waited {
 /// for every question to the hub.
 pub struct Coming {
     number: u64,
-    all: All,
-    is_here: UnboundedSender<()>,
+    is_here: UnboundedSender<u64>,
 }
 
 impl Coming {
@@ -97,37 +101,35 @@ impl Coming {
         let number = waited.next.get();
         waited.next.set(number + 1);
         waited.coming.borrow_mut().insert(number, Instant::now());
-        Self { number, all: waited.coming.clone(), is_here: waited.is_here.clone() }
+        Self { number, is_here: waited.is_here.clone() }
     }
 }
 
 impl Drop for Coming {
     fn drop(&mut self) {
-        self.all.borrow_mut().remove(&self.number);
         // Only fails while the app ends.
-        let _ = self.is_here.unbounded_send(());
+        let _ = self.is_here.unbounded_send(self.number);
     }
 }
 
 /// Everything that begins to come from now on, for a window that shows itself when it is there.
 pub struct Arrival {
     since: u64,
-    began: Instant,
 }
 
 impl Arrival {
     pub fn new(cx: &App) -> Self {
-        Self { since: cx.global::<Waited>().next.get(), began: Instant::now() }
+        Self { since: cx.global::<Waited>().next.get() }
     }
 
     /// Waits for it, but not longer than anybody wants to.
     pub async fn complete(self, cx: &AsyncApp) {
         let mut patience = cx.background_executor().timer(PATIENCE);
+        // A new window may only ask for something a few steps after it was made.
+        for _ in 0..4 {
+            yield_now().await;
+        }
         loop {
-            // Whoever asked may put the answer in place a few steps later, and only then ask for more.
-            for _ in 0..4 {
-                yield_now().await;
-            }
             let more = cx.update(|cx| {
                 let waited = cx.global::<Waited>();
                 waited.has_more(self.since).then(|| {
@@ -136,7 +138,7 @@ impl Arrival {
                     told
                 })
             });
-            let Some(more) = more else { return CAME.set(Some((self.began, Instant::now() + AT_ONCE))) };
+            let Some(more) = more else { return CAME.set(Some(Instant::now() + AT_ONCE)) };
             match select(more, patience).await {
                 Either::Left((_, rest)) => patience = rest,
                 Either::Right(_) => return,
@@ -145,12 +147,9 @@ impl Arrival {
     }
 }
 
-/// What is in a place, and what was there before while it goes.
+/// What is in a place.
 pub struct Turn<W> {
     shown: Visit<W>,
-    before: Option<(Visit<W>, f32)>,
-    /// What both of them lie on. It's opaque, so that the new page covers the old one as it comes.
-    ground: Hsla,
 }
 
 #[derive(Clone)]
@@ -162,8 +161,6 @@ struct Visit<W> {
 
 struct Place<W> {
     shown: Visit<W>,
-    began: Instant,
-    before: Option<Visit<W>>,
     next: Option<Next<W>>,
 }
 
@@ -184,17 +181,9 @@ impl<W: Clone + PartialEq + 'static> Turn<W> {
     /// `what` says which page belongs here now. Make the page before, so that it's known what it waits for.
     pub fn to(id: impl Into<ElementId>, what: W, window: &mut Window, cx: &mut App) -> Self {
         let first = what.clone();
-        let place = window.use_keyed_state(id, cx, |_, _| Place {
-            shown: Visit { what: first, number: 0 },
-            began: Instant::now(),
-            before: None,
-            next: None,
-        });
-        let turn = place.update(cx, |place, cx| place.turn(what, cx));
-        if turn.before.is_some() {
-            window.request_animation_frame();
-        }
-        turn
+        let place =
+            window.use_keyed_state(id, cx, |_, _| Place { shown: Visit { what: first, number: 0 }, next: None });
+        place.update(cx, |place, cx| place.turn(what, cx))
     }
 
     /// The page that is to be seen, which is not yet the one that somebody wants while that is on its way.
@@ -202,37 +191,25 @@ impl<W: Clone + PartialEq + 'static> Turn<W> {
         &self.shown.what
     }
 
-    /// Draws the page, and the one before it for as long as that can be seen.
-    pub fn draw(self, mut page: impl FnMut(&W) -> AnyElement) -> Div {
-        let mut one = |visit: &Visit<W>| div().id(("page", visit.number)).absolute().inset_0().child(page(&visit.what));
-        let (part, ground) = (self.before.as_ref().map_or(1., |(_, part)| *part), self.ground);
-        // Nobody can press what is about to be gone.
-        let before = self.before.map(|(before, _)| one(&before).child(div().absolute().inset_0().occlude()));
-        let shown = one(&self.shown).when(part < 1., |this| this.bg(ground).opacity(part));
-        div().relative().size_full().children(before).child(shown)
+    /// Draws the page.
+    pub fn draw(self, page: impl FnOnce(&W) -> AnyElement) -> Div {
+        let Visit { what, number } = &self.shown;
+        // Nothing of the page before leaves by itself, see `posed`.
+        let page = posed(("page", *number), div().size_full().child(page(what)));
+        div().relative().size_full().child(page)
     }
 }
 
 impl<W: Clone + PartialEq + 'static> Place<W> {
     fn turn(&mut self, what: W, cx: &mut Context<Self>) -> Turn<W> {
-        let (is_other, ground) = (what != self.shown.what, cx.style().colors.pane);
-        if !is_other {
+        if what == self.shown.what {
             self.next = None;
         } else if let Some(has_all) = self.is_time(&what, cx) {
-            let shown = Visit { what, number: self.shown.number + 1 };
-            let before = std::mem::replace(&mut self.shown, shown);
-            // Where the wallpaper shows through a page, two of them on each other would be darker for a moment.
-            self.before = (ground.a >= 1. && !cx.reduce_motion()).then_some(before);
-            let now = Instant::now();
-            (self.next, self.began) = (None, now);
-            CAME.set(has_all.then_some((now, now + AT_ONCE)));
+            self.shown = Visit { what, number: self.shown.number + 1 };
+            self.next = None;
+            CAME.set(has_all.then(|| Instant::now() + AT_ONCE));
         }
-        let gone = self.began.elapsed();
-        if gone >= TURN {
-            self.before = None;
-        }
-        let part = settle((gone.as_secs_f32() / TURN.as_secs_f32()).min(1.));
-        Turn { shown: self.shown.clone(), before: self.before.clone().map(|before| (before, part)), ground }
+        Turn { shown: self.shown.clone() }
     }
 
     /// Whether to turn to a page now, and if so, whether it has everything or only kept somebody waiting for too long.
@@ -275,13 +252,12 @@ fn look_again<W: 'static>(place: &WeakEntity<Place<W>>, cx: &mut App) {
 }
 
 thread_local! {
-    /// While what began to appear came with a page that had everything.
-    static CAME: Cell<Option<(Instant, Instant)>> = const { Cell::new(None) };
+    /// Until then, what is new came with a page that had everything.
+    static CAME: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
-/// Whether something that takes so long to appear, and is so far, came with a page. The page appears as a whole then, and
-/// nothing on it by itself. A page can be drawn again without what is around it, so this goes by the time.
-pub(crate) fn came_with_page(takes: Duration, so_far: f32) -> bool {
-    let (now, ago) = (Instant::now(), takes.mul_f32(so_far));
-    CAME.get().is_some_and(|(from, to)| now.duration_since(from) >= ago && now < to + ago)
+/// Whether something that is drawn for the first time came with a page. The page is there as a whole then, and nothing on
+/// it appears by itself. A page can be drawn again without what is around it, so this goes by the time.
+pub(crate) fn came_with_page() -> bool {
+    CAME.get().is_some_and(|until| Instant::now() < until)
 }

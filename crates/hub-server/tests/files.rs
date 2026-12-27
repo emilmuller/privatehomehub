@@ -12,7 +12,9 @@ use hub_client::{
         Audience, ChangeFile, Changed, Crop, Deed, DeedKind, Destination, Edit, Face, FileKind, InPhotos, KeepsOrder,
         NewAlbum, NewFolder, NewTag, Person, PhotoFacts, PhotoSort, PhotosApart, PreviewSize, ProblemCode, Tagged,
         Talk, Who,
+        background::{Background, Scene},
         calendar::{AgendaRequest, CalendarContent, CalendarDetails, Look, NewCalendar},
+        changes::{Change, How},
     },
 };
 use jiff::civil::{Date, date};
@@ -58,7 +60,7 @@ async fn photos_from_upload_to_trash() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     // Copies would stand behind each other.
-    emil.set_keeps_order(KeepsOrder { space: Audience::Home, on: false }).await.unwrap();
+    emil.set_keeps_order(KeepsOrder { space: Audience::Home, on: false, waits: None }).await.unwrap();
     let device = tempfile::tempdir().unwrap();
     let original = photo(1);
     let path = write(device.path(), "beach.jpg", &original);
@@ -163,6 +165,76 @@ async fn photos_from_upload_to_trash() {
     anna.move_to_trash(again.id).await.unwrap();
     anna.erase(again.id).await.unwrap();
     assert_eq!(stored(), 0);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn deleted_files_are_in_activity() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let folder = tempfile::tempdir().unwrap();
+    let mut photos = Vec::new();
+    for (seed, name) in [(1, "Beach.jpg"), (2, "Boat.jpg"), (3, "Birds.jpg")] {
+        let path = write(folder.path(), name, &photo(seed));
+        photos.push(emil.upload(&path, Audience::Home, None, |_| {}).await.unwrap().id);
+    }
+    let album = emil.create_album(&NewAlbum { space: Audience::Home, name: "Summer".into() }).await.unwrap();
+    for photo in &photos[1..] {
+        emil.add_to_album(album.id, *photo).await.unwrap();
+    }
+    let here = async |session: &Session| session.photos(None, None).await.unwrap().len();
+
+    // The app sends one request for each photo, and people see one line.
+    for photo in &photos[..2] {
+        emil.move_to_trash(*photo).await.unwrap();
+    }
+    // Not what the hub puts in order meanwhile.
+    let deletions = async |session: &Session| {
+        let mut all = session.recent_changes(None).await.unwrap().changes;
+        all.retain(|change| change.things[0].how == How::Deleted);
+        all
+    };
+    let all = deletions(&emil).await;
+    let names = |change: &Change| change.things.iter().map(|thing| thing.name.clone()).collect::<Vec<_>>();
+    assert_eq!((all.len(), names(&all[0])), (1, vec!["Boat.jpg".into(), "Beach.jpg".into()]));
+    assert!(all[0].things.iter().all(|thing| thing.how == How::Deleted && thing.kind == "photo") && all[0].can_undo);
+    // Anna saw them too, so she can find out where they went. Whoever deleted them can undo it, or an administrator.
+    let hers = deletions(&anna).await.remove(0);
+    assert_eq!((names(&hers), hers.by.unwrap().name), (names(&all[0]), "Emil Müller".into()));
+    assert_eq!((hers.audience, hers.can_undo), (Audience::Home, false));
+    assert_eq!(refusal(anna.undo_change(all[0].id).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(anna.trash().await.unwrap().len(), 2);
+
+    let deleted = all[0].id;
+    emil.undo_change(deleted).await.unwrap();
+    assert_eq!((here(&anna).await, anna.trash().await.unwrap().len()), (3, 0));
+    assert!(emil.change(deleted).await.unwrap().undone.is_some());
+    emil.redo_change(deleted).await.unwrap();
+    assert_eq!((here(&anna).await, deletions(&emil).await.len()), (1, 1));
+    // Somebody else may be faster, and what is deleted for good is not there any more.
+    anna.bring_back(photos[0]).await.unwrap();
+    emil.erase(photos[1]).await.unwrap();
+    let left = emil.change(deleted).await.unwrap();
+    assert_eq!((names(&left), left.undone.unwrap().by.unwrap().name), (vec!["Beach.jpg".into()], "Anna".into()));
+
+    // An album comes back with the photos that are still there. Those stay when it goes.
+    let gone = anna.delete_album(album.id).await.unwrap().unwrap().change;
+    assert_eq!((emil.albums().await.unwrap().len(), here(&emil).await), (0, 2));
+    assert_eq!(names(&anna.change(gone).await.unwrap()), ["Summer"]);
+    anna.undo_change(gone).await.unwrap();
+    let back = emil.albums().await.unwrap().remove(0);
+    assert_eq!((back.id, back.name.as_str(), back.count), (album.id, "Summer", 1));
+    // It stays what Anna did, also when an administrator does it again.
+    emil.redo_change(gone).await.unwrap();
+    assert_eq!(anna.albums().await.unwrap(), []);
+    assert_eq!(emil.change(gone).await.unwrap().by.unwrap().name, "Anna");
+
+    // Nobody hears about what was private.
+    let path = write(folder.path(), "Secret.jpg", &photo(4));
+    let secret = emil.upload(&path, Audience::Private, None, |_| {}).await.unwrap().id;
+    emil.move_to_trash(secret).await.unwrap();
+    let of = |changes: Vec<Change>| changes.iter().flat_map(names).any(|name| name == "Secret.jpg");
+    assert_eq!((of(deletions(&emil).await), of(deletions(&anna).await)), (true, false));
     hub.running.stop().await.unwrap();
 }
 
@@ -433,6 +505,24 @@ async fn the_best_of_nearly_equal_photos() {
     emil.undo_deed(deed.id, true).await.unwrap();
     assert_eq!(wall().await.len(), 3);
     assert!(put_in_order(&emil, Audience::Home, DeedKind::Alike).await.is_none());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs HUB_TEST_HEARING, a folder with the models of hub-hearing and a voice message, country.ogg"]
+async fn recordings_are_found_by_what_is_said() {
+    let sound = std::path::PathBuf::from(std::env::var_os("HUB_TEST_HEARING").unwrap()).join("country.ogg");
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let recording = emil.upload(&sound, Audience::Private, None, |_| ()).await.unwrap().id;
+    for _ in 0..300 {
+        if !ids(&emil, "ask not").await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(ids(&emil, "ask not").await, [recording]);
+    assert!(ids(&anna, "ask not").await.is_empty());
     hub.running.stop().await.unwrap();
 }
 
@@ -734,7 +824,7 @@ async fn only_what_changed_comes_to_the_wall() {
 /// Lets the hub look at the photos again, and waits until it did something like that.
 async fn put_in_order(session: &Session, space: Audience, what: DeedKind) -> Option<Deed> {
     for on in [false, true] {
-        session.set_keeps_order(KeepsOrder { space, on }).await.unwrap();
+        session.set_keeps_order(KeepsOrder { space, on, waits: None }).await.unwrap();
     }
     for _ in 0..30 {
         let deeds = session.deeds().await.unwrap();
@@ -968,6 +1058,49 @@ async fn photos_for_home() {
     emil.keep_on_home(Some(upright)).await.unwrap();
     emil.keep_on_home(None).await.unwrap();
     assert_eq!(ids(&emil).await, [busy]);
+}
+
+#[tokio::test]
+async fn everybody_has_a_background_of_their_own() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let add = async |name: &str, content: &[u8], space| {
+        let path = write(device.path(), name, content);
+        emil.upload(&path, space, None, |_| ()).await.unwrap().id
+    };
+    let shared = with_preview(&emil, add("lake.png", &landscape(1, true), Audience::Home).await).await.id;
+    let secret = with_preview(&emil, add("secret.jpg", &photo(2), Audience::Private).await).await.id;
+    let letter = add("letter.txt", b"Dear Anna", Audience::Home).await;
+    let mut news = emil.changes();
+    assert_eq!(news.next().await, Some(Changed::EVERYTHING));
+
+    assert_eq!(emil.background().await.unwrap(), Background::PhotoOfTheDay);
+    let church = Background::Scene(Scene::SnowyChurch);
+    emil.choose_background(church).await.unwrap();
+    assert!(hears(&mut news, "background").await);
+    assert_eq!(
+        (emil.background().await.unwrap(), anna.background().await.unwrap()),
+        (church, Background::PhotoOfTheDay)
+    );
+
+    // Also a photo that nobody else may see, and which is not among the photos of the day.
+    emil.choose_background(Background::Photo(secret)).await.unwrap();
+    let photos = emil.photos_of_the_day(Some(secret)).await.unwrap();
+    assert_eq!((photos.kept, photos.photos.len(), photos.photos[0].photo.id), (Some(secret), 1, secret));
+    let of_the_day = emil.photos_of_the_day(None).await.unwrap().photos;
+    assert_eq!(of_the_day.iter().map(|it| it.photo.id).collect::<Vec<_>>(), [shared]);
+    // The widget has its own.
+    assert_eq!(emil.home_photos().await.unwrap().kept, None);
+    assert_eq!(refusal(anna.choose_background(Background::Photo(secret)).await.unwrap_err()), ProblemCode::NotFound);
+    let theirs = anna.photos_of_the_day(Some(secret)).await.unwrap().photos;
+    assert!(theirs.iter().all(|it| it.photo.id == shared));
+    assert_eq!(refusal(emil.choose_background(Background::Photo(letter)).await.unwrap_err()), ProblemCode::BadRequest);
+    assert_eq!(emil.background().await.unwrap(), Background::Photo(secret));
+
+    // It goes together with the photo.
+    emil.never_on_home(secret, true).await.unwrap();
+    assert_eq!(emil.background().await.unwrap(), Background::PhotoOfTheDay);
 }
 
 /// The best photos of each day in a calendar that everybody shares. Everybody sees only what they may see anyway.

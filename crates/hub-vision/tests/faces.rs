@@ -2,7 +2,7 @@
 
 use std::{path::Path, sync::Arc};
 
-use hub_vision::Faces;
+use hub_vision::{Faces, find_faces};
 
 #[tokio::test]
 #[ignore = "needs HUB_TEST_FACES, a folder with photos, and downloads a model into it"]
@@ -16,7 +16,7 @@ async fn faces() {
     for path in names {
         let picture = Arc::new(image::open(&path).unwrap().to_rgb8());
         let start = std::time::Instant::now();
-        let found = faces.find(picture.clone()).await.unwrap();
+        let found = find_faces(picture.clone()).await.unwrap();
         println!("{} {:?}: {} faces after {:?}", path.display(), picture.dimensions(), found.len(), start.elapsed());
         for (n, face) in found.into_iter().enumerate() {
             let start = std::time::Instant::now();

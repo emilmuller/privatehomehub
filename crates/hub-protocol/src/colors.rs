@@ -1,18 +1,29 @@
 //! The colors of calendars.
 
-/// Around the color wheel, as people see them when they pick one. The last is gray.
-pub const COLORS: [&str; 12] = [
-    "#3F7AE0", "#00A3BF", "#12A383", "#4CAF50", "#A0B52B", "#E8B021", "#F0803C", "#E5534B", "#E0559A", "#A45BD6",
-    "#6D66E3", "#7A8794",
-];
+use hub_colors::Hue;
 
-pub const GRAY: &str = COLORS[11];
+/// All that somebody can pick from, as they are written down.
+pub const COLORS: [&str; 13] = {
+    let mut all = [""; 13];
+    let mut at = 0;
+    while at < all.len() {
+        all[at] = Hue::ALL[at].hex();
+        at += 1;
+    }
+    all
+};
+
+pub const BLUE: &str = Hue::Blue.hex();
+pub const GRAY: &str = Hue::Gray.hex();
 
 /// The one that is easiest to tell from those in use.
 pub fn free<'a>(used: impl IntoIterator<Item = &'a str>) -> &'static str {
     let used: Vec<_> = used.into_iter().filter_map(read).collect();
     let bright = COLORS.into_iter().filter(|color| *color != GRAY).filter_map(|color| Some((color, read(color)?)));
     let bright: Vec<_> = bright.collect();
+    if used.is_empty() {
+        return BLUE;
+    }
     let nearest = |one: &Rgb| {
         let near = bright.iter().min_by(|(_, a), (_, b)| apart(*a, *one).total_cmp(&apart(*b, *one)));
         near.map(|(color, _)| *color)
@@ -24,8 +35,7 @@ pub fn free<'a>(used: impl IntoIterator<Item = &'a str>) -> &'static str {
         (taken.iter().filter(|other| *other == color).count(), -closest)
     };
     let best = bright.iter().map(|one| (worth(one), one.0));
-    best.min_by(|((a, near), _), ((b, far), _)| a.cmp(b).then(near.total_cmp(far)))
-        .map_or(COLORS[0], |(_, color)| color)
+    best.min_by(|((a, near), _), ((b, far), _)| a.cmp(b).then(near.total_cmp(far))).map_or(BLUE, |(_, color)| color)
 }
 
 type Rgb = [f64; 3];
@@ -48,16 +58,16 @@ mod tests {
 
     #[test]
     fn every_calendar_gets_another_color() {
-        assert_eq!(free([]), COLORS[0]);
-        let mut used = vec!["#3F7AE0", "#D9578C", "#E5534B"];
+        assert_eq!(free([]), BLUE);
+        let mut used = vec![BLUE, "#D9578C", "#E5534B"];
         for _ in 0..8 {
             let color = free(used.iter().copied());
             assert!(!used.contains(&color), "{color} twice in {used:?}");
             used.push(color);
         }
         // Close to one that is there is as good as taken.
-        assert_ne!(free(["#4079E1"]), "#3F7AE0");
+        assert_ne!(free(["#0A8AFA"]), BLUE);
         assert!(COLORS.contains(&free(COLORS)));
-        assert_eq!(free(["nonsense"]), COLORS[0]);
+        assert_eq!(free(["nonsense"]), BLUE);
     }
 }

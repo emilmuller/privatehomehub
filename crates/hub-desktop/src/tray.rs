@@ -28,9 +28,38 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
 pub fn init(cx: &mut App) {
-    cx.set_quit_mode(if cfg!(target_os = "macos") { QuitMode::Explicit } else { QuitMode::LastWindowClosed });
+    cx.set_quit_mode(QuitMode::Explicit);
+}
+
+/// A window that is on its way counts too. Somebody who picks an app in the search closes the search with that, and there
+/// may be no other window at that moment.
+#[cfg(target_os = "linux")]
+pub fn init(cx: &mut App) {
+    /// How long whatever closed a window has to ask for the next one.
+    const MOMENT: std::time::Duration = std::time::Duration::from_millis(500);
+    cx.set_quit_mode(QuitMode::Explicit);
+    cx.on_window_closed(|cx, _| {
+        if !cx.windows().is_empty() {
+            return;
+        }
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(MOMENT).await;
+                if !cx.update(|cx| hub_app::is_opening(cx) || crate::desk::is_opening_home(cx)) {
+                    break;
+                }
+            }
+            cx.update(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            });
+        })
+        .detach();
+    })
+    .detach();
 }
 
 #[cfg(target_os = "windows")]
@@ -38,7 +67,8 @@ mod windows {
     use std::{rc::Rc, sync::Arc};
 
     use gpui_kit::{App, Global};
-    use hub_app::{About, Account, Badges, Nudge, Says, nudge, take_back, when_badges, when_none_is_left};
+    use hub_app::{About, Account, Badges, Nudge, Or, Says, nudge, take_back, when_badges, when_none_is_left};
+    use hub_pages_ui::sections::SETTINGS;
     use hub_ui::clock_icon;
     use tokio::sync::mpsc;
     use tray_icon::{
@@ -46,13 +76,15 @@ mod windows {
         menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, accelerator::Accelerator},
     };
 
-    use crate::{NAME, anywhere::Anywhere, commands, desk, look, quick_add, search};
+    use crate::{
+        NAME, anywhere::Anywhere, assistant_panel, commands, desk, look, search, single::Ask, start_by_itself,
+    };
 
     /// The icon goes away with this.
     struct Tray {
         icon: TrayIcon,
         /// The line of the menu that says which keys do the same.
-        quick_add: MenuItem,
+        search: MenuItem,
         /// How many new things it speaks of.
         new: usize,
     }
@@ -61,19 +93,21 @@ mod windows {
 
     enum Asked {
         Open,
-        QuickAdd,
+        Assistant,
         Search,
+        Widgets,
         Settings,
         Quit,
     }
 
     pub fn show(cx: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         let item = |id: &str, text: &str| MenuItem::with_id(id, text, true, None);
-        let quick = item("quick-add", "Quick add");
+        let search = item("search", "Search");
         let menu = Menu::with_items(&[
             &item("open", "Open"),
-            &quick,
-            &item("search", "Search"),
+            &search,
+            &item("assistant", "Ask the assistant"),
+            &item("widgets", hub_widgets_ui::WIDGETS.name),
             &item("settings", "Settings"),
             &PredefinedMenuItem::separator(),
             &item("quit", "Quit"),
@@ -85,7 +119,7 @@ mod windows {
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .build()?;
-        cx.set_global(Tray { icon, quick_add: quick, new: 0 });
+        cx.set_global(Tray { icon, search, new: 0 });
         cx.observe_global::<Anywhere>(say_keys).detach();
         say_keys(cx);
         when_badges(say_what_is_new, cx);
@@ -105,8 +139,9 @@ mod windows {
         }));
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             let _ = say.send(match event.id.as_ref() {
-                "quick-add" => Asked::QuickAdd,
+                "assistant" => Asked::Assistant,
                 "search" => Asked::Search,
+                "widgets" => Asked::Widgets,
                 "settings" => Asked::Settings,
                 "quit" => Asked::Quit,
                 _ => Asked::Open,
@@ -115,10 +150,11 @@ mod windows {
         cx.spawn(async move |cx| {
             while let Some(asked) = said.recv().await {
                 cx.update(|cx| match asked {
-                    Asked::QuickAdd => quick_add::open(cx),
+                    Asked::Assistant => assistant_panel::open(cx),
                     Asked::Search => search::open(cx),
-                    Asked::Settings if Account::is_in(cx) => desk::open_settings(None, cx),
-                    Asked::Open | Asked::Settings => desk::show_home(cx),
+                    Asked::Widgets => desk::does(Ask::Thing(hub_widgets_ui::WIDGETS.id.into()), cx),
+                    Asked::Settings => desk::does(Ask::Thing(SETTINGS.into()), cx),
+                    Asked::Open => desk::open_hub(cx),
                     Asked::Quit => commands::quit(cx),
                 });
             }
@@ -128,16 +164,21 @@ mod windows {
         when_none_is_left(
             |cx| {
                 if Account::is_in(cx) && look::says_it_stays(cx) {
+                    let starts = start_by_itself::is_possible() && start_by_itself::is_on();
+                    let words = if starts {
+                        "You'll keep getting messages and reminders. It also starts with Windows, which you can turn off \
+                         in Settings > General."
+                    } else {
+                        "You'll keep getting messages and reminders."
+                    };
                     nudge(
                         Nudge {
                             id: "still-here".into(),
                             about: About::App,
-                            says: Says::openly(
-                                "Still running in the system tray",
-                                "You'll keep getting messages and reminders.",
-                            ),
-                            open: Rc::new(desk::show_home),
-                            or: Some(("Quit".into(), Rc::new(commands::quit))),
+                            says: Says::openly("Still running in the system tray", words),
+                            open: Rc::new(desk::open_hub),
+                            or: Some(Or::Press("Quit".into(), Rc::new(commands::quit))),
+                            thing: None,
                         },
                         cx,
                     );
@@ -154,11 +195,11 @@ mod windows {
         Ok(())
     }
 
-    /// Shows in the menu which keys open quick add from everywhere.
+    /// Shows in the menu which keys open the search from everywhere.
     fn say_keys(cx: &mut App) {
         let anywhere = cx.global::<Anywhere>();
         let keys = anywhere.works().then(|| Accelerator::new(anywhere.keys.mods, anywhere.keys.key));
-        if let Err(error) = cx.global::<Tray>().quick_add.set_accelerator(keys) {
+        if let Err(error) = cx.global::<Tray>().search.set_accelerator(keys) {
             tracing::warn!(%error, "the menu by the clock cannot say the shortcut");
         }
     }

@@ -9,22 +9,25 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, ScrollAnchor, ScrollHandle, SharedString, Subscription, Window, div, px};
 use hub_app::{
-    Account, Loaded, ToShare, audiences, every_minute, failure, on_change, online, seen_by, seen_by_icon,
-    seen_by_means, seen_by_option, share, visible_to,
-    words::{ago, capital},
+    AccessChip, Account, AskHub, Loaded, ToShare, audiences, can_restore, every_minute, failure, on_change,
+    seen_by_means, seen_by_option, share, visible_to, words::shortened,
 };
 use hub_client::protocol::{
     Audience,
+    changes::DeletedBy,
     homes::WIKI,
-    wiki::{NewWikiMemo, WikiMemo},
+    search::Named,
+    wiki::{NewWikiMemo, SaidIn, WikiMemo},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, PAGE_WIDTH, Picked, Scrolls, StyledText, Tone,
-    Toolbar, screen, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, Choice, Field, Icon, Kind, LineAbove, Notice, PAGE_EDGE, Picked, Scrolls,
+    StyledText, Tone, Toolbar, in_order, intro, page_column, region, screen, smooth,
 };
+use hub_views::wiki::{memory, quote};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use crate::source::{said, short, shortened};
+use crate::source::{icon_of_place, said};
 
 /// What the hub sends at once.
 const AT_ONCE: usize = 50;
@@ -76,7 +79,7 @@ impl Memories {
             has_more: false,
             is_loading: false,
             new,
-            new_of: Audience::Private,
+            new_of: Audience::OF_NEW,
             gone: HashSet::new(),
             chosen: one.map(|(_, id)| id),
             is_sought: one.is_some(),
@@ -93,16 +96,15 @@ impl Memories {
     fn load(&mut self, before: Option<Uuid>, cx: &mut Context<Self>) {
         self.is_loading = true;
         let (session, which) = (Account::session(cx), self.which);
-        let answer = online(cx, async move {
-            match which {
-                Which::All => session.wiki_memos(None, before).await,
-                Which::Shared => session.shared_wiki_memos(before).await,
-                Which::Of(of) => session.wiki_memos(of, before).await,
-            }
-        });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
+        cx.ask(
+            async move {
+                match which {
+                    Which::All => session.wiki_memos(None, before).await,
+                    Which::Shared => session.shared_wiki_memos(before).await,
+                    Which::Of(of) => session.wiki_memos(of, before).await,
+                }
+            },
+            move |this, answer, cx| {
                 if this.which != which {
                     return;
                 }
@@ -131,8 +133,8 @@ impl Memories {
                     this.load(memos.last().map(|last| last.id), cx);
                 }
                 cx.notify();
-            });
-        })
+            },
+        )
         .detach();
     }
 
@@ -151,13 +153,9 @@ impl Memories {
         }
         self.new.update(cx, |new, cx| new.set_value("", window, cx));
         let (session, memo) = (Account::session(cx), NewWikiMemo { of: self.new_of, text });
-        let answer = online(cx, async move { session.add_wiki_memo(&memo).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(async move { session.add_wiki_memo(&memo).await }, |this, answer, cx| {
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
     }
@@ -165,21 +163,18 @@ impl Memories {
     fn remove(&mut self, of: Audience, id: Uuid, cx: &mut Context<Self>) {
         self.gone.insert(id);
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.forget_wiki_memo(of, id).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.gone.remove(&id);
-                match answer {
-                    Ok(()) => {
-                        if let Loaded::Ready(memos) = &mut this.memos {
-                            memos.retain(|memo| memo.id != id);
-                        }
+        cx.ask(async move { session.delete_wiki_memo(of, id).await }, move |this, answer, cx| {
+            this.gone.remove(&id);
+            match answer {
+                Ok(DeletedBy { change }) => {
+                    if let Loaded::Ready(memos) = &mut this.memos {
+                        memos.retain(|memo| memo.id != id);
                     }
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                    can_restore("Memory deleted", change, cx);
                 }
-                cx.notify();
-            })
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -189,21 +184,10 @@ impl Memories {
         let style = cx.style();
         let c = &style.colors;
         let (id, of) = (memo.id, memo.of);
-        let mut about = vec![seen_by(of, cx).to_string()];
-        about.extend(memo.by.clone());
-        about.push(ago(memo.at));
-        if memo.outside {
-            about.push("From outside your home".into());
-        }
-        if memo.private {
-            about.push("Not used in shared chats".into());
-        }
-        if !memo.pages.is_empty() {
-            about.push(format!("Used in {}", memo.pages.join(", ")));
-        }
-        let has_quote = !memo.quote.is_empty() && memo.quote != memo.text;
-        let origin = memo.talk.and_then(|talk| said(talk, memo.message, memo.is_chat, cx)).map(|go| {
-            Button::icon_only(("origin", id.as_u64_pair().1), Icon::Comment, "Open chat")
+        let about = memory(memo, &ZonedDateTime::now(), region());
+        let origin = memo.talk.and_then(|talk| said(talk, memo.message, memo.said_in, cx)).map(|go| {
+            let opens = if memo.said_in == SaidIn::Post { "Open post" } else { "Open chat" };
+            Button::icon_only(("origin", id.as_u64_pair().1), icon_of_place(memo.said_in), opens)
                 .on_click(move |_, window, cx| go(window, cx))
         });
         let share = (memo.said_by == Some(cx.global::<Account>().me.user_id)).then(|| {
@@ -218,10 +202,10 @@ impl Memories {
             .flex()
             .items_center()
             .gap(px(8.))
-            .pl(px(20.))
-            .pr(px(10.))
+            .pl(CARD_EDGE)
+            .pr(px(6.))
             .py(px(10.))
-            .when(!is_first, |this| this.border_t_1().border_color(c.divider))
+            .when(!is_first, |this| this.line_above(&style))
             .child(
                 div()
                     .flex_1()
@@ -230,11 +214,7 @@ impl Memories {
                     .flex_col()
                     .gap(px(2.))
                     .child(div().text_body(&style).child(memo.text.clone()))
-                    .when(has_quote, |this| {
-                        this.child(
-                            div().text_caption(&style).child(SharedString::from(format!("“{}”", short(&memo.quote)))),
-                        )
-                    })
+                    .children(quote(memo).map(|quote| div().text_caption(&style).child(quote)))
                     .child(
                         div()
                             .flex()
@@ -242,8 +222,8 @@ impl Memories {
                             .gap(px(5.))
                             .text_caption(&style)
                             .text_color(c.text_tertiary)
-                            .child(seen_by_icon(of).size(px(12.)).flex_none())
-                            .child(capital(&about.join(" · "))),
+                            .child(AccessChip::new(("access", id.as_u64_pair().1), Named::memory(id), of).plain())
+                            .child(format!("· {about}")),
                     ),
             )
             .children(origin)
@@ -257,11 +237,11 @@ impl Memories {
 
     fn list(&self, memos: &[WikiMemo], cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let rows: Vec<AnyElement> = memos
+        let rows: Vec<_> = memos
             .iter()
             .filter(|memo| !self.gone.contains(&memo.id))
             .enumerate()
-            .map(|(at, memo)| self.line(memo, at == 0, cx))
+            .map(|(at, memo)| (memo.id, self.line(memo, at == 0, cx)))
             .collect();
         let last = memos.last().map(|last| last.id);
         let more = self.has_more.then(|| {
@@ -278,7 +258,7 @@ impl Memories {
                 .child(nothing.text_color(style.colors.text_secondary).child("No memories yet"))
                 .into_any_element();
         }
-        Card::new().flush().children(rows).children(more).into_any_element()
+        Card::new().flush().child(in_order("memories", px(0.), rows)).children(more).into_any_element()
     }
 }
 
@@ -351,18 +331,15 @@ impl Render for Memories {
             .size_full()
             .scrolls()
             .track_scroll(&self.scroll)
-            .px(px(28.))
+            .px(PAGE_EDGE)
             .pt(px(18.))
             .pb(px(48.))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
+                page_column()
                     .gap(px(16.))
-                    .max_w(PAGE_WIDTH)
-                    .child(div().text_body(&style).text_color(style.colors.text_secondary).child(about))
+                    .child(intro(about, cx))
                     .child(new)
-                    .child(smooth("trouble").children(trouble))
+                    .child(smooth("trouble").in_gap(px(16.)).children(trouble))
                     .child(div().flex().child(parts))
                     .child(list),
             );

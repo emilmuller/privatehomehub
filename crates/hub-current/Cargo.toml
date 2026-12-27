@@ -1,0 +1,26 @@
+[package]
+name = "hub-current"
+description = "Opens the version of the app that is current, on a computer where somebody uses each new one before it is published"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "homehub-current"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+hub-setup.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+hub-stamp.workspace = true
+
+[lints]
+workspace = true

@@ -5,33 +5,38 @@ use std::{path::PathBuf, time::Duration};
 use gpui_kit::component::{
     Selectable as _,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    tooltip::Tooltip,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths, Focusable,
     Role, SharedString, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, DraggedFiles, HomeAssistant, ask_files, failure, gone, online, words::size};
+use hub_app::{Account, AskHub, DraggedFiles, HomeAssistant, ask_files, failure, gone, online, words::size};
 use hub_client::{
     Error, Session,
     protocol::{
         calendar::{Calendar, EventDetails},
-        mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, MailAccess, Mailbox, ReplyIdea, SendDraft, Wish},
+        mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, Mailbox, ReplyIdea, SendDraft, Wish},
     },
 };
+use hub_files_ui::{AttachFrom, attach_menu, choose_to_attach};
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Notice, Picked, StyledText, Tone, high, menu,
-    progress_ring, shortcut, smooth,
+    ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Menu, Notice, Picked, StyledText, Tone, high,
+    menu, progress_ring, shortcut, smooth,
 };
+use hub_views::mail;
 use jiff::Timestamp;
 use uuid::Uuid;
 
+mod below;
 mod event;
 mod format;
 mod leaving;
 mod template;
 
 use crate::{
+    designed::Designed,
     ideas::ideas,
     post::Post,
     receivers::{Changed, Receivers},
@@ -81,6 +86,8 @@ pub struct Composer {
     is_untouched: bool,
     /// Somebody deleted it.
     is_gone: bool,
+    /// It was among the drafts of the hub, so once it is not any more, it was deleted or sent somewhere else.
+    is_known: bool,
     /// When it comes back to the inbox if nobody answers.
     remind_at: Option<Timestamp>,
     /// Replies that would fit what it answers.
@@ -90,6 +97,10 @@ pub struct Composer {
     /// The bar with the buttons for formatting is there, and which of them are on where somebody writes.
     shows_formats: bool,
     formats_on: [bool; 6],
+    /// The mail that goes out below the text, from the first time that somebody wants to see it.
+    original: Option<Entity<Designed>>,
+    shows_original: bool,
+    is_original_missing: bool,
     trouble: Option<SharedString>,
     _changes: Vec<Subscription>,
 }
@@ -170,7 +181,7 @@ impl Composer {
         }));
         changes.push(cx.observe_in(&post, window, |this, _, window, cx| this.hear(window, cx)));
         let trouble = match &draft.state {
-            DraftState::Failed { reason } => Some(reason.clone().into()),
+            DraftState::Failed { reason } => Some(format!("This email wasn't sent. {reason}").into()),
             _ => None,
         };
         let mut this = Self {
@@ -190,11 +201,15 @@ impl Composer {
             saved: content,
             is_untouched: is_new,
             is_gone: false,
+            is_known: false,
             remind_at: draft.remind_at,
             ideas: Vec::new(),
             calendars: Vec::new(),
             shows_formats: false,
             formats_on: [false; 6],
+            original: None,
+            shows_original: false,
+            is_original_missing: false,
             draft,
             trouble,
             _changes: changes,
@@ -235,21 +250,44 @@ impl Composer {
             bcc: self.bcc.read(cx).chosen().to_vec(),
             subject: self.subject.read(cx).value().to_string(),
             text: self.text.read(cx).value().to_string(),
+            signs: self.draft.content.signs,
+            quotes: self.draft.content.quotes,
             event: self.draft.content.event.clone(),
             answer: self.draft.content.answer,
+            tells: self.draft.content.tells,
         }
     }
 
-    /// Somebody may write it on another device, or the assistant does in a talk about it.
+    /// Somebody may write it on another device or in another program, or the assistant does in a talk about it.
     fn hear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let post = self.post.read(cx);
-        let Some(draft) = post.drafts.iter().find(|draft| draft.id == self.draft.id).cloned() else { return };
+        let Some(draft) = post.drafts.iter().find(|draft| draft.id == self.draft.id).cloned() else {
+            return self.is_nowhere(cx);
+        };
+        self.is_known = true;
+        if self.draft.is_synced != draft.is_synced && self.draft.changed_at == draft.changed_at {
+            self.draft.is_synced = draft.is_synced;
+            cx.notify();
+        }
         let is_newer = draft.changed_at > self.draft.changed_at;
         // What somebody writes at this moment wins.
         if !is_newer || self.saves.is_some() || self.is_writing || self.content(cx) != self.saved {
             return;
         }
         self.put(draft, window, cx);
+    }
+
+    /// It is not among the drafts any more. What somebody writes at this moment stays until they are done.
+    fn is_nowhere(&mut self, cx: &mut Context<Self>) {
+        let is_busy = self.saves.is_some() || self.is_writing || self.is_sending || self.content(cx) != self.saved;
+        if !self.is_known || self.is_gone || is_busy {
+            return;
+        }
+        let id = self.draft.id;
+        self.let_go();
+        let back = async move |session: Session| session.restore_mail_draft(id).await.map(drop);
+        gone("This draft was deleted or sent elsewhere", back, cx);
+        cx.emit(Done::Dropped(id));
     }
 
     fn put(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
@@ -393,6 +431,8 @@ impl Composer {
         if self.text.read(cx).value().trim().is_empty() && self.draft.files.is_empty() {
             let session = Account::session(cx);
             online(cx, async move { session.remove_mail_draft(id).await }).detach();
+            // A frame can still hold it when the hub says that the draft is gone, which is no news then.
+            self.let_go();
         } else {
             let (saved, post) = (self.save(cx), self.post.clone());
             cx.spawn(async move |_, cx| {
@@ -420,6 +460,8 @@ impl Composer {
         if self.is_untouched && !self.is_writing && self.draft.files.is_empty() && self.coming.is_empty() {
             let (session, id) = (Account::session(cx), self.draft.id);
             online(cx, async move { session.remove_mail_draft(id).await }).detach();
+            // A frame can still hold it when the hub says that the draft is gone, which is no news then.
+            self.let_go();
         } else {
             self.save(cx).detach();
         }
@@ -427,16 +469,35 @@ impl Composer {
 
     // Files
 
+    fn attach_button(&self, cx: &mut Context<Self>) -> Menu {
+        let this = cx.weak_entity();
+        let attach = Button::icon_only("attach-button", Icon::Attach, "Attach photos or files");
+        attach_menu("attach", attach, Anchor::BottomLeft, move |from, window, cx| {
+            let _ = this.update(cx, |this, cx| match from {
+                AttachFrom::Photos => this.choose_photos(window, cx),
+                AttachFrom::ThisComputer => this.choose_files(window, cx),
+            });
+        })
+    }
+
+    fn choose_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let take = move |files: &DraggedFiles, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.drop_from_hub(files, cx));
+        };
+        choose_to_attach(take, window, cx);
+    }
+
     fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = ask_files("Attach files", None, window);
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let paths = chosen.await;
-            this.update_in(cx, |this, window, cx| this.add_files(paths, window, cx))
+            this.update(cx, |this, cx| this.add_files(paths, cx))
         })
         .detach();
     }
 
-    pub fn add_files(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn add_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         for path in paths.into_iter().filter(|path| path.is_file()) {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let is_too_large = path.metadata().is_ok_and(|about| about.len() > LARGEST_MAIL);
@@ -450,40 +511,30 @@ impl Composer {
             self.bring(
                 name.clone(),
                 async move |session: Session, id| {
-                    let content = tokio::fs::read(&path).await.map_err(|error| Error::Disk(error.into()))?;
+                    let content = hub_disk::read(&path).await.map_err(|error| Error::Disk(error.into()))?;
                     session.attach_to_mail(id, &name, "application/octet-stream", content).await
                 },
-                window,
                 cx,
             );
         }
     }
 
-    fn bring<F>(
-        &mut self,
-        name: String,
-        call: impl FnOnce(Session, Uuid) -> F + 'static,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) where
+    fn bring<F>(&mut self, name: String, call: impl FnOnce(Session, Uuid) -> F + 'static, cx: &mut Context<Self>)
+    where
         F: Future<Output = Result<Draft, Error>> + Send + 'static,
     {
         let name = SharedString::from(name);
         self.coming.push(name.clone());
         self.is_untouched = false;
-        let answer = online(cx, call(Account::session(cx), self.draft.id));
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                if let Some(at) = this.coming.iter().position(|one| *one == name) {
-                    this.coming.remove(at);
-                }
-                match answer {
-                    Ok(draft) => this.take_files(draft),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(call(Account::session(cx), self.draft.id), move |this, answer, cx| {
+            if let Some(at) = this.coming.iter().position(|one| *one == name) {
+                this.coming.remove(at);
+            }
+            match answer {
+                Ok(draft) => this.take_files(draft),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -497,21 +548,17 @@ impl Composer {
 
     fn remove_file(&mut self, index: u32, cx: &mut Context<Self>) {
         let (session, id) = (Account::session(cx), self.draft.id);
-        let answer = online(cx, async move { session.detach_from_mail(id, index).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(draft) => this.take_files(draft),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(async move { session.detach_from_mail(id, index).await }, |this, answer, cx| {
+            match answer {
+                Ok(draft) => this.take_files(draft),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
     }
 
-    fn paste(&mut self, item: &ClipboardItem, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
         let mut found = false;
         for entry in item.entries() {
             match entry {
@@ -523,11 +570,11 @@ impl Composer {
                         let name = name.clone();
                         async move |session: Session, id| session.attach_to_mail(id, &name, mime, content).await
                     };
-                    self.bring(name, call, window, cx);
+                    self.bring(name, call, cx);
                     found = true;
                 }
                 ClipboardEntry::ExternalPaths(paths) => {
-                    self.add_files(paths.paths().to_vec(), window, cx);
+                    self.add_files(paths.paths().to_vec(), cx);
                     found = true;
                 }
                 _ => {}
@@ -536,14 +583,39 @@ impl Composer {
         found
     }
 
-    fn drop_from_hub(&mut self, files: &DraggedFiles, window: &mut Window, cx: &mut Context<Self>) {
+    fn drop_from_hub(&mut self, files: &DraggedFiles, cx: &mut Context<Self>) {
         for &file in files.ids.iter() {
             let call = async move |session: Session, id| session.attach_hub_file(id, file).await;
-            self.bring("From your hub's files".into(), call, window, cx);
+            self.bring("From your hub's files".into(), call, cx);
         }
     }
 
     // Drawing
+
+    /// Who has it by now: in a few words, and in a sentence for whoever points at them.
+    fn where_it_is(&self, cx: &App) -> (String, String) {
+        let post = self.post.read(cx);
+        // An invitation or the answer to one is nothing that another program could go on with.
+        let mailbox = post.mailbox(self.draft.content.mailbox).filter(|_| !self.draft.content.is_for_calendars());
+        let Some(mailbox) = mailbox else {
+            return ("Saved on your hub".into(), "This draft is only on your hub.".into());
+        };
+        let service = mail::service(mailbox);
+        match (self.draft.is_synced, mailbox.details.syncs_drafts) {
+            (true, _) => (
+                "Saved and synced".into(),
+                format!("This draft is on your hub and synced with {service}. You can continue it in other apps."),
+            ),
+            (false, true) => (
+                "Saved on your hub".into(),
+                format!("Your hub syncs drafts with {service} a few seconds after you stop writing."),
+            ),
+            (false, false) => (
+                "Saved on your hub".into(),
+                "This draft is only on your hub, because Sync drafts is off for this mailbox.".into(),
+            ),
+        }
+    }
 
     fn line(content: impl IntoElement, cx: &App) -> gpui_kit::Div {
         let c = &cx.style().colors;
@@ -572,7 +644,7 @@ impl Composer {
                     .items_center()
                     .gap(px(8.))
                     .py(px(3.))
-                    .child(div().w(px(40.)).text_caption(&style).child("From"))
+                    .child(div().w(px(40.)).text_body(&style).text_color(style.colors.text_secondary).child("From"))
                     .child(Choice::new("from", options, here).width(px(280.)).on_pick(pick)),
                 cx,
             )
@@ -610,12 +682,7 @@ impl Composer {
 
     /// Where the assistant gets told what to say. It doesn't help with a mailbox that it has no access to.
     fn helper(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self
-            .post
-            .read(cx)
-            .mailbox(self.draft.content.mailbox)
-            .is_some_and(|one| one.details.access == MailAccess::Off)
-        {
+        if self.post.read(cx).mailbox(self.draft.content.mailbox).is_some_and(|one| !one.details.assistant) {
             return None;
         }
         let style = cx.style();
@@ -755,7 +822,7 @@ impl Render for Composer {
             .appearance(false)
             .bordered(false)
             .aria_label("Message")
-            .on_paste(move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false))
+            .on_paste(move |item, _, cx| this.update(cx, |this, cx| this.paste(item, cx)).unwrap_or(false))
             .px(px(0.))
             .py(px(0.))
             .text_reading(&style);
@@ -776,11 +843,15 @@ impl Render for Composer {
                         .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
                 )
         });
-        let state = match (self.saves.is_some(), self.is_untouched) {
-            (true, _) => "Saving…",
-            (_, true) => "",
-            _ => "Draft saved",
+        let (state, more) = match (self.saves.is_some(), self.is_untouched) {
+            (true, _) => ("Saving…".to_owned(), String::new()),
+            (_, true) => Default::default(),
+            _ => self.where_it_is(cx),
         };
+        let styled = self.draft.is_styled.then(|| {
+            Notice::new(Tone::Info, "Formatted in another app")
+                .text("Some of the formatting can't be shown here. It stays in the email unless you edit the text.")
+        });
         let bar = div()
             .flex()
             .items_center()
@@ -804,31 +875,51 @@ impl Render for Composer {
                         cx.notify();
                     })),
             )
-            .child(
-                Button::icon_only("attach", Icon::Attach, "Attach files")
-                    .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
-            )
+            .child(self.attach_button(cx))
             .child(self.templates_button(cx))
             .child(self.remind_button(cx))
-            .child(div().flex_1().text_caption(&style).text_color(c.text_tertiary).child(state))
+            .child(
+                div().flex().flex_1().min_w_0().child(
+                    div()
+                        .id("state")
+                        .min_w_0()
+                        .truncate()
+                        .text_caption(&style)
+                        .text_color(c.text_tertiary)
+                        .child(state)
+                        .when(!more.is_empty(), |this| {
+                            this.tooltip(move |window, cx| Tooltip::new(more.clone()).build(window, cx))
+                        }),
+                ),
+            )
             .child(
                 Button::icon_only("discard", Icon::Delete, "Delete draft")
                     .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
             );
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
+        // Where it has a page to itself. A click there goes on writing as well.
+        let rest = div().id("rest").flex_grow(1.).cursor_text().on_click(cx.listener(|this, _, window, cx| {
+            this.text.update(cx, |text, cx| text.focus(window, cx));
+        }));
         div()
             .id("composer")
             .flex()
             .flex_col()
+            .flex_grow(1.)
             .gap(px(12.))
             .w_full()
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                this.add_files(paths.paths().to_vec(), window, cx);
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.add_files(paths.paths().to_vec(), cx);
             }))
-            .on_drop(cx.listener(|this, files: &DraggedFiles, window, cx| this.drop_from_hub(files, window, cx)))
+            .on_drop(cx.listener(|this, files: &DraggedFiles, _, cx| this.drop_from_hub(files, cx)))
             .child(self.head(cx))
             .children(self.helper(cx))
             .child(self.with_format_keys(text, cx))
+            .child(smooth("signature").in_gap(px(12.)).children(self.signature(cx)))
+            .child(rest.mt(px(-12.)))
+            .child(smooth("original").in_gap(px(12.)).children(self.original(cx)))
+            .child(smooth("left-out").in_gap(px(12.)).children(self.left_out(cx)))
+            .child(smooth("styled").in_gap(px(12.)).children(styled))
             .child(smooth("by-ai").in_gap(px(12.)).children(by_ai))
             .children(self.answers(cx))
             .child(smooth("event").in_gap(px(12.)).children(self.event(cx)))

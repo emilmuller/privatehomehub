@@ -2,12 +2,13 @@ use std::{mem::swap, path::PathBuf, time::Duration};
 
 use anyhow::{Context, Result};
 use bytemuck::{Pod, Zeroable};
+use hub_extras::Extra;
 
 use crate::{
     Behind, Look, Scene,
     glance::Glance,
     gpu::{FINE, Gpu, Painter},
-    people::{MEDIUM, People, SMALL},
+    people::{self, People},
     seen::Light,
 };
 
@@ -109,12 +110,17 @@ impl Canvases {
 }
 
 impl Studio {
+    /// What has to be on this computer before a studio can open.
+    pub fn extra(gpu: &Gpu) -> Extra {
+        people::extra(gpu)
+    }
+
     /// Gets everything ready, which takes a moment. `format` is that of the pictures it makes.
     pub fn open(gpu: Gpu, format: wgpu::TextureFormat) -> Result<Self> {
         let light = |shader: &str| format!("{}\n{shader}", include_str!("shaders/light.wgsl"));
         let painter = |shader: &str| gpu.painter(shader, &[FINE]);
         Ok(Self {
-            people: People::new(&gpu, if gpu.is_strong { &MEDIUM } else { &SMALL })?,
+            people: People::new(&gpu)?,
             seeing: gpu.counter(include_str!("shaders/look.wgsl")),
             glance: Glance::new(&gpu),
             settle: painter(include_str!("shaders/settle.wgsl")),

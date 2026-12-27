@@ -11,11 +11,12 @@
 use std::collections::HashSet;
 
 use hub_ai::ToolDefinition;
-use hub_protocol::ai::ConversationKind;
+use hub_protocol::{ai::ConversationKind, wiki::Topic};
 
 use super::{
-    Failure, Job, Output, Tool, Work, ask, browser, data, delegate, event, find, house, is_offered, letter, library,
-    map, memory, message, offered, page, past, piece, plugin, project, schedule, screen, script, skill, whereabouts,
+    ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, attach, browser, computer, copy, data, delegate,
+    element, event, feature, field, house, is_offered, kits, letter, library, loose, map, memory, message, offered,
+    own, page, places, plugin, project, schedule, screen, script, served, visit, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
@@ -31,6 +32,14 @@ struct Group {
 }
 
 impl Group {
+    /// Everything that is there once it is open. Whoever is told how to choose for whom something is can also ask, and
+    /// whoever changes something that people attach files to can do that as well.
+    fn opens(&self) -> impl Iterator<Item = &'static str> + use<> {
+        let asks = self.guides.contains(&Guide::Audience).then_some(ASK_WHO_SEES);
+        let attaches = [EVENTS, TO_DOS, PEOPLE, FILES, WIKI].contains(&self.name).then_some(ATTACH);
+        self.tools.iter().copied().chain(asks).chain(attaches)
+    }
+
     fn is_open(&self, talk: &Talk) -> bool {
         let is_about = |kind: &&str| talk.about.iter().any(|one| one == kind);
         // Whatever it noticed is somewhere in the data, also once people want what it suggested.
@@ -38,22 +47,37 @@ impl Group {
             talk.shown.task.is_none() && matches!(talk.shown.kind, ConversationKind::Idea | ConversationKind::Task);
         let was_used = |tool: &&str| talk.used.iter().any(|one| one == tool);
         talk.is_run() && (self.kinds.iter().any(is_about) || self.tools.iter().any(was_used))
+            // Most of what comes in belongs into one of these. What somebody uploads is only put away.
+            || talk.source.as_ref().is_some_and(|topic| match *topic == Topic::files() {
+                true => self.name == FILES,
+                false => [EVENTS, FILES, WIKI].contains(&self.name),
+            })
             || self.name == DATA && is_idea
             // Setting up a task means changing it.
             || self.name == TASKS && talk.shown.task.is_some() && !talk.is_run()
             || self.name == PROJECTS && talk.shown.project.is_some()
+            || [PYTHON, COMPUTER].contains(&self.name) && talk.is_in_a_folder
     }
 }
 
 /// The groups that decide what the AI is told about the home.
 pub const DATA: &str = "data";
+pub const DESIGN: &str = "design";
 pub const SCREENS: &str = "screens";
 pub const HOUSE: &str = "house";
 pub const PLUGINS: &str = "plugins";
 pub const WIKI: &str = "wiki";
 pub const BROWSER: &str = "browser";
+pub const HELPERS: &str = "helpers";
+pub const FEATURES: &str = "feature_requests";
+const EVENTS: &str = "events";
+const TO_DOS: &str = "to_dos";
+const PEOPLE: &str = "people";
+const FILES: &str = "files";
 const TASKS: &str = "tasks";
 const PROJECTS: &str = "projects";
+const PYTHON: &str = "python";
+const COMPUTER: &str = "computer";
 
 /// The tool for one of the [`deeds::PARTS`].
 const fn of(part: usize) -> &'static str {
@@ -62,36 +86,75 @@ const fn of(part: usize) -> &'static str {
 
 const GROUPS: &[Group] = &[
     Group {
+        name: PYTHON,
+        about: "run Python: work out what is in any file, calculate with data, and make files such as charts, documents, \
+            spreadsheets and sounds",
+        tools: super::ON_THE_HUB,
+        guides: &[Guide::Making],
+        kinds: &[],
+    },
+    Group {
+        name: COMPUTER,
+        about: "make websites, apps and programs, and run any command on a computer of the person",
+        tools: &[
+            <computer::ListFiles as Job>::NAME,
+            <computer::ReadFile as Job>::NAME,
+            <computer::SearchFiles as Job>::NAME,
+            <computer::WriteFile as Job>::NAME,
+            <computer::EditFile as Job>::NAME,
+            <computer::RunCommand as Job>::NAME,
+            <computer::LookAtRunning as Job>::NAME,
+            <computer::StopRunning as Job>::NAME,
+            <computer::UsePage as Job>::NAME,
+            <computer::UseComputer as Job>::NAME,
+            <copy::CopyFiles as Job>::NAME,
+        ],
+        guides: &[Guide::Coding],
+        kinds: &[],
+    },
+    Group {
         name: DATA,
         about: "everything else that they keep track of, in databases: read, add and change it with SQL",
-        tools: &[<data::DescribeData as Job>::NAME, <data::Query as Job>::NAME, <data::ChangeData as Job>::NAME],
+        tools: &[
+            <data::DescribeData as Job>::NAME,
+            <data::Query as Job>::NAME,
+            <data::ChangeData as Job>::NAME,
+            <field::SaveField as Job>::NAME,
+        ],
         guides: &[Guide::Data, Guide::Audience],
         kinds: &[],
     },
     Group {
-        name: "events",
-        about: "add, change, move and delete events in the calendar",
+        name: EVENTS,
+        about: "add, change, move and delete calendar events, and attach files to them",
         tools: &[<event::SaveEvent as Job>::NAME, <event::DeleteEvent as Job>::NAME],
         guides: &[],
         kinds: &["event"],
     },
     Group {
+        name: TO_DOS,
+        about: "lists on the page To-do, such as chores and shopping: add, assign, change, tick off",
+        tools: &[of(deeds::TO_DOS)],
+        guides: &[],
+        kinds: &["to_dos"],
+    },
+    Group {
         name: "calendars",
-        about: "whole calendars: add, follow, combine, holidays",
+        about: "whole calendars: add, follow, combine, holidays. Also adds guests to events that are there",
         tools: &[of(deeds::CALENDARS)],
         guides: &[Guide::Audience],
         kinds: &[],
     },
     Group {
-        name: "people",
-        about: "birthdays, numbers, sizes, allergies and other details of people at home, contacts, and groups of people",
-        tools: &[of(deeds::PEOPLE)],
+        name: PEOPLE,
+        about: "whoever people know, at home and elsewhere, organizations and groups, with any detail about them",
+        tools: &[of(deeds::PEOPLE), of(deeds::GROUPS), <field::SaveField as Job>::NAME],
         guides: &[Guide::Audience],
-        kinds: &["person", "contact"],
+        kinds: &["person", "organization"],
     },
     Group {
         name: "posts",
-        about: "posts of the family and of friends in other homes",
+        about: "notes on the wall at home, such as where someone is, and posts, also of friends in other homes",
         tools: &[of(deeds::POSTS)],
         guides: &[],
         kinds: &[],
@@ -112,45 +175,50 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "app",
-        about: "the app itself: pages, Home, themes, your name, notices, backups, signed-in devices",
+        about: "the app itself: pages, Home, notices, muted chats",
         tools: &[of(deeds::APP)],
         guides: &[],
         kinds: &[],
     },
     Group {
-        name: "show",
-        about: "a chart, table, list to tick off, event, form, choices or drawing in your answer",
-        tools: &[<piece::Show as Job>::NAME],
+        name: "hub",
+        about: "the hub: name, updates, backups, access from anywhere, signed-in devices, connected accounts and apps",
+        tools: &[of(deeds::HUB)],
         guides: &[],
         kinds: &[],
     },
     Group {
+        name: "assistant",
+        about: "yourself: your name, models and what they cost, what you do unasked, renaming and deleting conversations",
+        tools: &[of(deeds::ASSISTANT)],
+        guides: &[],
+        kinds: &[],
+    },
+    Group {
+        name: DESIGN,
+        about: "for show: everything about its parts, and how to build what none of them does, as a design or a program that \
+            runs in the conversation and can do what any app can. Save it to use it again",
+        tools: &[<element::PreviewDesign as Job>::NAME, <element::SaveElement as Job>::NAME],
+        guides: &[Guide::Parts, Guide::Designing, Guide::Programming],
+        kinds: &[],
+    },
+    Group {
         name: TASKS,
-        about: "do something later, regularly or whenever something happens, also reminders, and change what you do already",
-        tools: &[
-            <schedule::CreateSchedule as Job>::NAME,
-            <schedule::ListSchedules as Job>::NAME,
-            <schedule::ChangeSchedule as Job>::NAME,
-        ],
+        about: "do something later, regularly or when something happens, reminders, and change what you do already",
+        tools: &[<schedule::CreateSchedule as Job>::NAME, <schedule::ChangeSchedule as Job>::NAME],
         guides: &[Guide::LaterWork],
         kinds: &[],
     },
     Group {
         name: "messages",
-        about: "write to someone at home or ask them something, read the chats you are in, notify the person or ask \
-            them to choose",
-        tools: &[
-            <message::SendMessage as Job>::NAME,
-            <message::ReadChat as Job>::NAME,
-            <ask::AskPerson as Job>::NAME,
-            <ask::Notify as Job>::NAME,
-        ],
+        about: "write to someone at home or ask them something, notify the person or ask them to choose",
+        tools: &[<message::SendMessage as Job>::NAME, <ask::AskPerson as Job>::NAME, <ask::Notify as Job>::NAME],
         guides: &[],
         kinds: &[],
     },
     Group {
         name: "letters",
-        about: "a letter, invoice, invitation or school note that they give you: open it at once, it shows the events, \
+        about: "a letter, invoice, invitation or school note that they give you: open it at once for the events, \
             reminders and tasks in it",
         tools: &[<letter::ReadLetter as Job>::NAME, of(deeds::LETTERS)],
         guides: &[],
@@ -158,7 +226,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "mail",
-        about: "their email: browse, read, organize, reply, write, send, answer invitations",
+        about: "their email: organize, reply, write, send, answer invitations",
         tools: super::OF_THE_MAIL,
         guides: &[],
         kinds: &["mail"],
@@ -171,12 +239,12 @@ const GROUPS: &[Group] = &[
         kinds: &[],
     },
     Group {
-        name: "files",
-        about: "browse, organize, rename and like photos, videos and files",
+        name: FILES,
+        about: "organize, rename, save, attach and like photos, videos and files, also those from emails and chats",
         tools: &[
-            <library::BrowseFiles as Job>::NAME,
             <library::ChangeFiles as Job>::NAME,
             <library::ArrangePhotos as Job>::NAME,
+            <loose::KeepFile as Job>::NAME,
             of(deeds::PHOTOS),
         ],
         guides: &[Guide::Audience],
@@ -198,14 +266,8 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: WIKI,
-        about: "read an earlier conversation, write wiki pages, save how you do something as a skill, forget something",
-        tools: &[
-            <past::ReadConversation as Job>::NAME,
-            <page::WritePage as Job>::NAME,
-            <memory::Forget as Job>::NAME,
-            <skill::SaveSkill as Job>::NAME,
-            <skill::RemoveSkill as Job>::NAME,
-        ],
+        about: "write wiki pages about what you know or how you do something, forget something",
+        tools: &[<page::WritePage as Job>::NAME, <memory::Forget as Job>::NAME],
         guides: &[Guide::Wiki, Guide::Audience],
         kinds: &[],
     },
@@ -228,10 +290,18 @@ const GROUPS: &[Group] = &[
         kinds: &[],
     },
     Group {
+        name: FEATURES,
+        about: "note what neither you nor this app can do yet, or what someone wants added or changed in it",
+        tools: &[<feature::RequestFeature as Job>::NAME],
+        guides: &[],
+        kinds: &[],
+    },
+    Group {
         name: BROWSER,
-        about: "a real browser: look things up, order, book and fill in forms on websites, also where they are signed \
-            in, and pages that web_fetch cannot read",
+        about: "a real browser: look things up, order, book and fill in forms on websites, also in their own accounts, such \
+            as those with their health service, bank, school or shop, and pages that open cannot read",
         tools: &[
+            <visit::VisitSite as Job>::NAME,
             <browser::BrowserOpen as Job>::NAME,
             <browser::BrowserUse as Job>::NAME,
             <browser::BrowserLook as Job>::NAME,
@@ -244,36 +314,61 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: PROJECTS,
-        about: "projects that they work on for longer",
-        tools: &[<project::LookAtProjects as Job>::NAME, <project::SaveProject as Job>::NAME],
+        about: "make and change projects that they work on for longer",
+        tools: &[<project::SaveProject as Job>::NAME],
         guides: &[],
         kinds: &[],
     },
     Group {
         name: "scripts",
-        about: "calculations, many similar steps or hundreds of texts in one go, and helpers for big independent parts",
-        tools: &[<script::RunScript as Job>::NAME, <delegate::Delegate as Job>::NAME],
+        about: "calculations, many similar steps or hundreds of texts in one go",
+        tools: &[<script::RunScript as Job>::NAME],
+        guides: &[],
+        kinds: &[],
+    },
+    Group {
+        name: HELPERS,
+        about: "helpers that do big independent parts of the work at the same time, also with another model",
+        tools: &[<delegate::Delegate as Job>::NAME],
         guides: &[],
         kinds: &[],
     },
 ];
 
 pub const OPEN_TOOLS: &str = <OpenTools as Job>::NAME;
+const ATTACH: &str = <attach::Attach as Job>::NAME;
 
 /// The tools of this conversation, and which of them are only there on request.
 pub fn definitions(account: &Account, talk: &Talk) -> Vec<ToolDefinition> {
-    let groups = closed(account, talk);
+    let (groups, open) = (closed(account, talk), Open::now(account, talk, &HashSet::new()));
+    let kits = kits(account, talk);
     let define = |tool: &'static dyn Tool| {
         let mut definition = tool.definition();
+        if (tool.is_on_the_computer() || tool.name() == delegate::Delegate::NAME) && !talk.has_choice {
+            computer::without_choice(&mut definition.input);
+        }
         if tool.name() == OPEN_TOOLS {
             for group in &groups {
                 definition.description.push_str(&format!("\n- {}: {}", group.name, group.about));
             }
+            for kit in kits.iter().filter(|kit| !kit.is_open(talk)) {
+                definition.description.push_str(&format!("\n- {}: {}", kit.name(), kit.about()));
+            }
+        } else if tool.name() == OPEN {
+            definition.description.push_str(&places(account, talk));
         }
-        definition.on_request = groups.iter().any(|group| group.tools.contains(&tool.name()));
+        let comes_with = |group: &Group| group.opens().any(|name| name == tool.name());
+        // Some come with several groups, and one of them is enough.
+        definition.on_request = groups.iter().copied().any(comes_with) && !open.groups.iter().copied().any(comes_with);
         definition
     };
-    offered(account, talk).filter(|tool| tool.name() != OPEN_TOOLS || !groups.is_empty()).map(define).collect()
+    let served = kits.iter().flat_map(|kit| {
+        let on_request = !kit.is_open(talk);
+        kit.tools.iter().map(move |tool| ToolDefinition { on_request, ..tool.definition() })
+    });
+    let has_more = !groups.is_empty() || kits.iter().any(|kit| !kit.is_open(talk));
+    let own = offered(account, talk).filter(|tool| tool.name() != OPEN_TOOLS || has_more).map(define);
+    own.chain(served).collect()
 }
 
 /// The groups that are only there on request.
@@ -287,6 +382,7 @@ fn closed(account: &Account, talk: &Talk) -> Vec<&'static Group> {
 /// What is open in a conversation by now.
 pub struct Open {
     groups: Vec<&'static Group>,
+    connectors: Vec<Kit>,
     talks_to_somebody: bool,
 }
 
@@ -294,13 +390,21 @@ impl Open {
     /// `in_use` are the tools that were opened or used in it so far.
     pub fn now(account: &Account, talk: &Talk, in_use: &HashSet<String>) -> Self {
         let closed = closed(account, talk);
+        // A tool that comes with several groups doesn't say which of them was opened.
+        let tells = |tool: &&&str| GROUPS.iter().filter(|group| group.tools.contains(tool)).count() == 1;
         let is_open = |group: &&Group| {
             let is_closed = closed.iter().any(|one| one.name == group.name);
             !in_group(group, account, talk).is_empty()
-                && (!is_closed || group.tools.iter().any(|tool| in_use.contains(*tool)))
+                && (!is_closed || group.tools.iter().filter(tells).any(|tool| in_use.contains(*tool)))
         };
         let groups = GROUPS.iter().filter(is_open).collect();
-        Self { groups, talks_to_somebody: talk.shown.kind == ConversationKind::Chat }
+        let mut connectors = kits(account, talk);
+        connectors.retain(|kit| kit.is_open(talk) || in_use.iter().any(|name| kit.has(name)));
+        Self { groups, connectors, talks_to_somebody: talk.shown.kind == ConversationKind::Chat }
+    }
+
+    pub fn connectors(&self) -> &[Kit] {
+        &self.connectors
     }
 
     pub fn has(&self, name: &str) -> bool {
@@ -321,14 +425,20 @@ impl Open {
 }
 
 fn in_group(group: &Group, account: &Account, talk: &Talk) -> Vec<&'static str> {
-    let is_there = |name: &&'static str| find(name).is_some_and(|tool| is_offered(tool, account, talk));
-    group.tools.iter().copied().filter(is_there).collect()
+    let is_there = |name: &&'static str| own(name).is_some_and(|tool| is_offered(tool, account, talk));
+    let has_any = group.tools.iter().any(is_there);
+    group.opens().filter(is_there).filter(|_| has_any).collect()
 }
+
+/// How the result begins that has opened tools. Their names are on the same line.
+const OPENED: &str = "These are ready to use now: ";
 
 /// The tools that this result has opened.
 pub fn opened_by(output: &str) -> Vec<String> {
-    let words = output.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
-    let is_tool = |word: &&str| GROUPS.iter().any(|group| group.tools.contains(word));
+    let names = output.strip_prefix(OPENED).and_then(|names| names.lines().next()).unwrap_or_default();
+    let words = names.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+    let is_tool =
+        |word: &&str| served::is_served(word) || GROUPS.iter().any(|group| group.opens().any(|tool| tool == *word));
     words.filter(is_tool).map(str::to_owned).collect()
 }
 
@@ -350,18 +460,52 @@ impl Job for OpenTools {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let mut names = vec![];
+        let mut names: Vec<String> = vec![];
+        let mut lists = vec![];
+        let kits = kits(&work.account, &work.talk);
         for wanted in &input.groups {
+            if let Some(kit) = kits.iter().find(|kit| kit.name().eq_ignore_ascii_case(wanted)) {
+                if let Some(waits) = kit.sign_in(work) {
+                    return Ok(waits);
+                }
+                match kit.open() {
+                    Ok(all) => names.extend(all),
+                    Err(list) => lists.push(list),
+                }
+                continue;
+            }
+            if kits.iter().flat_map(|kit| &kit.tools).any(|tool| tool.name() == wanted) {
+                names.push(wanted.clone());
+                continue;
+            }
             // A tool instead of its group is just as clear.
             let is_wanted = |group: &&Group| group.name == wanted || group.tools.contains(&wanted.as_str());
             let group = GROUPS.iter().find(is_wanted);
             let there = group.map(|group| in_group(group, &work.account, &work.talk)).unwrap_or_default();
             if there.is_empty() {
-                let names = closed(&work.account, &work.talk).iter().map(|group| group.name).collect::<Vec<_>>();
+                let closed = closed(&work.account, &work.talk);
+                let names: Vec<_> =
+                    closed.iter().map(|group| group.name).chain(kits.iter().map(|kit| kit.name())).collect();
                 return Err(Failure(format!("There is no group “{wanted}”. These exist: {}", names.join(", "))));
             }
-            names.extend(there);
+            names.extend(there.into_iter().map(str::to_owned));
         }
-        Ok(format!("These are ready to use now: {}", names.join(", ")).into())
+        if names.is_empty() {
+            return Ok(lists.join("\n\n").into());
+        }
+        let mut text = format!("{OPENED}{}", names.join(", "));
+        for list in lists {
+            text = format!("{text}\n\n{list}");
+        }
+        let has = |name: &str| names.iter().any(|one| one == name);
+        if has(<computer::RunPython as Job>::NAME) || has(<computer::RunCommand as Job>::NAME) {
+            // What it can do and how commands are written depends on the computer.
+            let place = match work.account.place_for(&work.talk).await {
+                Ok(place) => computer::described(place),
+                Err(why) => why.to_string(),
+            };
+            text = format!("{text}\n\n{place}");
+        }
+        Ok(text.into())
     }
 }

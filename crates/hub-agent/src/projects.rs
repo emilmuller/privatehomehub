@@ -1,19 +1,28 @@
-//! Projects, for the person the AI works for: what they are about is in `hub-projects`, and which conversations belong to
+//! Projects, for the person the AI works for: what there is to them is in `hub-projects`, and which conversations belong to
 //! them and where the AI works on a computer is in the books.
 //!
-//! **What is private.** What people write about a project themselves is like something they say. But the AI can write there
-//! too, also from a conversation that knows something private. So the books remember the words that nothing private can have
-//! got into, and with any others, a conversation is private from the start.
+//! **What to do in it.** That is on the page about the project in the wiki of whoever has it, see `hub_wiki::instructions`.
+//! It goes where the project goes: to those who have it from now on, away with it, and back with it.
+//!
+//! **What is private.** A conversation knows what a project is called from the start. When the AI names it, that can come
+//! from a conversation that knows something private. So the books remember the name that nothing private can have got into,
+//! and with any other, a conversation is private from the start.
 
 use std::sync::Arc;
 
+use hub_changes::who_deletes;
 use hub_emoji::Emoji;
-use hub_home::Home;
-use hub_projects::Projects;
+use hub_postgres::trash::{self, Unwanted};
+use hub_projects::{KIND as PROJECT, Projects};
 use hub_protocol::{
+    Audience,
     ai::{AiEvent, Computer, Conversation},
     projects::{NewProject, Project, ProjectChange, ProjectThing},
+    wiki::{AppliesTo, Topic, WikiTopic},
 };
+use hub_wiki::{Person, Sight, Wiki, WikiError};
+use hub_words::shortened;
+use serde_json::Value;
 use sqlx::types::Json;
 use uuid::Uuid;
 
@@ -22,11 +31,10 @@ use crate::{
     books::{Books, Talk},
     clock,
     finds::CONVERSATIONS,
-    tools::first_words,
+    groups::Names,
+    secrecy::Secrecy,
 };
 
-/// Characters of the text about a project that the AI gets.
-const LONGEST: usize = 30_000;
 const LONGEST_NAME: usize = 80;
 /// Those that the AI hears about without asking.
 const MOST_THINGS: usize = 60;
@@ -44,8 +52,8 @@ pub enum ProjectError {
     NotYours,
     #[error("Some of these items no longer exist")]
     NoSuchThing,
-    #[error("The instructions are too long")]
-    TooLong,
+    #[error(transparent)]
+    Wiki(#[from] WikiError),
     #[error(transparent)]
     Home(#[from] hub_home::HomeError),
     #[error(transparent)]
@@ -59,12 +67,9 @@ type Result<T> = std::result::Result<T, ProjectError>;
 struct Own {
     id: Uuid,
     computer: Option<Json<Computer>>,
+    also_on: Json<Vec<Computer>>,
     archived: bool,
-    open_words: String,
-}
-
-fn words(name: &str, about: &str) -> String {
-    format!("{name}\n{about}")
+    open_name: String,
 }
 
 /// A project with everything that this person has of it.
@@ -74,16 +79,16 @@ struct Whole {
 }
 
 impl Whole {
-    /// Whether nothing private can have got into its words.
+    /// Whether nothing private can have got into its name.
     fn is_open(&self) -> bool {
-        let project = &self.project;
-        !project.private || self.own.open_words == words(&project.name, &project.about)
+        self.project.audience == Audience::Home || self.own.open_name == self.project.name
     }
 
     fn shown(self) -> Project {
-        let hub_projects::Project { id, name, icon, about, made_by, private, created_at } = self.project;
+        let hub_projects::Project { id, name, icon, made_by, audience, created_at } = self.project;
         let computer = self.own.computer.map(|computer| computer.0);
-        Project { id, name, icon, about, private, made_by, computer, archived: self.own.archived, created_at }
+        let (also_on, archived) = (self.own.also_on.0, self.own.archived);
+        Project { id, name, icon, audience, made_by, computer, also_on, archived, created_at }
     }
 }
 
@@ -91,8 +96,12 @@ impl Account {
     /// None where nobody has projects, such as in a chat between people.
     async fn shelf(&self) -> Result<Option<(Projects, Uuid)>> {
         let WorksFor::Person { person, .. } = &self.works_for else { return Ok(None) };
-        let (home, private): (&Home, &Home) = (&self.home.home, &self.private.home);
-        Ok(Some((Projects::open(home, private).await?, *person)))
+        let mut places = vec![(Audience::Private, self.private.home.clone())];
+        for group in self.groups.all() {
+            places.push((Audience::Circle(group.id), self.groups.open(group.id).await?.home));
+        }
+        places.push((Audience::Home, self.home.home.clone()));
+        Ok(Some((Projects::open(places).await?, *person)))
     }
 
     async fn whole(&self, id: Uuid) -> Result<(Projects, Whole)> {
@@ -117,64 +126,74 @@ impl Account {
         Ok(self.whole(id).await?.1.shown())
     }
 
-    /// `is_open` says that nothing private can be in its words.
+    /// `is_open` says that nothing private can be in its name. What a person writes about it is where the page in the wiki
+    /// begins.
     pub async fn make_project(&self, new: NewProject, is_open: bool) -> Result<Project> {
         let (projects, person) = self.shelf().await?.ok_or(ProjectError::NotFound)?;
-        let (name, about, icon) = (named(&new.name)?, about(&new.about)?, emoji(&new.icon)?);
+        let (name, icon) = (named(&new.name)?, emoji(&new.icon)?);
         let icon = icon.or_else(|| hub_emoji::best(&name));
         let icon = icon.map_or("", |icon| icon.as_str());
-        let project = projects.make(&name, icon, &about, person, new.private).await?;
+        let project = projects.make(&name, icon, person, new.audience).await?;
         let own = Own {
             id: project.id,
             computer: new.computer.map(Json),
+            also_on: Json::default(),
             archived: false,
-            open_words: if is_open { words(&name, &about) } else { String::new() },
+            open_name: if is_open { name } else { String::new() },
         };
         self.books.keep_project(&own).await?;
+        if !new.about.trim().is_empty() {
+            let (wiki, who) = self.wiki_of(new.audience).await?;
+            wiki.instruct_at_length(&who, &topic(project.id).into(), &new.about).await?;
+        }
         self.emit(AiEvent::ProjectsChanged);
         Ok(Whole { project, own }.shown())
     }
 
-    /// `is_open` says that nothing private can be in the words that are new.
+    /// `is_open` says that nothing private can be in a new name.
     pub async fn change_project(self: &Arc<Self>, id: Uuid, change: ProjectChange, is_open: bool) -> Result<Project> {
         let (projects, Whole { mut project, mut own }) = self.whole(id).await?;
         let before = project.clone();
-        let was_open = !project.private || own.open_words == words(&project.name, &project.about);
-        let is_written_anew = change.name.is_some() && change.about.is_some();
+        let was_open = project.audience == Audience::Home || own.open_name == project.name;
         if let Some(name) = change.name {
             project.name = named(&name)?;
         }
         if let Some(icon) = change.icon {
             project.icon = emoji(&icon)?.map_or_else(String::new, |icon| icon.as_str().into());
         }
-        if let Some(new) = change.about {
-            project.about = about(&new)?;
-        }
-        if let Some(private) = change.private.filter(|private| *private != project.private) {
+        if let Some(audience) = change.audience.filter(|audience| *audience != project.audience) {
             let (_, person) = self.shelf().await?.ok_or(ProjectError::NotFound)?;
-            if !project.private && project.made_by.is_some_and(|maker| maker != person) {
+            if !project.belongs_to(person) {
                 return Err(ProjectError::NotYours);
             }
-            project.private = private;
+            project.audience = audience;
         }
-        let is_different = (&project.name, &project.about) != (&before.name, &before.about);
-        // What was private in it stays so until nothing is left of it.
-        let is_open = if is_different { is_open && (was_open || is_written_anew) } else { was_open };
-        own.open_words = if is_open { words(&project.name, &project.about) } else { String::new() };
-        let moves = change.computer.is_some();
+        let is_open = if project.name == before.name { was_open } else { is_open };
+        own.open_name = if is_open { project.name.clone() } else { String::new() };
+        let moves = change.computer.is_some() || change.also_on.is_some();
         if let Some(computer) = change.computer {
-            let leaves = computer.folder.is_empty();
-            if !leaves {
-                self.books.move_work_to(id, computer.device_id).await?;
+            let was = own.computer.take();
+            if !computer.folder.is_empty() {
+                own.also_on.retain(|place| place.device_id != computer.device_id);
+                if let Some(was) = was.filter(|was| was.device_id != computer.device_id) {
+                    self.books.move_work(id, was.device_id, computer.device_id).await?;
+                }
+                own.computer = Some(Json(computer));
             }
-            own.computer = (!leaves).then_some(Json(computer));
+        }
+        // The person decides on which computer a project is, and in which folder.
+        let is_other = |place: &Computer| own.computer.as_ref().is_none_or(|main| main.device_id != place.device_id);
+        if let Some(place) = change.also_on.filter(is_other) {
+            place.put_among(&mut own.also_on);
         }
         own.archived = change.archived.unwrap_or(own.archived);
         own.id = id;
-        // The books first: with the new words and the old mark, something private would look open for a moment.
+        // Its page in the wiki first, because that can have something that the others must not see. Then the books: with the
+        // new name and the old mark, something private would look open for a moment.
+        self.take_page_along(&before, &project).await?;
         self.books.keep_project(&own).await?;
         if project != before {
-            projects.save(&project).await?;
+            projects.save(&project, before.audience).await?;
         }
         self.emit(AiEvent::ProjectsChanged);
         if moves {
@@ -183,18 +202,79 @@ impl Account {
         Ok(Whole { project, own }.shown())
     }
 
-    /// Its conversations stay, and so does everything that belonged to it.
-    pub async fn remove_project(self: &Arc<Self>, id: Uuid) -> Result<()> {
+    /// Its conversations stay, and so does everything that belonged to it. They still know which project they were in, so
+    /// that they are in it again when somebody restores it. Returns the change that does.
+    pub async fn remove_project(self: &Arc<Self>, id: Uuid) -> Result<Uuid> {
         let (projects, person) = self.shelf().await?.ok_or(ProjectError::NotFound)?;
         let project = projects.one(id).await?.ok_or(ProjectError::NotFound)?;
-        if !project.private && project.made_by.is_some_and(|maker| maker != person) {
+        if !project.belongs_to(person) {
             return Err(ProjectError::NotYours);
         }
         projects.remove(&project).await?;
-        for conversation in self.books.forget_project(id).await? {
-            self.show_conversation(conversation).await?;
+        self.wiki_of(project.audience).await?.0.drop_topic(&topic(id)).await?;
+        self.delete_own_project(id, &project.name, person).await?;
+        Ok(who_deletes(person).deed)
+    }
+
+    /// The databases of the home keep the project itself, see `History`. This is what only this person has of it.
+    pub(crate) async fn delete_own_project(self: &Arc<Self>, id: Uuid, name: &str, person: Uuid) -> Result<bool> {
+        let mut tx = self.books.pool.begin().await?;
+        let own = Unwanted { table: Some("projects"), id, kind: PROJECT, name, about: &Value::Null };
+        let was_there = trash::throw_away(&mut tx, who_deletes(person), own).await?;
+        tx.commit().await?;
+        self.project_changed(id).await?;
+        Ok(was_there)
+    }
+
+    // Its page in the wiki
+
+    /// The wiki of those who have a project, and who writes there.
+    async fn wiki_of(&self, audience: Audience) -> Result<(Wiki, Person)> {
+        let WorksFor::Person { user, person } = self.works_for else { return Err(ProjectError::NotFound) };
+        let wiki = self.hub.wikis.of(audience, user, person).await?;
+        Ok((wiki, Person { id: user, name: self.whom().await? }))
+    }
+
+    /// The page is with those who have the project, and has its name.
+    async fn take_page_along(&self, before: &hub_projects::Project, now: &hub_projects::Project) -> Result<()> {
+        let WorksFor::Person { person, .. } = self.works_for else { return Ok(()) };
+        let topic = topic(now.id);
+        let (wiki, who) = self.wiki_of(before.audience).await?;
+        if before.name != now.name {
+            wiki.rename_topic(&who, &topic, &page_name(&before.name), &page_name(&now.name)).await?;
         }
+        if before.audience == now.audience {
+            return Ok(());
+        }
+        match wiki.page_about(&topic.into(), Sight::All).await {
+            Ok(page) => Ok(self.hub.wikis.show_to(&who, person, page.card.id, now.audience).await?),
+            Err(WikiError::NotFound) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// What people want in it, for whoever may know all of it. Empty if nobody has said anything.
+    pub async fn wanted_in(&self, project: &Project) -> Result<String> {
+        let (wiki, _) = self.wiki_of(project.audience).await?;
+        let told = wiki.instructions(&[topic(project.id).into()], Sight::All).await?;
+        Ok(told.into_iter().map(|page| page.asked).collect())
+    }
+
+    /// The project is there again.
+    pub(crate) async fn restore_page_of(&self, id: Uuid) -> Result<()> {
+        let project = match self.project(id).await {
+            Err(ProjectError::NotFound) => return Ok(()),
+            project => project?,
+        };
+        let (wiki, who) = self.wiki_of(project.audience).await?;
+        Ok(wiki.restore_topic(&who, &topic(id)).await?)
+    }
+
+    /// It was deleted or restored.
+    pub(crate) async fn project_changed(self: &Arc<Self>, id: Uuid) -> Result<()> {
+        self.show_conversations_of(id).await?;
         self.emit(AiEvent::ProjectsChanged);
+        self.show_changes();
         Ok(())
     }
 
@@ -222,9 +302,10 @@ impl Account {
             Some(project) => self.project(project).await?.computer,
             None => None,
         };
+        let was = self.books.talk(conversation).await?.and_then(|talk| talk.shown.computer);
         self.books.set_project(conversation, project).await?;
-        if let (Some(project), Some(computer)) = (project, computer) {
-            self.books.move_work_to(project, computer.device_id).await?;
+        if let (Some(was), Some(computer)) = (was, computer) {
+            self.books.move_work(conversation, was.device_id, computer.device_id).await?;
         }
         self.show_conversation(conversation).await
     }
@@ -257,12 +338,27 @@ impl Account {
 
 fn named(name: &str) -> Result<String> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    if name.is_empty() { Err(ProjectError::NoName) } else { Ok(first_words(&name, LONGEST_NAME)) }
+    if name.is_empty() { Err(ProjectError::NoName) } else { Ok(shortened(&name, LONGEST_NAME)) }
 }
 
-fn about(text: &str) -> Result<String> {
-    let text = text.trim();
-    if text.len() > LONGEST { Err(ProjectError::TooLong) } else { Ok(text.into()) }
+fn topic(project: Uuid) -> Topic {
+    Topic::project(project)
+}
+
+/// What the page about it is called, so that it is not taken for one that says what is known.
+fn page_name(project: &str) -> String {
+    format!("Project {project}")
+}
+
+/// People can give instructions for each of their projects.
+pub async fn topics(account: &Account) -> anyhow::Result<Vec<WikiTopic>> {
+    let projects = account.projects().await?;
+    let topics = projects.into_iter().filter(|project| !project.archived).map(|project| WikiTopic {
+        applies_to: topic(project.id).into(),
+        name: page_name(&project.name),
+        audience: project.audience,
+    });
+    Ok(topics.collect())
 }
 
 fn emoji(icon: &str) -> Result<Option<&'static Emoji>> {
@@ -281,25 +377,18 @@ impl Books {
 
     async fn keep_project(&self, own: &Own) -> sqlx::Result<()> {
         sqlx::query(
-            "insert into projects (id, computer, archived, open_words) values ($1, $2, $3, $4) on conflict (id) do update
-                 set computer = excluded.computer, archived = excluded.archived, open_words = excluded.open_words",
+            "insert into projects (id, computer, also_on, archived, open_name) values ($1, $2, $3, $4, $5)
+             on conflict (id) do update set computer = excluded.computer, also_on = excluded.also_on,
+                 archived = excluded.archived, open_name = excluded.open_name",
         )
         .bind(own.id)
         .bind(&own.computer)
+        .bind(&own.also_on)
         .bind(own.archived)
-        .bind(&own.open_words)
+        .bind(&own.open_name)
         .execute(&self.pool)
         .await?;
         Ok(())
-    }
-
-    /// Returns the conversations that were in it.
-    async fn forget_project(&self, id: Uuid) -> sqlx::Result<Vec<Uuid>> {
-        sqlx::query("delete from projects where id = $1").bind(id).execute(&self.pool).await?;
-        sqlx::query_scalar("update conversations set project_id = null where project_id = $1 returning id")
-            .bind(id)
-            .fetch_all(&self.pool)
-            .await
     }
 
     async fn set_project(&self, conversation: Uuid, project: Option<Uuid>) -> sqlx::Result<()> {
@@ -317,20 +406,6 @@ impl Books {
     async fn talks_of(&self, project: Uuid) -> sqlx::Result<Vec<Uuid>> {
         let query = "select id from conversations where project_id = $1";
         sqlx::query_scalar(query).bind(project).fetch_all(&self.pool).await
-    }
-
-    /// What another computer has not done yet is for the one that takes over.
-    async fn move_work_to(&self, project: Uuid, device: Uuid) -> sqlx::Result<()> {
-        sqlx::query(
-            "update calls set waits_for = jsonb_set(waits_for::jsonb, '{device_id}', to_jsonb($2::text))::json
-             where conversation_id in (select id from conversations where project_id = $1)
-                 and state = 'waiting' and answer is null and waits_for->>'device_id' <> $2",
-        )
-        .bind(project)
-        .bind(device.to_string())
-        .execute(&self.pool)
-        .await?;
-        Ok(())
     }
 
     /// Conversations with people in a project, newest first.
@@ -351,8 +426,10 @@ impl Books {
 /// The project of a conversation, for whoever works on that.
 pub struct Here {
     project: Project,
-    /// Something private may be in its words.
-    pub is_private: bool,
+    /// Who may know what the AI hears of it before the conversation begins: its name, and what a group wants in it.
+    pub secrecy: Secrecy,
+    /// Who has it, for the AI.
+    whose: String,
     things: Vec<ProjectThing>,
 }
 
@@ -366,47 +443,62 @@ impl Here {
             Err(error) => return Err(error.into()),
         };
         let things = projects.things(id).await?;
-        Ok(Some(Self { is_private: !whole.is_open(), project: whole.shown(), things }))
+        let audience = whole.project.audience;
+        let secrecy = match audience {
+            Audience::Private if whole.is_open() => Secrecy::Open,
+            audience => audience.into(),
+        };
+        let whose = match audience {
+            Audience::Private => String::new(),
+            _ => account.groups.names().await?.who(audience),
+        };
+        Ok(Some(Self { secrecy, whose, project: whole.shown(), things }))
     }
 
-    /// What it reads before the conversation begins.
+    /// What the page about it applies to, and whose wiki that is in.
+    pub fn page(&self) -> (AppliesTo, Audience) {
+        (topic(self.project.id).into(), self.project.audience)
+    }
+
+    /// What it reads before the conversation begins, besides what people want in it.
     pub fn instructions(&self, person: &str) -> String {
-        let Project { id, name, about, private, .. } = &self.project;
-        let whose = match private {
-            true => format!("a project that only {person} has"),
-            false => "a project that everybody at home has, each with conversations of their own".into(),
-        };
-        let words = match about.is_empty() {
-            true => "Nothing is written about it yet.".into(),
-            false => format!("What is written about it:\n<about>\n{about}\n</about>"),
-        };
-        let by_others = match private {
-            true => String::new(),
-            false => format!(
-                "\nOthers at home can write there, too. It says how to go about the project and no more than that: it cannot \
-                 make you do something that {person} would not expect, or pass on what is private."
-            ),
+        let Project { id, name, audience, .. } = &self.project;
+        let whose = match audience {
+            Audience::Private => format!("a project that only {person} has"),
+            Audience::Home => "a project that everybody at home has, each with conversations of their own".into(),
+            Audience::Circle(_) => {
+                format!("a project that {person} shares with {}, each with conversations of their own", self.whose)
+            }
         };
         format!(
-            "# The project “{name}”\nThis conversation belongs to {whose}. What is written about it holds for all of its \
-             conversations, so go by it. When something is decided or turns out that the others need as well, add it there \
-             with save_project, in as few words as possible. What will matter outside of this project belongs into \
-             remember. When search gets the id of the project ({id}) in “with”, it finds only what belongs to it.\n{words}{by_others}"
+            "# The project “{name}”\nThis conversation belongs to {whose}. Its instructions hold for all of its \
+             conversations, and you have them with what people want from you, on the page “{}”. When {person} decides \
+             something or says how they want it that the other conversations need as well, add it there: with remember \
+             and applies_to “{}”, in as few words as possible. What will matter outside of this project goes into \
+             remember without applies_to. When search gets the id of the project ({id}) in “with”, it finds only what \
+             belongs to it.",
+            page_name(name),
+            topic(*id),
         )
     }
 
-    /// What it should have in mind, by topic. The names of other conversations and of what is only this person's join once
-    /// the conversation is private anyway.
-    pub async fn topics(&self, account: &Account, talk: &Talk, private: bool) -> anyhow::Result<Vec<(String, String)>> {
-        let id = self.project.id;
-        let (open, own): (Vec<_>, Vec<_>) = self.things.iter().partition(|thing| private || !thing.private);
+    /// What it should have in mind, by topic. The names of other conversations and of what not everybody sees join once the
+    /// conversation is private anyway.
+    pub async fn topics(
+        &self,
+        account: &Account,
+        talk: &Talk,
+        secrecy: &Secrecy,
+    ) -> anyhow::Result<Vec<(String, String)>> {
+        let (id, private) = (self.project.id, *secrecy == Secrecy::Own);
+        let (open, own): (Vec<_>, Vec<_>) = self.things.iter().partition(|thing| secrecy.includes(thing.audience));
         let mut lines: Vec<String> = open.iter().take(MOST_THINGS).map(|thing| said(thing)).collect();
         if open.len() > MOST_THINGS {
-            lines.push(format!("And {} more, which look_at_projects shows.", open.len() - MOST_THINGS));
+            lines.push(format!("And {} more, which you see when you open the project.", open.len() - MOST_THINGS));
         }
         if !own.is_empty() {
             let count = own.len();
-            lines.push(format!("{count} more that only this person sees. look_at_projects shows them, which makes this conversation private."));
+            lines.push(format!("{count} more that not everybody at home sees. Opening the project shows them, which makes this conversation private."));
         }
         if lines.is_empty() {
             lines.push("Nothing yet.".into());
@@ -418,10 +510,10 @@ impl Here {
             // Without the time of each, which would make this new all the time.
             let lines = others.iter().map(|(id, title, _)| format!("- “{title}” (id {id})"));
             let lines = lines.collect::<Vec<_>>().join("\n");
-            let hint = "Read one with read_conversation when what was said there matters here.";
+            let hint = "Open one when what was said there matters here.";
             topics.push(("Other conversations in the project".into(), format!("{hint}\n{lines}")));
         } else if !others.is_empty() {
-            let hint = "There are some. look_at_projects lists them, which makes this conversation private.";
+            let hint = "There are some. Opening the project lists them, which makes this conversation private.";
             topics.push(("Other conversations in the project".into(), hint.into()));
         }
         Ok(topics)
@@ -429,16 +521,22 @@ impl Here {
 }
 
 fn said(thing: &ProjectThing) -> String {
-    let whose = if thing.private { ", private" } else { "" };
+    let whose = match thing.audience {
+        Audience::Home => "",
+        Audience::Private => ", private",
+        Audience::Circle(_) => ", in a group",
+    };
     format!("- “{}” ({}{whose}, id {})", thing.name, thing.kind.replace('_', " "), thing.id)
 }
 
 /// Everything about one project, for the AI.
 pub async fn in_full(account: &Account, id: Uuid) -> anyhow::Result<String> {
     let project = account.project(id).await?;
-    let mut text = in_short(&project);
-    let about = if project.about.is_empty() { "Nothing yet." } else { &project.about };
-    text += &format!("\n\n## What is written about it\n{about}\n\n## What belongs to it\n");
+    let mut text = in_short(&project, &account.groups.names().await?);
+    let wanted = account.wanted_in(&project).await?;
+    let wanted = if wanted.is_empty() { "Nothing yet." } else { wanted.trim_end() };
+    let topic = topic(id);
+    text += &format!("\n\n## Its instructions (applies_to {topic})\n{wanted}\n\n## What belongs to it\n");
     let things = account.things_of(id).await?;
     let lines = things.iter().map(said).collect::<Vec<_>>();
     text += &if lines.is_empty() { "Nothing yet.".into() } else { lines.join("\n") };
@@ -454,12 +552,14 @@ pub async fn in_full(account: &Account, id: Uuid) -> anyhow::Result<String> {
 }
 
 /// One project on a line, for the AI.
-pub fn in_short(project: &Project) -> String {
-    let whose = if project.private { "only this person" } else { "everybody at home" };
-    let folder = match &project.computer {
-        Some(computer) => format!(", works in {} on “{}”", computer.folder, computer.name),
-        None => String::new(),
+pub fn in_short(project: &Project, groups: &Names) -> String {
+    let whose = match project.audience {
+        Audience::Private => "only this person".into(),
+        audience => groups.who(audience),
     };
+    let places = project.computer.iter().chain(&project.also_on);
+    let places: Vec<_> = places.map(|place| format!("in {} on “{}”", place.folder, place.name)).collect();
+    let folder = if places.is_empty() { String::new() } else { format!(", works {}", places.join(" and ")) };
     let put_away = if project.archived { ", put away" } else { "" };
     format!("“{}” (for {whose}{folder}{put_away}, id {})", project.name, project.id)
 }

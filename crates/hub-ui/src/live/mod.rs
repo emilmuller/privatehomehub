@@ -6,13 +6,7 @@ mod desk;
 mod smoothness;
 mod trouble;
 
-use std::{
-    cell::Cell,
-    marker::PhantomData,
-    rc::Rc,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, marker::PhantomData, rc::Rc, sync::Arc, time::Duration};
 
 use futures::{
     FutureExt, StreamExt,
@@ -22,15 +16,17 @@ use futures::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, AsyncWindowContext, Bounds, ContentMask, Context, EventEmitter, MouseMoveEvent, Pixels, Point, RenderImage,
-    Size, Subscription, Task, WeakEntity, Window, canvas, div, point, px,
+    App, AsyncWindowContext, Bounds, ContentMask, Context, Corners, EventEmitter, MouseMoveEvent, Pixels, Point,
+    RenderImage, Size, Subscription, Task, WeakEntity, Window, canvas, div, point, px,
 };
 use hub_gpu::Picture;
 use image::{Frame, RgbaImage};
+use web_time::Instant;
 
 use crate::{
     MovingPicture,
     covered::is_covered,
+    effects::{Effects, effects, observe_effects},
     number_of,
     system::wants_motion,
     watch::{is_watched, mark},
@@ -100,12 +96,16 @@ impl Tempo {
 /// A scene in a view. It fills its parent.
 pub struct Live<S: Scene> {
     picture: Option<MovingPicture>,
+    /// Stands there until there is one that moves.
+    at_rest: Option<Arc<RenderImage>>,
     /// Whether the graphics card may draw into the window. If it cannot, the app brings each picture there.
     is_direct: bool,
     still: Option<Arc<RenderImage>>,
     still_at: Option<Instant>,
     wants_stills: bool,
     instead: Option<Instead>,
+    /// Whether to show that until the scene is ready, because it takes longer than usual.
+    waits: bool,
     began: Option<Instant>,
     clock: Clock,
     life: f32,
@@ -121,12 +121,13 @@ pub struct Live<S: Scene> {
     count: Count,
     /// Whether the system wants to see movement, and when it said so.
     moves: (bool, Instant),
+    effects: Effects,
     place: Rc<Cell<Place>>,
     /// How many frames had shown the picture when the last one was asked for, and how many pictures nobody has seen.
     drawn: (u64, u32),
     wake: mpsc::UnboundedSender<()>,
     _drawing: Task<()>,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
     scene: PhantomData<fn() -> S>,
 }
 
@@ -169,12 +170,19 @@ const LOOK: Duration = Duration::from_millis(400);
 /// How often whatever shows the scene out of focus gets a new picture, at its full pace. That takes some work, and
 /// nobody sees the difference.
 const REFOCUS: Duration = Duration::from_millis(700);
+/// With [reduced effects](Effects::Reduced) no picture is good for less than this, and each has this part of the pixels
+/// in a line.
+const REDUCED: (Duration, f32) = (Duration::from_millis(30), 0.75);
 /// Seconds after which it calms down, if nothing happens in the window, and how fast it moves from then on.
 const CALM: f32 = 6.;
 const CALMLY: f32 = 0.25;
 /// More pixels than this nobody sees while everything moves. When the app has to bring them, it is fewer.
 const LARGEST: f32 = 8_300_000.;
 const LARGEST_TO_BRING: f32 = 3_700_000.;
+
+/// Whether scenes move here. A page does not get at the graphics card in a way that a scene could use yet, so it has
+/// their pictures.
+pub const MOVES: bool = !cfg!(target_family = "wasm");
 
 impl<S: Scene> Live<S> {
     /// `set_up` gets the scene ready on the graphics card with this name, in the background and again whenever nobody saw
@@ -194,11 +202,13 @@ impl<S: Scene> Live<S> {
         let now = Instant::now();
         Self {
             picture: None,
+            at_rest: None,
             is_direct: true,
             still: None,
             still_at: None,
             wants_stills: false,
             instead: None,
+            waits: false,
             began: None,
             clock: Clock::new(),
             life: 0.,
@@ -211,11 +221,15 @@ impl<S: Scene> Live<S> {
             effort: Effort::default(),
             count: Count::default(),
             moves: (wants_motion(), now),
+            effects: effects(window, cx),
             place: Rc::new(Cell::new(Place { bounds: Bounds::default(), seen: now, is_hidden: false })),
             drawn: (0, 0),
             wake,
             _drawing: drawing,
-            _subscription: cx.observe_window_activation(window, |this, _, _| this.wake()),
+            _subscriptions: [
+                cx.observe_window_activation(window, |this, _, _| this.wake()),
+                observe_effects(cx, |this, _| this.wake()),
+            ],
             scene: PhantomData,
         }
     }
@@ -235,6 +249,12 @@ impl<S: Scene> Live<S> {
     /// What to show if the graphics card cannot draw the scene. It is made in the background.
     pub fn or_show(mut self, instead: impl Fn() -> Option<Picture> + Send + Sync + 'static) -> Self {
         self.instead = Some(Arc::new(instead));
+        self
+    }
+
+    /// Shows that also until the scene is ready, for one that has to be downloaded first.
+    pub fn which_takes_long(mut self, takes_long: bool) -> Self {
+        self.waits = takes_long;
         self
     }
 
@@ -271,7 +291,7 @@ impl<S: Scene> Live<S> {
     }
 
     fn can_move(&self) -> bool {
-        self.moves.0 && !self.effort.is_too_much()
+        self.moves.0 && self.effects != Effects::Off && !self.effort.is_too_much()
     }
 
     fn touch(&mut self, at: Point<Pixels>, bounds: Bounds<Pixels>) {
@@ -283,7 +303,8 @@ impl<S: Scene> Live<S> {
     }
 
     /// What there is to know for the next picture, which belongs to this frame of the screen, and whether anybody sees it.
-    fn beat(&mut self, frame: Instant, window: &Window) -> (Beat, bool) {
+    fn beat(&mut self, frame: Instant, window: &Window, cx: &App) -> (Beat, bool) {
+        self.effects = effects(window, cx);
         let passed = self.clock.tick(frame);
         let is_shown = self.is_shown();
         self.last = Instant::now();
@@ -310,7 +331,8 @@ impl<S: Scene> Live<S> {
         let (width, height) = (view.width.as_f32().max(1.), view.height.as_f32().max(1.));
         let largest = if self.is_direct { LARGEST } else { LARGEST_TO_BRING };
         let most = window.scale_factor().min((largest / (width * height)).sqrt());
-        let scale = if self.pace > 0.02 { most * self.effort.detail } else { most };
+        let detail = if self.effects == Effects::All { self.effort.detail } else { self.effort.detail.min(REDUCED.1) };
+        let scale = if self.pace > 0.02 { most * detail } else { most };
         let size = ((width * scale).round().max(1.) as u32, (height * scale).round().max(1.) as u32);
         let shown_for = self.began.map_or(0., |then| then.elapsed().as_secs_f32());
         (Beat { view, size, scale, passed, life: self.life, lean: self.lean, shown_for, moves }, is_shown)
@@ -335,6 +357,7 @@ impl<S: Scene> Live<S> {
         // After each picture the graphics card has as much time for everything else. A slow one leaves out frames of the
         // screen for that.
         let at_ease = Duration::from_secs_f32(self.effort.takes * 2.).min(Duration::from_millis(90));
+        let at_ease = if self.effects == Effects::All { at_ease } else { at_ease.max(REDUCED.0) };
         let away = self.pull - self.lean;
         let follows = self.pace > 0.02 && away.x.abs() + away.y.abs() > 0.02;
         match good {
@@ -385,15 +408,21 @@ impl<S: Scene> Live<S> {
         {
             mark(&format!("scene: {seen:?}"));
         }
+        self.at_rest = None;
+        self.begins(drawn.still.and_then(picture_of), cx);
+        Ok(())
+    }
+
+    /// There is something to see, and maybe a new still picture of it.
+    fn begins(&mut self, still: Option<Arc<RenderImage>>, cx: &mut Context<Self>) {
         if self.began.is_none() {
             self.began = Some(Instant::now());
             cx.emit(Began);
         }
-        if let Some(still) = drawn.still.and_then(picture_of) {
-            (self.still, self.still_at) = (Some(still), Some(Instant::now()));
+        if still.is_some() {
+            (self.still, self.still_at) = (still, Some(Instant::now()));
             cx.emit(NewStill);
         }
-        Ok(())
     }
 
     fn wants_still(&self) -> bool {
@@ -499,6 +528,9 @@ impl<S: Scene> Drawing<S> {
         mut direct: impl FnMut(Beat, &mut Window, &mut App) -> (S::Shot, Good),
         cx: &mut AsyncWindowContext,
     ) -> Option<()> {
+        if !MOVES {
+            return self.show_instead(cx).await;
+        }
         let mut frame = Instant::now();
         loop {
             self.until_uncovered(cx).await?;
@@ -506,7 +538,11 @@ impl<S: Scene> Drawing<S> {
                 Some(desk) => desk,
                 None => {
                     let card = self.this.update_in(cx, |_, window, _| desk::card(window)).ok()?;
-                    match cx.background_executor().spawn(set_up(card.clone())).await {
+                    let set_up = cx.background_executor().spawn(set_up(card.clone()));
+                    if self.this.read_with(cx, |this, _| this.waits && this.began.is_none()).ok()? {
+                        self.show_instead(cx).await?;
+                    }
+                    match set_up.await {
                         Ok(scene) => Desk::new(scene),
                         Err(error) => {
                             self.fail(card, error, cx).await?;
@@ -520,7 +556,7 @@ impl<S: Scene> Drawing<S> {
             let (order, wait, next) = self
                 .this
                 .update_in(cx, |this, window, cx| {
-                    let (beat, is_seen) = this.beat(frame, window);
+                    let (beat, is_seen) = this.beat(frame, window, cx);
                     let (shot, good) = direct(beat, window, cx);
                     if !is_seen {
                         // If it is still in the window, it is painted again now, and goes on.
@@ -648,28 +684,33 @@ impl<S: Scene> Drawing<S> {
         tracing::warn!(%error, ?card, times = self.failed + 1, "a scene cannot be drawn");
         let pause = Duration::from_secs(PAUSES[(self.failed as usize).min(PAUSES.len() - 1)]);
         self.failed += 1;
-        let (began, instead) = self.this.update(cx, |this, _| (this.began.is_some(), this.instead.clone())).ok()?;
+        let began = self.this.read_with(cx, |this, _| this.began.is_some()).ok()?;
         // Once it can happen to everybody.
         if self.failed > 1 {
             self.has_told = true;
             let trouble = Trouble::failed(card, &error);
             self.this.update(cx, |_, cx| trouble::tell(Some(trouble), cx)).ok()?;
         }
-        if let Some(instead) = instead.filter(|_| !began) {
-            let picture = cx.background_executor().spawn(async move { instead() }).await;
-            let show = |this: &mut Live<S>, window: &mut Window, cx: &mut Context<Live<S>>| {
-                let Some(Picture { size, bytes, stride }) = picture else { return };
-                let still = Picture { size, bytes: bytes.clone(), stride };
-                let picture = Done::Picture(Picture { size, bytes, stride });
-                let drawn =
-                    Drawn { picture, sheets: None, still: this.wants_stills.then_some(still), took: Duration::ZERO };
-                if let Err(error) = this.show(drawn, window, cx) {
-                    tracing::warn!(%error, "not even a still picture of the scene can be shown");
-                }
-            };
-            self.this.update_in(cx, show).ok()?;
+        if !began {
+            self.show_instead(cx).await?;
         }
         cx.background_executor().timer(pause).await;
+        Some(())
+    }
+
+    /// Shows a picture that needs no graphics card, if there is one.
+    async fn show_instead(&self, cx: &mut AsyncWindowContext) -> Option<()> {
+        if let Some(instead) = self.this.read_with(cx, |this, _| this.instead.clone()).ok()? {
+            let picture = cx.background_executor().spawn(async move { instead() }).await;
+            self.this
+                .update(cx, |this, cx| {
+                    let Some(picture) = picture.and_then(picture_of) else { return };
+                    this.at_rest = Some(picture.clone());
+                    this.begins(this.wants_stills.then_some(picture), cx);
+                    cx.notify();
+                })
+                .ok()?;
+        }
         Some(())
     }
 
@@ -712,12 +753,19 @@ impl<S: Scene> Render for Live<S> {
                 window.on_mouse_event(move |event: &MouseMoveEvent, _, _, cx| {
                     touched.update(cx, |this, _| this.touch(event.position, bounds)).ok();
                 });
-                let Some(picture) = &entity.read(cx).picture else { return };
-                let (wide, high) = picture.size();
+                let live = entity.read(cx);
+                let (picture, at_rest) = (live.picture.as_ref(), live.at_rest.clone());
+                let still =
+                    at_rest.as_ref().map(|still| still.size(0)).map(|size| (size.width.0 as u32, size.height.0 as u32));
+                let Some((wide, high)) = picture.map(|picture| picture.size()).or(still) else { return };
                 let (wide, high) = (wide as f32, high as f32);
                 let zoom = (bounds.size.width.as_f32() / wide).max(bounds.size.height.as_f32() / high);
                 let whole = Bounds::centered_at(bounds.center(), Size::new(px(wide * zoom), px(high * zoom)));
-                window.with_content_mask(Some(ContentMask { bounds }), |window| picture.paint(whole, window));
+                window.with_content_mask(Some(ContentMask { bounds }), |window| match (picture, at_rest) {
+                    (Some(picture), _) => picture.paint(whole, window),
+                    (None, Some(still)) => _ = window.paint_image(whole, whole, Corners::default(), still, 0, false),
+                    (None, None) => {}
+                });
             },
         );
         div().absolute().inset_0().child(view.absolute().inset_0())

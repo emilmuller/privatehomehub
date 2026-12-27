@@ -5,6 +5,7 @@
 //! AI. With one, a small model reads once what a new plan is like, and finds better words for the day. Both happen in the
 //! background, so nobody ever waits for a model.
 
+mod absences;
 mod brief;
 mod for_home;
 mod known;
@@ -17,14 +18,15 @@ mod store;
 mod tests;
 
 use std::{
-    collections::{HashMap, VecDeque},
-    sync::{Arc, Mutex, PoisonError},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use futures::future::BoxFuture;
 use hub_calendar::{Calendars, Viewer};
 use hub_home::{Home, Preview, PrivateHomes};
+use hub_live::Live;
 use hub_notice::{Answer, Asked, Lookout, NoticeError, Notices};
 use hub_protocol::{
     Audience,
@@ -35,6 +37,7 @@ use hub_protocol::{
 use hub_vault::Vault;
 use hub_weather::WeatherService;
 use jiff::{Timestamp, ToSpan, civil::Date};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::OnceCell;
 use uuid::Uuid;
@@ -64,7 +67,20 @@ type Result<T> = anyhow::Result<T>;
 
 /// Asks a small model for somebody: what this is for in words for people, what it is told, and the facts. None without an AI,
 /// or when it has no answer.
-pub type Ask = dyn Fn(Viewer, &'static str, &'static str, String) -> BoxFuture<'static, Option<String>> + Send + Sync;
+pub type Ask = dyn Fn(Viewer, Purpose, &'static str, String) -> BoxFuture<'static, Option<String>> + Send + Sync;
+
+/// What people read about it in Activity.
+#[derive(Debug, Clone, Copy)]
+pub struct Purpose {
+    pub title: &'static str,
+    pub reason: &'static str,
+}
+
+const NATURE: Purpose = Purpose {
+    title: "Read new events",
+    reason: "To notice when someone is away, rain, missing rides and nobody being home",
+};
+const BRIEF: Purpose = Purpose { title: "Summarized a day", reason: "Something on that day changed" };
 
 /// What this needs from the hub.
 pub struct Setup {
@@ -74,6 +90,7 @@ pub struct Setup {
     pub calendars: Calendars,
     pub weather: WeatherService,
     pub notices: Notices,
+    pub live: Live,
     pub has_ai: Box<dyn Fn() -> bool + Send + Sync>,
     pub ask: Box<Ask>,
 }
@@ -100,7 +117,10 @@ type Shared = Arc<OnceCell<Arc<Known>>>;
 /// Puts the tables of this feature into a database. Whoever opens one does this before the AI can use it.
 pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
     Store::open(home.clone(), audience).await?;
-    Ok(home.leave_out_of_changes(&["day_words", "plan_natures"]).await?)
+    absences::furnish(&home).await?;
+    // The events say the same.
+    home.leave_out_of_search(&[("absences", &["*"])]).await?;
+    Ok(home.leave_out_of_changes(&["absences", "day_words", "plan_natures"]).await?)
 }
 
 impl Days {
@@ -129,15 +149,21 @@ impl Days {
         Store::open(self.0.setup.private_homes.open(user).await?.home, Audience::Private).await
     }
 
-    async fn family(&self) -> Result<Store> {
-        Store::open(self.0.setup.home.clone(), Audience::Home).await
+    /// Where something is kept that is for these people.
+    async fn store_of(&self, user: Uuid, audience: Audience) -> Result<Store> {
+        let home = match audience {
+            Audience::Home => self.0.setup.home.clone(),
+            Audience::Private => return self.private(user).await,
+            Audience::Circle(id) => self.0.setup.private_homes.open(id).await?.home,
+        };
+        Store::open(home, audience).await
     }
 
     /// Everything about the days ahead that somebody can see.
     async fn known(&self, asked: &Asked) -> Result<Arc<Known>> {
         let question = (asked.user, asked.now, Preview::now());
         let shared = {
-            let mut known = self.0.known.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut known = self.0.known.lock();
             let shared = known.iter().find(|(other, _)| *other == question).map(|(_, shared)| shared.clone());
             shared.unwrap_or_else(|| {
                 let shared = Shared::default();
@@ -231,47 +257,50 @@ impl Days {
 
     /// Says what each plan is like. What nobody has read yet is guessed, and read in the background.
     async fn read_natures(&self, viewer: Viewer, plans: &mut [Plan]) -> Result<()> {
-        for private in [false, true] {
-            let mine = || plans.iter().filter(|plan| plan.private == private).map(|plan| nature::words_of(&plan.it));
-            let mut words: Vec<String> = mine().collect();
-            words.sort_unstable();
-            words.dedup();
-            if words.is_empty() {
-                continue;
+        let audiences: HashSet<Audience> = plans.iter().map(|plan| plan.audience).collect();
+        for audience in audiences {
+            // What they say is only for whoever can see the plans, so it is kept where the plans are.
+            let store = self.store_of(viewer.user, audience).await?;
+            let mut words = Vec::new();
+            for plan in plans.iter().filter(|plan| plan.audience == audience) {
+                words.push(nature::words_of(&plan.it));
             }
-            let store = if private { self.private(viewer.user).await? } else { self.family().await? };
             let known = store.natures(&words).await?;
-            for plan in plans.iter_mut().filter(|plan| plan.private == private) {
+            let mut new = BTreeMap::new();
+            for plan in plans.iter_mut().filter(|plan| plan.audience == audience) {
                 let words = nature::words_of(&plan.it);
                 plan.nature = known.get(&words).copied().unwrap_or_else(|| Nature::guess(&words));
+                if let Some(event) = plan.it.event.filter(|_| !known.contains_key(&words)) {
+                    new.insert(words, event);
+                }
             }
-            words.retain(|words| !known.contains_key(words));
-            words.truncate(MOST_PLANS);
             // Nothing stays of a preview, so nobody reads what is in it either.
-            if !words.is_empty() && (self.0.setup.has_ai)() && Preview::now().is_none() {
-                self.learn_natures(viewer, store, words);
+            if !new.is_empty() && (self.0.setup.has_ai)() && Preview::now().is_none() {
+                self.learn_natures(viewer, audience, store, new.into_iter().take(MOST_PLANS).collect());
             }
         }
         Ok(())
     }
 
     /// Has the small model read what new plans are like. The table tells the apps when that is done.
-    fn learn_natures(&self, viewer: Viewer, store: Store, words: Vec<String>) {
+    fn learn_natures(&self, viewer: Viewer, audience: Audience, store: Store, new: Vec<(String, Uuid)>) {
+        let words: Vec<String> = new.iter().map(|(words, _)| words.clone()).collect();
         let question = nature::ask(&words);
-        let Some(turn) = self.turn(viewer.user, &question) else { return };
+        // What several people can see is read for all of them.
+        let whose = if audience == Audience::Private { viewer.user } else { Uuid::nil() };
+        let Some(turn) = self.turn(whose, &question) else { return };
         let this = self.clone();
         tokio::spawn(async move {
-            let Some(answer) =
-                (this.0.setup.ask)(viewer, "Read what new plans are about", nature::QUESTION, question).await
-            else {
+            let Some(answer) = (this.0.setup.ask)(viewer, NATURE, nature::QUESTION, question).await else {
                 return;
             };
-            let mut read = nature::answers(&words, &answer);
+            let read = nature::answers(&words, &answer);
             // Whatever it left out is not asked for again and again.
-            for words in words {
-                read.entry(words).or_insert_with_key(|words| Nature::guess(words));
-            }
-            match store.learn(&read).await {
+            let read = new.into_iter().map(|(words, event)| {
+                let nature = read.get(&words).copied().unwrap_or_else(|| Nature::guess(&words));
+                (words, event, nature)
+            });
+            match store.learn(read).await {
                 Ok(()) => this.done(turn),
                 Err(error) => tracing::warn!("What plans are like could not be kept: {error:#}"),
             }
@@ -309,7 +338,7 @@ impl Days {
             return Ok(true);
         }
         let viewer = Viewer { user: asked.user, person: asked.person };
-        let answer = (self.0.setup.ask)(viewer, "Summarized a day", brief::QUESTION, facts.text()).await;
+        let answer = (self.0.setup.ask)(viewer, BRIEF, brief::QUESTION, facts.text()).await;
         let Some(answer) = answer else { return Ok(false) };
         let Some(brief) = facts.read(&answer) else {
             tracing::info!("The words for a day said something that is not in the facts, so they are not used");
@@ -322,7 +351,7 @@ impl Days {
 
     /// Takes a question to a model, unless it has it already or had no answer a while ago.
     fn turn(&self, user: Uuid, question: &str) -> Option<(Uuid, String)> {
-        let mut asked = self.0.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut asked = self.0.asked.lock();
         asked.retain(|_, at| at.elapsed() < TRY_AGAIN);
         let turn = (user, question.to_owned());
         if asked.contains_key(&turn) {
@@ -333,7 +362,7 @@ impl Days {
     }
 
     fn done(&self, turn: (Uuid, String)) {
-        self.0.asked.lock().unwrap_or_else(PoisonError::into_inner).remove(&turn);
+        self.0.asked.lock().remove(&turn);
     }
 
     /// Finds the words for the next day before somebody gets up, for everybody who has looked at theirs lately. Never
@@ -376,6 +405,7 @@ impl Days {
         let (event, original, when, reply) = match serde_json::from_value(with.clone())? {
             Deed::Join { event, original, when } => (event, original, when, None),
             Deed::Answer { event, original, when, reply } => (event, original, when, Some(reply)),
+            Deed::Going { event, people } => return self.say_who_goes(asked, event, people).await,
         };
         let known = calendars.event(viewer, event).await?;
         let mut details = known.details;
@@ -389,13 +419,41 @@ impl Days {
         let undo = Uuid::now_v7();
         // An invitation is for all of them, but somebody who takes a child only does so this time.
         let scope = if reply.is_none() { Scope::This } else { Scope::All };
-        let edit = EditEvent { version: known.version, scope, original, undo: Some(undo), details };
+        let edit = EditEvent {
+            version: known.version,
+            scope,
+            original,
+            undo: Some(undo),
+            details,
+            attachments: Default::default(),
+        };
         calendars.change_event(viewer, event, edit, &asked.zone).await?;
         let said = match reply {
             None => format!("You're taking part in {title}"),
             Some(Reply::No) => format!("You're not going to {title}"),
             Some(_) => format!("You're going to {title}"),
         };
+        Ok(Pressed { said: Some(said), back: Some(json!(undo)) })
+    }
+
+    async fn say_who_goes(&self, asked: &Asked, event: Uuid, people: Vec<Uuid>) -> Result<Pressed> {
+        let calendars = &self.0.setup.calendars;
+        let viewer = Viewer { user: asked.user, person: asked.person };
+        let known = calendars.event(viewer, event).await?;
+        let mut details = known.details;
+        details.people = people.into_iter().map(|person| Participant { person, reply: Reply::Yes }).collect();
+        let said = format!("Saved who is going to {}", details.title);
+        let undo = Uuid::now_v7();
+        // Whoever goes on a journey that repeats does so each time.
+        let edit = EditEvent {
+            version: known.version,
+            scope: Scope::All,
+            original: None,
+            undo: Some(undo),
+            details,
+            attachments: Default::default(),
+        };
+        calendars.change_event(viewer, event, edit, &asked.zone).await?;
         Ok(Pressed { said: Some(said), back: Some(json!(undo)) })
     }
 }

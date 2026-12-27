@@ -1,6 +1,6 @@
 use std::future::Future;
 
-use hub_protocol::chats::*;
+use hub_protocol::{Circle, chats::*};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -29,6 +29,8 @@ type Result<T> = std::result::Result<T, PostError>;
 /// The way to the hub's post office, for one signed-in device.
 pub trait Post: Send + Sync + 'static {
     fn contacts(&self) -> impl Future<Output = Result<Vec<Contact>>> + Send;
+    /// The groups at home that this person is in. Each has a chat, or gets one.
+    fn groups(&self) -> impl Future<Output = Result<Vec<Circle>>> + Send;
     fn set_identity(&self, identity: &PublicIdentity) -> impl Future<Output = Result<()>> + Send;
     fn chats(&self) -> impl Future<Output = Result<Vec<Chat>>> + Send;
     fn start(&self, new: &NewChat) -> impl Future<Output = Result<()>> + Send;

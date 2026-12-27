@@ -12,10 +12,10 @@ use resvg::{
 /// Whoever drew it had other letters, but these can be read everywhere.
 static LETTERS: LazyLock<Arc<fontdb::Database>> = LazyLock::new(|| {
     let mut letters = fontdb::Database::new();
-    letters.load_font_data(include_bytes!("../../hub-ui/fonts/Onest-Regular.ttf").to_vec());
-    letters.set_serif_family("Onest");
-    letters.set_sans_serif_family("Onest");
-    letters.set_monospace_family("Onest");
+    letters.load_font_data(include_bytes!("../../hub-ui/fonts/Inter-Regular.ttf").to_vec());
+    letters.set_serif_family("Inter");
+    letters.set_sans_serif_family("Inter");
+    letters.set_monospace_family("Inter");
     Arc::new(letters)
 });
 
@@ -34,7 +34,7 @@ pub fn open(content: &[u8]) -> Option<DynamicImage> {
     } else {
         content
     };
-    let options = Options { fontdb: LETTERS.clone(), font_family: "Onest".into(), ..Options::default() };
+    let options = Options { fontdb: LETTERS.clone(), font_family: "Inter".into(), ..Options::default() };
     let tree = Tree::from_data(svg, &options).ok()?;
     let mut area = tree.size().to_rect(0., 0.)?;
     if is_emf || is_wmf {

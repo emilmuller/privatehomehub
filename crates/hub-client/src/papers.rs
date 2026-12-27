@@ -1,16 +1,25 @@
+use std::path::Path;
+
 use hub_protocol::{
-    Destination,
+    ChangeFile, Destination, File,
+    changes::DeletedBy,
+    notices::Thing,
     papers::{Accept, NewPaper, Page, Paper},
 };
 use reqwest::Method;
 use uuid::Uuid;
 
-use crate::{Error, Session};
+use crate::{Error, Session, hub::read};
 
 impl Session {
     /// What was handed in by whoever is signed in, newest first.
     pub async fn papers(&self) -> Result<Vec<Paper>, Error> {
         self.get("/papers").await
+    }
+
+    /// The newest one that somebody finds in this place, such as a conversation by mail.
+    pub async fn paper_at(&self, place: &Thing) -> Result<Option<Uuid>, Error> {
+        read(self.send(Method::GET, "/papers/at", |request| request.query(place)).await?).await
     }
 
     pub async fn paper(&self, id: Uuid) -> Result<Paper, Error> {
@@ -25,6 +34,18 @@ impl Session {
     /// Where to upload the originals to before [`hand_in`](Self::hand_in).
     pub async fn papers_place(&self) -> Result<Destination, Error> {
         self.post("/papers/place", &()).await
+    }
+
+    /// Brings a file for a message to the assistant to the hub, to where the originals of letters are.
+    pub async fn attach_file(&self, path: &Path) -> Result<Uuid, Error> {
+        let place = self.papers_place().await?;
+        Ok(self.upload(path, place.space, place.parent, |_| {}).await?.id)
+    }
+
+    /// A file that was brought for a message has gone out with it, so it is there to stay. The assistant finds the folder
+    /// where it belongs.
+    pub async fn attached_file_was_sent(&self, id: Uuid) -> Result<File, Error> {
+        self.change_file(id, &ChangeFile { unsorted: Some(true), ..ChangeFile::default() }).await
     }
 
     /// Has the hub read files that belong together, such as photos of the pages of one letter.
@@ -54,8 +75,8 @@ impl Session {
         self.post(&format!("/papers/{paper}/{proposal}/take-back"), &()).await
     }
 
-    /// Forgets a paper. What was added because of it stays.
-    pub async fn remove_paper(&self, id: Uuid) -> Result<(), Error> {
-        self.send(Method::DELETE, &format!("/papers/{id}"), |request| request).await.map(drop)
+    /// What was added because of it stays. Undoing the change that comes back restores it.
+    pub async fn delete_paper(&self, id: Uuid) -> Result<DeletedBy, Error> {
+        read(self.send(Method::DELETE, &format!("/papers/{id}"), |request| request).await?).await
     }
 }

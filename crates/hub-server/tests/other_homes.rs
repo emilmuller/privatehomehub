@@ -8,11 +8,16 @@ use common::{
     TestHub, family, form,
     model::model,
     people::{Person, look_of, photo, texts},
+    program::OtherHub,
 };
 use hub_client::{
     Hub as FoundHub, Prepared, SentFile, Session, Source,
     messenger::{Body, ChatKind, ChatView, Content, Delivery, Event, HomeAi, Post, Reach, Text, Wish},
-    protocol::homes::{HomeState, Homes},
+    protocol::{
+        ai::ChosenBy,
+        contacts::{Contact, PictureFrom},
+        homes::{HomeState, Homes},
+    },
 };
 use uuid::Uuid;
 
@@ -28,8 +33,8 @@ async fn sees<T>(session: &Session, what: &str, look: impl Fn(&Homes) -> Option<
 }
 
 /// Somebody who lives alone and can be found by a home that invites them.
-async fn neighbour(username: &str, name: &str, host: &Session, find: Vec<Uuid>) -> (TestHub, Session, Uuid) {
-    let hub = TestHub::start().await;
+async fn neighbour(username: &str, name: &str, host: &Session, find: Vec<Uuid>) -> (OtherHub, Session, Uuid) {
+    let hub = OtherHub::start().await;
     let link = hub.setup_link();
     let form =
         hub_client::SignUp { hub_name: Some(format!("{name}'s place")), ..form(username, name, "horse correct") };
@@ -59,7 +64,7 @@ async fn sends_file(who: &Person, chat: Uuid, text: &str, content: Vec<u8>) {
     let source = Source::Memory { name: "photo.bin".into(), content: content.into() };
     let prepared = Prepared::new(&source).unwrap();
     let file = who.session.attach(chat, source, prepared, |_| ()).await.unwrap();
-    who.chats.say(chat, Content::Text(Text { text: text.into(), answers: None, files: vec![file] })).unwrap();
+    who.chats.say(chat, Content::Text(Text { text: text.into(), files: vec![file], ..Text::default() })).unwrap();
 }
 
 async fn opens_file(who: &Person, chat: Uuid, said: &str) -> Vec<u8> {
@@ -80,7 +85,7 @@ async fn people_of_two_homes_talk() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let emil_person = emil.me().await.unwrap().person.id;
-    let (other, kari, _) = neighbour("kari", "Kari", &emil, vec![emil_person]).await;
+    let (mut other, kari, _) = neighbour("kari", "Kari", &emil, vec![emil_person]).await;
     let emil = Person::open(&emil, folder.path()).await;
     let anna = Person::open(&anna, folder.path()).await;
     let kari = Person::open(&kari, folder.path()).await;
@@ -161,10 +166,7 @@ async fn people_of_two_homes_talk() {
     assert_eq!(look_of(&anna.session.photo_of_chat(group, &second).await.unwrap()).1, [0, 200, 0]);
 
     // Kari's hub is switched off. What is said waits for it, and Emil sees why nobody answers.
-    let address = other.running.address;
-    let TestHub { mut config, running, folder: other_folder } = other;
-    config.listen = address;
-    running.stop().await.unwrap();
+    other.switch_off().await;
     is_away(&emil.session).await;
     emil.sees("that Kari is away", |view| {
         view.chat(chat)?.members.iter().find(|member| member.reach == Reach::Away).map(drop)
@@ -175,15 +177,14 @@ async fn people_of_two_homes_talk() {
     emil.chats.say(chat, "Only for you").unwrap();
     kari.chats.say(group, "Back soon").unwrap();
     assert!(opens_file(&emil, chat, "The dog").await == b"The dog".repeat(400_000));
-    let running = hub_server::Hub::start(&config).await.unwrap();
-    let other = TestHub { config, running, folder: other_folder };
+    other.switch_on().await;
     kari.reads(group, "Are you there, Kari?").await;
     kari.reads(chat, "Only for you").await;
     anna.reads(group, "Back soon").await;
     emil.reads(group, "Back soon").await;
 
     // Kari's new computer has everything, also from before it.
-    let found = FoundHub::find(&other.running.address.to_string()).await.unwrap();
+    let found = FoundHub::find(&other.address().to_string()).await.unwrap();
     let laptop = found.sign_in("kari", "horse correct").await.unwrap();
     let laptop = Person::open(&laptop, folder.path()).await;
     laptop.reads(chat, "Hello neighbour!").await;
@@ -233,7 +234,7 @@ async fn people_of_two_homes_talk() {
     emil.chats.say(chat, "To you too").unwrap();
     kari.reads(chat, "To you too").await;
     drop((emil, anna, kari));
-    tokio::join!(async { hub.running.stop().await.unwrap() }, async { other.running.stop().await.unwrap() });
+    tokio::join!(async { hub.running.stop().await.unwrap() }, other.stop());
 }
 
 /// What AIs said in this chat, with the home of each of them if it is not that of whoever looks.
@@ -331,12 +332,27 @@ async fn the_ais_of_two_homes_take_turns() {
         said_by_ais(view.chat(chat).unwrap()),
         [said(the_müllers, "On Friday at ten."), said(None, "Two bottles of red."), said(None, "Kari does.")]
     );
-    let heard_there = seen_there.lock().unwrap().clone();
+    let heard_there = seen_there.lock().clone();
     let heard = heard_there.iter().find(|seen| seen.contains("When is the dentist?")).unwrap();
     assert!(heard.contains("(the AI of The Müllers): On Friday at ten."), "{heard}");
     let looked_closely = heard_there.iter().find(|seen| seen.contains("You take turns")).unwrap();
     assert!(looked_closely.contains("any wine"), "it had nothing to do with the dentist: {looked_closely}");
-    assert!(seen_here.lock().unwrap().iter().any(|seen| seen.contains("Two bottles of red.")));
+    assert!(seen_here.lock().iter().any(|seen| seen.contains("Two bottles of red.")));
+
+    // Each home chooses for its own AI, and both see what either of them uses.
+    emil.session.ai().choose_model_in_chat(chat, Some("Fake".into())).await.unwrap();
+    let who = kari.sees("who chose a model", |view| {
+        let chosen = view.chat(chat)?.messages.iter().find_map(|message| match &message.body {
+            Body::AiModels { by, .. } => Some((message.home.clone(), by.clone())),
+            _ => None,
+        });
+        chosen
+    });
+    let (home, by) = who.await;
+    assert_eq!((home.as_deref(), by.as_deref()), (Some("The Müllers"), Some("Emil Müller")));
+    let models = kari.chats.view().borrow().chat(chat).unwrap().ai_models.clone();
+    assert!([ours, theirs].iter().all(|home| models.keys().any(|ai| ai.home == *home)), "{models:?}");
+    assert_eq!(kari.session.ai().in_chat(chat).await.unwrap().now.chosen_by, ChosenBy::Hub);
 
     // Emil sends hers away. What it said stays, and still says whose it was.
     asks_for(&emil, chat, theirs, false);
@@ -357,12 +373,13 @@ async fn the_ais_of_two_homes_take_turns() {
     // Later it may come back. It says nothing about what it heard when it was there before.
     asks_for(&kari, chat, theirs, true);
     is_asked(&emil, chat, theirs).await;
-    let before = seen_there.lock().unwrap().len();
+    let before = seen_there.lock().len();
     asks_for(&emil, chat, theirs, true);
     sees_ais(chat, 2).await;
     kari.chats.say(chat, "Good night!").unwrap();
+    emil.reads(chat, "Good night!").await;
     all_have_read(chat).await;
-    let heard = seen_there.lock().unwrap()[before..].to_vec();
+    let heard = seen_there.lock()[before..].to_vec();
     assert!(heard.iter().any(|seen| seen.contains("Good night!")));
     assert!(!heard.iter().any(|seen| seen.contains("any wine")), "{heard:?}");
     assert_eq!(said_by_ais(emil.chats.view().borrow().chat(chat).unwrap()).len(), 3);
@@ -390,5 +407,40 @@ async fn the_ais_of_two_homes_take_turns() {
 
     drop((emil, kari));
     hub.running.stop().await.unwrap();
-    other.running.stop().await.unwrap();
+    other.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contact_looks_like_in_their_own_home() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let emil_person = emil.me().await.unwrap().person.id;
+    let (_other, kari, _) = neighbour("kari", "Kari Holm", &emil, vec![emil_person]).await;
+    let me = kari.me().await.unwrap().person.id;
+    kari.choose_picture(me, photo([200, 80, 40])).await.unwrap();
+    let there = sees(&emil, "the picture of Kari", |homes| {
+        homes.homes.iter().flat_map(|home| &home.people).find(|person| person.picture.is_some()).map(|person| person.id)
+    })
+    .await;
+    let from = async |contact: Uuid| {
+        let all = emil.contact_pictures().await.unwrap();
+        all.into_iter().find(|one| one.contact == contact).map(|one| one.from)
+    };
+    let elsewhere = Some(PictureFrom::Elsewhere { person: there });
+    // The whole name is enough. Whoever has another one here can be chosen.
+    let [holm, tennis] = ["Holm, Kari", "Tennis"].map(|name| Contact { name: name.into(), ..Contact::new() });
+    emil.save_contact(&holm).await.unwrap();
+    emil.save_contact(&tennis).await.unwrap();
+    assert_eq!((from(holm.id).await, from(tennis.id).await), (elsewhere.clone(), None));
+    emil.contact_is_person(tennis.id, there).await.unwrap();
+    assert_eq!(from(tennis.id).await, elsewhere);
+    assert_eq!(emil.contact_picture(holm.id).await.unwrap(), emil.contact_picture(tennis.id).await.unwrap());
+
+    // What Emil chooses counts more. And it can be another Kari Holm.
+    emil.choose_contact_picture(holm.id, common::people::photo([1, 80, 40])).await.unwrap();
+    assert_eq!(from(holm.id).await, Some(PictureFrom::Chosen));
+    emil.remove_contact_picture(holm.id).await.unwrap();
+    assert_eq!(from(holm.id).await, elsewhere);
+    emil.remove_contact_picture(holm.id).await.unwrap();
+    assert_eq!(from(holm.id).await, None);
 }

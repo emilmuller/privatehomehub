@@ -12,15 +12,19 @@ axum.workspace = true
 futures.workspace = true
 hub-calendar.workspace = true
 hub-dates.workspace = true
+hub-design.workspace = true
 hub-emoji = { workspace = true, features = ["pictures"] }
 hub-front.workspace = true
 hub-home.workspace = true
 hub-homes.workspace = true
 hub-icons.workspace = true
+hub-libraries.workspace = true
 hub-live.workspace = true
 hub-notice.workspace = true
 hub-plugins.workspace = true
 hub-protocol.workspace = true
+hub-snapshot.workspace = true
+hub-tables.workspace = true
 hub-vault.workspace = true
 hub-web.workspace = true
 jiff.workspace = true
@@ -33,6 +37,8 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
 
 [lints]
 workspace = true

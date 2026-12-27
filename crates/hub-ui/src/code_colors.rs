@@ -1,4 +1,5 @@
-//! The colors of code, everywhere in the app: calm enough to read, and as easy to tell apart in the dark as in the light.
+//! The colors of code, everywhere in the app. They are those of Xcode, some of them a little lighter where they are hard to
+//! read in the dark.
 
 use std::sync::{Arc, LazyLock};
 
@@ -19,27 +20,27 @@ struct Inks {
 }
 
 const LIGHT: Inks = Inks {
-    keyword: "#8b3fd9",
-    text: "#17795a",
-    number: "#b3530a",
-    name: "#1764c0",
-    function: "#2f55d4",
-    kind: "#0b7285",
-    tag: "#c02c62",
-    quiet: "#7b818c",
-    sign: "#6a707c",
+    keyword: "#9b2393",
+    text: "#c41a16",
+    number: "#1c00cf",
+    name: "#815f03",
+    function: "#326d74",
+    kind: "#0b4f79",
+    tag: "#6c36a9",
+    quiet: "#5d6c79",
+    sign: "#4a4a4d",
 };
 
 const DARK: Inks = Inks {
-    keyword: "#c9a4ff",
-    text: "#8fd9ae",
-    number: "#f4b47c",
-    name: "#8cc4ff",
-    function: "#a5bbff",
-    kind: "#7fd4e0",
-    tag: "#ff9dbb",
-    quiet: "#8d94a1",
-    sign: "#a3aab7",
+    keyword: "#fc5fa3",
+    text: "#fc6a5d",
+    number: "#d0bf69",
+    name: "#d99a6c",
+    function: "#67b7a4",
+    kind: "#5dd8ff",
+    tag: "#d0a8ff",
+    quiet: "#8a97a3",
+    sign: "#c2c2c7",
 };
 
 /// One of two that never change, so that whoever draws with them can tell that nothing is new.

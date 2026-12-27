@@ -2,44 +2,23 @@
 //! here, and are smaller than events, so that they do not crowd them.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Role, SharedString, div, px};
-use hub_app::{Account, can_undo, failure, online};
+use gpui_kit::{AnyElement, App, Context, Div, Window, div, px};
+use hub_app::{Account, AskHub, can_undo, failure};
 use hub_client::{
     Session,
-    protocol::calendar::{Calendar, CalendarContent, Look, Occurrence, TouchProvided, When},
+    protocol::{
+        Person,
+        calendar::{Look, Occurrence, TouchProvided, When},
+    },
 };
-use hub_ui::{Avatar, Icon};
+use hub_ui::{ActiveStyle, Avatar, LEAST_FACE, StyledText, Tick};
+use hub_views::{
+    calendar::{ahead::done, changes::place},
+    chat::first_name,
+};
 use uuid::Uuid;
 
-use crate::{
-    page::{CalendarPage, place},
-    tint::Tint,
-};
-
-/// Whether it is something to do, and done.
-pub fn done(occurrence: &Occurrence) -> Option<bool> {
-    match occurrence.look {
-        Look::Task { done } => Some(done),
-        _ => None,
-    }
-}
-
-/// The screen that fills this calendar, if one does.
-pub fn screen_of(calendar: &Calendar) -> Option<Uuid> {
-    match &calendar.details.content {
-        CalendarContent::Provided { by, .. } => by.strip_prefix("screen:")?.parse().ok(),
-        _ => None,
-    }
-}
-
-/// Whether one of them is filled by something that the AI made. That can show anything the hub knows, so nobody can say
-/// which changes matter to it.
-pub fn shows_what_ai_made(calendars: &[Calendar]) -> bool {
-    calendars.iter().any(|calendar| match &calendar.details.content {
-        CalendarContent::Live { view } => view != "calendar_birthdays",
-        _ => screen_of(calendar).is_some(),
-    })
-}
+use crate::{page::CalendarPage, tint::Tint};
 
 /// Ticks it off, or takes the tick away again.
 pub fn tick(session: &Session, task: &Occurrence) -> impl Future<Output = Result<(), hub_client::Error>> + use<> {
@@ -48,50 +27,45 @@ pub fn tick(session: &Session, task: &Occurrence) -> impl Future<Output = Result
     async move { session.touch_provided(calendar, &touch).await }
 }
 
-/// The circle in front of something to do. A click ticks it off.
+/// The circle in front of something to do, in the color of its calendar. A click ticks it off.
 pub fn circle(task: &Occurrence, size: f32, tint: Tint, cx: &mut Context<CalendarPage>) -> Option<AnyElement> {
     let done = done(task)?;
-    let color = tint.solid;
-    let name = SharedString::from(if done { "Mark as not done" } else { "Mark as done" });
-    let inner = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(size))
-        .rounded_full()
-        .border(px(1.5))
-        .border_color(color)
-        .when(done, |this| this.bg(color).child(Icon::Check.size(px(size * 0.7))).text_color(tint.on_solid));
+    let name = if done { "Mark as not done" } else { "Mark as done" };
+    let shown = if done { tint.faded(&cx.style()) } else { tint };
+    let circle = Tick::new("tick", name, done).size(px(size)).color(shown.plain, shown.on_plain).sparks(tint.plain);
     if task.check.is_none() {
-        return Some(inner.flex_none().into_any_element());
+        return Some(circle.into_any_element());
     }
-    let ticked = task.clone();
-    Some(
-        div()
-            .id("tick")
-            .role(Role::CheckBox)
-            .aria_label(name)
-            .flex()
-            .flex_none()
-            // Easier to hit than it looks.
-            .p(px(3.))
-            .m(px(-3.))
-            .rounded_full()
-            .hover(|this| this.bg(color.opacity(0.25)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.tick_off(&ticked, cx);
-            }))
-            .child(inner)
-            .into_any_element(),
-    )
+    let (page, ticked) = (cx.weak_entity(), task.clone());
+    let tick = move |_, _: &mut Window, cx: &mut App| {
+        let _ = page.update(cx, |page, cx| page.tick_off(&ticked, cx));
+    };
+    Some(circle.on_change(tick).into_any_element())
 }
 
-/// The faces of those who do it.
-pub fn faces(page: &CalendarPage, task: &Occurrence, size: f32) -> Vec<AnyElement> {
+/// Those who do it.
+fn doers<'a>(page: &'a CalendarPage, task: &'a Occurrence) -> impl Iterator<Item = &'a Person> {
     let known = |id: Uuid| page.people.iter().find(|person| person.id == id);
-    let people = task.people.iter().filter_map(|who| known(who.person));
-    people.map(|who| Avatar::new(who.name.clone()).of(who.id).size(px(size)).into_any_element()).collect()
+    task.people.iter().filter_map(move |who| known(who.person))
+}
+
+pub fn faces(page: &CalendarPage, task: &Occurrence) -> Vec<Avatar> {
+    doers(page, task).map(|who| Avatar::new(who.name.clone()).of(who.id).size(LEAST_FACE)).collect()
+}
+
+pub fn first_names(page: &CalendarPage, task: &Occurrence) -> Vec<String> {
+    doers(page, task).map(|who| first_name(&who.name).to_owned()).collect()
+}
+
+/// The same in words, for a line that is too low for a face.
+pub fn names(page: &CalendarPage, task: &Occurrence, cx: &App) -> Option<Div> {
+    let style = cx.style();
+    let words = match &first_names(page, task)[..] {
+        [] => return None,
+        [one] => one.to_owned(),
+        [first, others @ ..] => format!("{first} +{}", others.len()),
+    };
+    Some(div().flex_none().text_fine(&style).text_color(style.colors.text_secondary).child(words))
 }
 
 impl CalendarPage {
@@ -135,16 +109,12 @@ impl CalendarPage {
         self.not_moved = None;
         // An answer that is on its way does not know about this yet.
         self.asked += 1;
-        let call = online(cx, call);
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(()) => then(cx),
-                    Err(error) => this.not_moved = Some(failure(&error, cx)),
-                }
-                this.load(cx);
-            })
+        cx.ask(call, |this, answer, cx| {
+            match answer {
+                Ok(()) => then(cx),
+                Err(error) => this.not_moved = Some(failure(&error, cx)),
+            }
+            this.load(cx);
         })
         .detach();
         cx.notify();

@@ -6,44 +6,57 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Pixels, Role, SharedString,
-    Stateful, Subscription, Task, Window, div, px,
+    Stateful, StyleRefinement, Subscription, Task, Window, div, px,
 };
 use hub_app::{
-    BRING, Go, Hit, HubIs, InTab, Reference, Sign, Taker, Thing, go_to, go_to_and, keep_in, kept, own_window, show,
-    show_and, words::capital,
+    AccessChip, BRING, Fact, Go, Hit, HubIs, InTab, Reference, Sign, Taker, Thing, go_to, go_to_and, keep_in, kept,
+    model_of_home, own_window, show, show_and,
+    words::{capital, listed, short_time},
 };
-use hub_chat_ui::days::short_time;
 use hub_client::{
     Source,
-    messenger::{Address, Body, ChatKind, ChatView, MemberRole, MemberView, Message},
-    protocol::HubKey,
+    messenger::{Address, Body, ChatKind, ChatView, Emblem, MemberView, Message},
+    protocol::{Audience, ai::AiUse, chats::Contact},
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
-    StyledText, Tone, Toolbar, Turn, badge, fold_arrow, high, menu, motion::Rise, name_and_time, page_width,
-    progress_ring, quiet_badge, screen, side, side_title, side_width, smooth, wide,
+    ActiveStyle, AfterClick, Button, Edge, Faces, Field, Icon, Kind, LEAST_FACE, ListKey, ListKeys, Portrait,
+    RightClickMenu, Scrolls, StyledText, Toolbar, Tools, Turn, badge, fold_arrow, high, in_order, list_room, main_row,
+    menu, motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, region, screen, side, side_title,
+    smooth, wide, with_list,
+};
+use hub_views::{
+    called::Typed,
+    chat::{
+        self, all_called, asked, find_chat, find_said, first_name, has_member, label, last_words, others, who_reads,
+    },
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
-    MESSAGES,
-    assistants::{self, ai_face, all_called, label},
+    MESSAGES, album,
+    assistants::ai_face,
+    calls,
     chats::Chats,
-    composer::Composer,
+    composer::{Composer, has_draft},
     conversation::Conversation,
     deeds::{deeds, describe, leave},
     details::Details,
-    faces::{face, others},
+    faces::face,
+    group::new_group,
     old::{self, OldChats, OldTalk, old_face},
-    rows::{first_name, in_short, last_words, writer_of},
-    start::{NewChat, NewMeeting},
+    start::{NewChat, NewMeeting, WhichAis},
 };
 
+const LIST: &str = "chats-list";
 const LIST_WIDTH: f32 = 292.;
 /// With less over a chat, its tools say less, so that its name keeps its room.
 const ROOM_FOR_WORDS: f32 = 640.;
-/// With less room than this there is only the list.
+/// Who can read the chat is only an icon with less.
+const ROOM_FOR_ACCESS: f32 = 780.;
+/// With more than this, there is a button for each kind of call.
+const ROOM_FOR_CALLS: f32 = 500.;
+/// With less room than this there is only the list, until a chat is open.
 const NARROW: f32 = 700.;
 
 /// What is next to the list.
@@ -101,7 +114,7 @@ pub struct Messages {
     /// The one this window is for. It shows nothing else then.
     only: Option<Uuid>,
     search: Entity<InputState>,
-    /// There is only room for the list, so chats open in windows next to it.
+    /// There is no room for the list and a chat. See [`is_alone`](Self::is_alone).
     is_narrow: bool,
     keys: ListKeys,
     /// The row that is selected while there is only room for the list.
@@ -190,7 +203,7 @@ impl Messages {
         let chats = self.chats.read(cx);
         let (is_there, may_come) = match spot {
             // A device that is new here gets them one after the other.
-            Spot::Chat(id) => (chats.view().chat(id).is_some(), !chats.view().online && chats.trouble().is_none()),
+            Spot::Chat(id) => (chats.view().chat(id).is_some(), !chats.view().online && chats.closed().is_none()),
             Spot::Old(id) => (self.old_chats.read(cx).has(id), self.old_chats.read(cx).is_loading()),
         };
         if !is_there && may_come {
@@ -203,19 +216,25 @@ impl Messages {
         // They may be typing somewhere else by now.
         let is_free = window.focused(cx).is_none();
         match spot {
-            Spot::Chat(id) => self.put(id, is_free && !self.is_narrow, window, cx),
+            Spot::Chat(id) => self.put(id, is_free, window, cx),
             Spot::Old(id) => self.old = Some(cx.new(|cx| OldTalk::new(id, true, cx))),
         }
     }
 
+    /// Whether the list is all there is in a narrow window, so that chats open in windows next to it. Where a chat was open
+    /// already when the window got narrow, the chat stays, and its title opens the list.
+    fn is_alone(&self) -> bool {
+        self.is_narrow && self.only.is_none() && self.open.is_none() && self.old.is_none()
+    }
+
     /// The selected row of the list.
     fn selected(&self, cx: &App) -> Option<Spot> {
-        if self.is_narrow { self.picked } else { self.spot(cx) }
+        if self.is_alone() { self.picked } else { self.spot(cx) }
     }
 
     fn on_key(&mut self, key: &ListKey<Spot>, window: &mut Window, cx: &mut Context<Self>) {
         match *key {
-            ListKey::Select(spot) if self.is_narrow => self.picked = Some(spot),
+            ListKey::Select(spot) if self.is_alone() => self.picked = Some(spot),
             ListKey::Select(Spot::Chat(id)) => self.put(id, false, window, cx),
             ListKey::Select(Spot::Old(id)) | ListKey::Open(Spot::Old(id)) => self.show_old(id, cx),
             ListKey::Open(Spot::Chat(id)) => self.show(id, window, cx),
@@ -227,11 +246,15 @@ impl Messages {
     }
 
     fn is_group(&self, id: Uuid, cx: &App) -> bool {
-        self.chats.read(cx).view().chat(id).is_some_and(|chat| chat.kind == ChatKind::Group && !chat.gone)
+        self.chats.read(cx).view().chat(id).is_some_and(|chat| chat.kind == ChatKind::Group && chat.can_be_changed())
     }
 
     fn show(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_narrow && self.only.is_none() {
+        // Whoever looks for something wants to see it, and not what was said last.
+        if let Some(message) = self.found_in(id, cx) {
+            return self.show_message(id, Some(message), window, cx);
+        }
+        if self.is_alone() {
             self.picked = Some(Spot::Chat(id));
             cx.notify();
             return open_apart(id, cx);
@@ -239,8 +262,15 @@ impl Messages {
         self.put(id, true, window, cx);
     }
 
+    /// The newest message in a chat with the words that somebody looks for.
+    fn found_in(&self, id: Uuid, cx: &App) -> Option<Uuid> {
+        let typed = Typed::new(&self.search.read(cx).value());
+        let view = self.chats.read(cx).view();
+        find_said(view.chat(id)?, &typed).next().map(|said| said.message)
+    }
+
     fn show_message(&mut self, id: Uuid, message: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_narrow && self.only.is_none() {
+        if self.is_alone() {
             let lead = move |window: &mut Window, cx: &mut App| {
                 Self::of(window, cx).update(cx, |page, cx| page.lead_to(message, cx));
             };
@@ -282,7 +312,7 @@ impl Messages {
     }
 
     fn show_old(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        if self.is_narrow {
+        if self.is_alone() {
             self.picked = Some(Spot::Old(id));
             cx.notify();
             if let Some(thing) = old::thing(&old::key_of(id), cx) {
@@ -298,15 +328,39 @@ impl Messages {
         cx.notify();
     }
 
-    pub fn start(&mut self, with: Vec<Address>, window: &mut Window, cx: &mut Context<Self>) {
-        let (this, here) = (cx.weak_entity(), window.window_handle());
-        let started = move |chat: Uuid, cx: &mut App| {
-            let _ = here.update(cx, |_, window, cx| this.update(cx, |this, cx| this.show(chat, window, cx)));
-        };
-        NewChat::ask(with, started, window, cx);
+    /// Starts a chat with this person, or asks with whom.
+    pub fn start(&mut self, with: Option<Address>, window: &mut Window, cx: &mut Context<Self>) {
+        match with {
+            Some(who) => {
+                if let Some(chat) = WhichAis::default().start(who, &self.chats, cx) {
+                    self.show(chat, window, cx);
+                }
+            }
+            None => NewChat::ask(self.shows_new(cx), window, cx),
+        }
+    }
+
+    pub fn start_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        new_group(Vec::new(), self.shows_new(cx), window, cx);
+    }
+
+    /// Shows a chat here that has just begun.
+    fn shows_new(&self, cx: &Context<Self>) -> impl Fn(Uuid, &mut Window, &mut App) + 'static + use<> {
+        let this = cx.weak_entity();
+        move |chat, window, cx| drop(this.update(cx, |this, cx| this.show(chat, window, cx)))
     }
 
     // Drawing
+
+    /// Somebody only had a look at the chat with a person. It comes into the list of both with its first message. One that
+    /// was read already has some, even if they are not on this device.
+    fn is_untouched(&self, chat: &ChatView, cx: &mut Context<Self>) -> bool {
+        chat.kind == ChatKind::Direct
+            && chat.messages.is_empty()
+            && chat.read == 0
+            && !has_draft(chat.id, cx)
+            && self.chats.read(cx).writers(chat).is_empty()
+    }
 
     /// The list, and its rows from the top to the bottom.
     fn list(&self, window: &Window, cx: &mut Context<Self>) -> (Div, Vec<Spot>) {
@@ -316,24 +370,32 @@ impl Messages {
         let now = ZonedDateTime::now();
         let selected = self.selected(cx);
         let (mut lines, mut rows) = (Vec::new(), Vec::new());
+        let typed = Typed::new(&words);
+        let find = |chat: &ChatView| {
+            let is_named = || find_chat(chat, &typed).is_some() || has_member(chat, &typed);
+            let said = find_said(chat, &typed).next().map(|said| said.text);
+            said.or_else(|| is_named().then(|| last_words(chat).unwrap_or_default()))
+        };
         for chat in &view.chats {
-            let found = (!words.is_empty()).then(|| find(chat, &words));
-            if matches!(found, Some(None)) {
+            let found = (!words.is_empty()).then(|| find(chat));
+            let is_here = selected == Some(Spot::Chat(chat.id));
+            if matches!(found, Some(None)) || found.is_none() && !is_here && self.is_untouched(chat, cx) {
                 continue;
             }
             rows.push((Spot::Chat(chat.id), chat.title.clone().into()));
-            lines.push(self.line(chat, found.flatten(), selected == Some(Spot::Chat(chat.id)), &now, cx));
+            lines.push((chat.id, self.line(chat, found.flatten(), is_here, &now, cx)));
         }
-        lines.extend(self.old_lines(&words, selected, &mut rows, &now, cx));
-        let is_empty = lines.is_empty();
+        let old = self.old_lines(&words, selected, &mut rows, &now, cx);
+        let is_empty = lines.is_empty() && old.is_empty();
         let new = Button::icon_only("new-chat", Icon::Compose, "New chat")
-            .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.start(None, window, cx)));
         let new_meeting = Button::icon_only("new-meeting", Icon::Named("video-call"), "New meeting")
             .on_click(|_, window, cx| NewMeeting::ask(window, cx));
-        let new = div().flex().when(*cx.global::<HubIs>() == HubIs::There, |this| this.child(new_meeting)).child(new);
-        let title = match self.is_narrow {
-            true => Toolbar::new(MESSAGES.name).bare().right(new).into_any_element(),
-            false => side_title(MESSAGES.name, new, window, cx).into_any_element(),
+        let new_meeting = (*cx.global::<HubIs>() == HubIs::There).then_some(new_meeting);
+        let tools = new_meeting.into_iter().chain([new]).fold(Tools::new(), Tools::tool);
+        let title = match self.is_alone() {
+            true => Toolbar::new(MESSAGES.name).right(tools).into_any_element(),
+            false => side_title(MESSAGES.name, tools, window, cx).into_any_element(),
         };
         let on_key = || {
             let on_key = cx.listener(Self::on_key);
@@ -360,7 +422,13 @@ impl Messages {
                     .flex()
                     .flex_col()
                     .gap(px(1.))
-                    .children(lines)
+                    // Otherwise it is next to the list.
+                    .children(
+                        self.chats.read(cx).closed().filter(|_| self.is_alone()).map(|why| div().p(px(8.)).child(why)),
+                    )
+                    // The chat with the newest message goes to the top.
+                    .child(in_order("in-order", px(1.), lines))
+                    .children(old)
                     .when(is_empty && !words.is_empty(), |this| {
                         this.child(div().p(px(16.)).text_center().text_caption(&style).child("No results"))
                     }),
@@ -368,9 +436,10 @@ impl Messages {
         (content, spots)
     }
 
-    fn list_beside(&self, page: impl IntoElement, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn list_beside(&self, page: impl IntoElement, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let (list, spots) = self.list(window, cx);
-        let whole = side("chats-list", Edge::Left, LIST_WIDTH, list, cx).lay(page, cx);
+        let list = side(LIST, Edge::Left, LIST_WIDTH, list, cx);
+        let whole = with_list(list, page, AfterClick::Goes, window, cx);
         let select = cx.listener(|this, spot: &Spot, window, cx| match *spot {
             Spot::Chat(id) => this.show(id, window, cx),
             Spot::Old(id) => this.show_old(id, cx),
@@ -423,36 +492,47 @@ impl Messages {
             if is_open {
                 rows.push((Spot::Old(id), chat.title.clone().into()));
             }
-            let time = chat
-                .last()
-                .map(|last| div().text_caption(&style).text_color(c.text_tertiary).child(short_time(last, now)));
-            let line = div()
-                .id(ElementId::Uuid(id))
-                .aria_label(chat.title.clone())
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(10.))
-                .h(high(46.))
-                .px(px(9.))
-                .map(|this| self.keys.row(this, is_selected, cx))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.keys.focus(window, cx);
-                    this.show_old(id, cx);
-                }))
-                .child(old_face(chat, px(30.)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(name_and_time(div().text_body(&style).child(chat.title.clone()), time, &style))
-                        .child(div().truncate().text_caption(&style).child(chat.service.clone())),
-                );
-            line.into_any_element()
+            main_row(is_selected, cx, |cx| self.old_line(chat, is_selected, now, cx))
         });
         let lines = div().flex().flex_col().gap(px(1.)).children(lines);
         let lines = smooth("chats-from-before").in_gap(px(1.)).folded(!is_open).child(lines);
         vec![head.into_any_element(), lines.into_any_element()]
+    }
+
+    fn old_line(
+        &self,
+        chat: &hub_client::OldChat,
+        is_selected: bool,
+        now: &ZonedDateTime,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let style = cx.style();
+        let id = chat.id;
+        let time = chat
+            .last()
+            .map(|last| div().text_caption(&style).text_color(style.colors.text_tertiary).child(short_time(last, now)));
+        div()
+            .id(ElementId::Uuid(id))
+            .aria_label(chat.title.clone())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(10.))
+            .h(high(52.))
+            .px(px(9.))
+            .map(|this| self.keys.row(this, is_selected, cx))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.keys.focus(window, cx);
+                this.show_old(id, cx);
+            }))
+            .child(div().flex().flex_none().justify_center().w(FACE).child(old_face(chat, px(36.))))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(name_and_time(div().text_body(&style).child(chat.title.clone()), time, &style))
+                    .child(div().truncate().text_caption(&style).child(chat.service.clone())),
+            )
     }
 
     fn line(
@@ -465,7 +545,7 @@ impl Messages {
     ) -> AnyElement {
         let id = chat.id;
         let writers = self.chats.read(cx).writers(chat);
-        let asked = assistants::asked(chat).next().filter(|_| !chat.gone).map(|(_, words)| words);
+        let asked = asked(chat).next().filter(|_| !chat.gone).map(|(_, words)| words);
         let is_lively = !writers.is_empty() || asked.is_some();
         let words = match (writers.as_slice(), found.or(asked)) {
             (_, Some(found)) => found,
@@ -482,19 +562,20 @@ impl Messages {
             is_muted: chat.options.is_muted(Timestamp::now()),
             is_lively,
         };
-        entry
-            .draw(ElementId::Uuid(id), face(chat, px(36.), cx), now, cx)
-            .map(|this| self.keys.row(this, is_selected, cx))
-            .when(chat.gone, |this| this.opacity(0.55))
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| match event.click_count() {
-                2 => open_apart(id, cx),
-                _ => this.show(id, window, cx),
-            }))
-            .right_click_menu({
-                let chat = chat.clone();
-                move |_, cx| deeds(&chat, false, cx)
-            })
-            .into_any_element()
+        main_row(is_selected, cx, |cx| {
+            let row = entry.draw(ElementId::Uuid(id), face(chat, FACE, cx), now, cx);
+            self.keys
+                .row(row, is_selected, cx)
+                .when(chat.gone, |this| this.opacity(0.55))
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| match event.click_count() {
+                    2 => open_apart(id, cx),
+                    _ => this.show(id, window, cx),
+                }))
+                .right_click_menu({
+                    let chat = chat.clone();
+                    move |_, cx| deeds(&chat, false, cx)
+                })
+        })
     }
 
     fn header(&self, chat: &ChatView, room: Pixels, cx: &mut Context<Self>) -> Toolbar {
@@ -511,15 +592,15 @@ impl Messages {
         // Whose hub it goes to is the first thing to know about somebody who lives elsewhere.
         let home = others(chat).next().filter(|_| names.len() < 2 && !chat.gone).and_then(|other| other.home.as_ref());
         let ais: Vec<&MemberView> = chat.ais().collect();
-        let going = hub_calls_ui::going(chat.id, cx);
+        let going = calls::going(chat.id, cx);
         // Next to the call, the face alone says it, so that the name of the chat keeps its room.
         let has_words = going.is_none() && room >= wide(ROOM_FOR_WORDS);
         let ai = (!ais.is_empty()).then(|| {
             let rim = c.window;
             // Those behind look out from under the ones before them.
             let faces = ais.iter().take(3).enumerate().map(|(index, ai)| {
-                let face = ai_face(2_000 + index as u64, ai.home.as_deref(), px(16.), false, cx);
-                div().when(index > 0, |this| this.ml(px(-7.)).p(px(1.5)).rounded_full().bg(rim)).child(face)
+                let face = ai_face(2_000 + index as u64, ai.home.as_deref(), LEAST_FACE, Default::default(), cx);
+                div().when(index > 0, |this| this.ml(px(-9.)).p(px(2.)).rounded_full().bg(rim)).child(face)
             });
             div()
                 .id("ai-is-here")
@@ -528,9 +609,9 @@ impl Messages {
                 .flex()
                 .items_center()
                 .gap(px(7.))
-                .h(high(26.))
-                .pl(px(9.))
-                .pr(px(if has_words { 11. } else { 9. }))
+                .h(high(34.))
+                .pl(px(3.))
+                .pr(px(if has_words { 12. } else { 3. }))
                 .rounded_full()
                 .bg(c.selected)
                 .border_1()
@@ -578,6 +659,11 @@ impl Messages {
             let button = Button::icon_only("live-locations", Icon::Named("place"), name).on_click(lead);
             toolbar = toolbar.right(div().text_color(c.waiting_text).child(button));
         }
+        if !chat.gone {
+            let access = who_sees_it(chat, cx);
+            let access = if has_words && room >= wide(ROOM_FOR_ACCESS) { access } else { access.icon_only() };
+            toolbar = toolbar.right(div().pr(px(6.)).child(access));
+        }
         if let Some(ai) = ai {
             toolbar = toolbar.right(div().pr(px(6.)).child(ai));
         }
@@ -589,7 +675,7 @@ impl Messages {
                 false if going.is_here => "Call in progress".to_owned(),
                 false => "Join".to_owned(),
             };
-            let green = hub_calls_ui::GREEN;
+            let green = calls::green();
             toolbar = toolbar.right(
                 div()
                     .id("join")
@@ -606,7 +692,7 @@ impl Messages {
                     .border_1()
                     .border_color(green.opacity(0.4))
                     .hover(|this| this.border_color(green))
-                    .on_click(move |_, _, cx| hub_calls_ui::call(id, false, cx))
+                    .on_click(move |_, _, cx| calls::call(id, false, cx))
                     .child(
                         Icon::Named(if going.video { "video-call" } else { "call" })
                             .size(px(16.))
@@ -615,20 +701,26 @@ impl Messages {
                     )
                     .child(div().text_caption(&style).text_color(c.text).child(words)),
             );
-        } else if hub_calls_ui::can_call(chat, cx) {
+        } else if calls::can_call(chat, cx) && room < wide(ROOM_FOR_CALLS) {
+            // One button for both leaves the name of the chat its room.
+            let trigger = Button::icon_only("call", Icon::Named("call"), "Call");
+            let options = vec!["Voice call".into(), "Video call".into()];
+            let call = move |index, _: &mut Window, cx: &mut App| calls::call(id, index == 1, cx);
+            toolbar = toolbar.right(menu("call-menu", trigger, Anchor::TopRight, options, call));
+        } else if calls::can_call(chat, cx) {
             toolbar = toolbar
                 .right(
                     Button::icon_only("call", Icon::Named("call"), "Voice call")
-                        .on_click(move |_, _, cx| hub_calls_ui::call(id, false, cx)),
+                        .on_click(move |_, _, cx| calls::call(id, false, cx)),
                 )
                 .right(
                     Button::icon_only("video-call", Icon::Named("video-call"), "Video call")
-                        .on_click(move |_, _, cx| hub_calls_ui::call(id, true, cx)),
+                        .on_click(move |_, _, cx| calls::call(id, true, cx)),
                 );
-        } else if hub_calls_ui::can_meet(chat, cx) {
+        } else if calls::can_meet(chat, cx) {
             toolbar = toolbar.right(
                 Button::icon_only("start-meeting", Icon::Named("video-call"), "Start meeting")
-                    .on_click(move |_, _, cx| hub_calls_ui::meet(id, true, cx)),
+                    .on_click(move |_, _, cx| calls::meet(id, true, cx)),
             );
         }
         if self.only.is_none() {
@@ -643,11 +735,8 @@ impl Messages {
     fn welcome(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let chats = self.chats.read(cx);
-        if let Some(words) = chats.trouble() {
-            return div()
-                .p(px(40.))
-                .child(Notice::new(Tone::Critical, "Couldn't open your chats").text(words))
-                .into_any_element();
+        if let Some(why) = chats.closed() {
+            return div().p(px(40.)).child(why).into_any_element();
         }
         if !chats.is_open() || self.back_to.is_some() {
             return div()
@@ -672,7 +761,7 @@ impl Messages {
                 let start = cx.listener(move |this: &mut Self, _: &gpui_kit::ClickEvent, window, cx| {
                     match direct(this.chats.read(cx), address) {
                         Some(chat) => this.show(chat, window, cx),
-                        None => this.start(vec![address], window, cx),
+                        None => this.start(Some(address), window, cx),
                     }
                 });
                 let portrait = Portrait::new(
@@ -686,7 +775,7 @@ impl Messages {
                     true => portrait,
                     false => portrait.note(contact.home.clone()),
                 };
-                div().child(portrait).rise(("portrait", turn), turn + 1)
+                div().child(portrait).appears(("portrait", turn))
             });
         let people: Vec<_> = people.collect();
         div()
@@ -715,8 +804,8 @@ impl Messages {
                     .gap(px(8.))
                     .child(
                         Button::new("start-group", "New group")
-                            .icon(Icon::People)
-                            .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx))),
+                            .icon(Icon::Named("group"))
+                            .on_click(cx.listener(|this, _, window, cx| this.start_group(window, cx))),
                     )
                     .when(*cx.global::<HubIs>() == HubIs::There, |this| {
                         let meet = Button::new("start-meeting", "New meeting").icon(Icon::Named("video-call"));
@@ -733,6 +822,9 @@ impl Messages {
 }
 
 /// One chat in the list.
+/// How large the face of a chat is in the list. In a group there is room for two of them.
+const FACE: Pixels = px(44.);
+
 struct Entry {
     title: SharedString,
     /// What was said last, or what goes on.
@@ -751,16 +843,10 @@ impl Entry {
         let is_new = self.unread > 0;
         // A muted chat does not ask for anything.
         let calls = is_new && !self.is_muted;
-        let time = self.at.map(|at| {
-            div()
-                .letters(style.metrics.caption)
-                .text_color(if calls { c.waiting_text } else { c.text_tertiary })
-                .child(short_time(at, now))
-        });
-        let title = div()
-            .text_body(&style)
-            .font_weight(if is_new { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-            .child(self.title.clone());
+        let time = self
+            .at
+            .map(|at| div().letters(style.metrics.caption).text_color(c.text_tertiary).child(short_time(at, now)));
+        let title = div().text_strong(&style).child(self.title.clone());
         let words = div()
             .flex_1()
             .min_w_0()
@@ -791,7 +877,7 @@ impl Entry {
             .flex_none()
             .items_center()
             .gap(px(10.))
-            .h(high(54.))
+            .h(high(60.))
             .px(px(9.))
             .child(face)
             .child(
@@ -809,31 +895,6 @@ impl Entry {
     }
 }
 
-/// Something in a chat with these words in it. Its name counts too, and then there is nothing more to show.
-fn find(chat: &ChatView, words: &str) -> Option<String> {
-    let said = chat.messages.iter().rev().find(|message| match &message.body {
-        Body::Text { text, files, .. } => {
-            text.to_lowercase().contains(words) || files.iter().any(|file| file.name.to_lowercase().contains(words))
-        }
-        _ => false,
-    });
-    if let Some(message) = said {
-        let text = in_short(message);
-        // Begins shortly before what was looked for, so that it is in view.
-        let at = text.to_lowercase().find(words).unwrap_or(0);
-        let from =
-            text.char_indices().map(|(place, _)| place).take_while(|place| *place + 14 <= at).last().unwrap_or(0);
-        let start = if from > 0 { "…" } else { "" };
-        return Some(format!("{}: {start}{}", writer_of(message), &text[from..]));
-    }
-    let is_named = chat.title.to_lowercase().contains(words)
-        || chat
-            .members
-            .iter()
-            .any(|member| member.role != MemberRole::Ai && !member.is_me && member.name.to_lowercase().contains(words));
-    is_named.then(|| last_words(chat).unwrap_or_default())
-}
-
 /// The key of the window that shows only this chat.
 pub fn window_of(chat: Uuid) -> SharedString {
     format!("{}:{chat}", MESSAGES.id).into()
@@ -847,31 +908,7 @@ pub fn can_write_to(person: Uuid, cx: &mut App) -> bool {
 pub fn address_of(person: Uuid, cx: &mut App) -> Option<Address> {
     let chats = Chats::of(cx);
     let chats = chats.read(cx);
-    let me = chats.me();
-    let mut contacts = chats.view().contacts.iter();
-    let contact = contacts.find(|contact| contact.person == Some(person) && contact.identity.is_some())?;
-    (Some(contact.address) != me).then_some(contact.address)
-}
-
-/// Somebody who lives in another home, by what this hub knows them by, and their name.
-pub type Friend = (Uuid, String);
-
-/// Everybody whom one can write to in other homes, by the name of the home.
-pub fn friends(cx: &mut App) -> Vec<(String, Vec<Friend>)> {
-    let chats = Chats::of(cx);
-    let chats = chats.read(cx);
-    let Some(me) = chats.me() else { return Vec::new() };
-    let mut homes: Vec<(HubKey, String, Vec<Friend>)> = Vec::new();
-    let others = chats.view().contacts.iter().filter(|other| other.address.home != me.home && other.identity.is_some());
-    for (contact, person) in others.filter_map(|contact| Some((contact, contact.person?))) {
-        let friend = (person, contact.name.clone());
-        match homes.iter_mut().find(|(home, ..)| *home == contact.address.home) {
-            Some((.., people)) => people.push(friend),
-            None => homes.push((contact.address.home, contact.home.clone(), vec![friend])),
-        }
-    }
-    homes.sort_by_key(|(_, name, _)| name.to_lowercase());
-    homes.into_iter().map(|(_, name, people)| (name, people)).collect()
+    chat::address_of(chats.view(), chats.me(), person)
 }
 
 /// Opens the chat with somebody, or begins one.
@@ -879,28 +916,59 @@ pub fn write_to(person: Uuid, cx: &mut App) {
     let Some(address) = address_of(person, cx) else { return };
     match direct(Chats::of(cx).read(cx), address) {
         Some(chat) => open_apart(chat, cx),
-        None => go_to_and(
-            MESSAGES.id,
-            move |window, cx| Messages::of(window, cx).update(cx, |page, cx| page.start(vec![address], window, cx)),
-            cx,
-        ),
+        None => begin_with(address, cx),
     }
 }
 
-/// Every chat takes files, the one with the newest message first. They wait there until somebody sends them.
+fn begin_with(address: Address, cx: &mut App) {
+    let start = move |window: &mut Window, cx: &mut App| {
+        Messages::of(window, cx).update(cx, |page, cx| page.start(Some(address), window, cx));
+    };
+    go_to_and(MESSAGES.id, start, cx);
+}
+
+/// Every chat takes files, the one with the newest message first, and after them everybody without a chat yet, which
+/// begins with that. The files wait there until somebody sends them.
 pub fn takers(_: &[PathBuf], cx: &mut App) -> Vec<Taker> {
-    let chats = Chats::of(cx).read(cx).view().chats.clone();
+    let begun = Chats::of(cx);
+    let begun = begun.read(cx);
+    let person = |(who, home): (&Contact, String)| {
+        let address = who.address;
+        let take = move |files: Vec<PathBuf>, cx: &mut App| {
+            if let Some(chat) = WhichAis::default().start(address, &Chats::of(cx), cx) {
+                add_files(chat, files, cx);
+            }
+        };
+        let sign = Sign::Face { name: who.name.clone().into(), person: who.person };
+        Taker::new(sign, who.name.clone(), home, take).one_of_many()
+    };
+    let people: Vec<_> = without_a_chat(begun).map(person).collect();
+    let chats = begun.view().chats.clone();
     let taker = |chat: &Arc<ChatView>| {
         let id = chat.id;
         let names: Vec<_> = others(chat).map(|member| first_name(&member.name)).collect();
         let note = if chat.kind == ChatKind::Group { names.join(", ") } else { String::new() };
-        let take = move |files: Vec<PathBuf>, cx: &mut App| {
-            let files = files.into_iter().map(Source::File).collect();
-            write_in(id, move |composer, window, cx| composer.add(files, window, cx), cx);
-        };
+        let take = move |files: Vec<PathBuf>, cx: &mut App| add_files(id, files, cx);
         Taker::new(sign_of(id, cx), chat.title.clone(), note, take).one_of_many()
     };
-    chats.iter().filter(|chat| !chat.gone).map(taker).collect()
+    let chats: Vec<_> = chats.iter().filter(|chat| !chat.gone).map(taker).collect();
+    chats.into_iter().chain(people).collect()
+}
+
+/// Everybody who can get a message and has no chat with this person yet, with the name of their home if it is another one.
+fn without_a_chat(chats: &Chats) -> impl Iterator<Item = (&Contact, String)> {
+    let (me, view) = (chats.me(), chats.view());
+    let is_new = move |who: &&Contact| Some(who.address) != me && chat::direct(view, who.address).is_none();
+    let people = view.contacts.iter().filter(|who| !who.is_ai() && who.identity.is_some()).filter(is_new);
+    people.map(move |who| {
+        let is_ours = me.is_some_and(|me| me.home == who.address.home);
+        (who, if is_ours { String::new() } else { who.home.clone() })
+    })
+}
+
+fn add_files(chat: Uuid, files: Vec<PathBuf>, cx: &mut App) {
+    let files = files.into_iter().map(Source::File).collect();
+    write_in(chat, move |composer, window, cx| composer.add(files, window, cx), cx);
 }
 
 /// Shows a chat in its own window, and does something where people write there.
@@ -919,20 +987,15 @@ fn write_in(chat: Uuid, does: impl FnOnce(&mut Composer, &mut Window, &mut Conte
 /// Begins a message to somebody, who is at home here or a friend. Whoever writes reads it over and sends it.
 pub fn begin_message(to: Uuid, text: String, cx: &mut App) {
     let Some(address) = address_of(to, cx) else { return };
-    let chat = Chats::of(cx).update(cx, |chats, cx| {
-        let lives_here = chats.me().is_some_and(|me| me.home == address.home);
-        direct(chats, address).or_else(|| chats.start(&[address], "", "", lives_here, cx))
-    });
+    let chats = Chats::of(cx);
+    let chat = direct(chats.read(cx), address).or_else(|| WhichAis::default().start(address, &chats, cx));
     let Some(chat) = chat else { return };
     write_in(chat, move |composer, window, cx| composer.begin(&text, window, cx), cx);
 }
 
 /// The chat with nobody but this person.
 pub fn direct(chats: &Chats, who: Address) -> Option<Uuid> {
-    chats.view().chats.iter().find_map(|chat| {
-        let is_theirs = chat.kind == ChatKind::Direct && others(chat).any(|member| member.address == who);
-        (is_theirs && !chat.gone).then_some(chat.id)
-    })
+    chat::direct(chats.view(), who)
 }
 
 /// Gives a chat a window of its own.
@@ -947,8 +1010,8 @@ pub fn thing(chat: &str, cx: &mut App) -> Option<Thing> {
         let page = move |window: &mut Window, cx: &mut App| Messages::back_to(Some(spot), window, cx);
         return Some(MESSAGES.thing_at(whole(Some(spot)), page));
     }
-    if let Some(old) = old::thing(chat, cx) {
-        return Some(old);
+    if let Some(thing) = album::thing(chat, cx).or_else(|| old::thing(chat, cx)) {
+        return Some(thing);
     }
     Some(thing_of(chat.parse().ok()?, cx))
 }
@@ -970,12 +1033,13 @@ fn sign_of(chat: Uuid, cx: &mut App) -> Sign {
     let chats = Chats::of(cx);
     let Some(chat) = chats.read(cx).view().chat(chat) else { return MESSAGES.icon.into() };
     let name = chat.title.clone().into();
-    if Faces::knows(chat.id, cx) {
-        return Sign::Face { name, person: Some(chat.id) };
+    match &chat.emblem {
+        Emblem::Emoji(emoji) if !Faces::knows(chat.id, cx) => Sign::Emoji { emoji: emoji.clone().into(), name },
+        _ if chat.kind == ChatKind::Direct => {
+            Sign::Face { name, person: others(chat).next().and_then(|other| other.person) }
+        }
+        _ => Sign::Photo { name, of: chat.id },
     }
-    let mut others = others(chat);
-    let person = others.next().filter(|_| others.next().is_none()).and_then(|other| other.person);
-    Sign::Face { name, person }
 }
 
 /// Shows a chat from anywhere in the app: in its own window if it has one.
@@ -984,7 +1048,7 @@ pub fn show_chat(chat: Uuid, cx: &mut App) {
 }
 
 /// The same, and leads to one message in it.
-fn show_message(chat: Uuid, message: Option<Uuid>, cx: &mut App) {
+pub fn show_message(chat: Uuid, message: Option<Uuid>, cx: &mut App) {
     let show = move |window: &mut Window, cx: &mut App| {
         Messages::of(window, cx).update(cx, |page, cx| page.show_message(chat, message, window, cx));
     };
@@ -1001,15 +1065,39 @@ pub fn opens(thing: &Reference, cx: &App) -> Option<Go> {
     Some(Rc::new(move |_, cx| show_message(chat, message, cx)))
 }
 
-/// For the search for everything.
+/// For the search for everything: the chats, whoever has none yet, so that a name is enough to write to somebody, and what
+/// was said. The hub cannot read that, so only the app can find it.
 pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
+    let (typed, now) = (Typed::new(words), ZonedDateTime::now());
     let chats = Chats::of(cx);
-    let hits = chats.read(cx).view().chats.iter().filter_map(|chat| {
-        let (id, said) = (chat.id, find(chat, words)?);
-        Some(Hit::new(Icon::Comment, chat.title.clone(), said, move |_, cx| show_chat(id, cx)))
+    let chats = chats.read(cx);
+    let all = &chats.view().chats;
+    let named = all.iter().filter_map(|chat| {
+        let (id, good) = (chat.id, find_chat(chat, &typed)?);
+        let hit = Hit::new(Icon::Comment, chat.title.clone(), "Chat", move |_, cx| show_chat(id, cx));
+        Some(hit.good(good))
     });
-    Task::ready(hits.take(6).collect())
+    let people = without_a_chat(chats).filter_map(|(who, home)| {
+        let (address, good) = (who.address, typed.found_in_name(&who.name)?);
+        let note = if home.is_empty() { "New chat".to_owned() } else { format!("New chat · {home}") };
+        Some(Hit::new(Icon::Compose, who.name.clone(), note, move |_, cx| begin_with(address, cx)).good(good))
+    });
+    let said = all.iter().flat_map(|chat| find_said(chat, &typed).take(MOST_FOUND).map(move |said| (chat, said)));
+    let mut said: Vec<_> = said.collect();
+    said.sort_by_key(|(_, said)| std::cmp::Reverse(said.at));
+    let said = said.into_iter().take(MOST_FOUND).map(|(chat, said)| {
+        let (id, message) = (chat.id, said.message);
+        let note = format!("Message · {}", region().ago(said.at, &now));
+        let open = move |_: &mut Window, cx: &mut App| show_message(id, Some(message), cx);
+        let mut hit = Hit::new(Icon::Comment, chat.title.clone(), note, open).good(said.good);
+        (hit.text, hit.marks) = (said.text.into(), said.marks);
+        hit
+    });
+    Task::ready(named.chain(people).chain(said).collect())
 }
+
+/// So many messages are found at once. Whoever wants an older one types more of it.
+const MOST_FOUND: usize = 50;
 
 /// What stands beside the list.
 #[derive(Clone, PartialEq)]
@@ -1018,6 +1106,31 @@ enum Beside {
     /// One from another app.
     Old(Entity<OldTalk>),
     Nothing,
+}
+
+/// Who can read a chat, and what the assistants in it do with that.
+fn who_sees_it(chat: &ChatView, cx: &mut App) -> AccessChip {
+    let mut names: Vec<String> = others(chat)
+        .map(|member| match &member.home {
+            Some(home) => format!("{} ({home})", member.name),
+            None => member.name.clone(),
+        })
+        .collect();
+    let words = match names.as_slice() {
+        [one] => format!("You and {}", first_name(one)),
+        _ => "Members".to_owned(),
+    };
+    names.insert(0, "You".into());
+    let mut facts = vec![Fact::end_to_end()];
+    if chat.ais().next().is_some() {
+        facts = vec![
+            Fact::new(Icon::Lock, "End-to-end encrypted. Only members can read it."),
+            Fact::new(Icon::Assistant, format!("{} can read it as a member.", capital(&all_called(chat)))),
+        ];
+    }
+    let usual = model_of_home(AiUse::Messages, cx).and_then(|now| now.model);
+    facts.extend(who_reads(chat, usual.as_ref()).into_iter().map(|words| Fact::new(Icon::Chip, words)));
+    AccessChip::of("chat-access", Audience::Private, listed(&names), facts).words(words)
 }
 
 impl Render for Messages {
@@ -1034,10 +1147,10 @@ impl Render for Messages {
             InTab::here(window, cx).shows(whole(spot), MESSAGES.name_here(cx), MESSAGES.icon_here(cx), window, cx);
         }
         self.is_narrow = page_width(window, cx) < wide(NARROW);
-        let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };
+        let list = if shows_list { list_room(LIST, LIST_WIDTH, window, cx) } else { 0. };
         let room = page_width(window, cx) - px(list);
-        if self.is_narrow && shows_list {
-            return div().size_full().child(self.list(window, cx).0.bg(cx.style().colors.side));
+        if self.is_alone() {
+            return div().size_full().child(self.list(window, cx).0);
         }
         // It was deleted, or somebody else signed in.
         let old = self.old.take_if(|old| !self.old_chats.read(cx).has(old.read(cx).id));
@@ -1057,10 +1170,12 @@ impl Render for Messages {
                 // One that was deleted has no name any more, and is only seen while it goes.
                 let chat = view.chat(open.read(cx).id).cloned();
                 let header = chat.map_or_else(|| Toolbar::new("").inner(), |chat| self.header(&chat, room, cx));
-                screen(header, open.clone(), cx).into_any_element()
+                // What moves in it, such as a map, is drawn again on its own.
+                let chat = open.clone().cached(StyleRefinement::default().size_full());
+                screen(header, chat, cx).into_any_element()
             }
             Beside::Nothing => {
-                let toolbar = Toolbar::new(if shows_list { "" } else { MESSAGES.name }).bare();
+                let toolbar = Toolbar::new(if shows_list { "" } else { MESSAGES.name });
                 let toolbar = if shows_list { toolbar.inner() } else { toolbar };
                 screen(toolbar, self.welcome(cx), cx).into_any_element()
             }

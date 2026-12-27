@@ -1,10 +1,11 @@
 //! Photos that go by on their own, on the whole screen.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::{App, Bounds, Context, Pixels, Task, Window, point, px, size};
 use hub_app::{StaysOn, stay_on};
 use hub_client::protocol::{PreviewSize, WallPhoto};
+use hub_tasks::Instant;
 
 use crate::{pictures::Pictures, viewer::Viewer};
 

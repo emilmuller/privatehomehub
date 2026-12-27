@@ -9,8 +9,11 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+bytes.workspace = true
+futures.workspace = true
 hub-agent.workspace = true
 hub-crypto.workspace = true
+hub-home.workspace = true
 hub-live.workspace = true
 hub-map.workspace = true
 hub-messages.workspace = true
@@ -18,6 +21,8 @@ hub-messenger.workspace = true
 hub-protocol.workspace = true
 hub-vault.workspace = true
 hub-web.workspace = true
+jiff.workspace = true
+parking_lot.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid = { workspace = true, features = ["v8"] }

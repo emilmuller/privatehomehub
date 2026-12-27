@@ -4,7 +4,7 @@
 
 use std::{io, path::Path, process::Command};
 
-use hub_setup::{Answer, ask, tell};
+use hub_setup::{Answer, ask, ask_or_cancel, tell};
 
 use crate::{NAME, drives, handing, single, welcome};
 
@@ -61,21 +61,27 @@ fn remove(quietly: bool) {
     if !hub_setup::is_installed() {
         return sorry(&format!("This isn't the installed copy of {NAME}, so nothing was removed."));
     }
-    let has_hub = hub_setup::has_hub();
-    let question = if has_hub {
-        format!(
-            "Uninstall {NAME}?\n\nThis computer also runs your home's hub. Uninstalling stops it for everyone. Your \
-             data stays on this computer and will be there if you reinstall."
-        )
-    } else {
-        format!("Uninstall {NAME}?\n\nYour data stays on your hub.")
-    };
-    if !quietly && ask(NAME, &question) == Answer::No {
-        return;
+    let mut with_hub = false;
+    if !quietly {
+        let answer = if hub_setup::has_hub() {
+            let question = "Uninstall the hub as well?\n\nThis computer runs your home's hub. Without it, nobody at home can \
+                            connect. Your data stays on this computer and will be there if you reinstall.\n\nChoose No to \
+                            uninstall only the app.";
+            let answer = ask_or_cancel(NAME, question);
+            with_hub = answer == Answer::Yes;
+            answer
+        } else {
+            let question = format!("Uninstall {NAME}?\n\nYour data stays on your hub.");
+            // Here, no is no.
+            if ask(NAME, &question) == Answer::Yes { Answer::Yes } else { Answer::Cancel }
+        };
+        if answer == Answer::Cancel {
+            return;
+        }
     }
     single::quit_other();
     drives::remove_all();
-    if let Err(error) = hub_setup::take_away() {
+    if let Err(error) = hub_setup::take_away(with_hub) {
         sorry(&format!("Some files couldn't be removed.\n\n{error}"));
     }
 }

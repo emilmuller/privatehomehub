@@ -2,14 +2,15 @@
 
 mod common;
 
-use common::{TestHub, family};
+use common::{TestHub, family, refusal};
 use hub_client::{
     Error, Session,
     protocol::{
-        Audience,
-        calendar::{EventDetails, EventStatus, When},
-        notices::{Does, Notice, PressNotice, TakeBack, Weight},
-        screens::{Act, Doing, Item, Look, Part, Screen, Touch},
+        Audience, ProblemCode,
+        calendar::{self, AgendaRequest, EventDetails, EventStatus, When},
+        notices::{Does, Notice, PressNotice, TakeBack, Thing, ThingKind, Weight},
+        screens::{Act, Doing, Form, Item, Look, Part, Screen, Touch, Widget},
+        to_dos::{Listed, NewTask, Source},
     },
 };
 use jiff::{ToSpan, ZonedDateTime};
@@ -17,7 +18,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 async fn act(session: &Session, screen: Uuid, state: &Map<String, Value>, action: &str, with: Value) -> Look {
-    let doing = Doing { action: action.into(), with: serde_json::from_value(with).unwrap(), values: Map::new() };
+    let doing = Doing { action: action.into(), with: serde_json::from_value(with).unwrap(), ..Doing::default() };
     session.screen(screen, &Touch { state: state.clone(), act: Some(doing), ..Touch::default() }).await.unwrap()
 }
 
@@ -95,6 +96,7 @@ async fn each_trip_has_a_list() {
         action: "add".into(),
         with: Map::new(),
         values: serde_json::from_value(add("PASSPORTS", None)).unwrap(),
+        ..Doing::default()
     };
     let again = anna.screen(screen, &Touch { act: Some(again), ..Touch::default() }).await.unwrap_err();
     assert!(matches!(&again, Error::Refused(problem) if problem.title == "This is already on the list"), "{again:?}");
@@ -106,7 +108,7 @@ async fn each_trip_has_a_list() {
     let again = json!({ "name": "Kyoto", "kind": "packing", "starts": on(60), "ends": null, "like": lisbon["list"] });
     let kyoto = act(&emil, screen, &nothing, "create", again).await;
     assert_eq!(items(&kyoto).iter().filter(|item| item.checked == Some(false)).count(), 3);
-    assert_eq!(names(&below(&look(&anna, screen).await, "Packing")), ["Lisbon", "Kyoto"]);
+    assert_eq!(names(&below(&look(&anna, screen).await, "Trips")), ["Lisbon", "Kyoto"]);
 
     // A trip in the calendar offers itself, and its list moves with it.
     let home = emil.calendars().await.unwrap();
@@ -124,7 +126,7 @@ async fn each_trip_has_a_list() {
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: vec![],
-        about: vec![],
+        guests: None,
         meeting: None,
     };
     emil.add_event(&trip).await.unwrap();
@@ -132,15 +134,16 @@ async fn each_trip_has_a_list() {
     trip.when = When::Days { first: on(3), last: on(3) };
     emil.add_event(&trip).await.unwrap();
     let offered = look(&anna, screen).await;
-    let trips = below(&offered, "Upcoming trips");
-    assert_eq!(names(&trips), ["Skiing"], "a dinner is not a trip");
-    let begin = with(trips[0].press.as_ref());
+    let trips = below(&offered, "Trips");
+    assert_eq!(names(&trips), ["Lisbon", "Skiing", "Kyoto"], "a dinner is not a trip");
+    assert_eq!(trips[1].end.as_deref(), Some("Create packing list"));
+    let begin = with(trips[1].press.as_ref());
     act(&anna, screen, &nothing, "begin", begin.clone()).await;
     let skiing = act(&emil, screen, &nothing, "begin", begin.clone()).await.state;
     let both = json!({ "list": skiing["list"], "like": kyoto.state["list"] });
     assert_eq!(titles(&act(&emil, screen, &skiing, "copy", both).await), ["Passports", "Sun cream", "Passports"]);
     let seen = look(&emil, screen).await;
-    let trips = below(&seen, "Packing");
+    let trips = below(&seen, "Trips");
     assert_eq!(names(&trips), ["Lisbon", "Skiing", "Kyoto"], "one list for each trip, the next one first");
     assert!(trips[1].text.as_ref().is_some_and(|text| text.ends_with("Hemsedal")), "{seen:?}");
 
@@ -150,9 +153,18 @@ async fn each_trip_has_a_list() {
     assert_ne!(hers, his);
     let own = act(&anna, hers, &nothing, "begin", begin).await.state;
     act(&anna, hers, &own, "add", json!({ "list": own["list"], "name": "A present for Emil" })).await;
-    assert_eq!(names(&below(&look(&anna, hers).await, "Packing")), ["Skiing"]);
+    let with_whom = |look: &Look, over: &str| -> Vec<String> {
+        let line = |item: &&Item| format!("{}: {}", item.title, item.text.clone().unwrap_or_default());
+        below(look, over).iter().map(line).collect()
+    };
+    let all = with_whom(&look(&anna, hers).await, "Trips");
+    assert!(
+        all.len() == 4 && all.iter().any(|line| line.starts_with("Skiing") && line.ends_with("Private")),
+        "{all:?}"
+    );
     let own_lists = look(&emil, his).await;
-    assert_eq!((names(&below(&own_lists, "Lists")), below(&own_lists, "Packing").len()), (vec!["Tasks"], 0));
+    let lists = ["Tasks: Private", "Chores: Everyone at home", "Shopping: Everyone at home"];
+    assert_eq!((with_whom(&own_lists, "Lists"), below(&own_lists, "Trips").len()), (lists.map(String::from).into(), 3));
     assert!(emil.screen(hers, &Touch::default()).await.is_err(), "nobody else gets there");
     let seen = act(&emil, screen, &own, "add", add("Umbrella", None)).await;
     assert!(!format!("{seen:?}").contains("present"));
@@ -160,7 +172,152 @@ async fn each_trip_has_a_list() {
     // Deleting a list takes its things along.
     let gone = json!({ "id": lisbon["list"] });
     let left = act(&emil, screen, &lisbon, "drop", gone).await;
-    assert_eq!(names(&below(&left, "Packing")), ["Skiing", "Kyoto"]);
+    assert_eq!(names(&below(&left, "Trips")), ["Skiing", "Kyoto"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_page_has_everything_that_somebody_has_to_do() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let page = to_do(&emil).await;
+    let (home, own) = (page.id, page.mine().unwrap());
+    let everything = page.everything.unwrap();
+    assert_eq!((everything.id, everything.name.as_str()), (own, "My tasks"));
+    let nothing = Map::new();
+    let today = ZonedDateTime::now().date();
+    let annas = anna.me().await.unwrap().person.id;
+    act(&anna, home, &nothing, "add", json!({ "name": "Fix the fence", "due": today })).await;
+    act(&anna, home, &nothing, "add", json!({ "name": "Water the plants", "due": today, "who": annas })).await;
+    let added = json!({ "name": "Buy a present for Anna", "due": today.tomorrow().unwrap() });
+    act(&emil, own, &nothing, "add", added).await;
+    let seen = look(&emil, own).await;
+    assert_eq!(names(&below(&seen, "Today")), ["Fix the fence"], "Anna does the plants herself");
+    assert_eq!(names(&below(&seen, "Next 7 days")), ["Buy a present for Anna"]);
+    let fence = below(&seen, "Today")[0].text.clone();
+    assert_eq!(fence.as_deref(), Some("Chores · Everyone at home · Not assigned to anyone"));
+
+    // Presses the way an app does, so everything happens where the task is.
+    let press = async |act: &Act| {
+        let Act::Run { action, with, at, shares: None, .. } = act else { panic!("{act:?}") };
+        let doing = Doing { action: action.clone(), with: with.clone(), at: *at, ..Doing::default() };
+        emil.screen(own, &Touch { act: Some(doing), ..Touch::default() }).await.unwrap()
+    };
+    let fence = below(&seen, "Today")[0].clone();
+    let seen = press(fence.check.as_ref().unwrap()).await;
+    assert_eq!(below(&seen, "Today")[0].checked, Some(true));
+    let done = "select e.name from to_dos t join entities e on e.id = t.done_by where t.name = 'Fix the fence'";
+    let done: String = sqlx::query_scalar(done).fetch_one(&mut hub.home().await).await.unwrap();
+    assert_eq!(done, emil.me().await.unwrap().person.name);
+    let delete = fence.buttons.iter().find(|button| button.label == "Delete").unwrap();
+    let seen = press(&delete.press).await;
+    assert!(below(&seen, "Today").is_empty() && seen.say.as_deref() == Some("“Fix the fence” deleted"), "{seen:?}");
+    let seen = press(delete.undo.as_ref().unwrap()).await;
+    assert_eq!(names(&below(&seen, "Today")), ["Fix the fence"]);
+
+    // Whoever picks a list picks who sees it.
+    let form = seen.parts.iter().find_map(|part| match part {
+        Part::Form(form) => Some(form),
+        _ => None,
+    });
+    let lists = &form.unwrap().fields.iter().find(|field| field.name == "list").unwrap().options;
+    let lists: Vec<_> = lists.iter().map(|list| (list.label.as_str(), list.at, list.value.clone())).collect();
+    let [("Tasks (Private)", None, mine), ("Chores (Everyone at home)", Some(Audience::Home), chores), _] = &lists[..]
+    else {
+        panic!("{lists:?}")
+    };
+    // A new task can go there from the private list as well, and which list that is, is nothing for others.
+    let state = json!({ "list": mine }).as_object().unwrap().clone();
+    let on_list = emil.screen(own, &Touch { state, ..Touch::default() }).await.unwrap();
+    let adds = |part: &Part| matches!(part, Part::Form(Form { done: Act::Run { with, .. }, .. }) if with.is_empty());
+    assert!(on_list.parts.iter().any(adds), "{on_list:?}");
+    let values = json!({ "name": "Call the plumber", "list": chores, "due": today });
+    let add = Doing {
+        action: "add".into(),
+        values: serde_json::from_value(values).unwrap(),
+        at: Some(Audience::Home),
+        ..Doing::default()
+    };
+    emil.screen(own, &Touch { act: Some(add), ..Touch::default() }).await.unwrap();
+    let seen = look(&anna, home).await;
+    assert_eq!(names(&below(&seen, "Today")), ["Fix the fence", "Water the plants", "Call the plumber"]);
+    assert!(!format!("{seen:?}").contains("present"));
+    // A new list opens right away, wherever it is.
+    let made = json!({ "name": "Party", "kind": "shopping", "seen_by": "home" });
+    let doing = Doing {
+        action: "create".into(),
+        values: serde_json::from_value(made).unwrap(),
+        at: Some(Audience::Home),
+        ..Doing::default()
+    };
+    let seen = emil.screen(own, &Touch { act: Some(doing), ..Touch::default() }).await.unwrap();
+    assert!(seen.state["list"].is_string() && format!("{:?}", seen.parts).contains("Party"), "{seen:?}");
+    assert_eq!(names(&below(&look(&anna, home).await, "Lists")), ["Chores", "Shopping", "Party"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_leads_back_to_what_it_is_about() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let own = to_do(&emil).await.mine().unwrap();
+    let today = ZonedDateTime::now().date();
+    let lists = emil.task_lists().await.unwrap();
+    let named: Vec<_> = lists.iter().map(|list| (list.name.as_str(), list.audience)).collect();
+    assert_eq!(named, [("Tasks", Audience::Private), ("Chores", Audience::Home), ("Shopping", Audience::Home)]);
+
+    // The photo is only Emil's, so the family sees what to do and not why.
+    let me = emil.me().await.unwrap().person;
+    let photo = Thing::new(ThingKind::File, Uuid::now_v7());
+    let source = |audience| Some(Source { thing: photo.clone(), title: "Broken gate.jpg".into(), audience });
+    let gate = NewTask {
+        name: " Fix the gate ".into(),
+        due: Some(today.checked_add(30.days()).unwrap()),
+        notes: "The hinge is 40 mm".into(),
+        list: Some(lists[1].id),
+        who: Some(me.id),
+        source: source(Audience::Private),
+        ..NewTask::default()
+    };
+    let id = emil.add_task(&gate).await.unwrap();
+    let [listed] = &emil.tasks_of(&photo).await.unwrap()[..] else { panic!("one") };
+    assert_eq!((listed.id, listed.task.name.as_str(), listed.list.as_str()), (id, "Fix the gate", "Chores"));
+    assert_eq!((listed.audience, listed.is_found), (Audience::Home, false));
+    assert_eq!(anna.tasks_of(&photo).await.unwrap(), []);
+    let count = "select count(*) from to_do_sources";
+    assert_eq!(sqlx::query_scalar::<_, i64>(count).fetch_one(&mut hub.home().await).await.unwrap(), 0);
+
+    // What everyone can open, everyone sees at the task. Nobody else hears of what is on a private list.
+    let hinge = NewTask { name: "Buy a hinge".into(), source: source(Audience::Home), ..NewTask::default() };
+    let paint = NewTask { name: "Paint the gate".into(), list: Some(lists[1].id), ..hinge.clone() };
+    emil.add_task(&hinge).await.unwrap();
+    emil.add_task(&paint).await.unwrap();
+    let names_of = |tasks: Vec<Listed>| tasks.into_iter().map(|one| one.task.name).collect::<Vec<_>>();
+    assert_eq!(names_of(anna.tasks_of(&photo).await.unwrap()), ["Paint the gate"]);
+    assert_eq!(names_of(emil.tasks_of(&photo).await.unwrap()).len(), 3);
+
+    // On somebody's own page it is there although nothing of it is due soon, with the way back.
+    let seen = look(&emil, own).await;
+    let later = below(&seen, "Later");
+    assert!(names(&later).contains(&"Buy a hinge"), "{:?}", names(&later));
+    let tag = later.iter().find(|item| item.title == "Buy a hinge").unwrap().tags.first().unwrap();
+    assert_eq!((tag.text.as_str(), tag.press.is_some()), ("Broken gate.jpg", true));
+    let gate = later.iter().find(|item| item.title == "Fix the gate").unwrap();
+    assert_eq!(gate.person, None, "what is there is for whoever looks at it");
+    let paint = later.iter().find(|item| item.title == "Paint the gate").unwrap();
+    let text = paint.text.as_deref().unwrap_or_default();
+    assert!(text.contains("Not assigned to anyone"), "{text}");
+
+    // Only those who see a task can change it.
+    let secret = emil.tasks_of(&photo).await.unwrap().into_iter().find(|one| one.audience == Audience::Private);
+    let secret = secret.unwrap().id;
+    assert_eq!(refusal(anna.tick_task(secret, true).await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(refusal(anna.take_back_task(secret).await.unwrap_err()), ProblemCode::NotFound);
+    anna.tick_task(id, true).await.unwrap();
+    let done: Vec<_> = emil.tasks_of(&photo).await.unwrap().into_iter().filter(|one| one.task.is_done).collect();
+    assert_eq!(names_of(done), ["Fix the gate"]);
+    assert_eq!(names_of(emil.tasks_of(&photo).await.unwrap()).len(), 3);
+    let stranger = NewTask { list: Some(Uuid::now_v7()), ..hinge };
+    assert_eq!(refusal(emil.add_task(&stranger).await.unwrap_err()), ProblemCode::NotFound);
+    hub.running.stop().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -175,7 +332,7 @@ async fn tasks_repeat_and_shopping_comes_back() {
     let lists = below(&first, "Lists");
     assert_eq!(names(&lists), ["Chores", "Shopping"]);
     let list = |place: usize| match &lists[place].press {
-        Some(Act::Set(state)) => state["list"].clone(),
+        Some(Act::Set { to, .. }) => to["list"].clone(),
         other => panic!("{other:?}"),
     };
     let (chores, shopping) = (list(0), list(1));
@@ -238,6 +395,95 @@ async fn tasks_repeat_and_shopping_comes_back() {
     assert_eq!((glance.big.as_str(), glance.small.as_str()), ("1 to do", "3 to buy"));
 }
 
+/// What a widget shows, after doing something there.
+async fn on_widget(session: &Session, widget: &Widget, act: Option<Doing>) -> Look {
+    let touch = Touch { act, widget: Some(widget.id.clone()), ..Touch::default() };
+    session.screen(widget.screen, &touch).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_list_is_a_widget() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let page = to_do(&emil).await;
+    let (screen, own) = (page.id, page.mine().unwrap());
+    let nothing = Map::new();
+    let today = ZonedDateTime::now().date();
+    let on = |days: i32| today.saturating_add(days.days());
+    let trip = json!({ "name": "Lisbon", "kind": "packing", "starts": on(20), "ends": on(24) });
+    act(&anna, screen, &nothing, "create", trip).await;
+    let past = json!({ "name": "Oslo", "kind": "packing", "starts": on(-20), "ends": on(-18) });
+    act(&anna, screen, &nothing, "create", past).await;
+
+    // The shared ones first, then what is only their own. A trip that is over needs none.
+    let widgets = emil.widgets().await.unwrap();
+    let known: Vec<_> = widgets.iter().map(|one| (one.name.as_str(), one.screen, one.audience)).collect();
+    let (home, private) = (Audience::Home, Audience::Private);
+    let expected = [
+        ("Shopping", screen, home),
+        ("Chores", screen, home),
+        ("Lisbon", screen, home),
+        ("My tasks", own, private),
+        ("Tasks", own, private),
+    ];
+    assert_eq!(known, expected);
+    let [shopping, chores, _, mine, _] = &*widgets else { unreachable!() };
+    assert_eq!((shopping.icon.as_str(), &shopping.open["list"]), ("cart", &json!(shopping.id)));
+    assert!(shopping.about.ends_with("Everyone at home can see this list."), "{}", shopping.about);
+    assert_eq!(anna.widgets().await.unwrap()[3].screen, to_do(&anna).await.mine().unwrap(), "she has her own");
+
+    // Adding and checking off happens right there.
+    let empty = on_widget(&emil, shopping, None).await;
+    assert!(matches!(&empty.parts[0], Part::Empty { title, .. } if title == "No items"), "{empty:?}");
+    let adds = |look: &Look, name: &str| {
+        let form = look.parts.iter().find_map(|part| if let Part::Form(form) = part { Some(form) } else { None });
+        let Some(Act::Run { action, with, .. }) = form.map(|form| form.done.clone()) else { panic!("{look:?}") };
+        let values = Map::from_iter([("name".to_owned(), name.into())]);
+        Some(Doing { action, with, values, ..Doing::default() })
+    };
+    let runs = |act: Option<&Act>| match act {
+        Some(Act::Run { action, with, at, .. }) => {
+            Some(Doing { action: action.clone(), with: with.clone(), at: *at, ..Doing::default() })
+        }
+        other => panic!("{other:?}"),
+    };
+    let two = on_widget(&emil, shopping, adds(&empty, "milk, eggs")).await;
+    assert_eq!(titles(&two), ["Milk", "Eggs"]);
+    let milk = items(&two)[0].clone();
+    let one = on_widget(&anna, shopping, runs(milk.check.as_ref())).await;
+    assert_eq!(titles(&one), ["Eggs"], "what is bought is gone");
+    let two = on_widget(&anna, shopping, runs(milk.uncheck.as_ref())).await;
+    assert_eq!(titles(&two), ["Milk", "Eggs"], "and it comes back where it was");
+
+    // What repeats moves on, and back.
+    let bins = json!({ "list": chores.id, "name": "Bins", "due": today, "repeat": every("WEEKLY") });
+    act(&emil, screen, &nothing, "add", bins).await;
+    act(&emil, screen, &nothing, "add", json!({ "list": chores.id, "name": "Fix the bike" })).await;
+    let before = on_widget(&emil, chores, None).await;
+    assert_eq!(titles(&before), ["Bins", "Fix the bike"]);
+    let bins = items(&before)[0].clone();
+    let after = on_widget(&emil, chores, runs(bins.check.as_ref())).await;
+    assert_eq!(titles(&after), ["Fix the bike", "Bins"], "nobody has to do it before next week");
+    let again = on_widget(&emil, chores, runs(bins.uncheck.as_ref())).await;
+    assert_eq!(items(&again), items(&before));
+
+    // Everything that somebody has to do, wherever it is, and what they add there is on their own list.
+    let all = on_widget(&emil, mine, None).await;
+    assert_eq!(titles(&all), ["Bins"]);
+    let all = on_widget(&emil, mine, adds(&all, "Call the bank")).await;
+    assert_eq!(titles(&all), ["Bins", "Call the bank"]);
+    let bins = items(&all)[0].clone();
+    let all = on_widget(&emil, mine, runs(bins.check.as_ref())).await;
+    assert_eq!(titles(&all), ["Bins", "Call the bank"]);
+    assert_ne!(items(&all)[0].tags, bins.tags, "it is due next week now");
+    assert_eq!(titles(&on_widget(&anna, &anna.widgets().await.unwrap()[3], None).await), ["Bins"]);
+
+    // Once the list is gone, there is nothing to see, and nothing to choose.
+    act(&emil, screen, &nothing, "drop", json!({ "id": shopping.id })).await;
+    assert_eq!(on_widget(&emil, shopping, None).await.parts, []);
+    assert!(!emil.widgets().await.unwrap().iter().any(|one| one.name == "Shopping"));
+}
+
 fn every(often: &str) -> Value {
     json!({ "type": "rule", "rule": format!("FREQ={often}") })
 }
@@ -284,7 +530,7 @@ async fn people_take_turns() {
     let seen = act(&emil, screen, &nothing, "change", changed.clone()).await;
     let item = &below(&seen, "Today")[0];
     assert_eq!(item.person.as_ref(), Some(&his.name), "whose turn it is");
-    assert!(item.text.as_ref().unwrap().ends_with("take turns"), "{item:?}");
+    assert!(item.text.as_ref().unwrap().ends_with("Next time: Anna"), "{item:?}");
 
     // Whoever did it the longest ago is next, also after somebody has stepped in.
     let tick = async |session: &Session| {
@@ -322,13 +568,122 @@ async fn people_take_turns() {
 
     // Who did what.
     let chores = below(&look(&emil, screen).await, "Lists")[0].press.clone();
-    let Some(Act::Set(mut state)) = chores else { panic!("{chores:?}") };
+    let Some(Act::Set { to: mut state, .. }) = chores else { panic!("{chores:?}") };
     state.insert("past".into(), json!(true));
     let past = emil.screen(screen, &Touch { state, ..Touch::default() }).await.unwrap();
     assert_eq!(
         items(&past).iter().map(|item| item.person.clone().unwrap()).collect::<Vec<_>>(),
         [&*hers.name, &*his.name, &*his.name]
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn people_share_a_task_the_way_they_choose() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let page = to_do(&emil).await;
+    let (screen, own) = (page.id, page.mine().unwrap());
+    let nothing = Map::new();
+    let today = ZonedDateTime::now().date();
+    let on = |days: i32| today.saturating_add(days.days());
+    let (his, hers) = (emil.me().await.unwrap().person, anna.me().await.unwrap().person);
+    let now = async |name: &str| -> (String, Option<Uuid>, Uuid) {
+        let query = "select coalesce(due::text, ''), who, id from to_dos where name = $1 and repeat_of is null";
+        sqlx::query_as(query).bind(name).fetch_one(&mut hub.home().await).await.unwrap()
+    };
+
+    // From somebody's own page, everything about a task is said where it is added, and it goes where the others see it.
+    let form = |look: &Look| {
+        let form =
+            look.parts.iter().find_map(|part| if let Part::Form(form) = part { Some(form.clone()) } else { None });
+        form.unwrap()
+    };
+    let adding = form(&look(&emil, own).await);
+    let kinds: Vec<_> = adding.fields.iter().map(|field| field.name.as_str()).collect();
+    assert_eq!(kinds, ["name", "list", "people", "turns", "due", "repeat"]);
+    let people = &adding.fields[2].options;
+    assert_eq!((people[0].label.as_str(), people[0].at), (his.name.as_str(), None), "whoever adds it comes first");
+    assert_eq!((people[1].label.as_str(), people[1].at), (hers.name.as_str(), Some(Audience::Home)));
+    let shopping = adding.fields[1].options.iter().find(|list| list.label.starts_with("Shopping")).unwrap();
+    assert!(shopping.words.iter().any(|word| word == "milk"));
+    let chores = adding.fields[1].options.iter().find(|list| list.label.starts_with("Chores")).unwrap();
+    assert_eq!((chores.at, chores.words.len()), (Some(Audience::Home), 0));
+    let add = async |name: &str, turns: &str| {
+        let values = json!({
+            "name": name, "list": chores.value, "people": [his.id, hers.id], "turns": turns, "due": today, "repeat": every("WEEKLY"),
+        });
+        let values = serde_json::from_value(values).unwrap();
+        let doing = Doing { action: "add".into(), values, at: chores.at, ..Doing::default() };
+        emil.screen(own, &Touch { act: Some(doing), ..Touch::default() }).await.unwrap();
+        now(name).await.2
+    };
+
+    // Exactly every other week, whoever steps in.
+    let bins = add("Bins", "fixed").await;
+    assert_eq!(now("Bins").await.1, Some(his.id));
+    act(&anna, screen, &nothing, "take", json!({ "id": bins, "who": hers.id })).await;
+    act(&anna, screen, &nothing, "tick", json!({ "id": bins, "done": true })).await;
+    assert_eq!(now("Bins").await, (on(7).to_string(), Some(hers.id), bins), "it was his turn, so hers is next");
+    act(&anna, screen, &nothing, "skip", json!({ "id": bins })).await;
+    assert_eq!(now("Bins").await, (on(14).to_string(), Some(his.id), bins), "a skipped week is somebody's week, too");
+    // Two weeks that nobody did anything are two turns.
+    let late = "update to_dos set due = due - 28, first_due = first_due - 28 where name = 'Bins' and repeat_of is null";
+    sqlx::raw_sql(late).execute(&mut hub.home().await).await.unwrap();
+    is_in_activity(&hub, "Rescheduled a missed task: Bins").await;
+    assert_eq!(now("Bins").await, (today.to_string(), Some(his.id), bins));
+
+    // Fair is whoever did it the longest ago.
+    let floor = add("Floor", "fair").await;
+    act(&anna, screen, &nothing, "take", json!({ "id": floor, "who": hers.id })).await;
+    act(&anna, screen, &nothing, "tick", json!({ "id": floor, "done": true })).await;
+    assert_eq!(now("Floor").await.1, Some(his.id));
+
+    // Together it is everyone's each time, also for the rule that looks for what has nobody.
+    let garden = add("Garden", "together").await;
+    let seen = look(&emil, screen).await;
+    let item = below(&seen, "Today").into_iter().find(|item| item.title == "Garden").unwrap().clone();
+    assert_eq!((item.people.len(), item.person), (2, None));
+    assert!(item.text.unwrap().ends_with(" together"));
+    act(&anna, screen, &nothing, "tick", json!({ "id": garden, "done": true })).await;
+    assert_eq!(now("Garden").await, (on(7).to_string(), None, garden));
+
+    // Everybody can see in the calendar whose week it is.
+    let calendars = emil.calendars().await.unwrap();
+    let plans = calendars.iter().find(|one| one.details.name == "To-do" && one.audience == Audience::Home).unwrap();
+    let time_zone = hub_client::time_zone();
+    let request = AgendaRequest { from: today, to: on(21), time_zone, calendars: vec![plans.id] };
+    let agenda = emil.agenda(&request).await.unwrap().occurrences;
+    let whose = |name: &str| -> Vec<Vec<Uuid>> {
+        let times = agenda.iter().filter(|one| one.title == name && one.look != calendar::Look::Task { done: true });
+        times.map(|one| one.people.iter().map(|person| person.person).collect()).collect()
+    };
+    assert_eq!(whose("Bins"), [[his.id], [hers.id], [his.id]]);
+    assert_eq!(whose("Garden").last().map(Vec::len), Some(2));
+    let query = "select name, turns, turn_of from to_dos where repeat_of is null order by name";
+    let all: Vec<(String, String, Option<Uuid>)> =
+        sqlx::query_as(query).fetch_all(&mut hub.home().await).await.unwrap();
+    let all: Vec<_> = all.iter().map(|(name, turns, of)| (name.as_str(), turns.as_str(), *of)).collect();
+    assert_eq!(all, [("Bins", "fixed", None), ("Floor", "fair", None), ("Garden", "together", None)]);
+
+    // The first task for everyone makes a list for it.
+    let known = add("Hall", "fair").await;
+    act(&emil, screen, &nothing, "drop", json!({ "id": chores.value })).await;
+    let lists = form(&look(&emil, own).await).fields[1].options.clone();
+    let first = lists.iter().find(|list| list.label == "Tasks (Everyone at home)").unwrap();
+    let values = json!({ "name": "Windows", "list": first.value, "people": [known, hers.id] });
+    let values = serde_json::from_value(values).unwrap();
+    let doing = Doing { action: "add".into(), values, at: first.at, ..Doing::default() };
+    emil.screen(own, &Touch { act: Some(doing), ..Touch::default() }).await.unwrap();
+    assert_eq!(now("Windows").await.1, Some(hers.id), "only those who are known there");
+
+    // What is bought is cut into its parts.
+    let list = json!({ "list": shopping.value, "name": "Buy milk, eggs and bread, mac and cheese" });
+    act(&emil, screen, &nothing, "add", list).await;
+    let bought = "select name from to_dos where list = $1::uuid order by created_at, name";
+    let bought: Vec<String> =
+        sqlx::query_scalar(bought).bind(&shopping.value).fetch_all(&mut hub.home().await).await.unwrap();
+    assert_eq!(bought.len(), 4, "{bought:?}");
+    assert!(bought.iter().any(|name| name == "Mac and cheese") && bought.iter().any(|name| name == "Bread"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -440,7 +795,7 @@ async fn a_newer_hub_moves_the_former_pages_into_one() {
     let seen = look(&emil, id).await;
     assert_eq!(names(&below(&seen, "Lists")), ["Chores", "Shopping"]);
     assert_eq!(below(&seen, "Lists")[0].end.as_deref(), Some("1"));
-    assert_eq!(below(&seen, "Packing")[0].end.as_deref(), Some("1 of 1"));
+    assert_eq!(below(&seen, "Trips")[0].end.as_deref(), Some("1 of 1"));
     let left: Option<String> =
         sqlx::query_scalar("select coalesce(to_regclass('chores'), to_regclass('packing_items'))::text")
             .fetch_one(&mut hub.home().await)
@@ -474,7 +829,7 @@ async fn former_pages_beside_the_new_one_move_as_well() {
     let seen = look(&emil, id).await;
     assert_eq!(names(&below(&seen, "Lists")), ["Chores", "Shopping"]);
     assert_eq!(below(&seen, "Lists")[0].end.as_deref(), Some("1"));
-    assert_eq!(below(&seen, "Packing")[0].end.as_deref(), Some("1 of 1"));
+    assert_eq!(below(&seen, "Trips")[0].end.as_deref(), Some("1 of 1"));
     drop(hub);
 }
 
@@ -518,6 +873,31 @@ async fn what_somebody_changed_stays_as_it_is() {
     drop(hub);
 }
 
+/// The search and the wiki know a task, and not its list.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_that_somebody_looks_for_is_on_its_list() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let screen = to_do(&emil).await.id;
+    let mut last = None;
+    for (list, name) in [("House", "Bins"), ("Garden", "Rake")] {
+        let made = act(&emil, screen, &Map::new(), "create", json!({ "name": list, "kind": "tasks" })).await;
+        last = Some(act(&emil, screen, &made.state, "add", json!({ "list": made.state["list"], "name": name })).await);
+    }
+    let last = last.unwrap();
+    let rake = with(items(&last)[0].check.as_ref())["id"].clone();
+    assert_eq!(emil.screen_showing(rake.as_str().unwrap().parse().unwrap()).await.unwrap(), Some(screen));
+
+    let at = async |state: Value| {
+        let state = state.as_object().unwrap().clone();
+        emil.screen(screen, &Touch { state, ..Touch::default() }).await.unwrap()
+    };
+    assert_eq!(at(json!({ "task": rake })).await.parts, last.parts);
+    // From there they can go back to all lists.
+    let all = at(json!({ "task": rake, "list": null })).await;
+    assert!(titles(&all).contains(&"House"), "{all:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn what_was_deleted_can_be_put_back() {
     let hub = TestHub::start().await;
@@ -542,4 +922,197 @@ async fn what_was_deleted_can_be_put_back() {
 
     let back = act(&emil, screen, &made.state, "restore", with(delete.undo.as_ref())).await;
     assert_eq!(back.parts, before.parts, "it is where it was, with its day and how often it repeats");
+}
+
+/// A task as the hub has it now: when it is due, who does it, and what being away did to it.
+type Now = (Option<String>, Option<Uuid>, Option<String>);
+
+#[tokio::test(flavor = "multi_thread")]
+async fn being_away_pauses_tasks_and_passes_them_on() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let page = to_do(&emil).await;
+    let (screen, own, her_own) = (page.id, page.mine().unwrap(), to_do(&anna).await.mine().unwrap());
+    let nothing = Map::new();
+    let today = ZonedDateTime::now().date();
+    let on = |days: i32| today.saturating_add(days.days());
+    let (his, hers) = (emil.me().await.unwrap().person.id, anna.me().await.unwrap().person.id);
+    let leo = emil.add_person("Leo").await.unwrap().id;
+    emil.look_after(leo, vec![his, hers]).await.unwrap();
+
+    let after_done = json!({ "type": "rule", "rule": "FREQ=WEEKLY", "after_done": true });
+    for (name, days, repeat, people) in [
+        ("Clean the bathroom", 4, every("WEEKLY"), json!([his, hers])),
+        ("Take out the bins", 5, every("WEEKLY"), json!([])),
+        ("Water the plants", 6, every("WEEKLY"), json!([])),
+        ("Pay the rent", 5, every("MONTHLY"), json!([his])),
+        ("Vacuum", 3, after_done, json!([])),
+        ("Tidy the room", 4, every("WEEKLY"), json!([leo])),
+    ] {
+        let task = json!({ "name": name, "due": on(days), "repeat": repeat, "people": people });
+        act(&emil, screen, &nothing, "add", task).await;
+    }
+    // There is only one of each of these, and only one says what kind of task it is.
+    for (name, days) in [("Clean the oven", 7), ("Clear out the attic", 8)] {
+        act(&emil, screen, &nothing, "add", json!({ "name": name, "due": on(days) })).await;
+    }
+    act(&emil, own, &nothing, "add", json!({ "name": "Water my orchid", "due": on(5), "repeat": every("WEEKLY") }))
+        .await;
+
+    let now = async |name: &str| -> Now {
+        let query = "select due::text, who, away->>'did' from to_dos where name = $1 and done_at is null";
+        sqlx::query_as(query).bind(name).fetch_optional(&mut hub.home().await).await.unwrap().unwrap_or_default()
+    };
+    // The hub looks at the calendar by itself, so it takes a moment.
+    let settles = async |name: &str, due: i32, who: Option<Uuid>, did: Option<&str>| {
+        let wanted: Now = (Some(on(due).to_string()), who, did.map(str::to_owned));
+        for _ in 0..100 {
+            if now(name).await == wanted {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let known = "select string_agg(concat_ws(' ', title, starts_on, back_on, counts, person), '; ') from absences";
+        let known: Option<String> = sqlx::query_scalar(known).fetch_one(&mut hub.home().await).await.unwrap();
+        panic!("{name}: {:?} and not {wanted:?}, while away are {known:?}", now(name).await);
+    };
+    let calendars = emil.calendars().await.unwrap();
+    let family = calendars.iter().find(|one| one.details.name == "Family").unwrap().id;
+    let private = calendars.iter().find(|one| one.details.name == "Personal").unwrap().id;
+    let plan = |calendar: Uuid, title: &str, (first, last): (i32, i32), people: &[Uuid]| EventDetails {
+        calendar,
+        title: title.into(),
+        when: When::Days { first: on(first), last: on(last) },
+        repeat: None,
+        location: String::new(),
+        notes: String::new(),
+        color: None,
+        icon: None,
+        busy: true,
+        status: EventStatus::Confirmed,
+        reminders: vec![],
+        people: people
+            .iter()
+            .map(|person| calendar::Participant { person: *person, reply: calendar::Reply::Yes })
+            .collect(),
+        guests: None,
+        meeting: None,
+    };
+
+    // Nobody says anything to the page. The trip is in the calendar, and that is enough.
+    let trip = emil.add_event(&plan(family, "Holiday in Spain", (3, 12), &[his, hers])).await.unwrap();
+    settles("Clean the bathroom", 18, Some(his), Some("waits")).await;
+    settles("Take out the bins", 2, None, Some("before")).await;
+    settles("Water the plants", 2, None, Some("before")).await;
+    settles("Vacuum", 13, None, Some("waits")).await;
+    settles("Tidy the room", 18, Some(leo), Some("waits")).await;
+    settles("Pay the rent", 5, Some(his), None).await;
+    settles("Clean the oven", 13, None, Some("waits")).await;
+    settles("Clear out the attic", 8, None, None).await;
+    let help = "Find someone for “Water the plants”";
+    settles(help, 0, None, Some("ask")).await;
+    is_in_activity(&hub, "Paused 4 tasks because someone is away: Vacuum, Clean the bathroom, Tidy the room, Clean the oven. Moved 2 tasks to before a trip: Take out the bins, Water the plants").await;
+
+    // Everybody sees why, and can have it back.
+    let seen = look(&anna, her_own).await;
+    let find = |look: &Look, name: &str| {
+        items(look).into_iter().find(|item| item.title == name && item.checked == Some(false)).cloned().unwrap()
+    };
+    let text = |look: &Look, name: &str| find(look, name).text.unwrap_or_default();
+    let paused = text(&seen, "Vacuum");
+    assert!(paused.starts_with("Paused until ") && paused.contains(", everyone is away"), "{paused}");
+    assert!(text(&seen, "Take out the bins").starts_with("Do it before you leave on "));
+    let trips = below(&seen, "Trips");
+    assert_eq!(names(&trips), ["Holiday in Spain"]);
+    assert_eq!(trips[0].end.as_deref(), Some("Create packing list"));
+    assert!(trips[0].text.as_ref().unwrap().ends_with("4 tasks paused · 2 tasks due before leaving"), "{trips:?}");
+    let vacuum = find(&seen, "Vacuum");
+    let keep = vacuum.buttons.iter().find(|button| button.label == "Keep as planned").unwrap();
+    act(&anna, screen, &nothing, "keep", with(Some(&keep.press))).await;
+    settles("Vacuum", 3, None, None).await;
+    act(&anna, screen, &nothing, "restore", with(keep.undo.as_ref())).await;
+    settles("Vacuum", 13, None, Some("waits")).await;
+    // What could have to be done by then stays, and somebody can say that it waits as well.
+    let attic = find(&seen, "Clear out the attic");
+    assert!(attic.text.as_ref().unwrap().starts_with("Everyone is away on "), "{attic:?}");
+    let wait = attic.buttons.iter().find(|button| button.label == "Pause until someone's back").unwrap();
+    act(&anna, screen, &nothing, "wait", with(Some(&wait.press))).await;
+    settles("Clear out the attic", 14, None, Some("waits")).await;
+    act(&anna, screen, &nothing, "restore", with(wait.undo.as_ref())).await;
+    settles("Clear out the attic", 8, None, None).await;
+    // Whoever plans something for a day of the trip means that day.
+    act(&anna, screen, &nothing, "add", json!({ "name": "Clean the cabin", "due": on(9) })).await;
+    settles("Clean the cabin", 9, None, None).await;
+
+    // What was done before they leave waits until they are back, and there is no heap of what was missed.
+    let bins = with(find(&seen, "Take out the bins").check.as_ref());
+    act(&anna, screen, &nothing, "tick", bins).await;
+    // It was only today, so it is not needed twice.
+    settles("Take out the bins", 19, None, Some("waits")).await;
+
+    // All of it goes back with one press, and once more.
+    let all = with(Some(&trips[0].buttons[0].press));
+    let planned = act(&anna, screen, &nothing, "during", all.clone()).await;
+    assert_eq!(planned.say.as_deref(), Some("Tasks go on as planned during “Holiday in Spain”"));
+    assert_eq!(now("Clean the bathroom").await, (Some(on(4).to_string()), Some(his), None));
+    assert_eq!(now("Water the plants").await, (Some(on(6).to_string()), None, None));
+    assert_eq!(now(help).await, (None, None, None));
+    let seen = look(&anna, her_own).await;
+    assert!(below(&seen, "Trips")[0].text.as_ref().unwrap().ends_with("Tasks go on as planned"));
+    // The hub looks at the calendar again and leaves it like that.
+    let mut details = plan(family, "Two weeks of holiday", (3, 12), &[his, hers]);
+    let edit = |version: i64, details: &EventDetails| calendar::EditEvent {
+        version,
+        scope: calendar::Scope::All,
+        original: None,
+        undo: None,
+        details: details.clone(),
+        attachments: Default::default(),
+    };
+    let trip = emil.change_event(trip.id, &edit(trip.version, &details)).await.unwrap();
+    for _ in 0..100 {
+        if below(&look(&anna, her_own).await, "Trips")[0].title == details.title {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(now("Clean the bathroom").await, (Some(on(4).to_string()), Some(his), None));
+    let again = with(Some(&below(&look(&anna, her_own).await, "Trips")[0].buttons[0].press));
+    act(&anna, screen, &nothing, "during", again).await;
+    settles("Clean the bathroom", 18, Some(his), Some("waits")).await;
+
+    // Only one of them goes after all, so the other one does it, and what is for anybody goes on.
+    details.people.pop();
+    let trip = emil.change_event(trip.id, &edit(trip.version, &details)).await.unwrap();
+    settles("Clean the bathroom", 4, Some(hers), Some("passed")).await;
+    settles("Water the plants", 6, None, None).await;
+    let seen = look(&anna, her_own).await;
+    assert!(text(&seen, "Clean the bathroom").starts_with("You do it this time, Emil is away · "), "{seen:?}");
+    assert_eq!(now(help).await, (None, None, None));
+    // It was his turn, so it is his again once he is back.
+    let bathroom = with(find(&seen, "Clean the bathroom").check.as_ref());
+    act(&anna, screen, &nothing, "tick", bathroom).await;
+    settles("Clean the bathroom", 11, Some(hers), Some("passed")).await;
+    emil.delete_event(trip.id, &calendar::DeleteEvent::default()).await.unwrap();
+    settles("Clean the bathroom", 11, Some(his), None).await;
+
+    // Whoever is ill does nothing either, and nobody else hears of a trip that only one of them knows.
+    emil.add_event(&plan(family, "Emil is ill", (10, 12), &[his])).await.unwrap();
+    settles("Clean the bathroom", 11, Some(hers), Some("passed")).await;
+    assert!(text(&look(&anna, her_own).await, "Clean the bathroom").contains("Emil isn't well"));
+    emil.add_event(&plan(private, "Surprise trip", (1, 8), &[])).await.unwrap();
+    let mut mine = None;
+    for _ in 0..100 {
+        mine = Some(look(&emil, own).await);
+        if text(mine.as_ref().unwrap(), "Water my orchid").starts_with("Do it before you leave") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(text(&mine.unwrap(), "Water my orchid").starts_with("Do it before you leave tomorrow"));
+    assert_eq!(now("Take out the bins").await.2, None);
+    let known = "select exists (select from absences where title like 'Surprise%')";
+    assert!(!sqlx::query_scalar::<_, bool>(known).fetch_one(&mut hub.home().await).await.unwrap());
+    let hers = serde_json::to_string(&look(&anna, her_own).await).unwrap();
+    assert!(!hers.contains("Surprise"), "{hers}");
 }

@@ -3,11 +3,13 @@
 
 use std::{net::Ipv4Addr, time::Duration};
 
-use hub_protocol::accounts::{BeginSignIn, FinishSignIn, SignInPage};
+use hub_protocol::accounts::{BeginSignIn, FinishSignIn, Part, SignInPage};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
+
+use uuid::Uuid;
 
 use crate::{Error, Session};
 
@@ -16,34 +18,32 @@ const PATIENCE: Duration = Duration::from_secs(20 * 60);
 
 const DONE: &str = include_str!("signed_in.html");
 
-/// What the hub will do with an account.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SignInFor {
-    Calendars,
-    Mail,
-}
-
 /// Somebody is about to sign in somewhere else.
 pub struct PageSignIn {
-    listener: TcpListener,
-    page: SignInPage,
+    pub(crate) listener: TcpListener,
+    pub(crate) page: SignInPage,
+}
+
+/// Waits where only this device can reach it. With 0 it is any port that is free.
+pub(crate) async fn listen(port: u16) -> std::io::Result<TcpListener> {
+    TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await
 }
 
 impl PageSignIn {
-    /// Asks the hub for the page of a service. `username` is who they are there, if they said so.
+    /// Asks the hub for the page of a service. `username` is who they are there, if they said so, and `account` the one to
+    /// sign in to again, if it has to be that one.
     pub async fn begin(
         session: &Session,
-        what: SignInFor,
         service: &str,
+        parts: Vec<Part>,
         username: Option<String>,
+        account: Option<Uuid>,
     ) -> Result<Self, Error> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-        let wanted = BeginSignIn { service: service.into(), port: listener.local_addr()?.port(), username };
-        let path = match what {
-            SignInFor::Calendars => "/calendar/accounts/begin",
-            SignInFor::Mail => "/mail/accounts/begin",
-        };
-        let page = session.post(path, &wanted).await?;
+        let listener = listen(0).await?;
+        let port = listener.local_addr()?.port();
+        let page = session
+            .post("/accounts/begin", &BeginSignIn { service: service.into(), parts, port, username, account })
+            .await?;
         Ok(Self { listener, page })
     }
 
@@ -57,14 +57,14 @@ impl PageSignIn {
         let answer = async {
             loop {
                 let Ok((stream, _)) = self.listener.accept().await else { continue };
-                let read = tokio::time::timeout(Duration::from_secs(5), hear(stream, &self.page.state)).await;
+                let read = hub_tasks::timeout(Duration::from_secs(5), hear(stream, &self.page.state)).await;
                 // Browsers also ask for an icon, or connect and say nothing.
                 if let Ok(Some(answer)) = read {
                     return FinishSignIn { id: self.page.id, answer };
                 }
             }
         };
-        tokio::time::timeout(PATIENCE, answer).await.ok()
+        hub_tasks::timeout(PATIENCE, answer).await.ok()
     }
 }
 

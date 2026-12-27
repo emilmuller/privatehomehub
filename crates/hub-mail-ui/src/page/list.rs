@@ -1,6 +1,8 @@
 //! The conversations in one place, and what somebody writes. The search and its filters are above them.
 
 use super::*;
+use crate::signs;
+use hub_views::mail;
 
 impl MailPage {
     /// What the hub needs somebody for, above everything.
@@ -11,14 +13,14 @@ impl MailPage {
                 MailboxState::Trouble { reason } => ("can't be reached right now", reason, false),
                 _ => return None,
             };
-            let about = mailbox.clone();
+            let about = mailbox.id;
             let notice = Notice::new(Tone::Caution, format!("{} {title}", mailbox.address)).text(reason.clone()).when(
                 signs_in,
                 |this| {
                     this.child(
                         div().pt(px(8.)).flex().child(
                             Button::new("again", "Sign in again")
-                                .on_click(move |_, window, cx| Connect::look_at(about.clone(), true, window, cx)),
+                                .on_click(move |_, window, cx| look_at_mailbox(about, window, cx)),
                         ),
                     )
                 },
@@ -50,12 +52,18 @@ impl MailPage {
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(div().flex_1().min_w_0().text_caption(&style).child(words::stays(role, meant)))
+            .child(div().flex_1().min_w_0().text_caption(&style).child(mail::stays(role, meant)))
             .child(div().flex_none().child(empty));
         Some(line.into_any_element())
     }
 
-    pub(super) fn list(&self, mailboxes: &[Mailbox], is_alone: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn list(
+        &mut self,
+        mailboxes: &[Mailbox],
+        is_alone: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let words = self.words(cx);
         let place = self.place(cx);
         let title: SharedString = match self.here {
@@ -72,13 +80,15 @@ impl MailPage {
                     .find(|folder| folder.id == id)
                     .map_or("Folder".into(), |folder| folder.name.clone().into())
             }
-            Here::In(place) => words::place(place).0.into(),
-            Here::Assistant | Here::Settings(_) => return div().into_any_element(),
+            Here::In(place) => mail::place_name(place).into(),
+            Here::Assistant => return div().into_any_element(),
         };
         let is_of_writing = self.lists_drafts(cx);
         let filter = (!is_of_writing).then(|| {
             let options = Filter::ALL.map(|filter| {
-                let picked = Picked::from(filter.name()).icon(filter.icon()).chosen(self.filters.contains(&filter));
+                let picked = Picked::from(filter.name())
+                    .icon(signs::icon_of_filter(filter))
+                    .chosen(self.filters.contains(&filter));
                 if filter == Filter::Week { picked.divided() } else { picked }
             });
             let this = cx.weak_entity();
@@ -95,9 +105,19 @@ impl MailPage {
         });
         let chips: Vec<_> = chips.collect();
         let chips = (!chips.is_empty()).then(|| div().flex().flex_wrap().gap(px(6.)).children(chips));
+        let subscriptions = (place == Place::Inbox(Some(Kind::News)) && words.is_empty()).then(|| {
+            Button::icon_only("subscriptions", Icon::Settings, "Manage subscriptions")
+                .on_click(|_, _, cx| Topic::Subscriptions.open(cx))
+        });
         let head = match is_alone {
-            true => Toolbar::new(title).inner().bare().right(div().children(filter)).into_any_element(),
-            false => list_title(title, div().children(filter), cx).into_any_element(),
+            true => {
+                let bar = subscriptions.into_iter().fold(Toolbar::new(title).inner(), Toolbar::right);
+                filter.into_iter().fold(bar, Toolbar::right).into_any_element()
+            }
+            false => {
+                let tools = subscriptions.into_iter().fold(Tools::new(), Tools::tool);
+                list_title(title, filter.into_iter().fold(tools, Tools::tool), cx).into_any_element()
+            }
         };
         let kinds = match place {
             Place::Inbox(kind) => Some(self.kinds(kind, cx)),
@@ -106,15 +126,15 @@ impl MailPage {
         let needs = self.needs(mailboxes, cx);
         let emptying = self.emptying(mailboxes, cx);
         let content = if is_of_writing {
-            self.drafts(cx)
+            self.drafts(window, cx)
         } else {
             match self.list.ready().map(Vec::len) {
                 Some(0) if self.filters.contains(&Filter::Unread) && self.filters.len() == 1 && words.is_empty() => {
                     nothing(("No unread mail", "You're all caught up."), cx)
                 }
                 Some(0) if !self.filters.is_empty() => nothing(("No results", "Try fewer filters."), cx),
-                Some(0) => nothing(words::nothing(place), cx),
-                Some(count) => self.lines(count, cx),
+                Some(0) => nothing(mail::nothing(place), cx),
+                Some(_) => self.lines(window, cx),
                 None => self.list.show(cx, |_| div().into_any_element()),
             }
         };
@@ -122,7 +142,6 @@ impl MailPage {
             .size_full()
             .flex()
             .flex_col()
-            .child(head)
             .child(
                 div()
                     .flex()
@@ -130,6 +149,7 @@ impl MailPage {
                     .flex_none()
                     .gap(px(10.))
                     .px(px(12.))
+                    .pt(px(12.))
                     .pb(px(8.))
                     .child(Field::new(&self.search, "Search mail").bare().icon(Icon::Search))
                     .child(smooth("filter-chips").in_gap(px(10.)).children(chips))
@@ -138,6 +158,9 @@ impl MailPage {
                     .child(smooth("mail-needs").in_gap(px(10.)).children(needs)),
             )
             .child(div().flex_1().min_h_0().child(content));
+        let content = div().size_full().flex().flex_col().child(head).child(div().flex_1().min_h_0().child(content));
+        // Beside another page, the list lies on one of its own already.
+        let content = if is_alone { on_page(content) } else { content };
         let on_key = cx.listener(|this, key: &ListKey, window, cx| this.on_key(*key, window, cx));
         self.keys
             .around(div(), self.rows(cx), move |key, window, cx| on_key(&key, window, cx))
@@ -210,7 +233,10 @@ impl MailPage {
             .on_action(cx.listener(|this, _: &Seek, window, cx| {
                 this.search.update(cx, |search, cx| search.focus(window, cx));
             }))
-            .on_action(cx.listener(|this, _: &LetGo, _, cx| this.close(cx)))
+            .on_action(cx.listener(|this, _: &LetGo, _, cx| match this.is_at_rest() {
+                true => cx.propagate(),
+                false => this.close(cx),
+            }))
             .child(content)
             .into_any_element()
     }
@@ -223,33 +249,38 @@ impl MailPage {
             Kind::Updates => counts.updates,
             Kind::News => counts.news,
         };
-        let names = words::KINDS.map(|kind| match count(kind) {
-            0 => SharedString::from(words::kind(kind)),
-            count => format!("{}  {count}", words::kind(kind)).into(),
+        let names = mail::KINDS.map(|kind| match count(kind) {
+            0 => SharedString::from(kind.name()),
+            count => format!("{}  {count}", kind.name()).into(),
         });
-        let at = words::KINDS.iter().position(|kind| Some(*kind) == here).unwrap_or(0);
+        let at = mail::KINDS.iter().position(|kind| Some(*kind) == here).unwrap_or(0);
         let this = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
                 let mailbox = this.mailbox;
-                this.go_to(Here::In(Place::Inbox(Some(words::KINDS[index]))), mailbox, window, cx);
+                this.go_to(Here::In(Place::Inbox(Some(mail::KINDS[index]))), mailbox, window, cx);
             });
         };
         let segments = Segmented::of("kinds", names.into(), at, pick);
-        let subscriptions = (here == Some(Kind::News)).then(|| {
-            let mailbox = self.mailbox;
-            Button::icon_only("subscriptions", Icon::Settings, "Manage subscriptions").on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.go_to(Here::Settings(Topic::Subscriptions), mailbox, window, cx);
-                },
-            ))
-        });
         // Large text can need more room than the list has.
-        let segments = div().id("kinds-room").min_w_0().overflow_x_scroll().child(segments);
-        div().flex().items_center().justify_between().child(segments).children(subscriptions).into_any_element()
+        div().id("kinds-room").flex().min_w_0().overflow_x_scroll().child(segments).into_any_element()
     }
 
-    fn lines(&self, count: usize, cx: &mut Context<Self>) -> AnyElement {
+    /// Lets everything in the list glide to where it is now.
+    pub(super) fn arrange(&mut self, ids: impl Iterator<Item = Uuid>, window: &mut Window, cx: &App) {
+        self.order.set(0, 1, ids, window, cx);
+    }
+
+    /// A line of the list, where it is on its way to its place.
+    pub(super) fn placed(&self, id: Uuid, line: impl IntoElement) -> AnyElement {
+        let size = size(px(0.), high(lines::HEIGHT));
+        self.order.cell(&id, size, div().w_full().child(line)).into_any_element()
+    }
+
+    fn lines(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let ids: Vec<_> = self.list.ready().into_iter().flatten().map(|line| line.id).collect();
+        let count = ids.len();
+        self.arrange(ids.into_iter(), window, cx);
         let is_more = usize::from(self.has_more);
         let rows = cx.processor(move |this: &mut Self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>| {
             let post = this.post.read(cx);
@@ -262,6 +293,7 @@ impl MailPage {
             };
             let open = this.open.as_ref().filter(|_| this.writing.is_none()).map(|open| open.read(cx).id);
             let says_to_answer = this.here != Here::In(Place::ToAnswer);
+            let is_awaiting = this.here == Here::In(Place::Awaiting);
             let known = this.list.ready().map_or(0, Vec::len);
             if range.end + 12 > known {
                 this.load_more(cx);
@@ -275,8 +307,10 @@ impl MailPage {
                 let is_open = this.chosen.is_empty() && open == Some(line.id);
                 let labels = labels.iter().filter(|label| line.labels.contains(&label.id) && Some(label.id) != here);
                 let labels: Vec<&Label> = labels.collect();
-                let look = lines::Look { mine: &mine, labels: &labels, is_chosen, says_to_answer };
-                this.row(line, &look, is_open || is_chosen, &now, cx)
+                let look = lines::Look { mine: &mine, labels: &labels, is_chosen, says_to_answer, is_awaiting };
+                let is_here = is_open || is_chosen;
+                let row = main_row(is_here, cx, |cx| this.row(line, &look, is_here, &now, cx));
+                this.placed(line.id, row)
             });
             rows.collect::<Vec<_>>()
         });
@@ -337,13 +371,14 @@ impl MailPage {
             this.choose(id, cx);
         });
         let threads = if look.is_chosen { self.chosen.iter().copied().collect() } else { vec![id] };
-        let dragged = DraggedMail { threads, name: words::subject(&line.subject), held: Point::default() };
+        let dragged = DraggedMail { threads, name: mail::subject(&line.subject).into(), held: Point::default() };
         self.keys
             .row(lines::draw(line, look, now, tools, choose, cx), is_selected, cx)
             .on_drag(dragged, |dragged, held, _, cx| {
                 let dragged = DraggedMail { held, ..dragged.clone() };
                 cx.new(|_| dragged)
             })
+            .on_hover(cx.listener(move |this, is_there: &bool, _, cx| this.point_at(id, *is_there, cx)))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| this.click(id, event, window, cx)))
             .on_mouse_down(
                 MouseButton::Right,

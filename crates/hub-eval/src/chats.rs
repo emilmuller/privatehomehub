@@ -194,7 +194,7 @@ async fn event(world: &World, title: &str, day: Date, from: (i8, i8), minutes: i
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: vec![],
-        about: vec![],
+        guests: None,
         meeting: None,
     };
     world.emil.add_event(&event).await?;

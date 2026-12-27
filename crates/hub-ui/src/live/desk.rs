@@ -1,11 +1,12 @@
 //! Where a scene is drawn, in the background: with the graphics card straight into the window if it can, and otherwise
 //! as a picture that the app brings there.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::Result;
 use gpui_kit::Window;
 use hub_gpu::{Gpu, Paper, Picture, Scene};
+use web_time::Instant;
 
 use crate::moving::NewSheets;
 #[cfg(windows)]

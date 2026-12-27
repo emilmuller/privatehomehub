@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     ops::Deref,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -19,8 +19,9 @@ use axum::{
 use data_encoding::BASE64URL_NOPAD;
 use hub_crypto::{device::Proof, secret::random_bytes};
 use hub_home::{Asking, Doer};
-use hub_protocol::{ProblemCode, Role, emergency::EMERGENCY_HEADER};
+use hub_protocol::{DeviceKind, ProblemCode, Role, emergency::EMERGENCY_HEADER};
 use hub_vault::{SignedInDevice, Vault};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::ApiError;
@@ -54,6 +55,11 @@ impl Gate {
 
     pub(crate) fn vault(&self) -> &Vault {
         &self.0.vault
+    }
+
+    /// Returns once the device behind a request is signed out, for whoever tells it something all the time.
+    pub fn signed_out(&self, who: &SignedIn) -> impl Future<Output = ()> + Send + use<> {
+        self.0.vault.signed_out(who.user_id, who.device_id)
     }
 
     /// The people who can sign in to this hub.
@@ -91,6 +97,12 @@ impl Gate {
         if device.key_thumbprint != proof.key.thumbprint() || !self.first_use(proof.id) {
             return Err(signed_out());
         }
+        if device.kind == DeviceKind::Helper && !is_for_helpers(uri(parts).path()) {
+            return Err(ApiError::new(ProblemCode::NotAllowed, "This computer can only work for the assistant"));
+        }
+        if device.kind == DeviceKind::Browser && is_lasting(parts.method.as_str(), uri(parts).path()) {
+            return Err(only_on_own_devices());
+        }
         let device = match header(parts, &EMERGENCY) {
             Some(person) => self.in_an_emergency(&device, person, parts).await?,
             None => device,
@@ -120,7 +132,7 @@ impl Gate {
     /// Only called for valid signatures of signed-in devices, so strangers cannot fill the list.
     fn first_use(&self, proof_id: String) -> bool {
         let now = Instant::now();
-        let mut seen = self.0.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = self.0.seen.lock();
         if seen.len() > 10_000 {
             seen.retain(|_, used| now - *used < 2 * NONCE_PERIOD);
         }
@@ -142,6 +154,38 @@ fn url(parts: &Parts) -> Option<String> {
     let uri = uri(parts);
     let host = uri.authority().map(|host| host.as_str()).or_else(|| header(parts, &HOST))?;
     Some(format!("https://{host}{}", uri.path()))
+}
+
+/// The helper gets work and says what came of it, finds the hub from elsewhere, and signs itself out. Somebody who gets
+/// into the computer it runs on gets no further.
+fn is_for_helpers(path: &str) -> bool {
+    path.starts_with("/v1/ai/computer/") || matches!(path, "/v1/hub/way" | "/v1/auth/sign-out")
+}
+
+/// What would let somebody in for longer than a browser stays signed in, or a program or another home. It may be on a
+/// computer that others use too, so nothing that is done there may outlive it. The same goes for what somebody lets the
+/// assistant do from there, see [`SignedIn::may_allow`].
+pub fn is_lasting(method: &str, path: &str) -> bool {
+    let parts: Vec<_> = path.split('/').skip(2).collect();
+    if parts[..] == ["backups", "recovery-key"] {
+        return true;
+    }
+    ["POST", "PUT", "PATCH"].contains(&method)
+        && matches!(
+            parts[..],
+            ["apps" | "connectors" | "packages" | "passkeys" | "plugins", ..]
+                | ["auth", "browsers" | "code" | "password", ..]
+                | ["computers", "arriving", _, "allow"]
+                | ["emergency-access", "contacts", _]
+                | ["homes", ..]
+                | ["hub", "away" | "relay" | "web-address"]
+                | ["notices", "kinds"]
+                | ["people", _, "invite" | "password-link"]
+        )
+}
+
+fn only_on_own_devices() -> ApiError {
+    ApiError::new(ProblemCode::NotAllowed, "Use the app on one of your own devices for this")
 }
 
 /// What `hub-export` asks for in an emergency: files, calendars, contacts and the wiki. Emails, messages and chats with
@@ -166,10 +210,24 @@ fn is_in_copy(path: &str) -> bool {
 pub struct FromWithin(pub SignedInDevice);
 
 /// The signed-in user and device behind a request.
+#[derive(Clone)]
 pub struct SignedIn {
     pub device: SignedInDevice,
     /// The assistant asks for them. It may do what they can, except where they have allowed it less.
     pub is_assistant: bool,
+}
+
+impl SignedIn {
+    /// Whether it is somebody on a device of their own: not in a browser, which may be anybody's, and not the assistant,
+    /// which does what somebody in a browser says too.
+    pub fn is_on_own_device(&self) -> bool {
+        self.device.kind != DeviceKind::Browser && !self.device.device_id.is_nil()
+    }
+
+    /// Refuses a yes to something that they couldn't do themselves with this device.
+    pub fn may_allow(&self, is_lasting: bool) -> Result<(), ApiError> {
+        if is_lasting && self.device.kind == DeviceKind::Browser { Err(only_on_own_devices()) } else { Ok(()) }
+    }
 }
 
 impl Deref for SignedIn {
@@ -193,7 +251,14 @@ where
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        Gate::from_ref(state).check(parts).await
+        // A handler may ask for this more than once, such as for an administrator and for what is theirs, but the proof
+        // that comes with a request counts only once.
+        if let Some(who) = parts.extensions.get::<Self>() {
+            return Ok(who.clone());
+        }
+        let who = Gate::from_ref(state).check(parts).await?;
+        parts.extensions.insert(who.clone());
+        Ok(who)
     }
 }
 

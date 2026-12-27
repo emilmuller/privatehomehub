@@ -5,7 +5,7 @@ use std::ops::Range;
 use gpui_kit::component::input::{InputState, TextDecoration};
 use gpui_kit::{FontStyle, FontWeight, HighlightStyle, StrikethroughStyle, UnderlineStyle};
 use hub_format::{Edit, Format, Look, go_on, link, link_at, looks};
-use hub_ui::{Asked, Field, close_dialog, dialog_buttons, open_dialog};
+use hub_ui::{Asked, Field, FormGroup, close_dialog, dialog_buttons, open_dialog};
 
 use super::*;
 use crate::keys::{MakeBold, MakeBullets, MakeItalic, MakeLink, MakeNumbers, MakeQuote, MakeStruck, WRITING};
@@ -114,7 +114,9 @@ impl Composer {
 
     /// The keys that work while somebody writes the text.
     pub(super) fn with_format_keys(&self, text: impl IntoElement, cx: &mut Context<Self>) -> AnyElement {
+        // The words begin exactly below those of the subject.
         div()
+            .ml(px(-10.))
             .key_context(WRITING)
             .on_action(cx.listener(|this, _: &MakeBold, window, cx| this.format(Format::Bold, window, cx)))
             .on_action(cx.listener(|this, _: &MakeItalic, window, cx| this.format(Format::Italic, window, cx)))
@@ -186,14 +188,17 @@ impl Render for LinkForm {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(Field::new(&self.address, "Link"))
-            .child(Field::new(&self.words, "Text to show"))
+            .child(
+                FormGroup::new()
+                    .child(Field::new(&self.address, "Link"))
+                    .child(Field::new(&self.words, "Text to show")),
+            )
             .child(dialog_buttons(
                 Button::new("put-link", "Save")
                     .primary()
-                    .disabled(!is_ready)
+                    .needs((!is_ready).then_some("Enter a link"))
                     .on_click(cx.listener(|this, _, window, cx| this.put(window, cx))),
-                Button::new("no-link", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+                Button::cancel("no-link").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,
                 cx,
             ))

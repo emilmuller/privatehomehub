@@ -1,10 +1,7 @@
 //! What happens rarely but must be right: somebody deletes a lot at once or the folder itself, and a hub that comes back
 //! from a backup.
 
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use hub_client::protocol::{Audience, Destination};
 use hub_sync::{
@@ -14,6 +11,7 @@ use hub_sync::{
     pretend::{PretendDisk, PretendHub, Shelves},
 };
 use jiff::Timestamp;
+use parking_lot::Mutex;
 use redb::backends::InMemoryBackend;
 use tokio::time::advance;
 use uuid::Uuid;
@@ -94,7 +92,7 @@ async fn moving_something_while_somebody_looks_does_not_delete_it() {
             for (from, to) in moves {
                 let to = format!("Private/{to}");
                 let (mut wait, from, there) = (folders, format!("Private/{from}"), to.clone());
-                *computer.disk.meanwhile.lock().unwrap() = Some(Box::new(move |disk| {
+                *computer.disk.meanwhile.lock() = Some(Box::new(move |disk| {
                     if wait == 0 {
                         disk.put(&from, &there).unwrap();
                     }

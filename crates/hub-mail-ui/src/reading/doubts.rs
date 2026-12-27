@@ -4,13 +4,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, div, px};
 use hub_client::protocol::mail::{Change, Doubt, FolderRole, Mail};
 use hub_ui::{Button, Icon, Kind, Notice, Tone};
+use hub_views::mail;
 
 use super::{Reading, Wants};
-use crate::words;
 
 impl Reading {
     pub(super) fn warning(&self, mail: &Mail, turn: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (title, text) = words::warning(mail)?;
+        let (title, text) = mail::warning(mail)?;
         let is_grave = mail.doubts.iter().any(Doubt::is_grave);
         let does = |id: &'static str, name: &'static str, change: Change, cx: &mut Context<Self>| {
             Button::new((id, turn), name).on_click(cx.listener(move |_, _, _, cx| cx.emit(Wants::Change(change))))

@@ -285,7 +285,8 @@ impl Talk {
             self.line.look_for(FIRST_LOOK);
         }
         self.hub = Some(WithHub { wish: Wish::default(), said: None, count: 0, height: 0 });
-        self.budget.most = Some(Most { voice: u32::MAX, camera: 0, screen: 0, loss: 0., jammed: false });
+        self.budget.most =
+            Some(Most { voice: u32::MAX, camera: 0, screen: 0, small: u32::MAX, loss: 0., jammed: false });
         Ok(())
     }
 
@@ -309,9 +310,11 @@ impl Talk {
 
     /// The hub says who is there and what they can take. Returns whether somebody came or went, or lost their connection.
     fn notice(&mut self, notice: &Notice) -> bool {
+        // A hub from before says nothing about some of them.
+        let known = |bits: u32| if bits == 0 { u32::MAX } else { bits };
         self.budget.most = Some(Most {
-            // A hub from before says nothing about it.
-            voice: if notice.voice == 0 { u32::MAX } else { notice.voice },
+            voice: known(notice.voice),
+            small: known(notice.small),
             camera: notice.camera,
             screen: notice.screen,
             loss: notice.loss * 100.,

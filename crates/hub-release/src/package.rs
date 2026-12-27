@@ -16,6 +16,13 @@ use crate::{Error, Result};
 pub enum Part {
     Hub,
     App,
+    /// What the AI works with on computers without the app.
+    Helper,
+    /// The relay that a home runs itself on a server.
+    Relay,
+    /// Something that a later version has.
+    #[serde(other)]
+    Other,
 }
 
 /// The programs of one part for one system, in one file.
@@ -23,6 +30,13 @@ pub enum Part {
 pub struct Package {
     pub part: Part,
     pub target: String,
+    #[serde(flatten)]
+    pub download: Download,
+}
+
+/// A file of a release.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Download {
     /// The name of the file next to `release.json`, or a whole address.
     pub file: String,
     pub size: u64,
@@ -35,6 +49,9 @@ impl Part {
         match self {
             Self::Hub => "hub",
             Self::App => "app",
+            Self::Helper => "helper",
+            Self::Relay => "relay",
+            Self::Other => "other",
         }
     }
 }

@@ -1,6 +1,8 @@
-//! Posts: what somebody wants to tell everybody at home, with photos, and the homes of friends if they choose to.
+//! Posts: what somebody wants to tell everybody at home or a group, with photos, and the homes of friends if they choose to.
 //!
 //! - A post belongs to the hub on which it was written. Its author says which other homes see it, for each post anew.
+//! - One for a group is for nobody else at home. [`posts!`] is the only way to read posts for somebody, and asks for the
+//!   groups that they are in.
 //! - Its photos stay where they are. They are a set of `hub-files`, which also hands them to other homes, without saying
 //!   where they were taken.
 //! - What people say about it is up to `hub-talk`, as with photos.
@@ -8,33 +10,44 @@
 //!   ([`between`]).
 //! - Each post of this home has a row in `entities`, so that everything can link to it.
 //! - All of them can be found, also by what people say about them ([`find`]).
+//! - A note on the wall at home is a post as well, but no other home ever sees it ([`wall`]). The assistant can say how
+//!   long it stays there ([`stays`]).
+//! - The hub hears of everything that people at home write here and of what is over ([`News`]), because the assistant can
+//!   do something about it.
 
 mod between;
+mod deleted;
 mod entities;
 mod find;
+mod for_home;
 mod news;
 mod routes;
+mod stays;
 mod talk;
+mod topics;
+mod wall;
 
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
 };
 
+use futures::future::BoxFuture;
 use hub_files::Files;
-use hub_home::Home;
-use hub_homes::{Homes, Share};
-use hub_index::Index;
+use hub_home::{Doer, Home, PrivateHomes};
+use hub_homes::{Homes, HomesError, Share};
+use hub_index::{Audience as Shelf, Index, Touch, gone};
 use hub_live::{Live, To};
 use hub_protocol::{
-    Audience, ChangePost, LONGEST_POST, MOST_IN_A_POST, NewPost, POSTS, Post, Posts as Page, ProblemCode, Who,
-    homes::Access,
+    Audience, ChangePost, Extra, LONGEST_POST, MOST_IN_A_POST, NewPost, Note, NoteEnd, POSTS, Post, Posts as Page,
+    ProblemCode, Who, homes::Access,
 };
 use hub_talk::{Books, Faces, Me, Speaker, Thing, talks};
 use hub_web::ApiError;
+use hub_words::shortened;
 use hub_written::in_words;
 use jiff_sqlx::{Timestamp, ToSqlx};
-use sqlx::PgPool;
+use sqlx::{PgPool, types::Json};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
@@ -56,7 +69,7 @@ pub enum PostsError {
     #[error(transparent)]
     Files(#[from] hub_files::FilesError),
     #[error(transparent)]
-    Homes(#[from] hub_homes::HomesError),
+    Homes(#[from] HomesError),
     #[error(transparent)]
     Home(#[from] hub_home::HomeError),
     #[error(transparent)]
@@ -78,7 +91,72 @@ impl From<PostsError> for ApiError {
     }
 }
 
+/// What stops this home from learning what is new in another one.
+impl From<PostsError> for HomesError {
+    fn from(error: PostsError) -> Self {
+        match error {
+            PostsError::Homes(error) => error,
+            PostsError::Files(error) => error.into(),
+            other => Self::Thing(other.into()),
+        }
+    }
+}
+
 pub type Result<T, E = PostsError> = std::result::Result<T, E>;
+
+/// Asks a small model about a note of this person: what it is told, and the facts. None without an AI, or when it has no
+/// answer.
+pub type Ask = dyn Fn(Uuid, &'static str, String) -> BoxFuture<'static, Option<String>> + Send + Sync;
+
+/// What the assistant may want to know at once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum News {
+    /// Somebody who lives here wrote this for everybody at home, or changed the words.
+    Written(Written),
+    /// A note is not on the wall any more. What it said can still be true.
+    Over(Uuid),
+    /// Somebody has deleted a post, or it is for fewer people from now on.
+    TakenBack(Uuid),
+    /// The same for a comment.
+    CommentTakenBack(Uuid),
+}
+
+/// A post or a comment about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Written {
+    pub post: Wrote,
+    pub is_note: bool,
+    /// If this is what is new, and not the post.
+    pub comment: Option<Wrote>,
+    /// It was deleted, and somebody has restored it.
+    pub is_back: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wrote {
+    pub id: Uuid,
+    pub person: Uuid,
+    pub name: String,
+    pub text: String,
+    pub at: jiff::Timestamp,
+}
+
+/// What this needs from the hub.
+pub struct Setup {
+    pub pool: PgPool,
+    pub home: Home,
+    /// Those of the groups know their posts.
+    pub private_homes: PrivateHomes,
+    pub homes: Homes,
+    pub files: Files,
+    pub index: Index,
+    pub live: Live,
+    /// Whether an assistant reads what people write for everyone at home, without being asked.
+    pub is_read: Box<dyn Fn() -> bool + Send + Sync>,
+    pub ask: Box<Ask>,
+    /// Hears of every one. Nobody waits for what it does then.
+    pub tell: Box<dyn Fn(News) + Send + Sync>,
+}
 
 /// Everything about posts. Cheap to clone.
 #[derive(Clone)]
@@ -88,12 +166,20 @@ struct Inner {
     pool: PgPool,
     live: Live,
     home: Home,
+    private_homes: PrivateHomes,
     homes: Homes,
     files: Files,
     said: Books,
     index: Index,
+    is_read: Box<dyn Fn() -> bool + Send + Sync>,
+    ask: Box<Ask>,
+    tell: Box<dyn Fn(News) + Send + Sync>,
     /// Posts came, went or got other words, and `entities` has to follow.
     entities_behind: Notify,
+    /// A note may have to be removed at another time than before.
+    wall_changed: Notify,
+    /// The assistant has a note to read.
+    undecided: Notify,
 }
 
 #[derive(sqlx::FromRow)]
@@ -102,23 +188,61 @@ struct Row {
     /// `None` for a post of this home.
     home: Option<Uuid>,
     theirs: Uuid,
+    circle: Option<Uuid>,
     author: Uuid,
     name: String,
     text: String,
     at: Timestamp,
     edited: bool,
     arrived_at: Timestamp,
+    extras: Json<Vec<Extra>>,
+    is_note: bool,
+    #[sqlx(flatten)]
+    note: NoteRow,
 }
 
-/// All posts, here and elsewhere.
+/// What only counts for a note.
+#[derive(sqlx::FromRow)]
+struct NoteRow {
+    color: String,
+    until: Option<Timestamp>,
+    chosen_by: String,
+    why: String,
+    removed_at: Option<Timestamp>,
+    removed_by: Option<Uuid>,
+    removed_name: Option<String>,
+}
+
+impl NoteRow {
+    fn note(self) -> Note {
+        let who = |(id, name)| Who { id, name, home: None };
+        Note {
+            color: self.color,
+            until: self.until.map(|until| until.to_jiff()),
+            chosen_by: match self.chosen_by.as_str() {
+                "assistant" => NoteEnd::Assistant,
+                "undecided" => NoteEnd::Undecided,
+                _ => NoteEnd::Person,
+            },
+            why: self.why,
+            removed_at: self.removed_at.map(|at| at.to_jiff()),
+            removed_by: self.removed_by.zip(self.removed_name).map(who),
+        }
+    }
+}
+
+/// All posts, here and elsewhere, that somebody sees who is in the groups `$1`.
 macro_rules! posts {
     ($rest:literal) => {
         concat!(
             "select * from (
-                 select id, null::uuid as home, id as theirs, author, name, text, at, edited_at is not null as edited,
-                        at as arrived_at from posts
+                 select id, null::uuid as home, id as theirs, circle, author, name, text, at, edited_at is not null as edited,
+                        at as arrived_at, is_note, color, until, chosen_by, why, removed_at, removed_by, removed_name,
+                        coalesce(hung_at, at) as hung_at, '[]'::jsonb as extras
+                 from posts where circle is null or circle = any($1)
                  union all
-                 select id, home, theirs, author, name, text, at, edited, arrived_at from posts_elsewhere
+                 select id, home, theirs, null, author, name, text, at, edited, arrived_at,
+                        false, '', null, '', '', null, null, null, at, extras from posts_elsewhere
              ) p ",
             $rest
         )
@@ -131,12 +255,21 @@ pub(crate) use posts;
 pub(crate) fn title(text: &str) -> String {
     const LONGEST: usize = 60;
     let line = text.lines().map(in_words).find(|line| !line.is_empty()).unwrap_or_else(|| "Photos".into());
-    if line.chars().count() <= LONGEST {
-        return line;
-    }
-    let cut: String = line.chars().take(LONGEST).collect();
-    let whole_words = cut.rsplit_once(' ').map_or(cut.as_str(), |(words, _)| words);
-    format!("{}…", whole_words.trim_end_matches([',', '.', ' ']))
+    shortened(&line, LONGEST)
+}
+
+/// Says what happened to a post or a note. What the assistant did is under its answer then.
+fn touched(id: Uuid, circle: Option<Uuid>, how: Touch) {
+    hub_index::touched(POSTS, id, how, Some(shelf(circle)));
+}
+
+/// Where the search has it.
+fn shelf(circle: Option<Uuid>) -> Shelf {
+    circle.map_or(Shelf::Home, Shelf::Own)
+}
+
+fn audience_of(circle: Option<Uuid>) -> Audience {
+    circle.map_or(Audience::Home, Audience::Circle)
 }
 
 fn checked(text: &str) -> Result<String> {
@@ -148,17 +281,26 @@ fn checked(text: &str) -> Result<String> {
 }
 
 impl Posts {
-    pub async fn open(
-        pool: PgPool,
-        home: Home,
-        homes: Homes,
-        files: Files,
-        index: Index,
-        live: Live,
-    ) -> anyhow::Result<Self> {
-        sqlx::migrate!().run(&pool).await?;
+    pub async fn open(setup: Setup) -> anyhow::Result<Self> {
+        let Setup { pool, home, private_homes, homes, files, index, live, is_read, ask, tell } = setup;
+        hub_migrations::update(sqlx::migrate!(), &pool).await?;
         let said = Books::open(pool.clone(), homes.clone(), live.clone(), POSTS).await?;
-        Ok(Self(Arc::new(Inner { pool, live, home, homes, files, said, index, entities_behind: Notify::new() })))
+        Ok(Self(Arc::new(Inner {
+            pool,
+            live,
+            home,
+            private_homes,
+            homes,
+            files,
+            said,
+            index,
+            is_read,
+            ask,
+            tell,
+            entities_behind: Notify::new(),
+            wall_changed: Notify::new(),
+            undecided: Notify::new(),
+        })))
     }
 
     /// Everything that happens in the background, for as long as the hub runs.
@@ -170,25 +312,55 @@ impl Posts {
             self.hear_from_homes(),
             self.keep_entities(),
             self.keep_findable(),
+            self.keep_wall(),
+            self.read_notes(),
         );
     }
 
-    /// The newest posts, as many as asked for.
-    pub async fn newest(&self, me: &Me, count: u32) -> Result<Page> {
+    /// The groups that somebody is in.
+    pub(crate) fn circles_of(&self, me: &Me) -> Vec<Uuid> {
+        self.0.private_homes.circles().of(me.person).into_iter().map(|circle| circle.id).collect()
+    }
+
+    /// The group that a post is for. None for everybody at home.
+    fn circle(&self, me: &Me, audience: Audience) -> Result<Option<Uuid>> {
+        if audience == Audience::Private {
+            return Err(PostsError::BadRequest(
+                "Nobody would see this post. Choose a group or everyone at home".into(),
+            ));
+        }
+        Ok(self.0.private_homes.owner(audience, me.user, me.person)?)
+    }
+
+    /// The newest posts, as many as asked for, or those that are older than `before`.
+    pub async fn newest(&self, me: &Me, count: u32, before: Option<Uuid>) -> Result<Page> {
         let count = count.clamp(1, MOST);
         let looked = self.looked(me).await?;
-        let mut rows: Vec<Row> = sqlx::query_as(posts!("order by at desc, id desc limit $1"))
+        let before = match before {
+            Some(id) => Some((self.post(me, id).await?.at.to_sqlx(), id)),
+            None => None,
+        };
+        let page = posts!(
+            "where not is_note and ($3::timestamptz is null or (at, id) < ($3, $4)) order by at desc, id desc limit $2"
+        );
+        let circles = self.circles_of(me);
+        let mut rows: Vec<Row> = sqlx::query_as(page)
+            .bind(&circles)
             .bind(i64::from(count) + 1)
+            .bind(before.map(|(at, _)| at))
+            .bind(before.map(|(_, id)| id))
             .fetch_all(&self.0.pool)
             .await?;
         let more = rows.len() > count as usize;
         rows.truncate(count as usize);
         let unseen: i64 = sqlx::query_scalar(
-            "select (select count(*) from posts where at > $1 and author <> $2)
+            "select (select count(*) from posts where at > $1 and author <> $2 and removed_at is null
+                         and (circle is null or circle = any($3)))
                   + (select count(*) from posts_elsewhere where arrived_at > $1)",
         )
         .bind(looked)
         .bind(me.person)
+        .bind(&circles)
         .fetch_one(&self.0.pool)
         .await?;
         Ok(Page { posts: self.show(me, rows, looked).await?, more, unseen: unseen as u32 })
@@ -196,7 +368,11 @@ impl Posts {
 
     pub async fn post(&self, me: &Me, id: Uuid) -> Result<Post> {
         let looked = self.looked(me).await?;
-        let row: Option<Row> = sqlx::query_as(posts!("where id = $1")).bind(id).fetch_optional(&self.0.pool).await?;
+        let row: Option<Row> = sqlx::query_as(posts!("where id = $2"))
+            .bind(self.circles_of(me))
+            .bind(id)
+            .fetch_optional(&self.0.pool)
+            .await?;
         let posts = self.show(me, row.into_iter().collect(), looked).await?;
         posts.into_iter().next().ok_or(PostsError::NotFound)
     }
@@ -245,7 +421,9 @@ impl Posts {
         let keys: HashMap<Uuid, _> = self.0.homes.connected().into_iter().map(|home| (home.id, home.key)).collect();
 
         let posts = rows.into_iter().filter_map(|row| {
-            let Row { id, home, theirs, author, name, text, at, edited, arrived_at } = row;
+            let Row { id, home, theirs, circle, author, name, text, at, edited, arrived_at, is_note, note, extras } =
+                row;
+            let Json(extras) = extras;
             let (photos, author, is_mine) = match home {
                 None => {
                     let who = Who { id: author, name, home: None };
@@ -257,7 +435,7 @@ impl Posts {
                 }
             };
             // All it had were photos that somebody has deleted.
-            if text.is_empty() && photos.is_empty() {
+            if text.is_empty() && photos.is_empty() && extras.is_empty() {
                 return None;
             }
             Some(Post {
@@ -265,17 +443,30 @@ impl Posts {
                 author,
                 text,
                 photos,
+                extras,
                 at: at.to_jiff(),
                 edited,
+                audience: audience_of(circle),
                 homes: shared.remove(&id.to_string()).unwrap_or_default(),
                 is_mine,
                 is_new: !is_mine && arrived_at.to_jiff() > looked.to_jiff(),
                 talk: said.remove(&id).unwrap_or_default(),
+                note: is_note.then(|| note.note()),
             })
         });
         Ok(posts.collect())
     }
 
+    /// Who wrote it, for somebody who sees it, also if nothing is left in it. None if they don't, and for one of another home.
+    pub(crate) async fn author_for(&self, me: &Me, post: Uuid) -> sqlx::Result<Option<Uuid>> {
+        sqlx::query_scalar("select author from posts where id = $1 and (circle is null or circle = any($2))")
+            .bind(post)
+            .bind(self.circles_of(me))
+            .fetch_optional(&self.0.pool)
+            .await
+    }
+
+    /// Also of one that whoever asks does not see.
     async fn author(&self, post: Uuid) -> Result<Uuid> {
         let author = sqlx::query_scalar("select author from posts where id = $1").bind(post);
         author.fetch_optional(&self.0.pool).await?.ok_or(PostsError::NotFound)
@@ -293,7 +484,7 @@ impl Posts {
         if homes.iter().all(|home| connected.contains(home)) { Ok(()) } else { Err(PostsError::NotFound) }
     }
 
-    /// Writes a post. Everybody at home sees it, and the homes in it.
+    /// Writes a post. Those that it is for see it, and the homes in it.
     pub async fn write(&self, me: &Me, new: NewPost) -> Result<Post> {
         let id = new.id.unwrap_or_else(Uuid::now_v7);
         match self.author(id).await {
@@ -309,31 +500,63 @@ impl Posts {
             return Err(PostsError::BadRequest("This post is empty".into()));
         }
         self.checked_homes(&new.homes)?;
+        let circle = self.circle(me, new.audience)?;
         let person = self.0.home.person(me.person).await?.ok_or(PostsError::NotFound)?;
         if !new.photos.is_empty() {
             let viewer = self.0.files.viewer(me.user, me.person, me.is_owner).await?;
-            self.0.files.put_together(&viewer, POSTS, id, &new.photos).await?;
+            self.0.files.put_together(&viewer, POSTS, id, new.audience, &new.photos).await?;
         }
-        sqlx::query("insert into posts (id, author, name, text, at) values ($1, $2, $3, $4, least($5, now()))")
+        let new_post =
+            "insert into posts (id, author, name, text, at, circle) values ($1, $2, $3, $4, least($5, now()), $6)";
+        sqlx::query(new_post)
             .bind(id)
             .bind(person.id)
             .bind(person.name)
             .bind(&text)
             .bind(new.at.map(|at| at.to_sqlx()))
+            .bind(circle)
             .execute(&self.0.pool)
             .await?;
-        self.share_with(me, id, &text, &new.homes).await?;
+        self.share_with(me, id, &text, new.audience, &new.homes).await?;
         self.0.entities_behind.notify_one();
-        self.post(me, id).await
+        touched(id, circle, Touch::Added);
+        let post = self.post(me, id).await?;
+        self.tell_of(&post);
+        Ok(post)
+    }
+
+    /// Lets the hub know what somebody at home has written. What the assistant writes for them is no news to it. It hears
+    /// this for everybody at home, so what is for a group stays there.
+    fn tell_of(&self, post: &Post) {
+        self.tell_what(post, None, false);
+    }
+
+    /// The same for a comment about it, or for something that somebody has restored.
+    pub(crate) fn tell_what(&self, post: &Post, comment: Option<Wrote>, is_back: bool) {
+        if post.audience == Audience::Home && !Doer::now().is_some_and(|doer| doer.is_assistant) {
+            let is_note = post.note.is_some();
+            let Post { id, author: Who { id: person, name, .. }, text, at, .. } = post.clone();
+            let post = Wrote { id, person, name, text, at };
+            (self.0.tell)(News::Written(Written { post, is_note, comment, is_back }));
+        }
     }
 
     /// Only whoever wrote it can do that.
     pub async fn change(&self, me: &Me, id: Uuid, change: ChangePost) -> Result<Post> {
-        let ChangePost { text, photos, homes } = change;
+        let ChangePost { text, audience, photos, homes } = change;
         let before = self.post(me, id).await?;
         if !before.is_mine {
             return Err(PostsError::NotAllowed("Only the author of a post can edit it"));
         }
+        if before.note.is_some() && homes.as_ref().is_some_and(|homes| !homes.is_empty()) {
+            return Err(PostsError::NotAllowed("Only people at home can see a note"));
+        }
+        let audience = audience.unwrap_or(before.audience);
+        if before.note.is_some() && audience != Audience::Home {
+            return Err(PostsError::NotAllowed("Everyone at home can see a note on the wall"));
+        }
+        let circle = self.circle(me, audience)?;
+        let moves = audience != before.audience;
         let text = text.as_deref().map(checked).transpose()?.unwrap_or_else(|| before.text.clone());
         let had: Vec<Uuid> = before.photos.iter().map(|photo| photo.id).collect();
         let photos = photos.unwrap_or_else(|| had.clone());
@@ -348,9 +571,24 @@ impl Posts {
                 self.0.homes.stop_sharing(*home, POSTS, &id.to_string()).await?;
             }
         }
-        if photos != had {
+        if photos != had || moves && !photos.is_empty() {
             let viewer = self.0.files.viewer(me.user, me.person, me.is_owner).await?;
-            self.0.files.put_together(&viewer, POSTS, id, &photos).await?;
+            self.0.files.put_together(&viewer, POSTS, id, audience, &photos).await?;
+        }
+        if moves {
+            sqlx::query("update posts set circle = $2 where id = $1")
+                .bind(id)
+                .bind(circle)
+                .execute(&self.0.pool)
+                .await?;
+            // Whoever does not see it any more must not find it either, and the assistant forgets what it read.
+            let was = self.circle(me, before.audience)?;
+            gone(POSTS, id, ("post", &title(&before.text)), Some(shelf(was)));
+            (self.0.tell)(News::TakenBack(id));
+            for home in homes.as_ref().unwrap_or(&before.homes) {
+                self.share_as(me.user, id, &title(&text), audience, *home).await?;
+            }
+            self.0.entities_behind.notify_one();
         }
         if text != before.text || photos != had {
             sqlx::query("update posts set text = $2, edited_at = now() where id = $1")
@@ -365,39 +603,58 @@ impl Posts {
             }
         }
         if let Some(homes) = homes {
-            self.share_with(me, id, &text, &homes).await?;
+            self.share_with(me, id, &text, audience, &homes).await?;
             self.0.live.tell(To::Everyone, POSTS);
         }
-        self.post(me, id).await
+        touched(id, circle, if moves { Touch::Added } else { Touch::Changed });
+        let post = self.post(me, id).await?;
+        if post.text != before.text || moves {
+            self.tell_of(&post);
+        }
+        if moves {
+            self.tell_of_comments(&post).await?;
+        }
+        Ok(post)
     }
 
-    async fn share_with(&self, me: &Me, id: Uuid, text: &str, homes: &[Uuid]) -> Result<()> {
-        let (item, label) = (id.to_string(), title(text));
+    async fn share_with(&self, me: &Me, id: Uuid, text: &str, audience: Audience, homes: &[Uuid]) -> Result<()> {
         for home in homes {
-            let share = Share {
-                area: POSTS,
-                item: &item,
-                label: &label,
-                by: me.user,
-                audience: Audience::Home,
-                access: Access::Read,
-                shows: &[],
-            };
-            self.0.homes.share(*home, share).await?;
+            self.share_as(me.user, id, &title(text), audience, *home).await?;
         }
         Ok(())
     }
 
-    /// Deletes a post with everything that was said about it. The photos stay among the photos. The owner of the hub can
-    /// do that too, because somebody has to be able to.
-    pub async fn remove(&self, me: &Me, id: Uuid) -> Result<()> {
-        if self.author(id).await? != me.person && !me.is_owner {
-            return Err(PostsError::NotAllowed("Only the author of a post can delete it"));
-        }
+    /// `audience` are those at home who see it.
+    async fn share_as(&self, by: Uuid, id: Uuid, label: &str, audience: Audience, home: Uuid) -> Result<()> {
+        let (item, access) = (&id.to_string(), Access::Read);
+        self.0.homes.share(home, Share { area: POSTS, item, label, by, audience, access, shows: &[] }).await?;
+        Ok(())
+    }
+
+    /// Deletes it for good.
+    async fn erase(&self, id: Uuid) -> Result<()> {
         self.0.homes.stop_sharing_everywhere(POSTS, &id.to_string()).await?;
-        sqlx::query("delete from posts where id = $1").bind(id).execute(&self.0.pool).await?;
+        let was: Option<(String, bool, Option<Uuid>)> =
+            sqlx::query_as("delete from posts where id = $1 returning text, is_note, circle")
+                .bind(id)
+                .fetch_optional(&self.0.pool)
+                .await?;
+        if let Some((text, is_note, circle)) = was {
+            (self.0.tell)(News::Over(id));
+            gone(POSTS, id, (if is_note { "note" } else { "post" }, &title(&text)), Some(shelf(circle)));
+        }
         self.0.files.take_apart(id).await?;
         self.0.entities_behind.notify_one();
+        Ok(())
+    }
+
+    /// Deletes all posts of a group for good, because it is gone.
+    pub async fn forget_group(&self, circle: Uuid) -> Result<()> {
+        let posts: Vec<Uuid> =
+            sqlx::query_scalar("select id from posts where circle = $1").bind(circle).fetch_all(&self.0.pool).await?;
+        for post in posts {
+            self.erase(post).await?;
+        }
         Ok(())
     }
 }

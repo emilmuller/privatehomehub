@@ -1,4 +1,4 @@
-"""Makes the files in this folder out of the original photographs, see LICENSES.md for where they come from.
+"""Makes the photographs in hub-extras out of the original ones, see LICENSES.md for where they come from.
 
     python3 prepare.py <folder with the originals> [name ...]
 
@@ -17,7 +17,7 @@ import numpy as np
 from PIL import Image, ImageCms
 
 WIDTH, AIR, PARTS = 3200, 1600, 800
-HERE = Path(__file__).parent
+EXTRAS = Path(__file__).parents[2] / "hub-extras" / "files"
 
 
 def developed(file):
@@ -75,7 +75,7 @@ def smaller(mask, by):
 
 def far_from_edges(air):
     """Lets clouds stand still beside a tree or a mountain, because nobody knows what the sky behind it looks like.
-    `photo.wgsl` moves them by almost a twentieth of the width to both sides."""
+    `picture.wgsl` moves them by almost a twentieth of the width to both sides."""
     reach = round(air.shape[1] * 0.05) + 14
     wide = cv2.getStructuringElement(cv2.MORPH_RECT, (2 * reach + 1, 27))
     return np.minimum(soft(cv2.erode(air, wide), 9), soft(smaller(air, 1), 1.2))
@@ -110,7 +110,7 @@ def northern_lights(small):
     return air, water, np.zeros(size, np.uint8)
 
 
-def winter(small):
+def winter_forest(small):
     size = small.shape[:2]
     trees = """0 .56  .14 .56  .2 .59  .3 .62  .365 .63  .38 .55  .41 .54  .43 .62  .6 .62  .62 .57  .65 .555  .675 .6
         .69 .49  .705 .5  .72 .56  .74 .55  .76 .61  .84 .59  .85 .52  .89 .45  .9 .35  .93 .27  .96 .2  .99 .15  1 .15"""
@@ -120,7 +120,7 @@ def winter(small):
     return (air * fade).astype(np.uint8), np.zeros(size, np.uint8), np.zeros(size, np.uint8)
 
 
-def spring(small):
+def cherry_blossoms(small):
     size = small.shape[:2]
     y, x = places(size)
     # Twigs move, and the closer to the ground the less.
@@ -129,7 +129,7 @@ def spring(small):
     return np.zeros(size, np.uint8), leaves.astype(np.uint8), sun.astype(np.uint8)
 
 
-def summer(small):
+def lofoten(small):
     size = small.shape[:2]
     ridge = """0 .05  .04 .1  .1 .14  .14 .1  .16 .11  .2 .24  .27 .345  .29 .315  .3 .33  .33 .31  .4 .33  .425 .325
         .45 .36  .51 .325  .52 .33  .56 .26  .6 .23  .65 .18  .68 .175  .7 .24  .74 .255  .77 .24  .8 .255  .82 .28
@@ -140,7 +140,7 @@ def summer(small):
     return air, smaller(polygon(size, corners(shore)), 3), np.zeros(size, np.uint8)
 
 
-def autumn(small):
+def beech_forest(small):
     size = small.shape[:2]
     y, x = places(size)
     # The mist hangs where it is bright between the trees.
@@ -150,7 +150,7 @@ def autumn(small):
     return mist.astype(np.uint8), leaves.astype(np.uint8), np.zeros(size, np.uint8)
 
 
-def christmas(small):
+def snowy_church(small):
     size = small.shape[:2]
     y, x = places(size)
     # The mist hangs along the edge of the forest.
@@ -161,7 +161,7 @@ def christmas(small):
     return mist.astype(np.uint8), np.zeros(size, np.uint8), lamps
 
 
-def diwali(small):
+def udaipur(small):
     size = small.shape[:2]
     shore = "0 .505  .2 .495  .45 .488  .65 .472  .85 .465  1 .46"
     bright = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)[..., 2]
@@ -173,19 +173,19 @@ def diwali(small):
 
 PHOTOS = {
     "northern-lights": northern_lights,
-    "winter": winter,
-    "spring": spring,
-    "summer": summer,
-    "autumn": autumn,
-    "christmas": christmas,
-    "diwali": diwali,
+    "winter-forest": winter_forest,
+    "cherry-blossoms": cherry_blossoms,
+    "lofoten": lofoten,
+    "beech-forest": beech_forest,
+    "snowy-church": snowy_church,
+    "udaipur": udaipur,
 }
 # Looks better with the church beside the words than behind them.
-MIRRORED = {"christmas"}
+MIRRORED = {"snowy-church"}
 STARRY = {"northern-lights"}
-CLOUDY = {"winter", "summer"}
-MISTY = {"autumn", "christmas"}
-QUALITY = {"spring": 80, "summer": 80, "autumn": 80}
+CLOUDY = {"winter-forest", "lofoten"}
+MISTY = {"beech-forest", "snowy-church"}
+QUALITY = {"cherry-blossoms": 80, "lofoten": 80, "beech-forest": 80}
 
 
 def main(folder, names):
@@ -195,7 +195,7 @@ def main(folder, names):
             photo = photo[:, ::-1].copy()
         height, width = photo.shape[:2]
         fit = lambda to: cv2.resize(photo, (to, round(to * height / width)), interpolation=cv2.INTER_AREA)
-        save = lambda end, picture, *options: cv2.imwrite(str(HERE / f"{name}{end}.jpg"), picture, options)
+        save = lambda end, picture, *options: cv2.imwrite(str(EXTRAS / name / f"{name}{end}.jpg"), picture, options)
         save("", fit(WIDTH), cv2.IMWRITE_JPEG_QUALITY, QUALITY.get(name, 86))
 
         air, gives, lamps = PHOTOS[name](fit(PARTS))

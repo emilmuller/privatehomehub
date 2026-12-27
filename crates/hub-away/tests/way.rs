@@ -1,13 +1,10 @@
 //! A device and a hub on one computer that only find each other through the way.
 
-use std::{
-    collections::HashSet,
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use futures::{FutureExt, future::BoxFuture};
 use hub_away::{AwayError, DeviceName, Door, Flow, Porter, Reach, Visit, Way};
+use parking_lot::Mutex;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -22,7 +19,7 @@ struct Known(Arc<Mutex<HashSet<DeviceName>>>);
 
 impl Porter for Known {
     fn knows(&self, device: DeviceName) -> BoxFuture<'_, bool> {
-        let known = self.0.lock().unwrap().contains(&device);
+        let known = self.0.lock().contains(&device);
         async move { known }.boxed()
     }
 }
@@ -43,7 +40,7 @@ fn echo(mut visits: mpsc::Receiver<Visit>) {
 async fn hub(port: u16) -> (Door, Known) {
     _ = tracing_subscriber::fmt().with_env_filter("warn,hub_away=debug").with_test_writer().try_init();
     let known = Known::default();
-    known.0.lock().unwrap().insert(*iroh::SecretKey::from_bytes(&DEVICE).public().as_bytes());
+    known.0.lock().insert(*iroh::SecretKey::from_bytes(&DEVICE).public().as_bytes());
     let (door, visits) = Door::open(&HUB, Reach::ThisComputer { port }, Arc::new(known.clone())).await.unwrap();
     echo(visits);
     (door, known)
@@ -89,7 +86,7 @@ async fn nobody_else_does() {
 
     let way = Way::open(&DEVICE, door.place()).await.unwrap();
     assert_eq!(says(&way, b"hello").await.unwrap(), b"hello");
-    known.0.lock().unwrap().clear();
+    known.0.lock().clear();
     assert!(says(&way, b"still me").await.map_or(true, |heard| heard.is_empty()));
     is_turned_away(&way).await;
 }
@@ -125,7 +122,7 @@ async fn it_finds_the_hub_again_after_a_restart() {
 #[tokio::test(flavor = "multi_thread")]
 async fn packets_go_both_ways() {
     let known = Known::default();
-    known.0.lock().unwrap().insert(*iroh::SecretKey::from_bytes(&DEVICE).public().as_bytes());
+    known.0.lock().insert(*iroh::SecretKey::from_bytes(&DEVICE).public().as_bytes());
     let (door, mut visits) = Door::open(&HUB, Reach::ThisComputer { port: 0 }, Arc::new(known)).await.unwrap();
     let way = Arc::new(Way::open(&DEVICE, door.place()).await.unwrap());
     let mut mine = way.flow(7);

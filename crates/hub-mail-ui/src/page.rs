@@ -1,22 +1,28 @@
 //! The whole page: the places on the left, the conversations in one of them, and the one that is open.
 
-use std::{collections::BTreeSet, ops::Range, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    time::Duration,
+};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, MouseDownEvent, Pixels, Point,
-    ScrollStrategy, SharedString, Stateful, Subscription, Task, UniformListScrollHandle, Window, div, point, px,
-    uniform_list,
+    ScrollStrategy, SharedString, Stateful, Subscription, Task, UniformListScrollHandle, Window, canvas, div, point,
+    px, size, uniform_list,
 };
 use hub_accounts_ui::{service_tile, service_tiles};
 use hub_app::{
-    Account, HomeAssistant, Loaded, can_undo, failure, gone, keep_in, on_change, online, tint::Tint, words::many,
+    Account, AskHub, HomeAssistant, Loaded, can_undo, failure, gone, keep_in, on_change, online, online_aside,
+    tint::Tint, words::many,
 };
 use hub_client::{
     Error, Session,
     protocol::{
         accounts::Service,
+        activity::Area,
         contacts::{CONTACTS, KNOWN},
         mail::{
             Change, Draft, DraftState, FindThreads, Folder, FolderRole, Kind, Label, Last, Mailbox, MailboxState,
@@ -25,29 +31,29 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, ListKey, ListKeys, Notice, PATIENCE, Picked,
-    RightClickMenu, Rows, Scrolls, Segmented, Side, StyledText, Tone, Toolbar, Turn, high, list_title, menu,
-    motion::Rise, open_menu, page_bounds, page_width, progress_ring, screen, share_ring, side, side_heading, side_icon,
-    side_item, side_item_with, side_title, smooth, wide, with_bar, with_list,
+    ActiveStyle, AfterClick, Button, Edge, Field, Icon, ListKey, ListKeys, Notice, Order, PAGE_EDGE, PATIENCE, Picked,
+    RightClickMenu, Rows, Scrolls, Segmented, Side, StyledText, Tone, Toolbar, Tools, Turn, apart, high, list_title,
+    main_row, menu, motion::Appears, on_page, open_menu, page_bounds, page_width, progress_ring, screen, share_ring,
+    side, side_heading, side_icon, side_item, side_item_with, side_title, smooth, wide, with_bar, with_list,
 };
+use hub_views::mail::{self, Email, Filter};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
-    ENVELOPE, ENVELOPE_OPEN, Email, INBOX, MAIL, activity,
+    ENVELOPE, ENVELOPE_OPEN, INBOX, MAIL, activity,
     assistant::Assistant,
     composer::{Composer, Done},
-    connect::Connect,
-    filter::Filter,
+    designed,
     keys::{self, *},
     lines::{self, DraggedMail},
+    mailbox::{add_mailbox, add_mailbox_at, look_at_mailbox},
     overview::{Go, Overview},
-    post::Post,
-    reading::{Reading, Wants},
+    post::{Post, is_looked_at},
+    reading::{Reading, Wants, make_room},
     rules::RuleForm,
-    settings::{Settings, Topic, Went},
+    settings::Topic,
     who::Act,
-    words,
 };
 
 const PLACES: f32 = 224.;
@@ -56,21 +62,30 @@ const LIST: f32 = 372.;
 const THREE: f32 = 1020.;
 /// Whoever only passes by did not read it.
 const SEEN_AFTER: Duration = Duration::from_millis(700);
+/// How long the pointer stays on what somebody may want to open, and does not only pass over.
+const POINTED: Duration = Duration::from_millis(40);
+/// How long to wait with the next one, so that the one that somebody has just opened comes first.
+const STEPPED: Duration = Duration::from_millis(120);
+/// The same for the one that somebody sees once they archive or delete what they opened. They look at that first.
+const OPENED: Duration = Duration::from_millis(300);
+/// So many are ready to be opened at the most.
+const MOST_AHEAD: usize = 4;
 /// What deletes permanently looks different from the trash.
 const ERASE: Icon = Icon::Named("delete-forever");
 /// How long to wait before asking for more once that did not work.
 const ASKS_AGAIN: Duration = Duration::from_secs(5);
+/// How often the list of drafts is new while somebody looks at it.
+const DRAFTS_AGAIN: Duration = Duration::from_secs(12);
 
 /// What is beside the places.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Here {
+pub enum Here {
     /// What the assistant does with the mail.
     Assistant,
     In(Place),
     Drafts,
     /// What goes out later.
     Scheduled,
-    Settings(Topic),
 }
 
 /// What is beside the list.
@@ -85,6 +100,10 @@ enum Beside {
     Overview,
 }
 
+/// Drafts that somebody sent or deleted here, and whether the list of the hub says so too. One that was asked for right
+/// before still has them as they were, and that does not mean that somebody wants them back.
+type Handed = BTreeMap<Uuid, bool>;
+
 pub struct MailPage {
     post: Entity<Post>,
     here: Here,
@@ -96,13 +115,24 @@ pub struct MailPage {
     filters: BTreeSet<Filter>,
     /// Counts questions to the hub, so that a late answer does not replace a newer one.
     asked: usize,
-    /// Counts the places somebody went to, so that each list comes in anew.
     /// The list is still the one from before, because the next one is on its way.
     is_old: bool,
+    /// The next one is of another place. Nothing in it glides from where it was in this one.
+    goes_away: bool,
+    /// Where everything in the list is, so that it glides when something comes or goes.
+    order: Order<Uuid>,
     _patience: Option<Task<()>>,
     open: Option<Entity<Reading>>,
     _open: Option<Subscription>,
+    /// Those that somebody may open next, so that they are there at once. The last is the likeliest.
+    ahead: Vec<Entity<Reading>>,
+    /// The one that is about to be among them.
+    nearing: Option<(Uuid, Task<()>)>,
+    /// The same for the one that follows the open one.
+    follows: Option<Task<()>>,
     seen: Option<Task<()>>,
+    /// Somebody has marked the open conversation as unread, so it stays like that until they open it again.
+    stays_unread: bool,
     /// Several at once.
     chosen: BTreeSet<Uuid>,
     /// Where somebody began to pick several.
@@ -113,9 +143,9 @@ pub struct MailPage {
     /// The email that waits for its time and that somebody looks at.
     waiting: Option<Uuid>,
     /// Those that leave in a moment. If one is stopped, it opens again.
-    leaving: Vec<Uuid>,
+    leaving: Handed,
     /// Those that somebody deleted while they wrote them. If one comes back, it opens again, too.
-    dropped: Vec<Uuid>,
+    dropped: Handed,
     search: Entity<InputState>,
     searches: Option<Task<()>>,
     scroll: UniformListScrollHandle,
@@ -125,7 +155,6 @@ pub struct MailPage {
     places: ListKeys,
     trouble: Option<SharedString>,
     welcome: Option<Entity<Welcome>>,
-    settings: Option<Entity<Settings>>,
     /// What stands where a conversation would be, as long as none is open.
     overview: Entity<Overview>,
     assistant: Entity<Assistant>,
@@ -139,6 +168,8 @@ impl MailPage {
 
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         keys::bind(cx);
+        designed::get_ready();
+        Self::follow_drafts(cx);
         let post = Post::of(cx);
         cx.observe_in(&post, window, |this, _, window, cx| {
             this.hear_of_drafts(window, cx);
@@ -176,17 +207,23 @@ impl MailPage {
             filters: BTreeSet::new(),
             asked: 0,
             is_old: false,
+            goes_away: false,
+            order: Order::default(),
             _patience: None,
             open: None,
             _open: None,
+            ahead: Vec::new(),
+            nearing: None,
+            follows: None,
             seen: None,
+            stays_unread: false,
             chosen: BTreeSet::new(),
             anchor: None,
             writing: None,
             _writing: None,
             waiting: None,
-            leaving: Vec::new(),
-            dropped: Vec::new(),
+            leaving: Handed::new(),
+            dropped: Handed::new(),
             search,
             searches: None,
             scroll,
@@ -194,7 +231,6 @@ impl MailPage {
             places: ListKeys::new(cx),
             trouble: None,
             welcome: None,
-            settings: None,
             overview,
             assistant,
         };
@@ -230,8 +266,9 @@ impl MailPage {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.asked += 1;
         let (asked, find, session) = (self.asked, self.find(cx), Account::session(cx));
-        let wanted = self.list.ready().filter(|_| !self.is_old).map_or(0, Vec::len);
-        let answer = online(cx, load(session, find, wanted));
+        let shown = self.list.ready().filter(|_| !self.is_old).map(Vec::len);
+        let call = load(session, find, shown.unwrap_or(0));
+        let answer = if shown.is_some() { online_aside(cx, call) } else { online(cx, call) };
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -246,6 +283,9 @@ impl MailPage {
                         }
                         this.has_more = has_more;
                         this.list = Loaded::Ready(lines);
+                        if std::mem::take(&mut this.goes_away) {
+                            this.order = Order::default();
+                        }
                         this.is_old = false;
                     }
                     Err(error) if this.is_old || this.list.ready().is_none() => {
@@ -320,7 +360,7 @@ impl MailPage {
     }
 
     /// Shows the conversations of a place, and the keys go to them.
-    fn go_to(&mut self, here: Here, mailbox: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn go_to(&mut self, here: Here, mailbox: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
         self.look_at(here, mailbox, window, cx);
         self.keys.focus(window, cx);
     }
@@ -338,10 +378,15 @@ impl MailPage {
         if here == Here::Assistant {
             self.assistant.update(cx, Assistant::come_back);
         }
+        if here == Here::Drafts {
+            self.post.update(cx, |post, cx| post.load_drafts(cx));
+        }
         self.here = here;
         self.mailbox = mailbox;
         self.filters.clear();
         self.wait_for_list(cx);
+        self.goes_away = true;
+        self.order = Order::default();
         self.has_more = false;
         self.trouble = None;
         self.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -350,13 +395,31 @@ impl MailPage {
         cx.notify();
     }
 
+    /// The hub only looks for drafts from other programs every few minutes, unless somebody waits for them.
+    fn follow_drafts(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(DRAFTS_AGAIN).await;
+                let asked = this.update(cx, |this, cx| {
+                    if this.here == Here::Drafts && is_looked_at(cx) {
+                        this.post.update(cx, |post, cx| post.load_drafts(cx));
+                    }
+                });
+                if asked.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// To where somebody goes from the overview.
     fn follow(&mut self, go: &Go, window: &mut Window, cx: &mut Context<Self>) {
         let inbox = |kind| Here::In(Place::Inbox(Some(kind)));
         let (thread, idea) = match go {
             Go::Change(thread, change) => return self.change(vec![*thread], *change, window, cx),
             Go::Newsletters => return self.go_to(inbox(Kind::News), None, window, cx),
-            Go::Activity => return self.show_activity(None, window, cx),
+            Go::Activity => return hub_activity_ui::open(Area::Mail, window, cx),
             Go::Open(thread) => (*thread, None),
             Go::Take(thread, idea) => (*thread, Some(idea.clone())),
         };
@@ -369,19 +432,9 @@ impl MailPage {
         }
     }
 
-    /// What happened to a conversation, or to all mail, in a window of its own.
-    fn show_activity(&mut self, thread: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
-        let (this, page) = (cx.weak_entity(), window.window_handle());
-        let go = move |go: activity::Go, cx: &mut App| {
-            let _ = page.update(cx, |_, window, cx| {
-                window.activate_window();
-                this.update(cx, |this, cx| match go {
-                    activity::Go::Open(thread) => this.follow(&Go::Open(thread), window, cx),
-                    activity::Go::Rules => this.go_to(Here::Settings(Topic::Rules), this.mailbox, window, cx),
-                })
-            });
-        };
-        activity::open(thread, go, window, cx);
+    /// What happened to a conversation, in a window of its own.
+    fn show_activity(&mut self, thread: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        activity::open(thread, |cx| Topic::Rules.open(cx), window, cx);
     }
 
     // One conversation
@@ -392,16 +445,23 @@ impl MailPage {
         cx.notify();
     }
 
+    /// Whether nothing is open or chosen.
+    fn is_at_rest(&self) -> bool {
+        self.open.is_none() && self.writing.is_none() && self.waiting.is_none() && self.chosen.is_empty()
+    }
+
     /// Lets go of what is open, with what somebody was writing in it.
     fn leave(&mut self, cx: &mut Context<Self>) {
         if let Some(open) = self.open.take() {
-            open.update(cx, |open, cx| open.leave(cx));
+            open.update(cx, |open, cx| open.go(cx));
         }
         if let Some(writing) = self.writing.take() {
             writing.update(cx, Composer::leave);
         }
         self.waiting = None;
         self.seen = None;
+        self.stays_unread = false;
+        self.follows = None;
     }
 
     fn show(&mut self, thread: Uuid, window: &mut Window, cx: &mut Context<Self>) {
@@ -411,26 +471,80 @@ impl MailPage {
             return cx.notify();
         }
         self.leave(cx);
-        let open = cx.new(|cx| Reading::new(thread, window, cx));
+        let open = match self.ahead.iter().position(|one| one.read(cx).id == thread) {
+            Some(at) => self.ahead.remove(at),
+            None => self.make(thread, cx),
+        };
         self._open = Some(cx.subscribe_in(&open, window, |this, open, wants: &Wants, window, cx| match wants {
             Wants::Change(change) => {
                 let id = open.read(cx).id;
                 this.change(vec![id], *change, window, cx);
             }
             Wants::Seen => this.see(open.read(cx).id, cx),
-            Wants::Sent(draft) => this.leaving.push(*draft),
+            Wants::Unread(mail) => {
+                this.keep_unread(cx);
+                this.apply(&[open.read(cx).id], Change::Read(false), cx);
+                this.tell(*mail, Change::Read(false), cx);
+            }
+            Wants::Sent(draft) => drop(this.leaving.insert(*draft, false)),
             Wants::Edit(draft) => this.stop_and_open(*draft, window, cx),
             Wants::SendNow(draft) => this.send_scheduled(*draft, None, cx),
-            Wants::Dropped(draft) => this.dropped.push(*draft),
+            Wants::Dropped(draft) => drop(this.dropped.insert(*draft, false)),
             Wants::About(act) => this.about(vec![open.read(cx).id], act, window, cx),
-            Wants::Activity => this.show_activity(Some(open.read(cx).id), window, cx),
+            Wants::Activity => this.show_activity(open.read(cx).id, window, cx),
         }));
+        open.update(cx, |open, cx| open.come(window, cx));
         self.open = Some(open);
+        self.follows = mail::next_of(&self.listed(cx), &[thread]).map(|next| self.get_ready(next, OPENED, cx));
         cx.notify();
     }
 
+    fn make(&self, thread: Uuid, cx: &mut Context<Self>) -> Entity<Reading> {
+        let known = self.list.ready().and_then(|lines| lines.iter().find(|line| line.id == thread));
+        let subject = known.map(|line| mail::subject(&line.subject).into());
+        cx.new(|cx| Reading::new(thread, subject, cx))
+    }
+
+    /// Gets a conversation ready that somebody may open next, unless they think of something else before.
+    fn near(&mut self, thread: Uuid, after: Duration, cx: &mut Context<Self>) {
+        if self.lists_drafts(cx) || self.opened(cx) == Some(thread) {
+            return;
+        }
+        self.nearing = Some((thread, self.get_ready(thread, after, cx)));
+    }
+
+    fn get_ready(&self, thread: Uuid, after: Duration, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(after).await;
+            let _ = this.update(cx, |this, cx| {
+                // They may have opened it meanwhile.
+                if this.opened(cx) == Some(thread) {
+                    return;
+                }
+                let known = this.ahead.iter().position(|one| one.read(cx).id == thread);
+                let next = match known {
+                    Some(at) => this.ahead.remove(at),
+                    None => this.make(thread, cx),
+                };
+                this.ahead.push(next);
+                if this.ahead.len() > MOST_AHEAD {
+                    this.ahead.remove(0);
+                }
+            });
+        })
+    }
+
+    /// The pointer came to a conversation in the list, or left it.
+    fn point_at(&mut self, thread: Uuid, is_there: bool, cx: &mut Context<Self>) {
+        if is_there {
+            self.near(thread, POINTED, cx);
+        } else if self.nearing.as_ref().is_some_and(|(near, _)| *near == thread) {
+            self.nearing = None;
+        }
+    }
+
     /// Everything that a search finds, wherever it is.
-    fn look_for(&mut self, words: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn look_for(&mut self, words: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.go_to(Here::In(Place::Everywhere), self.mailbox, window, cx);
         self.search.update(cx, |search, cx| search.set_value(words, window, cx));
         self.load(cx);
@@ -444,15 +558,24 @@ impl MailPage {
 
     /// Somebody reads it, so it is not new any more a moment later.
     fn see(&mut self, thread: Uuid, cx: &mut Context<Self>) {
+        if self.stays_unread {
+            return;
+        }
         self.seen = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SEEN_AFTER).await;
             let _ = this.update(cx, |this, cx| {
                 if this.open.as_ref().is_some_and(|open| open.read(cx).id == thread) {
                     this.apply(&[thread], Change::Read(true), cx);
-                    this.tell(vec![(vec![thread], Change::Read(true))], cx);
+                    this.tell(thread, Change::Read(true), cx);
                 }
             });
         }));
+    }
+
+    /// Somebody wants to come back to what is open, so looking at it does not count any more.
+    fn keep_unread(&mut self, cx: &mut Context<Self>) {
+        (self.seen, self.stays_unread) = (None, true);
+        cx.notify();
     }
 
     /// One more of several, or one less.
@@ -519,9 +642,16 @@ impl MailPage {
     }
 
     fn select(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.opened(cx).and_then(|open| self.listed(cx).iter().position(|id| *id == open));
+        let is_down = before.is_none_or(|before| before <= row);
         if let Some(id) = self.listed(cx).get(row) {
             self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
             self.show_line(*id, window, cx);
+        }
+        // Whoever goes through the list with the keys mostly goes on to the next one.
+        let next = if is_down { Some(row + 1) } else { row.checked_sub(1) };
+        if let Some(id) = next.and_then(|next| self.listed(cx).get(next).copied()) {
+            self.near(id, STEPPED, cx);
         }
     }
 
@@ -555,26 +685,26 @@ impl MailPage {
     pub fn begin(&mut self, email: Email, window: &mut Window, cx: &mut Context<Self>) {
         // There is nothing to send it from yet.
         if self.post.read(cx).mailboxes.ready().is_some_and(Vec::is_empty) {
-            return Connect::ask(window, cx);
+            return add_mailbox(window, cx);
         }
         let new = NewDraft { mailbox: self.mailbox, begins: None };
         let (files, words) = (email.files.clone(), email);
         let session = Account::session(cx);
-        let answer = online(cx, async move {
-            let draft = session.begin_mail(&new).await?;
-            if words.is_empty() {
-                return Ok(draft);
-            }
-            let content = words.into_content(draft.content);
-            session.change_mail_draft(draft.id, &content).await
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| match answer {
+        cx.ask_in(
+            window,
+            async move {
+                let draft = session.begin_mail(&new).await?;
+                if words.is_empty() {
+                    return Ok(draft);
+                }
+                let content = words.into_content(draft.content);
+                session.change_mail_draft(draft.id, &content).await
+            },
+            |this, answer, window, cx| match answer {
                 Ok(draft) => {
                     this.write(draft, true, window, cx);
                     if let Some(writing) = this.writing.clone().filter(|_| !files.is_empty()) {
-                        writing.update(cx, |writing, cx| writing.add_files(files, window, cx));
+                        writing.update(cx, |writing, cx| writing.add_files(files, cx));
                     }
                     this.begin_typing(window, cx);
                 }
@@ -582,8 +712,8 @@ impl MailPage {
                     this.trouble = Some(failure(&error, cx));
                     cx.notify();
                 }
-            })
-        })
+            },
+        )
         .detach();
     }
 
@@ -608,9 +738,9 @@ impl MailPage {
         self._writing = Some(cx.subscribe(&writing, |this, _, done: &Done, cx| {
             match done {
                 Done::Written => return,
-                Done::Dropped(id) => this.dropped.push(*id),
-                Done::Sent(id) => this.leaving.push(*id),
-            }
+                Done::Dropped(id) => this.dropped.insert(*id, false),
+                Done::Sent(id) => this.leaving.insert(*id, false),
+            };
             this.writing = None;
             cx.notify();
         }));
@@ -634,14 +764,29 @@ impl MailPage {
         }
         let drafts = self.post.read(cx).drafts.clone();
         let find = |id: &Uuid| drafts.iter().find(|draft| draft.id == *id);
-        let is_writing = |draft: &&Draft| matches!(draft.state, DraftState::Writing);
-        let stopped = self.leaving.iter().filter_map(find).rfind(is_writing).cloned();
-        let back = self.dropped.iter().rev().find_map(find).cloned();
-        self.leaving.retain(|id| {
-            find(id).is_some_and(|draft| matches!(draft.state, DraftState::Waiting { .. } | DraftState::Sending))
+        let mut again = None;
+        self.leaving.retain(|id, is_known| match find(id) {
+            Some(draft) if matches!(draft.state, DraftState::Waiting { .. } | DraftState::Sending) => {
+                *is_known = true;
+                true
+            }
+            Some(draft) if *is_known && draft.state == DraftState::Writing => {
+                again = Some(draft.clone());
+                false
+            }
+            _ => !*is_known,
         });
-        self.dropped.retain(|id| find(id).is_none());
-        if let Some(draft) = stopped.or(back) {
+        self.dropped.retain(|id, is_known| match find(id) {
+            Some(draft) if *is_known => {
+                again = Some(draft.clone());
+                false
+            }
+            found => {
+                *is_known |= found.is_none();
+                true
+            }
+        });
+        if let Some(draft) = again {
             self.write(draft, false, window, cx);
             self.begin_typing(window, cx);
         }
@@ -656,13 +801,11 @@ impl MailPage {
 
     /// The tools of what is open.
     fn toolbar(&self, is_alone: bool, cx: &mut Context<Self>) -> Toolbar {
-        let back = || {
-            Button::icon_only("back-to-list", Icon::Back, "Back").on_click(cx.listener(|this, _, _, cx| this.close(cx)))
-        };
+        let back = || Button::back("back-to-list").on_click(cx.listener(|this, _, _, cx| this.close(cx)));
         let toolbar = match &self.writing {
-            Some(_) if self.here == Here::Drafts => Toolbar::new("Draft").inner().bare(),
-            Some(_) => Toolbar::new("New email").inner().bare(),
-            None => Toolbar::new("").inner().bare(),
+            Some(_) if self.here == Here::Drafts => Toolbar::new("Draft").inner(),
+            Some(_) => Toolbar::new("New email").inner(),
+            None => Toolbar::new("").inner(),
         };
         let toolbar = if is_alone { toolbar.lead(back()) } else { toolbar };
         if self.lists_drafts(cx) {
@@ -735,6 +878,9 @@ impl MailPage {
             Beside::Overview
         };
         let body = Turn::to("mail-pane", beside, window, cx).draw(|beside| self.beside(beside, cx));
+        let measure =
+            canvas(|place, window, cx| make_room(place.size.width, window.scale_factor(), cx), |_, (), _, _| {});
+        let body = div().relative().size_full().child(measure.absolute().inset_0()).child(body);
         screen(self.toolbar(is_alone, cx), body, cx).into_any_element()
     }
 
@@ -747,7 +893,18 @@ impl MailPage {
                 .size_full()
                 .scrolls()
                 .child(
-                    div().w_full().max_w(px(780.)).mx_auto().px(px(28.)).pt(px(4.)).pb(px(40.)).child(writing.clone()),
+                    // It fills the page, so that the button for sending is always at the bottom.
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .max_w(px(780.))
+                        .min_h_full()
+                        .mx_auto()
+                        .px(PAGE_EDGE)
+                        .pt(px(4.))
+                        .pb(px(20.))
+                        .child(writing.clone()),
                 )
                 .into_any_element(),
             Beside::Several(words) => div()
@@ -767,23 +924,6 @@ impl MailPage {
             Beside::Waiting(draft) => self.waiting_pane(draft, cx),
             Beside::Overview => Overview::alone(&self.overview),
         }
-    }
-
-    fn settings(&mut self, topic: Topic, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let settings = match &self.settings {
-            Some(settings) => settings.clone(),
-            None => {
-                let settings = cx.new(|cx| Settings::new(window, cx));
-                cx.subscribe_in(&settings, window, |this, _, went: &Went, window, cx| match went {
-                    Went::To(topic) => this.go_to(Here::Settings(*topic), this.mailbox, window, cx),
-                    Went::Find(words) => this.look_for(words.clone(), window, cx),
-                })
-                .detach();
-                self.settings.insert(settings).clone()
-            }
-        };
-        settings.update(cx, |settings, _| settings.topic = topic);
-        settings.into_any_element()
     }
 
     /// There is no mailbox yet.
@@ -821,37 +961,41 @@ impl Render for MailPage {
         let mailboxes = match &self.post.read(cx).mailboxes {
             Loaded::Ready(mailboxes) => mailboxes.clone(),
             waiting => {
-                let waiting = div().p(px(28.)).w_full().child(waiting.show(cx, |_| div().into_any_element()));
-                return screen(Toolbar::new(MAIL.name).bare(), waiting, cx);
+                let waiting = div().p(PAGE_EDGE).w_full().child(waiting.show(cx, |_| div().into_any_element()));
+                return screen(Toolbar::new(MAIL.name), waiting, cx);
             }
         };
         if mailboxes.is_empty() {
-            return screen(Toolbar::new(MAIL.name).bare(), self.welcome(cx), cx);
+            return screen(Toolbar::new(MAIL.name), self.welcome(cx), cx);
         }
         let is_wide = page_width(window, cx) >= wide(THREE);
         let is_searching = !self.words(cx).is_empty();
         let whole = match self.here {
-            Here::Settings(topic) if !is_searching => Some(self.settings(topic, window, cx)),
             Here::Assistant if !is_searching => Some(self.assistant.clone().into_any_element()),
             _ => None,
         };
         let shows_one =
             self.open.is_some() || self.writing.is_some() || self.waiting.is_some() || self.chosen.len() > 1;
-        let places = self.places(&mailboxes, window, cx);
+        let places = Self::places(mailboxes.clone(), window, cx);
+        // Each of these is drawn on its own, so that scrolling the list doesn't have the conversation beside it drawn again.
+        let list = |is_alone, window: &mut Window, cx: &mut Context<Self>| {
+            apart("mail-list", (mailboxes, is_alone), window, cx, |this, (mailboxes, is_alone), window, cx| {
+                this.list(mailboxes, *is_alone, window, cx)
+            })
+        };
+        let pane = |is_alone, window: &mut Window, cx: &mut Context<Self>| {
+            apart("mail-pane", is_alone, window, cx, |this, is_alone, window, cx| this.pane(*is_alone, window, cx))
+        };
         let page = match is_wide {
             // There is no list beside it.
-            _ if whole.is_some() && shows_one => self.pane(true, window, cx),
+            _ if whole.is_some() && shows_one => pane(true, window, cx).into_any_element(),
             _ if whole.is_some() => div().size_full().children(whole).into_any_element(),
             true => {
-                let list = self.list(&mailboxes, false, cx);
-                let pane = self.pane(false, window, cx);
-                side("mail-list", Edge::Left, LIST, list, cx).lay(pane, cx).into_any_element()
+                let list = side("mail-list", Edge::Left, LIST, list(false, window, cx), cx).is_page();
+                list.lay(pane(false, window, cx), cx).into_any_element()
             }
-            false if shows_one => self.pane(true, window, cx),
-            false => {
-                let pane = cx.style().colors.pane;
-                div().size_full().bg(pane).child(self.list(&mailboxes, true, cx)).into_any_element()
-            }
+            false if shows_one => pane(true, window, cx).into_any_element(),
+            false => div().size_full().child(list(true, window, cx)).into_any_element(),
         };
         div().size_full().child(with_list(places, page, AfterClick::Goes, window, cx))
     }

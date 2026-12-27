@@ -13,20 +13,24 @@ base64.workspace = true
 futures.workspace = true
 hayro.workspace = true
 hub-ai.workspace = true
+hub-attachments.workspace = true
 hub-calendar.workspace = true
+hub-contacts.workspace = true
 hub-dates.workspace = true
 hub-emoji.workspace = true
 hub-files.workspace = true
 hub-home.workspace = true
+hub-index.workspace = true
 hub-media.workspace = true
 hub-notice.workspace = true
 hub-protocol.workspace = true
+hub-reader.workspace = true
+hub-to-dos.workspace = true
 hub-web.workspace = true
 image.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true
 mail-parser.workspace = true
-roxmltree.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -35,10 +39,10 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
-zip.workspace = true
 
 [dev-dependencies]
 clap.workspace = true
+parking_lot.workspace = true
 
 [lints]
 workspace = true

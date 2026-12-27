@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 hub-crypto.workspace = true
 hub-live.workspace = true
+hub-migrations.workspace = true
 hub-protocol.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true

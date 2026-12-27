@@ -6,14 +6,14 @@ use gpui_kit::base::input::{Backspace, IndentInline, MoveDown, MoveUp};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Role, SharedString, Task, Window, deferred,
-    div, px,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Role, SharedString, Task, Window, div, px,
 };
 use hub_app::{Account, online};
 use hub_client::protocol::mail::Party;
-use hub_ui::{ActiveStyle, Icon, StyledText, high, motion::Rise};
+use hub_ui::{ActiveStyle, Icon, LEAST_FACE, OnGlass, StyledText, foremost, glass, high, motion::Appears};
+use hub_views::mail;
 
-use crate::{who, words};
+use crate::who;
 
 pub struct Receivers {
     label: &'static str,
@@ -79,7 +79,7 @@ impl Receivers {
 
     /// Makes people out of the addresses that somebody typed or pasted.
     pub fn take_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (found, left) = words::parties(&self.typed.read(cx).value());
+        let (found, left) = mail::parties(&self.typed.read(cx).value());
         if found.is_empty() {
             return;
         }
@@ -155,15 +155,15 @@ impl Receivers {
             .flex_none()
             .max_w(px(280.))
             .items_center()
-            .gap(px(6.))
-            .h(high(26.))
-            .pl(px(3.))
-            .pr(px(4.))
+            .gap(px(7.))
+            .h(high(32.))
+            .pl(px(2.))
+            .pr(px(6.))
             .rounded_full()
             .bg(c.control)
             .border_1()
             .border_color(c.control_border)
-            .child(who::avatar(party, px(20.)))
+            .child(who::avatar(party, LEAST_FACE))
             .child(div().min_w_0().truncate().text_body(&style).child(name))
             .child(remove)
             .into_any_element()
@@ -211,15 +211,12 @@ impl Receivers {
             .occlude()
             .w(px(340.))
             .p(px(4.))
-            .rounded(px(8.))
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.flyout_border)
-            .shadow_lg()
+            .rounded(px(12.))
+            .on_glass(glass(px(12.)).thick(0.6))
             .children(rows.collect::<Vec<_>>())
-            .rise("offers", 0);
+            .appears("offers");
         let place = div().absolute().top(px(34.)).left(px(48.)).child(list);
-        Some(deferred(place).with_priority(1).into_any_element())
+        Some(foremost(place, 1).into_any_element())
     }
 }
 
@@ -268,7 +265,15 @@ impl Render for Receivers {
                 }
             }))
             .child(
-                div().flex_none().w(px(40.)).h(high(26.)).flex().items_center().text_caption(&style).child(self.label),
+                div()
+                    .flex_none()
+                    .w(px(40.))
+                    .h(high(26.))
+                    .flex()
+                    .items_center()
+                    .text_body(&style)
+                    .text_color(style.colors.text_secondary)
+                    .child(self.label),
             )
             .child(
                 div()

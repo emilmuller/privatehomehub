@@ -87,9 +87,27 @@ pub struct File {
     /// Set for [`FileKind::Enclosed`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub within: Option<Within>,
+    /// What it is, in a sentence that the assistant or a person wrote. Everybody who sees the file sees it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
+    /// See [`NewUpload::unsorted`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsorted: bool,
     pub uploaded_by: Uuid,
     pub added_at: Timestamp,
     pub trashed_at: Option<Timestamp>,
+    /// Set if it is in the trash because another file has its content now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub became: Option<Became>,
+}
+
+/// The file that something turned out to be a newer version of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Became {
+    pub file: Uuid,
+    /// That one held the same already.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub was_same: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,6 +138,35 @@ pub struct NewUpload {
     /// Set for something that comes along from another service.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<History>,
+    /// Whoever uploads it has not said where it belongs, so the assistant puts it away. Until then it is in `space` and
+    /// `parent`, and apps choose [`Audience::Private`] there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsorted: bool,
+}
+
+/// Where something goes that is in the hub already but not among the files, such as a file from an email.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keep {
+    #[serde(flatten)]
+    pub to: Destination,
+    /// Nobody has said where it belongs, see [`NewUpload::unsorted`]. Then it is not added again either if the person
+    /// sees a file with the same content already.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsorted: bool,
+}
+
+impl Keep {
+    /// The assistant finds a place for it.
+    pub const UNSORTED: Self = Self { to: Destination { space: Audience::Private, parent: None }, unsorted: true };
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Kept {
+    #[serde(flatten)]
+    pub file: File,
+    /// It is the one that the person had already, maybe with another name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub was_there: bool,
 }
 
 /// The file that gets new content, and what it held when the person began to change it. If somebody else was quicker, the
@@ -250,6 +297,13 @@ pub struct ChangeFile {
     /// Whether a photo that moves takes its video along. In Photos the two are one, among the files they are not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
+    /// See [`File::about`]. Nothing takes it away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    /// True asks the assistant to put it away, like something new that is [unsorted](NewUpload::unsorted). False says that
+    /// it stays where it is, and so does moving it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsorted: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -372,10 +426,21 @@ pub enum DeedKind {
 }
 
 /// Whether the hub keeps photos in order by itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct KeepsOrder {
     pub space: Audience,
     pub on: bool,
+    /// What the AI has not seen, because that would cost more than what is spent without asking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<PhotosWaiting>,
+}
+
+/// Photos that wait until somebody wants the AI to see them.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PhotosWaiting {
+    pub photos: u32,
+    /// About what it costs.
+    pub dollars: f64,
 }
 
 /// All photos, or what has changed since an app last asked.
@@ -400,6 +465,9 @@ pub struct FileDetails {
     pub edited: Option<Edited>,
     #[serde(default)]
     pub parts: Vec<File>,
+    /// What it held before, the newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<FileVersion>,
     /// The pictures, charts and files in a document, in its order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inside: Vec<File>,
@@ -408,11 +476,20 @@ pub struct FileDetails {
     pub talk: Talk,
 }
 
+/// What a file held before it got new content. `GET /files/{id}/content` has it, like that of any other file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileVersion {
+    pub id: Uuid,
+    pub size: u64,
+    /// When something else took its place.
+    pub until: Timestamp,
+}
+
 impl FileDetails {
     /// For a file about which only this is known.
     pub fn only(file: File, talk: Talk) -> Self {
-        let (parts, inside, tags, albums) = Default::default();
-        Self { file, edited: None, parts, inside, tags, albums, talk }
+        let (parts, versions, inside, tags, albums) = Default::default();
+        Self { file, edited: None, parts, versions, inside, tags, albums, talk }
     }
 }
 
@@ -445,7 +522,12 @@ impl Within {
 impl WallPhoto {
     /// `None` for what is neither a photo nor a video.
     pub fn of(file: &File) -> Option<Self> {
-        (file.is_picture() || file.is_video()).then(|| Self {
+        (file.is_picture() || file.is_video()).then(|| Self::first_page(file))
+    }
+
+    /// The same for a document, of which the first page can be seen.
+    pub fn first_page(file: &File) -> Self {
+        Self {
             id: file.id,
             space: file.space,
             video: file.is_video(),
@@ -459,7 +541,7 @@ impl WallPhoto {
             away: file.home.is_some(),
             within: file.within.clone().map(Box::new),
             focus: None,
-        })
+        }
     }
 }
 
@@ -498,7 +580,7 @@ pub struct Album {
     pub space: Audience,
     pub name: String,
     pub count: u64,
-    /// The newest photo.
+    /// The photo that stands for it, or else the newest.
     pub cover: Option<Uuid>,
     /// The same with everything about it, if the photo is not on the wall of this home.
     #[serde(default, skip_serializing_if = "Option::is_none")]

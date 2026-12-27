@@ -9,15 +9,15 @@ use gpui_kit::{
     Keystroke, MouseButton, MouseMoveEvent, Pixels, Point, ScrollEvent, Subscription, Task, UTF16Selection, Window,
     canvas, div, px,
 };
-use hub_app::{Account, online};
+use hub_app::{Account, online, passkeys};
 use hub_client::{
-    Error,
-    protocol::ai::browser::{Hand, Held},
+    Error, passkey_for_website,
+    protocol::ai::browser::{Hand, Held, PasskeyAsk},
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::watch::{self, Watch};
+use crate::watch::{self, AsksPasskey, Watch};
 
 /// How far one line goes for a wheel that counts in lines.
 const LINE: f32 = 40.;
@@ -40,7 +40,7 @@ pub struct OwnHands {
     half: String,
     room: Option<(u32, u32)>,
     _sends: Task<()>,
-    _hears: [Subscription; 2],
+    _hears: [Subscription; 3],
 }
 
 impl OwnHands {
@@ -48,6 +48,9 @@ impl OwnHands {
     pub fn new(id: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let watch = cx.new(|cx| Watch::new(id, cx));
         let gone = cx.subscribe(&watch, |_, _, _: &watch::Gone, cx| cx.emit(Trouble::Gone));
+        let asks = cx.subscribe_in(&watch, window, |this, _, AsksPasskey(ask), window, cx| {
+            this.get_passkey(ask.clone(), window, cx);
+        });
         cx.observe(&watch, |_, _, cx| cx.notify()).detach();
         let (hands, wanted) = mpsc::unbounded_channel();
         let focus = cx.focus_handle();
@@ -68,7 +71,7 @@ impl OwnHands {
             half: String::new(),
             room: None,
             _sends: Self::send(id, wanted, cx),
-            _hears: [gone, keys],
+            _hears: [gone, asks, keys],
         }
     }
 
@@ -78,6 +81,29 @@ impl OwnHands {
 
     pub fn does(&self, hand: Hand) {
         let _ = self.hands.send(hand);
+    }
+
+    /// The system asks them in a window of its own, which says for which website. The page waits for the answer.
+    fn get_passkey(&self, ask: PasskeyAsk, window: &Window, cx: &mut Context<Self>) {
+        let id = ask.id;
+        let Some(keeper) = passkeys::keeper(window) else {
+            self.does(Hand::Passkey { id, answer: None });
+            return;
+        };
+        let answer = online(cx, passkey_for_website(keeper, ask));
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| match answer {
+                Ok(answer) => this.does(Hand::Passkey { id, answer: Some(answer) }),
+                Err(error) => {
+                    this.does(Hand::Passkey { id, answer: None });
+                    if !passkeys::is_cancelled(&error) {
+                        cx.emit(Trouble::Lost(error));
+                    }
+                }
+            })
+        })
+        .detach();
     }
 
     /// Everything goes to the hub in the order in which it was done. What happens during one request waits for the next.

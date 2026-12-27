@@ -6,20 +6,14 @@ use hub_protocol::{
     search::{Find, Found},
 };
 use hub_wiki::MEMOS;
+use hub_words::shortened;
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Work, first_words, mail, reading};
-use crate::{
-    account::WorksFor,
-    clock,
-    finds::{CONVERSATIONS, SKILLS, skill_id},
-    groups::Names,
-    secrecy::Secrecy,
-    skills,
-};
+use super::{Failure, Job, Output, Work, mail, reading};
+use crate::{account::WorksFor, clock, finds::CONVERSATIONS, groups::Names, secrecy::Secrecy};
 
 /// What fits on one page. More of them would hide the good ones.
 const USUALLY: u32 = 8;
@@ -28,6 +22,8 @@ const MOST: u32 = 200;
 const LONG: u32 = 20;
 /// So many are enough to see where to look instead.
 const ELSEWHERE: u32 = 4;
+/// Letters that are left for what is said below the hits.
+const NOTES: usize = 1500;
 /// What the index calls a mail.
 const MAIL: &str = "mail";
 
@@ -56,7 +52,7 @@ pub struct SearchInput {
     /// Up to 200, usually 8.
     #[serde(default)]
     most: Option<u32>,
-    /// How many hits to skip.
+    /// Hits to skip.
     #[serde(default)]
     after: u32,
 }
@@ -66,15 +62,15 @@ pub struct Search;
 impl Job for Search {
     type Input = SearchInput;
     const NAME: &'static str = "search";
-    const ABOUT: &'static str = "Finds anything you may know, by its words and by its meaning: all data, the wiki, what was \
-        kept or said earlier, skills, mail, posts, what is written in files and scans, and who and what is in photos. The best \
+    const ABOUT: &'static str = "Finds anything you may know, by its words and by its meaning: all data, the wiki with your skills, what \
+        was kept or said earlier, mail, posts, what is written in files and scans, and who and what is in photos. The best \
         comes first, with the passage that fits and its id. If nothing fits, nothing comes back, so try other words. What a \
         photo shows is a guess. An empty query with other fields shows the newest.";
 
     fn title(input: &Self::Input) -> String {
         match input.query.trim() {
             "" => "Checking what's new".into(),
-            query => format!("Searching for “{}”", first_words(query, 60)),
+            query => format!("Searching for “{}”", shortened(query, 60)),
         }
     }
 
@@ -111,16 +107,30 @@ impl Job for Search {
         }
 
         let names = account.groups.names().await?;
-        for (n, found) in finds.finds.iter().enumerate() {
-            text += &format!("{}. {}\n", input.after as usize + n + 1, line(found, &names, &zone));
+        let room = work.room(Self::LONGEST).await?.saturating_sub(NOTES);
+        let mut letters = text.chars().count();
+        for n in 0..finds.finds.len() {
+            let found = &finds.finds[n];
+            let mut hit = format!("{}. {}\n", input.after as usize + n + 1, line(found, &names, &zone));
             // It has no line breaks, so nothing that somebody wrote can pass for the next hit.
             if !found.text.is_empty() {
-                text += &format!("   {}\n", found.text);
+                hit += &format!("   {}\n", found.text);
             }
+            letters += hit.chars().count();
+            // The rest is for the next page, instead of being cut off in the middle without a word about it.
+            if n > 0 && letters > room {
+                finds.finds.truncate(n);
+                break;
+            }
+            text += &hit;
         }
         let seen = input.after + finds.finds.len() as u32;
         if finds.finds.is_empty() {
-            text += if input.after == 0 { "No results." } else { "No more results." };
+            text += match input.after {
+                0 if work.is_tidying() => "No results.",
+                0 => "No results. For how something is done in this app, open source_code with find.",
+                _ => "No more results.",
+            };
         } else if is_elsewhere && finds.total > seen {
             text += &format!("\n[{} more. Search without kinds to see them.]", finds.total - seen);
         } else if finds.total > seen {
@@ -135,10 +145,6 @@ impl Job for Search {
         }
         if finds.finds.iter().any(|found| found.source == CONVERSATIONS) {
             text += FORGOTTEN;
-        }
-        // Whoever has no mail does not have to hear of it.
-        if finds.finds.iter().any(|found| found.kind == MAIL) {
-            text += &format!("\n[{} shows all of a mail.]", <mail::ReadMail as Job>::NAME);
         }
         if is_for_mail && input.after == 0 && !work.is_outside {
             for closed in mail::not_searched(work).await? {
@@ -160,17 +166,15 @@ pub(super) async fn reader(work: &Work) -> Result<Reader, Failure> {
     if work.is_outside {
         return Ok(Reader::home());
     }
-    // Of several skills with the same name, the AI has one.
-    let skills = skills::list(account).await?;
-    let seen = skills::seen(&skills, work.is_own(), true);
-    let hidden = skills.iter().filter(|skill| !seen.iter().any(|seen| seen.id == skill.id));
-    let mut known: Vec<Key> = hidden.map(|skill| Key::new(SKILLS, skill_id(&skill.name, skill.private))).collect();
+    let mut known = Vec::new();
     // What it still has in front of it does not have to be found.
     let here = work.talk.shown.id;
     let was_shortened = "select exists (select from entries where conversation_id = $1 and kind = 'summary')";
     if !sqlx::query_scalar::<_, bool>(was_shortened).bind(here).fetch_one(&account.books.pool).await? {
         known.push(Key::new(CONVERSATIONS, here));
     }
+    // Nor does it get to another AI in this way what only the one at home should read.
+    known.extend(account.stays_out_of(&work.talk.shown).await?.into_iter().map(|talk| Key::new(CONVERSATIONS, talk)));
     let reader = account.reader().except(known);
     // What was said openly is put in order apart from the rest, and must not get anything private onto the pages.
     let is_of_a_person = matches!(account.works_for, WorksFor::Person { .. });
@@ -178,16 +182,16 @@ pub(super) async fn reader(work: &Work) -> Result<Reader, Failure> {
 }
 
 fn line(found: &Found, names: &Names, zone: &TimeZone) -> String {
-    let title = first_words(&found.title, 120);
+    let title = shortened(&found.title, 120);
     let mut about = vec![found.kind.clone()];
     if !found.within.is_empty() {
-        about.push(first_words(&found.within, 120));
+        about.push(shortened(&found.within, 120));
     }
     if let Some(at) = found.at {
         about.push(clock::written_briefly(at, zone));
     }
     if let Some(part) = &found.part {
-        about.push(format!("“{}”", first_words(part, 60)));
+        about.push(format!("“{}”", shortened(part, 60)));
     }
     if let Some(page) = found.page {
         about.push(format!("page {page}"));
@@ -198,10 +202,7 @@ fn line(found: &Found, names: &Names, zone: &TimeZone) -> String {
             _ => "private".into(),
         });
     }
-    // Skills are read by their name.
-    if found.source != SKILLS {
-        about.push(format!("id {}", found.id));
-    }
+    about.push(format!("id {}", found.id));
     match title.is_empty() || found.source == MEMOS {
         true => about.join(", "),
         false => format!("“{title}” ({})", about.join(", ")),

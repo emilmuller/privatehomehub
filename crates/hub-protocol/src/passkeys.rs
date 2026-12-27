@@ -26,6 +26,11 @@ pub fn origin(hub: &HubKey) -> String {
     format!("https://{}.{RP_ID}", BASE32_NOPAD.encode(&hub.0).to_lowercase())
 }
 
+/// Whose passkey it is, from what it remembers of them. Older ones also remember something of the hub.
+pub fn whose(user: &[u8]) -> Option<Uuid> {
+    user.first_chunk().copied().map(Uuid::from_bytes)
+}
+
 /// One that somebody can sign in with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Passkey {
@@ -43,7 +48,8 @@ pub struct Passkey {
 pub struct NewPasskeyStarted {
     pub id: Uuid,
     pub challenge: Bytes,
-    pub person: Uuid,
+    /// What the passkey should remember of whom it is for, see [`whose`].
+    pub user: Bytes,
     /// What the lists of passkeys show. It says which home, because somebody may have accounts at several.
     pub username: String,
     pub name: String,
@@ -73,10 +79,16 @@ pub struct PasskeyLoginStarted {
     pub challenge: Bytes,
 }
 
-/// The device comes with the answer, because only then the app knows who it is, and which device of theirs this was.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PasskeyLoginFinish {
     pub login_id: Uuid,
+    #[serde(flatten)]
+    pub answer: PasskeyAnswer,
+}
+
+/// The device comes with the answer, because only then the app knows who it is, and which device of theirs this was.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasskeyAnswer {
     pub credential_id: Bytes,
     pub person: Uuid,
     pub client_data: Bytes,

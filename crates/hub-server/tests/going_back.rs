@@ -200,7 +200,7 @@ async fn folders_notice_that_the_hub_went_back() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn another_home_notices_that_the_hub_went_back() {
-    let Friends { hub, other, emil, kari, kari_home, our_home, .. } = friends().await;
+    let Friends { hub, mut other, emil, kari, kari_home, our_home, .. } = friends().await;
     emil.let_find(kari_home, emil.me().await.unwrap().person.id, true).await.unwrap();
     kari.let_find(our_home, kari.me().await.unwrap().person.id, true).await.unwrap();
     let device = tempfile::tempdir().unwrap();
@@ -223,7 +223,8 @@ async fn another_home_notices_that_the_hub_went_back() {
     kari.chats.say(theirs, "zwei").unwrap();
     emil.reads(theirs, "zwei").await;
     let kari = kari.close().await;
-    let there = other.restart_after(|_| {}).await;
+    other.switch_off().await;
+    other.switch_on().await;
 
     let hub = hub.restore_from(disk.path(), &key).await;
     for text in ["three", "four", "five", "six"] {
@@ -239,5 +240,5 @@ async fn another_home_notices_that_the_hub_went_back() {
         emil.reads(chat, text).await;
     }
     hub.running.stop().await.unwrap();
-    there.running.stop().await.unwrap();
+    other.stop().await;
 }

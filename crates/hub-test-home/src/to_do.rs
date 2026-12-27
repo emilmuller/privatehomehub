@@ -152,13 +152,19 @@ impl<'a> Page<'a> {
     }
 
     async fn list(&self, name: &str) -> anyhow::Result<Value> {
-        find(&self.look().await?, name, "/press/set/list").with_context(|| format!("there is no list {name}"))
+        find(&self.look().await?, name, "/press/set/to/list").with_context(|| format!("there is no list {name}"))
     }
 
     /// Does something, and shows the list it is about.
     async fn run(&self, action: &str, with: Value) -> anyhow::Result<Value> {
         let state = [("list".to_owned(), with["list"].clone())].into_iter().collect();
-        let doing = Doing { action: action.into(), with: serde_json::from_value(with)?, values: Default::default() };
+        let doing = Doing {
+            action: action.into(),
+            with: serde_json::from_value(with)?,
+            values: Default::default(),
+            of: None,
+            at: None,
+        };
         look(self.session, self.screen.id, &Touch { act: Some(doing), state, ..Touch::default() }).await
     }
 

@@ -182,7 +182,7 @@ impl PlaceSearch {
             let (first, others) = location.address.split_once(", ").filter(is_words).unwrap_or(whole);
             let choice = location.clone();
             let choose = cx.listener(move |this, _: &ClickEvent, window, cx| this.choose(choice.clone(), window, cx));
-            place_row(("location", index), Icon::Place, first.to_owned(), others.to_owned(), choose, cx)
+            place_row(("location", index), Icon::Place.size(px(20.)), first.to_owned(), others.to_owned(), choose, cx)
         });
         // What is there before anybody has typed needs a word about where it comes from.
         let is_guess = self.towns.is_some() && self.words.read(cx).value().trim().is_empty();

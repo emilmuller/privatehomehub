@@ -2,15 +2,34 @@
 //! its own icon there, with a number for what is new, a line for how far something is, and a menu of what can be done
 //! right away.
 
-use std::path::{Path, PathBuf};
+use std::{
+    env, io,
+    path::{Path, PathBuf},
+};
 
-use gpui_kit::{App, Rgba};
+use gpui_kit::{App, Hsla, Rgba, SvgRenderer};
 use image::RgbaImage;
 
 use crate::{
-    ActiveStyle,
-    window_icon::{drawing, paint},
+    ActiveStyle, Icon,
+    window_icon::{IconPainter, hex, paint},
 };
+
+/// Says which program opens this one, if another one picks the version. See `hub-current`.
+const OPENED_BY: &str = "HOMEHUB_OPENED_BY";
+
+/// What the system starts to open the app again: from a pin, a menu or a notification, or with the computer.
+pub fn program() -> io::Result<PathBuf> {
+    match env::var_os(OPENED_BY).filter(|_| is_opened_by_another()) {
+        Some(program) => Ok(program.into()),
+        None => env::current_exe(),
+    }
+}
+
+/// Whether another program picks the version of the app, and opens it again even when this version is gone.
+pub fn is_opened_by_another() -> bool {
+    env::var_os(OPENED_BY).is_some_and(|program| !program.is_empty())
+}
 
 /// Windows that stand together on the taskbar. Pinned there, they start again from there.
 pub struct TaskbarGroup<'a> {
@@ -52,29 +71,29 @@ pub enum Going {
     Share(f32),
 }
 
-/// The small round picture with a number in it that lies on an icon.
+/// Paints the small round picture with a number in it that lies on an icon. The first one takes long, because it needs the
+/// fonts of the computer, so nobody should wait for it.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code, reason = "only Windows has such icons"))]
-fn number(count: usize, pixels: u32, cx: &App) -> Option<RgbaImage> {
-    let style = cx.style();
+fn number(count: usize, pixels: u32, [ground, ink]: [Hsla; 2], painter: &SvgRenderer) -> Option<RgbaImage> {
     let middle = pixels as f32 / 2.;
     let (words, size) = if count > 9 { ("9+".into(), 0.6) } else { (count.to_string(), 0.74) };
     let size = pixels as f32 * size;
     let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{pixels}" height="{pixels}"><circle cx="{middle}" cy="{middle}" r="{middle}" fill="{}"/><text x="{middle}" y="{}" text-anchor="middle" font-family="Segoe UI, Onest, sans-serif" font-weight="700" font-size="{size}" fill="{}">{words}</text></svg>"#,
-        crate::window_icon::hex(style.colors.waiting),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{pixels}" height="{pixels}"><circle cx="{middle}" cy="{middle}" r="{middle}" fill="{}"/><text x="{middle}" y="{}" text-anchor="middle" font-family="Segoe UI, Inter, sans-serif" font-weight="700" font-size="{size}" fill="{}">{words}</text></svg>"#,
+        hex(ground),
         middle + size * 0.355,
-        crate::window_icon::hex(style.colors.on_waiting),
+        hex(ink),
     );
-    paint(&svg, pixels, &cx.svg_renderer())
+    paint(&svg, pixels, painter)
 }
 
 /// The icon of the app for the corner by the clock, as wide and high as it is shown there, with four bytes for each pixel.
 /// A dot on it says that something is new.
 pub fn clock_icon(is_new: bool, cx: &App) -> Option<(Vec<u8>, u32)> {
     let pixels = clock_icon_size();
-    let mut picture = paint(&drawing("homehub", pixels)?, pixels, &cx.svg_renderer())?;
+    let mut picture = IconPainter::of(cx).picture(Icon::Named("homehub"), pixels)?;
     if is_new {
-        dot(&mut picture, cx.style().colors.waiting.into());
+        dot(&mut picture, cx.style().colors.alert.into());
     }
     Some((picture.into_raw(), pixels))
 }
@@ -100,7 +119,11 @@ fn dot(picture: &mut RgbaImage, color: Rgba) {
 }
 
 #[cfg(not(target_os = "windows"))]
+pub(crate) use elsewhere::share_taskbar_group;
+#[cfg(not(target_os = "windows"))]
 pub use elsewhere::{icon_file_changed, set_taskbar_group, set_taskbar_marks, set_taskbar_tasks};
+#[cfg(target_os = "windows")]
+pub(crate) use on_windows::share_taskbar_group;
 #[cfg(target_os = "windows")]
 pub use on_windows::{icon_file_changed, set_taskbar_group, set_taskbar_marks, set_taskbar_tasks};
 
@@ -118,6 +141,8 @@ mod elsewhere {
     use super::{TaskbarGroup, TaskbarMarks, TaskbarTask};
 
     pub fn set_taskbar_group(_: &TaskbarGroup, _: &Window) {}
+
+    pub(crate) fn share_taskbar_group(_: Option<isize>, _: &Window) {}
 
     pub fn set_taskbar_tasks(_: Vec<(String, Vec<TaskbarTask>)>) {}
 
@@ -169,7 +194,7 @@ mod on_windows {
     };
 
     use super::{Going, TaskbarGroup, TaskbarMarks, TaskbarTask, number};
-    use crate::window_icon::native_icon;
+    use crate::{ActiveStyle, window_icon::native_icon};
 
     /// Says which of the things that listen to the messages of a window this one is.
     const WATCH: usize = 0x4855_4254;
@@ -200,6 +225,35 @@ mod on_windows {
         };
         if let Err(error) = set() {
             tracing::warn!(%error, "a window stays with the others on the taskbar");
+        }
+    }
+
+    /// Puts a small window in the group of the one that it belongs to, which has this number.
+    pub(crate) fn share_taskbar_group(of: Option<isize>, window: &Window) {
+        let (Some(of), Some(handle)) = (of, crate::window::native(window)) else { return };
+        let share = || -> Result<()> {
+            // SAFETY: one of them is open for as long as it is borrowed. The other one was a moment ago, and Windows says
+            // so if it is not there any more.
+            #[allow(unsafe_code)]
+            let (from, to): (IPropertyStore, IPropertyStore) =
+                unsafe { (SHGetPropertyStoreForWindow(HWND(of as *mut _))?, SHGetPropertyStoreForWindow(handle)?) };
+            // Here, too, the id comes last.
+            for key in [
+                PKEY_AppUserModel_RelaunchCommand,
+                PKEY_AppUserModel_RelaunchDisplayNameResource,
+                PKEY_AppUserModel_RelaunchIconResource,
+                PKEY_AppUserModel_ID,
+            ] {
+                // SAFETY: Windows copies what it is given during each call.
+                #[allow(unsafe_code)]
+                unsafe {
+                    to.SetValue(&raw const key, &from.GetValue(&raw const key)?)?;
+                }
+            }
+            Ok(())
+        };
+        if let Err(error) = share() {
+            tracing::warn!(%error, "a window has a button of its own on the taskbar");
         }
     }
 
@@ -239,7 +293,7 @@ mod on_windows {
     }
 
     fn write_tasks(group: &str, tasks: &[TaskbarTask]) -> Result<()> {
-        let (program, title) = (HSTRING::from(std::env::current_exe()?.as_os_str()), PKEY_Title);
+        let (program, title) = (HSTRING::from(super::program()?.as_os_str()), PKEY_Title);
         // SAFETY: these are plain calls to objects made right here, and they copy all the words they get.
         #[allow(unsafe_code)]
         unsafe {
@@ -298,18 +352,10 @@ mod on_windows {
             return;
         }
         let is_known = before.is_some();
-        let same_number = is_known && before.unwrap_or_default().count == marks.count;
-        let number = (marks.count > 0 && !same_number)
-            .then(|| {
-                let pixels = (NUMBER * window.scale_factor()).round() as u32;
-                native_icon(&number(marks.count, pixels, cx)?).map(Owned)
-            })
-            .flatten();
         let old = MARKED.with_borrow_mut(|all| {
-            let old = all.remove(&key);
-            let (number, old) = if same_number { (old.and_then(|old| old.number), None) } else { (number, old) };
-            all.insert(key, Marked { marks, number });
-            old
+            let marked = all.entry(key).or_insert(Marked { marks, number: None });
+            marked.marks = marks;
+            marked.number.take_if(|_| marks.count == 0)
         });
         if !is_known {
             // SAFETY: `watch` has the form that Windows wants, and stops listening when the window goes away.
@@ -321,6 +367,29 @@ mod on_windows {
         }
         put(handle);
         drop(old);
+        if marks.count > 0 && before.unwrap_or_default().count != marks.count {
+            bring_number(key, marks.count, window, cx);
+        }
+    }
+
+    /// Paints the number of a window in the background. Until it is there, the one before it stays.
+    fn bring_number(key: isize, count: usize, window: &Window, cx: &App) {
+        let pixels = (NUMBER * window.scale_factor()).round() as u32;
+        let (style, painter) = (cx.style(), cx.svg_renderer());
+        let colors = [style.colors.alert, gpui_kit::white()];
+        let painting = cx.background_executor().spawn(async move { number(count, pixels, colors, &painter) });
+        cx.spawn(async move |_| {
+            let Some(number) = painting.await.and_then(|picture| native_icon(&picture)).map(Owned) else { return };
+            let old = MARKED.with_borrow_mut(|all| {
+                // Gone if the window was closed, or if there is something else to say by now.
+                let marked = all.get_mut(&key).filter(|marked| marked.marks.count == count)?;
+                Some(marked.number.replace(number))
+            });
+            if old.is_some() {
+                put(HWND(key as *mut _));
+            }
+        })
+        .detach();
     }
 
     /// Shows the marks of a window. It has to have a button on the taskbar for that, or nothing happens.

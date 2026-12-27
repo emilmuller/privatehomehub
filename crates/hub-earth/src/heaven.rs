@@ -19,30 +19,17 @@ impl Spot {
     }
 }
 
-/// Days since noon on the first of January 2000.
-fn days(moment: Timestamp) -> f64 {
-    moment.as_millisecond() as f64 / 86_400_000. - 10_957.5
-}
-
-/// Where the sun stands right overhead, to within a hundredth of a degree
-/// (<https://aa.usno.navy.mil/faq/sun_approx>).
+/// Where the sun stands right overhead.
 pub fn sun_over(moment: Timestamp) -> Spot {
-    let days = days(moment);
-    let anomaly = (357.529 + 0.985_600_28 * days).to_radians();
-    let mean = 280.459 + 0.985_647_36 * days;
-    let along = (mean + 1.915 * anomaly.sin() + 0.020 * (2. * anomaly).sin()).to_radians();
-    let tilt = (23.439 - 0.000_000_36 * days).to_radians();
-    let ascension = (tilt.cos() * along.sin()).atan2(along.cos());
-    let longitude = (ascension - turned(moment)).to_degrees();
-    Spot {
-        latitude: (tilt.sin() * along.sin()).asin().to_degrees(),
-        longitude: (longitude + 180.).rem_euclid(360.) - 180.,
-    }
+    let (latitude, longitude) = hub_dates::sun_over(moment);
+    Spot { latitude, longitude }
 }
 
 /// How far the earth has turned below the stars, in radians (Greenwich mean sidereal time).
-pub(crate) fn turned(moment: Timestamp) -> f64 {
-    (280.460_618_37 + 360.985_647_366_29 * days(moment)).rem_euclid(360.).to_radians()
+pub fn turned(moment: Timestamp) -> f64 {
+    // Since noon on the first of January 2000.
+    let days = moment.as_millisecond() as f64 / 86_400_000. - 10_957.5;
+    (280.460_618_37 + 360.985_647_366_29 * days).rem_euclid(360.).to_radians()
 }
 
 #[cfg(test)]
@@ -62,6 +49,6 @@ mod tests {
         sun_at("2026-06-21T08:25:00Z", 23.44, 54.2);
         sun_at("2026-12-21T20:50:00Z", -23.44, -132.9);
         // The equinox.
-        sun_at("2026-03-20T14:46:00Z", 0., -39.6);
+        sun_at("2026-03-20T14:46:00Z", 0., -39.64);
     }
 }

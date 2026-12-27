@@ -5,7 +5,7 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use hub_homes::{FromHome, Homes};
-use hub_protocol::{Comment, NewComment, SaidSince, Talk};
+use hub_protocol::{Comment, List, NewComment, SaidSince, Talk, changes::DeletedBy};
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -68,9 +68,8 @@ async fn remove<T: Subject>(
     State(subject): State<T>,
     me: SignedIn,
     Path((id, comment)): Path<(Uuid, Uuid)>,
-) -> Result<StatusCode, ApiError> {
-    unsay(&subject, &Me::from(&me), id, comment).await?;
-    Ok(StatusCode::NO_CONTENT)
+) -> Reply<DeletedBy> {
+    Ok(Json(DeletedBy { change: unsay(&subject, &Me::from(&me), id, comment).await? }))
 }
 
 async fn love<T: Subject>(
@@ -104,16 +103,16 @@ where
         .layer(DefaultBodyLimit::max(64 * 1024))
 }
 
-async fn outlines<T: Subject>(State(subject): State<T>, home: FromHome) -> Reply<Vec<Outline>> {
-    Ok(Json(between::outlines(&subject, home.id, None).await?))
+async fn outlines<T: Subject>(State(subject): State<T>, home: FromHome) -> Reply<List<Outline>> {
+    Ok(Json(List::whole(between::outlines(&subject, home.id, None).await?)))
 }
 
 async fn lent<T: Subject>(
     State(subject): State<T>,
     home: FromHome,
-    Body(things): Body<Vec<Uuid>>,
-) -> Reply<Vec<LentTalk>> {
-    Ok(Json(between::lent(&subject, home.id, &things[..things.len().min(BATCH)]).await?))
+    Body(List { items: things, .. }): Body<List<Uuid>>,
+) -> Reply<List<LentTalk>> {
+    Ok(Json(List::whole(between::lent(&subject, home.id, &things[..things.len().min(BATCH)]).await?)))
 }
 
 async fn hear<T: Subject>(

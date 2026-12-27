@@ -2,13 +2,13 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, failure};
+use hub_app::{Account, failure, passkeys};
 use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, Picked, Tone, row, smooth};
 
 use crate::{
     code::ChooseCode,
-    drives, passkeys,
-    remember::{self, LocksAfter, WayIn},
+    drives,
+    remember::{self, LocksAfter, WayIn, about_way_in, choose_way_in},
 };
 
 pub(super) struct Here {
@@ -95,11 +95,11 @@ impl Here {
         let color = cx.style().colors.text_secondary;
         let front = |icon: Icon| icon.size(px(24.)).text_color(color);
         let pick = cx.listener(|this, way_in: &WayIn, window, cx| this.pick_way_in(*way_in, window, cx));
-        let ways = self.way_in.choice(move |way_in, window, cx| pick(&way_in, window, cx));
+        let ways = choose_way_in(self.way_in, move |way_in, window, cx| pick(&way_in, window, cx));
         let ways = vec![ways.into_any_element()];
         let choose = self.choose.clone().map(|choose| div().pl(px(56.)).pr(px(16.)).pb(px(8.)).child(choose));
         let choose = smooth("choose").children(choose);
-        let words = self.way_in.words();
+        let words = about_way_in(self.way_in);
         let card = Card::new().flush().child(row(front(Icon::Lock), "Sign-in on this computer", words, ways, true, cx));
         if self.is_asked || !self.way_in.locks() || !self.way_in.is_ready(&Account::session(cx)) {
             return card.child(choose);
@@ -107,7 +107,7 @@ impl Here {
         let (name, about, change) = if self.way_in == WayIn::Passkey {
             ("Passkey", "If it doesn't work, you can use your password.", None)
         } else if self.choose.is_some() {
-            let cancel = Button::new("no-new-code", "Cancel").on_click(cx.listener(|this, _, _, cx| {
+            let cancel = Button::cancel("no-new-code").on_click(cx.listener(|this, _, _, cx| {
                 this.choose = None;
                 cx.notify();
             }));
@@ -128,7 +128,11 @@ impl Here {
         let times = Choice::new("locks-after", times, now)
             .width(px(200.))
             .on_pick(move |index, window, cx| pick(&index, window, cx));
-        let locks = "When the app is idle. Never during a video or call.";
+        let locks = if cfg!(windows) {
+            "When the app is idle or Windows locks. Never during a video or call."
+        } else {
+            "When the app is idle. Never during a video or call."
+        };
         card.child(row(front(Icon::Key), name, about, change, false, cx)).child(choose).child(row(
             front(Icon::Clock),
             "Auto-lock",

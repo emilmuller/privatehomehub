@@ -1,32 +1,36 @@
 //! A pretend AI model.
 
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use axum::{Json, Router, extract::State, response::sse, routing::post};
 use futures::StreamExt;
 use hub_client::{Session, protocol::ai::*};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 type Seen = Arc<Mutex<Vec<String>>>;
 
 /// Makes the hub use a model that speaks when somebody asks for something, and says what `script` makes of the last
-/// lines. Returns every request it got.
+/// lines. With `call agenda {…}` it uses a tool. Returns every request it got.
 pub async fn model(owner: &Session, script: fn(&str) -> &'static str) -> Arc<Mutex<Vec<String>>> {
     let seen = Seen::default();
     let answer = async move |State(seen): State<Seen>, Json(request): Json<Value>| {
         let text = request.to_string();
-        let last = request["messages"].as_array().unwrap().last().unwrap()["content"].to_string();
+        // What the hub tells the model on the side can come after the message that needs an answer.
+        let mut said = request["messages"].as_array().unwrap().iter().map(|message| message["content"].to_string());
+        let last = said.rfind(|text| !text.contains("[For you to know")).unwrap();
         let say = script(&last);
-        seen.lock().unwrap().push(text);
+        seen.lock().push(text);
         let piece = json!({ "title": "The bikes", "place": "home", "last": true,
             "code": "function view() { return [list([{ title: 'Red' }])]; }" });
-        let deltas = match say {
-            "a piece" => vec![json!({ "tool_calls": [{ "index": 0, "id": "the-piece", "type": "function",
-                "function": { "name": "show", "arguments": piece.to_string() } }] })],
-            _ => say.split_inclusive(' ').map(|word| json!({ "content": word })).collect(),
+        let call = |id: &str, name: &str, arguments: &str| {
+            vec![json!({ "tool_calls": [{ "index": 0, "id": id, "type": "function",
+                "function": { "name": name, "arguments": arguments } }] })]
+        };
+        let deltas = match say.strip_prefix("call ").and_then(|call| call.split_once(' ')) {
+            Some((name, arguments)) => call("the-call", name, arguments),
+            None if say == "a piece" => call("the-piece", "show", &piece.to_string()),
+            None => say.split_inclusive(' ').map(|word| json!({ "content": word })).collect(),
         };
         let mut chunks: Vec<_> = deltas.into_iter().map(|delta| json!({ "choices": [{ "delta": delta }] })).collect();
         chunks.push(json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }));
@@ -46,6 +50,7 @@ pub async fn model(owner: &Session, script: fn(&str) -> &'static str) -> Arc<Mut
         address: Some(address),
         key: Some("secret key".into()),
         has_key: true,
+        account: None,
     };
     let model = AiModel {
         name: "Fake".into(),

@@ -8,6 +8,7 @@ use std::{
 };
 
 use futures::TryStreamExt;
+use hub_contacts::names::{named, words};
 use hub_home::Entry;
 use hub_index::Only;
 use hub_protocol::{Audience, File, Found};
@@ -21,6 +22,7 @@ use crate::{
     Files, FilesError, Models, Result, Viewer,
     items::{Item, blob_id, items},
     meanings::Meanings,
+    previews::PDF,
 };
 
 const MOST: usize = 200;
@@ -124,10 +126,12 @@ impl Files {
                 "select p.source, p.blob, b.audience from previews p join blobs b on b.id = p.source
                  where p.size = 'small' and p.source <> all($2)
                    and not exists (select from meanings m where m.source = p.source and m.model = $1)
+                   and exists (select from items i where i.blob = p.source and i.mime <> $3)
                  order by b.added_at desc limit 1",
             )
             .bind(self.0.eyes.kind.name)
             .bind(&failed)
+            .bind(PDF)
             .fetch_optional(&self.0.pool)
             .await?;
             let open = || self.0.eyes.vision.get_or_try_init(|| Vision::open(self.0.eyes.kind, folder));
@@ -316,20 +320,20 @@ impl Files {
 
         let ids: Vec<Uuid> = found.into_iter().map(|(id, ..)| id).collect();
         let files = self.found(viewer, &audiences, ids).await?;
-        let unseen: i64 = match self.0.eyes.folder {
-            Some(_) if self.0.eyes.looking.load(Ordering::Relaxed) => {
-                sqlx::query_scalar(
-                    "select count(*) from items i where i.audience = any($1) and i.trashed_at is null
+        let unseen: i64 =
+            match self.0.eyes.folder {
+                Some(_) if self.0.eyes.looking.load(Ordering::Relaxed) => sqlx::query_scalar(
+                    "select count(*) from items i where i.audience = any($1) and i.trashed_at is null and i.mime <> $3
                        and exists (select from previews p where p.source = i.blob)
                        and not exists (select from meanings m where m.source = i.blob and m.model = $2)",
                 )
                 .bind(&audiences)
                 .bind(self.0.eyes.kind.name)
+                .bind(PDF)
                 .fetch_one(&self.0.pool)
-                .await?
-            }
-            _ => 0,
-        };
+                .await?,
+                _ => 0,
+            };
         Ok(Found { files, unseen: unseen as u64 })
     }
 
@@ -351,7 +355,7 @@ impl Files {
         .fetch_all(&self.0.pool)
         .await?;
         names.extend_from_slice(contacts);
-        let (people, rest) = people(words, &names);
+        let (people, rest) = named(words, &names);
         let (places, rest) = self.places_in(audiences, &rest).await?;
         let shows = if people.is_empty() && places.is_empty() { text.trim().to_owned() } else { rest.join(" ") };
         let contacts: Vec<Uuid> = contacts.iter().map(|(id, _)| *id).collect();
@@ -475,57 +479,5 @@ impl Files {
         .fetch_all(&self.0.pool)
         .await?;
         Ok(files.into_iter().map(|item| item.show(viewer)).collect())
-    }
-}
-
-fn words(text: &str) -> Vec<String> {
-    let mut seen = HashSet::new();
-    let words = text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_lowercase);
-    words.filter(|word| seen.insert(word.clone())).collect()
-}
-
-/// Finds the people a text names, by their full or first name. Returns everyone each name can stand for, and the words
-/// that are not names.
-fn people(text: &[String], names: &[(Uuid, String)]) -> (Vec<Vec<Uuid>>, Vec<String>) {
-    // How many words of the text name this person.
-    let matching = |name: &[String]| match name.iter().take_while(|word| text.contains(word)).count() {
-        all if all == name.len() => all,
-        0 => 0,
-        _ => 1,
-    };
-    let mut named: Vec<(Vec<String>, Uuid)> = names
-        .iter()
-        .map(|(id, name)| (words(name), *id))
-        .filter_map(|(mut name, id)| {
-            name.truncate(matching(&name));
-            (!name.is_empty()).then_some((name, id))
-        })
-        .collect();
-    // "Anna Berg" means her, and not every Anna.
-    named.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
-    let mut groups: Vec<(Vec<String>, Vec<Uuid>)> = Vec::new();
-    for (name, id) in named {
-        match groups.iter_mut().find(|(other, _)| name.iter().any(|word| other.contains(word))) {
-            Some((other, same)) if *other == name => same.push(id),
-            Some(_) => {}
-            None => groups.push((name, vec![id])),
-        }
-    }
-    let rest = text.iter().filter(|word| !groups.iter().any(|(name, _)| name.contains(word))).cloned().collect();
-    (groups.into_iter().map(|(_, same)| same).collect(), rest)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_in_a_search() {
-        let [berg, holm, leo] = [1, 2, 3].map(Uuid::from_u128);
-        let names = [(berg, "Anna Berg".into()), (holm, "Anna Holm".into()), (leo, "Leo".into())];
-        let find = |text| people(&words(text), &names);
-        assert_eq!(find("Anna, on the beach"), (vec![vec![berg, holm]], words("on the beach")));
-        assert_eq!(find("anna berg and LEO"), (vec![vec![berg], vec![leo]], words("and")));
-        assert_eq!(find("Leopard on a berg"), (vec![], words("leopard on a berg")));
     }
 }

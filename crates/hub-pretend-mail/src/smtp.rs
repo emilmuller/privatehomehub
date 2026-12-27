@@ -43,6 +43,8 @@ async fn serve(stream: TcpStream, office: Office) -> io::Result<()> {
                 let who = who.map(|(name, key)| (name.to_owned(), key.trim_end_matches('\x01').to_owned()));
                 let refuses = office.post().refuses.clone();
                 match (who, refuses) {
+                    // With a code of its own, or for good.
+                    (_, Some(why)) if why.starts_with(|c: char| c.is_ascii_digit()) => why,
                     (_, Some(why)) => format!("535 5.7.139 {why}"),
                     (Some((name, key)), None) if office.lets_in(&name, &key) => {
                         me = Some(name);
@@ -58,6 +60,9 @@ async fn serve(stream: TcpStream, office: Office) -> io::Result<()> {
                 to.clear();
                 "250 fine".into()
             }
+            // To see what an app does then: some addresses do not work now, and others never.
+            "RCPT" if address(said).starts_with("later@") => "451 4.3.0 Try again later".into(),
+            "RCPT" if address(said).starts_with("nobody@") => "550 5.1.1 There is no such address".into(),
             "RCPT" => {
                 to.push(address(said));
                 "250 fine".into()

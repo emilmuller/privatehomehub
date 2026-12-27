@@ -9,14 +9,19 @@ use futures::{
     future::{Either, select},
 };
 use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::Registration};
+use hub_passkey::Authenticator;
 use hub_protocol::{
-    AllowWeather, Bytes, Carers, ChangeRole, CodeFinish, CodeStart, CodeStarted, Device, FindPlaces, FromAnywhere,
-    HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewHubName, NewInvite, NewPerson, NewRestorePoint, NewWay,
-    Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, ProblemCode, RestorePoint, Role, SavePlace,
-    SavedPlace, SignedIn, StartByItself, WallPhoto, WayHome, emergency::EMERGENCY_HEADER, weather::Forecast,
+    AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, ChooseRelay, CodeFinish, CodeStart, CodeStarted, Device,
+    FindPlaces, FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewDeviceName, NewHubName,
+    NewInvite, NewPasswordFinish, NewPasswordStart, NewPasswordStarted, NewPerson, NewRelay, NewRestorePoint, Outside,
+    PasswordState, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown, ProblemCode, Proof,
+    RemoteAccess, RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
+    emergency::EMERGENCY_HEADER,
+    weather::Forecast,
+    web_address::{AddressFrom, ChooseAddress, WebAddressSetup},
 };
 use jiff::Timestamp;
-use reqwest::{Method, RequestBuilder, Response, header::AUTHORIZATION};
+use reqwest::{Method, RequestBuilder, Response};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{sync::watch, task::spawn_blocking};
 use uuid::Uuid;
@@ -24,7 +29,9 @@ use uuid::Uuid;
 use crate::{
     Error, Hub,
     copies::{Copies, Question},
-    hub::{problem, read, slow, url},
+    hub::{read, slow, url},
+    line::Line,
+    password::is_strong,
     road::Whereabouts,
 };
 
@@ -42,12 +49,9 @@ pub struct Session(
 const HUB: &str = "hub";
 
 struct Inner {
-    hub: Hub,
-    token: String,
-    device_key: DeviceKey,
+    line: Line,
     account_key: AccountKey,
     username: String,
-    nonce: Mutex<String>,
     /// The account key, sealed with the code that gets in on this device, if there is one.
     code: Mutex<Option<Bytes>>,
     /// The passkey that they use on this device, if they do.
@@ -162,6 +166,13 @@ fn small(mut place: Place) -> Place {
     place
 }
 
+/// How somebody who is signed in shows that it is them, before something about signing in changes.
+pub enum ItIsMe {
+    Password(String),
+    /// Whatever asks them for one of their passkeys.
+    Passkey(Arc<dyn Authenticator>),
+}
+
 impl Session {
     /// `code` is what [`choose_code`](Self::choose_code) has left on this device, perhaps some time ago.
     pub(crate) fn new(
@@ -173,12 +184,9 @@ impl Session {
     ) -> Self {
         hub.road.follow();
         let inner = Inner {
-            hub,
-            token: signed_in.token,
-            device_key,
+            line: Line::new(hub, signed_in.token, device_key),
             account_key,
             username: signed_in.me.username,
-            nonce: Mutex::default(),
             code: Mutex::new(code.filter(|_| signed_in.has_code)),
             passkey: Mutex::default(),
             is_silent: watch::Sender::default(),
@@ -188,13 +196,14 @@ impl Session {
 
     pub fn save(&self) -> SavedSession {
         let inner = &self.0;
+        let (road, account_key) = (&inner.line.hub().road, inner.account_key.as_bytes().to_vec().into());
         SavedSession {
-            addresses: inner.hub.road.addresses(),
-            place: inner.hub.road.place().map(small),
-            hub_key: inner.hub.key(),
+            addresses: road.addresses(),
+            place: road.place().map(small),
+            hub_key: road.key(),
             username: inner.username.clone(),
-            device_key: inner.device_key.as_bytes().to_vec().into(),
-            open: Some(Open { token: inner.token.clone(), account_key: inner.account_key.as_bytes().to_vec().into() }),
+            device_key: inner.line.device_key().as_bytes().to_vec().into(),
+            open: Some(Open { token: inner.line.token().into(), account_key }),
             code: self.code().clone(),
             passkey: self.passkey().clone(),
         }
@@ -245,11 +254,11 @@ impl Session {
         let copies = copies(&account_key, folder);
         let hub = Hub::remembered(saved.whereabouts().ok()?, saved.hub_key, copies.remembered(HUB)?).ok()?;
         let Self(inner, ..) = Self::with_hub(saved, hub).ok()?;
-        inner.hub.road.follow();
+        let road = inner.line.hub().road.clone();
+        road.follow();
         inner.is_silent.send_replace(true);
         // It may be there after all, only not where it was the last time.
-        let road = inner.hub.road.clone();
-        tokio::spawn(async move { road.look().await.map(drop) });
+        hub_tasks::spawn(async move { road.look().await.map(drop) });
         Some(Self(inner, Some(copies.into()), None))
     }
 
@@ -257,12 +266,9 @@ impl Session {
         let device_key = saved.device_key()?;
         let open = saved.open.ok_or(Error::Protocol)?;
         let inner = Inner {
-            hub,
-            token: open.token,
-            device_key,
+            line: Line::new(hub, open.token, device_key),
             account_key: AccountKey::from_bytes(&open.account_key.0).map_err(|_| Error::Protocol)?,
             username: saved.username,
-            nonce: Mutex::default(),
             code: Mutex::new(saved.code),
             passkey: Mutex::new(saved.passkey),
             is_silent: watch::Sender::default(),
@@ -311,13 +317,8 @@ impl Session {
         self.0.is_silent.send_if_modified(|is_silent| std::mem::replace(is_silent, !is_there) == is_there);
     }
 
-    /// Tells the hub what this device is called on the network, and hears how to find the hub when it is not at home.
-    pub(crate) async fn learn_way(&self) -> Result<(), Error> {
-        let road = &self.hub().road;
-        let Some(name) = road.name() else { return Ok(()) };
-        let home: WayHome = self.put("/hub/way", &NewWay { device: name.name().to_vec().into() }).await?;
-        road.learn_place(home.place);
-        Ok(())
+    pub(crate) fn line(&self) -> &Line {
+        &self.0.line
     }
 
     /// Says whenever [`save`](Self::save) has something else to say than before.
@@ -328,17 +329,41 @@ impl Session {
         })
     }
 
-    /// Whether devices find the hub when they are not at home. Only for administrators.
-    pub async fn is_open_from_anywhere(&self) -> Result<bool, Error> {
-        self.get("/hub/away").await.map(|FromAnywhere { on }| on)
+    /// Who gets to the hub when they are not at home.
+    pub async fn from_anywhere(&self) -> Result<RemoteAccess, Error> {
+        self.get("/hub/away").await
     }
 
-    pub async fn open_from_anywhere(&self, on: bool) -> Result<(), Error> {
-        self.send(Method::PUT, "/hub/away", |request| request.json(&FromAnywhere { on })).await.map(drop)
+    /// Only for administrators.
+    pub async fn set_from_anywhere(&self, who: FromAnywhere) -> Result<(), Error> {
+        self.send(Method::PUT, "/hub/away", |request| request.json(&who)).await.map(drop)
+    }
+
+    /// How to set up a relay of one's own. Only for administrators.
+    pub async fn new_relay(&self) -> Result<NewRelay, Error> {
+        self.get("/hub/relay").await
+    }
+
+    /// Has the hub use the relay at this address, or the public ones without any. It looks first whether that responds.
+    /// Only for administrators.
+    pub async fn choose_relay(&self, address: Option<String>) -> Result<(), Error> {
+        let choice = ChooseRelay { address };
+        self.send(Method::PUT, "/hub/relay", |request| request.json(&choice)).await.map(drop)
+    }
+
+    /// The address that leads to the hub from the internet, and how far it is. Only for administrators.
+    pub async fn web_address(&self) -> Result<WebAddressSetup, Error> {
+        self.get("/hub/web-address").await
+    }
+
+    /// Has the hub use another address, or none. Only for administrators.
+    pub async fn choose_web_address(&self, from: Option<AddressFrom>) -> Result<(), Error> {
+        let choice = ChooseAddress { from };
+        self.send(Method::PUT, "/hub/web-address", |request| request.json(&choice)).await.map(drop)
     }
 
     pub fn hub(&self) -> &Hub {
-        &self.0.hub
+        self.0.line.hub()
     }
 
     pub fn username(&self) -> &str {
@@ -388,6 +413,10 @@ impl Session {
         Ok(())
     }
 
+    pub async fn password_state(&self) -> Result<PasswordState, Error> {
+        self.get("/auth/password").await
+    }
+
     /// Only the password gets in again from now on.
     pub async fn forget_code(&self) -> Result<(), Error> {
         self.send(Method::DELETE, "/auth/code", |request| request).await?;
@@ -395,8 +424,39 @@ impl Session {
         Ok(())
     }
 
+    /// Chooses another password. Everything else that gets in stays, unless the others are to be signed out: then only
+    /// this device does. Browsers are signed out in any case.
+    pub async fn change_password(&self, by: ItIsMe, new: &str, sign_out_others: bool) -> Result<(), Error> {
+        // First, so that nobody waits for the rest if it is wrong.
+        let proof = match by {
+            ItIsMe::Password(old) => {
+                let line = &self.0.line;
+                Proof::Password(line.hub().prove_password(&self.0.username, &old, line.device_key()).await?)
+            }
+            ItIsMe::Passkey(keeper) => Proof::Passkey(self.show_passkey(keeper).await?),
+        };
+        let (registration, request) = Registration::start(new).map_err(|_| Error::Protocol)?;
+        let request = NewPasswordStart { request: request.into() };
+        let started: NewPasswordStarted = self.post("/auth/password/start", &request).await?;
+        let result = slow(move || registration.finish(&started.response.0)).await?;
+        let finish = NewPasswordFinish {
+            proof,
+            upload: result.upload.into(),
+            wrapped_account_key: self.account_key().wrap(&result.export_key).into(),
+            sign_out_others,
+            is_strong: is_strong(new, &[self.username()]),
+        };
+        self.send(Method::POST, "/auth/password/finish", |request| request.json(&finish)).await.map(drop)
+    }
+
     pub async fn devices(&self) -> Result<Vec<Device>, Error> {
         self.get("/devices").await
+    }
+
+    /// The name stays when that device signs in again.
+    pub async fn rename_device(&self, id: Uuid, name: &str) -> Result<(), Error> {
+        let name = NewDeviceName { name: name.into() };
+        self.send(Method::PUT, &format!("/devices/{id}/name"), |request| request.json(&name)).await.map(drop)
     }
 
     pub async fn sign_out_device(&self, id: Uuid) -> Result<(), Error> {
@@ -423,7 +483,7 @@ impl Session {
     pub async fn map_town(&self, square: hub_map::Tile) -> Result<Option<hub_map::Town>, Error> {
         let path = format!("/map/towns/{}/{}", square.x, square.y);
         let packed = self.send(Method::GET, &path, |request| request).await?.bytes().await?;
-        Ok(tokio::task::spawn_blocking(move || hub_map::Town::unpack(&packed)).await.ok().flatten())
+        Ok(hub_tasks::spawn_blocking(move || hub_map::Town::unpack(&packed)).await.ok().flatten())
     }
 
     /// Addresses, businesses and towns, the best first. `latitude` and `longitude` are where somebody looks now.
@@ -454,9 +514,18 @@ impl Session {
         read(self.send(Method::POST, "/places", |request| request.json(place)).await?).await
     }
 
-    pub async fn rename_place(&self, id: Uuid, name: &str) -> Result<(), Error> {
-        let new = NewPerson { name: name.into() };
-        self.send(Method::PUT, &format!("/places/{id}"), |request| request.json(&new)).await.map(drop)
+    /// Shows somewhere on Earth in the world clock or in Weather. The hub saves it if it is not a saved place yet.
+    pub async fn show_location(&self, show: &ShowPlace) -> Result<PlaceShown, Error> {
+        read(self.send(Method::POST, "/places/shown", |request| request.json(show)).await?).await
+    }
+
+    /// Where this person sees a saved place besides the map.
+    pub async fn show_place(&self, id: Uuid, shown_in: ShownIn) -> Result<(), Error> {
+        self.send(Method::PUT, &format!("/places/{id}/shown"), |request| request.json(&shown_in)).await.map(drop)
+    }
+
+    pub async fn change_place(&self, id: Uuid, change: &ChangePlace) -> Result<(), Error> {
+        self.send(Method::PUT, &format!("/places/{id}"), |request| request.json(change)).await.map(drop)
     }
 
     pub async fn remove_place(&self, id: Uuid) -> Result<(), Error> {
@@ -594,7 +663,7 @@ impl Session {
     }
 
     pub async fn start_by_itself(&self, on: bool) -> Result<(), Error> {
-        let setting = StartByItself { on };
+        let setting = StartByItself { on, needs_administrator: false };
         self.send(Method::PUT, "/hub/start-by-itself", |request| request.json(&setting)).await.map(drop)
     }
 
@@ -670,7 +739,7 @@ impl Session {
 
     /// The question as it goes to the hub, without a signature.
     fn asked(&self, path: &str, build: impl Fn(RequestBuilder) -> RequestBuilder) -> Option<reqwest::Request> {
-        let (http, _) = self.0.hub.road.now(false);
+        let (http, _) = self.hub().road.now(false);
         build(http.get(url("hub", path))).build().ok()
     }
 
@@ -780,37 +849,10 @@ impl Session {
         path: &str,
         build: impl Fn(RequestBuilder) -> RequestBuilder,
     ) -> Result<Response, Error> {
-        let mut retried = false;
-        loop {
-            let response = build(self.signed(is_large, method.clone(), path)).send().await?;
-            if let Some(nonce) = response.headers().get("dpop-nonce").and_then(|nonce| nonce.to_str().ok()) {
-                *self.nonce() = nonce.into();
-            }
-            if response.status().is_success() {
-                return Ok(response);
-            }
-            match problem(response).await {
-                Error::Refused(problem) if problem.code == ProblemCode::NewNonce && !retried => retried = true,
-                error => return Err(error),
-            }
-        }
-    }
-
-    fn signed(&self, is_large: bool, method: Method, path: &str) -> RequestBuilder {
-        let Inner { hub, token, device_key, .. } = &*self.0;
-        let (http, address) = hub.road.now(is_large);
-        let url = url(&address, path);
-        // The signature covers the address without the query.
-        let signed_url = url.split_once('?').map_or(url.as_str(), |(address, _)| address);
-        let proof = device_key.sign(method.as_str(), signed_url, token, &self.nonce());
-        let request = http.request(method, url).header(AUTHORIZATION, format!("DPoP {token}")).header("DPoP", proof);
-        match self.2 {
-            Some(person) => request.header(EMERGENCY_HEADER, person.to_string()),
-            None => request,
-        }
-    }
-
-    fn nonce(&self) -> std::sync::MutexGuard<'_, String> {
-        self.0.nonce.lock().unwrap_or_else(|e| e.into_inner())
+        let build = |request: RequestBuilder| match self.2 {
+            Some(person) => build(request).header(EMERGENCY_HEADER, person.to_string()),
+            None => build(request),
+        };
+        self.0.line.send(is_large, method, path, build).await
     }
 }

@@ -2,8 +2,6 @@
 
 use std::{
     cell::{Cell, RefCell},
-    io,
-    ops::Range,
     rc::Rc,
     time::Duration,
 };
@@ -13,14 +11,17 @@ use gpui_kit::{
     AnyElement, App, Bounds, Context, Entity, EventEmitter, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Role, SharedString, Task, Window, black, canvas, div, point, px, white,
 };
-use hub_app::{Account, StaysOn, runtime, stay_on};
-use hub_client::{Session, protocol::File};
-use hub_player::{Image, Player, Source, Status};
-use hub_ui::{ActiveStyle, Icon, MovingPicture, StyledText, motion::Glide, on_photo, progress_ring_on};
-use tokio::runtime::Handle;
+use hub_app::{StaysOn, stay_on};
+use hub_client::protocol::File;
+use hub_player::{Image, Player, Status};
+use hub_ui::{
+    ActiveStyle, Icon, MovingPicture, StyledText,
+    motion::{Moving, USUAL},
+    progress_ring_on,
+};
 use uuid::Uuid;
 
-use crate::files::habits::Habits;
+use crate::{files::habits::Habits, player::player};
 
 /// How long the pointer rests before only the video is there.
 const PATIENCE: Duration = Duration::from_millis(2200);
@@ -40,25 +41,6 @@ pub enum FilmEvent {
 
 impl EventEmitter<FilmEvent> for Film {}
 
-/// A file at the hub.
-struct AtTheHub {
-    session: Session,
-    online: Handle,
-    file: Uuid,
-    size: u64,
-}
-
-impl Source for AtTheHub {
-    fn size(&self) -> u64 {
-        self.size
-    }
-
-    fn read(&self, range: Range<u64>) -> io::Result<Vec<u8>> {
-        let read = self.online.block_on(self.session.content(self.file, range));
-        read.map(|bytes| bytes.to_vec()).map_err(io::Error::other)
-    }
-}
-
 /// What the pointer holds.
 #[derive(Clone, Copy, PartialEq)]
 enum Held {
@@ -77,7 +59,7 @@ pub struct Film {
     /// Where the lines are in the window.
     line: Rc<Cell<Bounds<Pixels>>>,
     loudness: Rc<Cell<Bounds<Pixels>>>,
-    tools: Glide,
+    tools: Moving,
     pointer: Option<Point<Pixels>>,
     resting: Option<Task<()>>,
     /// The screen stays on while it plays.
@@ -88,8 +70,7 @@ pub struct Film {
 impl Film {
     /// Plays a video. `most` is about how many pixels its longer side has on the screen.
     pub fn new(file: &File, most: u32, window: &Window, cx: &mut Context<Self>) -> Self {
-        let source = AtTheHub { session: Account::session(cx), online: runtime(cx), file: file.id, size: file.size };
-        let player = Player::open(source, most);
+        let player = player(file, most, cx);
         let habits = Habits::of(cx);
         player.set_loudness(heard(habits.read(cx)));
         player.play();
@@ -119,7 +100,7 @@ impl Film {
             held: None,
             line: Rc::default(),
             loudness: Rc::default(),
-            tools: Glide::still(1.),
+            tools: Moving::at_rest(1.),
             pointer: None,
             resting: None,
             awake: None,
@@ -225,7 +206,7 @@ impl Film {
     /// The buttons are there again for a while.
     pub fn wake(&mut self, cx: &mut Context<Self>) {
         if self.tools.target() < 1. {
-            self.tools.send(1., 160, cx);
+            self.tools.send(1., USUAL, cx);
             cx.notify();
         }
         self.rest(cx);
@@ -243,7 +224,7 @@ impl Film {
             cx.background_executor().timer(PATIENCE).await;
             let _ = this.update(cx, |this, cx| {
                 if this.runs() && !this.status.waiting && this.held.is_none() {
-                    this.tools.send(0., 420, cx);
+                    this.tools.send(0., USUAL, cx);
                     cx.notify();
                 }
             });
@@ -421,7 +402,7 @@ impl Film {
                 this.stop(cx);
                 cx.emit(FilmEvent::Elsewhere);
             }));
-        div().opacity(shown).child(on_photo(bar)).children(self.follow_pointer(cx)).into_any_element()
+        div().opacity(shown).child(bar).children(self.follow_pointer(cx)).into_any_element()
     }
 
     /// While somebody holds something, the pointer may leave it.

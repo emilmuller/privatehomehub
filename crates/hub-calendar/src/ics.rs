@@ -1,6 +1,7 @@
 //! Calendar files (RFC 5545), as Google, Apple and Outlook write and read them.
 
 pub mod invited;
+pub mod inviting;
 mod revise;
 
 use std::collections::HashMap;
@@ -244,7 +245,7 @@ impl Reader<'_> {
             status,
             reminders: self.reminders(event),
             people: vec![],
-            about: vec![],
+            guests: None,
             meeting: None,
         };
         let mut row = Row::new(details, Some(self.person));

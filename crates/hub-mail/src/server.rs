@@ -5,7 +5,7 @@ use std::{io, sync::Arc, time::Duration};
 use async_imap::{Authenticator, Client, Session};
 use hub_accounts::Proof;
 use hub_internet::Internet;
-use mail_send::{Credentials, SmtpClient, smtp::message::Message};
+use mail_send::{Credentials, SmtpClient, smtp::message::Parameters};
 use rustls::pki_types::ServerName;
 use rustls_platform_verifier::BuilderVerifierExt;
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,12 @@ pub enum Trouble {
     /// It may work later.
     #[error("{0}")]
     Later(String),
+    /// It does not work later either.
+    #[error("{0}")]
+    Refused(String),
+    /// The line broke right when a mail was handed over, so only the service knows whether it has it.
+    #[error("The connection was lost while sending this. Check your Sent folder to see if it was sent")]
+    Unclear,
 }
 
 impl From<async_imap::error::Error> for Trouble {
@@ -341,6 +347,7 @@ impl Lines {
         let mut client = SmtpClient { stream: line, timeout: PATIENCE };
         // The name of this computer is nobody's business.
         const ME: &str = "[127.0.0.1]";
+        let mut is_handing_over = false;
         let give = async {
             let greeting = client.read().await?;
             if !greeting.is_positive_completion() {
@@ -366,14 +373,24 @@ impl Lines {
             };
             client.authenticate(&proof, &can).await?;
             client.timeout = patience;
-            client.send(Message::new(from, to.iter().map(String::as_str).collect::<Vec<_>>(), mail)).await?;
+            client.mail_from(from, &Parameters::default()).await?;
+            for one in to {
+                client.rcpt_to(one, &Parameters::default()).await?;
+            }
+            is_handing_over = true;
+            client.data(mail).await?;
             let _ = client.quit().await;
             Ok(())
         };
-        tokio::time::timeout(patience, give).await?.map_err(|error| {
+        let given = tokio::time::timeout(patience, give).await.unwrap_or(Err(mail_send::Error::Timeout));
+        given.map_err(|error| {
             tracing::info!("{} does not take a mail: {error}", server.host);
             use mail_send::Error::*;
             match error {
+                // Codes with a 4 in front mean that it is only like this now (RFC 5321, 4.2.1).
+                AuthenticationFailed(answer) | UnexpectedReply(answer) if answer.code / 100 == 4 => {
+                    Trouble::Later(format!("The server responded: {}", readable(&answer.message)))
+                }
                 AuthenticationFailed(answer) => {
                     let why = answer.message;
                     // Outlook does this to new accounts.
@@ -383,8 +400,12 @@ impl Lines {
                     })
                 }
                 UnexpectedReply(answer) => {
-                    Trouble::Later(format!("The server responded: {}", readable(&answer.message)))
+                    Trouble::Refused(format!("The server responded: {}", readable(&answer.message)))
                 }
+                MissingStartTls => {
+                    Trouble::Refused("The server has no encrypted connection, so the hub didn't sign in".into())
+                }
+                _ if is_handing_over => Trouble::Unclear,
                 _ => Trouble::Later("The connection to the service was lost".into()),
             }
         })

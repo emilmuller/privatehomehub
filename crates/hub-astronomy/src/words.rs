@@ -1,3 +1,4 @@
+use hub_words::capital;
 use jiff::{Timestamp, tz::TimeZone};
 
 use crate::Direction;
@@ -22,26 +23,11 @@ pub fn where_to_look(direction: Direction) -> String {
 
 /// Such as `Low in the south-west around 18:10`.
 pub fn hint(direction: Direction, at: Timestamp, zone: &TimeZone) -> String {
-    format!("{} around {}", sentence(&where_to_look(direction)), clock(at, zone))
+    format!("{} around {}", capital(&where_to_look(direction)), clock(at, zone))
 }
 
 /// The hours on the clocks of a place.
 pub fn clock(at: Timestamp, zone: &TimeZone) -> String {
     let near = Timestamp::from_second((at.as_second() + 30).div_euclid(60) * 60).unwrap_or(at);
     zone.to_datetime(near).strftime("%H:%M").to_string()
-}
-
-/// `Venus, Mars and Jupiter`.
-pub fn list(names: &[&str]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => (*one).into(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
-    }
-}
-
-/// A sentence begins with a big letter.
-pub fn sentence(words: &str) -> String {
-    let mut letters = words.chars();
-    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
 }

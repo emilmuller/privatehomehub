@@ -1,22 +1,16 @@
 //! The sky behind everything else. It moves for as long as somebody can see it, and costs nothing when nobody does.
 
-use std::{
-    cell::RefCell,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use futures::FutureExt;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Animation, AnimationExt, Context, Entity, Pixels, Rgba, Subscription, Window, div, linear_color_stop,
-    linear_gradient, px,
-};
-use hub_dates::sun_height;
+use gpui_kit::{Animation, AnimationExt, Context, Entity, Subscription, Window, div};
 use hub_sky::{Glass, Shot, Sky, Weather};
+use hub_tasks::Instant;
 use hub_ui::live::{Beat, Began, DRIFTING, Good, Live};
+use hub_views::weather::timestamp;
 
-use crate::track::timestamp;
+use crate::look::{Look, UNFOLDS};
 
 /// While it stands still, for the sun.
 const STILL: Duration = Duration::from_secs(60);
@@ -26,28 +20,8 @@ const TO_SETTLE: u32 = 10;
 const HURRY: f32 = 4.;
 /// How far they come while somebody goes through an hour, in kilometres for each metre in a second of wind.
 const IN_AN_HOUR: f32 = 0.11;
-
-/// How long the glass takes to make room for the table.
-pub const UNFOLDS: Duration = Duration::from_millis(220);
-/// The distance of the glass from the sides of the sky.
-pub const ASIDE_GLASS: Pixels = px(12.);
-
-/// What to show.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Look {
-    pub place: (f64, f64),
-    /// In seconds since 1970.
-    pub moment: f64,
-    pub weather: Weather,
-    /// Somebody goes through time.
-    pub moves: bool,
-    /// The height of the glass at the bottom, its distance from the sides, and how round it is.
-    pub glass: Option<(Pixels, Pixels, Pixels)>,
-    /// How far down the horizon is, from 0 to 1.
-    pub horizon: f32,
-    /// The glass holds the table, and takes nearly all of the window.
-    pub has_table: bool,
-}
+/// How far what is said about now reaches from the left, in points.
+const WORDS: f32 = 380.;
 
 pub struct LivingSky {
     shown: Rc<RefCell<Shown>>,
@@ -101,7 +75,9 @@ impl Shown {
         if self.look.has_table != look.has_table && self.look.place == look.place {
             self.folds = self.look.glass.map(|(high, ..)| (high.as_f32(), 0.));
         }
-        let is_only_later = Look { moment: self.look.moment, ..look } == self.look;
+        // The weather is a little different at every moment. That may not count, or a still sky would never be done.
+        let is_only_later = look.weather.looks_like(&self.look.weather)
+            && Look { moment: self.look.moment, weather: self.look.weather, ..look } == self.look;
         let is_new = !(is_only_later && (look.moment - self.look.moment).abs() < 90.);
         if is_new {
             self.to_settle = TO_SETTLE;
@@ -131,7 +107,7 @@ impl Shown {
             drift: self.drift,
             horizon: self.look.horizon,
             glass: Glass::default(),
-            words: Some([0.6, 0.55]),
+            words: Some([(WORDS * 2. * scale / size.0 as f32).max(0.6), 0.55]),
         };
         if moves {
             let wind = shot.wind();
@@ -165,35 +141,6 @@ impl Shown {
         };
         (shot, good)
     }
-
-    /// About what the sky looks like, for the moment before there is a picture and for computers that cannot draw one.
-    fn air(&self) -> [Rgba; 2] {
-        // The height of the sun, the top of the sky and its lower end.
-        const AIR: [(f64, u32, u32); 6] = [
-            (-14., 0x0a1024, 0x1d2742),
-            (-6., 0x24366b, 0x55618f),
-            (-1., 0x4a5b98, 0xd9a08e),
-            (6., 0x4d72b0, 0xdcc3a6),
-            (20., 0x4a78b8, 0xa9c8e2),
-            (60., 0x4376b8, 0x9cc4e6),
-        ];
-        let height = sun_height(timestamp(self.look.moment), self.look.place.0, self.look.place.1);
-        let at = AIR.partition_point(|(from, ..)| *from < height).clamp(1, AIR.len() - 1);
-        let ((from, top, low), (to, next_top, next_low)) = (AIR[at - 1], AIR[at]);
-        let far = ((height - from) / (to - from)).clamp(0., 1.) as f32;
-        let closed = self.look.weather.low.max(self.look.weather.fog);
-        [(top, next_top), (low, next_low)].map(|(a, b)| {
-            let clear = mix(gpui_kit::rgb(a), gpui_kit::rgb(b), far);
-            let light = (clear.r + clear.g + clear.b) / 3. * 0.85;
-            let grey = Rgba { r: light * 0.94, g: light, b: light * 1.07, a: 1. };
-            mix(clear, grey, closed.powi(2))
-        })
-    }
-}
-
-fn mix(a: Rgba, b: Rgba, far: f32) -> Rgba {
-    let mix = |a: f32, b: f32| a + (b - a) * far;
-    Rgba { r: mix(a.r, b.r), g: mix(a.g, b.g), b: mix(a.b, b.b), a: 1. }
 }
 
 impl Render for LivingSky {
@@ -201,16 +148,7 @@ impl Render for LivingSky {
         let began: Option<Instant> = self.live.read(cx).began();
         let is_new = began.is_none_or(|then| then.elapsed() < Duration::from_secs(1));
         let before = is_new.then(|| {
-            let shown = self.shown.borrow();
-            let ([top, low], look) = (shown.air(), shown.look);
-            let air = div()
-                .absolute()
-                .inset_0()
-                .bg(linear_gradient(180., linear_color_stop(top, 0.), linear_color_stop(low, 0.9)))
-                .children(look.glass.map(|(high, aside, round)| {
-                    let glass = div().absolute().left(aside).right(aside).bottom(aside).h(high).rounded(round);
-                    glass.bg(gpui_kit::black().opacity(0.5))
-                }));
+            let air = self.shown.borrow().look.drawn();
             match began {
                 None => air.into_any_element(),
                 Some(_) => air
@@ -219,5 +157,48 @@ impl Render for LivingSky {
             }
         });
         div().relative().size_full().child(self.live.clone()).children(before)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{point, px, size};
+
+    use super::*;
+
+    #[test]
+    fn a_still_sky_is_done_although_time_goes_on() {
+        let weather = Weather { low: 0.4, wind: 3., ..Weather::default() };
+        let look = Look {
+            place: (59.9, 10.7),
+            moment: 1_798_286_400.,
+            weather,
+            moves: false,
+            glass: None,
+            horizon: 0.8,
+            has_table: false,
+        };
+        let mut shown = Shown { look, weather, moment: look.moment, drift: [0.; 2], to_settle: TO_SETTLE, folds: None };
+        let beat = Beat {
+            view: size(px(800.), px(600.)),
+            size: (800, 600),
+            scale: 1.,
+            passed: 0.2,
+            life: 0.,
+            lean: point(0., 0.),
+            shown_for: 1.,
+            moves: false,
+        };
+        let is_later = |shown: &mut Shown, seconds: f32| {
+            let weather = Weather { low: 0.4 + seconds / 10_000., ..weather };
+            shown.look(Look { moment: look.moment + f64::from(seconds), weather, ..look })
+        };
+        let pictures = (0..100).take_while(|step| {
+            assert!(!is_later(&mut shown, *step as f32 * 0.2));
+            shown.next(beat).1 != Good::For(STILL)
+        });
+        assert_eq!(pictures.count() as u32, TO_SETTLE - 1);
+        // An hour later the sun is elsewhere.
+        assert!(is_later(&mut shown, 3600.));
     }
 }

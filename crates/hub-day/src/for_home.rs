@@ -47,7 +47,7 @@ pub fn all(known: &Known) -> Vec<Offer> {
 }
 
 fn title(plan: &Plan) -> &str {
-    if plan.private { PRIVATE } else { &plan.it.title }
+    if plan.is_private() { PRIVATE } else { &plan.it.title }
 }
 
 fn upcoming(known: &Known) -> Offer {
@@ -60,7 +60,9 @@ fn upcoming(known: &Known) -> Offer {
     // What takes whole days only counts if there is nothing else, like in the app.
     ahead.sort_by_key(|plan| (!plan.is_timed(), plan.it.starts_at));
     let says = |plan: &&Plan| match plan.is_timed() {
-        true if plan.it.starts_at <= asked.now => format!("{} until {}", title(plan), asked.clock(plan.it.ends_at)),
+        true if plan.it.starts_at <= asked.now => {
+            format!("{} until {}", title(plan), asked.end(plan.it.ends_at, asked.today()))
+        }
         true => format!("{}: {}", asked.at(plan.it.starts_at), title(plan)),
         false => format!("{} {}", title(plan), asked.on(plan.day().max(asked.today()))),
     };
@@ -72,7 +74,10 @@ fn upcoming(known: &Known) -> Offer {
             let starts_in = next.it.starts_at.duration_since(asked.now).as_mins();
             let starts = format!("{} starts at {}", title(next), asked.clock(next.it.starts_at));
             match starts_in {
-                ..=0 => (Worth::Useful, format!("{} is on until {}", title(next), asked.clock(next.it.ends_at))),
+                ..=0 => (
+                    Worth::Useful,
+                    format!("{} is on until {}", title(next), asked.end(next.it.ends_at, asked.today())),
+                ),
                 1..=SOON => (Worth::Matters, starts),
                 _ if next.day() == asked.today() => (Worth::Useful, starts),
                 _ => (Worth::Usual, format!("Your next event is {}", asked.on(next.day()))),
@@ -110,5 +115,5 @@ fn schedule(known: &Known, date: Date) -> Option<Offer> {
         many => (Worth::Useful, format!("{} people have events {day}", many.len())),
     };
     let facts = if busy.is_empty() { why.clone() } else { format!("{day}. {}", says.collect::<Vec<_>>().join("; ")) };
-    Some(Offer::new(HomeKind::Schedule, "Family schedule", &[Large]).facts(facts).worth(worth, why))
+    Some(Offer::new(HomeKind::Schedule, "Family schedule", &[Medium, Large]).facts(facts).worth(worth, why))
 }

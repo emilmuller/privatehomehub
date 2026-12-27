@@ -1,7 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Role, SharedString, Window, div, px};
 
-use crate::{ActiveStyle, StyledText, fold_arrow, high, smooth};
+use crate::{ActiveStyle, LineAbove, StyledText, fold_arrow, high, smooth};
 
 /// Wide enough for the longest of [`DetailRows`]' own names.
 const NAMES: f32 = 84.;
@@ -111,7 +111,7 @@ impl RenderOnce for Details {
             .items_center()
             .gap(px(8.))
             .min_h(high(40.))
-            .px(px(20.))
+            .px(px(14.))
             .text_body(&style)
             .text_color(c.text_secondary)
             .hover(|this| this.bg(c.subtle_hover))
@@ -124,10 +124,10 @@ impl RenderOnce for Details {
             })
             .child(fold_arrow(is_open, px(14.), cx))
             .child(self.name);
-        let rows = div().pl(px(42.)).pr(px(20.)).pt(px(2.)).pb(px(16.)).child(self.rows);
+        let rows = div().pl(px(36.)).pr(px(14.)).pt(px(2.)).pb(px(16.)).child(self.rows);
         div()
             .id(self.id)
-            .when(!self.is_alone, |this| this.border_t_1().border_color(c.divider))
+            .when(!self.is_alone, |this| this.line_above(&style))
             .child(line)
             .child(smooth("rows").children(is_open.then_some(rows)))
     }
@@ -138,11 +138,9 @@ impl RenderOnce for DetailRows {
         let style = cx.style();
         let c = &style.colors;
         let rows = self.rows.into_iter().map(|(name, all)| {
-            div()
-                .flex()
-                .gap(px(12.))
-                .child(div().flex_none().w(px(NAMES)).text_color(c.text_tertiary).child(name))
-                .child(div().flex_1().min_w_0().flex().flex_col().gap(px(4.)).text_color(c.text).children(all))
+            let all = div().min_w_0().flex().flex_col().gap(px(4.)).text_color(c.text).children(all);
+            let name = div().flex_none().text_color(c.text_tertiary).child(name);
+            div().flex().gap(px(12.)).child(name.w(px(NAMES))).child(all.flex_1())
         });
         div().flex().flex_col().gap(px(8.)).text_caption(&style).children(rows.collect::<Vec<_>>())
     }

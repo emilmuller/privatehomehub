@@ -18,7 +18,7 @@ use axum::{
 };
 use futures::{FutureExt, future::BoxFuture};
 use hub_bridge::{Bridge, Doorkeeper, Place, Reach, Relays, Welcome};
-use hub_protocol::HubKey;
+use hub_protocol::{HubKey, homes::Way};
 use hub_tls::HubIdentity;
 
 struct Everybody;
@@ -53,7 +53,7 @@ async fn main() {
     let router = Router::new()
         .route("/small", get(|| async { "hello" }))
         .route("/large", get(|| async { vec![7u8; 30_000_000] }));
-    let reach = Reach::Internet { relays: Relays::Own(vec![relay.clone()]), port: 7443 };
+    let reach = Reach::Internet { relays: Relays::Own(vec![relay.clone()]).into(), port: 7443 };
     let bridge = Bridge::open(Arc::new(identity), &secret, &reach, Arc::new(Everybody), router).await.unwrap();
     let mut place = bridge.settled_place().await;
     println!("{me}: my place is {place:?}");
@@ -70,10 +70,10 @@ async fn main() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     println!("{me}: connected after {:?}", started.elapsed());
-    while bridge.is_direct(other) != Some(true) && started.elapsed() < Duration::from_secs(12) {
+    while bridge.way(other) != Some(Way::Direct) && started.elapsed() < Duration::from_secs(12) {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    println!("{me}: direct: {:?} after {:?}", bridge.is_direct(other), started.elapsed());
+    println!("{me}: {:?} after {:?}", bridge.way(other), started.elapsed());
 
     let mut flow = bridge.flow(other, 1);
     if !is_first {

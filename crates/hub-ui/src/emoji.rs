@@ -6,14 +6,19 @@ use std::{ops::Range, rc::Rc, sync::LazyLock};
 use gpui_kit::component::input::{InputEvent, InputState, MoveDown, MoveLeft, MoveRight, MoveUp};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, Role, ScrollStrategy, SharedString,
-    StyleRefinement, Styled, Subscription, UniformListScrollHandle, Window, div, img, px, uniform_list,
+    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Pixels, Role, ScrollStrategy,
+    SharedString, StyleRefinement, Styled, Subscription, UniformListScrollHandle, Window, div, img, px, uniform_list,
 };
 use hub_emoji::{Emoji, Group, Languages};
-use hub_icons::Lead;
 use jiff::tz::TimeZone;
 
-use crate::{ActiveStyle, Button, Field, Icon, Kind, StyledText, icon::painted};
+use crate::{
+    ActiveStyle, Button, Field, Icon, Kind, StyledText,
+    icon::{SizedIcon, painted},
+};
+
+/// From this size on, the drawings of our own have colors.
+const COLORED: Pixels = px(20.);
 
 /// One emoji as a picture. Anything else shows nothing. The weather looks as it does everywhere else in the app.
 #[derive(IntoElement)]
@@ -21,6 +26,8 @@ pub struct Picture {
     emoji: Option<&'static Emoji>,
     ours: Option<Icon>,
     size: Pixels,
+    grown: f32,
+    is_grey: bool,
     style: StyleRefinement,
 }
 
@@ -31,7 +38,14 @@ impl Picture {
 
     /// Exactly as others see it, for where people choose what to send.
     pub fn as_sent(emoji: &str) -> Self {
-        Self { emoji: hub_emoji::find(emoji), ours: None, size: px(16.), style: StyleRefinement::default() }
+        Self {
+            emoji: hub_emoji::find(emoji),
+            ours: None,
+            size: px(16.),
+            grown: 1.,
+            is_grey: false,
+            style: StyleRefinement::default(),
+        }
     }
 
     /// It is drawn for exactly this size. Below 12, nobody can tell what it is.
@@ -39,6 +53,24 @@ impl Picture {
         self.size = size;
         self
     }
+
+    /// How much of its size it has, while it grows into its place.
+    pub fn grown(mut self, part: f32) -> Self {
+        self.grown = part;
+        self
+    }
+
+    /// Without its colors, for where everything is white, such as a pane on Home over a photo.
+    pub fn grey(mut self, is_grey: bool) -> Self {
+        self.is_grey = is_grey;
+        self
+    }
+}
+
+/// What somebody wrote with nothing but emoji, large.
+pub fn emoji_row<'a>(all: impl IntoIterator<Item = &'a str>, size: Pixels) -> Div {
+    let all = all.into_iter().map(|emoji| Picture::as_sent(emoji).size(size));
+    div().flex().items_center().gap(size * 0.1).children(all.collect::<Vec<_>>())
 }
 
 impl Styled for Picture {
@@ -49,15 +81,20 @@ impl Styled for Picture {
 
 impl RenderOnce for Picture {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { emoji, ours, size, style } = self;
+        let Self { emoji, ours, size, grown, is_grey, style } = self;
         let scale = window.scale_factor();
         let pixels = (f32::from(size) * scale).round() as u32;
         let content = emoji.filter(|_| pixels > 0).map(|emoji| {
             if let Some(ours) = ours {
-                return ours.size(size).into_any_element();
+                // Beside other emoji it has colors as well, if it is large enough for them.
+                let ours = ours.size(size);
+                let ours = if is_grey { ours.plain() } else { ours.when(size >= COLORED, SizedIcon::painted) };
+                return ours.into_any_element();
             }
-            match painted(emoji.as_str(), pixels, Lead::default(), || hub_emoji::svg(emoji, pixels), cx) {
-                Some(image) => img(image).size(px(pixels as f32 / scale)).into_any_element(),
+            let on_dark = cx.style().dark;
+            let draw = || if on_dark { hub_emoji::svg_on_dark(emoji, pixels) } else { hub_emoji::svg(emoji, pixels) };
+            match painted(emoji.as_str(), pixels, on_dark, draw, cx) {
+                Some(image) => img(image).size(px(pixels as f32 / scale * grown)).grayscale(is_grey).into_any_element(),
                 // Newer than our pictures, so the system draws it.
                 None => div().text_emoji(size).text_as_sign(0.84, size).child(emoji.as_str()).into_any(),
             }

@@ -4,10 +4,10 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Pixels, SharedString, Window, div, px};
-use hub_app::{Account, HomeAssistant, failure, online};
+use hub_app::{Account, AskHub, HomeAssistant, failure};
 use hub_client::protocol::clean_name;
 use hub_files_ui::choose_picture;
-use hub_ui::{ActiveStyle, Button, Card, Changeable, Field, Notice, StyledText, Tone};
+use hub_ui::{Button, CARD_EDGE, Card, Changeable, Field, Notice, Tone, row, wide};
 
 const FACE: Pixels = px(48.);
 
@@ -51,14 +51,10 @@ impl Naming {
         let Some(name) = self.new_name(cx).filter(|_| !self.is_saving) else { return };
         (self.is_saving, self.trouble) = (true, None);
         let session = Account::session(cx);
-        let call = online(cx, async move { session.name_assistant(&name).await });
-        cx.spawn(async move |this, cx| {
-            let answer = call.await;
-            this.update(cx, |this, cx| {
-                this.is_saving = false;
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(async move { session.name_assistant(&name).await }, |this, answer, cx| {
+            this.is_saving = false;
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -67,7 +63,6 @@ impl Naming {
 
 impl Render for Naming {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let is_changed = self.new_name(cx).is_some() || self.is_saving;
         let face = HomeAssistant::face("naming-face", FACE, cx).working(self.is_saving);
         let face = Changeable::around("change-face", "Choose a picture", face, FACE, |_, window, cx| {
@@ -75,29 +70,17 @@ impl Render for Naming {
                 choose_picture(person, None, window, cx);
             }
         });
-        let field = div()
-            .flex()
-            .items_end()
-            .gap(px(14.))
-            .child(face)
-            .child(div().flex_1().min_w_0().child(Field::new(&self.name, "Name")))
-            .when(is_changed, |this| {
-                let save = Button::new("save-name", "Save")
-                    .primary()
-                    .busy(self.is_saving)
-                    .on_click(cx.listener(|this, _, _, cx| this.save(cx)));
-                this.child(div().flex_none().pb(px(4.)).child(save))
-            });
+        let save = is_changed.then(|| {
+            let save = Button::new("save-name", "Save").primary().busy(self.is_saving);
+            save.on_click(cx.listener(|this, _, _, cx| this.save(cx))).into_any_element()
+        });
+        let field = div().w(wide(220.)).child(Field::new(&self.name, "Name").bare()).into_any_element();
+        let actions = [field].into_iter().chain(save).collect();
         let words = "Everyone at home sees this name. In group chats, say the name to ask the assistant.";
-        let card = div()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(field)
-            .child(div().pl(FACE + px(14.)).text_caption(&style).child(words))
-            .children(
-                self.trouble.clone().map(|trouble| Notice::new(Tone::Caution, "Something went wrong").text(trouble)),
-            );
-        Card::new().child(card)
+        let trouble = self.trouble.clone().map(|trouble| {
+            let trouble = Notice::new(Tone::Caution, "Something went wrong").text(trouble);
+            div().px(CARD_EDGE).pb(px(12.)).child(trouble)
+        });
+        Card::new().flush().child(row(face, "Name", words, actions, true, cx)).children(trouble)
     }
 }

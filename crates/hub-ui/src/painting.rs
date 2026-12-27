@@ -6,6 +6,8 @@ use gpui_kit::{
     canvas, div, ease_in_out, img, px,
 };
 
+use crate::picture::brought;
+
 /// Somebody who changes the size of the window is not done yet.
 const STILL_RESIZING: Duration = Duration::from_millis(90);
 
@@ -75,7 +77,7 @@ impl Painting {
             cx.background_executor().timer(wait).await;
             let painted = cx.background_executor().spawn(async move {
                 let detail = scale / gpui_kit::SMOOTH_SVG_SCALE_FACTOR;
-                renderer.render_single_frame(paint(width, height).as_bytes(), detail)
+                renderer.render_single_frame(paint(width, height).as_bytes(), detail).map(brought)
             });
             match painted.await {
                 Ok(picture) => {

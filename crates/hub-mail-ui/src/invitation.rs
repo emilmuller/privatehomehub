@@ -6,19 +6,18 @@ use gpui_kit::component::{input::InputState, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Entity, FontWeight, Hsla, SharedString, Window, div, px};
 use hub_app::{Account, can_undo, did_not_work, gone, online};
-use hub_calendar_ui::{open_event_of, when as said_when};
+use hub_calendar_ui::{here, open_event_of, when as said_when};
 use hub_client::{
     Session,
     protocol::{
         calendar::When,
-        mail::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, ReplyIdea, Told},
+        mail::{Answer, AnswerInvitation, Guest, GuestAnswer, Invitation, InvitationState, Party, ReplyIdea},
     },
 };
 use hub_ui::{ActiveStyle, Button, Field, Icon, Kind, StyledText, region, smooth};
-use jiff::ZonedDateTime;
+use hub_views::mail::{self, invitation};
+use jiff::tz::TimeZone;
 use uuid::Uuid;
-
-use crate::words;
 
 /// More guests than this are only counted.
 const FACES: usize = 8;
@@ -61,7 +60,7 @@ pub fn say(
     cx: &mut App,
 ) {
     let is_mail = invitation.state == InvitationState::Asks;
-    let whom = whom(invitation);
+    let whom = invitation::whom(invitation);
     let answer = online(cx, tell(Account::session(cx), mail, said.clone()));
     let back = async move |session: Session| {
         let before = AnswerInvitation { answer: Answer::Yes, words: String::new() };
@@ -97,7 +96,7 @@ async fn tell(session: Session, mail: Uuid, said: Option<AnswerInvitation>) -> R
 }
 
 /// Draws one. `on` hears what somebody wants to do about it.
-pub fn invitation(shown: &Shown, on: impl Fn(Deed, &mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
+pub fn card(shown: &Shown, on: impl Fn(Deed, &mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
     let on: OnDeed = Rc::new(on);
     match &shown.size {
         Size::Small => small(shown, &on, cx),
@@ -119,9 +118,9 @@ fn whole(
         .text_subtitle(&style)
         .when(one.state == InvitationState::Cancelled, |this| this.line_through().text_color(c.text_secondary))
         .child(one.details.title.clone());
-    let from = from_said(one).map(|said| div().text_caption(&style).child(said));
+    let from = invitation::from_said(one).map(|said| div().text_caption(&style).child(said));
     let head =
-        div().flex().items_center().gap(px(16.)).child(leaf(&one.when, is_open(one), 58., cx)).child(
+        div().flex().items_center().gap(px(16.)).child(leaf(&one.when, invitation::is_open(one), 58., cx)).child(
             div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).children(from).child(title).child(time(one, cx)),
         );
     let facts = div().flex_1().min_w(px(240.)).flex().flex_col().gap(px(10.)).child(head).child(facts(shown, on, cx));
@@ -152,11 +151,9 @@ fn whole(
         .p(px(18.))
         .rounded(px(14.))
         .bg(c.card)
-        .border_1()
-        .border_color(c.card_border)
         .child(top)
         .child(deeds)
-        .child(div().text_caption(&style).text_color(c.text_tertiary).child(what_happens(one)))
+        .child(div().text_caption(&style).text_color(c.text_tertiary).child(invitation::what_happens(one)))
         .into_any_element()
 }
 
@@ -172,20 +169,17 @@ fn small(shown: &Shown, on: &OnDeed, cx: &App) -> AnyElement {
         .child(div().text_strong(&style).child(one.details.title.clone()))
         .child(time(one, cx))
         .children(fits(one, cx));
-    let head = div().flex().items_center().gap(px(14.)).child(leaf(&one.when, is_open(one), 50., cx)).child(words);
+    let head =
+        div().flex().items_center().gap(px(14.)).child(leaf(&one.when, invitation::is_open(one), 50., cx)).child(words);
     div().flex().flex_col().gap(px(12.)).child(head).children(buttons(shown, on)).into_any_element()
-}
-
-fn is_open(one: &Invitation) -> bool {
-    matches!(one.state, InvitationState::Asks | InvitationState::Offers)
 }
 
 /// The day, as on a leaf of a calendar.
 fn leaf(when: &When, is_open: bool, size: f32, cx: &App) -> Div {
     let style = cx.style();
     let c = &style.colors;
-    let day = when.start().date();
-    let (band, on_band) = if is_open { (c.accent, c.on_accent) } else { (c.selected, c.text_secondary) };
+    let day = here(when).start().date();
+    let (band, on_band) = if is_open { (c.accent_ground, c.on_accent) } else { (c.selected, c.text_secondary) };
     div()
         .flex_none()
         .w(px(size))
@@ -224,65 +218,18 @@ fn leaf(when: &When, is_open: bool, size: f32, cx: &App) -> Div {
 fn time(one: &Invitation, cx: &App) -> Div {
     let style = cx.style();
     let c = &style.colors;
-    let today = ZonedDateTime::now().date();
     let before = one
         .was
         .as_ref()
-        .map(|was| div().text_caption(&style).line_through().text_color(c.text_tertiary).child(said_when(was, today)));
+        .map(|was| div().text_caption(&style).line_through().text_color(c.text_tertiary).child(said_when(was)));
     let is_moved = before.is_some();
     div().flex().flex_col().children(before).child(
         div()
             .text_body(&style)
             .when(is_moved, |this| this.text_color(c.accent_text))
-            .when(!is_open(one), |this| this.text_color(c.text_secondary))
-            .child(said_when(&one.when, today)),
+            .when(!invitation::is_open(one), |this| this.text_color(c.text_secondary))
+            .child(said_when(&one.when)),
     )
-}
-
-fn from_said(one: &Invitation) -> Option<String> {
-    let from = one.from.as_ref()?.called();
-    Some(match one.state {
-        InvitationState::Asks if one.was.is_some() => format!("{from} moved this event"),
-        InvitationState::Asks | InvitationState::Outdated | InvitationState::Over => format!("Invitation from {from}"),
-        InvitationState::Offers => format!("From {from}"),
-        InvitationState::Cancelled => format!("From {from}"),
-    })
-}
-
-fn whom(one: &Invitation) -> String {
-    one.from.as_ref().map_or("the organizer", |from| from.called()).to_owned()
-}
-
-/// Who hears of an answer and what the hub does with the calendar, so that nobody has to guess. Then what it has done.
-fn what_happens(one: &Invitation) -> String {
-    let whom = whom(one);
-    let is_kept = one.event.is_some();
-    match one.state {
-        InvitationState::Asks => match (one.answer, one.told) {
-            (None, _) if one.was.is_some() && is_kept => {
-                format!("Your calendar already shows the new time. {whom} gets your reply by email.")
-            }
-            (None, _) => format!("{whom} gets your reply by email. Yes and Maybe also add the event to your calendar."),
-            (Some(Answer::No), Some(Told::Soon) | None) => format!("Sending your reply to {whom}…"),
-            (Some(_), Some(Told::Soon) | None) => {
-                format!("Sending your reply to {whom}. After that, the event is added to your calendar.")
-            }
-            (Some(_), Some(Told::Sent)) if is_kept => {
-                format!("{whom} got your reply by email, and the event is in your calendar.")
-            }
-            (Some(_), Some(Told::Sent)) => format!("{whom} got your reply by email."),
-            (Some(_), Some(Told::Elsewhere)) => "You already replied in another app.".into(),
-        },
-        InvitationState::Offers if is_kept => "Only you see this. No email was sent.".into(),
-        InvitationState::Offers => "This only adds it to your calendar. No email is sent.".into(),
-        InvitationState::Cancelled if is_kept => "This event was cancelled, but it's still in your calendar.".into(),
-        InvitationState::Cancelled if matches!(one.answer, Some(Answer::Yes | Answer::Maybe)) => {
-            "This event was cancelled and automatically removed from your calendar.".into()
-        }
-        InvitationState::Cancelled => "This event was cancelled.".into(),
-        InvitationState::Outdated => "There's a newer email about this event.".into(),
-        InvitationState::Over => "This event is over.".into(),
-    }
 }
 
 /// How it repeats, where it is, and who else comes.
@@ -303,7 +250,7 @@ fn facts(shown: &Shown, on: &OnDeed, cx: &App) -> Div {
     let place = one.details.location.trim();
     // Many programs write the address of the meeting where the place goes.
     let place = Some(place).filter(|place| !place.is_empty() && !place.contains("://"));
-    let join = one.link.clone().filter(|_| is_open(one)).map(|link| {
+    let join = one.link.clone().filter(|_| invitation::is_open(one)).map(|link| {
         let on = on.clone();
         let button = Button::new(SharedString::from(format!("join-{}", shown.mail)), "Join video call")
             .kind(Kind::Subtle)
@@ -325,36 +272,11 @@ fn facts(shown: &Shown, on: &OnDeed, cx: &App) -> Div {
 /// The others, each with what they said.
 fn guests(all: &[Guest], cx: &App) -> AnyElement {
     let style = cx.style();
-    let c = &style.colors;
-    let mark = |answer: Answer| -> (Icon, Hsla) {
-        match answer {
-            Answer::Yes => (Icon::Check, c.added),
-            Answer::Maybe => (Icon::Named("minus"), c.waiting_text),
-            Answer::No => (Icon::Close, c.critical),
-        }
-    };
     let faces = all.iter().take(FACES).enumerate().map(|(index, guest)| {
         let name = guest.party.called().to_owned();
         let said = guest.answer.map_or_else(|| name.clone(), |answer| format!("{name}: {}", answer.name()));
-        let mark = guest.answer.map(mark).map(|(icon, color)| {
-            div()
-                .absolute()
-                .right(px(-4.))
-                .bottom(px(-3.))
-                .size(px(14.))
-                .rounded_full()
-                .bg(c.on_pane(c.card))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon.size(px(11.)).text_color(color))
-        });
-        div()
+        face(&guest.party, guest.answer, 28., cx)
             .id(index)
-            .relative()
-            .flex_none()
-            .child(crate::who::avatar(&guest.party, px(26.)))
-            .children(mark)
             .tooltip(move |window, cx| Tooltip::new(said.clone()).build(window, cx))
     });
     div()
@@ -363,7 +285,7 @@ fn guests(all: &[Guest], cx: &App) -> AnyElement {
         .items_center()
         .gap(px(8.))
         .children(faces.collect::<Vec<_>>())
-        .child(div().text_caption(&style).child(words::guests(all)))
+        .child(div().text_caption(&style).child(mail::guests(all)))
         .into_any_element()
 }
 
@@ -391,11 +313,7 @@ fn fits(one: &Invitation, cx: &App) -> Option<Div> {
 fn that_day(one: &Invitation, cx: &App) -> Option<Div> {
     let style = cx.style();
     let c = &style.colors;
-    let plans = one.plans.as_ref()?;
-    let itself = DayPlan { title: one.details.title.clone(), when: one.when.clone(), clashes: false };
-    let mut day: Vec<(bool, &DayPlan)> = plans.iter().map(|plan| (false, plan)).chain([(true, &itself)]).collect();
-    // What takes the whole day stands above the hours. On the same hour, the invitation comes first.
-    day.sort_by_key(|(is_itself, plan)| (matches!(plan.when, When::Times { .. }), plan.when.start(), !is_itself));
+    let day = invitation::that_day(one, &TimeZone::system())?;
     let rows = day.into_iter().map(|(is_itself, plan)| {
         let at = match &plan.when {
             When::Days { .. } => "All day".to_owned(),
@@ -461,7 +379,7 @@ fn buttons(shown: &Shown, on: &OnDeed) -> Option<Div> {
     let is_whole = matches!(shown.size, Size::Whole { .. });
     // On the page about its mail there is room to say where it is.
     let kept = one.event.filter(|_| is_whole).map(|event| {
-        let day = one.when.start().date();
+        let day = here(&one.when).start().date();
         Button::new(id("kept"), "In your calendar")
             .kind(Kind::Subtle)
             .icon(Icon::Calendar)
@@ -482,7 +400,7 @@ fn buttons(shown: &Shown, on: &OnDeed) -> Option<Div> {
             // Somebody who can come does not need it, and in a list it would only be one more thing to read.
             let has_clash = one.clash().is_some();
             let another = (shown.can_write && one.answer != Some(Answer::Yes) && (is_whole || has_clash)).then(|| {
-                let (on, idea) = (on.clone(), another_time(one));
+                let (on, idea) = (on.clone(), invitation::another_time(one));
                 Button::new(id("another"), "Suggest another time")
                     .kind(if has_clash { Kind::Standard } else { Kind::Subtle })
                     .icon(Icon::Assistant)
@@ -505,58 +423,80 @@ fn buttons(shown: &Shown, on: &OnDeed) -> Option<Div> {
             let add = Button::new(id("add"), words).icon(Icon::Calendar);
             Some(row().child(add.on_click(click(|| Deed::Say(Answer::Yes)))))
         }
+        InvitationState::Hosts => kept.map(|kept| row().ml(px(-10.)).child(kept)),
         InvitationState::Cancelled | InvitationState::Outdated | InvitationState::Over => None,
     }
 }
 
-/// What the assistant is asked to write.
-fn another_time(one: &Invitation) -> ReplyIdea {
-    let title = &one.details.title;
-    ReplyIdea {
-        label: "Suggest another time".into(),
-        says: format!(
-            "Say that I can't come to “{title}” at that time, and suggest one or two other times that suit me."
-        ),
-        event: None,
-        clash: None,
+/// How an answer looks beside the face of whoever gave it.
+fn mark_of(answer: Answer, cx: &App) -> (Icon, Hsla) {
+    let c = &cx.style().colors;
+    match answer {
+        Answer::Yes => (Icon::Check, c.added),
+        Answer::Maybe => (Icon::Named("minus"), c.waiting_text),
+        Answer::No => (Icon::Close, c.critical),
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use hub_client::protocol::mail::Party;
+/// The face of a guest, with what they said.
+fn face(party: &Party, answer: Option<Answer>, size: f32, cx: &App) -> Div {
+    let c = &cx.style().colors;
+    let mark = answer.map(|answer| mark_of(answer, cx)).map(|(icon, color)| {
+        div()
+            .absolute()
+            .right(px(-4.))
+            .bottom(px(-3.))
+            .size(px(size * 0.54))
+            .rounded_full()
+            .bg(c.on_pane(c.card))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon.size(px(size * 0.42)).text_color(color))
+    });
+    div().relative().flex_none().child(crate::who::avatar(party, px(size))).children(mark)
+}
 
-    use super::*;
-
-    #[test]
-    fn it_says_who_hears_what() {
-        let when = serde_json::json!({ "type": "days", "first": "2027-01-12", "last": "2027-01-12" });
-        let details = serde_json::json!({ "calendar": Uuid::nil(), "title": "The boat", "when": when });
-        let details: hub_client::protocol::calendar::EventDetails = serde_json::from_value(details).unwrap();
-        let asks = Invitation {
-            state: InvitationState::Asks,
-            when: details.when.clone(),
-            details,
-            repeats: None,
-            from: Some(Party::new("Kari Holm", "kari@holm.example")),
-            guests: vec![],
-            link: None,
-            answer: None,
-            told: None,
-            event: None,
-            was: None,
-            plans: None,
-            events: 1,
-        };
-        assert!(what_happens(&asks).starts_with("Kari Holm gets your reply by email."));
-        let moved = Invitation { was: Some(asks.when.clone()), event: Some(Uuid::nil()), ..asks.clone() };
-        assert!(what_happens(&moved).starts_with("Your calendar already shows the new time."));
-        let sent = Invitation { answer: Some(Answer::Yes), told: Some(Told::Sent), ..moved };
-        assert_eq!(what_happens(&sent), "Kari Holm got your reply by email, and the event is in your calendar.");
-        // Whoever never said that they come has nothing in their calendar to lose.
-        let cancelled = Invitation { state: InvitationState::Cancelled, ..asks };
-        assert_eq!(what_happens(&cancelled), "This event was cancelled.");
-        let gone = Invitation { answer: Some(Answer::Maybe), ..cancelled };
-        assert!(what_happens(&gone).ends_with("automatically removed from your calendar."));
-    }
+/// What a guest says to an invitation of the person.
+pub fn guest_answer(mail: Uuid, one: &GuestAnswer, cx: &App) -> AnyElement {
+    let style = cx.style();
+    let c = &style.colors;
+    let said = invitation::guest_said(one);
+    let about = format!("{} · {}", one.title, said_when(&one.when));
+    let words = (!one.words.trim().is_empty())
+        .then(|| div().text_body(&style).text_color(c.text_secondary).child(format!("“{}”", one.words.trim())));
+    let open = one.event.map(|event| {
+        let day = here(&one.when).start().date();
+        Button::new(SharedString::from(format!("answered-{mail}")), "Open in calendar")
+            .kind(Kind::Subtle)
+            .icon(Icon::Calendar)
+            .on_click(move |_, window, cx| open_event_of(event, day, window, cx))
+    });
+    let head = div()
+        .flex()
+        .items_center()
+        .gap(px(16.))
+        .child(face(&one.guest, one.answer.filter(|_| !one.suggests), 40., cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(div().text_strong(&style).child(said))
+                .child(div().text_body(&style).text_color(c.text_secondary).child(about))
+                .children(words),
+        )
+        .children(open);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .p(px(18.))
+        .rounded(px(14.))
+        .bg(c.card)
+        .child(head)
+        .child(div().text_caption(&style).text_color(c.text_tertiary).child(invitation::what_it_did(one)))
+        .into_any_element()
 }

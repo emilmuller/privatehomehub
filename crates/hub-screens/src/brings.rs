@@ -3,8 +3,11 @@
 
 use hub_protocol::customize::is_spot;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+use crate::elements::Element;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Brings {
     /// `view`: a page of its own.
@@ -17,12 +20,20 @@ pub struct Brings {
     pub plans: bool,
     /// `notices`: something for the overview of the day.
     pub notices: bool,
+    /// `widget`: something for the desktop, or several things if there is `widgets` as well.
+    pub widget: bool,
     /// `adds`: the pages, and the places in them, that it adds something to.
     pub adds: Vec<String>,
     /// `replaces`: the page of the apps that it stands in for.
     pub replaces: Option<String>,
     /// `rules`: what it puts right in the background.
     pub rules: Option<Rules>,
+    /// `everything`: what a private one is called that also shows what others with its name have.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub everything: Option<String>,
+    /// `draw`: it is an element for other programs, and has none of the above.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub element: Option<Element>,
 }
 
 /// When the hub runs the function that puts things right. It also does so when it starts and when the program is new.
@@ -33,6 +44,19 @@ pub struct Rules {
     pub when: Vec<String>,
     #[serde(default)]
     pub every: Option<Every>,
+}
+
+/// One of the widgets that a program has, as it says itself.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Offered {
+    pub id: String,
+    /// What the screen is called if it says nothing. The same goes for the next two.
+    pub name: Option<String>,
+    pub icon: Option<String>,
+    pub about: Option<String>,
+    /// See [`hub_protocol::screens::Widget::open`].
+    pub open: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,10 +73,12 @@ impl Brings {
     pub(crate) fn guess(code: &str) -> Self {
         let has = |name| crate::defines(code, name);
         Self {
-            page: !has("adds") && !has("rules") || has("view"),
+            page: !["adds", "rules", "widget"].into_iter().any(has) && !crate::elements::is_element(code)
+                || has("view"),
             glance: has("glance"),
             calendar: has("calendar"),
             notices: has("notices"),
+            widget: has("widget"),
             ..Self::default()
         }
     }

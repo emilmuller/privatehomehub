@@ -2,7 +2,7 @@
 //! opens windows of its own, closes them after a minute, and prints a line for each part.
 //!
 //! ```sh
-//! cargo run --release -p hub-ui --example smooth -- rain      # or clouds, or the name of a theme such as earth
+//! cargo run --release -p hub-ui --example smooth -- rain      # or clouds, or earth
 //! ```
 
 use std::time::{Duration, Instant};
@@ -13,7 +13,7 @@ use gpui_kit::{
     AnyWindowHandle, App, AsyncApp, Bounds, Context, Entity, Pixels, Point, Size, WeakEntity, Window, WindowBounds,
     canvas, div, point, px, size,
 };
-use hub_scenes::{Spot, Stage};
+use hub_earth::{Camera, Earth, Spot};
 use hub_sky::{Glass, Sky, Weather};
 use hub_ui::{
     ActiveStyle, MovingPicture, StyledText,
@@ -133,10 +133,10 @@ fn sky(weather: Weather) -> impl FnMut(Beat, &mut Window, &mut App) -> (hub_sky:
     }
 }
 
-fn planet(beat: Beat, _: &mut Window, _: &mut App) -> (hub_scenes::Shot, Good) {
-    let home = Spot { latitude: PLACE.0, longitude: PLACE.1 };
-    let (moment, lean) = (Timestamp::now(), [beat.lean.x, beat.lean.y]);
-    let shot = hub_scenes::Shot { size: beat.size, moment, home, life: beat.life, lean, arrived: 1., down: 1. };
+fn planet(beat: Beat, _: &mut Window, _: &mut App) -> (hub_earth::Shot, Good) {
+    let over = Spot { latitude: PLACE.0 - 23., longitude: PLACE.1 + f64::from(beat.life / 10.) };
+    let camera = Camera { over, distance: 1.38, middle: [0., 0.], lens: 0.36, tilt: 34., roll: -5. };
+    let shot = hub_earth::Shot { size: beat.size, moment: Timestamp::now(), camera, life: beat.life };
     (shot, Good::Moving(hub_ui::live::TURNING))
 }
 
@@ -254,13 +254,7 @@ fn main() {
             let set_up = |card: Option<String>| async move { Sky::new(card.as_deref()) }.boxed();
             return open(what, cx, move |window, cx| Live::new(set_up, sky(weather), window, cx).at_full_pace());
         }
-        let Some(theme) = hub_themes::themes().iter().find(|theme| theme.id == what) else {
-            println!("there is no theme {what}");
-            return cx.quit();
-        };
-        let set_up = move |card: Option<String>| {
-            async move { Stage::new(&theme.scene, Timestamp::now(), card.as_deref()) }.boxed()
-        };
+        let set_up = |card: Option<String>| async move { Earth::new(Timestamp::now(), card.as_deref()) }.boxed();
         open(what, cx, move |window, cx| Live::new(set_up, planet, window, cx));
     });
 }

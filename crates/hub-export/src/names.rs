@@ -1,12 +1,18 @@
 use std::collections::HashSet;
 
-use hub_sync::place::{fitting, numbered};
+use hub_client::protocol::{numbered, split_name};
+use hub_sync::place::fitting;
 
 /// The names in one folder. Every one is there only once, also where capital letters make no difference.
 #[derive(Default)]
 pub struct Names(HashSet<String>);
 
 impl Names {
+    /// Nothing gets this name.
+    pub fn reserve(&mut self, name: &str) {
+        self.0.insert(name.to_lowercase());
+    }
+
     pub fn file(&mut self, name: &str) -> String {
         self.free(name, false)
     }
@@ -26,7 +32,7 @@ fn plain(name: &str) -> String {
     const LONGEST: usize = 100;
     let allowed = |c: char| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { ' ' } else { c };
     let name: String = name.trim().chars().map(allowed).collect();
-    let (stem, ending) = hub_sync::place::split(&name, false);
+    let (stem, ending) = split_name(&name, false);
     let ending = if ending.chars().count() > 10 { "" } else { ending };
     let stem = if ending.is_empty() { &name } else { stem };
     let stem: String = stem.chars().take(LONGEST).collect();

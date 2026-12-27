@@ -3,56 +3,10 @@
 use hub_dates::{Stand, moon_stands, sun_stands};
 use jiff::Timestamp;
 
-use crate::View;
+use crate::{Weather, draw::View};
 
 /// The height in radians at the top of the picture, as `view.wgsl` has it.
 const HIGHEST: f64 = 1.15;
-
-/// The weather, all from 0 to 1 unless it says something else.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Weather {
-    /// How much of the sky the clouds below 2 km cover, those up to 5 km, and those above.
-    pub low: f32,
-    pub middle: f32,
-    pub high: f32,
-    /// Millimetres in an hour.
-    pub rain: f32,
-    /// The same, as water.
-    pub snow: f32,
-    pub fog: f32,
-    pub thunder: f32,
-    /// Metres in a second.
-    pub wind: f32,
-    /// Where it comes from, in degrees clockwise from north.
-    pub wind_from: f32,
-    /// How strong the northern or southern lights are. They only show in the dark.
-    pub aurora: f32,
-}
-
-impl Weather {
-    /// What it is like on the way from this to another one. `far` goes from 0 to 1.
-    pub fn towards(self, other: Self, far: f32) -> Self {
-        let mix = |a: f32, b: f32| a + (b - a) * far;
-        let turn = (other.wind_from - self.wind_from + 180.).rem_euclid(360.) - 180.;
-        Self {
-            low: mix(self.low, other.low),
-            middle: mix(self.middle, other.middle),
-            high: mix(self.high, other.high),
-            rain: mix(self.rain, other.rain),
-            snow: mix(self.snow, other.snow),
-            fog: mix(self.fog, other.fog),
-            thunder: mix(self.thunder, other.thunder),
-            wind: mix(self.wind, other.wind),
-            wind_from: (self.wind_from + turn * far).rem_euclid(360.),
-            aurora: mix(self.aurora, other.aurora),
-        }
-    }
-
-    /// Whether something falls down, which needs more pictures in a second than clouds do.
-    pub fn falls(&self) -> bool {
-        self.rain > 0.02 || self.snow > 0.02
-    }
-}
 
 /// A part of the picture that is glass, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -82,7 +36,8 @@ pub struct Shot {
     /// How far down the horizon is, from 0 to 1.
     pub horizon: f32,
     pub glass: Glass,
-    /// How far words reach from the upper left, from 0 to 1 to the right and down. It gets darker behind them.
+    /// How far words reach from the upper left, from 0 to 1 to the right and down, with as much room again after them. It
+    /// gets darker behind them, and the sun and the moon keep to the right of them.
     pub words: Option<[f32; 2]>,
 }
 
@@ -120,8 +75,13 @@ impl Shot {
     /// From where it comes up on one side to where it goes down on the other, and as high as it really is.
     fn place_of(&self, stand: Stand) -> [f32; 2] {
         let reach = stand.sets.clamp(20., 90.).to_radians().sin();
-        // With words on the left, the sun and the moon keep more to the right.
-        let (middle, wide) = if self.words.is_some() { (0.60, 0.36) } else { (0.5, 0.40) };
+        let (middle, wide) = match self.words {
+            Some([across, _]) => {
+                let from = f64::from(across / 2.).min(0.72);
+                ((from + 1.) / 2., (1. - from) / 2. - 0.04)
+            }
+            None => (0.5, 0.40),
+        };
         let aside = wide * stand.past.to_radians().sin() / reach;
         let x = middle + if self.is_south() { -aside } else { aside };
         let height = stand.height.to_radians();
@@ -161,7 +121,8 @@ impl Shot {
             words: self.words.unwrap_or_default(),
             aurora: [self.aurora(), 0., 0., 0.],
         };
-        let sky = [turned(self.moment, longitude), latitude.to_radians() as f32, 0., 0.];
+        let turned = hub_earth::turned(self.moment) + longitude.to_radians();
+        let sky = [turned as f32, latitude.to_radians() as f32, 0., 0.];
         (view, sky)
     }
 }
@@ -201,10 +162,4 @@ fn lightning(life: f32, thunder: f32) -> (f32, f32) {
     }
     let bright = smooth(0., 0.12, since) * (-since * 2.6).exp();
     (0.15 + 0.7 * random(4.1), bright * thunder.min(1.) * (0.6 + 0.4 * random(9.2)))
-}
-
-/// How far the sky over a place has turned, in radians.
-fn turned(moment: Timestamp, longitude: f64) -> f32 {
-    let days = moment.as_millisecond() as f64 / 86_400_000. - 10_957.5;
-    (280.460_618_37 + 360.985_647_366_29 * days + longitude).rem_euclid(360.).to_radians() as f32
 }

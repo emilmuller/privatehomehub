@@ -7,6 +7,8 @@
 //! - [`holidays`] knows the public holidays of almost every country.
 //! - [`sun_on`] knows when the sun comes up and goes down, anywhere, and [`sun_stands`] and [`moon_stands`] where they are.
 //! - [`night_lights`] knows when to go outside for the northern lights.
+//! - [`rule`] is a repeat as it stands in the fields of a form.
+//! - [`who`] reads who does a task.
 //! - [`read`] understands events the way people write them, in English and the languages in `languages`.
 
 pub mod catalogue;
@@ -20,21 +22,23 @@ mod place;
 pub mod read;
 mod repeat;
 mod rewrite;
+pub mod rule;
 mod sky;
 mod sun;
 mod tasks;
+pub mod who;
 
 pub use days::{RuleDay, check_rule, rule_days};
-pub use describe::describe;
+pub use describe::{describe, weekday_name};
 pub use heaven::{Moon, Stand, moon_stands, sun_stands};
 pub use lights::{NightLights, is_dark, night_lights};
 pub use repeat::{
-    Happening, check_repeat, check_when, end_on, expand, happens_at, move_rule, next, rule_for_files, stop_before,
-    tidy_rule, without_end,
+    Happening, begin_rule, check_repeat, check_when, end_on, expand, happens_at, move_rule, next, rule_for_files,
+    stop_before, tidy_rule, without_end,
 };
 pub use sky::{moon_phases, sun_turn};
-pub use sun::{sun_height, sun_on};
-pub use tasks::{common_repeats, days_due, describe_task, first_due, next_due};
+pub use sun::{sun_height, sun_on, sun_over};
+pub use tasks::{days_due, describe_task, first_due, next_due};
 
 use jiff::{
     Timestamp,

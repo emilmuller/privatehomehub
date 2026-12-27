@@ -308,6 +308,7 @@ impl Shelf<'_> {
         for row in events {
             changes.push(Change::Add(checked(Row { uid: None, ..like(row, &event) })?));
         }
+        self.stores.linked.come_along(&changes).await?;
         self.calendars.save(self.stores.of(calendar.audience)?, changes).await.map(drop)
     }
 
@@ -357,7 +358,6 @@ pub(crate) fn like(row: Row, other: &Row) -> Row {
         color: other.color.clone(),
         icon: other.icon.clone(),
         people: other.people.clone(),
-        about: other.about.clone(),
         meeting: other.meeting,
         ..row
     }
@@ -381,7 +381,7 @@ fn found_day(day: Occurrence) -> Row {
             status: day.status,
             reminders: vec![],
             people: vec![],
-            about: vec![],
+            guests: None,
             meeting: None,
         },
         None,

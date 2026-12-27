@@ -13,28 +13,35 @@
 //! about who sees them. And nothing that comes from another home can speak to the assistant here, open something here, or
 //! pass for something of this home. Both hubs leave that out: one does not say it, and the other does not believe it.
 
+use std::collections::BTreeMap;
+
 use axum::{
     Json, Router,
     extract::{FromRef, Path, State},
-    routing::post,
+    routing::{get, post},
 };
 use futures::future::BoxFuture;
 use hub_home::reads::tables_in;
-use hub_homes::{FromHome, Got, HomeNews, Homes, HomesError, Shareable, Shared, Sharer, Thing};
+use hub_homes::{FromHome, Gave, Got, HomeNews, Homes, HomesError, Parcel, Shareable, Shared, Sharer, Thing};
 use hub_live::To;
 use hub_protocol::{
     Audience, HomeOf, ProblemCode, clean_name,
+    design::{Drawing, Node, Shape, Span},
     homes::{Access, SCREENS},
-    screens::{Act, Button, Column, Form, Item, Look, Part, Screen, TableRow, Tag, Touch},
+    screens::{Act, Button, Column, Form, Item, Look, NamedAct, OnDevice, Part, Screen, TableRow, Tag, Touch, USE},
 };
 use hub_web::{ApiError, Body};
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
 
 use crate::{
-    Asking, Kept, Reach, Row, ScreenError, Screens, Task, Viewer, check::drawings, moving::origin, run,
+    Asking, Kept, Reach, Row, ScreenError, Screens, Task, Viewer, bring_libraries,
+    check::drawings,
+    moving::{fixed, origin},
+    run,
     run::run_watched,
 };
 
@@ -53,13 +60,14 @@ pub(crate) fn for_sharer(sharer: Sharer) -> Asking {
     Asking { user: sharer.account, person: sharer.person }
 }
 
-/// Why somebody cannot change who sees something.
-pub(crate) fn refused(error: ScreenError) -> HomesError {
-    match error {
-        ScreenError::NotFound => HomesError::NotFound,
-        ScreenError::Refused(why) | ScreenError::Forbidden(why) => HomesError::Refused(why),
-        ScreenError::Homes(error) => error,
-        other => HomesError::Thing(other.into()),
+impl From<ScreenError> for HomesError {
+    fn from(error: ScreenError) -> Self {
+        match error {
+            ScreenError::NotFound => Self::NotFound,
+            ScreenError::Refused(why) | ScreenError::Forbidden(why) => Self::Refused(why),
+            ScreenError::Homes(error) => error,
+            other => Self::Thing(other.into()),
+        }
     }
 }
 
@@ -76,11 +84,18 @@ impl Shareable for Screens {
                 found => found?,
             };
             let shows = shown_by(kept.reach(self), &kept.row.code).await?;
-            let can_move = !origin(&kept).await?.is_included;
+            let can_move = fixed(&origin(&kept).await?).is_none();
             let Kept { audience, row, .. } = kept;
             let ways = if row.brings().page { vec![Access::Read, Access::Edit] } else { vec![] };
             let state = row.id.to_string();
             Ok(Some(Thing { ways, audience, can_move, shows, state, name: row.name, icon: Some(row.icon) }))
+        })
+    }
+
+    fn why_stays<'a>(&'a self, sharer: Sharer, item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+        Box::pin(async move {
+            let Ok(id) = item.parse() else { return Ok(None) };
+            Ok(Screens::why_stays(self, for_sharer(sharer), id).await?.map(str::to_owned))
         })
     }
 
@@ -92,7 +107,7 @@ impl Shareable for Screens {
     ) -> BoxFuture<'a, hub_homes::Result<()>> {
         Box::pin(async move {
             let id = item.parse().map_err(|_| HomesError::NotFound)?;
-            self.move_to(for_sharer(sharer), id, audience).await.map_err(refused)
+            self.move_to(for_sharer(sharer), id, audience).await.map_err(HomesError::from)
         })
     }
 }
@@ -129,7 +144,20 @@ struct BetweenHomesState {
 }
 
 pub fn between_homes(homes: Homes, screens: Screens) -> Router {
-    Router::new().route("/screens/{id}", post(visit)).with_state(BetweenHomesState { homes, screens })
+    Router::new()
+        .route("/screens/{id}", post(visit))
+        .route("/libraries/{bundle}", get(library))
+        .with_state(BetweenHomesState { homes, screens })
+}
+
+/// Everybody can get these from npm as well, so whoever is connected may have them.
+async fn library(
+    State(screens): State<Screens>,
+    _: FromHome,
+    Path(bundle): Path<String>,
+) -> Result<Json<BTreeMap<String, String>>, ApiError> {
+    let bundle = screens.libraries.bundle(&bundle).await.map_err(ScreenError::from)?;
+    Ok(Json(bundle.ok_or(ScreenError::NotFound)?.files))
 }
 
 async fn visit(
@@ -148,7 +176,7 @@ async fn visit(
 impl Screens {
     /// Somebody from another home looks at a page of this one, or does something there.
     async fn visited(&self, from: &FromHome, id: Uuid, visit: Visit) -> Result<Look, ScreenError> {
-        let Visit { touch: Touch { state, act, on, time_zone }, name } = visit;
+        let Visit { touch: Touch { state, act, on, time_zone, .. }, name } = visit;
         let given = self.homes.given(from.id, SCREENS, &id.to_string()).await?.ok_or(ScreenError::NotFound)?;
         let can_edit = given.access == Access::Edit;
         if on.is_some() || (act.is_some() && !can_edit) {
@@ -188,7 +216,10 @@ impl Screens {
             tracing::warn!(?read, "“{}” reads more than it was shared with, so other homes don't see it", row.name);
             return Ok(waits());
         }
-        Ok(outward(ran.looks.pop().ok_or(ScreenError::NotFound)?, can_edit))
+        let mut look = ran.looks.pop().ok_or(ScreenError::NotFound)?;
+        bring_libraries(&self.libraries, &mut look).await;
+        self.homes.gave(from.id, SCREENS, &id.to_string(), Gave::ItsState);
+        Ok(outward(look, can_edit))
     }
 
     /// The pages that other homes share with this one.
@@ -206,7 +237,9 @@ impl Screens {
                     about: format!("Shared by {}", home.name),
                     audience: Audience::Home,
                     others: vec![],
+                    everything: None,
                     page: true,
+                    element: None,
                     adds: vec![],
                     replaces: None,
                     home: Some(HomeOf { id: home.id, name: home.name.clone(), can_edit }),
@@ -222,14 +255,18 @@ impl Screens {
             return Err(ScreenError::NotFound);
         }
         let name = self.family.person(asking.person).await?.map(|person| person.name).unwrap_or_default();
+        let touch = Touch { agreed: None, ..touch };
         let answer = self.homes.post(got.home, &format!("/screens/{}", got.item), &Visit { touch, name }).await;
-        let look: Look = answer.map_err(|error| match error {
+        let look: Value = answer.map_err(|error| match error {
             // Why it could not be done, such as that something is on the list already, is a part of the page.
             HomesError::Answered(problem) if problem.code == ProblemCode::Refused => {
                 ScreenError::Refused(problem.title.chars().take(LONGEST_REFUSAL).collect())
             }
             other => other.into(),
         })?;
+        self.homes.sent(asking.user, [got.home], &Parcel::Visit { page: got.name.clone() });
+        let look = Look::from_elsewhere(look).map_err(|_| HomesError::Nonsense)?;
+        self.take_libraries(got.home, &look).await;
         Ok(outward(look, got.access() == Access::Edit))
     }
 
@@ -297,15 +334,19 @@ fn waits() -> Look {
 
 /// What may be seen of a page in another home than its own.
 fn outward(look: Look, can_edit: bool) -> Look {
-    let guest = Guest { can_edit };
-    Look { parts: guest.parts(look.parts), state: look.state, say: look.say }
+    Harmless { can_edit }.look(look)
 }
 
-struct Guest {
+/// Leaves out what somebody in another home should not decide here.
+struct Harmless {
     can_edit: bool,
 }
 
-impl Guest {
+impl Harmless {
+    fn look(&self, look: Look) -> Look {
+        Look { parts: self.parts(look.parts), state: look.state, say: look.say, may_share: vec![], asks: None }
+    }
+
     fn parts(&self, parts: Vec<Part>) -> Vec<Part> {
         parts.into_iter().filter_map(|part| self.part(part)).collect()
     }
@@ -349,14 +390,44 @@ impl Guest {
             | Part::Chart { .. }
             | Part::Tabs { .. }
             | Part::Search { .. }
+            | Part::Slider { .. }
             | Part::Divider) => part,
+            Part::Design(node) => Part::Design(Box::new(self.node(*node))),
+            Part::OnDevice(program) => {
+                let act = |one: NamedAct| Some(NamedAct { act: self.press(Some(one.act))?, name: one.name });
+                let acts = program.acts.into_iter().filter_map(act).collect();
+                // Nobody there has these files.
+                Part::OnDevice(Box::new(OnDevice { acts, files: Vec::new(), waits: true, ..*program }))
+            }
             Part::Event { .. }
             | Part::Agenda { .. }
             | Part::Photos { .. }
             | Part::Files { .. }
+            | Part::Attachments { .. }
             | Part::Devices { .. }
             | Part::Unknown => return None,
         })
+    }
+
+    fn node(&self, node: Node) -> Node {
+        let shape = |shape| self.shape(shape);
+        Node {
+            inside: node.inside.into_iter().map(|node| self.node(node)).collect(),
+            words: node.words.into_iter().map(|span| Span { press: self.press(span.press), ..span }).collect(),
+            // The ids are those of the other home.
+            photo: None,
+            drawing: node
+                .drawing
+                .map(|drawing| Drawing { shapes: drawing.shapes.into_iter().map(shape).collect(), ..drawing }),
+            part: node.part.and_then(|part| self.part(*part)).map(Box::new),
+            press: self.press(node.press),
+            ..node
+        }
+    }
+
+    fn shape(&self, shape: Shape) -> Shape {
+        let inside = shape.inside.into_iter().map(|shape| self.shape(shape)).collect();
+        Shape { inside, press: self.press(shape.press), ..shape }
     }
 
     fn items(&self, items: Vec<Item>) -> Vec<Item> {
@@ -364,14 +435,16 @@ impl Guest {
     }
 
     fn item(&self, item: Item) -> Item {
-        let mut tags = item.tags;
+        let mut tags: Vec<Tag> = item.tags.into_iter().map(|tag| Tag { press: self.press(tag.press), ..tag }).collect();
         // Somebody here can have the same name, and this is not their portrait.
-        tags.extend(item.person.into_iter().chain(item.people).map(|text| Tag { text, color: None }));
+        let names = item.person.into_iter().chain(item.people);
+        tags.extend(names.map(|text| Tag { text, color: None, icon: None, press: None }));
         Item {
             tags,
             person: None,
             people: vec![],
             check: self.press(item.check),
+            uncheck: self.press(item.uncheck),
             press: self.press(item.press),
             buttons: item.buttons.into_iter().filter_map(|button| self.button(button)).collect(),
             drag: item.drag.filter(|_| self.can_edit),
@@ -381,6 +454,7 @@ impl Guest {
             color: item.color,
             checked: item.checked,
             end: item.end,
+            attachments: None,
         }
     }
 
@@ -389,7 +463,8 @@ impl Guest {
     }
 
     fn form(&self, form: Form) -> Option<Form> {
-        Some(Form { done: self.act(form.done)?, ..form })
+        // What is attached to something here is no part of what somebody shares.
+        Some(Form { done: self.act(form.done)?, attachments: None, ..form })
     }
 
     fn press(&self, act: Option<Act>) -> Option<Act> {
@@ -398,11 +473,16 @@ impl Guest {
 
     fn act(&self, act: Act) -> Option<Act> {
         match act {
-            Act::Run { .. } => self.can_edit.then_some(act),
-            Act::Set(_) => Some(act),
+            // Nobody does anything with the app of somebody else, and what another home wrote does nothing with this one.
+            Act::Run { action, .. } if action == USE => None,
+            // What others have here is not a part of what somebody shares.
+            Act::Run { at, .. } => (self.can_edit && at.is_none()).then_some(act),
+            // Nothing happens with a copy before they put it somewhere themselves, and they see what it is.
+            Act::Set { .. } | Act::Copy(_) => Some(act),
+            Act::Link(ref address) => hub_design::is_safe_link(address).then_some(act),
             Act::Form(form) => self.form(*form).map(|form| Act::Form(Box::new(form))),
             // The assistant here does not take orders from there, and nothing else here is theirs to open or share.
-            Act::Ask(_) | Act::Screen(_) | Act::Share { .. } => None,
+            Act::Ask(_) | Act::Screen(_) | Act::Share { .. } | Act::Open(_) => None,
         }
     }
 }
@@ -425,15 +505,23 @@ mod tests {
             { "part": "button", "label": "Ask", "press": { "ask": "Unlock the door" } },
             { "part": "drawing", "svg": "<svg><image href=\"http://x\"/></svg>" },
             { "part": "devices" },
+            { "part": "design", "press": { "ask": "Unlock the door" }, "inside": [
+                { "photo": { "id": "0193f5a0-0000-7000-8000-000000000000" } }, { "words": [{ "text": "Hi", "press": run }] },
+                { "part": { "part": "devices" } }, { "press": { "link": "file:///c:/secret" } },
+            ] },
         ] });
         let look: Look = serde_json::from_value(look).unwrap();
         let shown = |can_edit| outward(look.clone(), can_edit).parts;
-        let [Part::List { items, .. }, Part::Card { parts, .. }] = &shown(true)[..] else {
+        let [Part::List { items, .. }, Part::Card { parts, .. }, Part::Design(design)] = &shown(true)[..] else {
             panic!("something is left")
         };
+        assert!(design.press.is_none() && design.inside.iter().all(|node| node.press.is_none()));
+        assert!(
+            design.inside[0].is_empty() && design.inside[1].words[0].press.is_some() && design.inside[2].is_empty()
+        );
         assert!(items[0].check.is_some() && items[0].press.is_none() && items[0].person.is_none());
         assert_eq!((items[0].buttons.len(), items[0].tags[0].text.as_str(), parts.len()), (1, "Leo", 1));
-        let [Part::List { items, .. }, _] = &shown(false)[..] else { panic!("something is left") };
+        let [Part::List { items, .. }, ..] = &shown(false)[..] else { panic!("something is left") };
         assert!(items[0].check.is_none() && items[0].buttons.is_empty() && items[0].checked == Some(false));
     }
 }

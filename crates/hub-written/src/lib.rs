@@ -4,6 +4,8 @@
 //! People write the way they know from other apps, which is not quite Markdown: `*bold*` has one star, a new line is a
 //! new line, and `2 * 3 * 4` is a sum.
 
+use hub_words::shortened;
+
 use std::ops::Range;
 
 /// The addresses of web pages in a text, as ranges of bytes.
@@ -266,11 +268,7 @@ pub fn in_words(text: &str) -> String {
 /// The beginning of it in words, for what only gives an idea of it, such as a notification.
 pub fn in_short(text: &str) -> String {
     const LONGEST: usize = 160;
-    let words = in_words(text);
-    match words.char_indices().nth(LONGEST) {
-        Some((end, _)) => format!("{}…", words[..end].trim_end()),
-        None => words,
-    }
+    shortened(&in_words(text), LONGEST)
 }
 
 /// Takes the signs out of a line.

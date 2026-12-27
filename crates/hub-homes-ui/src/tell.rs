@@ -4,11 +4,11 @@ use std::{
 };
 
 use gpui_kit::Context;
-use hub_app::{About, Account, Loaded, Nudge, Says, access_words, go_to, line, nudge};
+use hub_app::{About, Account, Loaded, Nudge, Says, go_to, is_looked_at, line, nudge};
 use hub_client::protocol::homes::{ALBUMS, CALENDARS, FILES, HomeState, Homes, OtherHome, Received};
 use uuid::Uuid;
 
-use crate::{OTHER_HOMES, TOPICS, look::area};
+use crate::{OTHER_HOMES, TOPICS, look::shared_with_us};
 
 /// One or several things that a home began to share.
 fn shared(home: &OtherHome, new: &[&Received]) -> Nudge {
@@ -17,7 +17,7 @@ fn shared(home: &OtherHome, new: &[&Received]) -> Nudge {
         many => (format!("{} shared {} items", home.name, many.len()), OTHER_HOMES.id),
     };
     let words = match new {
-        [one] => format!("{}, {}", area(&one.area).1, access_words(one.access).to_lowercase()),
+        [one] => shared_with_us(home, one).1,
         many => many.iter().map(|one| one.name.as_str()).collect::<Vec<_>>().join(", "),
     };
     Nudge {
@@ -26,6 +26,7 @@ fn shared(home: &OtherHome, new: &[&Received]) -> Nudge {
         says: Says { nothing: line("Another home shared something", ""), ..Says::openly(title, words) },
         open: Rc::new(move |cx| go_to(page, cx)),
         or: None,
+        thing: None,
     }
 }
 
@@ -65,8 +66,7 @@ impl Tell {
         let Some(before) = self.known.replace(now) else { return };
         for home in &homes.homes {
             let new: Vec<&Received> = home.received.iter().filter(|got| !received.contains(&got.id)).collect();
-            // Whoever looks at the app sees it there.
-            if !new.is_empty() && cx.active_window().is_none() {
+            if !new.is_empty() && !is_looked_at(OTHER_HOMES.id, cx) {
                 nudge(shared(home, &new), cx);
             }
         }
@@ -93,11 +93,11 @@ impl Tell {
                 says: Says { nothing: line(nothing, ""), ..Says::openly(title, words) },
                 open: Rc::new(|cx| go_to(OTHER_HOMES.id, cx)),
                 or: None,
+                thing: None,
             })
         });
         for news in news.collect::<Vec<_>>() {
-            // Whoever looks at the app sees it there.
-            if cx.active_window().is_none() {
+            if !is_looked_at(OTHER_HOMES.id, cx) {
                 nudge(news, cx);
             }
         }

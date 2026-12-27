@@ -2,6 +2,7 @@
 
 use std::{sync::mpsc, thread, time::Duration};
 
+use hub_extras::{Needed, needed};
 use hub_looks::{Borrowed, Look, Studio, wgpu};
 use hub_video::{Gpu, Handles, Lent, Texture, VideoError};
 
@@ -18,8 +19,11 @@ pub struct Dressing {
 enum State {
     #[default]
     None,
-    /// Takes a second or two, in which the camera goes on.
-    Opening(mpsc::Receiver<Result<Studio, String>>),
+    /// Takes a second or two, in which the camera goes on. The first time, what finds people has to be downloaded.
+    Opening {
+        opened: mpsc::Receiver<Result<Studio, String>>,
+        _needed: Needed,
+    },
     Open {
         studio: Box<Studio>,
         lent: Option<(Lent, Borrowed)>,
@@ -37,17 +41,20 @@ impl Dressing {
         if !matches!(self.state, State::None) || self.is_given_up() {
             return;
         }
-        let (opened, opening) = mpsc::channel();
+        let (open, opened) = mpsc::channel();
+        let (needed, need) = needed();
         let card = gpu.card_number();
         thread::spawn(move || {
-            let open = || -> Result<Studio, String> {
-                let gpu = hub_looks::Gpu::with_number(card.map_err(|error| error.to_string())?);
-                let studio = gpu.and_then(|gpu| Studio::open(gpu, wgpu::TextureFormat::Bgra8Unorm));
-                studio.map_err(|error| format!("{error:#}"))
+            let studio = || -> Result<Studio, String> {
+                let in_words = |error| format!("{error:#}");
+                let number = card.map_err(|error| error.to_string())?;
+                let gpu = hub_looks::Gpu::with_number(number).map_err(in_words)?;
+                Studio::extra(&gpu).wait(need).ok_or("nobody needs it any more")?;
+                Studio::open(gpu, wgpu::TextureFormat::Bgra8Unorm).map_err(in_words)
             };
-            _ = opened.send(open());
+            _ = open.send(studio());
         });
-        self.state = State::Opening(opening);
+        self.state = State::Opening { opened, _needed: needed };
     }
 
     /// The picture as others should see it. `None` as long as it can't be shown yet, because it would show the room.
@@ -66,8 +73,8 @@ impl Dressing {
             return without(picture).map(Some).ok_or(VideoError::None);
         }
         self.prepare(gpu);
-        if let State::Opening(opening) = &self.state {
-            match opening.try_recv() {
+        if let State::Opening { opened, .. } = &self.state {
+            match opened.try_recv() {
                 Ok(Ok(studio)) => {
                     tracing::info!("Effects run on {}", studio.gpu().name);
                     self.state = State::Open { studio: Box::new(studio), lent: None };

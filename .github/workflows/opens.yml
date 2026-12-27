@@ -1,0 +1,54 @@
+name: How smoothly things open
+
+# Measures on a real Windows, without a graphics card, whether popovers, menus, lists, the words about a button and dialogs
+# open and close without waiting for a picture: crates/hub-ui/examples/opens.rs. What it finds is in the log.
+#
+# It runs when the program changes on a branch, or when somebody starts it.
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [crates/hub-ui/examples/opens.rs, .github/workflows/opens.yml]
+  workflow_dispatch:
+    inputs:
+      before:
+        description: Another commit to compare with
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  measure:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # The same program twice, now and with the code of the other commit. Both run on the same machine and take turns,
+      # because one machine is slower than another, and slower at one time than at another.
+      - name: Build both
+        shell: bash
+        run: |
+          build() { cargo build --locked --profile preview -p hub-ui --example opens && cp target/preview/examples/opens.exe "../$1.exe"; }
+          build now
+          git checkout -q --detach "${{ inputs.before || '8a037f883' }}"
+          git checkout -q "$GITHUB_SHA" -- crates/hub-ui/examples/opens.rs
+          build before
+      - name: Measure
+        shell: pwsh
+        run: |
+          foreach ($effects in "automatic", "all", "automatic", "all", "automatic") {
+            foreach ($code in "now", "before") {
+              "=== $code, $effects"
+              & "../$code.exe" $effects 2>&1
+              "it ended with 0x{0:X8}" -f $LASTEXITCODE
+            }
+          }
+          # What Windows knows about a program that crashed.
+          Get-WinEvent -FilterHashtable @{ LogName = "Application"; ProviderName = "Application Error" } -ErrorAction Ignore |
+            Where-Object Message -Match "now.exe|before.exe" | Select-Object -First 6 | ForEach-Object Message
+          exit 0

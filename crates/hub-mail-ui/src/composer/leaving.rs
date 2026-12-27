@@ -1,9 +1,10 @@
 //! How a mail leaves: in a moment, or at a time that somebody chose, and with a reminder if nobody answers.
 
+use hub_app::moments;
+use hub_views::moments::{to_hear_back, to_send};
 use jiff::Timestamp;
 
 use super::*;
-use crate::when;
 
 impl Composer {
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -35,7 +36,7 @@ impl Composer {
         }
         self.is_sending = true;
         let words = match at {
-            Some(at) => format!("Scheduled for {}", when::until(at)),
+            Some(at) => format!("Scheduled for {}", moments::until(at)),
             None => "Sending…".to_owned(),
         };
         let done = move |this: &mut Self, answer: Result<Draft, Error>, _: &mut Window, cx: &mut Context<Self>| {
@@ -54,9 +55,9 @@ impl Composer {
     }
 
     pub(super) fn send_later_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let now = when::now();
-        let moments = when::to_send(now);
-        let options = when::options("Send later", &moments, now);
+        let now = moments::now();
+        let moments = to_send(now);
+        let options = moments::options("Send later", &moments, now);
         let this = cx.weak_entity();
         let button = Button::icon_only("send-later", Icon::Clock, "Send later");
         menu("send-later-menu", button, Anchor::BottomLeft, options, move |index, window, cx| {
@@ -64,14 +65,14 @@ impl Composer {
             let then = move |at: Timestamp, window: &mut Window, cx: &mut App| {
                 let _ = this.update(cx, |this, cx| this.send_at(Some(at), window, cx));
             };
-            when::picked(&moments, index, "Send later", "Schedule", then, window, cx);
+            moments::picked(&moments, index, "Send later", "Schedule", then, window, cx);
         })
     }
 
     pub(super) fn remind_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let now = when::now();
-        let moments = when::to_hear_back(now);
-        let options = when::options("Remind me if no one replies", &moments, now);
+        let now = moments::now();
+        let moments = to_hear_back(now);
+        let options = moments::options("Remind me if no one replies", &moments, now);
         let this = cx.weak_entity();
         let button = Button::icon_only("remind", Icon::Bell, "Remind me if no one replies");
         menu("remind-menu", button, Anchor::BottomLeft, options, move |index, window, cx| {
@@ -82,7 +83,7 @@ impl Composer {
                     cx.notify();
                 });
             };
-            when::picked(&moments, index, "Remind me if no one replies", "Set reminder", then, window, cx);
+            moments::picked(&moments, index, "Remind me if no one replies", "Set reminder", then, window, cx);
         })
     }
 
@@ -90,7 +91,7 @@ impl Composer {
     pub(super) fn reminder(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let style = cx.style();
         let c = &style.colors;
-        let at = when::said_of(self.remind_at?);
+        let at = moments::said_of(self.remind_at?);
         let remove = Button::icon_only("no-reminder", Icon::Close, "Remove reminder").small().on_click(cx.listener(
             |this, _, _, cx| {
                 this.remind_at = None;

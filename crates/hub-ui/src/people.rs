@@ -1,20 +1,23 @@
-use std::rc::Rc;
+use std::{rc::Rc, sync::LazyLock};
 
-use gpui_kit::component::Selectable;
+use gpui_kit::component::{Selectable, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, Hsla, ObjectFit, Pixels, Role, SharedString, Window, div, img,
-    linear_color_stop, linear_gradient, px, rgb, transparent_black, white,
+    AnyElement, App, ClickEvent, Div, ElementId, Hsla, ObjectFit, Pixels, Role, SharedString, Window, div, img,
+    linear_color_stop, linear_gradient, px, rgb, size, transparent_black, white,
 };
+use hub_colors::Hue;
 use uuid::Uuid;
 
 use crate::{
-    ActiveStyle, Icon, StyledText,
+    ActiveStyle, Icon, Picture, StyledText,
     button::OnClick,
-    faces::{Face, face},
+    colors::legible,
+    faces::{CIRCLE, Face, Faces, LOGO, Wanted, whole_face},
     focus::KeyboardFocus,
-    motion::{Warm, blend, hovered},
+    motion::{Lights, hovered},
     progress_ring_on,
+    travel::{Travels, travels},
 };
 
 /// A person as a circle: the picture they chose, or else a colour with their initials. The same name always gets the
@@ -23,25 +26,37 @@ use crate::{
 pub struct Avatar {
     name: SharedString,
     person: Option<Uuid>,
+    /// The logo of the company they write for, in case there is no picture of them.
+    logo: Option<Uuid>,
     /// Shown instead of whatever is known.
     face: Option<Face>,
     size: Pixels,
     round: f32,
 }
 
-/// How round everything about a person is, as a share of its width: a circle.
-const CIRCLE: f32 = 0.5;
-/// The same for a group, which tells it apart from a person at a glance.
+/// How wide the face of somebody is at least. A smaller one only shows that there is somebody, but not who. Where there is no
+/// room for it, a row gets higher, or shows fewer faces and how many more there are.
+pub const LEAST_FACE: Pixels = px(28.);
+
+/// How round a group is, as a share of its width, which tells it apart from a person at a glance.
 pub const GROUP: f32 = 0.34;
+/// The same for an organization, such as a school. It is as round as a logo.
+pub const ORGANIZATION: f32 = LOGO;
 
 impl Avatar {
     pub fn new(name: impl Into<SharedString>) -> Self {
-        Self { name: name.into(), person: None, face: None, size: px(32.), round: CIRCLE }
+        Self { name: name.into(), person: None, logo: None, face: None, size: px(32.), round: CIRCLE }
     }
 
     /// Whose picture it is. Without this it shows initials, which is also right for people from other homes.
     pub fn of(mut self, person: impl Into<Option<Uuid>>) -> Self {
         self.person = person.into();
+        self
+    }
+
+    /// The logo of a company, which it shows if nobody has chosen a picture.
+    pub fn logo(mut self, logo: impl Into<Option<Uuid>>) -> Self {
+        self.logo = logo.into();
         self
     }
 
@@ -51,12 +66,20 @@ impl Avatar {
         self
     }
 
+    /// Never smaller than [`LEAST_FACE`].
     pub fn size(mut self, size: Pixels) -> Self {
-        self.size = size;
+        self.size = size.max(LEAST_FACE);
         self
     }
 
-    /// For something other than a person, such as a [`GROUP`].
+    /// It goes along from one page to the next, see [`travels`](crate::travels). Only for signing in, where somebody
+    /// clicks their picture and nothing else stays on the screen.
+    pub fn travels(self) -> Travels {
+        let id = self.person.map_or_else(|| ElementId::Name(self.name.clone()), ElementId::Uuid);
+        travels(id, size(self.size, self.size), |size, _, _| self.size(size.width))
+    }
+
+    /// For something other than a person, such as a [`GROUP`] or an [`ORGANIZATION`].
     pub fn round(mut self, round: f32) -> Self {
         self.round = round;
         self
@@ -67,9 +90,15 @@ impl RenderOnce for Avatar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
         let pixels = self.size.as_f32() * window.scale_factor();
-        let radius = self.size * self.round;
-        let shown = self.face.map(|face| face.at(pixels));
-        if let Some(face) = shown.or_else(|| face(self.person?, pixels, cx)) {
+        let known = |id: Option<Uuid>| id.and_then(|id| whole_face(id, cx));
+        let shown = self.face.or_else(|| known(self.person)).or_else(|| known(self.logo));
+        let round = shown.as_ref().filter(|_| self.round == CIRCLE).map_or(self.round, Face::round);
+        let radius = self.size * round;
+        if shown.is_none() {
+            self.person.into_iter().for_each(|person| Faces::want(Wanted::Face(person), cx));
+            self.logo.into_iter().for_each(|logo| Faces::want(Wanted::Logo(logo), cx));
+        }
+        if let Some(face) = shown.map(|face| face.at(pixels)) {
             // A picture can be as light or as dark as what is behind it.
             let edge =
                 div().absolute().inset_0().rounded(radius).border_1().border_color(style.colors.text.opacity(0.1));
@@ -93,9 +122,67 @@ impl RenderOnce for Avatar {
     }
 }
 
-/// Two people in the place of one, the first in front. `behind` is the colour they stand on.
+/// From this size on, there is room for a color around an emoji.
+const TILE: Pixels = px(26.);
+
+/// An emoji that stands for a group, on a colour that belongs to the name. A small one stands alone, as large as it can
+/// be: on a colour, nobody could tell what it is.
+pub fn emoji_face(emoji: &str, name: &str, size: Pixels) -> AnyElement {
+    let picture = Picture::as_sent(emoji);
+    if size >= TILE {
+        return EmojiTile { picture, colors: colors_of(name), size }.into_any_element();
+    }
+    let place = div().flex().flex_none().items_center().justify_center().size(size);
+    place.child(picture.size(size * 0.9)).into_any_element()
+}
+
+#[derive(IntoElement)]
+struct EmojiTile {
+    picture: Picture,
+    colors: (Hsla, Hsla),
+    size: Pixels,
+}
+
+impl RenderOnce for EmojiTile {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        // It is as quiet as this on any ground, also on the blue of a selected row.
+        let page = cx.style().colors.page.alpha(1.);
+        let quiet = |color: Hsla| page.blend(color.opacity(0.6));
+        let (light, deep) = self.colors;
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(self.size)
+            .rounded(self.size * GROUP)
+            .bg(linear_gradient(145., linear_color_stop(quiet(light), 0.), linear_color_stop(quiet(deep), 1.)))
+            .border_1()
+            .border_color(light.opacity(0.4))
+            .child(self.picture.size(self.size * 0.56))
+    }
+}
+
+/// A group without a picture, on a colour that belongs to its name. A small one stands alone, as an icon does.
+pub fn group_tile(name: &str, size: Pixels) -> AnyElement {
+    if size < LEAST_FACE {
+        return Icon::Named("group").size(size).flex_none().into_any_element();
+    }
+    on_its_color(name, 145., size, size * GROUP).child(Icon::Named("group").size(size * 0.6).plain()).into_any_element()
+}
+
+/// Of two people [`together`], each is this large as a share of both.
+const OF_TWO: f32 = 0.66;
+
+/// Whether both of two people [`together`] can be recognized.
+pub fn has_room_for_two(size: Pixels) -> bool {
+    size * OF_TWO >= LEAST_FACE
+}
+
+/// Two people in the place of one, the first in front, where it [has room for them](has_room_for_two). `behind` is the
+/// colour they stand on.
 pub fn together(first: Avatar, second: Avatar, size: Pixels, behind: Hsla) -> impl IntoElement {
-    let small = size * 0.66;
+    let small = size * OF_TWO;
     let front = div().p(px(1.5)).rounded_full().bg(behind).child(first.size(small));
     div()
         .relative()
@@ -105,11 +192,12 @@ pub fn together(first: Avatar, second: Avatar, size: Pixels, behind: Hsla) -> im
         .child(front.absolute().left(px(-1.)).bottom(px(-1.)))
 }
 
-/// The picture of somebody that can be changed. A pencil appears on it when the pointer comes near.
+/// The picture of somebody that can be changed. The small camera on its edge says so.
 #[derive(IntoElement)]
 pub struct Changeable {
     id: ElementId,
     label: SharedString,
+    icon: Icon,
     face: AnyElement,
     size: Pixels,
     round: f32,
@@ -117,7 +205,7 @@ pub struct Changeable {
 }
 
 impl Changeable {
-    /// `label` says what a click does, for those who cannot see it.
+    /// `label` says what a click does.
     pub fn new(
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
@@ -137,7 +225,13 @@ impl Changeable {
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         let (face, on_click) = (face.into_any_element(), Rc::new(on_click));
-        Self { id: id.into(), label: label.into(), face, size, round: CIRCLE, on_click }
+        Self { id: id.into(), label: label.into(), icon: Icon::Named("camera"), face, size, round: CIRCLE, on_click }
+    }
+
+    /// Instead of the camera, where a click changes more than the picture.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = icon;
+        self
     }
 
     /// As round as what it is around.
@@ -150,19 +244,40 @@ impl Changeable {
 impl RenderOnce for Changeable {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
+        let c = &style.colors;
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let hovered = hovered(&self.id, window, cx);
         let is_hovered = *hovered.read(cx);
         let (size, radius, on_click) = (self.size, self.size * self.round, self.on_click);
-        let pencil = div()
+        let over = div()
             .absolute()
             .inset_0()
             .flex()
             .items_center()
             .justify_center()
             .rounded(radius)
-            .child(Icon::Edit.size(size * 0.42).text_color(gpui_kit::white()))
-            .warm(&self.id, is_hovered, |this, light| this.bg(gpui_kit::black().opacity(0.5 * light)).opacity(light));
+            .child(self.icon.size(size * 0.42).text_color(gpui_kit::white()))
+            .bg(gpui_kit::black().opacity(0.5))
+            .when(!is_hovered, |this| this.opacity(0.));
+        // On a circle, the corner of the square around it is not on the edge of the picture.
+        let small = (size * 0.3).clamp(px(20.), px(30.));
+        let away = size * (self.round * 0.293) - small * 0.5;
+        let sign = div()
+            .absolute()
+            .right(away.max(px(-4.)))
+            .bottom(away.max(px(-4.)))
+            .size(small)
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(c.flyout)
+            .border_1()
+            .border_color(c.edge)
+            .shadow_sm()
+            .child(self.icon.size(small * 0.62).text_color(c.text_secondary))
+            .when(is_hovered, |this| this.opacity(0.));
+        let words = self.label.clone();
         div()
             .id(self.id)
             .role(Role::Button)
@@ -172,6 +287,7 @@ impl RenderOnce for Changeable {
             .size(size)
             .rounded(radius)
             .track_focus(&focus.handle)
+            .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
             .on_hover(move |over, _, cx| {
                 hovered.update(cx, |hovered, cx| {
                     *hovered = *over;
@@ -180,29 +296,42 @@ impl RenderOnce for Changeable {
             })
             .on_click(move |event, window, cx| on_click(event, window, cx))
             .child(self.face)
-            .child(pencil)
+            .child(over)
+            .child(sign)
             .children(focus.ring(radius, &style))
     }
 }
 
-/// Quiet colours of the same depth, so that nobody stands out by accident. White reads well on all of them.
-const PORTRAITS: [(u32, u32); 12] = [
-    (0xc26a50, 0xb35c43),
-    (0x3f8580, 0x357772),
-    (0x7b68b3, 0x6d5aa5),
-    (0x5675b8, 0x4867aa),
-    (0xb4627c, 0xa5546e),
-    (0x9c7a32, 0x8d6c27),
-    (0x658548, 0x58773c),
-    (0x3f7f9f, 0x347191),
-    (0xb05a5a, 0xa14c4d),
-    (0x8f7059, 0x80634d),
-    (0x98609a, 0x89528b),
-    (0x65738c, 0x58667e),
-];
+/// The colours of the system, light and deep, so that white reads well on all of them. Yellow is not one of them, because
+/// it would have to be brown for that.
+static PORTRAITS: LazyLock<[(Hsla, Hsla); 12]> = LazyLock::new(|| {
+    const HUES: [Hue; 12] = [
+        Hue::Red,
+        Hue::Orange,
+        Hue::Green,
+        Hue::Mint,
+        Hue::Teal,
+        Hue::Cyan,
+        Hue::Blue,
+        Hue::Indigo,
+        Hue::Purple,
+        Hue::Pink,
+        Hue::Brown,
+        Hue::Gray,
+    ];
+    HUES.map(|hue| {
+        let color = rgb(hue.fill(false)).into();
+        (legible(color, white(), 3.7), legible(color, white(), 5.2))
+    })
+});
 
 /// A home as a small sign with a house on it, in a colour of its own.
 pub fn home_sign(name: &str, size: Pixels) -> impl IntoElement + use<> {
+    on_its_color(name, 150., size, size * 0.3).child(Icon::Home.size(size * 0.5).plain())
+}
+
+/// A tile for something white, in the colour of a name.
+fn on_its_color(name: &str, turned: f32, size: Pixels, radius: Pixels) -> Div {
     let (light, deep) = colors_of(name);
     div()
         .flex()
@@ -210,16 +339,14 @@ pub fn home_sign(name: &str, size: Pixels) -> impl IntoElement + use<> {
         .items_center()
         .justify_center()
         .size(size)
-        .rounded(size * 0.3)
-        .bg(linear_gradient(150., linear_color_stop(light, 0.), linear_color_stop(deep, 1.)))
+        .rounded(radius)
+        .bg(linear_gradient(turned, linear_color_stop(light, 0.), linear_color_stop(deep, 1.)))
         .text_color(white())
-        .child(Icon::Home.size(size * 0.5).plain())
 }
 
 /// The two colours that stand for a name, light and deep. The same name always gets the same ones.
 pub fn colors_of(name: &str) -> (Hsla, Hsla) {
-    let (light, deep) = PORTRAITS[portrait(name)];
-    (rgb(light).into(), rgb(deep).into())
+    PORTRAITS[portrait(name)]
 }
 
 fn portrait(name: &str) -> usize {
@@ -229,9 +356,13 @@ fn portrait(name: &str) -> usize {
 }
 
 pub(crate) fn initials(name: &str) -> String {
-    let mut words = name.split_whitespace().filter_map(|word| word.chars().next());
+    // What is short for a title, such as Dr., is not part of the name.
+    let is_title = |word: &&str| word.find('.').is_some_and(|dot| dot > 1 && dot == word.len() - 1);
+    let titles = name.split_whitespace().take_while(is_title).count();
+    let titles = if titles < name.split_whitespace().count() { titles } else { 0 };
+    let mut words = name.split_whitespace().skip(titles).filter_map(|word| word.chars().next());
     let first = words.next();
-    let last = words.next_back();
+    let last = words.last();
     first.into_iter().chain(last).flat_map(char::to_uppercase).collect()
 }
 
@@ -241,6 +372,7 @@ pub struct Portrait {
     id: ElementId,
     who: Who,
     person: Option<Uuid>,
+    travels: bool,
     note: Option<SharedString>,
     locked: bool,
     busy: bool,
@@ -282,6 +414,7 @@ impl Portrait {
             id: id.into(),
             who,
             person: None,
+            travels: false,
             note: None,
             locked: false,
             busy: false,
@@ -299,6 +432,12 @@ impl Portrait {
     /// Whose picture it is, see [`Avatar::of`].
     pub fn of(mut self, person: impl Into<Option<Uuid>>) -> Self {
         self.person = person.into();
+        self
+    }
+
+    /// The picture goes along to what a click opens, see [`Avatar::travels`].
+    pub fn travels(mut self) -> Self {
+        self.travels = true;
         self
     }
 
@@ -353,7 +492,9 @@ impl RenderOnce for Portrait {
         let (name, spoken, face) = match self.who {
             Who::Person(name, call) => {
                 let spoken = if removes { format!("Remove {name}").into() } else { name.clone() };
-                (call, spoken, Avatar::new(name).of(self.person).size(FACE).into_any_element())
+                let face = Avatar::new(name).of(self.person).size(FACE);
+                let face = if self.travels { face.travels().into_any_element() } else { face.into_any_element() };
+                (call, spoken, face)
             }
             Who::Somebody(label) => {
                 let place = div()
@@ -386,12 +527,11 @@ impl RenderOnce for Portrait {
         };
         // A ring around the face of whoever the pointer is over.
         let glow = c.accent;
-        let halo = div()
-            .absolute()
-            .inset(px(-3.))
-            .rounded_full()
-            .border_2()
-            .warm(&self.id, lit, move |this, light| this.border_color(blend(transparent_black(), glow, light)));
+        let halo = div().absolute().inset(px(-3.)).rounded_full().border_2().border_color(if lit {
+            glow
+        } else {
+            transparent_black()
+        });
         let busy = self.busy.then(|| {
             div()
                 .absolute()
@@ -447,12 +587,19 @@ pub struct Profile {
     id: ElementId,
     name: SharedString,
     person: Uuid,
+    is_named: bool,
     open: bool,
 }
 
 impl Profile {
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, person: Uuid) -> Self {
-        Self { id: id.into(), name: name.into(), person, open: false }
+        Self { id: id.into(), name: name.into(), person, is_named: false, open: false }
+    }
+
+    /// With the name next to the picture, where there is room for it.
+    pub fn named(mut self) -> Self {
+        self.is_named = true;
+        self
     }
 }
 
@@ -469,12 +616,11 @@ impl Selectable for Profile {
 
 impl RenderOnce for Profile {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const HIGH: Pixels = px(36.);
         let style = cx.style();
-        let radius = style.metrics.control_radius + px(4.);
+        let radius = HIGH / 2.;
         let focus = KeyboardFocus::of(&self.id, window, cx);
-        let hovered = hovered(&self.id, window, cx);
-        let lit = self.open || *hovered.read(cx);
-        let over = style.colors.subtle_hover;
+        let none = transparent_black();
         div()
             .id(self.id.clone())
             .role(Role::Button)
@@ -483,18 +629,14 @@ impl RenderOnce for Profile {
             .flex()
             .items_center()
             .justify_center()
-            .size(px(36.))
+            .h(HIGH)
+            .map(|this| if self.is_named { this.gap(px(8.)).pl(px(5.)).pr(px(14.)) } else { this.w(HIGH) })
             .rounded(radius)
             .track_focus(&focus.handle)
-            .on_hover(move |over, _, cx| {
-                hovered.update(cx, |hovered, cx| {
-                    *hovered = *over;
-                    cx.notify();
-                });
-            })
-            .child(Avatar::new(self.name.clone()).of(self.person).size(px(26.)))
+            .child(Avatar::new(self.name.clone()).of(self.person).size(LEAST_FACE))
+            .when(self.is_named, |this| this.child(div().text_body(&style).child(self.name.clone())))
             .children(focus.ring(radius, &style))
-            .warm(&self.id, lit, move |this, light| this.bg(blend(transparent_black(), over, light)))
+            .lights(self.open, [(none, none), (style.colors.subtle_hover, none)])
     }
 }
 
@@ -508,5 +650,9 @@ mod tests {
         assert_eq!(initials("ada maria lovelace"), "AL");
         assert_eq!(initials("Åse Ødegård"), "ÅØ");
         assert_eq!(initials("  "), "");
+        assert_eq!(
+            (initials("Dr. Ingrid Moe"), initials("J. R. Berg"), initials("Dr.")),
+            ("IM".into(), "JB".into(), "D".into())
+        );
     }
 }

@@ -3,13 +3,15 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 use gpui_kit::{
     App, DispatchPhase, Global, IntoElement, MouseDownEvent, MouseMoveEvent, ScrollEvent, Styled, Window, canvas,
 };
-use keepawake::KeepAwake;
+use hub_tasks::SystemTime;
+
+use crate::{awake::KeepAwake, is_screen_locked};
 
 /// Times are those of the clock on the wall, because the others stand still on some systems while the computer sleeps.
 struct Use {
@@ -47,14 +49,7 @@ impl Use {
         let going = self.going.borrow();
         let screen = going.iter().any(|one| one.screen);
         let Some(Going { why, .. }) = going.iter().rfind(|one| one.screen == screen) else { return };
-        let built = keepawake::Builder::default()
-            .display(screen)
-            .idle(true)
-            .reason(*why)
-            .app_name("Home Hub")
-            .app_reverse_domain("com.privatehomehub.desktop")
-            .create();
-        *awake = built.inspect_err(|error| tracing::warn!(%error, "the computer may go to sleep meanwhile")).ok();
+        *awake = KeepAwake::new(why, screen);
     }
 }
 
@@ -77,6 +72,14 @@ pub fn longest_pause(cx: &App) -> Duration {
         return Duration::ZERO;
     }
     used.pause.take().max(used.last.get().elapsed().unwrap_or_default())
+}
+
+/// Whether somebody is likely to look at the window in front, and not only left it open.
+pub fn is_somebody_here(cx: &App) -> bool {
+    const AWAY: Duration = Duration::from_secs(3 * 60);
+    let used = &cx.global::<InUse>().0;
+    let is_used = || used.last.get().elapsed().is_ok_and(|pause| pause < AWAY);
+    !is_screen_locked() && (used.going.borrow().iter().any(|one| one.is_use) || is_used())
 }
 
 /// Somebody has only just come.
@@ -135,6 +138,12 @@ pub fn stay_on(why: &'static str, screen: bool, cx: &App) -> StaysOn {
 /// somebody has told it to.
 pub fn keep_screen_on(why: &'static str, cx: &App) -> StaysOn {
     begin(Going { why, screen: true, is_use: false }, cx)
+}
+
+/// For work that goes on without anybody. The computer does not go to sleep, but its screen may turn off and the app may
+/// lock.
+pub fn stay_awake(why: &'static str, cx: &App) -> StaysOn {
+    begin(Going { why, screen: false, is_use: false }, cx)
 }
 
 fn begin(what: Going, cx: &App) -> StaysOn {

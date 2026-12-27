@@ -1,15 +1,15 @@
-# What the earth is made of
+# Licenses
 
-## The ground, the lamps and the clouds
+## Pictures of the earth by NASA
 
-`pictures/*.jpg` are made by `examples/prepare.rs` out of pictures by NASA, which are in the public domain:
+- License: Public domain
+- By: Reto Stöckli, Robert Simmon, Joshua Stevens and Miguel Román, NASA
+- Source: https://science.nasa.gov/earth/earth-observatory/
 
-- Blue Marble Next Generation with topography and bathymetry, 2004. Reto Stöckli, NASA Earth Observatory.
-- Black Marble 2016. Joshua Stevens, NASA Earth Observatory, with data from Miguel Román, NASA Goddard Space Flight Center.
-- Blue Marble: Clouds. Reto Stöckli and Robert Simmon, NASA Goddard Space Flight Center.
+`pictures/*.jpg` are made out of these by `examples/prepare.rs`:
 
-NASA neither made this app nor recommends it.
-
-## The stars
-
-They are in `hub-astronomy`, with their licence.
+> Blue Marble Next Generation with topography and bathymetry, 2004. Reto Stöckli, NASA Earth Observatory.
+> Black Marble 2016. Joshua Stevens, NASA Earth Observatory, with data from Miguel Román, NASA Goddard Space Flight Center.
+> Blue Marble: Clouds. Reto Stöckli and Robert Simmon, NASA Goddard Space Flight Center.
+>
+> These pictures are in the public domain. NASA neither made this app nor recommends it.

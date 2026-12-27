@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Window, div, px};
-use hub_app::Section;
+use hub_app::{Section, Seen};
 use hub_setup::Opener;
 use hub_ui::{ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, page, row};
 
@@ -9,15 +9,17 @@ use crate::{NAME, handing};
 pub const DEFAULT_APPS: Section = Section::new("default-apps", "Default apps", Icon::Link, |window, cx| {
     cx.new(|cx| DefaultApps::new(window, cx)).into()
 })
+.seen(Seen::App)
 .setting()
+.also("open links with, email links, default mail app, standardapper")
 // Elsewhere there is no way to ask yet.
 .if_possible(cfg!(windows));
 
 /// Which program opens links and files that this app can open as well. The system decides that, so this page only says
 /// how it is and leads there.
 struct DefaultApps {
-    /// In the order of the list. `None` until the system has answered, or if nobody has chosen one.
-    openers: Vec<Option<Opener>>,
+    /// In the order of the list, as soon as the system has answered. Nobody has to have chosen one.
+    openers: Option<Vec<Option<Opener>>>,
 }
 
 impl DefaultApps {
@@ -29,7 +31,7 @@ impl DefaultApps {
             }
         })
         .detach();
-        let mut this = Self { openers: vec![None; handing::all().count()] };
+        let mut this = Self { openers: None };
         this.look(cx);
         this
     }
@@ -40,7 +42,7 @@ impl DefaultApps {
         cx.spawn(async move |this, cx| {
             let openers: Vec<_> = openers.await;
             let _ = this.update(cx, |this, cx| {
-                this.openers = openers;
+                this.openers = Some(openers);
                 cx.notify();
             });
         })
@@ -53,14 +55,15 @@ impl Render for DefaultApps {
         let style = cx.style();
         let is_installed = hub_setup::is_installed();
         let mut card = Card::new().flush();
-        for (index, (handles, opener)) in handing::all().zip(&self.openers).enumerate() {
-            let now = match opener {
-                Some(Opener::ThisApp) => Some(NAME.to_owned()),
-                Some(Opener::Other(name)) => Some(name.clone()),
-                None => None,
-            };
-            let is_ours = *opener == Some(Opener::ThisApp);
-            let now = now.map(|now| {
+        for (index, handles) in handing::all().enumerate() {
+            let opener = self.openers.as_ref().and_then(|openers| openers.get(index));
+            let is_ours = opener == Some(&Some(Opener::ThisApp));
+            let now = opener.map(|opener| {
+                let now = match opener {
+                    Some(Opener::ThisApp) => NAME.to_owned(),
+                    Some(Opener::Other(name)) => name.clone(),
+                    None => "Not set".to_owned(),
+                };
                 let color = if is_ours { style.colors.text } else { style.colors.text_secondary };
                 div().text_body(&style).text_color(color).child(now).into_any_element()
             });

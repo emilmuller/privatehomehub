@@ -1,14 +1,17 @@
-use std::{collections::HashMap, path::Path};
+use std::path::Path;
 
 use data_encoding::BASE64;
 use hub_client::{
     Error,
     protocol::{
         Audience,
-        ai::{AiPart, Content, Conversation, EntryBody},
+        ai::{AiPart, Content, Conversation, EntryBody, Schedule, Watch, When},
         calendar::CalendarContent,
+        data::TASKS,
     },
 };
+use hub_views::tasks;
+use hub_words::Region;
 use jiff::{Timestamp, tz::TimeZone};
 
 use crate::{Export, Part, names::Names};
@@ -42,64 +45,35 @@ impl Export<'_> {
     }
 
     /// Whose things are wanted, and what Explorer calls the folder with those files.
-    async fn tops(&self) -> Result<Vec<(Audience, String)>, Error> {
+    pub async fn tops(&self) -> Result<Vec<(Audience, String)>, Error> {
         let spaces = self.session.tree(None).await?.spaces.into_iter().map(|top| (top.space, top.name));
         Ok(spaces.filter(|(of, _)| *of != Audience::Home || self.wanted.shared).collect())
     }
 
-    /// Every page as Markdown.
-    pub async fn wiki(&mut self, to: &Path) -> Result<(), Error> {
-        let mut cards = self.session.wiki().await?;
-        cards.retain(|card| card.of != Audience::Home || self.wanted.shared);
-        let tops = self.tops().await?;
-        let mut folders = HashMap::<_, Names>::new();
-        for (done, card) in cards.iter().enumerate() {
-            self.tell(Part::Wiki, done, cards.len());
-            let page = self.session.wiki_page(card.of, card.id).await?;
-            let top = tops.iter().find(|(of, _)| *of == card.of).map_or("Private", |(_, top)| top);
-            let mut folder = to.join(top);
-            // Such as `House/Kitchen`.
-            for part in card.folder.split('/').filter(|part| !part.is_empty()) {
-                folder.push(Names::default().folder(part));
-            }
-            let name = folders.entry(folder.clone()).or_default().file(&format!("{}.md", card.name));
-            self.write(folder.join(name), format!("# {}\n\n{}\n", card.name, page.text.trim())).await?;
-        }
-        Ok(())
-    }
-
-    /// What the assistant noted down for the pages of the wiki.
-    pub async fn memos(&mut self, to: &Path) -> Result<(), Error> {
-        for (of, top) in &self.tops().await? {
-            let mut lines = String::new();
-            let mut before = None;
-            loop {
-                let memos = self.session.wiki_memos(*of, before).await?;
-                let Some(last) = memos.last() else { break };
-                before = Some(last.id);
-                memos
-                    .iter()
-                    .for_each(|memo| lines.push_str(&format!("- {}: {}\n", day(memo.at), one_line(&memo.text))));
-            }
-            if !lines.is_empty() {
-                self.write(to.join(top).join("Notes of the assistant.md"), lines).await?;
-            }
-        }
-        Ok(())
-    }
-
-    /// What was said, without the steps in between.
-    pub async fn assistant(&mut self, to: &Path) -> Result<(), Error> {
-        let mut conversations = self.session.ai().conversations().await?;
-        // A helper reports to the conversation it works for.
-        conversations.retain(|conversation| conversation.parent.is_none());
+    /// What was said, without the steps in between. Another hub gets those, too, in the folder `exact`.
+    pub async fn assistant(&mut self, to: &Path, exact: &Path) -> Result<(), Error> {
+        let conversations = self.session.ai().all_conversations().await?;
         let name = self.session.assistant().await?.name;
         let mut names = Names::default();
         for (done, conversation) in conversations.iter().enumerate() {
             self.tell(Part::Assistant, done, conversations.len());
             self.conversation(to, conversation, &name, &mut names).await?;
+            let copy = self.session.ai().copy_conversation(conversation.id).await?;
+            self.write(exact.join(format!("{}.json", conversation.id)), crate::json(&copy)?).await?;
         }
         Ok(())
+    }
+
+    /// What it does by itself, in one file. Another hub gets it exactly.
+    pub async fn tasks(&mut self, to: &Path, exact: &Path) -> Result<(), Error> {
+        let mut tasks = self.session.ai().schedules().await?;
+        tasks.retain(comes_along);
+        if tasks.is_empty() {
+            return Ok(());
+        }
+        let text: String = tasks.iter().map(task_in_words).collect();
+        self.write(to.join("Scheduled tasks.md"), format!("# Scheduled tasks\n{text}")).await?;
+        self.write(exact.join(TASKS), crate::json(&tasks)?).await
     }
 
     async fn conversation(
@@ -150,14 +124,31 @@ impl Export<'_> {
     }
 }
 
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+/// Whether another hub can do something with a task.
+fn comes_along(task: &Schedule) -> bool {
+    // The other hub finds the instruction in the wiki and makes a task for it by itself.
+    let is_for_an_instruction = task.instruction.is_some();
+    let waits_for_an_answer = matches!(task.watches, Some(Watch::Answer(_)));
+    let is_over = !task.enabled && matches!(task.when, When::Once(_));
+    task.is_ready && !is_for_an_instruction && !waits_for_an_answer && !is_over
 }
 
-fn day(at: Timestamp) -> String {
+/// A task with everything that somebody needs to give it to somebody else.
+fn task_in_words(task: &Schedule) -> String {
+    // Nobody knows when somebody reads this. So it has days with their year instead of “tomorrow”, and not what comes next.
+    let long_ago = Timestamp::UNIX_EPOCH.to_zoned_datetime(TimeZone::system());
+    let next_at = task.next_at.filter(|_| matches!(task.when, When::Once(_)));
+    // Like the other times in the files, these do not go by what is usual somewhere.
+    let when = tasks::when(&Schedule { next_at, ..task.clone() }, &long_ago, &Region::from_locale("en-GB"));
+    let mut texts = vec![when.as_str(), task.words.trim(), task.instructions.trim()];
+    texts.retain(|text| !text.is_empty());
+    format!("\n## {}\n\n{}\n", task.title, texts.join("\n\n"))
+}
+
+pub fn day(at: Timestamp) -> String {
     at.to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d").to_string()
 }
 
-fn moment(at: Timestamp) -> String {
+pub fn moment(at: Timestamp) -> String {
     at.to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d %H:%M").to_string()
 }

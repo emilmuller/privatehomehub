@@ -15,7 +15,7 @@ import rasterio
 from rasterio.enums import Resampling
 
 WIDTH = 4096
-HERE = Path(__file__).parent
+EXTRAS = Path(__file__).parents[2] / "hub-extras" / "files"
 
 
 def read(name, bands, width):
@@ -24,7 +24,7 @@ def read(name, bands, width):
 
 
 def write(name, picture, quality):
-    cv2.imwrite(str(HERE / name), picture, [cv2.IMWRITE_JPEG_QUALITY, quality, cv2.IMWRITE_JPEG_OPTIMIZE, 1])
+    cv2.imwrite(str(EXTRAS / name.split(".")[0].split("-")[0] / name), picture, [cv2.IMWRITE_JPEG_QUALITY, quality, cv2.IMWRITE_JPEG_OPTIMIZE, 1])
 
 
 def slopes(name, metres, radius, strong):

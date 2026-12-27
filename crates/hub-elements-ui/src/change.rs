@@ -8,7 +8,7 @@ use hub_client::protocol::{
     Audience,
     screens::{Screen, Twin},
 };
-use hub_ui::{Asked, Button, Icon, Sure, close_dialog, dialog_buttons, open_dialog};
+use hub_ui::{Asked, Button, Sure, close_dialog, dialog_buttons, open_dialog};
 use uuid::Uuid;
 
 use crate::own;
@@ -21,6 +21,8 @@ pub struct Half {
     pub audience: Audience,
     /// Whether it is in the place of a page of ours.
     pub replaces: bool,
+    /// Set if it is an element that others show, see [`Screen::element`].
+    pub tag: Option<String>,
     /// Who sees this one, if there is another one with the same name.
     whose: Option<String>,
 }
@@ -41,14 +43,19 @@ impl Half {
                 }
             }
         });
-        Self { id, name: screen.name.clone(), audience, replaces: screen.replaces.is_some(), whose }
+        let (name, tag) = (screen.name.clone(), screen.element.clone());
+        Self { id, name, audience, replaces: screen.replaces.is_some(), tag, whose }
     }
 
     /// What the AI calls it, also inside of a sentence.
     pub fn for_the_ai(&self) -> String {
-        match &self.whose {
-            Some(whose) => format!("screen “{}”, which {whose}", self.name),
+        let what = match &self.tag {
+            Some(tag) => format!("element <{tag}>, “{}”", self.name),
             None => format!("screen “{}”", self.name),
+        };
+        match &self.whose {
+            Some(whose) => format!("{what}, which {whose}"),
+            None => what,
         }
     }
 }
@@ -62,18 +69,21 @@ pub fn ask_to_remove(
 ) {
     let id = half.id;
     let who = match half.audience {
-        Audience::Home => "everyone",
+        Audience::Home => "everyone at home",
         Audience::Private => "you",
         Audience::Circle(_) => "everyone who can see it",
     };
-    let (title, question, button) = match half.replaces {
-        true => {
+    let (title, question, button) = match (half.replaces, &half.tag) {
+        (true, _) => {
             let question =
                 format!("This deletes “{}” for {who}. You can undo this in Settings > Customize.", half.name);
             ("Restore the original page?".into(), question, "Restore")
         }
-        false => {
-            let question = "The data isn't deleted. You can undo this in Settings > Customize.";
+        (false, tag) => {
+            let question = match tag {
+                Some(_) => "Answers and pages that use it will only show its text. You can undo this below.",
+                None => "The data isn't deleted. You can undo this in Settings > Customize.",
+            };
             (format!("Delete {}?", half.name), format!("This deletes it for {who}. {question}"), "Delete")
         }
     };
@@ -91,12 +101,16 @@ pub fn ask_to_remove(
         })
         .detach();
     };
-    Sure::ask(title, question, button, "Cancel", then, window, cx);
+    match button {
+        "Delete" => Sure::lose(title, question, button, then, window, cx),
+        _ => Sure::ask(title, question, button, "Cancel", then, window, cx),
+    }
 }
 
 /// Where people say what should be different. The AI does it in a conversation.
 struct Wish {
-    half: Half,
+    /// What it is about, as the AI calls it.
+    what: String,
     text: Entity<InputState>,
 }
 
@@ -107,7 +121,7 @@ impl Wish {
             return;
         }
         close_dialog(window, cx);
-        own::ask(format!("Change the {}: {wish}", self.half.for_the_ai()), cx);
+        own::ask(format!("Change {}: {wish}", self.what), cx);
     }
 }
 
@@ -116,8 +130,8 @@ impl Render for Wish {
         let send = cx.listener(|this, _, window, cx| this.send(window, cx));
         div().flex().flex_col().gap(px(16.)).child(hub_ui::Field::new(&self.text, "What do you want to change?")).child(
             dialog_buttons(
-                Button::new("ask", "Ask the AI").icon(Icon::Assistant).primary().on_click(send),
-                Button::new("no", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+                Button::new("ask", "Ask the AI").primary().on_click(send),
+                Button::cancel("no").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,
                 cx,
             ),
@@ -126,9 +140,22 @@ impl Render for Wish {
 }
 
 pub fn ask_for_change(half: Half, window: &mut Window, cx: &mut App) {
-    let title = format!("Change {}", half.name);
+    let hint = match half.tag {
+        Some(_) => "For example: make the time larger, or use calmer colors",
+        None => "For example: sort it by shop, or add a column for who buys it",
+    };
+    ask_to_change(format!("Change {}", half.name), format!("the {}", half.for_the_ai()), hint, window, cx);
+}
+
+/// The same for anything else. `what` is how the AI calls it inside of a sentence.
+pub fn ask_to_change(
+    title: impl Into<SharedString>,
+    what: String,
+    hint: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let make = move |window: &mut Window, cx: &mut Context<Wish>| {
-        let hint = "For example: sort it by shop, or add a column for who buys it";
         let text = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         cx.subscribe_in(&text, window, |this: &mut Wish, _, event, window, cx| {
             if let InputEvent::PressEnter { .. } = event {
@@ -136,7 +163,7 @@ pub fn ask_for_change(half: Half, window: &mut Window, cx: &mut App) {
             }
         })
         .detach();
-        Wish { half: half.clone(), text }
+        Wish { what: what.clone(), text }
     };
     let make = move |window: &mut Window, cx: &mut App| {
         let view = cx.new(|cx| make(window, cx));

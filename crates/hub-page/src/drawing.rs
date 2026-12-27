@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
-    sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, LazyLock, OnceLock},
 };
 
 use anyrender::ImageRenderer;
@@ -15,13 +15,16 @@ use blitz_traits::{
     shell::{ColorScheme, Viewport},
 };
 use bytes::Bytes;
+use kurbo::Rect;
+use parking_lot::{Mutex, MutexGuard};
 use peniko::Blob;
 
 use crate::{Link, Look, Over, PIECE, Paper, Piece, Said, dark::Dark};
 
-/// Nobody writes an email with more than this in it, or with as much inside each other.
+/// Nobody writes an email with more than this in it.
 const MOST_NODES: usize = 60_000;
-const DEEPEST: usize = 600;
+/// Nor with as much inside each other. A browser has less room for that, and nobody can ask it for more.
+const DEEPEST: usize = if cfg!(target_family = "wasm") { 200 } else { 600 };
 /// How high the window is that a page believes to be in, in points.
 const WINDOW: f32 = 800.;
 /// The highest page, in points.
@@ -31,14 +34,15 @@ const SMALLEST: f32 = 0.4;
 /// How much more than what somebody sees is drawn, in points, so that it is there before they scroll to it.
 const AHEAD: f32 = 700.;
 
+/// How much of words that are cut short has to be there, in sizes of their letters.
+const SHORTEST: f64 = 2.;
+
 /// How far away a piece has to be to go, in pieces.
 const FAR: u32 = 6;
 
-/// How large letters are if a page does not say so, as in [`PLAIN`].
-const PLAIN_SIZE: f32 = 16.;
 /// What a page looks like if it does not say so.
 const PLAIN: &str = "
-    body { margin: 20px; font-family: 'Segoe UI', 'SF Pro Text', Inter, sans-serif; font-size: 16px; line-height: 1.5; }
+    body { margin: 20px; font-family: 'SF Pro Text', '.AppleSystemUIFont', Inter, sans-serif; font-size: 16px; line-height: 1.5; }
     img { max-width: 100%; }
     td, th { font-size: inherit; line-height: inherit; }
     /* The engine leaves out the room around words within a line, and most buttons in mails are such words. */
@@ -58,17 +62,27 @@ pub fn add_fonts(fonts: &'static [&'static [u8]]) {
 }
 
 /// All fonts that a page can use. Looking for those of the computer takes a while, so every page gets a copy of these.
-static FONTS: LazyLock<Mutex<FontContext>> = LazyLock::new(|| {
-    let mut fonts = FontContext::new();
+static FONTS: LazyLock<Mutex<FontContext>> =
+    LazyLock::new(|| Mutex::new(with_fonts(FontContext::new(), ADDED.get().copied().unwrap_or_default())));
+
+fn with_fonts(mut fonts: FontContext, added: &[&'static [u8]]) -> FontContext {
     // The engine draws the dots of lists with the first one.
-    for font in [BULLET_FONT].iter().chain(ADDED.get().copied().unwrap_or_default()) {
+    for font in [BULLET_FONT].iter().chain(added) {
         fonts.collection.register_fonts(Blob::new(Arc::new(*font)), None);
     }
-    Mutex::new(fonts)
-});
+    fonts
+}
+
+/// Looks for the fonts now, so that the first page doesn't have to wait for that.
+pub fn get_ready() {
+    // Whoever draws a page finds out if there is no thread to be had. A browser has none, and no fonts to look for.
+    let _ = std::thread::Builder::new().name("fonts".into()).spawn(|| {
+        LazyLock::force(&FONTS);
+    });
+}
 
 /// What a page on [`Paper::Clear`] looks like for whoever reads it. A line may be so long, in points of the page.
-fn as_read(line: f32, font: Option<&str>) -> String {
+fn as_read(line: f32, font: Option<&str>, [red, green, blue]: [u8; 3]) -> String {
     let font = font.map(|name| {
         let name: String =
             name.chars().filter(|letter| !matches!(letter, '"' | '\\') && !letter.is_control()).collect();
@@ -76,7 +90,8 @@ fn as_read(line: f32, font: Option<&str>) -> String {
         let words = "body, body *:not(code, code *, pre, pre *, kbd, samp, tt)";
         format!("{words} {{ font-family: \"{name}\", sans-serif !important; }}")
     });
-    format!("body {{ max-width: {line}px; }} {}", font.unwrap_or_default())
+    let links = format!("a[href] {{ color: rgb({red}, {green}, {blue}); }}");
+    format!("body {{ max-width: {line}px; }} {links} {}", font.unwrap_or_default())
 }
 
 /// Hands out the pictures that somebody gave to the page, now or later. There is no way from here into the internet.
@@ -94,7 +109,7 @@ fn number_of(address: &str) -> Option<u32> {
 
 impl Pictures {
     fn places(&self) -> MutexGuard<'_, HashMap<u32, Place>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.lock()
     }
 
     fn put(&self, number: u32, content: Option<Bytes>) {
@@ -139,7 +154,7 @@ pub struct Drawing {
     /// How much larger it is for whoever reads it, or how much smaller so that all of it fits.
     zoom: f32,
     /// How large most of its letters are, once somebody had to know.
-    usual: Option<f32>,
+    usual: Option<(f32, f32)>,
     /// See [`as_read`].
     as_read: Option<(String, UserAgentStylesheet)>,
     height: f32,
@@ -152,13 +167,17 @@ pub struct Drawing {
 }
 
 impl Drawing {
-    pub fn new(html: &str) -> Option<Self> {
+    /// `letters` are fonts for a page whose words have to look the same on every device.
+    pub fn new(html: &str, letters: &[&'static [u8]]) -> Option<Self> {
         let pictures = Arc::new(Pictures::default());
         let config = DocumentConfig {
             viewport: Some(Viewport::new(640, WINDOW as u32, 1., ColorScheme::Light)),
             ua_stylesheets: vec![UserAgentStylesheet::default_sheet(), UserAgentStylesheet::parse(PLAIN)],
             net_provider: Some(pictures.clone()),
-            font_ctx: Some(FONTS.lock().unwrap_or_else(PoisonError::into_inner).clone()),
+            font_ctx: Some(match letters {
+                [] => FONTS.lock().clone(),
+                letters => with_fonts(FontContext::default(), letters),
+            }),
             ..Default::default()
         };
         let document = HtmlDocument::from_html(html, config);
@@ -222,12 +241,17 @@ impl Drawing {
             if self.usual.is_none() {
                 // How large its letters are is only known once it was laid out.
                 self.set_width(look);
-                self.usual = Some(self.usual_size());
+                self.usual = self.usual_letters();
             }
-            let usual = self.usual.unwrap_or(look.reading.size);
+            let larger = self.usual.map_or(look.text, |(size, small)| match look.reading.font {
+                // Then all of them are in the same font.
+                Some(_) => look.reading.size / size,
+                None => look.reading.small / small,
+            });
             // Whoever wrote in large letters wanted them large.
-            self.zoom = (look.reading.size / usual).clamp(look.text, look.text * LARGEST);
-            wanted = Some(as_read(look.reading.line / self.zoom, look.reading.font.as_deref()));
+            self.zoom = larger.clamp(look.text, look.text * LARGEST);
+            let reading = &look.reading;
+            wanted = Some(as_read(reading.line / self.zoom, reading.font.as_deref(), reading.link));
         }
         if wanted == self.as_read.as_ref().map(|(rules, _)| rules.clone()) {
             return;
@@ -242,30 +266,29 @@ impl Drawing {
         });
     }
 
-    /// How large most of its letters are, in points of the page.
-    fn usual_size(&self) -> f32 {
-        let mut letters: HashMap<u32, usize> = HashMap::new();
+    /// How large most of its letters are, and how high the small ones among them, in points of the page.
+    fn usual_letters(&self) -> Option<(f32, f32)> {
+        let mut letters: HashMap<[u32; 2], usize> = HashMap::new();
         let mut left = vec![self.document.root_element().id];
         while let Some(id) = left.pop() {
             let Some(node) = self.document.get_node(id) else { continue };
-            // What is not shown has no style.
-            let Some(size) =
-                node.primary_styles().map(|style| style.get_font().slow_clone_font_size().used_size().px())
-            else {
+            // Words that are not in a box of their own are in one that the page doesn't know of.
+            match &*node.layout_children.borrow() {
+                Some(children) => left.extend(children.iter().copied()),
+                None => left.extend(node.children.iter().copied()),
+            }
+            let Some(words) = node.element_data().and_then(|element| element.inline_layout_data.as_ref()) else {
                 continue;
             };
-            for child in node.children.iter().filter_map(|child| self.document.get_node(*child)) {
-                match &child.data {
-                    NodeData::Text(text) => {
-                        let count = text.content.chars().filter(|letter| !letter.is_whitespace()).count();
-                        *letters.entry((size * 10.).round() as u32).or_default() += count;
-                    }
-                    _ => left.push(child.id),
-                }
+            for run in words.layout.lines().flat_map(|line| line.runs()) {
+                let count = words.text[run.text_range()].chars().filter(|letter| !letter.is_whitespace()).count();
+                // Half of the size is what most fonts have, and some do not say it.
+                let small = run.font_metrics().x_height.filter(|small| *small > 0.).unwrap_or(run.font_size() / 2.);
+                *letters.entry([run.font_size(), small].map(|size| (size * 100.).round() as u32)).or_default() += count;
             }
         }
         let most = letters.into_iter().filter(|(_, count)| *count > 0).max_by_key(|(size, count)| (*count, *size));
-        most.map_or(PLAIN_SIZE, |(size, _)| (size as f32 / 10.).max(1.))
+        most.map(|(size, _)| size.map(|size| (size as f32 / 100.).max(0.5)).into())
     }
 
     /// How large everything is together, in points of the page.
@@ -336,7 +359,9 @@ impl Drawing {
         for number in wanted {
             if self.drawn.insert(number) {
                 let high = PIECE.min(height - number * PIECE);
-                let pixels = self.pixels(&look, number * PIECE, width, high);
+                let mut pixels = self.pixels(&look, number * PIECE, width, high);
+                // The way a graphics card wants them.
+                pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
                 say(Said::Piece(Piece { number, width, height: high, pixels }));
             }
         }
@@ -365,9 +390,8 @@ impl Drawing {
             &mut pixels,
         );
         self.document.set_viewport_scroll(blitz_dom::Point { x: 0., y: 0. });
+        // The colours are as strong as they are opaque, and whoever shows them wants to have them apart.
         for pixel in pixels.chunks_exact_mut(4) {
-            pixel.swap(0, 2);
-            // The colours are as strong as they are opaque, and whoever shows them wants to have them apart.
             if let opaque @ 1..=254 = pixel[3] {
                 pixel[..3]
                     .iter_mut()
@@ -375,6 +399,67 @@ impl Drawing {
             }
         }
         pixels
+    }
+
+    /// All of it that is not further down than this, in points.
+    pub fn whole(&mut self, highest: f32) -> Option<(u32, u32, Vec<u8>)> {
+        let look = self.look.clone()?;
+        self.lay_out()?;
+        let size = |points: f32| (points * look.scale).ceil() as u32;
+        let (width, height) = (size(look.width), size(self.height.min(highest)));
+        Some((width, height, self.pixels(&look, 0, width, height)))
+    }
+
+    /// See [`crate::unread`].
+    pub fn unread(&mut self) -> Option<Vec<String>> {
+        self.lay_out()?;
+        let everything = Rect::new(f64::MIN, f64::MIN, f64::MAX, f64::MAX);
+        let mut unread = vec![];
+        let mut left = vec![(self.document.root_element().id, everything)];
+        while let Some((id, mut seen)) = left.pop() {
+            let Some(node) = self.document.get_node(id) else { continue };
+            let Some(element) = node.element_data() else { continue };
+            let Some(style) = node.primary_styles() else { continue };
+            let says = |name: &str| element.attrs().iter().any(|attribute| &*attribute.name.local == name);
+            if says("data-apart") {
+                continue;
+            }
+            let (from, size) = (node.absolute_position(0., 0.), node.final_layout().size);
+            let (x, y) = (f64::from(from.x), f64::from(from.y));
+            let cuts = node.is_scroll_container();
+            if says("data-scrolls") {
+                seen = everything;
+            } else if cuts {
+                seen = seen.intersect(Rect::new(x, y, x + f64::from(size.width), y + f64::from(size.height)));
+            }
+            if let Some(words) = &element.inline_layout_data
+                && !words.text.trim().is_empty()
+            {
+                let layout = node.final_layout();
+                let (x, y) = (
+                    x + f64::from(layout.border.left + layout.padding.left),
+                    y + f64::from(layout.border.top + layout.padding.top),
+                );
+                let (mut wanted, mut shown) = (0., 0.);
+                for line in words.layout.lines() {
+                    let line = line.metrics();
+                    let [left, right] = [line.offset, line.offset + line.advance - line.hanging_advance].map(f64::from);
+                    let [top, bottom] = [line.block_min_coord, line.block_max_coord].map(f64::from);
+                    let there = seen.intersect(Rect::new(x + left, y + top, x + right, y + bottom));
+                    wanted += right - left;
+                    // Half a line can't be read.
+                    shown += if there.height() > (bottom - top) * 0.6 { there.width() } else { 0. };
+                }
+                // A box that shortens its own words does that on purpose, as long as one can guess what they are.
+                let size = f64::from(style.get_font().slow_clone_font_size().used_size().px());
+                let enough = if cuts { wanted.min(size * SHORTEST) } else { wanted * 0.9 };
+                if shown < enough - 1. {
+                    unread.push(words.text.split_whitespace().collect::<Vec<_>>().join(" "));
+                }
+            }
+            left.extend(node.children.iter().rev().map(|child| (*child, seen)));
+        }
+        Some(unread)
     }
 
     // Pointing at it
@@ -481,12 +566,12 @@ mod tests {
     use super::*;
     use crate::Reading;
 
-    const READING: Reading = Reading { size: 17., line: 500., font: None };
+    const READING: Reading = Reading { size: 16., small: 8.7, line: 500., font: None, link: [200, 0, 100] };
     const LOOK: Look =
         Look { width: 600., scale: 1., text: 1., reading: READING, paper: Paper::White, hides_earlier: false };
 
     fn open(html: &str) -> Drawing {
-        let mut drawing = Drawing::new(html).unwrap();
+        let mut drawing = Drawing::new(html, &[]).unwrap();
         drawing.look(LOOK);
         drawing.lay_out().unwrap().unwrap();
         drawing
@@ -496,7 +581,7 @@ mod tests {
     fn colour(drawing: &mut Drawing, look: &Look, x: usize, y: usize) -> [u8; 3] {
         let pixels = drawing.pixels(look, 0, 600, 200);
         let at = (y * 600 + x) * 4;
-        [pixels[at + 2], pixels[at + 1], pixels[at]]
+        [pixels[at], pixels[at + 1], pixels[at + 2]]
     }
 
     #[test]
@@ -555,7 +640,7 @@ mod tests {
 
     #[test]
     fn a_page_that_is_only_text_reads_like_all_other_text() {
-        let html = "<body><div style='font-family:Arial; font-size:10px'>Most of what it says is in small letters.
+        let html = "<body><div style='font-family:Arial; font-size:12px'>Most of what it says is in small letters.
             <p style='font-size:20px; margin:0'>Not this</p><div style='height:100px'></div></div>";
         let clear = Look { paper: Paper::Clear([250, 250, 252]), ..LOOK };
         let mut page = open(html);
@@ -563,7 +648,10 @@ mod tests {
         assert!((page.zoom - 1.).abs() < 0.01 && page.as_read.is_none());
         page.look(clear.clone());
         page.lay_out().unwrap().unwrap();
-        assert!((page.zoom - 1.7).abs() < 0.01, "{}", page.zoom);
+        // Its small letters are as high as those of other text, whatever stands in for Arial here.
+        let (size, small) = page.usual.unwrap();
+        assert!((size - 12.).abs() < 0.01 && (3. ..9.).contains(&small), "{size} {small}");
+        assert!((page.zoom - READING.small / small).abs() < 0.01, "{} {small}", page.zoom);
         let body = |page: &Drawing| {
             let html = page.document.root_element();
             let body = html.children.iter().filter_map(|id| page.document.get_node(*id));
@@ -576,11 +664,30 @@ mod tests {
         page.look(Look { reading: Reading { font, line: 400., ..READING }, ..clear });
         page.lay_out().unwrap().unwrap();
         assert!((body(&page) - 400.).abs() < 3., "{}", body(&page));
+        assert!((page.zoom - READING.size / 12.).abs() < 0.01, "{}", page.zoom);
         // Large letters stay large.
         let mut page = open("<body><p style='font-size:30px'>Happy birthday!</p>");
         page.look(Look { paper: Paper::Clear([250, 250, 252]), ..LOOK });
         page.lay_out().unwrap().unwrap();
         assert!((page.zoom - 1.).abs() < 0.01, "{}", page.zoom);
+    }
+
+    #[test]
+    fn links_among_other_text_look_like_all_links() {
+        // A line in the color of the words is easier to find than the words.
+        let line = "display:block; border-top:60px solid";
+        let html = format!(
+            "<body style='margin:0'><a href='https://a.example' style='{line}'></a>
+            <a href='https://a.example' style='{line}; color:#336699'></a>"
+        );
+        let mut page = open(&html);
+        assert_eq!(colour(&mut page, &LOOK, 100, 30), [0, 0, 238]);
+        let look = Look { paper: Paper::Clear([250, 250, 252]), ..LOOK };
+        page.look(look.clone());
+        page.lay_out().unwrap().unwrap();
+        assert_eq!(colour(&mut page, &look, 100, 30), READING.link);
+        // The sender wanted this one.
+        assert_eq!(colour(&mut page, &look, 100, 90), [0x33, 0x66, 0x99]);
     }
 
     #[test]
@@ -622,7 +729,7 @@ mod tests {
         let at = |x: usize, y: usize| &pixels[(y * 600 + x) * 4..][..4];
         assert_eq!((at(300, 5)[3], at(300, 150)[3]), (0, 0));
         // It begins right at the side, and white on something else stays there.
-        assert_eq!((at(599, 75)[3], at(1, 75)), (255, &[252, 250, 250, 255][..]));
+        assert_eq!((at(599, 75)[3], at(1, 75)), (255, &[250, 250, 252, 255][..]));
         assert!(at(300, 75)[0] < 245, "{:?}", at(300, 75));
     }
 
@@ -646,8 +753,8 @@ mod tests {
 
     #[test]
     fn what_nobody_would_send_is_not_drawn() {
-        assert!(Drawing::new(&"<div>".repeat(5000)).is_none());
-        assert!(Drawing::new(&"<b>x</b>".repeat(MOST_NODES)).is_none());
+        assert!(Drawing::new(&"<div>".repeat(5000), &[]).is_none());
+        assert!(Drawing::new(&"<b>x</b>".repeat(MOST_NODES), &[]).is_none());
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use std::{
     ops::{Range, RangeInclusive},
-    path::{Path, PathBuf},
+    path::PathBuf,
     rc::Rc,
 };
 
@@ -11,15 +11,25 @@ use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Editor, EditorState, LineDecoration, LineDecorationProvider, Position, TabSize};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Div, Entity, Pixels, SharedString, Window, div, px};
-use hub_app::{Account, online};
-use hub_local::{CodeEditor, code_editor};
+use hub_app::{
+    Account, failure, online,
+    open::{open_elsewhere, reveal},
+};
+use hub_client::protocol::ai::computers::{Ask, FileThere};
 use hub_ui::{ActiveStyle, Button, Icon, Segmented, StyledText, open_beside};
+use hub_views::conversation::{
+    Step,
+    code::{Code, Given},
+    is_result,
+};
+use uuid::Uuid;
 
 use crate::{
-    code::{Code, Given},
-    json,
+    assistant::Assistant,
+    code, hands, json,
     model_input::Of,
-    talk::Step,
+    this_computer::{CodeEditor, code_editor},
+    workplace::Workplace,
 };
 
 /// Longer files are for other programs.
@@ -29,7 +39,7 @@ const LONGEST: u64 = 4 << 20;
 struct Exactly {
     given: Given,
     /// Everything that is long, one of them in view.
-    parts: Vec<(SharedString, Code, Entity<EditorState>)>,
+    parts: Vec<(String, Code, Entity<EditorState>)>,
     /// The file that it comes from, if it is one on this computer, and the line that matters.
     file: Option<(PathBuf, usize)>,
     /// Where the person can go on with it.
@@ -86,17 +96,31 @@ pub fn open(step: &Step, of: Option<Of>, window: &mut Window, cx: &mut App) {
 }
 
 /// Shows a file, and marks these lines of it. What is not a text is only shown where it is.
-pub fn open_file(file: PathBuf, lines: Option<RangeInclusive<usize>>, window: &mut Window, cx: &mut App) {
+pub fn open_file(
+    workplace: &Workplace,
+    path: &str,
+    lines: Option<RangeInclusive<usize>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(file) = workplace.here(path) else {
+        return open_from_another(workplace, path, lines, window, cx);
+    };
     let there = file.clone();
-    let read = cx.background_spawn(async move { text_of(&there).map(|text| (text, code_editor())) });
+    let read = cx.background_spawn(async move {
+        let is_short = std::fs::metadata(&there).is_ok_and(|about| about.len() <= LONGEST);
+        let data = is_short.then(|| std::fs::read(&there).ok()).flatten();
+        data.and_then(text_of).map(|text| (text, code_editor()))
+    });
     let window = window.window_handle();
     cx.spawn(async move |cx| {
         let text = read.await;
         let shown = window.update(cx, |_, window, cx| match text {
             Some((text, program)) => {
                 let line = lines.as_ref().map_or(1, |lines| *lines.start());
+                let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 let view = Exactly { file: Some((file, line)), program, ..Exactly::default() };
-                show_file(view, text, lines, window, cx);
+                show_file(view, name, text, lines, window, cx);
             }
             None => cx.reveal_path(&file),
         });
@@ -105,14 +129,67 @@ pub fn open_file(file: PathBuf, lines: Option<RangeInclusive<usize>>, window: &m
     .detach();
 }
 
-fn text_of(file: &Path) -> Option<String> {
-    let is_short = std::fs::metadata(file).is_ok_and(|about| about.len() <= LONGEST);
-    std::fs::read_to_string(file).ok().filter(|text| is_short && !text.contains('\0'))
+/// Opens what is made to be looked at in the program that this computer has for it.
+pub fn open_result(workplace: &Workplace, path: &str, window: &mut Window, cx: &mut App) {
+    match workplace.here(path) {
+        Some(file) => cx.open_with_system(&file),
+        None => open_from_another(workplace, path, None, window, cx),
+    }
 }
 
-fn show_file(view: Exactly, text: String, lines: Option<RangeInclusive<usize>>, window: &mut Window, cx: &mut App) {
-    let name = view.file.as_ref().and_then(|(file, _)| file.file_name()).unwrap_or_default();
-    let name = SharedString::from(name.to_string_lossy().into_owned());
+/// The same for a file on another computer. What is not a text gets a copy here.
+fn open_from_another(
+    workplace: &Workplace,
+    path: &str,
+    lines: Option<RangeInclusive<usize>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let ask = Ask::ReadFile { folder: workplace.folder.clone(), path: path.to_owned() };
+    let read = hands::ask::<FileThere>(workplace.computer, ask, cx);
+    let name = hands::name(path).to_string();
+    let opens = is_result(path);
+    let window = window.window_handle();
+    cx.spawn(async move |cx| {
+        let data = match read.await {
+            Ok(FileThere { data, .. }) => data.0,
+            Err(why) => return cx.update(|cx| say(why, cx)),
+        };
+        if !opens && let Some(text) = text_of(data.clone()) {
+            let view = Exactly::default();
+            let _ = window.update(cx, |_, window, cx| show_file(view, name, text, lines, window, cx));
+            return;
+        }
+        let id = Uuid::new_v4();
+        let write = async move |file| Ok(hub_disk::write(file, data).await?);
+        let copied = cx.update(|cx| match opens {
+            true => open_elsewhere(id, &name, write, cx),
+            false => reveal(id, &name, write, cx),
+        });
+        if let Err(error) = copied.await {
+            cx.update(|cx| say(failure(&error, cx), cx));
+        }
+    })
+    .detach();
+}
+
+fn say(why: SharedString, cx: &mut App) {
+    Assistant::listening(cx).update(cx, |assistant, cx| assistant.fails(why, cx));
+}
+
+fn text_of(data: Vec<u8>) -> Option<String> {
+    let is_short = data.len() as u64 <= LONGEST;
+    String::from_utf8(data).ok().filter(|text| is_short && !text.contains('\0'))
+}
+
+fn show_file(
+    view: Exactly,
+    name: String,
+    text: String,
+    lines: Option<RangeInclusive<usize>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let title = name.clone();
     let make = move |window: &mut Window, cx: &mut App| {
         let code = Code::file(&name, text);
@@ -124,7 +201,7 @@ fn show_file(view: Exactly, text: String, lines: Option<RangeInclusive<usize>>, 
                 state.create_line_decorations_collection(Rc::new(Marked(lines)), cx);
             });
         }
-        cx.new(|_| Exactly { parts: vec![(name, code, state)], ..view })
+        cx.new(|_| Exactly { parts: vec![(name.into(), code, state)], ..view })
     };
     open_beside(title, px(960.), make, window, cx);
 }
@@ -149,7 +226,7 @@ pub fn editor(code: &Code, window: &mut Window, cx: &mut App) -> Entity<EditorSt
         let state = state.tab_size(TabSize { tab_size: code.indentation(), hard_tabs: false });
         // Lines for each level of what a command prints would mean nothing.
         let state = state.indent_guides(code.language.is_some());
-        let mut state = state.default_value(code.text.clone());
+        let mut state = state.default_value(SharedString::from(code.text.clone()));
         if code.is_json() {
             state.set_highlighter_factory(json::highlighter(), cx);
         }
@@ -182,7 +259,7 @@ impl Render for Exactly {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pick = cx.entity().downgrade();
         let names = (self.parts.len() > 1).then(|| {
-            let names = self.parts.iter().map(|(name, ..)| name.clone()).collect();
+            let names = self.parts.iter().map(|(name, ..)| name.clone().into()).collect::<Vec<SharedString>>();
             Segmented::of("parts", names, self.shown, move |at, _, cx| {
                 let picked = pick.update(cx, |this, cx| {
                     (this.shown, this.is_copied) = (at, false);
@@ -203,9 +280,9 @@ impl Render for Exactly {
             Button::new("folder", "Show in folder").icon(Icon::Folder).on_click(move |_, _, cx| cx.reveal_path(&file))
         });
         let program = self.program.zip(self.file.clone()).map(|(program, (file, line))| {
-            Button::new("program", format!("Open in {}", program.name)).icon(Icon::Apart).on_click(move |_, _, cx| {
+            Button::new("program", format!("Open in {}", program.name())).icon(Icon::Apart).on_click(move |_, _, cx| {
                 if let Err(error) = program.open(&file, line) {
-                    tracing::warn!("{} couldn't be started: {error}", program.name);
+                    tracing::warn!("{} couldn't be started: {error}", program.name());
                     cx.reveal_path(&file);
                 }
             })
@@ -219,7 +296,7 @@ impl Render for Exactly {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .children(self.given.draw_values(cx))
+            .children(code::draw_values(&self.given, cx))
             .children(editor)
             .child(div().flex().items_center().justify_between().child(left).child(copy))
     }

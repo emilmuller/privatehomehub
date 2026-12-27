@@ -1,39 +1,44 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, FontWeight, SharedString, Window, div, linear_color_stop, linear_gradient, px, rgb,
-};
+use gpui_kit::{AnyElement, App, Context, FontWeight, Window, div, linear_color_stop, linear_gradient, px};
 use hub_app::{
-    About, Account, Line, LiveAbout, Loaded, Part, Reveals, Says, Section, choose_live, choose_to_reveal,
-    chosen_to_reveal, go_to, shows_live, tell_about, tells_about,
+    About, Line, LiveAbout, Part, Reveals, Says, Section, Seen, choose_live, choose_to_reveal, chosen_to_reveal,
+    shows_live, tell_about, tells_about,
 };
-use hub_client::protocol::StartByItself;
-use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Notice, Pictured, StyledText, Tone, high, logo, on_off, page, row, smooth,
-};
-
-use super::YOUR_HOME;
-use crate::start_by_itself;
+use hub_colors::Hue;
+use hub_ui::{ActiveStyle, Card, Icon, Link, Pictured, StyledText, high, logo, on_off, page, row};
 
 pub const NOTIFICATIONS: Section =
-    Section::new("notifications", "Notifications", Icon::Bell, |_, cx| cx.new(Notifications::new).into())
+    Section::new("notifications", "Notifications", Icon::Bell, |_, cx| cx.new(|_| Notifications).into())
+        .seen(Seen::App)
         .setting()
+        .also("mute, sounds, alerts, turn off sound, popups, stop bothering me, varsler")
         .parts(&[
+            Part::of(DO_NOT_DISTURB, Icon::Moon)
+                .also("quiet hours, quiet at night, focus, silent, sleep, stille, ikke forstyrr"),
             Part::of("Live activities", Icon::Named("live-activities")),
             Part::of("Show in notifications", Icon::Bell),
-            Part::of(START_WITH, Icon::Power),
         ]);
 
-/// What this computer tells about, and whether it does without anybody opening the app. How that looks and sounds, and
-/// quiet hours, are up to the system.
-struct Notifications {
-    /// Whether the app starts with the computer. Nothing if it cannot do that here.
-    starts: Option<bool>,
-    /// Whether the hub does, which matters if it is on the same computer. Only administrators can ask.
-    hub_starts: Loaded<Option<StartByItself>>,
-    trouble: Option<SharedString>,
-}
+const DO_NOT_DISTURB: &str = "Do not disturb";
 
-const START_WITH: &str = if cfg!(windows) { "Start with Windows" } else { "Start with the computer" };
+/// Who keeps notifications quiet at some times, and where somebody chooses these. Linux has no such place that all
+/// desktops share.
+const QUIET: (&str, Option<(&str, &str)>) = if cfg!(windows) {
+    (
+        "Windows can silence notifications at night or while you use an app in full screen. This app follows it, for calls too.",
+        Some(("Open Windows settings", "ms-settings:notifications")),
+    )
+} else if cfg!(target_os = "macos") {
+    (
+        "macOS can silence notifications at night or while you work. This app follows it.",
+        Some(("Open System Settings", "x-apple.systempreferences:com.apple.Focus-Settings.extension")),
+    )
+} else {
+    ("Your system can silence notifications at night or while you work. This app follows it.", None)
+};
+
+/// What this computer tells about. How that looks and sounds, and when it is quiet, are up to the system.
+struct Notifications;
 
 const KINDS: [(About, Icon, &str, &str); 7] = [
     (About::Messages, Icon::Named("messages"), "Messages", "New messages in chats that aren't open."),
@@ -44,7 +49,7 @@ const KINDS: [(About, Icon, &str, &str); 7] = [
         About::Attention,
         Icon::Warning,
         "Needs attention",
-        "Urgent items on Home. Smoke, gas, water and alarm warnings are always on.",
+        "Urgent items. Smoke, gas, water and alarm warnings are always on.",
     ),
     (About::Posts, Icon::Named("posts"), "Posts and comments", "New posts, and comments on yours."),
     (About::Homes, Icon::Named("homes"), "Other homes", "When a home connects or disconnects."),
@@ -60,7 +65,7 @@ const LIVE: [(LiveAbout, Icon, &str, &str); 4] = [
     ),
     (LiveAbout::Screenshots, Icon::Named("crop"), "Screenshots", "Send, save or ask about a screenshot you just took."),
     (LiveAbout::Codes, Icon::Named("key"), "Verification codes", "Copy codes from your email without opening it."),
-    (LiveAbout::Progress, Icon::Upload, "Uploads and imports", "Their progress while no window is open."),
+    (LiveAbout::Progress, Icon::Upload, "Uploads and imports", "Their progress."),
 ];
 
 const LIVE_IS: &str = if cfg!(target_os = "windows") {
@@ -74,62 +79,18 @@ const REVEALS: [(Reveals, &str); 3] =
     [(Reveals::Everything, "Name and content"), (Reveals::Name, "Name only"), (Reveals::Nothing, "No name or content")];
 
 const HIDDEN_ANYWAY: &str = if cfg!(windows) {
-    "Content is always hidden on the lock screen, and names too while you share your screen in a call."
+    "To reply to a message in its notification, choose Name and content. Content is always hidden on the lock screen, and names too while you share your screen in a call."
 } else {
     "Names and content are always hidden while you share your screen in a call."
 };
 
 impl Notifications {
-    fn new(cx: &mut Context<Self>) -> Self {
-        let Account { session, me } = cx.global::<Account>().clone();
-        if me.role.is_in_charge() && session.hub().is_here() {
-            Loaded::follow(
-                cx,
-                &["start-by-itself"],
-                |this: &mut Self| &mut this.hub_starts,
-                |session| async move { session.starts_by_itself().await },
-            );
-        }
-        let starts = start_by_itself::is_possible().then(start_by_itself::is_on);
-        Self { starts, hub_starts: Loaded::Loading, trouble: None }
-    }
-
-    fn start(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.trouble = None;
-        match start_by_itself::set(on) {
-            Ok(()) => self.starts = Some(on),
-            Err(error) => {
-                tracing::warn!(%error, "the app cannot start by itself");
-                let system = if cfg!(windows) { "Windows" } else { "the computer" };
-                self.trouble = Some(format!("Couldn't change this. Check the startup settings of {system}.").into());
-            }
-        }
-        cx.notify();
-    }
-
-    fn starting(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let turn = cx.listener(|this, on: &bool, _, cx| this.start(*on, cx));
-        let pick = on_off("starts", START_WITH, on, cx, move |on, window, cx| turn(&on, window, cx));
-        let place = if cfg!(windows) { "It runs in the system tray" } else { "It runs in the Dock" };
-        let line = row(
-            Icon::Power.size(px(24.)),
-            START_WITH,
-            format!("Get notifications without opening the app. {place}."),
-            vec![pick.into_any_element()],
-            true,
-            cx,
-        );
-        // Without its hub the app can wait as long as it likes.
-        let is_alone = on && self.hub_starts.ready().copied().flatten().is_some_and(|hub| !hub.on);
-        let hub = is_alone.then(|| {
-            let open = Button::new("hub", "Open settings").on_click(|_, _, cx| go_to(YOUR_HOME.id, cx));
-            div().px(px(16.)).pb(px(16.)).child(
-                Notice::new(Tone::Info, "Your hub doesn't start with this computer")
-                    .text("You won't get notifications until it runs.")
-                    .child(div().pt(px(10.)).flex().child(open)),
-            )
-        });
-        Card::new().flush().child(line).children(hub)
+    fn quiet(cx: &App) -> impl IntoElement + use<> {
+        let (words, place) = QUIET;
+        let open = place.map(|(name, url)| Link::new("quiet", name, move |_, _, cx: &mut App| cx.open_url(url)));
+        let icon = Icon::Moon.size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let open = open.into_iter().map(IntoElement::into_any_element).collect();
+        Card::new().flush().child(row(icon, DO_NOT_DISTURB, words, open, true, cx))
     }
 
     fn revealing(cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -158,8 +119,8 @@ impl Notifications {
 fn corner(line: &Line, cx: &App) -> impl IntoElement + use<> {
     let style = cx.style();
     let c = &style.colors;
-    let (from, to) = if style.dark { (0x24407a, 0x5b3f8c) } else { (0x9cc4ff, 0xd9c2ff) };
-    let sky = linear_gradient(135., linear_color_stop(rgb(from), 0.), linear_color_stop(rgb(to), 1.));
+    let of = |hue| c.on_pane(hub_ui::hue(hue, &style).opacity(0.42));
+    let sky = linear_gradient(135., linear_color_stop(of(Hue::Blue), 0.), linear_color_stop(of(Hue::Purple), 1.));
     let note = div()
         .w_full()
         .flex()
@@ -223,12 +184,8 @@ impl Render for Notifications {
             .gap(px(16.))
             .text_body(&style)
             .text_color(style.colors.text)
-            .child(
-                smooth("trouble")
-                    .in_gap(px(16.))
-                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
-            )
             .child(Card::new().flush().children(rows))
+            .child(Self::quiet(cx))
             .child(Self::revealing(cx))
             .child(
                 Card::new()
@@ -242,8 +199,7 @@ impl Render for Notifications {
                         cx,
                     ))
                     .children(live),
-            )
-            .children(self.starts.map(|on| self.starting(on, cx)));
+            );
         let words = "Choose what this computer notifies you about.";
         page("notifications", "Notifications", words, body, cx)
     }

@@ -3,8 +3,9 @@
 use anyhow::Context;
 use hub_client::{
     Session,
-    protocol::{Audience, Location, calendar::*},
+    protocol::{Audience, Location, ShowPlace, ShownIn, calendar::*},
 };
+use hub_colors::Hue;
 use jiff::{ToSpan, ZonedDateTime, civil::Date};
 use serde_json::json;
 use uuid::Uuid;
@@ -22,6 +23,7 @@ const FAMILY: Plans = &[
     (-1, "Plumber on Thursday 8:00-10:00"),
     (0, "Movie night on Saturday 19:30-22:00"),
     (0, "Boiler service on Tuesday 9:00-10:00"),
+    (1, "Babysitting with Selma on Saturday 17:00-23:00"),
     (1, "Lunch at Rose's place on Sunday 12:30-15:00"),
     (1, "Ice skating with Emma and Leo on Wednesday 14:00-16:00"),
     (2, "Photo day at the zoo on Saturday 10:00-15:00"),
@@ -54,6 +56,7 @@ const BOB_PERSONAL: Plans = &[
     (-20, "Run every Monday and Thursday 7:00-7:45"),
     (0, "Pick up Alice's present on Wednesday 16:45-17:30"),
     (1, "Doctor on Tuesday 10:30-11:00"),
+    (1, "Tennis with Erik on Thursday 18:00-19:30"),
     (2, "Guitar with Sam on Wednesday 20:00-22:00"),
 ];
 const ALICE_PERSONAL: Plans =
@@ -91,13 +94,13 @@ const ICONS: &[(&str, &str)] = &[
 pub async fn fill(family: &Family) -> anyhow::Result<()> {
     let (bob, alice) = (&family.bob, &family.alice);
     let home = named(bob, "Family").await?;
-    let kids = add(bob, Audience::Home, "Kids", "#F0803C", None, CalendarContent::Events).await?;
-    let work = add(alice, Audience::Home, "Alice's work", "#12A383", Some("💼"), CalendarContent::Events).await?;
+    let kids = add(bob, Audience::Home, "Kids", Hue::Orange, None, CalendarContent::Events).await?;
+    let work = add(alice, Audience::Home, "Alice's work", Hue::Mint, Some("💼"), CalendarContent::Events).await?;
     let sky = ["full-moon", "new-moon", "hanukkah", "eid-al-fitr", "easter-sunday", "lunar-new-year", "diwali"];
     let sky = CalendarContent::SpecialDays { days: sky.map(Into::into).into() };
-    add(bob, Audience::Home, "Moon and feasts", "#6D66E3", Some("🌙"), sky).await?;
+    add(bob, Audience::Home, "Moon and feasts", Hue::Indigo, Some("🌙"), sky).await?;
     let both = CalendarContent::Combined { calendars: vec![home, kids] };
-    add(bob, Audience::Home, "Family and kids", "#7A8794", None, both).await?;
+    add(bob, Audience::Home, "Family and kids", Hue::Gray, None, both).await?;
 
     weather(bob, "Weather", None).await?;
     // Where Alice was for work, and somewhere without any sun this time of the year.
@@ -125,15 +128,15 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
         longitude: 75.819,
         country: Some("IN".into()),
     };
-    bob.add_world_place(&jaipur).await?;
+    bob.show_location(&ShowPlace { place: jaipur, shown_in: ShownIn::CLOCK }).await?;
     let ready = |country: &str, region: Option<&str>, kind: Option<&str>| CalendarContent::Holidays {
         country: Some(country.into()),
         region: region.map(Into::into),
         kind: kind.map(Into::into),
     };
     let there = ready("IN", Some("RJ"), None);
-    add(bob, Audience::Home, "Holidays in Rajasthan", "#F0803C", Some("🇮🇳"), there).await?;
-    add(bob, Audience::Home, "Flag days", "#E5534B", Some("🇳🇴"), ready("NO", None, Some("flag-days"))).await?;
+    add(bob, Audience::Home, "Holidays in Rajasthan", Hue::Orange, Some("🇮🇳"), there).await?;
+    add(bob, Audience::Home, "Flag days", Hue::Red, Some("🇳🇴"), ready("NO", None, Some("flag-days"))).await?;
     to_do::fill(bob).await
 }
 
@@ -141,7 +144,7 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
 async fn weather(session: &Session, name: &str, place: Option<Location>) -> anyhow::Result<Uuid> {
     let options = place.map_or_else(|| json!({}), |place| json!({ "place": place }));
     let content = CalendarContent::Provided { by: "weather".into(), options };
-    add(session, Audience::Home, name, "#2F7FE0", Some("🌤"), content).await
+    add(session, Audience::Home, name, Hue::Cyan, Some("🌤"), content).await
 }
 
 pub async fn named(session: &Session, name: &str) -> anyhow::Result<Uuid> {
@@ -154,14 +157,14 @@ pub async fn add(
     session: &Session,
     audience: Audience,
     name: &str,
-    color: &str,
+    color: Hue,
     icon: Option<&str>,
     content: CalendarContent,
 ) -> anyhow::Result<Uuid> {
     let details = CalendarDetails {
         name: name.into(),
         description: String::new(),
-        color: color.into(),
+        color: color.hex().into(),
         icon: icon.map(Into::into),
         // The hub finds out from the name.
         people: vec![],
@@ -212,7 +215,7 @@ async fn write_down(session: &Session, calendar: Uuid, day: Date, text: &str, re
         status: EventStatus::Confirmed,
         reminders,
         people,
-        about: vec![],
+        guests: Some(draft.guests),
         meeting: None,
     };
     session.add_event(&event).await?;

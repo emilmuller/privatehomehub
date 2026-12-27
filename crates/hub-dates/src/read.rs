@@ -1,9 +1,12 @@
 //! Reads events the way people write them, such as `Swimming with Emma every Tuesday at 5pm until June`.
 
-use std::{ops::Range, sync::LazyLock};
+use std::{cmp::Reverse, ops::Range, sync::LazyLock};
 
-use hub_protocol::calendar::{
-    Anchor, DayRule, EventDraft, Meaning, MoonPhase, ReadText, Repeat, Shift, TextPart, When,
+use hub_protocol::{
+    Audience,
+    calendar::{
+        Anchor, DayRule, EventDraft, Guest, Meaning, MoonPhase, ReadText, Repeat, Shift, TaskRepeat, TextPart, When,
+    },
 };
 use jiff::{
     ToSpan,
@@ -17,11 +20,11 @@ use say_when::{
 use uuid::Uuid;
 
 use crate::{
-    Result,
+    Result, begin_rule,
     catalogue::{self, SpecialDay},
     describe, language, next, place,
     rewrite::{Piece, Rewritten},
-    rule_days, tidy_rule, time_zone,
+    rule_days, time_zone,
 };
 
 /// Someone who can be mentioned, and whose birthday can be.
@@ -30,6 +33,9 @@ pub struct KnownPerson {
     pub id: Uuid,
     pub name: String,
     pub birthday: Option<Date>,
+    /// Does not live here. There can be hundreds of them, so their first name alone says little: `with May` is one of
+    /// them, and `in May` is not.
+    pub is_contact: bool,
 }
 
 /// Phrases for things that happen many times a year, which no yearly rule covers.
@@ -45,13 +51,19 @@ const LONGEST: usize = 500;
 
 /// Never fails on what was typed: whatever is not understood stays in the title.
 pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft> {
+    read_event_on(None, typed, people)
+}
+
+/// The same for somebody who has chosen a day already, such as in a calendar. It is on that one unless the text says
+/// another.
+pub fn read_event_on(day: Option<Date>, typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft> {
     let zone = time_zone(&typed.time_zone)?;
     let today = typed.now.date();
     let text: String = typed.text.chars().take(LONGEST).collect();
 
     let mut rest = Rewritten::new(&text);
     rest.read_dates_in_figures();
-    language::translate(&mut rest, &names(people));
+    language::translate(&mut rest, &names(people, &text));
     if typed.clock_24 {
         rest.use_24_hours();
     }
@@ -81,13 +93,14 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
 
     let (mentions, mentioned) = mentions(rest.text(), people);
     // Something without a time is at the next full hour, which is what most calendars suggest.
-    let next_hour = typed.now.date().at(typed.now.hour(), 0, 0, 0).saturating_add(1.hour());
-    let suggested = from_now.as_ref().map_or(next_hour, |(_, start)| *start);
-    let mut context = EventContext::new(to_day(today), to_time(suggested.time()));
-    context.fallback_day = to_day(suggested.date());
+    let next_hour = today.at(typed.now.hour(), 0, 0, 0).saturating_add(1.hour());
+    let suggested = from_now.as_ref().map(|(_, start)| *start);
+    let mut context = EventContext::new(to_day(today), to_time(suggested.unwrap_or(next_hour).time()));
+    context.fallback_day = to_day(suggested.map(DateTime::date).or(day).unwrap_or(today));
     context.mentions = mentions;
     let mut found = reader.event(rest.text(), &context);
-    let invited = found.mentioned.iter().filter_map(|index| mentioned.get(*index).copied()).collect();
+    let invited = found.mentioned.iter().filter_map(|index| mentioned.get(*index).copied());
+    let (guests, invited): (Vec<_>, Vec<_>) = invited.partition(|person| person.is_contact);
     let place = place::find(rest.text(), &found.words).map(|place| {
         let name = text[rest.original(place.name)].to_owned();
         (rest.replace(place.whole, ""), name)
@@ -109,7 +122,16 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
         (Some(start), end) if !all_day => {
             let start = first.to_datetime(from_time(start));
             let end = end.map_or(start.saturating_add(1.hour()), |end| last.to_datetime(from_time(end)));
-            When::Times { start, end: end.max(start), time_zone: typed.time_zone.clone(), end_time_zone: None }
+            let end = end.max(start);
+            // A time without a day is the next one that comes, unless it is on right now.
+            let is_later = !found.read.day && suggested.is_none() && day.is_none() && end <= typed.now;
+            let days = i32::from(is_later).days();
+            When::Times {
+                start: start.saturating_add(days),
+                end: end.saturating_add(days),
+                time_zone: typed.time_zone.clone(),
+                end_time_zone: None,
+            }
         }
         _ => When::Days { first, last: last.max(first).max(end_of_feast(&special, first, &zone)) },
     };
@@ -133,7 +155,7 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
     // The day itself was read, but what repeats is some time before it, which can come sooner.
     let when = if moved.is_some() && repeat.is_some() { starting(&when, today) } else { when };
     // A repeat that cannot be worked out is not offered. The person can still set one by hand.
-    let (when, repeat) = match repeat.map(|repeat| tidy_rule(&when, &repeat, &zone)) {
+    let (when, repeat) = match repeat.map(|repeat| begin_rule(&when, &repeat, &zone)) {
         Some(Ok((when, repeat))) => (not_over(when, &repeat, typed.now, &zone), Some(repeat)),
         _ => (when, None),
     };
@@ -153,10 +175,75 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
         when,
         repeat,
         location: place.map(|(_, name)| name).unwrap_or_default(),
-        people: invited,
+        people: invited.into_iter().map(|person| person.id).collect(),
+        guests: guests.into_iter().map(guest).collect(),
         calendar: None,
         words,
     })
+}
+
+/// Reads a task the way people write it. What sets it apart from an event is that it can be due again some time after it was
+/// done: `Clean the filter 3 months after it was last done`.
+pub fn read_task(typed: &ReadText, people: &[KnownPerson]) -> Result<(EventDraft, Option<TaskRepeat>)> {
+    let Some((range, rule)) = after_completion(&typed.text) else {
+        let draft = read_event(typed, people)?;
+        let repeat = draft.repeat.clone().map(|repeat| TaskRepeat { repeat, after_done: false });
+        return Ok((draft, repeat));
+    };
+    // With as much room in its place, all other words stay where they were.
+    let mut rest = typed.clone();
+    rest.text.replace_range(range.clone(), &" ".repeat(range.len()));
+    let mut draft = read_event(&rest, people)?;
+    draft.repeat = None;
+    draft.repeats = None;
+    // An event without a time gets the next hour.
+    if !draft.words.iter().any(|word| word.meaning == Meaning::When) {
+        draft.when = When::Days { first: typed.now.date(), last: typed.now.date() };
+    }
+    draft.words.push(part(range, Meaning::Repeat));
+    draft.words.sort_by_key(|word| word.start);
+    Ok((draft, Some(TaskRepeat { repeat: Repeat::Rule { rule }, after_done: true })))
+}
+
+/// Finds `3 months after completion` or `every week after it was done`, in English and Norwegian.
+fn after_completion(text: &str) -> Option<(Range<usize>, String)> {
+    static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+        let numbers = format!("{}|{}|an?|en|ei|ett|et", NUMBERS.join("|"), NORWEGIAN_NUMBERS.join("|"));
+        let units = "days?|weeks?|months?|years?|dag(?:er|ar)?|uker?|veker?|måned(?:er)?|månad(?:er|ar)?|mnd|år";
+        let who = "it|this|that|I|we|they|someone|somebody|you|den|det|dette|jeg|vi|du|noen|man";
+        let done = "done|completed?|finish(?:ed)?|did|gjort|gjorde|gjør|ferdig|fullført|utført";
+        let after = format!(
+            r"completion|completing it|finishing it|doing it|fullføring|(?:(?:at|{who}|last|sist|being|is|was|has|have|been|got|er|ble|vart|var|har|blir|[a-z]+['\u{{2019}}](?:s|ve))\s+){{1,5}}(?:{done})(?:\s+(?:it|den|det|last|sist))*"
+        );
+        let pattern = format!(
+            r"(?i)\b(?:(?:every|each|hver|hvert|kvar|kvart)\s+)?(?:(\d{{1,3}}|{numbers})\s+)?({units})\s+(?:after|etter)\s+(?:{after})\b"
+        );
+        Regex::new(&pattern).expect("a valid pattern")
+    });
+    let found = PATTERN.captures(text)?;
+    let count = match found.get(1).map(|count| count.as_str().to_lowercase()) {
+        None => 1,
+        Some(count) => {
+            let named = |names: &[&str]| names.iter().position(|known| *known == count).map(|at| at as u32 + 2);
+            let named = named(&NUMBERS).or_else(|| named(&NORWEGIAN_NUMBERS));
+            named.or_else(|| count.parse().ok()).unwrap_or(1)
+        }
+    };
+    let unit = match found[2].to_lowercase().chars().next()? {
+        'd' => "DAILY",
+        'w' | 'u' | 'v' => "WEEKLY",
+        'm' => "MONTHLY",
+        _ => "YEARLY",
+    };
+    let every = if count > 1 { format!(";INTERVAL={count}") } else { String::new() };
+    (count > 0).then(|| (found.get(0).map_or(0..0, |whole| whole.range()), format!("FREQ={unit}{every}")))
+}
+
+const NORWEGIAN_NUMBERS: [&str; 11] = ["to", "tre", "fire", "fem", "seks", "sju", "åtte", "ni", "ti", "elleve", "tolv"];
+
+/// Who can see the contact is for whoever knows that to say.
+fn guest(person: &KnownPerson) -> Guest {
+    Guest::new(person.id, person.name.clone(), Audience::Private)
 }
 
 fn part(range: Range<usize>, meaning: Meaning) -> TextPart {
@@ -258,9 +345,11 @@ fn without_brackets(text: &mut Rewritten, reader: &Reader, today: Date) {
     });
 }
 
-/// Every part of the names people have, in lower case.
-fn names(people: &[KnownPerson]) -> Vec<String> {
-    people.iter().flat_map(|person| person.name.split_whitespace()).map(str::to_lowercase).collect()
+/// Every part of the names people have, in lower case. Of contacts only what is written in the text just like that: one of
+/// so many can be called like a day or a month.
+fn names(people: &[KnownPerson], text: &str) -> Vec<String> {
+    let parts = people.iter().flat_map(|person| person.name.split_whitespace().map(|part| (part, person.is_contact)));
+    parts.filter(|(part, is_contact)| !is_contact || text.contains(part)).map(|(part, _)| part.to_lowercase()).collect()
 }
 
 /// Finds `a week before each` in `Order flowers a week before each Mother's Day`.
@@ -309,24 +398,49 @@ fn meaning(role: WordRole) -> Meaning {
     }
 }
 
-/// People whose full name or first name is in the text. A first name two people share means neither of them.
-fn mentions(text: &str, people: &[KnownPerson]) -> (Vec<Mention>, Vec<Uuid>) {
+fn is_in_word(sign: char) -> bool {
+    sign.is_alphanumeric() || sign == '-'
+}
+
+/// Where these words are in a text, and not only a part of longer ones.
+fn places_of(words: &str, text: &str) -> Vec<usize> {
+    let is_whole = |at: &usize| {
+        let (before, after) = (&text[..*at], &text[*at + words.len()..]);
+        !before.ends_with(is_in_word) && !after.starts_with(is_in_word)
+    };
+    if words.is_empty() { vec![] } else { text.match_indices(words).map(|(at, _)| at).filter(is_whole).collect() }
+}
+
+/// Whether the next name is somebody to do it with, as after `lunch with Emma, Leo and`.
+fn is_with(before: &str, names: &[String]) -> bool {
+    let mut words = before.rsplit(|sign| !is_in_word(sign)).filter(|word| !word.is_empty());
+    words.find(|word| *word != "and" && !names.iter().any(|name| name == word)) == Some("with")
+}
+
+/// People whose full name or first name is in the text. A first name two people share means neither of them, but those who
+/// live here come before contacts.
+fn mentions<'a>(text: &str, people: &'a [KnownPerson]) -> (Vec<Mention>, Vec<&'a KnownPerson>) {
     let lower = text.to_lowercase();
-    let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric() && c != '-').collect();
     let first_name = |person: &KnownPerson| person.name.split_whitespace().next().unwrap_or_default().to_lowercase();
-    let mut found: Vec<(usize, Mention, Uuid)> = Vec::new();
+    let names = names(people, text);
+    let mut found: Vec<(Range<usize>, Mention, &KnownPerson)> = Vec::new();
     for person in people {
         let full = person.name.to_lowercase();
         let first = first_name(person);
-        let shared = people.iter().filter(|other| first_name(other) == first).count() > 1;
-        let written = if full.contains(' ') && lower.contains(&full) {
-            full
-        } else if !shared && !first.is_empty() && words.contains(&first.as_str()) {
-            first
-        } else {
-            continue;
+        let shares = |other: &&KnownPerson| (!other.is_contact || person.is_contact) && first_name(other) == first;
+        let shared = people.iter().filter(shares).count() > 1;
+        let written_out = places_of(&full, &lower);
+        // A company with its full name is where something is, and not who comes.
+        let written_out = written_out.into_iter().find(|at| !(person.is_contact && lower[..*at].ends_with("at ")));
+        let (at, written) = match written_out.filter(|_| full.contains(' ')) {
+            Some(at) => (at, full),
+            None if shared => continue,
+            None => {
+                let is_meant = |at: &usize| !person.is_contact || is_with(&lower[..*at], &names);
+                let Some(at) = places_of(&first, &lower).into_iter().find(is_meant) else { continue };
+                (at, first)
+            }
         };
-        let Some(at) = lower.find(&written) else { continue };
         // Lower case can have another length in a few languages. Then the name is only part of the title.
         let Some(original) = text.get(at..at + written.len()).filter(|part| part.to_lowercase() == written) else {
             continue;
@@ -336,10 +450,12 @@ fn mentions(text: &str, people: &[KnownPerson]) -> (Vec<Mention>, Vec<Uuid>) {
         if ["'s birthday", "\u{2019}s birthday", "'s bday"].iter().any(|word| after.starts_with(word)) {
             continue;
         }
-        found.push((at, Mention::new(original, original), person.id));
+        found.push((at..at + written.len(), Mention::new(original, original), person));
     }
-    found.sort_by_key(|(at, ..)| *at);
-    found.into_iter().map(|(_, mention, id)| (mention, id)).unzip()
+    // "Emma Berg" is not also the Emma who lives here.
+    found.sort_by_key(|(at, ..)| (at.start, Reverse(at.end)));
+    found.dedup_by(|(next, ..), (longer, ..)| next.end <= longer.end && next.len() < longer.len());
+    found.into_iter().map(|(_, mention, person)| (mention, person)).unzip()
 }
 
 fn birthdays(people: &[KnownPerson]) -> Vec<NamedDate> {

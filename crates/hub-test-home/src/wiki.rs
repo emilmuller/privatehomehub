@@ -9,12 +9,15 @@ use hub_client::{
     protocol::{
         Audience,
         search::Find,
-        wiki::{NewWikiMemo, SaveWikiPage, WikiPage},
+        wiki::{AppliesTo, NewInstruction, NewWikiMemo, SaveWikiPage, Topic, WikiPage},
     },
 };
 use serde_json::{Value, json};
 
-use crate::{family::Family, pretend_ai::Say};
+use crate::{
+    family::Family,
+    pretend_ai::{self, Say},
+};
 
 const SERVICE: &str = "Rune from Oslo Varme serviced the boiler on 14 October 2026 and wrote it into the record";
 const PENICILLIN: &str = "Emma is allergic to penicillin";
@@ -26,6 +29,26 @@ const SUNDAYS: &str = "I come for dinner on Sundays, and I have a key to the hou
 const CABIN: &str = "The cabin in Geilo has eight beds and no dishwasher, and Kari has the key";
 const STRAWBERRIES: &str = "Mia cannot have strawberries, she gets a rash";
 const COURSE: &str = "Alice has wished for a ceramics course since the summer";
+
+/// A program on the page about the boiler, which shows the newest reading.
+const GAUGE: &str = include_str!("programs/gauge.js");
+
+/// What Bob adds to the same page. The assistant has made the tables before.
+const BOILER_DATA: &str = "\
+The valve behind the white panel squeaks when it is cold. That is harmless.
+
+The next service is due on `= (max(day) + interval '1 year')::date from boiler_services where work = 'Service'`. \
+All of them together have cost NOK `= sum(cost) from boiler_services`.
+
+```live
+select day, work, done_by, cost from boiler_services order by day desc
+```
+
+## Pressure this winter
+
+```live line
+select day, bar from boiler_pressure order by day
+```";
 
 const BOILER_MANUAL: &str = "Boiler manual.pdf";
 const INSURANCE: &str = "Insurance 2026.pdf";
@@ -53,7 +76,8 @@ const PAGES: &[Page] = &[
         name: "Boiler",
         about: ("The heating boiler: pressure, error codes and service", BOILER_MANUAL, "Varmebo VK 24 heating boiler"),
         lines: &[
-            ("Varmebo VK 24, serial number VK24-118-60233.", BOILER_MANUAL, "Serial number: VK24-118-60233"),
+            ("- **Model:** Varmebo VK 24", BOILER_MANUAL, "Varmebo VK 24 heating boiler"),
+            ("- **Serial number:** VK24-118-60233", BOILER_MANUAL, "Serial number: VK24-118-60233"),
             ("## Pressure", "", ""),
             (
                 "- Between 1.2 and 1.8 bar when the heating is cold.",
@@ -95,7 +119,7 @@ const PAGES: &[Page] = &[
             ("- The excess is NOK 6 000 for each claim.", INSURANCE, "NOK 6 000 for each claim"),
             ("- Bicycles are covered up to NOK 15 000 each if they were locked.", INSURANCE, "if they were locked"),
             ("- Report damage within 14 days.", INSURANCE, "Report damage within 14 days"),
-            ("- Burst pipes, day and night: 800 00 417.", INSURANCE, "800 00 417"),
+            ("- **Burst pipes, day and night:** 800 00 417", INSURANCE, "800 00 417"),
         ],
         question: None,
     },
@@ -226,13 +250,52 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
     })
     .await?;
 
+    pretend_ai::ask(&family.bob, "Please keep track of the boiler: every service, and the pressure each week").await?;
     let boiler = page(&family.bob, "Boiler").await?;
-    let text =
-        format!("{}\n\nThe valve behind the white panel squeaks when it is cold. That is harmless.", boiler.text);
+    let text = format!("{}\n\n{BOILER_DATA}\n\n```live\n{GAUGE}```", boiler.text);
     save(&family.bob, &boiler, text).await?;
     let cabin = page(&family.alice, "Cabin in Geilo").await?;
     let text = format!("{}\n- Bring slippers, the floor in the bathroom is cold.", cabin.text);
-    save(&family.alice, &cabin, text).await
+    save(&family.alice, &cabin, text).await?;
+    for_the_parents(family).await?;
+    for (applies_to, text) in [
+        (AppliesTo::Everything, "Keep answers short, and use bullet points for lists."),
+        (AppliesTo::Everything, "I'm vegetarian. Suggest recipes without meat."),
+        (AppliesTo::Everything, "Every Sunday at six, help me plan the week's dinners."),
+        (Topic::mail().into(), "Put bills into the calendar on the day they are due."),
+        (Topic::mail().into(), "Don't notify me about parcels, the app of the carrier does that."),
+    ] {
+        family.bob.instruct(&NewInstruction { of: Audience::Private, applies_to, text: text.into() }).await?;
+    }
+    let text = "Always write down the technician, so that we can ask for the same one.".into();
+    let applies_to = Topic::table("boiler_services").into();
+    family.alice.instruct(&NewInstruction { of: Audience::Home, applies_to, text }).await?;
+    Ok(())
+}
+
+/// There is a page about Leo for everyone already. This one has what only his parents need to know.
+async fn for_the_parents(family: &Family) -> anyhow::Result<()> {
+    let circles = family.bob.circles().await?;
+    let parents = circles.iter().find(|circle| circle.name.as_deref() == Some("Parents"));
+    let Some(parents) = parents.map(|parents| Audience::Circle(parents.id)) else { return Ok(()) };
+    let page = SaveWikiPage {
+        of: parents,
+        id: None,
+        folder: "Family".into(),
+        name: "Leo Berg".into(),
+        about: "Health and school, for us only".into(),
+        always: false,
+        applies_to: None,
+        private: false,
+        text: "## Health\n- Two puffs of the blue inhaler before judo.\n- Next check of his asthma in March 2027.\n\n\
+               ## School\n- Talks to the school nurse on Thursdays. Ask him about it, he likes to tell."
+            .into(),
+        version: 0,
+        shown: vec![],
+        sources: vec![],
+    };
+    family.alice.save_wiki_page(&page).await?;
+    Ok(())
 }
 
 async fn until_none_is_missing(missing: impl AsyncFn() -> anyhow::Result<Vec<&'static str>>) -> anyhow::Result<()> {
@@ -263,6 +326,7 @@ async fn save(who: &Session, page: &WikiPage, text: String) -> anyhow::Result<()
         name: card.name.clone(),
         about: card.about.clone(),
         always: card.always,
+        applies_to: card.applies_to.clone(),
         private: false,
         text,
         version: *version,
@@ -301,7 +365,7 @@ pub fn keep(of: Audience, new: &str, results: &str, turn: usize) -> Say {
     let id = |source: &str| -> Option<String> {
         // Memos are listed with what is new, and documents were searched for.
         new.lines()
-            .find(|line| line.starts_with(&format!("- {}", source.to_lowercase())))
+            .find(|line| line.starts_with(&format!("- “{}”", source.to_lowercase())))
             .or_else(|| results.lines().find(|line| line.contains(&format!("“{source}”"))))
             .and_then(id_in)
     };

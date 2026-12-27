@@ -2,7 +2,6 @@
 
 use std::{
     collections::HashMap,
-    sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -16,12 +15,13 @@ use hub_live::To;
 use hub_protocol::{
     HubKey, ProblemCode, SignedIn as SignedInReply, clean_name,
     passkeys::{
-        NewPasskeyFinish, NewPasskeyStarted, Passkey, PasskeyLoginFinish, PasskeyLoginStarted, RP_ID, RP_NAME,
-        RenamePasskey, origin,
+        NewPasskeyFinish, NewPasskeyStarted, Passkey, PasskeyAnswer, PasskeyLoginFinish, PasskeyLoginStarted, RP_ID,
+        RP_NAME, RenamePasskey, origin,
     },
 };
 use hub_vault::{FoundPasskey, NewPasskey};
 use hub_web::{ApiError, SignedIn};
+use parking_lot::Mutex;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 use uuid::Uuid;
@@ -32,7 +32,7 @@ use webauthn_rs::{
 
 use crate::{
     app::App,
-    auth::{CheckedDevice, signed_in, slow_down},
+    auth::{CheckedDevice, With, signed_in, slow_down},
     live::PASSKEYS,
 };
 
@@ -76,7 +76,7 @@ impl<T> Default for Waiting<T> {
 
 impl<T> Waiting<T> {
     fn add(&self, one: T) -> Result<Uuid, ApiError> {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all = self.0.lock();
         all.retain(|_, (since, _)| since.elapsed() < PATIENCE);
         if all.len() >= 1_000 {
             return Err(slow_down());
@@ -87,13 +87,17 @@ impl<T> Waiting<T> {
     }
 
     fn take(&self, id: Uuid) -> Option<T> {
-        let one = self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+        let one = self.0.lock().remove(&id);
         one.filter(|(since, _)| since.elapsed() < PATIENCE).map(|(_, one)| one)
     }
 }
 
 fn no_passkey() -> ApiError {
     ApiError::new(ProblemCode::NoPasskey, "Your hub doesn't recognize this passkey. Sign in with your password")
+}
+
+fn too_late() -> ApiError {
+    ApiError::refused("That took too long. Try again")
 }
 
 /// What the library reads is in the words of browsers.
@@ -121,7 +125,7 @@ async fn start_new(State(app): State<App>, me: SignedIn) -> Result<Json<NewPassk
     Ok(Json(NewPasskeyStarted {
         id: app.passkeys.new.add((me.user_id, state))?,
         challenge: asked.public_key.challenge.into(),
-        person: me.person_id,
+        user: me.person_id.as_bytes().to_vec().into(),
         username,
         name,
         known: known.into_iter().map(|known| known.credential_id).collect(),
@@ -133,12 +137,7 @@ async fn finish_new(
     me: SignedIn,
     Json(body): Json<NewPasskeyFinish>,
 ) -> Result<Json<Passkey>, ApiError> {
-    let (_, state) = app
-        .passkeys
-        .new
-        .take(body.id)
-        .filter(|(user, _)| *user == me.user_id)
-        .ok_or_else(|| ApiError::refused("That took too long. Try again"))?;
+    let (_, state) = app.passkeys.new.take(body.id).filter(|(user, _)| *user == me.user_id).ok_or_else(too_late)?;
     let answer = in_its_words(json!({
         "id": body.credential_id,
         "rawId": body.credential_id,
@@ -187,12 +186,36 @@ async fn login_start(State(app): State<App>) -> Result<Json<PasskeyLoginStarted>
 
 async fn login_finish(
     State(app): State<App>,
+    With(kind): With,
     Json(body): Json<PasskeyLoginFinish>,
 ) -> Result<Json<SignedInReply>, ApiError> {
-    let state = app.passkeys.logins.take(body.login_id).ok_or_else(no_passkey)?;
-    let device = CheckedDevice::new(body.device)?;
+    let state = app.passkeys.logins.take(body.login_id).ok_or_else(too_late)?;
+    let device = CheckedDevice::new(body.answer.device.clone(), kind)?;
+    let owner = check(&app, state, body.answer).await?;
+    come_in(&app, owner, device.as_new()).await
+}
+
+/// Whether somebody who is signed in has a passkey of theirs at hand.
+pub(crate) async fn is_theirs(app: &App, me: &SignedIn, shown: PasskeyLoginFinish) -> Result<(), ApiError> {
+    let state = app.passkeys.logins.take(shown.login_id).ok_or_else(too_late)?;
+    let owner = check(app, state, shown.answer).await?;
+    app.live.tell(To::User(owner.user_id), PASSKEYS);
+    if owner.user_id == me.user_id { Ok(()) } else { Err(no_passkey()) }
+}
+
+/// Who has proven to have one of their passkeys here.
+struct Owner {
+    user_id: Uuid,
+    /// Locked with the secret of this passkey, and not with the password.
+    wrapped_account_key: Vec<u8>,
+}
+
+async fn check(app: &App, state: DiscoverableAuthentication, body: PasskeyAnswer) -> Result<Owner, ApiError> {
     let FoundPasskey { id, user_id, credential, wrapped_account_key } =
-        app.vault.passkey(body.person, &body.credential_id.0).await?.ok_or_else(no_passkey)?;
+        app.vault.passkey(body.person, &body.credential_id.0).await?.ok_or_else(|| {
+            tracing::info!("Somebody holds up a passkey that was removed or is for another home");
+            no_passkey()
+        })?;
     let mut credential: webauthn_rs::prelude::Passkey =
         serde_json::from_value(credential).map_err(ApiError::internal)?;
     let answer = in_its_words(json!({
@@ -212,9 +235,16 @@ async fn login_finish(
         })?;
     credential.update_credential(&result);
     app.vault.passkey_used(id, &serde_json::to_value(&credential).map_err(ApiError::internal)?).await?;
-    let token = app.vault.sign_in(user_id, device.as_new()).await?;
+    Ok(Owner { user_id, wrapped_account_key })
+}
+
+async fn come_in(
+    app: &App,
+    Owner { user_id, wrapped_account_key }: Owner,
+    device: hub_vault::NewDevice<'_>,
+) -> Result<Json<SignedInReply>, ApiError> {
+    let token = app.vault.sign_in(user_id, device).await?;
     app.live.tell(To::User(user_id), PASSKEYS);
-    let Json(reply) = signed_in(&app, token).await?;
-    // Locked with the secret of this passkey, and not with the password.
+    let Json(reply) = signed_in(app, token).await?;
     Ok(Json(SignedInReply { wrapped_account_key: wrapped_account_key.into(), ..reply }))
 }

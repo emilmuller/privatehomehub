@@ -2,17 +2,19 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::{
     TestHub,
     friends::{Friends, friends, until, upload},
-    hears, refusal,
+    hears, refusal, set_field,
 };
 use hub_client::{
     Error, Session,
     protocol::{
         Audience, ChangeFile, Destination, File, FileKind, NewAlbum, NewFolder, NewUpload, PreviewSize, ProblemCode,
         Replaces, UploadState,
-        about::Fact,
+        activity::{By, Filter, Item as ActivityItem},
         calendar::*,
         homes::{ALBUMS, Access, FILES, OtherHome, Received, SCREENS},
         screens::{Act, Doing, Item, Look, Part, Touch},
@@ -24,6 +26,17 @@ use uuid::Uuid;
 
 const HOME: &str = "Europe/Copenhagen";
 const PHOTO: &[u8] = include_bytes!("../../hub-media/tests/samples/placed.jpg");
+
+/// What a page of another home shows here. In the tests, that home has a newer version with something new everywhere
+/// ([`hub_conformance::newer`]), so the last part says that something is missing.
+fn of_newer_home(mut look: Look) -> Look {
+    let note = look.parts.pop();
+    assert!(
+        matches!(&note, Some(Part::Text { text, .. }) if text.starts_with("Some of this can't be shown")),
+        "{note:?}"
+    );
+    look
+}
 
 async fn add_calendar(session: &Session, name: &str, audience: Audience) -> Calendar {
     fill_calendar(session, name, audience, CalendarContent::Events).await
@@ -60,7 +73,7 @@ fn event(calendar: Uuid, title: &str, day: Date) -> EventDetails {
         status: EventStatus::Confirmed,
         reminders: vec![45],
         people: vec![],
-        about: vec![],
+        guests: None,
         meeting: None,
     }
 }
@@ -108,7 +121,14 @@ async fn change(session: &Session, id: Uuid, change: impl FnOnce(&mut EventDetai
     let event = session.event(id).await.unwrap();
     let mut details = event.details;
     change(&mut details);
-    let edit = EditEvent { version: event.version, scope: Scope::All, original: None, undo: None, details };
+    let edit = EditEvent {
+        version: event.version,
+        scope: Scope::All,
+        original: None,
+        undo: None,
+        details,
+        attachments: Default::default(),
+    };
     session.change_event(id, &edit).await.unwrap()
 }
 
@@ -235,6 +255,23 @@ async fn only_what_somebody_sees_can_be_shared() {
         calendars.iter().all(|calendar| calendar.details.name != "Plans").then_some(())
     })
     .await;
+
+    // Whoever restores something shares it again with those who saw it when it was deleted, and with nobody else.
+    let gone = async |name: &str| {
+        until("the end of it", || async {
+            let calendars = kari.calendars().await.unwrap();
+            calendars.iter().all(|calendar| calendar.details.name != name).then_some(())
+        })
+        .await;
+    };
+    for (calendar, name) in [(plans.id, "Plans"), (secret.id, "Surprises")] {
+        let deleted = anna.delete_calendar(calendar).await.unwrap().change;
+        gone(name).await;
+        anna.undo_change(deleted).await.unwrap();
+    }
+    let theirs = sees_calendar(kari, "Surprises").await;
+    has(kari, theirs.id, &["Balloons"]).await;
+    gone("Plans").await;
 
     // What another home shares goes when the connection ends.
     emil.end_home(*kari_home).await.unwrap();
@@ -391,6 +428,7 @@ async fn a_folder_of_one_home_is_open_to_another() {
             modified_at: None,
             replaces: Some(Replaces { file: file.id, content: was.into() }),
             history: None,
+            unsorted: false,
         };
         let mut file = tempfile::tempfile().unwrap();
         std::io::Write::write_all(&mut file, content).unwrap();
@@ -445,6 +483,14 @@ async fn a_folder_of_one_home_is_open_to_another() {
     .await;
     assert_eq!(&kari.content(only[0].id, 0..100).await.unwrap()[..], b"Nothing for Kari");
     assert!(kari.content(their_photo.id, 0..10).await.is_err());
+    // Restored, it is back there as well, and Kari can still change what is in it.
+    emil.bring_back(cabin.id).await.unwrap();
+    until("the folder again", || async {
+        let files = inside(kari, None).await;
+        let there = files.iter().find(|file| file.kind == FileKind::Folder && file.home.is_some())?;
+        there.home.as_ref().unwrap().can_edit.then_some(())
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -529,7 +575,7 @@ fn wishes(look: &Look) -> Vec<&str> {
 /// Presses what runs this action, as an app does.
 fn press(act: &Act) -> Touch {
     let Act::Run { action, with, .. } = act else { panic!("{act:?}") };
-    let doing = Doing { action: action.clone(), with: with.clone(), values: serde_json::Map::new() };
+    let doing = Doing { action: action.clone(), with: with.clone(), ..Doing::default() };
     Touch { act: Some(doing), ..Touch::default() }
 }
 
@@ -553,7 +599,7 @@ async fn a_page_the_assistant_built_is_live_in_both_homes() {
     let id = gets(kari, "Wishes").await.id;
     let page = kari.screens().await.unwrap().into_iter().find(|screen| screen.id == id).unwrap();
     assert!(page.page && page.home.as_ref().is_some_and(|home| !home.can_edit), "{page:?}");
-    let seen = kari.screen(id, &Touch::default()).await.unwrap();
+    let seen = of_newer_home(kari.screen(id, &Touch::default()).await.unwrap());
     assert_eq!((wishes(&seen), seen.parts.len()), (vec!["A kite"], 1), "{seen:?}");
     assert!(listed(&seen)[0].check.is_none());
     let tick = press(listed(&anna.screen(wish, &Touch::default()).await.unwrap())[0].check.as_ref().unwrap());
@@ -573,7 +619,7 @@ async fn a_page_the_assistant_built_is_live_in_both_homes() {
     assert_eq!(why(kari.screen(id, &add("")).await), "What is it?");
     let done = kari.screen(id, &add("A boat")).await.unwrap();
     assert_eq!(done.say.as_deref(), Some("Kari added A boat"));
-    assert_eq!(kari.screen(id, &tick).await.unwrap().parts.len(), 1);
+    assert_eq!(of_newer_home(kari.screen(id, &tick).await.unwrap()).parts.len(), 1);
     let here = anna.screen(wish, &Touch::default()).await.unwrap();
     assert_eq!((wishes(&here), listed(&here)[0].checked), (vec!["A kite", "A drum", "A boat"], Some(true)));
 
@@ -597,7 +643,7 @@ async fn a_page_that_shows_more_waits_for_a_new_yes() {
     emil.screen(wish, &add("A kite")).await.unwrap();
     emil.share_with_home(SCREENS, &wish.to_string(), *kari_home, Access::Edit).await.unwrap();
     let id = gets(kari, "Wishes").await.id;
-    let look = async || kari.screen(id, &Touch::default()).await.unwrap();
+    let look = async || of_newer_home(kari.screen(id, &Touch::default()).await.unwrap());
     let waits = |look: &Look| matches!(&look.parts[..], [Part::Empty { button: None, .. }]);
     assert_eq!(wishes(&look().await), ["A kite"]);
 
@@ -605,7 +651,7 @@ async fn a_page_that_shows_more_waits_for_a_new_yes() {
     build(hub, wish, &format!("{plain}, list(sql`select name from entities where kind = 'person'`.map(p => p.name))"))
         .await;
     assert!(waits(&look().await));
-    assert!(waits(&kari.screen(id, &add("A drum")).await.unwrap()), "nothing can be done there either");
+    assert!(waits(&of_newer_home(kari.screen(id, &add("A drum")).await.unwrap())), "nothing can be done there either");
     let sharing = emil.sharing(SCREENS, &wish.to_string()).await.unwrap();
     assert!(sharing.with[0].shows_more);
     emil.share_with_home(SCREENS, &wish.to_string(), *kari_home, Access::Edit).await.unwrap();
@@ -634,15 +680,7 @@ async fn details_about_people_never_leave_the_home() {
     let friends = friends().await;
     let Friends { hub, emil, kari, kari_home, .. } = &friends;
     let me = emil.me().await.unwrap().person.id;
-    let shoes = Fact {
-        id: Uuid::now_v7(),
-        audience: Audience::Home,
-        about: me,
-        name: "Shoe size".into(),
-        value: "44".into(),
-        category: String::new(),
-    };
-    emil.save_fact(&shoes).await.unwrap();
+    set_field(emil, me, Audience::Home, "Shoe size", "44").await;
     let wish = Uuid::now_v7();
     let item = wish.to_string();
     let plain = "list(things().map(t => t.name))";
@@ -653,7 +691,7 @@ async fn details_about_people_never_leave_the_home() {
     };
 
     // A page that shows them is for this home only, also if it is shared already.
-    let telling = format!("{plain}, list(sql`select value from facts`.map(f => f.value))");
+    let telling = format!("{plain}, list(sql`select shoe_size from people_details`.map(f => f.shoe_size))");
     build(hub, wish, &telling).await;
     refused(share().await);
     let sharing = emil.sharing(SCREENS, &item).await.unwrap();
@@ -661,9 +699,14 @@ async fn details_about_people_never_leave_the_home() {
     build(hub, wish, plain).await;
     share().await.unwrap();
     let id = gets(kari, "Wishes").await.id;
-    let look = async || kari.screen(id, &Touch::default()).await;
+    let look = async || kari.screen(id, &Touch::default()).await.map(of_newer_home);
     assert_eq!(look().await.unwrap().parts.len(), 1);
-    build(hub, wish, &format!("{plain}, list(sql(['select value from fac' + 'ts']).map(f => f.value))")).await;
+    build(
+        hub,
+        wish,
+        &format!("{plain}, list(sql(['select shoe_size from people_det' + 'ails']).map(f => f.shoe_size))"),
+    )
+    .await;
     for _ in 0..2 {
         assert!(matches!(&look().await.unwrap().parts[..], [Part::Empty { button: None, .. }]));
         // Agreeing to it changes nothing.
@@ -676,14 +719,115 @@ async fn details_about_people_never_leave_the_home() {
         .await;
 
     // A calendar can be made of anything, too.
-    let view = "create view calendar_facts as
-        select f.id, e.name || ' ' || f.value as title, current_date as day from facts f join entities e using (id)";
+    let view = "create view calendar_sizes as
+        select id, name || ' ' || shoe_size as title, current_date as day from people_details join entities using (id)";
     sqlx::raw_sql(view).execute(&mut hub.home().await).await.unwrap();
-    let content = CalendarContent::Live { view: "calendar_facts".into() };
+    let content = CalendarContent::Live { view: "calendar_sizes".into() };
     let live = fill_calendar(emil, "Details", Audience::Home, content).await;
     let content = CalendarContent::Combined { calendars: vec![live.id] };
     let both = fill_calendar(emil, "Everything", Audience::Home, content).await;
     for calendar in [live, both] {
         refused(emil.share_with_home("calendars", &calendar.id.to_string(), *kari_home, Access::Busy).await);
+    }
+}
+
+/// Waits for a line on the page Activity. The hub gathers what happens many times for a moment before it writes it.
+async fn reads(session: &Session, title: &str) -> ActivityItem {
+    for _ in 0..150 {
+        let all = session.activity(None, Filter::Everything).await.unwrap().items;
+        if let Some(found) = all.into_iter().find(|item| item.title == title) {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let all = session.activity(None, Filter::Everything).await.unwrap().items;
+    panic!("nobody reads “{title}” in {:?}", all.iter().map(|item| &item.title).collect::<Vec<_>>())
+}
+
+fn who(item: &ActivityItem) -> Option<&str> {
+    item.person.as_ref().map(|person| person.name.as_str())
+}
+
+/// What left the home, and where it went.
+fn sent(item: &ActivityItem) -> Vec<(&str, &str)> {
+    item.sent.iter().flatten().map(|sent| (sent.to.as_str(), sent.what.as_str())).collect()
+}
+
+#[tokio::test]
+async fn people_read_what_went_to_another_home() {
+    let friends = friends().await;
+    let Friends { emil, anna, kari, kari_home, .. } = &friends;
+    let ours = emil.hub().info().name.clone();
+    let name = "Kari's place";
+
+    // Connecting tells the other home something as well.
+    let connected = reads(emil, &format!("Connected with {name}")).await;
+    assert_eq!(
+        (connected.by, connected.reason.as_deref()),
+        (By::Hub, Some("Someone there accepted an invitation from Emil Müller"))
+    );
+    let introduction = "The name of this home, its address on the internet, and the version and features of its hub";
+    assert_eq!(sent(&connected), [(name, introduction)]);
+    let connected = reads(kari, &format!("Connected with {ours}")).await;
+    assert_eq!((connected.by, who(&connected)), (By::Person, Some("Kari")));
+
+    let football = add_calendar(emil, "Football", Audience::Home).await;
+    emil.share_with_home("calendars", &football.id.to_string(), *kari_home, Access::Edit).await.unwrap();
+    let shared = reads(anna, &format!("Shared the calendar Football with {name}")).await;
+    assert_eq!((shared.by, who(&shared), shared.audience), (By::Person, Some("Emil Müller"), Audience::Home));
+    assert_eq!(sent(&shared), [(name, "The calendar Football, to view and edit")]);
+
+    // Whom others see is something that people decide for themselves.
+    let me = anna.me().await.unwrap().person.id;
+    for (on, said) in [(true, "Became visible"), (false, "Stopped being visible")] {
+        anna.let_find(*kari_home, me, on).await.unwrap();
+        assert_eq!(who(&reads(emil, &format!("{said} to {name}")).await), Some("Anna"));
+    }
+
+    // What Anna keeps to herself is only in her own list.
+    let photo = upload(anna, Audience::Private, "placed.jpg", PHOTO).await;
+    let album = NewAlbum { space: Audience::Private, name: "Gifts".into() };
+    let album = anna.create_album(&album).await.unwrap();
+    anna.add_to_album(album.id, photo.id).await.unwrap();
+    anna.share_with_home(ALBUMS, &album.id.to_string(), *kari_home, Access::Read).await.unwrap();
+    let shared = reads(anna, &format!("Shared the album Gifts with {name}")).await;
+    assert_eq!((who(&shared), shared.audience), (Some("Anna"), Audience::Private));
+    let theirs = until("the photo", || async {
+        let albums = kari.albums().await.unwrap();
+        let album = albums.into_iter().find(|album| album.name == "Gifts")?;
+        kari.album(album.id, 0).await.unwrap().pop().filter(|photo| photo.has_preview)
+    })
+    .await;
+    // The same photo twice is one photo.
+    kari.preview(theirs.id, PreviewSize::Small).await.unwrap();
+    kari.preview(theirs.id, PreviewSize::Large).await.unwrap();
+
+    // Somebody there changes something here.
+    let calendar = sees_calendar(kari, "Football").await;
+    kari.add_event(&event(calendar.id, "Barbecue", date(2027, 5, 20))).await.unwrap();
+    has(emil, football.id, &["Barbecue"]).await;
+    let all = emil.activity(None, Filter::People).await.unwrap().items;
+    let added = all.iter().flat_map(|item| &item.changes);
+    let added = added.filter(|change| change.things.iter().any(|thing| thing.name == "Barbecue")).last().unwrap();
+    assert_eq!((&added.by, added.home.as_deref()), (&None, Some(name)));
+
+    let photos = reads(anna, &format!("Sent photos to {name}")).await;
+    assert_eq!((photos.by, photos.amount.as_ref().unwrap().number), (By::Hub, 1));
+    assert_eq!(sent(&photos), [(name, "Photos in the album Gifts, without the location")]);
+    let updates = reads(emil, &format!("Sent updates to {name}")).await;
+    assert!(sent(&updates).contains(&(name, "The calendar Football")), "{updates:?}");
+    let changes = reads(kari, &format!("Sent changes to {ours}")).await;
+    assert_eq!(sent(&changes), [(ours.as_str(), "Changes to the calendar Football")]);
+
+    emil.unshare_with_home("calendars", &football.id.to_string(), *kari_home).await.unwrap();
+    let stopped = reads(anna, &format!("Stopped sharing the calendar Football with {name}")).await;
+    assert_eq!((who(&stopped), sent(&stopped).len()), (Some("Emil Müller"), 0));
+    emil.end_home(*kari_home).await.unwrap();
+    assert_eq!(who(&reads(anna, &format!("Disconnected from {name}")).await), Some("Emil Müller"));
+    assert_eq!(reads(kari, &format!("{ours} disconnected")).await.by, By::Hub);
+
+    for session in [emil, kari] {
+        let all = session.activity(None, Filter::Everything).await.unwrap().items;
+        assert!(all.iter().all(|item| !format!("{item:?}").contains("Gifts")), "{all:?}");
     }
 }

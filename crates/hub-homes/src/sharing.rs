@@ -10,7 +10,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    sync::{Arc, PoisonError},
+    sync::Arc,
     time::Duration,
 };
 
@@ -18,9 +18,10 @@ use futures::future::BoxFuture;
 use hub_live::Changed;
 use hub_protocol::{
     Audience,
-    about::FACTS,
+    chats::POSITIONS,
     clean_name,
     homes::{Access, CONTACTS, HOMES, PEOPLE, SharedWith, Sharing, THINGS, WIKI},
+    known::is_name,
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -67,7 +68,8 @@ pub struct Thing {
 
 /// A part of the hub with things that people can share with other homes.
 pub trait Shareable: Send + Sync + 'static {
-    /// Always the same word, because the list of what is shared remembers it. Other homes hear of changes by it too.
+    /// Always the same word, because the list of what is shared remembers it. Other homes hear of changes by it too, and
+    /// know what kind of thing it is by the [`hub_protocol::homes::Feature`] with that name.
     fn area(&self) -> &'static str;
 
     /// What this is, if whoever asks can see it. Nothing that is gone or belongs to somebody else now stays shared.
@@ -78,9 +80,21 @@ pub trait Shareable: Send + Sync + 'static {
         Box::pin(async { Err(cannot_move()) })
     }
 
-    /// Whether things can be another one after a change of this topic, see `hub_live`.
-    fn concerns(&self, _topic: &str) -> bool {
-        true
+    /// Why whoever asks can't hide it from anyone who sees it now, if that is so. People read it before they choose, so
+    /// [`Shareable::show_to`] has to refuse it for the same reason.
+    fn why_stays<'a>(&'a self, _sharer: Sharer, _item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// What something is in, such as the albums of a photo, by area. Whoever sees one of them sees that as well.
+    fn around(&self, _sharer: Sharer, _id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<(String, Uuid)>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Whether things can be another one after a change of this topic, see `hub_live`. Nothing is when somebody moves, and
+    /// that happens every few seconds.
+    fn concerns(&self, topic: &str) -> bool {
+        topic != POSITIONS
     }
 }
 
@@ -104,9 +118,28 @@ impl Given {
     }
 }
 
-/// What nobody can share with another home, whatever shows it: details about people, such as a personal number or an
-/// illness. Whoever wants to tell somebody there has to do it themselves.
-const STAYS_HERE: &[&str] = &[FACTS];
+/// How far something reaches, whatever part of the hub keeps it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Extent {
+    /// Under which area people share the thing itself. `None` if they cannot.
+    pub itself: Option<(&'static str, Sharing)>,
+    /// What it is in and those who see it there, such as its calendar. The name is empty for what nobody can share by
+    /// itself.
+    pub around: Vec<Around>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Around {
+    pub area: String,
+    pub id: Uuid,
+    pub name: String,
+    pub with: Vec<SharedWith>,
+}
+
+/// What nobody can share with another home, whatever shows it: what was added about people and organizations.
+/// Whoever wants to tell somebody there has to do it themselves. Nothing but this is in these tables, see
+/// `hub_home::columns`.
+const STAYS_HERE: &[&str] = &["people_details", "organizations_details"];
 
 /// Whether something with these [`Thing::shows`] has to stay in this home.
 pub fn stays_here(shows: &[String]) -> bool {
@@ -118,7 +151,9 @@ impl Thing {
     fn why_not(&self, area: &str) -> Option<&'static str> {
         match self.ways.is_empty() {
             true if [CONTACTS, THINGS, WIKI].contains(&area) => Some("This can only be shared with people at home"),
-            _ if stays_here(&self.shows) => Some("Details about people can't be shared with other homes"),
+            _ if stays_here(&self.shows) => {
+                Some("Details about people and organizations can't be shared with other homes")
+            }
             true => Some("Only the home it belongs to can share this"),
             false => None,
         }
@@ -190,20 +225,27 @@ pub(crate) struct Gift {
     pub area: String,
     pub item: String,
     pub name: String,
+    #[serde(default)]
     pub icon: Option<String>,
+    /// Only for the screen. What it really allows is decided there, whenever somebody asks.
+    #[serde(default = "read")]
     pub access: Access,
+    #[serde(default)]
     pub by: Option<Uuid>,
     pub since: Timestamp,
 }
 
+fn read() -> Access {
+    Access::Read
+}
+
 impl Gift {
-    /// Nothing from another home is believed without a look at it.
+    /// Nothing from another home is believed without a look at it. What it is can be something that this hub does not know.
+    /// Then people hear that it is there.
     fn checked(mut self) -> Option<Self> {
         self.name = clean_name(&self.name).unwrap_or_else(|_| "Shared".into());
         self.icon = self.icon.filter(|icon| !icon.is_empty() && icon.len() <= 64);
-        let is_word = self.area.chars().all(|c| c.is_ascii_lowercase() || c == '_');
-        let is_fine = (1..=40).contains(&self.area.len()) && is_word && (1..=200).contains(&self.item.len());
-        is_fine.then_some(self)
+        (is_name(&self.area) && (1..=200).contains(&self.item.len())).then_some(self)
     }
 }
 
@@ -211,11 +253,11 @@ impl Homes {
     /// Everything that people can share. Until this is said, nothing is, and nothing is taken back either.
     pub fn offers(&self, all: Vec<Arc<dyn Shareable>>) {
         let all = all.into_iter().map(|kind| (kind.area(), kind)).collect();
-        *self.0.kinds.write().unwrap_or_else(PoisonError::into_inner) = all;
+        *self.0.kinds.write() = all;
     }
 
     fn kinds(&self) -> HashMap<&'static str, Arc<dyn Shareable>> {
-        self.0.kinds.read().unwrap_or_else(PoisonError::into_inner).clone()
+        self.0.kinds.read().clone()
     }
 
     async fn sharers(&self) -> Result<HashMap<Uuid, Sharer>> {
@@ -236,7 +278,55 @@ impl Homes {
 
     /// Something that this person could share, and the homes that see it already.
     pub async fn sharing(&self, account: Uuid, area: &str, item: &str) -> Result<Sharing> {
-        let thing = self.thing(account, area, item).await?;
+        let (kind, sharer) = self.who_shares(account, area).await?;
+        let thing = kind.thing(sharer, item).await?.ok_or(HomesError::NotFound)?;
+        self.sharing_of(&*kind, sharer, thing, item).await
+    }
+
+    /// Which of all the things that people can share this one is, and who sees it in other homes, also because of what it is
+    /// in. For whoever knows nothing but its id.
+    pub async fn how_far(&self, account: Uuid, id: Uuid) -> Result<Extent> {
+        let Some(sharer) = self.sharers().await?.remove(&account) else { return Err(HomesError::NotFound) };
+        let mut found = Extent::default();
+        let kinds = self.kinds();
+        for (area, kind) in &kinds {
+            // Anything at all is one of the things, so another area says more.
+            let is_better = found.itself.as_ref().is_none_or(|(known, _)| *known == THINGS);
+            if is_better && let Some(thing) = kind.thing(sharer, &id.to_string()).await? {
+                found.itself = Some((area, self.sharing_of(&**kind, sharer, thing, &id.to_string()).await?));
+            }
+            for (area, around) in kind.around(sharer, id).await? {
+                let item = around.to_string();
+                let with = self.shared_with(&area, &item).await?;
+                let name = match kinds.get(area.as_str()) {
+                    Some(kind) if !with.is_empty() => kind.thing(sharer, &item).await?.map(|thing| thing.name),
+                    _ => None,
+                };
+                found.around.push(Around { area, id: around, name: name.unwrap_or_default(), with });
+            }
+        }
+        Ok(found)
+    }
+
+    async fn sharing_of(&self, kind: &dyn Shareable, sharer: Sharer, thing: Thing, item: &str) -> Result<Sharing> {
+        let area = kind.area();
+        let why_stays = match thing.audience {
+            Audience::Private => None,
+            _ => kind.why_stays(sharer, item).await?,
+        };
+        let why_not = thing.why_not(area).map(str::to_owned);
+        let with = self.homes_that_see(area, item, &thing.shows).await?;
+        let Thing { name, ways, audience, can_move, .. } = thing;
+        let ways = if why_not.is_some() { vec![] } else { ways };
+        // Nobody is left to show it to.
+        let can_move = can_move && (audience != Audience::Home || why_stays.is_none());
+        let connected = self.connected().into_iter().map(|home| home.id);
+        let unsupported_by = connected.filter(|home| !self.knows(*home, area)).collect();
+        Ok(Sharing { name, audience, can_move, why_stays, ways, why_not, with, unsupported_by })
+    }
+
+    /// The homes that see something. `shows` is what it shows now, see [`Thing::shows`].
+    async fn homes_that_see(&self, area: &str, item: &str, shows: &[String]) -> Result<Vec<SharedWith>> {
         let (people, connected) = (self.sharers().await?, self.connected());
         let with = self.0.store.shares_of(area, item).await?.into_iter();
         let with = with.filter(|share| connected.iter().any(|home| home.id == share.home)).map(|share| SharedWith {
@@ -244,12 +334,14 @@ impl Homes {
             access: share.access.0,
             by: people.get(&share.by).map(|by| by.person),
             since: share.since.to_jiff(),
-            shows_more: !is_known(&share.shows, &thing.shows),
+            shows_more: !is_known(&share.shows, shows),
         });
-        let why_not = thing.why_not(area).map(str::to_owned);
-        let Thing { name, ways, audience, can_move, .. } = thing;
-        let ways = if why_not.is_some() { vec![] } else { ways };
-        Ok(Sharing { name, audience, can_move, ways, why_not, with: with.collect() })
+        Ok(with.collect())
+    }
+
+    /// The homes that see something which its part of the hub shares in its own way, such as a post.
+    pub async fn shared_with(&self, area: &str, item: &str) -> Result<Vec<SharedWith>> {
+        self.homes_that_see(area, item, &[]).await
     }
 
     /// Lets these people at home see something from now on, and nobody else. Other homes that see it go on doing so, as long
@@ -293,19 +385,6 @@ impl Homes {
         // An account that is gone cannot let anybody see anything.
         let by = self.sharers().await?.remove(&share.by);
         Ok(by.map(|by| Given { access: share.access.0, by, shows: share.shows }))
-    }
-
-    /// Everything of one area that a home may see, with what it may do there.
-    pub async fn all_given(&self, home: Uuid, area: &str) -> Result<Vec<(String, Given)>> {
-        let sharers = self.sharers().await?;
-        let shares = self.0.store.shares().await?.into_iter();
-        let shares = shares.filter(|share| share.home == home && share.area == area);
-        Ok(shares
-            .filter_map(|share| {
-                let given = Given { access: share.access.0, by: *sharers.get(&share.by)?, shows: share.shows };
-                Some((share.item, given))
-            })
-            .collect())
     }
 
     /// Everything of one area that any connected home may see.
@@ -413,7 +492,7 @@ impl Homes {
                 known.insert(of.clone(), thing);
             }
             let Some(thing) = known[&of].as_ref().filter(|thing| thing.why_not(area).is_none()) else {
-                self.stop_sharing(share.home, area, &share.item).await?;
+                self.stop_sharing_lost(share.home, area, &share.item).await?;
                 continue;
             };
             // Somebody else could have been allowed more than is possible now.
@@ -424,7 +503,8 @@ impl Homes {
             }
             let state = told.insert((share.home, area.to_owned(), share.item), thing.state.clone());
             let is_touched = topics.is_none_or(|topics| thing.shows.iter().any(|one| topics.contains(one.as_str())));
-            if state.is_some_and(|state| state != thing.state || is_touched && !thing.shows.is_empty()) {
+            // The first time, nobody knows how it was when the other home asked for it.
+            if state.as_ref() != Some(&thing.state) || is_touched && !thing.shows.is_empty() {
                 self.tell(share.home, area);
             }
         }
@@ -465,8 +545,7 @@ impl Homes {
     }
 
     async fn try_learn_shared(&self, home: Uuid) -> Result<()> {
-        let mut gifts: Vec<Gift> = self.get(home, "/shared").await?;
-        gifts.truncate(MOST_THINGS);
+        let gifts: Vec<Gift> = self.list(home, "/shared", MOST_THINGS).await?;
         let gifts: Vec<Gift> = gifts.into_iter().filter_map(Gift::checked).collect();
         if self.0.store.learn_received(home, &gifts).await? {
             self.changed();

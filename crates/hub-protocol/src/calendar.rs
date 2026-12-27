@@ -7,8 +7,9 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    Audience, Location,
-    accounts::{Account, Service},
+    Audience,
+    accounts::Service,
+    attachments::{Attachable, ChangeAttachments},
     homes::Access,
     sky::SkyScene,
 };
@@ -32,7 +33,7 @@ pub struct CalendarDetails {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    /// Such as `#3F7AE0`. Apps adjust it to their light and dark looks.
+    /// Such as `#0088FF`, best one of [`COLORS`](crate::colors::COLORS). Apps adjust it to their light and dark looks.
     pub color: String,
     /// One emoji, such as `⚽`, that stands for its events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -146,10 +147,9 @@ pub enum FoundCalendar {
     Account { service: Service, username: String },
 }
 
-/// The calendars in an account at another service.
+/// The calendars in an account at another service, as they are there right now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountCalendars {
-    pub account: Account,
     pub calendars: Vec<OutsideCalendar>,
     /// Why nobody can say what is in there right now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -389,6 +389,34 @@ pub struct Participant {
     pub reply: Reply,
 }
 
+/// A contact who comes to an event. Only those who can see both get to know it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Guest {
+    pub contact: Uuid,
+    /// The hub fills in what they are called and who can see the contact.
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "nobody_else")]
+    pub audience: Audience,
+    /// What they said about coming. Nothing if nobody has asked them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<Reply>,
+    /// The person who has invited them by mail, and who gets the answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invited_by: Option<Uuid>,
+}
+
+impl Guest {
+    /// Nobody has asked them yet.
+    pub fn new(contact: Uuid, name: impl Into<String>, audience: Audience) -> Self {
+        Self { contact, name: name.into(), audience, reply: None, invited_by: None }
+    }
+}
+
+fn nobody_else() -> Audience {
+    Audience::Private
+}
+
 /// Everything about an event that people can change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventDetails {
@@ -417,9 +445,10 @@ pub struct EventDetails {
     pub reminders: Vec<i32>,
     #[serde(default)]
     pub people: Vec<Participant>,
-    /// Anything else in the hub it has to do with: a person, a photo, a list.
-    #[serde(default)]
-    pub about: Vec<Uuid>,
+    /// Contacts who come as well, out of those that whoever asks can see. Without a list, whoever is there already stays,
+    /// and so does everybody whom they cannot see.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guests: Option<Vec<Guest>>,
     /// The chat in which people have a video meeting about it. Whoever is not in that chat needs its meeting link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meeting: Option<Uuid>,
@@ -477,9 +506,27 @@ pub struct EditEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<Uuid>,
     pub details: EventDetails,
+    /// Belongs to the same change, and to the same occurrences.
+    #[serde(default, skip_serializing_if = "ChangeAttachments::is_empty")]
+    pub attachments: ChangeAttachments,
 }
 
+/// An event to add, with what is attached to it from the start.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewEvent {
+    #[serde(flatten)]
+    pub details: EventDetails,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachable>,
+}
+
+impl From<EventDetails> for NewEvent {
+    fn from(details: EventDetails) -> Self {
+        Self { details, attachments: Vec::new() }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DeleteEvent {
     #[serde(default)]
     pub scope: Scope,
@@ -537,6 +584,9 @@ pub struct Occurrence {
     pub status: EventStatus,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub people: Vec<Participant>,
+    /// See [`EventDetails::guests`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guests: Vec<Guest>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reminders: Vec<i32>,
     /// See [`EventDetails::meeting`].
@@ -556,6 +606,12 @@ impl Occurrence {
             Some(calendar) if calendar.audience == Audience::Private && self.look.is_happening() => vec![me],
             _ => vec![],
         }
+    }
+
+    /// Who can see it. In a calendar for everyone at home there can be something that only one of them knows, see
+    /// [`Self::audience`]. Without the calendar it counts as private.
+    pub fn seen_by(&self, calendar: Option<&Calendar>) -> Audience {
+        self.audience.or(calendar.map(|calendar| calendar.audience)).unwrap_or(Audience::Private)
     }
 }
 
@@ -604,17 +660,6 @@ impl Look {
     pub fn is_happening(&self) -> bool {
         matches!(self, Self::Event | Self::Task { .. })
     }
-}
-
-/// A place elsewhere whose time and daylight somebody sees next to their own hours.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct WorldPlace {
-    pub id: Uuid,
-    /// Such as `Jaipur`.
-    pub name: String,
-    pub location: Location,
-    /// Such as `Asia/Kolkata`.
-    pub time_zone: String,
 }
 
 /// A part of the hub that can fill a calendar, and what there is to choose about it.
@@ -724,6 +769,9 @@ pub struct EventDraft {
     pub location: String,
     /// People of the family who were mentioned.
     pub people: Vec<Uuid>,
+    /// And contacts, if the text says that something is with them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guests: Vec<Guest>,
     /// Where events like this one went before, if that is clear.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub calendar: Option<Uuid>,
@@ -747,21 +795,6 @@ pub enum Meaning {
     When,
     Repeat,
     Place,
-}
-
-/// Shows what a repeat would do before it is saved.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PreviewRepeat {
-    pub when: When,
-    pub repeat: Repeat,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RepeatPreview {
-    /// Such as `Every full moon` or `Every Tuesday`.
-    pub description: String,
-    /// The first few times it happens.
-    pub next: Vec<When>,
 }
 
 /// A day in the catalogue: a feast, a moon phase, the start of summer.

@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, Window, div, px};
-use hub_app::{Part, Section, app_id};
+use hub_app::{Part, Section, Seen, app_id};
 use hub_sync::{
     drive::{Drive, Going, Now},
     engine::{Gone, Why},
@@ -11,8 +11,14 @@ use crate::drives::{self, Drives};
 
 pub const FILES_HERE: Section =
     Section::new("files-here", "File Explorer", Icon::Folder, |_, cx| cx.new(FilesHere::new).into())
+        .seen(Seen::App)
         .setting()
-        .parts(&[Part::of("Show in File Explorer", Icon::Folder), Part::of("Available offline", Icon::Folder)])
+        .also("google drive, dropbox, onedrive, sync folder, hub drive, filutforsker")
+        .parts(&[
+            Part::of("Show in File Explorer", Icon::Folder),
+            Part::of("Available offline", Icon::Folder),
+            Part::of("Show in “Send to”", Icon::Folder),
+        ])
         .if_possible(Drive::IS_POSSIBLE);
 
 /// The folder in which somebody finds the files of the hub next to everything else on their computer.
@@ -124,12 +130,12 @@ impl FilesHere {
                 .primary()
                 .on_click(|_, _, cx| drives::with_mine(cx, Drive::bring_them_back))
                 .into_any_element(),
-            Button::new("delete", "Delete for everyone")
+            Button::new("delete", "Delete everywhere")
                 .kind(Kind::Danger)
                 .on_click(|_, _, cx| drives::with_mine(cx, Drive::delete_them))
                 .into_any_element(),
         ];
-        let words = "They were deleted from the folder. They stay on the hub until you decide.";
+        let words = "They were deleted from the folder. They stay on the hub, for everyone who can see them, until you decide.";
         let title = format!("{} were deleted", drives::how_much(gone));
         Card::new().flush().child(row(Icon::Delete.size(px(24.)), title, words, actions, true, cx))
     }

@@ -11,7 +11,8 @@
 
 use std::{env, ffi::OsStr, fs, path::PathBuf, thread};
 
-use hub_sound::{Cleaner, FRAME, Frame, RATE, SILENCE, Timeline};
+use hub_extras::Extra;
+use hub_sound::{Cleaner, FRAME, Frame, Noise, RATE, SILENCE, Timeline};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -74,7 +75,9 @@ impl Try {
         let mut played =
             self.device(&read(speakers.join(name))?, 1. + self.drift / 1e6, &mut chance).into_iter().peekable();
 
-        let (mut cleaner, mut timeline) = (Cleaner::new()?, Timeline::default());
+        let (mut cleaner, mut timeline) = (Cleaner::new(), Timeline::default());
+        let filter = Extra::NOISE_CANCELLATION.files().ok_or("no filter")?;
+        cleaner.filter_with(Noise::new(filter.read("noise.onnx")?)?);
         let (mut voices, mut plain) = (Vec::new(), Vec::new());
         for heard in heard {
             while let Some(played) = played.next_if(|played| played.came <= heard.came) {

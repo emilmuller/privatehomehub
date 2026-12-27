@@ -3,35 +3,46 @@
 //! PostgreSQL decides what is possible: the connection has the role of the database it is for. What is checked here
 //! only prevents accidents.
 
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::{BTreeSet, HashMap},
+    time::Duration,
+};
 
 use hub_home::{
     Draft, Home,
+    columns::{details_of, gets_columns},
     reads::tables_in,
     sql::{self, Done, Trouble, check, is_disconnect, is_hard_to_undo, readable, starts_with},
-    undo::{self, Recorded},
+    undo::{self, NewTable, Recorded},
 };
 use hub_protocol::{
     Audience,
     ai::{Area, Preview, WaitsFor},
+    wiki_data::{LiveBlock, live_values},
 };
-use hub_screens::{Reach, ScreenError, Viewer, Watch};
+use hub_screens::{Asked, Broken, OnPage, Reach, ScreenError, Viewer, Watch};
+use hub_wiki::{Grounds, WikiError};
+use hub_words::{listed, shortened};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
+use serde_json::{Map, Value};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
 use super::{
-    Failure, Job, NOTHING_YET, Output, Place, Request, Shown, Spot, Work,
+    Exactly, Failure, Job, NOTHING_YET, Output, Place, Request, Shown, Spot, Work,
     elsewhere::{Elsewhere, Reached},
-    first_words, news, reaching_homes, screen, sharing,
+    news,
+    page::{self, SourceInput},
+    reaching_homes, screen, sharing,
 };
 use crate::{
     account::Space,
-    context,
-    groups::listed,
+    backs::Back,
+    clock, context,
+    notes::{self, Used},
+    presses::Presses,
     previews::{Planned, consequences},
     secrecy::Secrecy,
-    unasked::Back,
 };
 
 /// A program that needs longer than this is better off as several small ones.
@@ -52,6 +63,8 @@ const GROUPS: &str = "groups";
 /// Looks at the shape of a database: its tables, columns and what they are for.
 #[derive(Deserialize, JsonSchema)]
 pub struct DescribeInput {
+    /// home, private, or the names of the people and groups who share it.
+    #[schemars(with = "String")]
     database: Place,
     /// Only these tables. All of them when left out.
     #[serde(default)]
@@ -64,8 +77,8 @@ impl Job for DescribeData {
     type Input = DescribeInput;
     const NAME: &'static str = "describe_data";
     const ABOUT: &'static str = "Shows the tables of a database with their columns, rules, comments and number of \
-        rows. You usually know the shape already from the start of the conversation. Use this when something is \
-        missing there, and name the tables. The database “groups” lists the groups that the person is in instead.";
+        rows. You usually know the shape from the start of the conversation. Use this for what is missing there, \
+        and name the tables. The database “groups” lists the groups that the person is in instead.";
 
     fn title(input: &Self::Input) -> String {
         match &input.database {
@@ -90,8 +103,23 @@ impl Job for DescribeData {
             None => context::map(tables, MOST_OF_A_SHAPE),
         };
         // Names and comments can say as much as the data itself.
-        Ok(Output::new(text, database))
+        let output = Output::new(text, database);
+        let Some(names) = wanted else { return Ok(output) };
+        let notes = notes::all_about(work, Used::Tables(database, &names.join(" "))).await?;
+        Ok(match notes {
+            Some(notes) => notes.before(work, output),
+            None => output,
+        })
     }
+}
+
+/// The tables that people and the AI made, by name.
+pub async fn tables(space: &Space) -> Result<BTreeSet<String>, Trouble> {
+    const TABLES: &str = "select relname::text from pg_class
+        where relnamespace = 'public'::regnamespace and relkind in ('r', 'v', 'm', 'p')
+            and relname not in ('pages', 'screens', 'customizations') and relname !~ '_migrations$'";
+    let mut connection = sql::connect(&space.home, LONGEST_STATEMENT, "UTC").await?;
+    Ok(sqlx::query_scalar(TABLES).fetch_all(&mut *connection).await?.into_iter().collect())
 }
 
 /// Every table with its columns, rules and comments, straight from the database, so it cannot be out of date.
@@ -122,6 +150,8 @@ pub async fn shape(space: &Space, only: Option<&[String]>, count: bool) -> Resul
 
 #[derive(Deserialize, JsonSchema)]
 pub struct QueryInput {
+    /// home, private, or the names of the people and groups who share it.
+    #[schemars(with = "String")]
     database: Place,
     /// One PostgreSQL query that returns rows, without a semicolon.
     sql: String,
@@ -142,7 +172,11 @@ impl Job for Query {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let Spot::There(database) = input.database.find(&work.account).await? else { return Ok(NOTHING_YET.into()) };
         let text = look(&work.account.space(database).await?, &input.sql, &work.account.time_zone().await?).await?;
-        Ok(Output::new(text, database))
+        let output = Output::new(text, database);
+        Ok(match notes::about(work, Used::Tables(database, &input.sql)).await? {
+            Some(notes) => notes.before(work, output),
+            None => output,
+        })
     }
 }
 
@@ -175,27 +209,44 @@ async fn rows(space: &Space, statement: &str, zone: &str) -> Result<Vec<String>,
 #[derive(Deserialize, JsonSchema)]
 pub struct ChangeInput {
     database: Place,
-    /// What this does, in a few words the person understands, such as "Add a book to the reading list".
+    /// What this does, in a few words the person understands, such as "Add a book to the reading list". For a new table, say
+    /// what it is for.
     summary: String,
-    /// PostgreSQL statements with a semicolon after each, without BEGIN or COMMIT. Either all of them take effect or none.
+    /// PostgreSQL statements with a semicolon after each, without BEGIN or COMMIT. All of them take effect, or none.
     #[serde(deserialize_with = "statements")]
     #[schemars(with = "String")]
     statements: Vec<String>,
+    /// What the new values rest on, if you have read them somewhere. Not for what the person has just told you or what you
+    /// worked out yourself.
+    #[serde(default)]
+    sources: Vec<SourceInput>,
+    /// The page and the numbers of its lines, if these become rows, so that each fact stays in one place.
+    #[serde(default)]
+    from_page: Option<FromPage>,
     #[serde(default)]
     mode: Mode,
+}
+
+// Lines of a page that become rows. What they rest on counts for the rows. The model would read this as well with `///`.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct FromPage {
+    page: String,
+    lines: Vec<u32>,
+    /// What stands there instead: a block that shows the rows, such as "```live\nselect day, paid from boiler_services order
+    /// by day desc\n```".
+    instead: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
-    /// Makes the change. The result also says what it leads to, such as that nobody is free to pick up a child.
+    /// Makes the change. The result also says what it leads to.
     #[default]
     Now,
-    /// Changes nothing, and tells you what it would lead to. Try several ways out like this to find one that works.
+    /// Changes nothing, and says what it would lead to. Try several ways out like this to find one that works.
     Try,
     /// Shows the person what would change and what it leads to. It only happens if they choose Apply. For a change that
-    /// affects several things or people, that causes a problem, or that they want to see first. Not for small things that
-    /// they have asked for.
+    /// affects several things or people, causes a problem, or that they want to see first.
     Preview,
 }
 
@@ -219,16 +270,14 @@ pub struct ChangeData;
 impl Job for ChangeData {
     type Input = ChangeInput;
     const NAME: &'static str = "change_data";
-    const ABOUT: &'static str = "Changes data or the shape of a database with SQL (PostgreSQL). You may create \
-        tables, columns, views, functions and anything else that is useful. The hub makes a restore point before \
-        changes that are hard to undo. Add RETURNING to see the changed rows, and RETURNING * when you delete, so \
-        that you could put them back.";
+    const ABOUT: &'static str = "Changes data or the shape of a database with SQL (PostgreSQL). The hub makes a \
+        restore point before changes that are hard to undo. Add RETURNING to see the changed rows.";
     const CHANGES: bool = true;
     const UNASKED: Option<Area> = Some(Area::Plans);
 
     fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
         let shape = input.statements.iter().find(|statement| !undo::can_undo(statement))?;
-        Some(format!("Only rows and new tables can be undone, and not “{}”", first_words(shape, 60)))
+        Some(format!("Only rows and new tables can be undone, and not “{}”", shortened(shape, 60)))
     }
 
     fn title(input: &Self::Input) -> String {
@@ -239,7 +288,11 @@ impl Job for ChangeData {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        change_of(work, input).await?.permission(work).await
+        let change = change_of(work, input).await?;
+        if let Spot::There(database) = change.spot {
+            notes::before_a_change(work, Used::Tables(database, &input.statements.join("\n"))).await?;
+        }
+        change.permission(work).await
     }
 
     async fn preview(work: &Work, input: &Self::Input) -> Result<Option<Shown>, Failure> {
@@ -247,7 +300,33 @@ impl Job for ChangeData {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        change_of(work, &input).await?.run(work).await
+        let change = change_of(work, &input).await?;
+        let (spot, sql, is_made) = (change.spot.clone(), input.statements.join("\n"), change.mode == Mode::Now);
+        if is_made && let Some(from) = &input.from_page {
+            is_a_block(&from.instead)?;
+        }
+        let mut output = change.run(work).await?;
+        let Spot::There(database) = spot else { return Ok(output) };
+        if is_made && let Some(from) = input.from_page {
+            let written =
+                page::show_instead(work, input.database.clone(), from.page, &from.lines, from.instead, input.summary);
+            output.text += &match written.await {
+                Ok(page) => format!("\nThe page shows them now. {}", page.text),
+                Err(Failure(why)) => format!(
+                    "\nThe rows are there. The page still has the lines, so correct this and change it with write_page: {why}"
+                ),
+            };
+        }
+        // Only another shape can leave a page behind.
+        if is_made && input.statements.iter().any(|statement| !undo::can_undo(statement)) {
+            if let Some(line) = notes::left_behind(work, database).await? {
+                output.text += &format!("\n{line}");
+            }
+        }
+        Ok(match notes::about(work, Used::Tables(database, &sql)).await? {
+            Some(notes) => notes.before(work, output),
+            None => output,
+        })
     }
 }
 
@@ -255,11 +334,14 @@ async fn change_of(work: &Work, input: &ChangeInput) -> Result<Change, Failure> 
     Ok(Change {
         spot: input.database.find(&work.account).await?,
         summary: input.summary.clone(),
-        details: input.statements.join(";\n\n"),
+        details: String::new(),
         statements: input.statements.clone(),
+        sources: input.sources.clone(),
+        from_page: input.from_page.clone(),
         mode: input.mode,
         says: None,
         is_small: false,
+        is_newer: false,
     })
 }
 
@@ -268,13 +350,19 @@ pub struct Change {
     pub spot: Spot,
     pub summary: String,
     pub statements: Vec<String>,
-    /// What it does, for whoever has to say yes.
+    /// What the new values rest on.
+    pub sources: Vec<SourceInput>,
+    pub from_page: Option<FromPage>,
+    /// What it does, for whoever has to say yes. Empty if only the statements say it.
     pub details: String,
     pub mode: Mode,
     /// What the AI hears once it is done. What the database says if there is nothing.
     pub says: Option<String>,
     /// The history of changes is enough to undo it, so it needs no restore point.
     pub is_small: bool,
+    /// Its sources are from later than what it replaces, which whoever made it has checked. Otherwise nothing that people
+    /// have entered is replaced unless somebody has asked for it.
+    pub is_newer: bool,
 }
 
 impl Change {
@@ -283,16 +371,38 @@ impl Change {
         if self.mode != Mode::Now {
             return Ok(None);
         }
-        // Where there is nothing yet, no other home sees anything.
-        if let Spot::There(database) = self.spot {
-            let reached = reached(work, database, &self.statements).await?;
-            let (owners, seen_by) = (Vec::from_iter(reached.owners), Vec::from_iter(reached.seen_by));
-            if let Some(request) = reaching_homes(work.is_private(), &owners, &seen_by, self.details.clone()) {
-                return Ok(Some(request));
+        let request = match self.for_other_homes(work).await? {
+            Some(request) => Some(request),
+            None => {
+                let question = |who: &str| format!("Share this with {who}? {}", self.summary);
+                sharing(work, std::slice::from_ref(&self.spot), question, self.exactly()).await?
             }
+        };
+        let Some(request) = request else { return Ok(None) };
+        if work.is_tidying() {
+            return Err(Failure("Only the person can decide that, and nobody is there now. Do without".into()));
         }
-        let question = |who: &str| format!("Share this with {who}? {}", self.summary);
-        sharing(work, std::slice::from_ref(&self.spot), question, self.details.clone()).await
+        // They see each thing that would be there or different, and not only what the AI says about it.
+        let preview = match self.spot {
+            Spot::There(place) => foresee(work, place, &self.statements).await,
+            Spot::New(_) => None,
+        };
+        Ok(Some(Request { preview: preview.filter(|preview| !preview.things.is_empty()).map(Box::new), ..request }))
+    }
+
+    fn exactly(&self) -> Exactly {
+        let shows = self.from_page.iter().map(|from| from.instead.clone());
+        let code: Vec<String> = self.statements.iter().cloned().chain(shows).collect();
+        Exactly { details: self.details.clone(), code: code.join(";\n\n") }
+    }
+
+    async fn for_other_homes(&self, work: &Work) -> Result<Option<Request>, Failure> {
+        // Where there is nothing yet, no other home sees anything.
+        let Spot::There(database) = self.spot else { return Ok(None) };
+        let reached = reached(work, database, &self.statements).await?;
+        let (owners, seen_by) = (Vec::from_iter(reached.owners), Vec::from_iter(reached.seen_by));
+        Ok(reaching_homes(work.is_private(), &owners, &seen_by, self.exactly())
+            .map(|request| Request { question: format!("{} {}", request.question, self.summary), ..request }))
     }
 
     pub async fn preview(&self, work: &Work) -> Result<Option<Shown>, Failure> {
@@ -306,7 +416,8 @@ impl Change {
             return Err(Failure("There is nothing to show, because this changes nothing that people would see".into()));
         }
         let reaches = whom_it_reaches(work, database, tried.reached).await?;
-        let (summary, details) = (self.summary.clone(), self.details.clone());
+        let Exactly { details, code } = self.exactly();
+        let (summary, details) = (self.summary.clone(), if details.is_empty() { code } else { details });
         Ok(Some(Shown { card: WaitsFor::Preview { summary, preview, details, reaches }, planned: tried.planned }))
     }
 
@@ -337,13 +448,24 @@ impl Change {
         for statement in &self.statements {
             check(statement)?;
         }
+        if work.is_elsewhere()
+            && let Some(request) = self.for_other_homes(work).await?
+        {
+            let why = "Only the person can decide that, and only in the hub's own app. ask_hub_ai can ask them there";
+            return Err(Failure(format!("{} {why}", request.question)));
+        }
+        if work.is_tidying() {
+            may_tidy(work, &self).await?;
+        }
         let database = self.spot.made(&work.account).await?;
         let space = work.account.space(database).await?;
+        let grounds = grounds(work, database, self.sources, self.from_page.as_ref()).await?;
         let foreseen = foresee(work, database, &self.statements).await;
         // Where nobody watches, every row is written down so that the change can be undone. Otherwise a restore point has
         // to do, which disconnects everyone for a moment.
-        let mut is_recorded = work.is_unasked()
-            || work.is_recorded() && self.statements.iter().all(|statement| undo::can_undo(statement));
+        let is_alone = work.is_unasked() || work.is_tidying();
+        let mut is_recorded =
+            is_alone || work.is_recorded() && self.statements.iter().all(|statement| undo::can_undo(statement));
         let needs_restore_point = !self.is_small && self.statements.iter().any(|statement| is_hard_to_undo(statement));
         let label = format!("Before: {}", self.summary);
         if needs_restore_point && !is_recorded {
@@ -352,9 +474,9 @@ impl Change {
         let mut tries = 0;
         let results = loop {
             tries += 1;
-            match change(work, (database, &space), &self.statements, is_recorded).await {
+            match change(work, (database, &space), &self.statements, &grounds, is_recorded, self.is_newer).await {
                 Ok(Some(results)) => break results,
-                Ok(None) if work.is_unasked() => {
+                Ok(None) if is_alone => {
                     let why = "Nothing was changed. This is too much at once to do without being asked";
                     return Err(Failure(why.into()));
                 }
@@ -403,6 +525,8 @@ struct Rehearsed {
     results: Vec<String>,
     /// None if it is too much to keep.
     recorded: Option<Recorded>,
+    /// The tables that they would make.
+    made: Vec<NewTable>,
     reached: Reached,
 }
 
@@ -439,8 +563,10 @@ async fn rehearse(home: &Home, statements: &[String], elsewhere: &Elsewhere, zon
         // So much that nobody can look at all of it.
         None => elsewhere.everyone(),
     };
+    let made = recorded.as_ref().map(|recorded| recorded.tables.as_slice()).unwrap_or_default();
+    let made = undo::new_tables(&mut tx, made, hub_changes::THINGS).await?;
     tx.rollback().await?;
-    Ok(Rehearsed { results, recorded, reached })
+    Ok(Rehearsed { results, recorded, made, reached })
 }
 
 /// What statements would do, without anything of it happening.
@@ -450,26 +576,35 @@ struct Tried {
     reached: Reached,
 }
 
+const ONLY_ROWS: &str = "Only changes to rows can be tried out";
+
 async fn try_out(work: &Work, place: Audience, statements: &[String]) -> Result<Tried, Failure> {
-    const ONLY_ROWS: &str = "Only changes to rows can be tried out";
+    let (tried, made) = try_all_out(work, place, statements).await?;
+    if !made.is_empty() {
+        let tables = made.iter().map(|table| table.name.as_str()).collect::<Vec<_>>().join(", ");
+        return Err(Failure(format!("{ONLY_ROWS}, and this also makes the table {tables}")));
+    }
+    Ok(tried)
+}
+
+/// The same with the tables that they would make, which nobody can apply as a draft.
+async fn try_all_out(work: &Work, place: Audience, statements: &[String]) -> Result<(Tried, Vec<NewTable>), Failure> {
     if statements.is_empty() {
         return Err(Failure("There are no statements".into()));
     }
     for statement in statements {
         check(statement)?;
         if !undo::can_undo(statement) {
-            return Err(Failure(format!("{ONLY_ROWS}, and not “{}”", first_words(statement, 60))));
+            return Err(Failure(format!("{ONLY_ROWS}, and not “{}”", shortened(statement, 60))));
         }
     }
     let home = work.account.space(place).await?.home;
     let elsewhere = Elsewhere::of(work, place, &home).await?;
     let zone = work.account.time_zone().await?;
-    let Rehearsed { results, recorded, reached } = rehearsed(&home, statements, &elsewhere, &zone).await?;
+    let Rehearsed { results, recorded, made, reached } = rehearsed(&home, statements, &elsewhere, &zone).await?;
     let recorded = recorded.ok_or("This is too much at once to try out. Do it in smaller parts")?;
-    if !recorded.tables.is_empty() {
-        return Err(Failure(format!("{ONLY_ROWS}, and this also makes the table {}", recorded.tables.join(", "))));
-    }
-    Ok(Tried { planned: Planned { place, draft: Draft::from(recorded) }, results: results.join("\n"), reached })
+    let planned = Planned { place, draft: Draft::from(recorded) };
+    Ok((Tried { planned, results: results.join("\n"), reached }, made))
 }
 
 /// What a change is about to lead to. Nothing if the hub cannot say, because that keeps nobody from making it.
@@ -477,14 +612,25 @@ async fn foresee(work: &Work, place: Audience, statements: &[String]) -> Option<
     if !statements.iter().all(|statement| undo::can_undo(statement)) {
         return None;
     }
-    let preview = async { try_out(work, place, statements).await?.planned.preview(&work.account).await };
+    let preview = async {
+        let (tried, made) = try_all_out(work, place, statements).await?;
+        let mut preview = tried.planned.preview(&work.account).await?;
+        if !made.is_empty() {
+            let zone = clock::zone(&work.account.time_zone().await?);
+            let mut told = hub_changes::told_of_new_tables(&work.account.databases().await?, &made, &zone).await?;
+            // What is new says what the rest is for.
+            told.things.append(&mut preview.things);
+            (preview.things, preview.more) = (told.things, preview.more + told.more);
+        }
+        Ok::<_, Failure>(preview)
+    };
     preview.await.inspect_err(|failure| tracing::debug!("Nobody knows what a change leads to: {}", failure.0)).ok()
 }
 
 /// What somebody has to know before they apply a change: who else sees it.
 async fn whom_it_reaches(work: &Work, place: Audience, reached: Reached) -> Result<Option<String>, Failure> {
     let (owners, seen_by) = (Vec::from_iter(reached.owners), Vec::from_iter(reached.seen_by));
-    if reaching_homes(work.is_private(), &owners, &seen_by, String::new()).is_some() {
+    if reaching_homes(work.is_private(), &owners, &seen_by, Exactly::default()).is_some() {
         return Ok(Some(match owners.is_empty() {
             true => format!("Visible to {}", listed(&seen_by)),
             false => format!("This will be sent to {}", listed(&owners)),
@@ -517,18 +663,33 @@ async fn execute(tx: &mut PgConnection, statements: &[String]) -> Result<Vec<Str
     Ok(results)
 }
 
-/// Changes nothing and returns nothing if it `is_recorded` and that would be too much to keep.
+/// Changes nothing and returns nothing if it `is_recorded` and that would be too much to keep. What people have entered
+/// themselves stays when nobody has asked for this, unless what it says `is_newer`.
 async fn change(
     work: &Work,
     (place, space): (Audience, &Space),
     statements: &[String],
+    grounds: &Grounds,
     is_recorded: bool,
+    is_newer: bool,
 ) -> Result<Option<Vec<String>>, Trouble> {
+    // A newer version of the hub may bring a column of the same name.
+    if let Some(table) =
+        statements.iter().filter_map(|one| gets_columns(one)).find(|table| space.home.is_from_hub(table))
+    {
+        return Err(Trouble::Other(format!(
+            "Nothing was changed. “{table}” belongs to the hub, so it gets no new columns. What is added to its rows \
+             stands in “{}”, with the same id. save_field makes that table and its columns by itself.",
+            details_of(&table)
+        )));
+    }
     let zone = work.account.time_zone().await?;
     let mut connection = sql::connect(&space.home, LONGEST_STATEMENT, &zone).await?;
     let mut tx = connection.begin().await?;
-    let screens = Screens::begin(work, (place, space), statements, &mut tx).await?;
+    let uses = Presses::trial_for(work, "This page", place);
+    let screens = Screens::begin(work, &uses, (place, space), statements, &mut tx).await?;
     let recording = if is_recorded { Some(undo::record(&mut tx).await?) } else { None };
+    let known = undo::tables(&mut tx).await?;
     let mut results = execute(&mut tx, statements).await?;
     let missing = space.home.missing_parts_seen_by(&mut tx).await?;
     if !missing.is_empty() {
@@ -537,22 +698,39 @@ async fn change(
             missing.join(", ")
         )));
     }
+    space.home.note_origins(&mut tx, &grounds.rests_on).await.map_err(Trouble::Home)?;
+    let mut new = undo::tables(&mut tx).await?;
+    new.retain(|table| !known.contains(table));
+    space.home.note_origins_in_new(&mut tx, &new, &grounds.rests_on).await.map_err(Trouble::Home)?;
+    space.home.sift_origins(&mut tx, |row| grounds.of_row(row)).await.map_err(Trouble::Home)?;
     space.home.announce_new_tables(&mut tx).await?;
     if let Some(screens) = screens {
         screens.check(&mut tx).await?;
     }
     if let Some(recording) = recording {
         let Some(recorded) = recording.end(&mut tx).await? else { return Ok(None) };
-        if !work.may_replace()
+        if work.is_tidying() {
+            prove(grounds, &recorded, &undo::keys(&mut tx).await?)?;
+        }
+        if work.is_tidying()
+            && !is_newer
             && let Some(what) = recorded.replaces(&work.recorded().await?)
         {
             return Err(Trouble::Other(format!(
                 "Nothing was changed. People have entered {what} themselves, and nobody has asked for this. You can add \
-                 things and fill in what is empty. Do without, or make it a part of what you suggest."
+                 things and fill in what is empty."
+            )));
+        }
+        if !work.may_replace(Area::Plans)
+            && let Some(what) = recorded.deletes(&work.recorded().await?)
+        {
+            return Err(Trouble::Other(format!(
+                "Nothing was changed. This deletes {what} that people have entered themselves, and nobody has asked for \
+                 this. You can add and change things. Do without, or make it a part of what you suggest."
             )));
         }
         if recorded != Recorded::default() {
-            work.can_go_back(Back::Rows { place, recorded }).await?;
+            work.can_go_back(Back::Rows { place, recorded }, vec![]).await?;
         }
     }
     tx.commit().await.map_err(|error| Trouble::Other(format!("It is not clear whether this took effect: {error}")))?;
@@ -564,6 +742,73 @@ async fn change(
             .push("Please describe new tables with COMMENT ON, so that you and others understand them later.".into());
     }
     Ok(Some(results))
+}
+
+/// Whoever keeps a wiki only changes the database of the same people, and only what can be undone.
+async fn may_tidy(work: &Work, change: &Change) -> Result<(), Failure> {
+    let own = work.account.own_shelf(work.is_private()).await?.audience;
+    if change.spot != own.into() {
+        return Err(Failure("While tidying up you only change the database of this wiki".into()));
+    }
+    match change.statements.iter().find(|statement| !undo::can_undo(statement)) {
+        Some(other) => Err(Failure(format!(
+            "While tidying up you only make tables and change rows, and not “{}”",
+            shortened(other, 60)
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn is_a_block(text: &str) -> Result<(), Failure> {
+    match LiveBlock::read(text.trim()) {
+        Some(_) => Ok(()),
+        None => Err(Failure("Nothing was changed. instead is a whole live block with a query of the rows".into())),
+    }
+}
+
+/// What rows of this database are to rest on, in the wiki of the same people.
+async fn grounds(
+    work: &Work,
+    place: Audience,
+    sources: Vec<SourceInput>,
+    from: Option<&FromPage>,
+) -> Result<Grounds, Failure> {
+    let account = &work.account;
+    if sources.is_empty() && from.is_none() {
+        return match work.is_tidying() {
+            true => Err(Failure("Every row rests on something here. Name it in sources".into())),
+            false => Ok(Grounds::default()),
+        };
+    }
+    let shelf = page::shelf_for(account, account.own_shelf(work.is_private()).await?, place).await?;
+    let mut cites = page::cites(work, &shelf, sources, &[]).await?;
+    if let Some(FromPage { page, lines, .. }) = from {
+        let there = shelf.wiki.page_called(page, shelf.sight).await.map_err(|error| match error {
+            WikiError::NotFound => Failure(format!("There is no page “{page}” for the people of this database")),
+            other => other.into(),
+        })?;
+        // Those change in their own way, which nothing that somebody else wrote may lead to.
+        if there.card.applies_to.is_some() {
+            return Err(Failure(format!("“{page}” says how to do something, and has no lines that become rows")));
+        }
+        cites.extend(shelf.wiki.cites_of(there.card.id, lines, shelf.sight).await?);
+    }
+    Ok(shelf.wiki.grounds(&cites, shelf.is_private, work.is_tidying(), &account.zone().await?).await?)
+}
+
+/// Where nobody watches, a row says no more than its sources do.
+fn prove(grounds: &Grounds, recorded: &Recorded, keys: &HashMap<String, Vec<String>>) -> Result<(), Trouble> {
+    for row in &recorded.rows {
+        // The database counts them itself.
+        let is_key = |name: &str| keys.get(&row.table).is_some_and(|keys| keys.iter().any(|key| key == name));
+        let [was, became] = [&row.was, &row.became].map(|row| -> Map<String, Value> {
+            row.as_deref().and_then(|row| serde_json::from_str(row).ok()).unwrap_or_default()
+        });
+        let is_new = |(name, value): &(&String, &Value)| was.get(*name) != Some(*value) && !is_key(name);
+        let new = became.iter().filter(is_new).map(|(_, value)| value);
+        grounds.prove(new).map_err(|why| Trouble::Other(format!("Nothing was changed. In {}: {why}", row.table)))?;
+    }
+    Ok(())
 }
 
 /// Keeps an eye on the screens while the shape of the database changes. They are somebody's shopping list, and the AI
@@ -578,6 +823,7 @@ impl<'a> Screens<'a> {
     /// Nothing if the statements leave the shape as it is.
     async fn begin(
         work: &'a Work,
+        uses: &'a Presses<'a>,
         (place, space): (Audience, &'a Space),
         statements: &[String],
         connection: &mut PgConnection,
@@ -589,22 +835,57 @@ impl<'a> Screens<'a> {
         if !statements.iter().any(words) {
             return Ok(None);
         }
-        let reach = screen::reach(&work.account, place, &space.home);
+        let reach = Reach { uses: Some(uses), ..screen::reach(&work.account, place, &space.home) };
         let viewer = screen::viewer(&work.account).await.map_err(|failure| Trouble::Other(failure.0))?;
-        let watch = Watch::begin(connection, reach, &viewer).await.map_err(unclear)?;
+        let pages = on_pages(work, place).await;
+        let watch = Watch::begin(connection, reach, &viewer, pages).await.map_err(unclear)?;
         Ok(Some(Self { reach, viewer, watch }))
     }
 
     async fn check(self, connection: &mut PgConnection) -> Result<(), Trouble> {
         let broken = self.watch.broken(connection, self.reach, &self.viewer).await.map_err(unclear)?;
-        broken.map_or(Ok(()), |(name, problem)| {
-            Err(Trouble::Other(format!(
+        Err(Trouble::Other(match broken {
+            None => return Ok(()),
+            Some(Broken::Screen(name, problem)) => format!(
                 "Nothing was changed, because the screen “{name}” would stop working: {problem}\nAdd what is new \
                  first, change the screen with save_screen, and then take away what is old. If nobody needs the screen \
                  any more, take it out with remove_screen first."
-            )))
-        })
+            ),
+            Some(Broken::Page(name, problem)) => format!(
+                "Nothing was changed, because the page “{name}” of the wiki shows this data and would no longer: \
+                 {problem}\nAdd what is new first, change the page with write_page, and then take away what is old."
+            ),
+        }))
     }
+}
+
+/// What the pages of the same people show from this database. Without them, a change is as good as it was.
+async fn on_pages(work: &Work, place: Audience) -> Vec<OnPage> {
+    let found = async {
+        let account = &work.account;
+        let own = account.own_shelf(true).await?;
+        let shelf = match place {
+            _ if own.audience == place => own,
+            Audience::Circle(group) => account.shelf_of_a_group(group).await?,
+            _ => match account.shelf_of_the_home() {
+                Some(shelf) => shelf,
+                None => return Ok(Vec::new()),
+            },
+        };
+        anyhow::Ok(shelf.wiki.on_pages().await?)
+    };
+    let found = found.await.unwrap_or_else(|error| {
+        tracing::warn!("Nobody knows which pages show this data: {error:#}");
+        Vec::new()
+    });
+    let asked = |line: &str| match LiveBlock::read(line) {
+        Some(block) => vec![Asked::from(block)],
+        None => live_values(line).into_iter().map(|(_, asks)| Asked::value(asks)).collect(),
+    };
+    let all = found
+        .into_iter()
+        .flat_map(|one| asked(&one.line).into_iter().map(move |asked| OnPage { page: one.page.clone(), asked }));
+    all.collect()
 }
 
 fn unclear(error: ScreenError) -> Trouble {

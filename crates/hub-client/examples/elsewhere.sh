@@ -86,7 +86,7 @@ in_home() {
         ip netns exec home-$home "$@"
 }
 sleep 1
-(in_home a ${HUB_USER:+setpriv --reuid $HUB_USER --regid $HUB_USER --init-groups} "$server" --unlisted --no-photo-search --no-photo-reading \
+(in_home a ${HUB_USER:+setpriv --reuid $HUB_USER --regid $HUB_USER --init-groups} "$server" --unlisted --no-photo-search --no-photo-reading --no-transcription \
     --relay https://203.0.113.10) > hub.log 2>&1 &
 hub=$!
 until [ -s data/setup-link.txt ]; do

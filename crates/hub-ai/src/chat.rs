@@ -201,7 +201,7 @@ mod tests {
     #[test]
     fn a_signature_goes_back_to_the_model_that_gave_it() {
         let model = |name: &str| Model {
-            endpoint: Endpoint { protocol: Protocol::OpenAiChat, base_url: None, api_key: None },
+            endpoint: Endpoint { protocol: Protocol::OpenAiChat, base_url: None, api_key: None, plan: false },
             name: name.into(),
             context_window: 100_000,
             max_output: 8000,
@@ -230,7 +230,7 @@ mod tests {
         let sent = |address: &str, max_thinking| {
             let base_url = Some(address.to_owned());
             let model = Model {
-                endpoint: Endpoint { protocol: Protocol::OpenAiChat, base_url, api_key: None },
+                endpoint: Endpoint { protocol: Protocol::OpenAiChat, base_url, api_key: None, plan: false },
                 name: "qwen".into(),
                 context_window: 100_000,
                 max_output: 8000,

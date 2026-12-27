@@ -7,7 +7,7 @@ use hub_contacts::Everybody;
 use hub_home::Asking;
 use hub_protocol::{
     contacts::Known,
-    mail::{Doubt, Draft, Party, Thread, ThreadLine},
+    mail::{Doubt, Draft, Heard, Party, Thread, ThreadLine},
 };
 use uuid::Uuid;
 
@@ -53,6 +53,10 @@ impl Who {
                 self.introduce(invitation.from.iter_mut());
                 self.introduce(invitation.guests.iter_mut().map(|guest| &mut guest.party));
             }
+            // Whoever it is about can be somebody else than who sent it.
+            if let Some(answer) = mail.guest_answer.as_mut().filter(|answer| answer.heard != Heard::Unknown) {
+                self.introduce([&mut answer.guest]);
+            }
         }
     }
 
@@ -70,6 +74,11 @@ impl Who {
         }
     }
 
+    /// Whoever a mail went to, for a model that reads it.
+    pub fn in_words(&self, party: &Party) -> String {
+        self.of(&party.address).map_or_else(|| party.to_string(), |known| format!("{party} ({})", in_words(&known)))
+    }
+
     /// Finds people by what the person calls them as well, such as `from:mother`.
     pub fn look_up(&self, asked: &mut Asked, person: Option<Uuid>) {
         let Some(everybody) = &self.0 else { return };
@@ -83,7 +92,7 @@ impl Who {
 
 /// Who somebody is, for a model.
 fn in_words(known: &Known) -> String {
-    let who = if known.lives_here { "lives in the home" } else { "in the person's contacts" };
+    let who = if known.lives_here { "lives in the home" } else { "somebody the person knows" };
     match known.relation.is_empty() {
         true => format!("{}, {who}", known.name),
         false => format!("{}, the person's {}, {who}", known.name, known.relation),

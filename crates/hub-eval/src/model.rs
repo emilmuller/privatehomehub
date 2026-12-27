@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use anyhow::Context;
+use hub_agent_files::skill::{self, Skill};
 use hub_ai::{Effort, Endpoint, Model, Price, Protocol};
 use hub_client::protocol::ai::{AiEffort, AiModel, AiProtocol, AiProvider, AiSettings};
 
@@ -18,6 +19,14 @@ pub struct ModelArgs {
     /// out.
     #[arg(long)]
     small: Option<String>,
+
+    /// Another model that the assistant can give to its helpers. Can be used several times.
+    #[arg(long, value_name = "MODEL")]
+    also: Vec<String>,
+
+    /// The `SKILL.md` of a skill that everyone at home gets, and that somebody asks for with every new question.
+    #[arg(long, value_name = "FILE")]
+    skill: Option<PathBuf>,
 
     #[arg(long, value_enum, default_value = "claude")]
     protocol: Speaks,
@@ -76,6 +85,8 @@ pub struct Models {
     pub price: Price,
     pub judge: Model,
     pub judge_price: Price,
+    /// A skill to try.
+    pub skill: Option<Skill>,
     /// Folder for the models that run on the hub itself.
     pub at_home: PathBuf,
     pub no_search_model: bool,
@@ -104,6 +115,12 @@ impl ModelArgs {
             HowMuch::Highest => AiEffort::Highest,
         };
         let provider = "Tested".to_owned();
+        let mut names = vec![&self.model];
+        for name in self.small.iter().chain(&self.also) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
         let settings = AiSettings {
             providers: vec![AiProvider {
                 name: provider.clone(),
@@ -111,11 +128,13 @@ impl ModelArgs {
                 address: self.address.clone(),
                 has_key: key.is_some(),
                 key: key.clone(),
+                account: None,
             }],
-            models: std::iter::once(("Tested", &self.model))
-                .chain(self.small.as_ref().map(|small| ("Small", small)))
-                .map(|(name, model)| AiModel {
-                    name: name.into(),
+            // By their own names, because the assistant reads them when it chooses one for a helper.
+            models: names
+                .iter()
+                .map(|&model| AiModel {
+                    name: model.clone(),
                     provider: provider.clone(),
                     model: model.clone(),
                     context_window: self.window,
@@ -125,18 +144,26 @@ impl ModelArgs {
                     price: None,
                 })
                 .collect(),
-            small_model: self.small.is_some().then(|| "Small".into()),
+            small_model: self.small.clone(),
             ..AiSettings::default()
         };
         let judge = self.judge.as_ref().unwrap_or(&self.model);
+        let skill = match &self.skill {
+            Some(file) => {
+                let text = std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
+                Some(skill::read(&text, "skill").map_err(|problem| anyhow::anyhow!("no skill to read: {problem:?}"))?)
+            }
+            None => None,
+        };
         Ok(Models {
             settings,
+            skill,
             at_home,
             no_search_model: self.no_search_model,
             price: self.price(&self.model)?,
             judge_price: self.price(judge)?,
             judge: Model {
-                endpoint: Endpoint { protocol: asks, base_url: self.address.clone(), api_key: key },
+                endpoint: Endpoint { protocol: asks, base_url: self.address.clone(), api_key: key, plan: false },
                 name: judge.clone(),
                 context_window: self.window,
                 max_output: 4000,

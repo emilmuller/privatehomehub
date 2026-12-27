@@ -13,6 +13,7 @@ use hub_protocol::{
     ai::{Conversation, ConversationKind, Cost, CostOf, Made},
 };
 use jiff::Timestamp;
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
@@ -20,7 +21,7 @@ use crate::{
     account::{Account, WorksFor},
     context, hidden,
     standins::Candidate,
-    tools,
+    tidy, tools,
 };
 
 /// Nobody reads more than that, and it is kept for a month.
@@ -97,7 +98,12 @@ pub fn output(reply: &Reply) -> String {
     hidden::text(&parts.collect::<Vec<_>>().join("\n"))
 }
 
-pub fn made((model, choice): &Candidate, request: &Request<'_>, usage: Usage, milliseconds: u64) -> Made {
+pub fn made(
+    Candidate { model, choice, .. }: &Candidate,
+    request: &Request<'_>,
+    usage: Usage,
+    milliseconds: u64,
+) -> Made {
     Made {
         by: choice.clone(),
         dollars: cost(model, usage),
@@ -105,6 +111,7 @@ pub fn made((model, choice): &Candidate, request: &Request<'_>, usage: Usage, mi
         remembered: usage.cached,
         written: usage.output,
         milliseconds,
+        requests: Some(1),
         costs: costs(model, request, usage),
         instead: None,
     }
@@ -133,7 +140,8 @@ fn costs(model: &Model, request: &Request<'_>, usage: Usage) -> Vec<Cost> {
     }
     let mut remembered = usage.cached;
     let read = parts.map(|(of, tokens)| {
-        let input = (tokens as f64 / sum * usage.input as f64).round() as u64;
+        // The shortest message is still a part of it, next to long instructions.
+        let input = ((tokens as f64 / sum * usage.input as f64).round() as u64).max(u64::from(tokens > 0));
         let cached = input.min(remembered);
         remembered -= cached;
         (of, input, Usage { input, cached, ..Usage::default() })
@@ -226,7 +234,7 @@ impl Account {
     }
 
     /// The conversation that people can open to see more.
-    fn opens(&self, talk: &Conversation) -> Option<Uuid> {
+    pub fn opens(&self, talk: &Conversation) -> Option<Uuid> {
         match talk.kind {
             _ if !matches!(self.works_for, WorksFor::Person { .. } | WorksFor::Home) => None,
             ConversationKind::Helper => None,
@@ -241,6 +249,8 @@ impl Account {
             (WorksFor::Chat(chat), ConversationKind::Chat) => format!("Replied in {}", chat.called()),
             (_, ConversationKind::Chat) => title(talk),
             (_, ConversationKind::Task) => format!("Ran the task “{}”", talk.title),
+            // What it learned from a conversation right after it.
+            (_, ConversationKind::Tidying) if talk.title != tidy::TITLE => talk.title.clone(),
             (WorksFor::Home, ConversationKind::Tidying) => "Updated the knowledge base".into(),
             (_, ConversationKind::Tidying) => "Updated its memory and skills".into(),
             (_, ConversationKind::Idea) if talk.title.is_empty() => "Looked into something".into(),
@@ -257,6 +267,24 @@ impl Account {
         for owner in self.owners() {
             if let Err(error) = self.hub.journal.rename(owner, &key(talk), &title(talk)).await {
                 tracing::warn!("The title of a chat could not be changed in Activity: {error}");
+            }
+        }
+    }
+
+    /// The lines about a conversation, by whose they are.
+    pub async fn activity_of(&self, talk: &Conversation) -> anyhow::Result<Vec<(Option<Uuid>, Vec<Value>)>> {
+        let mut all = Vec::new();
+        for owner in self.owners() {
+            all.push((owner, self.hub.journal.lines(owner, &key(talk)).await?));
+        }
+        Ok(all)
+    }
+
+    /// The other way around, once somebody has restored the conversation.
+    pub async fn bring_activity_back(&self, lines: Vec<(Option<Uuid>, Vec<Value>)>) {
+        for (owner, lines) in lines {
+            if let Err(error) = self.hub.journal.bring_back(owner, &lines).await {
+                tracing::warn!("What happened in a conversation could not be restored in Activity: {error}");
             }
         }
     }

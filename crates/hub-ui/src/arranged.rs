@@ -9,7 +9,12 @@ use std::collections::HashMap;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, App, Context, Entity, Global, Pixels, SharedString, Window, WindowId, div, px};
 
-use crate::{ActiveStyle, Edge, Scrolls, frame::whole_page_width, side, side_width, style::wide};
+use crate::{
+    Edge, Scrolls,
+    frame::{on_page, whole_page_width},
+    side, side_width,
+    style::wide,
+};
 
 /// With less room than this for both, what is beside a page is under it.
 const BOTH: f32 = 860.;
@@ -74,6 +79,11 @@ pub(crate) fn called_here(title: SharedString, window: &Window, cx: &App) -> Sha
     }
 }
 
+/// Whether a title only says which page this is, and nothing about what is on it.
+pub(crate) fn is_its_name(title: &SharedString, window: &Window, cx: &App) -> bool {
+    here(window, cx).is_some_and(|page| page.read(cx).name == *title)
+}
+
 fn beside(window: &Window, cx: &App) -> Option<AnyView> {
     here(window, cx)?.read(cx).beside.clone()
 }
@@ -99,11 +109,10 @@ impl RenderOnce for WithBeside {
             let beside = side(BESIDE, Edge::Right, WIDTH, content.size_full(), cx);
             return both.child(body).child(beside).into_any_element();
         }
-        let c = &cx.style().colors;
         let most = window.viewport_size().height * 0.4;
         both.flex_col()
             .child(body.w_full())
-            .child(content.flex_none().w_full().max_h(most).bg(c.side).border_t_1().border_color(c.divider))
+            .child(div().flex_none().w_full().h(most).child(on_page(content.size_full())))
             .into_any_element()
     }
 }

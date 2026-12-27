@@ -4,16 +4,31 @@
 //! with a [`ReleaseKey`], and nobody installs anything before [`Sealed::open`] has checked that. So it does not matter
 //! where a release comes from: a website, the hub at home or a memory stick. See [`Source`].
 
+//!
+//! A page in a browser is always the newest one, so there it only knows where others get the app.
+
+#[cfg(not(target_family = "wasm"))]
+mod error;
+#[cfg(not(target_family = "wasm"))]
 mod key;
+#[cfg(not(target_family = "wasm"))]
 mod package;
+mod place;
+#[cfg(not(target_family = "wasm"))]
 mod release;
+#[cfg(not(target_family = "wasm"))]
 mod source;
 
-pub use key::{Fingerprint, ReleaseKey};
-pub use package::{Package, Part, fingerprint, pack, unpack, unpack_from};
-pub use release::{Release, Sealed};
+#[cfg(not(target_family = "wasm"))]
+pub use self::{
+    error::{Error, Result},
+    key::{Fingerprint, ReleaseKey},
+    package::{Download, Package, Part, fingerprint, pack, unpack, unpack_from},
+    release::{Release, Sealed},
+    source::{RELEASE_FILE, Saving, save},
+};
+pub use place::Source;
 pub use semver::Version;
-pub use source::{RELEASE_FILE, Source, save};
 
 /// The version of this program. The computer that builds a release sets it. Every release is newer than what somebody
 /// builds from source, so its installer can replace that.
@@ -22,24 +37,30 @@ pub const VERSION: &str = match option_env!("HOMEHUB_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+/// The oldest version that this one can replace, if there is one that it can't. A hub may have been switched off for
+/// years, and it takes the versions in between only if a release says so. Whoever removes something that an older hub
+/// needs for the update, such as a migration of a database, writes down the last version here that still has it.
+pub const FROM: Option<&str> = None;
+
 /// The system this program is built for, such as `aarch64-unknown-linux-gnu`.
 pub const TARGET: &str = env!("HUB_TARGET");
 
-/// Where new versions are, unless the hub is told otherwise.
+/// Where new versions are, unless the hub is told otherwise. `publisher.toml` names the project, and a test can name
+/// another place while it builds.
 pub const RELEASES: &str = match option_env!("HOMEHUB_RELEASES") {
     Some(place) => place,
-    None => "https://github.com/emilmuller/privatehomehub",
+    None => env!("HUB_REPOSITORY"),
 };
 
 /// Fingerprints of the keys that may sign a release. There can be two for a while, so that one can follow the other.
-/// Anyone who signs releases of their own sets `HOMEHUB_RELEASE_KEY`.
+/// Anyone who signs releases of their own writes theirs into `publisher.toml`, and a test sets `HOMEHUB_RELEASE_KEY`.
 ///
 /// A program without a version of its own was built from source. It can't tell whether a release is older than itself, so
 /// it accepts none.
 const TRUSTED: &[&str] = match (option_env!("HOMEHUB_VERSION"), option_env!("HOMEHUB_RELEASE_KEY")) {
     (None, _) => &[],
     (_, Some(key)) => &[key],
-    (_, None) => &["1a9c3626f2686449bf6e265e0bc22aa5dc3cc1c7a10a066ca2d43ea754764b3a"],
+    (_, None) => &[env!("HUB_RELEASE_KEY")],
 };
 
 /// Whether this program accepts releases at all.
@@ -53,26 +74,21 @@ pub fn app_for_others() -> Option<String> {
     source.app().filter(|_| trusts_somebody()).map(Into::into)
 }
 
+/// What people type on a computer without the app, so that the AI can work there.
+pub fn helper_command() -> Option<String> {
+    Some(format!("curl -fsSL {} | sh", script("helper.sh")?))
+}
+
+/// What an administrator types on a server, so that it becomes the relay of a home. Its address ends in `secret`.
+pub fn relay_command(secret: &str) -> Option<String> {
+    Some(format!("curl -fsSL {} | sh -s -- --secret={secret}", script("relay.sh")?))
+}
+
+fn script(name: &str) -> Option<url::Url> {
+    let source: Source = RELEASES.parse().ok()?;
+    source.script(name).filter(|_| trusts_somebody())
+}
+
 pub fn version() -> Version {
     VERSION.parse().expect("the version of this program is one")
 }
-
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    #[error("this version isn't signed by the makers of Private Home Hub")]
-    NotGenuine,
-    #[error("the download is damaged")]
-    Damaged,
-    #[error("there is no package for {TARGET} in this version")]
-    NothingForThisSystem,
-    #[error("there is no version here yet")]
-    Nothing,
-    #[error("the release key is incorrect")]
-    Key,
-    #[error("updates can't be downloaded: {0}")]
-    Web(#[from] reqwest::Error),
-    #[error(transparent)]
-    Disk(#[from] std::io::Error),
-}
-
-pub type Result<T, E = Error> = std::result::Result<T, E>;

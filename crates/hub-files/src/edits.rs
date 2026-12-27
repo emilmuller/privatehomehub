@@ -130,7 +130,7 @@ impl Files {
         if blob != stored.id {
             self.0.store.delete(&stored.id).await?;
         }
-        self.keep_previews(&key, blob.as_bytes(), previews).await?;
+        self.keep_previews(photo.audience, blob.as_bytes(), previews).await?;
         self.0.new_pictures.notify_one();
         self.home_changed();
         self.file(viewer, id).await

@@ -115,6 +115,16 @@ impl Update {
         }
     }
 
+    /// Somebody replaces the programs by hand, so those from before the last update never come back. If that update was
+    /// interrupted, the hub still brings back its data.
+    pub fn forget(&self) -> io::Result<()> {
+        self.sort_out()?;
+        if self.is_at(Step::GoneBack).is_none() {
+            remove(&self.file())?;
+        }
+        remove(&self.old_programs())
+    }
+
     fn is_at(&self, step: Step) -> Option<State> {
         self.state().filter(|state| state.step == step)
     }
@@ -371,6 +381,25 @@ mod tests {
         let state = update.state().unwrap();
         assert_eq!((state.step, state.reason.as_deref()), (Step::GoneBack, Some("There is no table for letters")));
         assert!(!state.interrupted);
+    }
+
+    #[test]
+    fn programs_that_somebody_puts_there_stay() {
+        let (_computer, update) = Computer::new();
+        update.begin(Some("keeper")).unwrap();
+        update.is_proven(true).unwrap();
+        update.forget().unwrap();
+        assert!(!update.can_go_back_alone());
+        assert!(update.state().is_none());
+
+        // In the middle of an update, the data has to come back first.
+        let (computer, update) = Computer::new();
+        update.begin(Some("keeper")).unwrap();
+        update.forget().unwrap();
+        computer.write("server", "by hand");
+        assert_eq!(update.state().unwrap().step, Step::GoneBack);
+        update.sort_out().unwrap();
+        assert_eq!(computer.read("server"), "by hand");
     }
 
     #[test]

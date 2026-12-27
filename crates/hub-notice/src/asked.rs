@@ -1,5 +1,5 @@
 use hub_web::{ApiError, SignedIn};
-use jiff::{Timestamp, ToSpan, civil::Date, fmt::strtime, tz::TimeZone};
+use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date, fmt::strtime, tz::TimeZone};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -29,6 +29,9 @@ fn yes() -> bool {
     true
 }
 
+/// What goes on past midnight still belongs to the evening before, for this long.
+pub const NIGHT: SignedDuration = SignedDuration::from_hours(6);
+
 impl Here {
     pub fn asked(&self, me: &SignedIn) -> Result<Asked, ApiError> {
         let zone = hub_dates::time_zone(&self.time_zone).map_err(|error| ApiError::bad_request(error.to_string()))?;
@@ -47,13 +50,7 @@ impl Asked {
 
     /// Such as `16:30`, or `4:30 pm`.
     pub fn clock(&self, moment: Timestamp) -> String {
-        let time = self.zone.to_datetime(moment).time();
-        let format = match (self.clock_24, time.minute()) {
-            (true, _) => "%H:%M",
-            (false, 0) => "%-I %P",
-            (false, _) => "%-I:%M %P",
-        };
-        strtime::format(format, time).unwrap_or_default()
+        hub_words::clock(self.zone.to_datetime(moment).time(), self.clock_24)
     }
 
     /// Such as `today`, `tomorrow`, `on Wednesday` or `on 4 January`.
@@ -75,6 +72,17 @@ impl Asked {
         format!("{} at {}", first.chain(letters).collect::<String>(), self.clock(moment))
     }
 
+    /// When something ends that is on during this day, for after `until`: `17:45`, or `Friday at 16:00` if it goes on
+    /// longer than the night after.
+    pub fn end(&self, moment: Timestamp, day: Date) -> String {
+        let midnight = hub_dates::day_start(day.saturating_add(1.day()), &self.zone);
+        if moment <= midnight.saturating_add(NIGHT).unwrap_or(moment) {
+            return self.clock(moment);
+        }
+        let day = self.on(self.day_of(moment));
+        format!("{} at {}", day.strip_prefix("on ").unwrap_or(&day), self.clock(moment))
+    }
+
     /// The moment so many hours from now.
     pub fn hours_ahead(&self, hours: i64) -> Timestamp {
         self.now.saturating_add(hours.hours()).unwrap_or(Timestamp::MAX)
@@ -93,6 +101,11 @@ mod tests {
         assert_eq!(asked.at("2026-12-24T15:30:00Z".parse().unwrap()), "Today at 16:30");
         assert_eq!(asked.at("2026-12-28T08:00:00Z".parse().unwrap()), "Monday at 09:00");
         assert_eq!(asked.on("2027-01-04".parse().unwrap()), "on 4 January");
+        let ends = |moment: &str| asked.end(moment.parse().unwrap(), asked.today());
+        assert_eq!(ends("2026-12-24T16:45:00Z"), "17:45");
+        assert_eq!(ends("2026-12-25T01:00:00Z"), "02:00", "a party goes on past midnight");
+        assert_eq!(ends("2026-12-25T15:00:00Z"), "tomorrow at 16:00");
+        assert_eq!(ends("2026-12-28T15:00:00Z"), "Monday at 16:00");
         let asked = Asked { clock_24: false, ..asked };
         assert_eq!(asked.at("2026-12-25T08:00:00Z".parse().unwrap()), "Tomorrow at 9 am");
     }

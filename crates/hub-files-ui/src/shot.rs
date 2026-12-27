@@ -1,11 +1,8 @@
 //! Photos that go into something new, such as a post.
 
-use std::{
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
 };
 
 use gpui_kit::{App, Entity, RenderImage, Task};
@@ -14,13 +11,11 @@ use hub_client::{
     Error, Session, Source,
     protocol::{Audience, File, PreviewSize, WallPhoto},
 };
+use hub_ui::for_screen;
 use image::imageops::FilterType;
 use uuid::Uuid;
 
-use crate::{
-    pictures::{Pictures, for_screen},
-    uploads::pictures_in,
-};
+use crate::{pictures::Pictures, uploads::pictures_in};
 
 /// As large as a photo gets in the app outside of a window of its own.
 const LARGE: u32 = 1400;
@@ -146,13 +141,10 @@ async fn send(session: &Session, source: Source, count: impl FnMut(hub_client::P
     match source {
         Source::File(path) => session.upload(&path, Audience::Home, None, count).await,
         Source::Memory { name, content } => {
-            let folder: PathBuf = std::env::temp_dir().join("PrivateHomeHub").join(Uuid::now_v7().to_string());
-            tokio::fs::create_dir_all(&folder).await?;
+            let folder = hub_disk::Passing::new()?;
             let path = folder.join(name);
-            tokio::fs::write(&path, content).await?;
-            let answer = session.upload(&path, Audience::Home, None, count).await;
-            let _ = tokio::fs::remove_dir_all(&folder).await;
-            answer
+            hub_disk::write(&path, content).await?;
+            session.upload(&path, Audience::Home, None, count).await
         }
     }
 }

@@ -1,33 +1,38 @@
 use hub_home::Entry;
+use hub_postgres::trash;
 use jiff_sqlx::ToSqlx;
 use uuid::Uuid;
 
 use crate::{Files, Result, items::blob_id};
 
 impl Files {
-    /// Empties what has been in the trash for 30 days, and uploads nobody continued for a week.
+    /// Empties what has been in the trash for 30 days, such as files and comments, and uploads nobody continued for a week.
     ///
     /// Household files stay longer while a restore point from before they were trashed exists. Bringing it back would
     /// otherwise show photos that are gone.
     pub(crate) async fn sweep(&self) -> Result<()> {
         let oldest = self.0.restore_points.list().await?.into_iter().map(|point| point.created_at).min();
-        let deleted: Vec<(Uuid, i64)> = sqlx::query_as(
+        let deleted: Vec<(Uuid, Vec<Uuid>)> = sqlx::query_as(
             "with deleted as (
                  delete from items i using audiences a
                  where a.id = i.audience and i.trashed_at < now() - interval '30 days'
                    and (a.owner is not null or $1::timestamptz is null or i.trashed_at < $1)
-                 returning i.audience)
-             select audience, count(*) from deleted group by audience",
+                 returning i.audience, i.id)
+             select audience, array_agg(id) from deleted group by audience",
         )
         .bind(oldest.map(|time| time.to_sqlx()))
         .fetch_all(&self.0.pool)
         .await?;
-        for (audience, count) in deleted {
+        for (audience, items) in deleted {
+            self.0.contacts.forget_photos(&items).await?;
             let said = Entry::hub("trash", "Deleted items from the trash permanently");
-            let said = said.because("They were in the trash for 30 days").counting(count as u64, "item", "items");
+            let said = said.because("They were in the trash for 30 days").counting(items.len() as u64, "item", "items");
             self.say(audience, said).await?;
         }
+        self.forget_versions().await?;
         self.home_changed();
+        // Albums and comments that somebody deleted, and what Activity says about files.
+        trash::forget(&self.0.pool).await?;
 
         let stale: Vec<(Uuid, String)> =
             sqlx::query_as("select id, name_there from uploads where created_at < now() - interval '7 days'")

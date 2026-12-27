@@ -2,21 +2,28 @@
 
 use std::sync::LazyLock;
 
-use hub_calendar::invited::{Invited, Method, invited};
+use hub_calendar::{
+    hosting::{Replied, replied},
+    invited::{Invited, Method, invited},
+};
 use hub_protocol::mail::{Kind, MailFile, Party, Unsubscribe};
 use jiff::Timestamp;
 use mail_parser::{AddressList, Message, MessageParser, MessagePart};
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::{earlier, page::Page, text};
+use crate::{
+    earlier,
+    page::{Page, is_trap},
+    text,
+};
 
 /// More of a mail than this is not kept, in bytes.
 const MOST_TEXT: usize = 200_000;
 /// A calendar file that is larger than this invites nobody.
 const LARGEST_INVITE: usize = 1 << 20;
 /// Goes up when there is more to see in a mail than before. The hub then reads again what it already has.
-pub const READING: i16 = 1;
+pub const READING: i16 = 2;
 /// Nobody answers a conversation this long, and some programs repeat every mail that ever was.
 const MOST_REFS: usize = 60;
 
@@ -43,6 +50,8 @@ pub struct Content {
     pub unsubscribe: Option<Stop>,
     /// Whether the service of the mailbox could prove that it came from where it says (RFC 8601). None if it did not say.
     pub is_proven: Option<bool>,
+    /// The site of whoever says so, or nothing if nobody checked it.
+    pub checked_by: String,
     /// Whether a service brought it. Each one on the way writes that into the mail, and whoever sent it cannot prevent it.
     pub was_delivered: bool,
     /// What it most likely is, going by how it was sent.
@@ -50,6 +59,8 @@ pub struct Content {
     /// A program sent it, or it went to many people, so nobody should answer it automatically.
     pub is_automatic: bool,
     pub invite: Option<Invite>,
+    /// What somebody says to an invitation of the person.
+    pub said: Option<Said>,
 }
 
 /// A calendar file that invites the person to something, or that has something for their calendar.
@@ -57,6 +68,13 @@ pub struct Content {
 pub struct Invite {
     pub file: String,
     pub says: Invited,
+}
+
+/// A calendar file that answers an invitation.
+#[derive(Debug, Clone)]
+pub struct Said {
+    pub file: String,
+    pub says: Replied,
 }
 
 /// How to tell whoever sends something to stop.
@@ -86,7 +104,7 @@ fn line(text: &str) -> String {
     text.replace(['\0', '\u{202e}', '\u{202d}'], "").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn parties(list: Option<AddressList<'_>>) -> Vec<Party> {
+pub fn parties(list: Option<AddressList<'_>>) -> Vec<Party> {
     let mailboxes = list.into_iter().flat_map(|list| list.mailboxes());
     let party = |one: mail_parser::Mailbox<'_>| {
         let address = line(one.address()?).to_lowercase();
@@ -99,7 +117,7 @@ fn parties(list: Option<AddressList<'_>>) -> Vec<Party> {
 }
 
 /// What a file that came along is called.
-fn name_of(part: &MessagePart<'_>, index: usize) -> String {
+pub fn name_of(part: &MessagePart<'_>, index: usize) -> String {
     if let Some(nested) = part.nested() {
         return format!("{}.eml", line(nested.subject().unwrap_or("Forwarded mail")));
     }
@@ -113,7 +131,7 @@ fn name_of(part: &MessagePart<'_>, index: usize) -> String {
     }
 }
 
-fn mime_of(part: &MessagePart<'_>) -> String {
+pub fn mime_of(part: &MessagePart<'_>) -> String {
     if part.is_message() {
         return "message/rfc822".into();
     }
@@ -128,7 +146,7 @@ static CID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?i)["'(=]\s*cid:([^"'()<>\s]+)"#).expect("the pattern is right"));
 
 /// The ids of the pictures that a page shows, of those that came with it.
-fn shown(html: &str) -> Vec<String> {
+pub fn shown(html: &str) -> Vec<String> {
     CID.captures_iter(html).map(|found| found[1].replace("%40", "@")).collect()
 }
 
@@ -141,26 +159,40 @@ pub fn is_in_page(mime: &str, id: Option<&str>, shown: &[String]) -> bool {
 
 /// Everything in a mail besides its words, in order. Pictures that stand between the words are part of the text for some
 /// programs, and of the files for people.
-fn attached<'m>(mail: &'m Message<'m>) -> Vec<MessagePart<'m>> {
+pub fn attached<'m>(mail: &'m Message<'m>) -> Vec<MessagePart<'m>> {
     mail.parts().filter(|part| !part.is_multipart() && (part.is_attachment() || !part.is_text())).collect()
+}
+
+/// The text of a file for calendars.
+fn for_calendars((index, part): (usize, &MessagePart<'_>)) -> Option<(usize, String)> {
+    let mime = mime_of(part);
+    let is_calendar = mime == "text/calendar" || mime == "application/ics" || name_of(part, index).ends_with(".ics");
+    if !is_calendar || part.decoded_len() > LARGEST_INVITE {
+        return None;
+    }
+    let file = part.text().map(|text| text.into_owned());
+    let file = file.unwrap_or_else(|| String::from_utf8_lossy(&part.decoded()).into_owned());
+    Some((index, file.replace('\0', "")))
+}
+
+/// What a mail answers to an invitation, and which of what is [`attached`] says so.
+fn said(parts: &[MessagePart<'_>]) -> (Option<Said>, Vec<usize>) {
+    let read = |(index, file): (usize, String)| {
+        let says = replied(&file, "UTC").ok()??;
+        Some((index, Said { file, says }))
+    };
+    let (same, all): (Vec<_>, Vec<_>) = parts.iter().enumerate().filter_map(for_calendars).filter_map(read).unzip();
+    (all.into_iter().next(), same)
 }
 
 /// What a mail invites to, and which of what is [`attached`] says so. Many programs send the same file twice: once for
 /// other programs and once for people.
 fn invite(parts: &[MessagePart<'_>]) -> (Option<Invite>, Vec<usize>) {
-    let read = |(index, part): (usize, &MessagePart<'_>)| {
-        let mime = mime_of(part);
-        let is_calendar =
-            mime == "text/calendar" || mime == "application/ics" || name_of(part, index).ends_with(".ics");
-        if !is_calendar || part.decoded_len() > LARGEST_INVITE {
-            return None;
-        }
-        let file = part.text().map(|text| text.into_owned());
-        let file = file.unwrap_or_else(|| String::from_utf8_lossy(&part.decoded()).into_owned()).replace('\0', "");
+    let read = |(index, file): (usize, String)| {
         let says = invited(&file, "UTC").ok()??;
         Some((index, Invite { file, says }))
     };
-    let mut all: Vec<_> = parts.iter().enumerate().filter_map(read).collect();
+    let mut all: Vec<_> = parts.iter().enumerate().filter_map(for_calendars).filter_map(read).collect();
     // What somebody asks counts more than what they only send along.
     all.sort_by_key(|(index, invite)| (invite.says.method == Method::Publish, *index));
     let name = all.first().map(|(_, invite)| invite.says.name());
@@ -169,7 +201,7 @@ fn invite(parts: &[MessagePart<'_>]) -> (Option<Invite>, Vec<usize>) {
 }
 
 /// Whether a part is only there for other programs, such as an answer to an invitation next to the words that say the same.
-fn is_for_programs(part: &MessagePart<'_>) -> bool {
+pub fn is_for_programs(part: &MessagePart<'_>) -> bool {
     mime_of(part) == "text/calendar" && part.attachment_name().is_none()
 }
 
@@ -189,6 +221,23 @@ pub fn file(raw: &[u8], index: u32, name: &str) -> Option<(MailFile, Vec<u8>)> {
     Some((MailFile { index, name, mime, size: content.len() as u64 }, content))
 }
 
+/// The page of a mail as it came, if it has one that somebody could want to read. `between` stands between its parts.
+pub fn html(mail: &Message<'_>, between: &str) -> Option<String> {
+    mail.html_body().find(|part| part.is_content_type("text", "html"))?;
+    Some(mail.html_bodies().collect::<Vec<_>>().join(between)).filter(|html| !is_trap(html))
+}
+
+/// Those of its files that go along when somebody passes a mail on. What its page shows goes along with the page.
+pub fn passed_on(raw: &[u8], files: &[MailFile]) -> Vec<(MailFile, Vec<u8>)> {
+    let Some(mail) = MessageParser::default().parse(raw) else { return vec![] };
+    let shown = shown(&html(&mail, "\n").unwrap_or_default());
+    let parts = attached(&mail);
+    let is_in_page = |file: &&MailFile| {
+        parts.get(file.index as usize).is_some_and(|part| is_in_page(&mime_of(part), part.content_id(), &shown))
+    };
+    files.iter().filter(|file| !is_in_page(file)).filter_map(|one| file(raw, one.index, &one.name)).collect()
+}
+
 /// The page of a mail as its sender designed it.
 pub fn page(raw: &[u8]) -> Option<Page> {
     let mail = MessageParser::default().parse(raw)?;
@@ -198,8 +247,7 @@ pub fn page(raw: &[u8]) -> Option<Page> {
 
 /// Also the ids of the pictures that it shows, of those that came with it. `is_answer` if it repeats earlier mails.
 fn page_of(mail: &Message<'_>, is_answer: bool) -> Option<(Page, Vec<String>)> {
-    mail.html_body().find(|part| part.is_content_type("text", "html"))?;
-    let html = mail.html_bodies().collect::<Vec<_>>().join("<hr>");
+    let html = html(mail, "<hr>")?;
     let shown = shown(&html);
     let pictures = attached(mail).into_iter().filter_map(|part| {
         let (id, mime) = (part.content_id()?.trim_matches(['<', '>']), mime_of(&part));
@@ -215,10 +263,7 @@ fn page_of(mail: &Message<'_>, is_answer: bool) -> Option<(Page, Vec<String>)> {
 
 /// What a mail says, and what it repeats below that.
 fn words(mail: &Message<'_>) -> (String, String) {
-    let html = mail
-        .html_body()
-        .any(|part| part.is_content_type("text", "html"))
-        .then(|| mail.html_bodies().collect::<Vec<_>>().join("\n"));
+    let html = html(mail, "\n");
     let plain = || {
         let is_flowed =
             mail.text_body().next().and_then(|part| part.content_type()).is_some_and(|kind| {
@@ -228,7 +273,7 @@ fn words(mail: &Message<'_>) -> (String, String) {
     };
     let from_page = html.as_deref().map(text::from_page).filter(|text| !text.is_empty());
     let (own, quoted) = from_page.unwrap_or_else(plain).split();
-    if PASSED_ON.is_match(mail.subject().unwrap_or_default()) || own.is_empty() {
+    if is_passed_on(mail.subject().unwrap_or_default()) || own.is_empty() {
         // What was passed on is what this mail is about.
         return ([own, quoted].join("\n\n").trim().to_owned(), String::new());
     }
@@ -283,6 +328,11 @@ static PASSED_ON: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^\s*(fwd?|vs|vb|wg|tr|doorst|enc|rv)(\[\d+\])?\s*:").expect("the pattern is right")
 });
 
+/// Whether a subject says that somebody passes something on.
+pub fn is_passed_on(subject: &str) -> bool {
+    PASSED_ON.is_match(subject)
+}
+
 /// A subject without the marks that programs put in front of it.
 pub fn bare_subject(subject: &str) -> &str {
     MARKS.find(subject).map_or(subject, |marks| &subject[marks.end()..]).trim()
@@ -315,22 +365,51 @@ fn unsubscribe(mail: &Message<'_>) -> Option<Stop> {
     mail_to.or_else(|| page.map(|page| Stop::Visit(page.clone())))
 }
 
+/// The first word in a header is whoever writes it, and each of the others is what came out of one kind of check.
 static DMARC: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)(?:^|[;\s])dmarc\s*=\s*([a-z]+)").expect("the pattern is right"));
+static SIGNED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(?:^|[;\s])dkim\s*=\s*pass\b([^;]*)").expect("the pattern is right"));
+static SIGNER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bheader\.[di]\s*=\s*([^\s;]+)").expect("the pattern is right"));
 
-/// What the service of the mailbox says about where a mail came from. Each service on the way writes at the top, so the
-/// first word counts. Whoever sent it could only have written further down, and only to their own harm: nothing happens
-/// with a mail that is proven, and a warning about one that is not.
-fn is_proven(mail: &Message<'_>) -> Option<bool> {
+/// What the service of the mailbox says about where a mail came from, and the site of whoever says it, which is empty if
+/// nobody does. Each service on the way writes at the top. Whoever sent the mail could have written further down, so only
+/// those count who belong together with the first.
+///
+/// A service that never says anything leaves the first place to whoever sent it. See [`crate::store`] for that.
+fn is_proven(mail: &Message<'_>, from: &Party) -> (Option<bool>, String) {
     let all = mail.headers().iter().filter(|header| header.raw_name().eq_ignore_ascii_case("Authentication-Results"));
-    let found = all.map(|header| String::from_utf8_lossy(header.raw_value()).into_owned());
-    let result = found.into_iter().find_map(|said| DMARC.captures(&said).map(|found| found[1].to_lowercase()))?;
-    match result.as_str() {
-        "pass" | "bestguesspass" => Some(true),
+    let all = all.map(|header| String::from_utf8_lossy(header.raw_value()).trim().to_owned());
+    let by = |said: &str| {
+        let first = said.split([';', ' ', '\t', '\r', '\n']).next().unwrap_or_default();
+        // Some services leave out who they are.
+        let site = Some(first).filter(|first| !first.contains('=')).and_then(hub_sites::site);
+        site.unwrap_or_else(|| "?".into())
+    };
+    let all: Vec<(String, String)> = all.map(|said| (by(&said), said)).collect();
+    let Some((checked_by, _)) = all.first() else { return (None, String::new()) };
+    let said = || all.iter().filter(|(by, _)| by == checked_by).map(|(_, said)| said.as_str());
+    let result = said().find_map(|said| DMARC.captures(said).map(|found| found[1].to_lowercase()));
+    let is_proven = match result.as_deref() {
+        Some("pass" | "bestguesspass") => Some(true),
         // Lists change what they pass on, and it does not fit any more what its sender signed.
-        "fail" => (!mail.headers().contains("List-Id") && !mail.headers().contains("List-Post")).then_some(false),
-        _ => None,
-    }
+        Some("fail") => (!mail.headers().contains("List-Id") && !mail.headers().contains("List-Post")).then_some(false),
+        // Not every site says what to do with mail that is not from there. What it signed is from there all the same.
+        _ => {
+            let site = hub_sites::site_of_mail(&from.address);
+            let signers = said().flat_map(|said| SIGNED.captures_iter(said));
+            let mut signers = signers.flat_map(|signed| {
+                let signer = |found: regex_lite::Captures<'_>| hub_sites::site(found[1].rsplit('@').next()?);
+                SIGNER
+                    .captures_iter(signed.get(1).map_or("", |rest| rest.as_str()))
+                    .filter_map(signer)
+                    .collect::<Vec<_>>()
+            });
+            (site.is_some() && signers.any(|signer| Some(signer) == site)).then_some(true)
+        }
+    };
+    (is_proven, checked_by.clone())
 }
 
 /// The id of a mail, from as much of its head as there is.
@@ -366,10 +445,12 @@ impl Content {
             is_designed: false,
             unsubscribe: None,
             is_proven: None,
+            checked_by: String::new(),
             was_delivered: true,
             kind: Kind::Updates,
             is_automatic: true,
             invite: None,
+            said: None,
         }
     }
 }
@@ -425,7 +506,9 @@ pub fn read(raw: &[u8]) -> Option<Content> {
         !is_in_page(&mime_of(part), part.content_id(), &shown) || is_pasted(is_designed, part.decoded_len() as u64)
     };
     let attached = attached(&mail);
-    let (invite, same) = invite(&attached);
+    let (invite, mut same) = invite(&attached);
+    let (said, others) = if invite.is_none() { said(&attached) } else { (None, vec![]) };
+    same.extend(others);
     let files = attached.into_iter().enumerate();
     let files = files.filter(|(index, part)| is_file(part) && !same.contains(index) && !is_for_programs(part));
     let files = files.map(|(index, part)| MailFile {
@@ -434,6 +517,7 @@ pub fn read(raw: &[u8]) -> Option<Content> {
         mime: mime_of(&part),
         size: part.nested().map_or_else(|| part.decoded_len(), |nested| nested.raw().len()) as u64,
     });
+    let (is_proven, checked_by) = is_proven(&mail, &from);
     Some(Content {
         message_id,
         refs,
@@ -449,13 +533,15 @@ pub fn read(raw: &[u8]) -> Option<Content> {
         shown,
         is_designed,
         unsubscribe: unsubscribe(&mail),
-        is_proven: is_proven(&mail),
+        is_proven,
+        checked_by,
         was_delivered: ["Received", "Delivered-To", "Return-Path"].into_iter().any(has),
         from,
         subject,
         kind,
         is_automatic,
         invite,
+        said,
     })
 }
 
@@ -511,12 +597,22 @@ mod tests {
             "Authentication-Results: mx.google.example;\n       dkim=pass header.i=@bank.example;\n       dmarc=";
         assert_eq!(proven(&format!("{google}pass (p=REJECT) header.from=bank.example")), Some(true));
         assert_eq!(proven(&format!("{google}fail (p=NONE) header.from=bank.example")), Some(false));
-        assert_eq!(proven(&format!("{google}none")), None);
+        assert_eq!(proven(&format!("{google}none")), Some(true), "the bank signed it");
         assert_eq!(proven("X-Nothing: here"), None);
         // Services may write several, and whoever sends it can only write below them.
-        let several = "Authentication-Results: bimi.example; bimi=skipped\nAuthentication-Results: dmarc.example; dmarc=fail\n\
-                       Received: from somewhere\nAuthentication-Results: made.up; dmarc=pass";
-        assert_eq!(proven(several), Some(false));
+        let several = |result: &str| {
+            proven(&format!(
+                "Authentication-Results: bimi.cloud.example; bimi=skipped\nAuthentication-Results: dmarc.cloud.example; \
+                 {result}\nReceived: from somewhere\nAuthentication-Results: made.up; dmarc=pass"
+            ))
+        };
+        assert_eq!((several("dmarc=fail"), several("spf=none")), (Some(false), None));
+        // Many sites do not say what counts, and sign their mail anyway.
+        let signed =
+            |by: &str| proven(&format!("Authentication-Results: mx.cloud.example;\n dkim=pass {by}; spf=pass"));
+        assert_eq!(signed("(2048-bit key) header.d=mail.bank.example header.b=ab"), Some(true));
+        assert_eq!(signed("header.i=news@bank.example header.s=x"), Some(true));
+        assert_eq!((signed("header.d=other.example"), signed("")), (None, None));
         assert_eq!(proven(&format!("{google}fail header.from=bank.example\nList-Id: <news.example>")), None);
     }
 

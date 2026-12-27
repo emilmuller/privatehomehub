@@ -1,0 +1,164 @@
+# What people type into the search, and what they mean: any of these pages, parts of one or things to make.
+# The words are those of people who don't know what the app calls it. See `hub_views::called`.
+change password | Change password
+forgot my password | Change password
+new password | Change password
+bytte passord | Change password
+letters too small | Text size
+bigger text | Text size
+font size | Text size
+make text larger | Text size
+zoom | Text size
+større skrift | Text size
+dark | Dark mode
+night mode | Dark mode
+black background | Dark mode, Background
+light mode | Dark mode
+mørk modus | Dark mode
+wallpaper | Background
+change background | Background
+desktop picture | Background
+do not disturb | Do not disturb
+quiet at night | Do not disturb
+stop notifications | Notifications, Do not disturb
+turn off sounds | Notifications, Do not disturb
+mute | Notifications, Do not disturb
+varsler | Notifications, Do not disturb
+lost phone | Your devices
+stolen laptop | Your devices
+where am i signed in | Your devices
+sign out other devices | Your devices
+log out | Sign out
+logout | Sign out
+switch user | Switch user
+logg ut | Sign out
+rename home | Name of your home, Your home
+home name | Name of your home, Your home
+change our address | Location of your home
+where we live | Location of your home
+use on my phone | Browser access, Remote access, Your devices
+phone app | Browser access, Your devices
+ipad | Browser access, Your devices
+from outside | Remote access
+use away from home | Remote access
+add family member | Invite
+invite someone | Invite
+add user | Invite
+new account | Invite
+add my brother | Invite
+add person | Invite
+child account | Invite, Child account
+legg til person | Invite
+profile picture | Your profile
+my photo | Your profile
+change my name | Your profile
+my profile | Your profile
+add gmail | Email accounts, Add connection, Mailboxes
+connect outlook | Email accounts, Add connection
+add email account | Email accounts, Add connection, Mailboxes
+google calendar | Calendar accounts, Add calendar
+school calendar | Add calendar
+subscribe to calendar | Add calendar
+import calendar | Add calendar
+new appointment | New event
+add birthday | New event, Other people, People
+add event | New event
+ny avtale | New event
+schedule | Family schedule
+send message | New chat
+write to someone | New chat
+text someone | New chat
+video call | New meeting
+call | New meeting, Calls
+group chat | New group
+family chat | New group
+sms | New chat, Messages
+webcam | Camera
+mic | Microphone
+add photos | Upload photos
+import photos | Upload photos, Import
+photos from my phone | Upload photos, Import
+pictures | Photos
+bilder | Photos
+deleted photos | Trash
+recycle bin | Trash
+trash | Trash
+undelete | Trash, Activity
+restore file | Trash, Activity
+album | New album
+upload document | Upload files, Files
+add file | Upload files
+save a paper | Upload files
+make folder | New folder
+documents | Files
+dropbox | Import, File Explorer, Files
+google drive | Import, Files
+write email | New email
+compose | New email
+signature | Signature, Mailboxes
+block sender | Rules
+spam | Rules
+unsubscribe | Subscriptions
+newsletter | Subscriptions
+vacation reply | Automatic replies
+out of office | Automatic replies
+note for everyone | New note
+sticky note | New note
+post a picture | New post
+share something | New post
+phone number | People, Other people, Organizations
+address book | Other people, People
+friends | Other homes
+add friend | Other homes, Invite
+neighbours | Other homes
+undo | Activity
+what did the ai do | Activity
+history | Activity
+log | Activity
+what does it know about me | Memories
+delete memory | Memories
+forget | Memories
+ai permissions | Permissions, Autonomy
+stop asking me | Autonomy, Permissions
+chatgpt | AI models, Assistant, Providers
+api key | Providers, AI models, Your AI models
+costs | Usage and limits
+backup | Backups
+is everything safe | Backups
+storage full | Storage and backup
+disk space | Storage and backup
+update | Updates
+new version | Updates
+whats new | Updates
+release notes | Updates
+shortcuts | Keyboard shortcuts
+hotkeys | Keyboard shortcuts
+help | Keyboard shortcuts, Assistant
+traffic | Directions, Map
+directions | Directions, Map
+route | Directions, Map
+where is everyone | Map
+share my location | Map
+rain | Weather
+forecast | Weather
+vær | Weather
+who can see my things | Privacy
+private | Privacy
+pin code | PIN
+lock screen | Auto-lock, PIN
+fingerprint | Passkeys
+windows hello | Passkeys
+move from google photos | Import
+download my data | Export
+take my data with me | Export
+widgets | Widgets
+add widget | Widgets
+change home page | Customize, Home, Edit widgets
+hide app | Pages, Customize
+default mail app | Default apps
+weather in fahrenheit | Weather
+time zone | World clock
+recipe | New page, Wiki
+new document | New note, Upload files
+write a letter | New note, New email
+new note | New note

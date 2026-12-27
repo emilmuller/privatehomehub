@@ -17,6 +17,7 @@ use hub_internet::{
         header::{CONTENT_TYPE, ETAG, HeaderMap, HeaderName, HeaderValue, IF_MATCH, IF_NONE_MATCH, RETRY_AFTER},
     },
 };
+use hub_protocol::homes::CALENDARS;
 use uuid::Uuid;
 
 /// How many events to get at once. Some services refuse more.
@@ -46,7 +47,7 @@ type Result<T> = std::result::Result<T, Trouble>;
 impl From<Problem> for Trouble {
     fn from(problem: Problem) -> Self {
         match problem {
-            Problem::Unreachable(_) => Self::Later("It can't be reached right now".into()),
+            Problem::Unreachable(_) => Self::Later("The calendar server can't be reached right now".into()),
             other => Self::Refused(other.to_string()),
         }
     }
@@ -107,7 +108,7 @@ impl From<HomesError> for Trouble {
 /// Speaks with one account, or with the hub of another home.
 pub enum Client<'a> {
     Internet { internet: &'a Internet, key: HeaderValue },
-    Home { homes: &'a Homes, home: Uuid },
+    Home { homes: &'a Homes, home: Uuid, item: &'a str },
 }
 
 struct Answer {
@@ -148,7 +149,8 @@ impl Client<'_> {
                 let body = if status.is_success() { hub_internet::read(answer, LARGEST).await? } else { vec![] };
                 Answer { status, headers, body }
             }
-            Self::Home { homes, home } => {
+            Self::Home { homes, home, item } => {
+                let is_change = matches!(method, Method::PUT | Method::DELETE);
                 let mut request = axum::extract::Request::new(body.into());
                 *request.method_mut() = method;
                 *request.uri_mut() = path(address).and_then(|path| path.parse().ok()).ok_or(Trouble::Gone)?;
@@ -157,6 +159,9 @@ impl Client<'_> {
                 let body =
                     if parts.status.is_success() { to_bytes(body, LARGEST).await } else { Ok(Default::default()) };
                 let body = body.map_err(|_| Trouble::Later("The connection to the other home was lost".into()))?;
+                if is_change && parts.status.is_success() {
+                    homes.changed_theirs(*home, CALENDARS, item, None);
+                }
                 Answer { status: parts.status, headers: parts.headers, body: body.into() }
             }
         };
@@ -173,8 +178,12 @@ impl Client<'_> {
                 Err(Trouble::Later("The hub sent too many requests".into()))
             }
             StatusCode::PAYLOAD_TOO_LARGE | StatusCode::INSUFFICIENT_STORAGE => refused("There isn't enough space"),
-            status if status.is_server_error() => Err(Trouble::Later(format!("It has a problem right now ({status})"))),
-            status if status.is_client_error() => Err(Trouble::Refused(format!("It rejected the change ({status})"))),
+            status if status.is_server_error() => {
+                Err(Trouble::Later(format!("The calendar server has a problem right now ({status})")))
+            }
+            status if status.is_client_error() => {
+                Err(Trouble::Refused(format!("The calendar server rejected the change ({status})")))
+            }
             _ => Ok(response),
         }
     }
@@ -187,7 +196,7 @@ impl Client<'_> {
         match response.status {
             StatusCode::MULTI_STATUS => {}
             StatusCode::FORBIDDEN | StatusCode::CONFLICT => {
-                return Err(Trouble::Refused("It denied access to the hub".into()));
+                return Err(Trouble::Refused("The calendar server denied access to the hub".into()));
             }
             _ => return Err(Trouble::Refused("There are no calendars at this address".into())),
         }

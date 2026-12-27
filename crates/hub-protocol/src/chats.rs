@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{Bytes, Era, HubKey};
+use crate::{Bytes, Era, HubKey, known::More};
 
 /// Who somebody is in chats: a home and an account in it. The account alone would not do, because each hub makes up its
 /// own, and could make up one of another home.
@@ -100,10 +100,12 @@ pub struct ChatMember {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LetterKind {
-    /// Something a person sent, or their app did for them.
-    Message,
     /// The group changed: other people, another name, or simply new keys.
     Change,
+    /// Something a person sent, or their app did for them. Devices find out by themselves what it is, so this also stands
+    /// for a word that nobody here knows.
+    #[serde(other)]
+    Message,
 }
 
 /// Something that everybody in a chat gets, in the same order.
@@ -122,6 +124,8 @@ pub struct Letter {
     pub data: Bytes,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub again: Option<Spot>,
+    #[serde(default, skip_serializing_if = "More::is_empty")]
+    pub more: More,
 }
 
 impl Letter {
@@ -183,6 +187,32 @@ impl NewChat {
         let hash = Sha256::new().chain_update(keeper.0).chain_update(seed).finalize();
         Uuid::new_v8(hash[..16].try_into().expect("SHA-256 is longer"))
     }
+
+    /// Who keeps the chat between two people, and what its id is made of. Both come to the same answer, so there is
+    /// never a second one.
+    pub fn seed_of_two(one: Address, other: Address) -> (HubKey, Vec<u8>) {
+        let mut both = [one, other];
+        both.sort();
+        let seed = both.map(|address| [address.home.0.as_slice(), address.account.as_bytes()].concat()).concat();
+        (both[0].home, seed)
+    }
+
+    /// The id of the chat between two people, which may not have begun yet.
+    pub fn id_of_two(one: Address, other: Address) -> Uuid {
+        let (keeper, seed) = Self::seed_of_two(one, other);
+        Self::id_of(keeper, &seed)
+    }
+
+    /// The two people whose chat this is, if it is the one between two. Anybody could work out its id, so the hub lets
+    /// only these two start it. Otherwise somebody else could be in it before them.
+    pub fn two(&self) -> Option<[Address; 2]> {
+        let ([one, other], []) = self.seed.0.as_chunks::<48>() else { return None };
+        let address = |bytes: &[u8; 48]| {
+            let (home, account) = bytes.split_first_chunk().expect("48 is more than 32");
+            Address { home: HubKey(*home), account: Uuid::from_slice(account).expect("16 are left") }
+        };
+        Some([address(one), address(other)])
+    }
 }
 
 /// Sending the same letter twice is harmless: the second time only repeats the answer.
@@ -204,6 +234,10 @@ pub struct NewLetter {
     /// they are.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
+    /// What newer versions tell each other about it, by the name of the feature. Every hub on the way passes it on as it
+    /// is, and can read it. What is only for the people in the chat belongs into `data`.
+    #[serde(default, skip_serializing_if = "More::is_empty")]
+    pub more: More,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

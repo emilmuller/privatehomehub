@@ -1,31 +1,38 @@
 //! What belongs to a project besides its chats: instructions for the assistant, files and other things of the hub, and a
-//! folder on this computer.
+//! folder on one of the person's computers.
 
 use std::path::PathBuf;
 
-use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, Focusable, MouseButton, MouseDownEvent, Pixels,
-    Point, SharedString, WeakEntity, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, MouseButton, MouseDownEvent, Pixels, Point,
+    SharedString, WeakEntity, Window, div, px,
 };
-use hub_app::{Account, DraggedFiles, Loaded, ask_files, ask_folder, failure, online, show, thing};
+use hub_app::{Account, AskHub, DraggedFiles, Loaded, ask_files, failure, online, seen_sign, show, thing, who_can_see};
 use hub_client::{
     Error,
     protocol::{
         Audience,
         ai::{AiEvent, Computer},
         projects::{self, Project, ProjectChange, ProjectThing},
+        wiki::Topic,
     },
 };
 use hub_files_ui::{choose_photos, open_by_id, upload_into};
+use hub_instructions_ui::Instructions;
 use hub_ui::{
-    ActiveStyle, Asked, Button, FileIcon, Icon, IconChoice, IconChosen, LongField, Picked, StyledText, close_dialog,
-    dialog_buttons, high, open_dialog, open_menu, progress_ring, smooth,
+    ActiveStyle, Button, FileIcon, Icon, IconChoice, IconChosen, Nearby, Picked, StyledText, high, in_order, open_menu,
+    progress_ring, smooth,
 };
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, hands, page::Page, project::is_there};
+use crate::{
+    access,
+    assistant::Assistant,
+    hands::{self, Where, places_to_work},
+    page::Page,
+    project::is_there,
+};
 
 /// So many files are listed until somebody wants to see all.
 const AT_FIRST: usize = 8;
@@ -35,6 +42,8 @@ pub(crate) struct Details {
     assistant: Entity<Assistant>,
     page: WeakEntity<Page>,
     pub icon: Entity<IconChoice>,
+    /// What people want in the project, and who has it. That decides where it is written down.
+    instructions: (Audience, Entity<Instructions>),
     things: Loaded<Vec<ProjectThing>>,
     shows_all: bool,
     /// How many files are being uploaded.
@@ -77,12 +86,13 @@ impl Details {
             }
         })
         .detach();
-        cx.observe_in(&assistant, window, |this, _, window, cx| this.follow_icon(window, cx)).detach();
+        cx.observe_in(&assistant, window, |this, _, window, cx| this.follow_project(window, cx)).detach();
         Self {
             project: id,
             assistant,
             page,
             icon,
+            instructions: (project.audience, instructions(project, window, cx)),
             things: Loaded::Loading,
             shows_all: false,
             uploading: 0,
@@ -97,14 +107,17 @@ impl Details {
         Loaded::fetch(cx, |this: &mut Self| &mut this.things, async move { ai.project_things(id).await });
     }
 
-    /// Somebody else at home, or the assistant, has given the project another icon or name.
-    fn follow_icon(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    /// Somebody else at home, or the assistant, has given the project another icon or name, or to other people.
+    fn follow_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         let Some(project) = self.assistant.read(cx).project(self.project).cloned() else { return };
         self.icon.update(cx, |icon, cx| {
             icon.set_name(&project.name, &[], cx);
             icon.set_icon(&project.icon, cx);
         });
+        if project.audience != self.instructions.0 {
+            self.instructions = (project.audience, instructions(&project, window, cx));
+        }
     }
 
     fn change(&self, change: ProjectChange, cx: &mut Context<Self>) {
@@ -124,10 +137,9 @@ impl Details {
         self.uploading += count;
         self.trouble = None;
         cx.notify();
-        let space = if project.private { Audience::Private } else { Audience::Home };
         // A folder cannot have these in its name.
         let name = project.name.replace(['/', '\\'], " ");
-        let arrived = upload_into(vec!["Projects".into(), name], space, paths, cx);
+        let arrived = upload_into(vec!["Projects".into(), name], project.audience, paths, cx);
         let ai = Account::session(cx).ai();
         let added = cx.spawn(async move |_, cx| {
             let things = arrived.await?;
@@ -149,10 +161,8 @@ impl Details {
             return;
         }
         let (ai, id) = (Account::session(cx).ai(), self.project);
-        let answer = online(cx, async move { ai.add_to_project(id, things).await.map(drop) });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| this.has_changed(answer, cx))
+        cx.ask(async move { ai.add_to_project(id, things).await.map(drop) }, |this, answer, cx| {
+            this.has_changed(answer, cx)
         })
         .detach();
     }
@@ -163,12 +173,8 @@ impl Details {
         }
         cx.notify();
         let (ai, id) = (Account::session(cx).ai(), self.project);
-        let answer = online(cx, async move { ai.take_out_of_project(id, thing).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| this.has_changed(answer, cx))
-        })
-        .detach();
+        cx.ask(async move { ai.take_out_of_project(id, thing).await }, |this, answer, cx| this.has_changed(answer, cx))
+            .detach();
     }
 
     fn has_changed(&mut self, answer: Result<(), Error>, cx: &mut Context<Self>) {
@@ -206,23 +212,16 @@ impl Details {
     fn part(name: impl Into<SharedString>, tool: Option<Button>, cx: &App) -> Div {
         let style = cx.style();
         let c = &style.colors;
-        div()
-            .flex()
-            .flex_col()
-            .rounded(style.metrics.card_radius)
-            .bg(c.card)
-            .border_1()
-            .border_color(c.card_border)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(high(40.))
-                    .pl(px(14.))
-                    .pr(px(6.))
-                    .child(div().flex_1().min_w_0().truncate().text_strong(&style).child(name.into()))
-                    .children(tool),
-            )
+        div().flex().flex_col().rounded(style.metrics.card_radius).bg(c.card).child(
+            div()
+                .flex()
+                .items_center()
+                .h(high(40.))
+                .pl(px(14.))
+                .pr(px(6.))
+                .child(div().flex_1().min_w_0().truncate().text_strong(&style).child(name.into()))
+                .children(tool),
+        )
     }
 
     fn quiet(words: impl Into<SharedString>, cx: &App) -> Div {
@@ -230,46 +229,16 @@ impl Details {
         div().px(px(14.)).pb(px(12.)).text_caption(&style).text_color(style.colors.text_tertiary).child(words.into())
     }
 
-    fn instructions(&self, project: &Project, cx: &mut Context<Self>) -> Div {
+    /// They are on the page about the project in the wiki of whoever has it.
+    fn instructions(&self, project: &Project, cx: &App) -> Div {
         let style = cx.style();
-        let edit = cx.listener(|this, _: &ClickEvent, window, cx| this.edit_instructions(window, cx));
-        let about = project.about.trim().to_owned();
-        let (icon, name) = if about.is_empty() { (Icon::Add, "Add") } else { (Icon::Edit, "Edit") };
-        let tool = Button::icon_only("edit-instructions", icon, name).small().on_click(edit);
-        let part = Self::part("Instructions", Some(tool), cx);
-        if about.is_empty() {
-            return part.child(Self::quiet("What the assistant should know and do in every chat of this project.", cx));
-        }
-        let open = cx.listener(|this, _: &ClickEvent, window, cx| this.edit_instructions(window, cx));
-        part.child(
-            div()
-                .id("instructions")
-                .px(px(14.))
-                .pb(px(12.))
-                .text_note(&style)
-                .line_clamp(7)
-                .on_click(open)
-                .child(about),
-        )
+        let name = div().flex_1().text_strong(&style).child("Instructions");
+        let seen = access::of_instructions(project, cx).map(|chip| div().text_caption(&style).child(chip));
+        let name = div().h(high(32.)).px(px(14.)).flex().items_center().gap(px(10.)).child(name).children(seen);
+        div().flex().flex_col().child(name).child(self.instructions.1.clone())
     }
 
-    fn edit_instructions(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.assistant.read(cx).project(self.project).cloned() else { return };
-        let this = cx.weak_entity();
-        let make = move |window: &mut Window, cx: &mut App| {
-            let is_shared = !project.private;
-            let form = cx.new(|cx| Instructions {
-                text: cx.new(|cx| TextareaState::new(window, cx).default_value(project.about)),
-                is_shared,
-                details: this,
-            });
-            let focus = form.read(cx).text.focus_handle(cx);
-            Asked::focused(form, focus)
-        };
-        open_dialog("Instructions", px(600.), make, window, cx);
-    }
-
-    fn files(&self, cx: &mut Context<Self>) -> Div {
+    fn files(&self, project: &Project, cx: &mut Context<Self>) -> Div {
         let style = cx.style();
         let c = &style.colors;
         let add = Button::icon_only("add-files", Icon::Add, "Add files")
@@ -279,7 +248,7 @@ impl Details {
         let things = self.things.ready().unwrap_or(&empty);
         let files: Vec<_> = things.iter().filter(|thing| is_file(thing)).collect();
         let most = if self.shows_all { files.len() } else { AT_FIRST };
-        let rows: Vec<_> = files.iter().take(most).map(|thing| self.thing(thing, cx)).collect();
+        let rows: Vec<_> = files.iter().take(most).map(|thing| (thing.id, self.thing(thing, cx))).collect();
         let more = (files.len() > most).then(|| {
             Button::new("all-files", format!("Show all {}", files.len())).small().on_click(cx.listener(
                 |this, _, _, cx| {
@@ -304,15 +273,22 @@ impl Details {
                 .child(words)
         });
         let is_empty = files.is_empty() && self.uploading == 0 && self.things.ready().is_some();
-        let nothing = is_empty.then(|| Self::quiet("Files and photos that the assistant can use. Drop them here.", cx));
+        // They are uploaded for those who have the project.
+        let nothing = is_empty.then(|| {
+            let who = who_can_see(project.audience, "them", cx);
+            Self::quiet(format!("Files and photos that the assistant can use. Drop them here. {who}"), cx)
+        });
         let trouble = self
             .trouble
             .clone()
             .map(|words| div().px(px(14.)).pb(px(12.)).text_caption(&style).text_color(c.critical).child(words));
-        let has_rows = !rows.is_empty();
         Self::part("Files", Some(add), cx)
             .children(nothing)
-            .when(has_rows, |this| this.child(div().flex().flex_col().px(px(6.)).pb(px(8.)).children(rows)))
+            .child(div().px(px(6.)).when(!rows.is_empty(), |this| this.pb(px(8.))).child(in_order(
+                "files",
+                px(0.),
+                rows,
+            )))
             .children(more.map(|more| div().flex().px(px(12.)).pb(px(10.)).child(more)))
             .child(smooth("uploading").children(uploading))
             .child(smooth("files-trouble").children(trouble))
@@ -324,8 +300,12 @@ impl Details {
         if others.is_empty() {
             return None;
         }
-        let rows: Vec<_> = others.iter().map(|thing| self.thing(thing, cx)).collect();
-        Some(Self::part("Related", None, cx).child(div().flex().flex_col().px(px(6.)).pb(px(8.)).children(rows)))
+        let rows: Vec<_> = others.iter().map(|thing| (thing.id, self.thing(thing, cx))).collect();
+        Some(Self::part("Related", None, cx).child(div().px(px(6.)).pb(px(8.)).child(in_order(
+            "related",
+            px(0.),
+            rows,
+        ))))
     }
 
     fn thing(&self, about: &ProjectThing, cx: &mut Context<Self>) -> AnyElement {
@@ -350,7 +330,6 @@ impl Details {
         div()
             .id(("thing", number))
             .group(group.clone())
-            .relative()
             .flex()
             .items_center()
             .gap(px(10.))
@@ -368,14 +347,8 @@ impl Details {
             )
             .child(div().flex_none().child(front))
             .child(div().flex_1().min_w_0().truncate().text_body(&style).child(about.name.clone()))
-            .child(
-                div()
-                    .absolute()
-                    .right(px(2.))
-                    .opacity(0.)
-                    .group_hover(group, |this| this.opacity(1.))
-                    .child(div().rounded(px(6.)).bg(c.flyout).child(away)),
-            )
+            .child(seen_sign(("thing-seen", number), about.audience, cx))
+            .child(div().mr(px(-5.)).child(Nearby::new(("tools", number), group).child(away)))
             .into_any_element()
     }
 
@@ -395,35 +368,55 @@ impl Details {
         open_menu(at, options, on_pick, window, cx);
     }
 
-    fn folder(&self, computer: Option<&Computer>, cx: &mut Context<Self>) -> Div {
-        const NAME: &str = "Folder on this computer";
+    /// Where the assistant works, one folder for each computer that it uses.
+    fn folders(&self, project: &Project, cx: &mut Context<Self>) -> Div {
+        let places: Vec<_> = project.computer.iter().chain(&project.also_on).cloned().collect();
+        let there: Vec<_> = places.iter().map(|place| place.device_id).collect();
+        let has_more = hands::computers(cx).0.iter().any(|(id, _)| !there.contains(id));
+        let name = if places.is_empty() { "Choose a folder" } else { "Add a folder on another computer" };
+        let add = has_more.then(|| {
+            Button::icon_only("add-folder", Icon::Add, name).small().on_click(cx.listener(
+                move |this, event: &ClickEvent, window, cx| {
+                    let options = places_to_work(&there, cx).into_iter();
+                    let is_first = there.is_empty();
+                    let deed = |place| if is_first { Deed::Work(place) } else { Deed::AlsoWork(place) };
+                    let options = options.map(|(option, place)| (option, deed(place))).collect();
+                    this.folder_menu(event.position(), options, window, cx);
+                },
+            ))
+        });
+        let part = Self::part(if places.len() > 1 { "Folders" } else { "Folder" }, add, cx);
+        if places.is_empty() {
+            return part
+                .child(Self::quiet("Where the assistant can create and edit files with you, such as a website.", cx));
+        }
+        part.children(places.iter().enumerate().map(|(at, place)| self.folder(at, place, cx)))
+    }
+
+    fn folder(&self, at: usize, computer: &Computer, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let c = &style.colors;
-        let Some(computer) = computer else {
-            let choose =
-                Button::icon_only("choose-folder", Icon::Add, "Choose a folder").small().on_click(cx.listener(
-                    |this, event: &ClickEvent, window, cx| this.folder_menu(event.position(), None, window, cx),
-                ));
-            return Self::part(NAME, Some(choose), cx)
-                .child(Self::quiet("Where the assistant can create and edit files with you, such as a website.", cx));
-        };
         let is_here = hands::is_here(computer, cx);
         let more = {
             let computer = computer.clone();
-            Button::icon_only("folder-menu", Icon::More, "More").small().on_click(cx.listener(
+            Button::icon_only(("folder-menu", at), Icon::More, "More").small().on_click(cx.listener(
                 move |this, event: &ClickEvent, window, cx| {
-                    this.folder_menu(event.position(), Some(computer.clone()), window, cx);
+                    cx.stop_propagation();
+                    let options = Self::deeds(at == 0, &computer, cx);
+                    this.folder_menu(event.position(), options, window, cx);
                 },
             ))
         };
-        let name = if is_here { NAME.into() } else { SharedString::from(format!("Folder on {}", computer.name)) };
-        let (note, is_missing): (SharedString, bool) = match is_here && !is_there(&computer.folder) {
-            true => ("This folder was moved or deleted.".into(), true),
-            false => (computer.folder.clone().into(), false),
+        let place = hands::name_of(computer, cx);
+        let is_missing = is_here && !is_there(&computer.folder);
+        let note: SharedString = match is_missing {
+            true => "This folder was moved or deleted.".into(),
+            false if !hands::is_on(computer.device_id, cx) => format!("{place}: {}", hands::OFF).into(),
+            false => format!("{place}: {}", computer.folder).into(),
         };
         let folder = PathBuf::from(&computer.folder);
-        let row = div()
-            .id("folder")
+        div()
+            .id(("folder", at))
             .flex()
             .items_center()
             .gap(px(10.))
@@ -452,68 +445,62 @@ impl Details {
                             .text_color(if is_missing { c.critical } else { c.text_tertiary })
                             .child(note),
                     ),
-            );
-        Self::part(name, Some(more), cx).child(row)
+            )
+            .child(div().flex_none().child(more))
     }
 
-    fn folder_menu(&self, at: Point<Pixels>, now: Option<Computer>, window: &mut Window, cx: &mut Context<Self>) {
-        let is_here = now.as_ref().is_some_and(|computer| hands::is_here(computer, cx));
-        let mut options = Vec::new();
+    /// What somebody can do with one of the folders.
+    fn deeds(is_main: bool, computer: &Computer, cx: &App) -> Vec<(Picked, Deed)> {
         let mut deeds = Vec::new();
-        let mut add = |option: Picked, deed: Deed| {
-            options.push(option);
-            deeds.push(deed);
-        };
-        if let Some(computer) = now.as_ref().filter(|_| is_here) {
-            let folder = PathBuf::from(&computer.folder);
-            add(Picked::from("Show in folder").icon(Icon::Folder), Deed::Show(folder));
+        if hands::is_here(computer, cx) {
+            let show = Picked::from("Show in folder").icon(Icon::Folder);
+            deeds.push((show, Deed::Show(PathBuf::from(&computer.folder))));
         }
-        if now.is_none() {
-            add(
-                Picked::from("New folder").icon(Icon::Named("folder-add")).note("In Documents, under Projects"),
-                Deed::New,
-            );
-        }
-        let name = if now.is_some() { "Choose another folder" } else { "Existing folder" };
-        add(Picked::from(name).icon(Icon::Folder), Deed::Choose);
-        if now.is_some() {
-            add(Picked::from("Remove").icon(Icon::Close).note("Keeps the folder and its files").divided(), Deed::Leave);
+        if hands::is_on(computer.device_id, cx) {
+            let place = Where::Existing(computer.device_id);
+            let deed = if is_main { Deed::Work(place) } else { Deed::AlsoWork(place) };
+            deeds.push((Picked::from("Choose another folder").icon(Icon::Folder), deed));
         }
         // Without a folder in it, the work there ends.
-        let none = now.map(|computer| Computer { folder: String::new(), ..computer });
+        let none = Some(Computer { folder: String::new(), ..computer.clone() });
+        let change = match is_main {
+            true => ProjectChange { computer: none, ..Default::default() },
+            false => ProjectChange { also_on: none, ..Default::default() },
+        };
+        let remove = Picked::from("Remove").icon(Icon::Close).note("Keeps the folder and its files");
+        deeds.push((if deeds.is_empty() { remove } else { remove.divided() }, Deed::Change(Box::new(change))));
+        deeds
+    }
+
+    fn folder_menu(&self, at: Point<Pixels>, deeds: Vec<(Picked, Deed)>, window: &mut Window, cx: &mut Context<Self>) {
+        let (options, deeds): (Vec<_>, Vec<_>) = deeds.into_iter().unzip();
         let this = cx.weak_entity();
         let on_pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| match &deeds[index] {
                 Deed::Show(folder) => cx.open_with_system(folder),
-                Deed::New => this.new_folder(cx),
-                Deed::Choose => this.choose_folder(window, cx),
-                Deed::Leave => this.change(ProjectChange { computer: none.clone(), ..Default::default() }, cx),
+                Deed::Work(place) => {
+                    let _ = this.page.update(cx, |page, cx| page.work_in(place.clone(), window, cx));
+                }
+                Deed::AlsoWork(place) => {
+                    let _ = this.page.update(cx, |page, cx| page.also_work_in(place.clone(), window, cx));
+                }
+                Deed::Change(change) => this.change(change.as_ref().clone(), cx),
             });
         };
         open_menu(at, options, on_pick, window, cx);
     }
+}
 
-    fn new_folder(&self, cx: &mut Context<Self>) {
-        let Some(project) = self.assistant.read(cx).project(self.project).cloned() else { return };
-        let _ = self.page.update(cx, |page, cx| page.make_folder_for(&project, cx));
-    }
-
-    fn choose_folder(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let (page, id) = (self.page.clone(), self.project);
-        let chosen = ask_folder("Select a project folder", window);
-        cx.spawn(async move |_, cx| {
-            let Some(folder) = chosen.await else { return };
-            let _ = page.update(cx, |page, cx| page.set_folder(id, &folder, cx));
-        })
-        .detach();
-    }
+fn instructions(project: &Project, window: &mut Window, cx: &mut Context<Details>) -> Entity<Instructions> {
+    let about = Topic::project(project.id).into();
+    cx.new(|cx| Instructions::of(vec![about], vec![project.audience], window, cx))
 }
 
 enum Deed {
     Show(PathBuf),
-    New,
-    Choose,
-    Leave,
+    Work(Where),
+    AlsoWork(Where),
+    Change(Box<ProjectChange>),
 }
 
 fn is_file(thing: &ProjectThing) -> bool {
@@ -526,9 +513,11 @@ fn icon_of(kind: &str) -> Icon {
         "video" => Icon::Video,
         "event" => Icon::Calendar,
         "person" => Icon::Person,
+        "organization" => Icon::Named("building"),
         "mail" => Icon::Named("mail"),
         "conversation" | "message" => Icon::Comment,
         "post" => Icon::Named("posts"),
+        "note" => Icon::Named("pin"),
         _ => Icon::File,
     }
 }
@@ -555,9 +544,9 @@ impl Render for Details {
             .flex_col()
             .gap(px(12.))
             .child(self.instructions(&project, cx))
-            .child(self.files(cx))
+            .child(self.files(&project, cx))
             .children(self.related(cx))
-            .child(self.folder(project.computer.as_ref(), cx));
+            .child(self.folders(&project, cx));
         div()
             .rounded(cx.style().metrics.card_radius)
             .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(dropped))
@@ -571,40 +560,5 @@ impl Render for Details {
                 this.add(files.ids.to_vec(), cx);
             }))
             .child(parts)
-    }
-}
-
-/// The dialog where people write what the assistant has to know in a project.
-struct Instructions {
-    text: Entity<TextareaState>,
-    is_shared: bool,
-    details: WeakEntity<Details>,
-}
-
-impl Instructions {
-    fn save(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let about = self.text.read(cx).value().trim().to_owned();
-        let _ = self
-            .details
-            .update(cx, |details, cx| details.change(ProjectChange { about: Some(about), ..Default::default() }, cx));
-        close_dialog(window, cx);
-    }
-}
-
-impl Render for Instructions {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let shared = if self.is_shared { " Everyone at home can read and change it." } else { "" };
-        let note = format!("The assistant reads this in every chat of the project.{shared}");
-        let save =
-            Button::new("save", "Save").primary().on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
-        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(div().text_caption(&style).child(note))
-            .child(LongField::new(&self.text, "").height(px(260.)))
-            .child(dialog_buttons(save, cancel, None, cx))
     }
 }

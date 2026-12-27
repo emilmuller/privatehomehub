@@ -1,13 +1,15 @@
-//! The page of what the AI does without being told each time: the scheduled tasks of whoever is signed in, and what it
-//! did and suggested without being asked.
+//! The page of what the AI does without being told each time: the scheduled tasks of whoever is signed in.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Pixels, Window, div, px};
-use hub_ui::{ActiveStyle, Card, Icon, Scrolls, Style, StyledText};
+use gpui_kit::{App, Context, Entity, EventEmitter, Window, div, px};
+use hub_app::ModelPicker;
+use hub_client::protocol::ai::AiUse;
+use hub_ui::{PAGE_EDGE, Scrolls, section_with};
+use hub_views::models::picker::Place;
+use uuid::Uuid;
 
 use crate::{
     bubble::WIDTH,
-    ideas::Noticed,
     tasks::{ShowChat, Tasks},
 };
 
@@ -18,7 +20,8 @@ const EXAMPLES: [&str; 3] =
 
 pub struct Jobs {
     tasks: Entity<Tasks>,
-    noticed: Entity<Noticed>,
+    /// Which one does all of them that have none of their own.
+    model: Entity<ModelPicker>,
 }
 
 impl EventEmitter<ShowChat> for Jobs {}
@@ -28,14 +31,18 @@ impl Jobs {
         let tasks = cx.new(|cx| Tasks::new(None, &EXAMPLES, cx));
         cx.subscribe(&tasks, |_, _, ShowChat(chat), cx| cx.emit(ShowChat(*chat))).detach();
         cx.observe(&tasks, |_, _, cx| cx.notify()).detach();
-        let noticed = cx.new(Noticed::new);
-        cx.subscribe(&noticed, |_, _, ShowChat(chat), cx| cx.emit(ShowChat(*chat))).detach();
-        Self { tasks, noticed }
+        let model = cx.new(|cx| ModelPicker::new(Place::Mine(AiUse::Tasks), cx).in_row());
+        Self { tasks, model }
     }
 
     /// Somebody comes back to the page.
     pub fn come_back(&mut self, cx: &mut Context<Self>) {
         self.tasks.update(cx, |tasks, cx| tasks.come_back(cx));
+    }
+
+    /// Shows the details of this task.
+    pub fn show(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.tasks.update(cx, |tasks, cx| tasks.show(id, cx));
     }
 
     /// How many tasks are not paused.
@@ -46,48 +53,15 @@ impl Jobs {
 
 impl Render for Jobs {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let words = "What your assistant did and suggested without being asked.";
         let asked = "They run on your hub, even when your computer is off. You can also ask for one in a chat.";
-        let section = |title: &'static str, words: &'static str| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(div().text_subtitle(&style).child(title))
-                .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
-        };
         div().id("jobs").size_full().scrolls().child(
-            div().flex().justify_center().px(px(24.)).pt(px(16.)).pb(px(48.)).child(
-                div()
-                    .w_full()
-                    .max_w(px(WIDTH))
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.))
-                    .child(section("Scheduled tasks", asked))
-                    .child(self.tasks.clone())
-                    .child(section("Activity", words).pt(px(16.)))
-                    .child(self.noticed.clone()),
+            div().flex().justify_center().px(PAGE_EDGE).pt(px(16.)).pb(px(48.)).child(
+                div().w_full().max_w(px(WIDTH)).child(
+                    section_with("Scheduled tasks", asked, Some(self.model.clone()), cx)
+                        .pt_0()
+                        .child(self.tasks.clone()),
+                ),
             ),
         )
     }
-}
-
-/// The light under the pointer has the corners of the card, where the row touches them.
-pub fn edges<E: Styled>(row: E, is_first: bool, is_last: bool, style: &Style) -> E {
-    let round = |row: E, is_there: bool, with: fn(E, Pixels) -> E| {
-        if is_there { with(row, style.metrics.card_radius) } else { row }
-    };
-    round(round(row, is_first, |row, radius| row.rounded_t(radius)), is_last, |row, radius| row.rounded_b(radius))
-}
-
-pub fn nothing(icon: Icon, title: &'static str, text: &'static str, cx: &App) -> AnyElement {
-    let style = cx.style();
-    let words = div().flex().flex_col().items_center().gap(px(6.)).py(px(28.)).px(px(24.)).text_center();
-    let words = words
-        .child(icon.size(px(24.)).text_color(style.colors.accent_text).mb(px(6.)))
-        .child(div().text_strong(&style).child(title))
-        .child(div().max_w(px(460.)).text_body(&style).text_color(style.colors.text_secondary).child(text));
-    Card::new().child(words).into_any_element()
 }

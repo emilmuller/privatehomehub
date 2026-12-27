@@ -16,7 +16,7 @@ struct Sample {
     name: &'static str,
     icon: &'static str,
     about: &'static str,
-    private: bool,
+    audience: Audience,
     /// Files that everybody at home has, by their folder and name.
     files: &'static [(&'static str, &'static str)],
     chats: &'static [&'static str],
@@ -28,7 +28,7 @@ const SAMPLES: [Sample; 3] = [
         icon: "🏖️",
         about: "Two weeks in Denmark in July, all four of us.\n\nWe travel without a car. Emma is allergic to nuts, and Leo \
                 gets seasick. Suggest things that cost less than 500 kr for the whole family.",
-        private: false,
+        audience: Audience::Home,
         files: &[("Holidays", "Ferry tickets.pdf"), ("Holidays", "Packing list.md"), ("Holidays", "Route.gpx")],
         chats: &["Should we take the train or the ferry on our holiday?", "What do we have to pack?"],
     },
@@ -36,7 +36,7 @@ const SAMPLES: [Sample; 3] = [
         name: "New bathroom",
         icon: "🛁",
         about: "",
-        private: false,
+        audience: Audience::Home,
         files: &[("House", "Floor plan.pdf"), ("House", "Renovation budget.csv")],
         chats: &["How is the monthly payment of our loan worked out?"],
     },
@@ -44,7 +44,7 @@ const SAMPLES: [Sample; 3] = [
         name: "Alice's birthday",
         icon: "🎁",
         about: "Alice must not find out about this.",
-        private: true,
+        audience: Audience::Private,
         files: &[],
         chats: &["Suggest a birthday party that Alice doesn't expect"],
     },
@@ -57,7 +57,7 @@ pub async fn fill(bob: &Session) -> anyhow::Result<()> {
             name: sample.name.into(),
             icon: sample.icon.into(),
             about: sample.about.into(),
-            private: sample.private,
+            audience: sample.audience,
             computer: None,
         };
         let project = ai.make_project(&new).await?.id;

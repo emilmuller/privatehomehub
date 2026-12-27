@@ -1,5 +1,5 @@
-//! The places that a theme can show: the earth, the moon and Mars, drawn out of maps, and photographs in which something
-//! moves. Nothing here is made up, because people see that at once.
+//! The backgrounds in which something moves: the earth, the moon and Mars, drawn out of maps, and photographs. Nothing here
+//! is made up, because people see that at once.
 
 mod ball;
 mod earth;
@@ -7,14 +7,15 @@ mod heaven;
 mod photo;
 mod small;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result};
 use hub_earth::Earth;
+use hub_extras::{Extra, Files};
 use hub_gpu::{Gpu, Paper, Scene as _};
-use hub_themes::Scene;
+use hub_protocol::background::Scene;
 use jiff::Timestamp;
 
 use ball::{Ball, Kind};
-use photo::Hung;
+use photo::{Hung, Photo};
 
 pub use hub_earth::Spot;
 pub use hub_gpu::Picture;
@@ -29,7 +30,7 @@ pub struct Shot {
     pub moment: Timestamp,
     pub home: Spot,
     /// Seconds, for whatever moves by itself.
-    pub life: f32,
+    pub life: f64,
     /// Where the pointer pulls it, from -1 to 1.
     pub lean: [f32; 2],
     /// From 0 when it appears to 1.
@@ -45,35 +46,62 @@ impl Shot {
     }
 }
 
+/// How a scene moves, which says how many pictures of it are needed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pace {
+    /// Something falls through it, and nobody should see it jump.
+    Falling,
+    /// The wind moves something in it.
+    Drifting,
+    /// All of it turns very slowly.
+    Turning,
+}
+
+pub fn pace(scene: Scene) -> Pace {
+    match Photo::of(scene) {
+        Some(photo) if photo.snow > 0. => Pace::Falling,
+        Some(_) => Pace::Drifting,
+        None => Pace::Turning,
+    }
+}
+
+/// The pictures that a scene is made of, unless every app has them. They have to be on this computer for a [`Stage`].
+pub fn extra(scene: Scene) -> Option<Extra> {
+    (scene != Scene::Earth).then(|| Extra::named(scene.id())).flatten()
+}
+
+pub(crate) fn files(name: &str) -> Result<Files> {
+    Extra::named(name).and_then(Extra::files).with_context(|| format!("the pictures of {name} aren't here"))
+}
+
 /// A scene with everything that the graphics card needs for it. It takes a moment to get there, so do this and
 /// everything else with it in the background.
 pub struct Stage(On);
 
 enum On {
-    /// The earth has a card of its own, because the app can begin with it before it knows which theme there is.
+    /// The earth has a card of its own, because the app can begin with it before it knows what somebody chose.
     Earth(Box<Earth>),
     Ball(Gpu, Box<Ball>),
     Photo(Gpu, Box<Hung>),
 }
 
 impl Stage {
-    /// Say what the graphics card is called that draws the window, if you know. A scene that shows nothing is an error.
-    pub fn new(scene: &Scene, moment: Timestamp, card: Option<&str>) -> Result<Self> {
+    /// Say what the graphics card is called that draws the window, if you know.
+    pub fn new(scene: Scene, moment: Timestamp, card: Option<&str>) -> Result<Self> {
         let ball = |kind| -> Result<On> {
             let gpu = Gpu::find(card)?;
             let ball = Box::new(Ball::new(kind, &gpu)?);
             Ok(On::Ball(gpu, ball))
         };
-        let stage = Self(match scene {
-            Scene::None => bail!("there is nothing to see"),
-            Scene::Earth => On::Earth(Box::new(Earth::new(moment, card)?)),
-            Scene::Moon => ball(Kind::Moon)?,
-            Scene::Mars => ball(Kind::Mars)?,
-            Scene::Photo(photo) => {
+        let stage = Self(match (scene, Photo::of(scene)) {
+            (Scene::Moon, _) => ball(Kind::Moon)?,
+            (Scene::Mars, _) => ball(Kind::Mars)?,
+            (_, Some(photo)) => {
                 let gpu = Gpu::find(card)?;
-                let hung = Box::new(Hung::new(*photo, &gpu)?);
+                let hung = Box::new(Hung::new(scene, photo, &gpu)?);
                 On::Photo(gpu, hung)
             }
+            (_, None) => On::Earth(Box::new(Earth::new(moment, card)?)),
         });
         stage.gpu().finish()?;
         Ok(stage)

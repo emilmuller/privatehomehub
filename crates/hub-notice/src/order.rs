@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 use hub_protocol::notices::{Notice, Weight};
 use jiff::Timestamp;
 
-/// Nobody reads more than this about one day.
-const MOST: usize = 12;
+/// An app shows the first of them and says how many more there are. No one ever has so many, unless a part goes wrong.
+const MOST: usize = 200;
 
 /// Somebody who waves off so many of a kind, and never uses one, does not want it in front.
 const ENOUGH: u32 = 3;

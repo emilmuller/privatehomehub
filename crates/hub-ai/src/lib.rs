@@ -9,6 +9,7 @@ mod chat;
 mod claude;
 mod embed;
 mod error;
+mod form;
 mod http;
 mod lookup;
 mod price;
@@ -17,6 +18,7 @@ mod responses;
 mod types;
 
 pub use error::Error;
+pub use form::{Filled, Unfilled, fill_in, left_out};
 pub use lookup::{Cite, Lookup, LookupKind, Page};
 pub use price::{Price, cost};
 pub use types::*;

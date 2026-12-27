@@ -9,6 +9,7 @@ mod engine;
 mod install;
 mod provision;
 mod snapshot;
+pub mod trash;
 
 pub use accounts::{AccountDatabase, AccountDatabases, PerAccount};
 pub use engine::Engine;

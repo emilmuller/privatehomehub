@@ -6,11 +6,7 @@ use gpui_kit::{
     App, ElementId, Hsla, PathBuilder, Pixels, Role, SharedString, Window, canvas, div, point, px, transparent_black,
 };
 
-use crate::{
-    ActiveStyle, Icon,
-    focus::KeyboardFocus,
-    motion::{Warm, blend, hovered},
-};
+use crate::{ActiveStyle, Icon, focus::KeyboardFocus, motion::Lights};
 
 /// How far something is: a ring that closes. Unlike [`progress_ring`](crate::progress_ring) it stands still, for what
 /// takes so long that nobody waits for it.
@@ -78,9 +74,7 @@ impl RenderOnce for Busy {
         let c = &style.colors;
         let radius = style.metrics.control_radius + px(4.);
         let focus = KeyboardFocus::of(&self.id, window, cx);
-        let hovered = hovered(&self.id, window, cx);
-        let lit = self.open || *hovered.read(cx);
-        let over = c.subtle_hover;
+        let none = transparent_black();
         let ring = match self.share {
             Some(share) => share_ring(share, px(20.), c.text).into_any_element(),
             None => Icon::Clock.size(px(20.)).text_color(c.text).into_any_element(),
@@ -96,14 +90,8 @@ impl RenderOnce for Busy {
             .size(px(36.))
             .rounded(radius)
             .track_focus(&focus.handle)
-            .on_hover(move |over, _, cx| {
-                hovered.update(cx, |hovered, cx| {
-                    *hovered = *over;
-                    cx.notify();
-                });
-            })
             .child(ring)
             .children(focus.ring(radius, &style))
-            .warm(&self.id, lit, move |this, light| this.bg(blend(transparent_black(), over, light)))
+            .lights(self.open, [(none, none), (c.subtle_hover, none)])
     }
 }

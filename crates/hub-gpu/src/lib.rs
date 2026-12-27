@@ -3,10 +3,11 @@
 
 mod paper;
 
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, bail};
 use image::{DynamicImage, GenericImageView};
+use parking_lot::Mutex;
 
 pub use paper::Paper;
 pub use wgpu;
@@ -93,7 +94,7 @@ impl Gpu {
         let note = |trouble: &Arc<Mutex<Option<String>>>| {
             let trouble = trouble.clone();
             move |words: String| {
-                trouble.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert(words);
+                trouble.lock().get_or_insert(words);
             }
         };
         let (wrong, lost) = (note(&trouble), note(&trouble));
@@ -172,7 +173,7 @@ impl Gpu {
     /// Waits until the graphics card has done everything until now. If any of it went wrong, nothing works from then on.
     pub fn finish(&self) -> Result<()> {
         self.device.poll(wgpu::PollType::wait_indefinitely())?;
-        match &*self.trouble.lock().unwrap_or_else(PoisonError::into_inner) {
+        match &*self.trouble.lock() {
             Some(words) => bail!("{words}"),
             None => Ok(()),
         }
@@ -295,19 +296,34 @@ impl Gpu {
         format: wgpu::TextureFormat,
         specks: Option<&[u8]>,
     ) -> Painter {
+        let Some(specks) = specks else { return self.blending(module, [corner, pixel], format, Shapes::Whole, None) };
         let add = wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::One,
             dst_factor: wgpu::BlendFactor::One,
             operation: wgpu::BlendOperation::Add,
         };
-        let blend = specks.is_some().then_some(wgpu::BlendState { color: add, alpha: add });
-        self.blending(module, [corner, pixel], format, specks, blend)
+        let count = (specks.len() as u64 / SPECK) as u32;
+        let shapes = Shapes::Specks(self.buffer(specks, wgpu::BufferUsages::VERTEX), count);
+        self.blending(module, [corner, pixel], format, shapes, Some(wgpu::BlendState { color: add, alpha: add }))
     }
 
     /// Fills the whole picture too, but what was painted before shows where the alpha of a pixel is below 1. Colours come
     /// multiplied by it already.
     pub fn over(&self, module: &wgpu::ShaderModule, entries: [&str; 2], format: wgpu::TextureFormat) -> Painter {
-        self.blending(module, entries, format, None, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING))
+        self.blending(module, entries, format, Shapes::Whole, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING))
+    }
+
+    /// The same for so many small squares, which cost only as much as they cover. The shader knows from the number of a
+    /// square where it is, and leaves one out by giving all its corners the same place.
+    pub fn squares(
+        &self,
+        module: &wgpu::ShaderModule,
+        entries: [&str; 2],
+        format: wgpu::TextureFormat,
+        count: u32,
+    ) -> Painter {
+        let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        self.blending(module, entries, format, Shapes::Squares(count), over)
     }
 
     fn blending(
@@ -315,7 +331,7 @@ impl Gpu {
         module: &wgpu::ShaderModule,
         [corner, pixel]: [&str; 2],
         format: wgpu::TextureFormat,
-        specks: Option<&[u8]>,
+        shapes: Shapes,
         blend: Option<wgpu::BlendState>,
     ) -> Painter {
         let layout = [Some(wgpu::VertexBufferLayout {
@@ -326,7 +342,6 @@ impl Gpu {
                 wgpu::VertexAttribute { format: wgpu::VertexFormat::Unorm16x2, offset: 4, shader_location: 1 },
             ],
         })];
-        let is_specks = specks.is_some();
         let pipeline = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
             layout: None,
@@ -334,13 +349,12 @@ impl Gpu {
                 module,
                 entry_point: Some(corner),
                 compilation_options: Default::default(),
-                buffers: if is_specks { &layout } else { &[] },
+                buffers: if matches!(shapes, Shapes::Specks(..)) { &layout } else { &[] },
             },
             primitive: wgpu::PrimitiveState {
-                topology: if is_specks {
-                    wgpu::PrimitiveTopology::TriangleStrip
-                } else {
-                    wgpu::PrimitiveTopology::TriangleList
+                topology: match shapes {
+                    Shapes::Whole => wgpu::PrimitiveTopology::TriangleList,
+                    Shapes::Specks(..) | Shapes::Squares(_) => wgpu::PrimitiveTopology::TriangleStrip,
                 },
                 ..Default::default()
             },
@@ -355,18 +369,24 @@ impl Gpu {
             multiview_mask: None,
             cache: None,
         });
-        let specks = specks.map(|bytes| {
-            let buffer = self.buffer(bytes, wgpu::BufferUsages::VERTEX);
-            (buffer, (bytes.len() as u64 / SPECK) as u32)
-        });
-        Painter { pipeline, specks }
+        Painter { pipeline, shapes }
     }
 }
 
 /// One step of a picture.
 pub struct Painter {
     pipeline: wgpu::RenderPipeline,
-    specks: Option<(wgpu::Buffer, u32)>,
+    shapes: Shapes,
+}
+
+/// What a painter fills.
+enum Shapes {
+    /// The whole picture, with one large triangle.
+    Whole,
+    /// A small square for each of so many places in the buffer.
+    Specks(wgpu::Buffer, u32),
+    /// So many small squares.
+    Squares(u32),
 }
 
 const SPECK: u64 = 8;
@@ -396,12 +416,13 @@ fn paint(gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, onto: &wgpu::TextureView
         });
         pass.set_pipeline(&painter.pipeline);
         pass.set_bind_group(0, &group, &[]);
-        match &painter.specks {
-            Some((buffer, count)) => {
-                pass.set_vertex_buffer(0, buffer.slice(..));
+        match &painter.shapes {
+            Shapes::Whole => pass.draw(0..3, 0..1),
+            Shapes::Specks(places, count) => {
+                pass.set_vertex_buffer(0, places.slice(..));
                 pass.draw(0..4, 0..*count);
             }
-            None => pass.draw(0..3, 0..1),
+            Shapes::Squares(count) => pass.draw(0..4, 0..*count),
         }
     }
 }

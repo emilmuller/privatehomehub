@@ -31,6 +31,26 @@ pub fn video_still(video: impl Read + Seek) -> Result<(DynamicImage, f64)> {
     Ok((picture, video.seconds()))
 }
 
+/// Up to `most` pictures from all over a video, the right way up, each with the second at which it is shown.
+pub fn video_stills(video: impl Read + Seek, most: usize) -> Result<Vec<(DynamicImage, f64)>> {
+    let mut video = Video::open(video)?;
+    let whole: Vec<Sample> = video.track().samples.iter().filter(|sample| sample.is_sync).copied().collect();
+    let count = most.min(whole.len());
+    let mut trouble = MediaError::Video("there are no pictures in it".into());
+    let mut stills = Vec::new();
+    // The middle of each part, because many videos begin and end in the dark.
+    for sample in (0..count).map(|part| &whole[(2 * part + 1) * whole.len() / (2 * count)]) {
+        match video.picture(sample) {
+            Ok(mut picture) => {
+                picture.apply_orientation(video.turn);
+                stills.push((picture, sample.composition_timestamp as f64 / sample.timescale.max(1) as f64));
+            }
+            Err(error) => trouble = error,
+        }
+    }
+    if stills.is_empty() { Err(trouble) } else { Ok(stills) }
+}
+
 /// How much brighter some parts of a picture are than others.
 fn contrast(picture: &DynamicImage) -> f32 {
     let small = picture.thumbnail(64, 64).to_luma8();
@@ -283,6 +303,15 @@ mod tests {
         // It is brighter than ordinary ones and made to fit, so it looks a little different.
         let difference = difference(&hevc, &preview("hlg.mov"));
         assert!(difference < 40., "{difference}");
+    }
+
+    #[test]
+    fn stills_come_from_all_over_a_video() {
+        let stills = |most| video_stills(File::open("tests/samples/turned.mov").unwrap(), most).unwrap();
+        let (picture, _) = stills(1).pop().unwrap();
+        assert!(picture.height() > picture.width(), "it is turned");
+        let times: Vec<f64> = stills(4).into_iter().map(|(_, at)| at).collect();
+        assert!(!times.is_empty() && times.len() <= 4 && times.is_sorted(), "{times:?}");
     }
 
     #[test]

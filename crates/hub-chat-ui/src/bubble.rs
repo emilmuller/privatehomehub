@@ -4,15 +4,13 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, BorderStyle, BoxShadow, Corners, Hsla, Pixels, TimedTransformation, Transformation, canvas, div, px, quad,
-    radians, svg, transparent_black,
+    App, BorderStyle, BoxShadow, Corners, Hsla, LinearColorStop, Pixels, TimedTransformation, Transformation, canvas,
+    div, linear_color_stop, linear_gradient, px, quad, radians, svg, transparent_black,
 };
 use hub_ui::{ActiveStyle, Style, high, motion::moves_in_lists};
 
 /// As wide as a chat gets, however wide the window is.
 pub const WIDTH: f32 = 880.;
-/// How much of its color text keeps that matters less, on whatever a message is written on.
-pub const QUIET: f32 = 0.85;
 /// The room beside the words of a message.
 pub const BESIDE: Pixels = px(16.);
 
@@ -23,6 +21,16 @@ const NEAR: Pixels = px(4.);
 /// As wide as one message gets: a line that is good to read, and the room around it.
 pub fn widest(style: &Style) -> Pixels {
     style.metrics.measure + BESIDE * 2.
+}
+
+/// On a page that is narrower than this, only the button for the menu is beside a bubble.
+pub const ROOM_FOR_TOOLS: Pixels = px(560.);
+
+/// Where the words in a bubble wrap, on a page that is this wide. Something is always left beside it: a face, the tools,
+/// and enough to see at a glance who wrote it.
+pub fn room_for_words(page: Pixels, style: &Style) -> Pixels {
+    let beside = if page < ROOM_FOR_TOOLS { px(165.) } else { px(230.) };
+    (page - beside).clamp(px(140.), style.metrics.measure)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +49,7 @@ pub fn corners(side: Side, opens: bool, closes: bool) -> Corners<Pixels> {
     }
 }
 
-/// The background of a message. Goes into a `relative` element, first. `lit` lights it up for a moment, for a message
+/// The background of a message. Goes into a `relative` element, first, and what the message says is drawn `in_message`. `lit` lights it up for a moment, for a message
 /// somebody was led to.
 pub fn background(side: Side, corners: Corners<Pixels>, lit: f32, cx: &App) -> impl IntoElement + use<> {
     let style = cx.style();
@@ -56,19 +64,32 @@ pub fn background(side: Side, corners: Corners<Pixels>, lit: f32, cx: &App) -> i
             }
             match side {
                 Side::Mine => {
-                    window.paint_quad(quad(bounds, corners, c.said, px(0.), none, BorderStyle::Solid));
+                    let whole = window.viewport_size().height;
+                    let color = |at: Pixels| linear_color_stop(said_at(c.said, c.on_said, at / whole), 0.);
+                    let (top, bottom) =
+                        (color(bounds.top()), LinearColorStop { percentage: 1., ..color(bounds.bottom()) });
+                    let color = linear_gradient(180., top, bottom);
+                    window.paint_quad(quad(bounds, corners, color, px(0.), none, BorderStyle::Solid));
                 }
                 Side::Theirs => {
                     window.paint_quad(quad(bounds, corners, c.subtle_hover, px(0.), none, BorderStyle::Solid));
                 }
                 Side::Ai => {
-                    window.paint_quad(quad(bounds, corners, c.card, px(1.), c.card_border, BorderStyle::Solid));
+                    window.paint_quad(quad(bounds, corners, c.card, px(0.), none, BorderStyle::Solid));
                 }
             }
         },
     )
     .absolute()
     .inset_0()
+}
+
+/// The color of one's own messages at some height of the window, from 0 to 1. They get deeper further down, so that a
+/// message changes its color a little while it's scrolled, as if there were light at the top. The words on it have to be
+/// easy to read everywhere, so it gets lighter instead if they are dark.
+fn said_at(said: Hsla, words: Hsla, at: f32) -> Hsla {
+    let toward = if words.l > 0.5 { 0. } else { 1. };
+    Hsla { l: said.l + (toward - said.l) * 0.16 * at.clamp(0., 1.), ..said }
 }
 
 /// Three dots for somebody who is writing. They go up and down one after the other, like something that floats. The

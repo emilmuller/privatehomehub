@@ -1,0 +1,84 @@
+name: Installed relay
+
+# Installs the relay as a service on a server that never had one, uses it and uninstalls it. For whoever changes how it is
+# installed or gets its certificate.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 64
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
+
+jobs:
+  try:
+    runs-on: ${{ matrix.on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest system that it is built for, and the newest.
+        on: [ubuntu-22.04, ubuntu-24.04]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the relay
+        run: cargo build --release --locked --bin homehub-relay
+
+      # Pebble is what Let's Encrypt gives to those who test with it. It asks on port 80, as the real one does.
+      - name: Start somebody who makes certificates
+        run: |
+          curl() { command curl --retry 6 --retry-all-errors "$@"; }
+          mkdir pebble && cd pebble
+          curl -fsSL https://github.com/letsencrypt/pebble/releases/latest/download/pebble-linux-amd64.tar.gz | tar xz --strip-components 3
+          curl -fsSL https://raw.githubusercontent.com/letsencrypt/pebble/main/test/certs/pebble.minica.pem |
+            sudo tee /usr/local/share/ca-certificates/pebble.crt > /dev/null
+          sudo update-ca-certificates
+          mkdir -p test/certs/localhost
+          for file in localhost/cert.pem localhost/key.pem; do
+            curl -fsSL "https://raw.githubusercontent.com/letsencrypt/pebble/main/test/certs/$file" -o "test/certs/$file"
+          done
+          curl -fsSL https://raw.githubusercontent.com/letsencrypt/pebble/main/test/config/pebble-config.json |
+            jq '.pebble.httpPort = 80' > config.json
+          chmod +x pebble
+          nohup ./pebble -config config.json > pebble.log 2>&1 &
+
+      - name: Install it
+        run: |
+          sudo target/release/homehub-relay install --host 127.0.0.1 --secret=-a_secret-of-this-home \
+            --certificates-from https://localhost:14000/dir || { sudo journalctl --unit private-home-hub-relay; exit 1; }
+          sudo systemctl status private-home-hub-relay --no-pager
+
+      - name: Use it
+        run: |
+          refused() { if "$@"; then echo "This worked, but must not: $*"; exit 1; fi; }
+          address=$(sudo homehub-relay address)
+          [ "$address" = https://127.0.0.1/-a_secret-of-this-home/ ]
+          [ "$(curl -sk -o /dev/null -w '%{http_code}' "${address}ping")" = 200 ]
+          [ "$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1/ping)" = 404 ]
+          ss -lun | grep -q :7842
+          # Nobody but administrators reads the secret, and the service can't change its program.
+          refused homehub-relay address
+          refused cat /etc/private-home-hub-relay.secret
+          systemd-analyze security private-home-hub-relay --no-pager | tail -1
+
+      - name: Install it again, as somebody does who wants the newest version now
+        run: |
+          before=$(sudo homehub-relay address)
+          sudo target/release/homehub-relay install --host 127.0.0.1 --certificates-from https://localhost:14000/dir
+          [ "$(sudo homehub-relay address)" = "$before" ]
+
+      - name: Uninstall it
+        run: |
+          gone() { if "$@"; then echo "This is still there: $*"; exit 1; fi; }
+          sudo homehub-relay uninstall
+          gone systemctl is-active private-home-hub-relay
+          for path in /opt/private-home-hub-relay /etc/private-home-hub-relay.secret /usr/local/bin/homehub-relay \
+              /var/lib/private-home-hub-relay /var/lib/private/private-home-hub-relay; do
+            gone sudo test -e "$path"
+          done

@@ -7,8 +7,11 @@
 use std::sync::{Arc, OnceLock, Weak};
 
 use anyhow::Context;
+use bytes::Bytes;
+use futures::future::BoxFuture;
 use hub_ai::{Part, Reply, Stop, ToolCall, Usage};
-use hub_protocol::ai::AiEvent;
+use hub_protocol::ai::{AiEvent, Effects};
+use hub_words::shortened;
 use jiff::Timestamp;
 use serde_json::json;
 use sqlx::PgConnection;
@@ -46,6 +49,39 @@ pub struct Line {
     pub text: String,
 }
 
+/// Who a file from a chat is for. They only get what was sent since they came in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listener {
+    /// Somebody at home, in any chat that both they and the AI are in.
+    Account(Uuid),
+    /// Everybody who is in this chat.
+    Everyone { chat: Uuid },
+}
+
+/// A file that somebody sent in a chat. The hub keeps it sealed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentFile {
+    pub chat: Uuid,
+    pub id: Uuid,
+    pub key: hub_protocol::Bytes,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub by: String,
+    /// Somebody from another home sent it.
+    pub is_from_a_guest: bool,
+    pub at: Timestamp,
+    /// Where a small JPEG of it is, and its key.
+    pub small: Option<(Uuid, hub_protocol::Bytes)>,
+}
+
+impl SentFile {
+    pub fn preview(&self) -> Option<Self> {
+        let (id, key) = self.small.clone()?;
+        Some(Self { id, key, mime: "image/jpeg".into(), size: 0, small: None, ..self.clone() })
+    }
+}
+
 /// Somebody who has an account here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Neighbour {
@@ -71,6 +107,12 @@ pub trait Chats: Send + Sync {
 
     /// Says something as the AI. It arrives as soon as everybody's devices can be reached.
     fn say(&self, chat: Uuid, text: String) -> anyhow::Result<()>;
+
+    /// A file by its id, if it is for them.
+    fn sent(&self, to: Listener, id: Uuid) -> Option<SentFile>;
+
+    /// What is in it. It has to fit into memory.
+    fn fetch(&self, file: &SentFile) -> BoxFuture<'_, anyhow::Result<Bytes>>;
 }
 
 /// The way from one account to others. Empty until the hub has started.
@@ -97,9 +139,14 @@ impl Post {
 
     /// Everyone at home whose apps may listen.
     pub fn emit_to_everyone(&self, event: &AiEvent) {
-        let accounts = self.agents().map(|agents| agents.opened()).unwrap_or_default();
-        let people = accounts.iter().filter(|account| matches!(account.works_for, WorksFor::Person { .. }));
-        people.for_each(|account| account.emit(event.clone()));
+        self.people().iter().for_each(|account| account.emit(event.clone()));
+    }
+
+    /// Everyone at home whose AI is in use.
+    pub fn people(&self) -> Vec<Arc<Account>> {
+        let mut accounts = self.agents().map(|agents| agents.opened()).unwrap_or_default();
+        accounts.retain(|account| matches!(account.works_for, WorksFor::Person { .. }));
+        accounts
     }
 
     /// Those at home who are called on, or everyone if nobody is.
@@ -159,7 +206,7 @@ impl Post {
                 (id, None)
             }
         };
-        let mut bodies = vec![Body::Notice { text: notice, note: String::new() }];
+        let mut bodies = vec![Body::Notice { text: notice, note: String::new(), effects: Effects::default() }];
         if let Some(Question { choices, asked_from, schedule }) = question {
             let id = Uuid::now_v7();
             let input = json!({ "question": text, "choices": choices });
@@ -203,7 +250,7 @@ impl Post {
             // Whoever works on it finds the question, and asks it.
             account.nudge(talk);
         } else {
-            account.point_to(talk, &title, &tools::first_words(text, 240), true).await?;
+            account.point_to(talk, &title, &shortened(text, 240), true).await?;
         }
         Ok(())
     }
@@ -262,6 +309,11 @@ async fn asked_before(
 }
 
 impl Agents {
+    /// What is said in a voice message. `None` if the hub does not transcribe.
+    pub async fn words_in(&self, name: &str, mime: &str, content: Bytes) -> anyhow::Result<Option<String>> {
+        Ok(self.0.shared.files.words_in(name, mime, content).await?)
+    }
+
     /// Lets the AI take part in what people say to each other. For when the hub starts.
     pub fn join(&self, chats: Arc<dyn Chats>) {
         let post = &self.0.shared.post;

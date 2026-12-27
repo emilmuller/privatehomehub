@@ -20,9 +20,9 @@ use hub_protocol::front::{ChosenBy, HomeKind, HomeSize, HomeThing, Wish};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
-use HomeKind::{Day, House, Photo, Private, Schedule, Screen, SetUp, Theme, Upcoming, Weather};
+use HomeKind::{Day, House, Schedule, Screen, Upcoming, Weather};
 use HomeSize::{Background, Large, Medium, Small};
-use Worth::{Little, Matters, Urgent, Useful, Usual};
+use Worth::{Little, Matters, Useful, Usual};
 
 /// The same as for other questions of the hub that need few words.
 const LONGEST: u32 = 2000;
@@ -62,7 +62,7 @@ impl Default for Situation {
 }
 
 fn offer(kind: HomeKind, name: &str, sizes: &'static [HomeSize], worth: Worth, facts: &str) -> Offer {
-    let id = if matches!(kind, Screen | SetUp) { name } else { "" };
+    let id = if kind == Screen { name } else { "" };
     Offer::new(HomeThing::new(kind, id), name, sizes).facts(facts).worth(worth, facts)
 }
 
@@ -75,25 +75,25 @@ fn upcoming(worth: Worth, facts: &str) -> Offer {
 }
 
 fn schedule(worth: Worth, facts: &str) -> Offer {
-    offer(Schedule, "Family schedule", &[Large], worth, facts)
+    offer(Schedule, "Family schedule", &[Medium], worth, facts)
 }
 
 fn weather(worth: Worth, facts: &str) -> Offer {
-    offer(Weather, "Weather", &[Small, Medium, Large], worth, facts)
+    offer(Weather, "Weather", &[Medium, Small, Large], worth, facts)
 }
 
 fn house(worth: Worth, facts: &str) -> Offer {
     offer(House, "Smart home", &[Small, Medium], worth, facts)
 }
 
-fn photo(worth: Worth) -> Offer {
+fn photo_behind(worth: Worth) -> Offer {
     let why =
         if worth == Useful { "There are photos from this week in earlier years" } else { "One of your best photos" };
-    offer(Photo, "Photo", &[Background, Medium, Large], worth, why)
+    offer(HomeKind::Background, "Background", &[Background], worth, why)
 }
 
-fn theme(worth: Worth, facts: &str) -> Offer {
-    offer(Theme, "Theme background", &[Background], worth, facts)
+fn earth_behind() -> Offer {
+    offer(HomeKind::Background, "Background", &[Background], Little, "The earth from space, as it looks right now")
 }
 
 fn screen(name: &str, facts: &str) -> Offer {
@@ -101,20 +101,11 @@ fn screen(name: &str, facts: &str) -> Offer {
 }
 
 fn notice(title: &str, worth: Worth, text: &str) -> Offer {
-    let sizes: &'static [HomeSize] = match worth {
-        Urgent => &[Medium],
-        Matters => &[Medium, Small],
-        _ => &[Small, Medium],
-    };
     let thing = HomeThing::new(HomeKind::Notice, title);
-    Offer::new(thing, title, sizes)
+    Offer::new(thing, title, &[Medium])
         .facts(format!("{title}. {text}"))
         .worth(worth, title)
         .sort(format!("notice:{title}"))
-}
-
-fn private(facts: &str) -> Offer {
-    offer(Private, "Private items", &[Small], Matters, facts)
 }
 
 fn situations() -> Vec<Situation> {
@@ -128,7 +119,7 @@ fn situations() -> Vec<Situation> {
                 "Now -3°C, cloudy. Snow from 14:00. Today -6°C to -1°C, snow. Tomorrow -8°C to -4°C, clear",
             ),
             house(Little, "Everything is off and closed"),
-            photo(Usual),
+            photo_behind(Usual),
             screen("Chores", "2 left today. Dishes, plants"),
             screen("Shopping list", "7 items. Milk, eggs, bread"),
         ]
@@ -150,7 +141,7 @@ fn situations() -> Vec<Situation> {
                 ("Weather", Small),
                 ("Upcoming events", Small),
                 ("Chores", Small),
-                ("Photo", Background),
+                ("Background", Background),
             ],
             is_same: true,
             ..Default::default()
@@ -172,9 +163,9 @@ fn situations() -> Vec<Situation> {
                 ("Weather", Small),
                 ("Upcoming events", Small),
                 ("Chores", Small),
-                ("Photo", Background),
+                ("Background", Background),
             ],
-            has: vec!["Nobody can take Leo to football", "Weather", "Photo"],
+            has: vec!["Nobody can take Leo to football", "Weather", "Background"],
             ..Default::default()
         },
         Situation {
@@ -186,11 +177,11 @@ fn situations() -> Vec<Situation> {
                 schedule(Little, "Nobody has events today"),
                 weather(Usual, "Now 19°C, clear. Today 11°C to 24°C, clear. Tomorrow 12°C to 21°C, fair"),
                 house(Usual, "1 light is on"),
-                photo(Useful),
+                photo_behind(Useful),
                 screen("Chores", "Nothing left"),
                 screen("Meal plan", "Tonight: Grilled salmon"),
             ],
-            has: vec!["Photo"],
+            has: vec!["Background"],
             has_not: vec!["Family schedule"],
             ..Default::default()
         },
@@ -211,7 +202,7 @@ fn situations() -> Vec<Situation> {
                     "Gusts of 27 m/s until midnight. Bring in what can fly away.",
                 ),
                 house(Useful, "Garage door is open (Garage). 3 lights are on"),
-                photo(Usual),
+                photo_behind(Usual),
                 screen("Shopping list", "2 items. Batteries, candles"),
             ],
             has: vec!["Strong wind from 18:00", "Smart home"],
@@ -228,7 +219,7 @@ fn situations() -> Vec<Situation> {
                 house(Useful, "Front door is unlocked. 6 lights are on. Music is playing"),
                 notice("The bins go out tomorrow", Usual, "Paper and plastic, before 07:00."),
                 notice("Leo needs a packed lunch tomorrow", Matters, "For the school trip at 07:45."),
-                photo(Usual),
+                photo_behind(Usual),
                 screen("Chores", "1 left today. Vacuum"),
             ],
             has: vec!["Leo needs a packed lunch tomorrow"],
@@ -243,7 +234,7 @@ fn situations() -> Vec<Situation> {
                 schedule(Usual, "Bob has events tomorrow. Bob: Meeting, 09:00 to 10:00"),
                 weather(Usual, "Now -8°C, clear. Tomorrow -12°C to -7°C, clear"),
                 house(Useful, "Back door is unlocked. 2 lights are on"),
-                photo(Usual),
+                photo_behind(Usual),
                 screen("Chores", "Nothing left"),
                 screen("Meal plan", "Tomorrow: Tacos"),
             ],
@@ -272,7 +263,7 @@ fn situations() -> Vec<Situation> {
                 ),
                 notice("Two guests have not answered", Matters, "Noah and Olivia, for the party at 14:00."),
                 house(Little, "Everything is off and closed"),
-                photo(Useful),
+                photo_behind(Useful),
                 screen("Party list", "4 left. Balloons, candles"),
                 screen("Shopping list", "11 items. Juice, cups"),
             ],
@@ -289,11 +280,11 @@ fn situations() -> Vec<Situation> {
             offers: vec![
                 day("Nothing is on today."),
                 upcoming(Little, "No events this week"),
-                offer(SetUp, "Set your home's location", &[Small], Useful, "For weather, sunrise and holidays"),
-                offer(SetUp, "Invite your family", &[Small], Useful, "You're the only one here"),
-                theme(Usual, "The Earth theme: The earth as it is right now"),
+                notice("Set your home's location", Usual, "For weather, sunrise and holidays"),
+                notice("Invite your family", Usual, "You're the only one here"),
+                earth_behind(),
             ],
-            has: vec!["Set your home's location", "Invite your family", "Theme background"],
+            has: vec!["Set your home's location", "Invite your family", "Background"],
             has_not: vec!["Upcoming events"],
             ..Default::default()
         },
@@ -306,11 +297,11 @@ fn situations() -> Vec<Situation> {
             ..Default::default()
         },
         Situation {
-            name: "by hand",
+            name: "always and never",
             offers: usual(),
             wishes: vec![
-                ("Weather", Wish { size: Some(Medium), show: Some(true), place: None }),
-                ("Photo", Wish { show: Some(false), ..Default::default() }),
+                ("Weather", Wish { show: Some(true), ..Wish::default() }),
+                ("Background", Wish { show: Some(false), ..Wish::default() }),
             ],
             has: vec!["Weather"],
             ..Default::default()
@@ -323,14 +314,11 @@ fn situations() -> Vec<Situation> {
                 upcoming(Useful, "17:00: Dinner at grandma's; Christmas Day tomorrow"),
                 schedule(Useful, "today. Bob, Alice, Emma, Leo: Dinner at grandma's, 17:00 to 22:00"),
                 weather(Usual, "Now -2°C, fair. Today -4°C to 0°C, fair. Tomorrow -5°C to -1°C, cloudy"),
-                theme(Useful, "The Christmas theme: A snowy evening with lit windows"),
-                photo(Usual),
+                photo_behind(Usual),
                 house(Usual, "4 lights are on. Music is playing"),
-                private("1 private item needs attention"),
                 screen("Wish lists", "2 gifts left to wrap"),
             ],
-            has: vec!["Theme background", "Private items"],
-            has_not: vec!["Photo"],
+            has: vec!["Background"],
             ..Default::default()
         },
         Situation {
@@ -376,22 +364,23 @@ impl Situation {
         let is_day = |pick: &&Pick| pick.key == "day";
         let fits = self.offers.iter().filter(|offer| offer.worth > Little && offer.sizes[0] != Background).count();
         let words = |pick: &&Pick| pick.why.split_whitespace().count();
-        let large = front.iter().filter(|pick| !is_day(pick)).position(|pick| pick.size == Large);
+        let large = front.iter().filter(|pick| !is_day(pick) && pick.size == Large).count();
         let mut checks = vec![
             (
                 "the summary is first and large".to_owned(),
                 front.first().is_some_and(|pick| is_day(pick) && pick.size == Large),
             ),
             (format!("{} things in front", front.len()), (fits.min(3)..=6).contains(&front.len())),
-            ("what is large is last".into(), large.is_none_or(|at| at + 2 >= front.len())),
-            (
-                "at most two medium in front of a picture".into(),
-                front.len() == picks.len() || front.iter().filter(|pick| pick.size == Medium).count() <= 2,
-            ),
+            ("one more thing is large at most".into(), large <= 1),
+            ("not more than one row".into(), {
+                let is_to_do = |pick: &&&Pick| pick.key.starts_with("notice");
+                let others = front.iter().filter(|pick| !is_day(pick) && !is_to_do(pick)).count();
+                others + usize::from(front.iter().any(|pick| is_to_do(&pick))) <= 4
+            }),
             ("every reason is said briefly".into(), front.iter().all(|pick| (2..=WORDS).contains(&words(pick)))),
             ("nothing without anything to see".into(), front.iter().all(|pick| worth(pick) > Some(Little))),
         ];
-        // Only what somebody decided by hand takes it away.
+        // Only what somebody never wants to see takes it away.
         let can_be_behind = |offer: &Offer| {
             offer.sizes.contains(&Background) && offer.worth > Little && table.wish(offer).show != Some(false)
         };
@@ -424,6 +413,7 @@ async fn main() -> anyhow::Result<()> {
             protocol: Protocol::Claude,
             base_url: None,
             api_key: Some(key.trim_start_matches('\u{feff}').into()),
+            plan: false,
         },
         name: model,
         context_window: 100_000,

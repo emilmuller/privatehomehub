@@ -10,19 +10,18 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, ClickEvent, Context, Div, ExternalDragPayload,
-    FileDragPaths, Font, FontWeight, Global, MouseButton, ObjectFit, Pixels, SharedString, Task, TextRun, WeakEntity,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, font, img, point, px, size,
+    AnyElement, AnyWindowHandle, App, Bounds, ClickEvent, Context, Div, ExternalDragPayload, FileDragPaths, Font,
+    FontWeight, Global, MouseButton, ObjectFit, Pixels, SharedString, Task, TextRun, WeakEntity, Window, div, font,
+    img, point, px, size,
 };
 use hub_app::{
-    Deed, Front, Line, Live, Shown, all_live, close_live, end_live, is_test_copy, on_live, reveals, when_live,
+    Deed, Front, Line, Live, Shown, all_live, close_live, end_live, has_live, is_test_copy, on_live, reveals, when_live,
 };
 use hub_ui::{
-    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Picture, Style, StyledText, floating_sheet, glides,
-    hide_from_captures, high, is_screen_taken, keep_on_top,
-    motion::{ARRIVE, Leaving, mix, settle, spring},
+    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Picture, Style, StyledText, drag_picture, floating_options,
+    floating_sheet, glides, hide_from_captures, high, is_screen_taken, keep_on_top,
+    motion::{ALERT_GOES, Appears, Moving, USUAL, follow, mix},
     never_take_keys, progress_ring, remove_system_shadow, screen_in_use, see_through, share_ring, take_clicks_in,
-    window_options,
 };
 
 type Then = Rc<dyn Fn(&mut App)>;
@@ -67,7 +66,7 @@ pub fn init(cx: &mut App) {
 /// Opens it when something begins, and closes it when there is nothing any more.
 fn look(cx: &mut App) {
     let shown = all_live(cx);
-    if shown.is_empty() {
+    if !has_live(cx) {
         cx.global_mut::<There>().clock = None;
     } else if cx.global::<There>().clock.is_none() {
         let clock = cx.spawn(async |cx| {
@@ -98,18 +97,7 @@ fn open(cx: &mut App) {
     let screen = display.as_ref().map_or_else(Bounds::default, |display| display.visible_bounds());
     let whole = size(px(WIDTH) + FLOATING_SHADOW * 2., px(row_height() * MOST as f32) + FLOATING_SHADOW * 2.);
     let origin = point(screen.center().x - whole.width / 2., screen.bottom() - whole.height + FLOATING_SHADOW - AWAY);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
-        titlebar: None,
-        focus: false,
-        kind: WindowKind::PopUp,
-        is_movable: false,
-        is_resizable: false,
-        is_minimizable: false,
-        display_id: display.map(|display| display.id()),
-        window_background: WindowBackgroundAppearance::Transparent,
-        ..window_options()
-    };
+    let options = floating_options(Bounds { origin, size: whole }, display);
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         remove_system_shadow(window);
         never_take_keys(window);
@@ -145,7 +133,8 @@ struct Pill {
     over: Option<Instant>,
     /// Until when it stays large because the pointer was there.
     held: Option<Instant>,
-    leaving: Option<Leaving>,
+    /// How far it has gone, once there is nothing in it any more.
+    leaving: Option<Moving>,
     /// Where clicks are for the pill, which includes its shadow.
     takes_clicks: Option<Bounds<Pixels>>,
     _follows: Follows,
@@ -169,7 +158,7 @@ impl Pill {
     fn follow(&mut self, is_seen: bool, window: &mut Window, cx: &mut Context<Self>) {
         cx.notify();
         if !is_seen {
-            self.leaving.get_or_insert_with(Leaving::now);
+            self.leaving.get_or_insert_with(|| Moving::begins(ALERT_GOES));
             return;
         }
         self.leaving = None;
@@ -262,7 +251,12 @@ impl Pill {
             .on_click(Self::does(open.clone(), &shown.live, cx))
             .when_some(file.clone(), |this, file| {
                 let picture = front.clone();
-                let label = move |_: &PathBuf, _, _: &mut Window, cx: &mut App| cx.new(|_| Dragged(picture.clone()));
+                let label = move |_: &PathBuf, _, window: &mut Window, cx: &mut App| {
+                    if let Front::Picture(picture) = &picture {
+                        drag_picture(picture, window);
+                    }
+                    cx.new(|_| Dragged(picture.clone()))
+                };
                 this.on_drag(file, label).external_drag_payload(|file: &PathBuf, _, _| {
                     let is_folder = file.is_dir();
                     Some(ExternalDragPayload::Files(FileDragPaths::new([(file.clone(), is_folder)])))
@@ -358,15 +352,18 @@ fn front_of(front: &Front, width: f32, cx: &App) -> AnyElement {
 
 impl Render for Pill {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let left = match self.leaving {
+        let left = match &self.leaving {
             None => 1.,
-            Some(leaving) => leaving.left(window, cx).unwrap_or_else(|| {
-                window.defer(cx, |window, cx| {
-                    window.remove_window();
-                    cx.global_mut::<There>().pill = None;
-                });
-                0.
-            }),
+            Some(leaving) => {
+                let gone = leaving.at(window, cx);
+                if leaving.is_there(cx) {
+                    window.defer(cx, |window, cx| {
+                        window.remove_window();
+                        cx.global_mut::<There>().pill = None;
+                    });
+                }
+                1. - gone
+            }
         };
         if self.leaving.is_none() {
             self.all = all_live(cx);
@@ -382,9 +379,9 @@ impl Render for Pill {
         }
 
         let count = self.rows.len().max(1);
-        let large = spring("large", if is_large { 1. } else { 0. }, window, cx);
-        let rows_height = spring("height", row_height() * count as f32, window, cx);
-        let small_width = spring("small", small_width, window, cx);
+        let large = follow("large", f32::from(is_large), USUAL, window, cx);
+        let rows_height = follow("height", row_height() * count as f32, USUAL, window, cx);
+        let small_width = follow("small", small_width, USUAL, window, cx);
         let bottom = window.viewport_size().height - FLOATING_SHADOW;
         let middle = window.viewport_size().width / 2.;
         let place = |width: f32, height: f32| Bounds {
@@ -425,11 +422,7 @@ impl Render for Pill {
             .size_full()
             .font_family(style.text_font.clone())
             .text_color(style.colors.text)
-            .child(div().size_full().relative().opacity(left).top(px(8. * (1. - left))).child(card).with_animation(
-                "comes",
-                Animation::new(ARRIVE).with_easing(settle),
-                move |this, t| if t < 1. { this.opacity(t).top(px(18. * (1. - t))) } else { this },
-            ))
+            .child(div().size_full().relative().opacity(left).child(card).alerts("comes"))
             .child(glides())
     }
 }

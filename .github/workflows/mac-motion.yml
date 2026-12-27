@@ -1,0 +1,44 @@
+name: Mac motion
+
+# Writes down how the newest macOS moves, so that the app can do the same: tools/mac-motion opens windows, menus, popovers
+# and controls on a real Mac, and notes every curve. What it finds is in the log. docs/motion.md has the results.
+#
+# It runs when the program changes on a branch, or when somebody starts it.
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [tools/mac-motion/**, .github/workflows/mac-motion.yml]
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Only what has this in its name
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: sw_vers && swiftc --version && system_profiler SPDisplaysDataType
+      - run: swiftc -swift-version 5 -O tools/mac-motion/*.swift -o mac-motion
+      # GitHub turns all of it off, because tests are faster without.
+      - name: Let the Mac move as a new one does
+        run: |
+          defaults read -g | grep -iE "anim|resize|scroll" || true
+          defaults read com.apple.universalaccess || true
+          for key in NSAutomaticWindowAnimationsEnabled NSScrollAnimationEnabled NSWindowResizeTime QLPanelAnimationDuration; do
+            defaults delete -g $key || true
+          done
+          defaults write com.apple.universalaccess reduceMotion -bool false || true
+          defaults write com.apple.universalaccess reduceTransparency -bool false || true
+          defaults write com.apple.Accessibility ReduceMotionEnabled -int 0 || true
+          defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -int 0 || true
+          defaults delete com.apple.dock || true
+          killall cfprefsd Dock || true
+          sleep 5
+      - env:
+          ONLY: ${{ inputs.only }}
+        run: ./mac-motion ${ONLY:+"$ONLY"} 2>&1

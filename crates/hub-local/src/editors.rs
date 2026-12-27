@@ -17,7 +17,7 @@ const KNOWN: [(&str, &str, &[&str]); 5] = [
 ];
 
 pub struct CodeEditor {
-    pub name: &'static str,
+    name: &'static str,
     program: PathBuf,
     before: &'static [&'static str],
 }
@@ -27,12 +27,16 @@ pub fn code_editor() -> Option<&'static CodeEditor> {
     static FOUND: LazyLock<Option<CodeEditor>> = LazyLock::new(|| {
         KNOWN
             .into_iter()
-            .find_map(|(program, name, before)| Some(CodeEditor { name, program: which::which(program).ok()?, before }))
+            .find_map(|(program, name, before)| Some(CodeEditor { name, program: hub_shell::find(program)?, before }))
     });
     FOUND.as_ref()
 }
 
 impl CodeEditor {
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
     /// Shows a file there, at this line of it.
     pub fn open(&self, file: &Path, line: usize) -> io::Result<()> {
         let mut place = file.as_os_str().to_owned();
@@ -41,7 +45,7 @@ impl CodeEditor {
         command.args(self.before).arg(place);
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut command, crate::commands::NO_WINDOW);
+        std::os::windows::process::CommandExt::creation_flags(&mut command, hub_shell::NO_WINDOW);
         let mut child = command.spawn()?;
         // It is over once the window is open. Without this, Unix would keep what is left of it.
         std::thread::spawn(move || child.wait());

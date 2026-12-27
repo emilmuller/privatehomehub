@@ -3,28 +3,30 @@
 //! something happened, and this says how it stands, so it changes while it is there and goes away by itself.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::PathBuf,
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use gpui_kit::{App, Context, Global, RenderImage, SharedString};
+use hub_tasks::Instant;
 use hub_ui::Icon;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Account, Says, all_doing,
     doing::{Doing, when_doing},
     own_folder,
-    windows::window_used_last,
+    windows::{has_home_window, is_looked_at},
 };
 
 type Then = Rc<dyn Fn(&mut App)>;
 
-/// What it is about. People can turn each of them off on a computer.
+/// What it is about. People can turn each of them off on a computer, except for the last one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LiveAbout {
@@ -34,6 +36,8 @@ pub enum LiveAbout {
     Screenshots,
     /// The verification codes that other services send by mail.
     Codes,
+    /// That others see where this person is.
+    Location,
 }
 
 /// What stands in front of it.
@@ -75,8 +79,10 @@ pub struct Live {
     pub deeds: Vec<Deed>,
     /// A file that it stands for, to be dragged into another program.
     pub file: Option<PathBuf>,
-    /// The windows of the app say it as well, so it is only there while none is open.
-    pub only_without_window: bool,
+    /// Home says it as well, so it is only there while that is not open.
+    pub only_without_home: bool,
+    /// The [`Section::id`](crate::Section::id) of a page that says it as well, so whoever looks at that doesn't see it here.
+    pub place: Option<&'static str>,
 }
 
 impl Live {
@@ -100,7 +106,8 @@ impl Live {
             open: Rc::new(open),
             deeds: vec![],
             file: None,
-            only_without_window: false,
+            only_without_home: false,
+            place: None,
         }
     }
 }
@@ -115,9 +122,28 @@ pub struct Shown {
 #[derive(Default)]
 struct All {
     shown: Vec<Shown>,
-    /// Those that somebody closed. They do not come back.
-    closed: BTreeSet<SharedString>,
+    kept: Kept,
+}
+
+/// What this person has chosen on this computer.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Kept {
     off: BTreeSet<LiveAbout>,
+    /// Those that somebody closed, what they were about, and when. They do not come back, also when the app starts again.
+    closed: BTreeMap<SharedString, (LiveAbout, Timestamp)>,
+}
+
+impl Kept {
+    /// Nothing goes on for longer than that, so whatever is called the same later is another one.
+    const REMEMBERED: SignedDuration = SignedDuration::from_hours(24);
+
+    fn read(cx: &App) -> Self {
+        let read = || serde_json::from_slice(&fs::read(file(cx)?).ok()?).ok();
+        let mut kept: Self = read().unwrap_or_default();
+        kept.closed.retain(|_, (_, at)| Timestamp::now().duration_since(*at) < Self::REMEMBERED);
+        kept
+    }
 }
 
 impl Global for All {}
@@ -129,9 +155,8 @@ pub(crate) fn init(cx: &mut App) {
 
 /// From now on, it goes by what the person who has come in wants.
 pub(crate) fn enter(cx: &mut App) {
-    let read = || serde_json::from_slice(&fs::read(file(cx)?).ok()?).ok();
-    let off = read().unwrap_or_default();
-    cx.set_global(All { off, ..All::default() });
+    let kept = Kept::read(cx);
+    cx.set_global(All { kept, ..All::default() });
 }
 
 /// Nobody sees what was meant for somebody else.
@@ -141,8 +166,8 @@ pub(crate) fn forget(cx: &mut App) {
 
 /// Shows it, or how it stands now. It can be called as often as you like.
 pub fn show_live(live: Live, cx: &mut App) {
-    let all = cx.global::<All>();
-    if !Account::is_in(cx) || all.closed.contains(&live.id) || all.off.contains(&live.about) {
+    let kept = &cx.global::<All>().kept;
+    if !Account::is_in(cx) || kept.closed.contains_key(&live.id) || kept.off.contains(&live.about) {
         return;
     }
     let all = cx.global_mut::<All>();
@@ -166,19 +191,27 @@ pub fn end_live(id: &str, cx: &mut App) {
 
 /// Somebody does not want to see it any more.
 pub fn close_live(id: &SharedString, cx: &mut App) {
-    let all = cx.global_mut::<All>();
     // The next one with the same id is something new if this one was only there for a moment.
-    if all.shown.iter().any(|shown| shown.live.id == *id && shown.live.stays) {
-        all.closed.insert(id.clone());
+    let closed = cx.global::<All>().shown.iter().find(|shown| shown.live.id == *id && shown.live.stays);
+    if let Some(about) = closed.map(|shown| shown.live.about) {
+        cx.global_mut::<All>().kept.closed.insert(id.clone(), (about, Timestamp::now()));
+        write(cx);
     }
     end_live(id, cx);
 }
 
 /// Everything that there is to see right now, the oldest first.
 pub fn all_live(cx: &App) -> Vec<Shown> {
-    let has_windows = window_used_last(cx).is_some();
-    let is_seen = |shown: &&Shown| !(has_windows && shown.live.only_without_window);
+    let has_home = has_home_window(cx);
+    let is_there = |place| is_looked_at(place, cx);
+    let is_seen =
+        |shown: &&Shown| !(has_home && shown.live.only_without_home || shown.live.place.is_some_and(is_there));
     cx.global::<All>().shown.iter().filter(is_seen).cloned().collect()
+}
+
+/// Whether there is something to see here, now or once somebody looks at something else.
+pub fn has_live(cx: &App) -> bool {
+    !cx.global::<All>().shown.is_empty()
 }
 
 /// Draws a view again whenever something begins, changes or ends.
@@ -192,25 +225,29 @@ pub fn when_live(then: fn(&mut App), cx: &mut App) {
 }
 
 pub fn shows_live(about: LiveAbout, cx: &App) -> bool {
-    !cx.global::<All>().off.contains(&about)
+    !cx.global::<All>().kept.off.contains(&about)
 }
 
 pub fn choose_live(about: LiveAbout, shows: bool, cx: &mut App) {
     let all = cx.global_mut::<All>();
     if shows {
-        all.off.remove(&about);
+        all.kept.off.remove(&about);
     } else {
-        all.off.insert(about);
+        all.kept.off.insert(about);
         all.shown.retain(|shown| shown.live.about != about);
     }
+    write(cx);
+    follow_doing(cx);
+}
+
+fn write(cx: &App) {
     let write = || {
         let file = file(cx).ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
-        fs::write(file, serde_json::to_vec_pretty(&cx.global::<All>().off)?)
+        fs::write(file, serde_json::to_vec_pretty(&cx.global::<All>().kept)?)
     };
     if let Err(error) = write() {
         tracing::warn!(%error, "what to show live could not be saved");
     }
-    follow_doing(cx);
 }
 
 fn file(cx: &App) -> Option<PathBuf> {
@@ -219,16 +256,26 @@ fn file(cx: &App) -> Option<PathBuf> {
 
 fn follow_doing(cx: &mut App) {
     let now = all_doing(cx);
-    let is_over = |shown: &Shown| shown.live.only_without_window && !now.iter().any(|doing| shown.live.id == doing.id);
+    let is_over = |shown: &Shown| {
+        shown.live.about == LiveAbout::Progress
+            && shown.live.only_without_home
+            && !now.iter().any(|doing| shown.live.id == doing.id)
+    };
     if cx.global::<All>().shown.iter().any(is_over) {
         cx.global_mut::<All>().shown.retain(|shown| !is_over(shown));
     }
-    for Doing { id, name, words, share, open, .. } in now {
+    // The next upload is another one, also if somebody has closed the last.
+    let is_closed = |id: &SharedString, about| about != LiveAbout::Progress || now.iter().any(|doing| *id == doing.id);
+    if !cx.global::<All>().kept.closed.iter().all(|(id, (about, _))| is_closed(id, *about)) {
+        cx.global_mut::<All>().kept.closed.retain(|id, (about, _)| is_closed(id, *about));
+    }
+    for Doing { id, name, words, share, place, open } in now {
         let live = Live {
             short: share.map_or_else(|| "…".into(), |share| format!("{:.0} %", share * 100.).into()),
             large_for: Duration::from_secs(4),
             stays: true,
-            only_without_window: true,
+            only_without_home: true,
+            place: Some(place),
             ..Live::new(id, LiveAbout::Progress, Front::Share(share), Says::openly(name, words), move |cx| open(cx))
         };
         show_live(live, cx);

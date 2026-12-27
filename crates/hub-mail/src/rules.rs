@@ -6,19 +6,25 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use hub_protocol::mail::{
-    Author, Change, Did, Fits, FolderRole, MAIL, MailAccess, NewRule, Party, Rule, RuleDetails, TriedRule,
+use hub_changes::who_deletes;
+use hub_postgres::trash::{self, By as Deletes, Unwanted};
+use hub_protocol::{
+    changes::CHANGES,
+    mail::{Author, Change, Did, Fits, FolderRole, MAIL, NewRule, Party, Rule, RuleDetails, TriedRule},
 };
 use hub_search::Folded;
 use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use mail_builder::MessageBuilder;
+use serde_json::Value;
 use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
 
 use crate::{
     Mail, MailError, Reader, Result,
+    awaiting::come_due,
     content::bare_subject,
+    deleted::RULE,
     history::{By, note},
     invalid, is_address,
     store::{MAIL as MAIL_COLUMNS, MailRow, MailboxRow, Store, change_all},
@@ -111,7 +117,7 @@ impl Store {
     pub async fn rules(&self) -> Result<Vec<Rule>> {
         let rows: Vec<RuleRow> = sqlx::query_as(
             "select id, mailbox, fits, changes, is_on, task, by_ai, times, last_at from rules
-             where $1::uuid[] is null or mailbox is null or mailbox = any($1) order by made_at",
+             where lost_at is null and ($1::uuid[] is null or mailbox is null or mailbox = any($1)) order by made_at",
         )
         .bind(&self.only)
         .fetch_all(&self.pool)
@@ -154,9 +160,19 @@ impl Store {
         Ok(())
     }
 
-    async fn remove_rule(&self, id: Uuid) -> Result<()> {
-        sqlx::query("delete from rules where id = $1").bind(id).execute(&self.pool).await?;
-        Ok(())
+    /// Into the trash if somebody deletes it, and otherwise for good.
+    async fn remove_rule(&self, rule: &Rule, by: Option<Deletes>) -> Result<()> {
+        let Some(by) = by else {
+            sqlx::query("delete from rules where id = $1").bind(rule.id).execute(&self.pool).await?;
+            return Ok(());
+        };
+        let name = format!("Email {}", rule.details.fits.in_words());
+        let unwanted = Unwanted { table: Some("rules"), id: rule.id, kind: RULE, name: &name, about: &Value::Null };
+        let mut tx = self.pool.begin().await?;
+        if !trash::throw_away(&mut tx, by, unwanted).await? {
+            return Err(MailError::NotFound);
+        }
+        Ok(tx.commit().await?)
     }
 
     async fn let_go_of_task(&self, task: Uuid) -> Result<()> {
@@ -164,8 +180,24 @@ impl Store {
         Ok(())
     }
 
-    async fn remove_rules_of(&self, task: Uuid) -> Result<()> {
-        sqlx::query("delete from rules where task = $1").bind(task).execute(&self.pool).await?;
+    /// The tasks that rules belong to, and whether they were gone the last time.
+    async fn tasks_of_rules(&self) -> Result<Vec<(Uuid, bool)>> {
+        let query = "select task, bool_or(lost_at is not null) from rules where task is not null group by task";
+        Ok(sqlx::query_as(query).fetch_all(&self.pool).await?)
+    }
+
+    /// The rules of a task go and come back with it.
+    async fn have_lost(&self, task: Uuid, is_lost: bool) -> Result<()> {
+        let query = "update rules set lost_at = case when $2 then coalesce(lost_at, now()) end where task = $1";
+        sqlx::query(query).bind(task).bind(is_lost).execute(&self.pool).await?;
+        Ok(())
+    }
+
+    /// Nobody can restore their tasks any more, nor what is in the trash for as long.
+    async fn forget_deleted(&self) -> Result<()> {
+        let query = "delete from rules where lost_at < now() - make_interval(days => $1)";
+        sqlx::query(query).bind(trash::KEPT).execute(&self.pool).await?;
+        trash::forget(&self.pool).await?;
         Ok(())
     }
 
@@ -277,7 +309,7 @@ impl Store {
         Ok(told.rows_affected() > 0)
     }
 
-    /// Brings back what was snoozed until now. Answers whether there was anything, and when the next one comes.
+    /// Brings back what was snoozed until now, and what nobody has answered in time. Answers whether there was anything, and when the next one comes.
     pub(crate) async fn bring_back(&self) -> Result<(bool, Option<Timestamp>)> {
         let mut tx = self.pool.begin().await?;
         let back: Vec<Uuid> = sqlx::query_scalar(
@@ -286,10 +318,13 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         note(&mut tx, &back, &By::new(Author::Hub).did(vec![Did::CameBack])).await?;
+        // After that, because what comes back may still wait for an answer.
+        let (has_overdue, reminder) = come_due(&mut tx).await?;
+        let snoozed: Option<SqlTimestamp> =
+            sqlx::query_scalar("select min(snoozed_until) from threads").fetch_one(&mut *tx).await?;
         tx.commit().await?;
-        let next: Option<SqlTimestamp> =
-            sqlx::query_scalar("select min(snoozed_until) from threads").fetch_one(&self.pool).await?;
-        Ok((!back.is_empty(), next.map(|next| next.to_jiff())))
+        let next = snoozed.map(|next| next.to_jiff()).into_iter().chain(reminder).min();
+        Ok((!back.is_empty() || has_overdue, next))
     }
 }
 
@@ -300,7 +335,7 @@ impl Mail {
     }
 
     /// Fails if a rule makes no sense, or if the assistant may not have it.
-    async fn check(&self, reader: Reader, store: &Store, details: &RuleDetails) -> Result<()> {
+    pub(crate) async fn check(&self, reader: Reader, store: &Store, details: &RuleDetails) -> Result<()> {
         if details.fits.is_empty() {
             return invalid("Add at least one condition");
         }
@@ -310,7 +345,10 @@ impl Mail {
         if details.changes.iter().any(|change| matches!(change, Change::Snooze(_))) {
             return invalid("A rule can't snooze emails");
         }
-        if details.changes.iter().any(|change| matches!(change, Change::Done(_))) {
+        if details.changes.iter().any(|change| matches!(change, Change::Remind(_))) {
+            return invalid("A rule can't set reminders");
+        }
+        if details.changes.iter().any(|change| matches!(change, Change::Done(_) | Change::NoToDo(_))) {
             return invalid("A rule can't mark emails as done");
         }
         if details.changes.iter().any(|change| matches!(change, Change::Vouch(_))) {
@@ -333,36 +371,41 @@ impl Mail {
         }
         if reader.is_assistant || !details.fits.about.trim().is_empty() {
             // One is enough. In the others it does nothing.
-            let best = mailboxes.iter().max_by_key(|mailbox| mailbox.access()).ok_or(MailError::NotFound)?;
-            best.allow(MailAccess::Organize)?;
+            mailboxes.iter().max_by_key(|mailbox| mailbox.assistant).ok_or(MailError::NotFound)?.allow()?;
         }
         Ok(())
     }
 
     /// The rules, each as its task is by now.
     pub(crate) async fn rules_in(&self, user: Uuid, store: &Store) -> Result<Vec<Rule>> {
-        let mut rules = store.rules().await?;
-        let tasks: BTreeSet<Uuid> = rules.iter().filter_map(|rule| rule.task).collect();
-        for id in tasks {
-            let task = (self.0.setup.tasks)(user, id).await;
-            let of_it = rules.iter_mut().filter(|rule| rule.task == Some(id));
-            match task {
-                // There was nothing left to do but what the rules do, so they stand on their own from now on.
-                Ok(Some(task)) if task.is_over() => {
-                    store.let_go_of_task(id).await?;
-                    of_it.for_each(|rule| rule.task = None);
-                }
-                Ok(Some(task)) => of_it.for_each(|rule| rule.is_paused = !task.enabled && task.is_ready),
-                Ok(None) => {
-                    store.remove_rules_of(id).await?;
-                    rules.retain(|rule| rule.task != Some(id));
-                }
+        let mut paused = BTreeSet::new();
+        for (id, was_lost) in store.tasks_of_rules().await? {
+            let task = match (self.0.setup.tasks)(user, id).await {
+                Ok(task) => task,
                 // Whether somebody still wants them is not known right now.
                 Err(error) => {
                     tracing::warn!("The rules of a task have to wait: {error:#}");
-                    of_it.for_each(|rule| rule.is_paused = true);
+                    paused.insert(id);
+                    continue;
                 }
+            };
+            if task.is_none() != was_lost {
+                store.have_lost(id, task.is_none()).await?;
             }
+            match task {
+                // There was nothing left to do but what the rules do. If nobody has written down that they want this, there
+                // is nothing that the rules could go away with, so they stand on their own from now on.
+                Some(task) if task.is_over() && task.instruction.is_none() => store.let_go_of_task(id).await?,
+                Some(task) if !task.enabled && task.is_ready && !task.is_over() => {
+                    paused.insert(id);
+                }
+                Some(_) | None => {}
+            }
+        }
+        store.forget_deleted().await?;
+        let mut rules = store.rules().await?;
+        for rule in &mut rules {
+            rule.is_paused = rule.task.is_some_and(|task| paused.contains(&task));
         }
         Ok(rules)
     }
@@ -397,13 +440,17 @@ impl Mail {
         store.rule(id).await
     }
 
-    pub async fn remove_rule(&self, reader: Reader, id: Uuid) -> Result<()> {
+    /// Returns the change that restores it.
+    pub async fn remove_rule(&self, reader: Reader, id: Uuid) -> Result<Uuid> {
         let store = self.open(reader).await?;
-        store.rule(id).await?;
+        let rule = store.rule(id).await?;
         self.allow_somewhere(reader, &store).await?;
-        store.remove_rule(id).await?;
+        let by = who_deletes(reader.person);
+        // The assistant writes down for itself how to undo what it does with rules.
+        store.remove_rule(&rule, (!reader.is_assistant).then_some(by)).await?;
         self.tell(reader.user, MAIL);
-        Ok(())
+        self.tell(reader.user, CHANGES);
+        Ok(by.deed)
     }
 
     /// Shows what a rule would do, without doing it.
@@ -527,11 +574,16 @@ impl Mail {
             .html_body(format!("<!doctype html><html><body>{}</body></html>", hub_format::to_page(&away.text)))
             .write_to_vec();
         let raw = raw.map_err(|_| MailError::Invalid("This can't be sent".into()))?;
-        self.give(user, mailbox, &[to.address.clone()], &raw).await?;
+        let account = self.accounts().get(user, mailbox.id)?;
+        if let Err(error) = self.give(user, mailbox, &[to.address.clone()], &raw).await {
+            self.has_replied_away(&account, &to.address, Some(&error.to_string()));
+            return Err(error.into());
+        }
+        self.has_replied_away(&account, &to.address, None);
         store.note(&[mail.thread], &By::new(Author::Hub).did(vec![Did::RepliedAway(to.address.clone())])).await
     }
 
-    /// Brings back what was snoozed, now and later.
+    /// Brings back what was snoozed and what nobody has answered, now and later.
     pub(crate) async fn bring_back(&self, user: Uuid) {
         let next = async {
             let (has_changed, next) = self.store(user).await?.bring_back().await?;
@@ -549,10 +601,10 @@ impl Mail {
     }
 }
 
-/// The assistant's own rules, and those in plain words, only count where it may organize.
+/// The assistant's own rules, and those in plain words, only count where it gets to see the mail.
 fn counts_in(details: &RuleDetails, by_ai: bool, mailbox: &MailboxRow) -> bool {
     let needs_ai = by_ai || !details.fits.about.trim().is_empty();
-    details.mailbox.is_none_or(|only| only == mailbox.id) && (!needs_ai || mailbox.access() >= MailAccess::Organize)
+    details.mailbox.is_none_or(|only| only == mailbox.id) && (!needs_ai || mailbox.assistant)
 }
 
 #[cfg(test)]

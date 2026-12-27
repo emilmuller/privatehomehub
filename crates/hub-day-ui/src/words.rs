@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{HighlightStyle, Hsla, InteractiveText, UnderlineStyle, div, px};
+use gpui_kit::{FontWeight, HighlightStyle, Hsla, InteractiveText, div};
 use hub_client::protocol::{day::Brief, notices::Thing};
 
 use crate::open;
@@ -16,11 +16,8 @@ pub fn in_words(brief: &Brief, color: Hsla) -> impl IntoElement + use<> {
         at = range.end;
         links.extend(piece.opens.clone().map(|thing| (range, thing)));
     }
-    // A fine line, because a sentence with bright links in it is hard to read.
-    let link = HighlightStyle {
-        underline: Some(UnderlineStyle { thickness: px(1.), color: Some(color.opacity(0.5)), wavy: false }),
-        ..Default::default()
-    };
+    // Stronger words, because a sentence with bright or underlined links in it is hard to read.
+    let link = HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), ..Default::default() };
     let text = gpui_kit::StyledText::new(brief.text());
     let text = text.with_highlights(links.iter().map(|(range, _)| (range.clone(), link)));
     let (ranges, things): (Vec<_>, Vec<_>) = links.into_iter().unzip();

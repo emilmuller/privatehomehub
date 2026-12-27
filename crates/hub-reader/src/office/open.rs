@@ -167,7 +167,11 @@ impl Reader<'_, '_> {
 }
 
 pub fn texts(bytes: &[u8]) -> Option<Vec<String>> {
-    Some(flows(&mut Archive::open(bytes)?)?.iter().map(|(_, flow)| flow.text()).collect())
+    texts_of(&mut Archive::open(bytes)?)
+}
+
+pub fn texts_of(archive: &mut Archive<'_>) -> Option<Vec<String>> {
+    Some(flows(archive)?.iter().map(|(_, flow)| flow.text()).collect())
 }
 
 pub fn take(bytes: &[u8], taker: &mut impl Take) -> Option<()> {

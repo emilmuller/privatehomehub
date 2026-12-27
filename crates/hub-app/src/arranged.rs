@@ -1,4 +1,4 @@
-//! How this home, and this person, want the pages of the app: what they are called, which ones are pinned to Home, and
+//! How this home, and this person, want the pages of the app: what they are called, in which order they are, and
 //! which ones are not there. The hub says so, and every window follows at once.
 
 use gpui_kit::{App, Context, Global, SharedString};

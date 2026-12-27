@@ -12,16 +12,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use clap::{Parser, Subcommand};
 use hub_blobs::Key;
-use hub_release::{Fingerprint, Package, Part, Release, ReleaseKey, Sealed, TARGET, Version};
+use hub_release::{Download, FROM, Fingerprint, Package, Part, Release, ReleaseKey, Sealed, TARGET, Version};
 use jiff::Timestamp;
 
 const RELEASE: &str = "release.json";
 /// What `describe` writes and `sign` reads.
 const UNSIGNED: &str = "unsigned.json";
 const ENDING: &str = ".tar.zst";
+/// How the packages begin that apps get only when somebody needs them, see `hub-extras`.
+const EXTRA: &str = "extra-";
 
 #[derive(Parser)]
 #[command(name = "homehub-release", version = hub_release::VERSION)]
@@ -35,7 +37,7 @@ struct Arguments {
 enum Command {
     /// Makes the key that signs releases, and writes it into a file that you keep. Never prints the key itself.
     NewKey { file: PathBuf },
-    /// Prints what programs know a key by. This is not a secret, and belongs into `HOMEHUB_RELEASE_KEY` for a build.
+    /// Prints what programs know a key by. This is not a secret, and belongs into `publisher.toml`.
     Fingerprint { key: PathBuf },
     /// Packs the programs of one part, such as the hub, from the folder they were built in.
     Pack {
@@ -46,6 +48,28 @@ enum Command {
         target: String,
         #[arg(long)]
         from: PathBuf,
+        #[arg(long)]
+        to: PathBuf,
+    },
+    /// Packs what the app downloads only when somebody needs it. Build the app with `HOMEHUB_EXTRAS` set to where they are
+    /// then, so that it knows their fingerprints.
+    Extras {
+        /// A folder with one for each.
+        #[arg(long, default_value = "crates/hub-extras/files")]
+        files: PathBuf,
+        /// Where the program that draws diagrams was built.
+        #[arg(long)]
+        programs: PathBuf,
+        /// The system it is for, if it is not this one.
+        #[arg(long, default_value = TARGET)]
+        target: String,
+        #[arg(long)]
+        to: PathBuf,
+    },
+    /// Puts the app for browsers into one file, as small as it gets. That goes beside the programs of the hub.
+    Site {
+        /// What crates/hub-in-browser/build.sh has made.
+        folder: PathBuf,
         #[arg(long)]
         to: PathBuf,
     },
@@ -81,6 +105,14 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Pack { part, target, from, to } => pack(part, &target, &from, &to),
+        Command::Extras { files, programs, target, to } => extras(&files, &programs, &target, &to),
+        Command::Site { folder, to } => {
+            fs::create_dir_all(&to)?;
+            let file = to.join(hub_keeper::SITE);
+            hub_web_pages::pack(&folder, &file).with_context(|| format!("couldn't pack {}", folder.display()))?;
+            println!("{:.1} MB  {}", fs::metadata(&file)?.len() as f64 / 1e6, file.display());
+            Ok(())
+        }
         Command::Describe { folder, version, news } => describe(&folder, version, &news),
         Command::Sign { folder, key } => sign(&folder, &read_key(&key)?),
         Command::Check { folder, fingerprint } => check(&folder, fingerprint),
@@ -88,7 +120,8 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn part(name: &str) -> Result<Part, String> {
-    [Part::Hub, Part::App].into_iter().find(|part| part.name() == name).ok_or_else(|| "either hub or app".into())
+    let mut parts = [Part::Hub, Part::App, Part::Helper, Part::Relay].into_iter();
+    parts.find(|part| part.name() == name).ok_or_else(|| "hub, app, helper or relay".into())
 }
 
 fn new_key(file: &Path) -> anyhow::Result<()> {
@@ -120,16 +153,55 @@ fn read_key(file: &Path) -> anyhow::Result<ReleaseKey> {
     Ok(ReleaseKey::new(key.as_bytes())?)
 }
 
+fn ending(target: &str) -> &'static str {
+    if target.contains("windows") { ".exe" } else { "" }
+}
+
+fn extras(files: &Path, programs: &Path, target: &str, to: &Path) -> anyhow::Result<()> {
+    fs::create_dir_all(to)?;
+    let pack = |name: &str, files: &[PathBuf]| -> anyhow::Result<()> {
+        let package = to.join(format!("{EXTRA}{name}{ENDING}"));
+        hub_release::pack(&files.iter().map(PathBuf::as_path).collect::<Vec<_>>(), &package)
+            .with_context(|| format!("couldn't pack {name}"))?;
+        println!("{}", package.display());
+        Ok(())
+    };
+    for extra in sorted(files)? {
+        let name = extra.file_name().and_then(|name| name.to_str()).context("a name isn't text")?;
+        pack(name, &sorted(&extra)?)?;
+    }
+    let program = programs.join(format!("{}{}", hub_figures::DRAWER, ending(target)));
+    pack(&format!("diagrams-{target}"), &[program])
+}
+
+/// In the same order everywhere, so that the same files make the same package.
+fn sorted(folder: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let files = fs::read_dir(folder).with_context(|| format!("couldn't read {}", folder.display()))?;
+    let mut files = files.map(|file| Ok(file?.path())).collect::<anyhow::Result<Vec<_>>>()?;
+    files.sort();
+    Ok(files)
+}
+
 fn pack(part: Part, target: &str, from: &Path, to: &Path) -> anyhow::Result<()> {
-    let is_windows = target.contains("windows");
-    let ending = if is_windows { ".exe" } else { "" };
+    let ending = ending(target);
     let programs = match part {
         Part::Hub => vec![hub_keeper::SERVER, hub_keeper::KEEPER],
         Part::App => vec!["homehub"],
+        Part::Helper => vec!["homehub-helper"],
+        Part::Relay => vec!["homehub-relay"],
+        Part::Other => vec![],
     };
     let mut files: Vec<PathBuf> = programs.iter().map(|program| from.join(format!("{program}{ending}"))).collect();
-    if is_windows && part == Part::Hub {
+    if target.contains("windows") && part == Part::Hub {
         files.extend(hub_keeper::LIBRARIES.map(|library| from.join(library)));
+    }
+    if part == Part::Hub {
+        // Built elsewhere, because they are the same for several systems or made with other tools.
+        let others = [hub_keeper::SITE.to_owned(), format!("{}{ending}", hub_keeper::FUNNEL)];
+        files.extend(others.map(|file| from.join(file)).into_iter().filter(|file| file.exists()));
+    }
+    if let Some(missing) = files.iter().find(|file| !file.exists()) {
+        bail!("{} is missing", missing.display());
     }
     fs::create_dir_all(to)?;
     let package = to.join(format!("private-home-hub-{}-{target}{ENDING}", part.name()));
@@ -144,8 +216,12 @@ fn read_package(path: &Path) -> anyhow::Result<Option<Package>> {
     let name = file.strip_prefix("private-home-hub-").and_then(|name| name.strip_suffix(ENDING));
     let Some((name, target)) = name.and_then(|name| name.split_once('-')) else { return Ok(None) };
     let part = part(name).map_err(anyhow::Error::msg)?;
+    Ok(Some(Package { part, target: target.into(), download: download(path, file)? }))
+}
+
+fn download(path: &Path, file: &str) -> anyhow::Result<Download> {
     let (fingerprint, size) = hub_release::fingerprint(path)?;
-    Ok(Some(Package { part, target: target.into(), file: file.into(), size, fingerprint }))
+    Ok(Download { file: file.into(), size, fingerprint })
 }
 
 fn describe(folder: &Path, version: Version, news: &Path) -> anyhow::Result<()> {
@@ -153,13 +229,20 @@ fn describe(folder: &Path, version: Version, news: &Path) -> anyhow::Result<()> 
     ensure!(version > source, "programs built from source have version {source}, so a release needs a higher one");
     let news = news::of(&version, &fs::read_to_string(news).with_context(|| format!("{}", news.display()))?);
     ensure!(!news.is_empty(), "the release notes for version {version} are missing");
-    let mut packages = Vec::new();
-    for file in fs::read_dir(folder)? {
-        packages.extend(read_package(&file?.path())?);
+    let (mut packages, mut extras) = (Vec::new(), Vec::new());
+    for path in sorted(folder)? {
+        match path.file_name().and_then(|name| name.to_str()) {
+            Some(file) if file.starts_with(EXTRA) && file.ends_with(ENDING) => extras.push(download(&path, file)?),
+            _ => packages.extend(read_package(&path)?),
+        }
     }
     ensure!(!packages.is_empty(), "there are no packages in {}", folder.display());
-    packages.sort_by(|a, b| a.file.cmp(&b.file));
-    let release = Release { version, made: Timestamp::now(), news, packages };
+    let from = FROM.map(str::parse::<Version>).transpose()?;
+    ensure!(
+        from.as_ref().is_none_or(|from| *from < version),
+        "version {version} can't need itself or a later one first"
+    );
+    let release = Release { version, made: Timestamp::now(), from, news, packages, extras };
     fs::write(folder.join(UNSIGNED), serde_json::to_vec_pretty(&release)?)?;
     print(&release);
     Ok(())
@@ -179,19 +262,28 @@ fn sign(folder: &Path, key: &ReleaseKey) -> anyhow::Result<()> {
 fn check(folder: &Path, fingerprint: Fingerprint) -> anyhow::Result<()> {
     let sealed: Sealed = serde_json::from_slice(&fs::read(folder.join(RELEASE))?)?;
     let release = sealed.open_from(&[fingerprint])?;
-    for package in &release.packages {
-        let there = hub_release::fingerprint(&folder.join(&package.file))?;
-        ensure!(there == (package.fingerprint.clone(), package.size), "{} is another file", package.file);
+    for Download { file, size, fingerprint } in downloads(&release) {
+        ensure!(
+            hub_release::fingerprint(&folder.join(file))? == (fingerprint.clone(), *size),
+            "{file} is another file"
+        );
     }
     print(&release);
     Ok(())
 }
 
+fn downloads(release: &Release) -> impl Iterator<Item = &Download> {
+    release.packages.iter().map(|package| &package.download).chain(&release.extras)
+}
+
 fn print(release: &Release) {
     println!("Version {} of {}", release.version, release.made);
     release.news.iter().for_each(|line| println!("  {line}"));
-    for package in &release.packages {
-        println!("{:>8.1} MB  {}  {}", package.size as f64 / 1e6, package.fingerprint, package.file);
+    if let Some(from) = &release.from {
+        println!("  Hubs older than {from} install that version first");
+    }
+    for Download { file, size, fingerprint } in downloads(release) {
+        println!("{:>8.1} MB  {fingerprint}  {file}", *size as f64 / 1e6);
     }
 }
 
@@ -216,10 +308,20 @@ mod tests {
         for library in hub_keeper::LIBRARIES {
             fs::write(built.join(library), library).unwrap();
         }
+        let page = here.join("page");
+        fs::create_dir(&page).unwrap();
+        fs::write(page.join("index.html"), "<p>").unwrap();
+        hub_web_pages::pack(&page, &built.join(hub_keeper::SITE)).unwrap();
+        fs::write(built.join("homehub-funnel.exe"), "another program").unwrap();
         let windows = "x86_64-pc-windows-msvc";
         pack(Part::Hub, windows, &built, &out).unwrap();
         pack(Part::App, windows, &built, &out).unwrap();
         fs::write(out.join("PrivateHomeHubSetup.exe"), "").unwrap();
+        let files = here.join("files");
+        fs::create_dir_all(files.join("noise-cancellation")).unwrap();
+        fs::write(files.join("noise-cancellation/noise.onnx"), "a model").unwrap();
+        fs::write(built.join("homehub-diagrams.exe"), "a program").unwrap();
+        extras(&files, &built, windows, &out).unwrap();
 
         let key = read_key(&key).unwrap();
         describe(&out, Version::new(2, 0, 0), &news).unwrap();
@@ -234,9 +336,11 @@ mod tests {
         let release = sealed.open_from(&[key.fingerprint()]).unwrap();
         assert_eq!(release.news, ["Snow on the first page", "Faster"]);
         assert_eq!(release.packages.len(), 2);
-        let hub = release.package_for(Part::Hub, windows).unwrap();
+        let names: Vec<&str> = release.extras.iter().map(|extra| extra.file.as_str()).collect();
+        assert_eq!(names, ["extra-diagrams-x86_64-pc-windows-msvc.tar.zst", "extra-noise-cancellation.tar.zst"]);
+        let hub = &release.package_for(Part::Hub, windows).unwrap().download;
         hub_release::unpack(&out.join(&hub.file), &here.join("programs")).unwrap();
-        assert_eq!(fs::read_dir(here.join("programs")).unwrap().count(), 5);
+        assert_eq!(fs::read_dir(here.join("programs")).unwrap().count(), 7);
 
         assert!(describe(&out, Version::new(3, 0, 0), &news).is_err(), "nobody has said what is new");
         assert!(describe(&out, Version::new(0, 1, 0), &news).is_err(), "programs from source would seem as new");

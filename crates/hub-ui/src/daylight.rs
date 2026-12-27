@@ -153,15 +153,6 @@ impl Daylight {
         across(self.halves(hours).map(|sun| color(sun, dark)).collect())
     }
 
-    /// The same without colours: a line of light that is bright while the sun is up, and faint at night.
-    pub fn gleam(&self, hours: Range<usize>, light: Hsla) -> AnyElement {
-        const NIGHT: f32 = 0.2;
-        const DAY: f32 = 0.62;
-        // From the first light on, and all of it once the sun is well above the horizon.
-        let share = |sun: f64| ((sun + 6.) / 12.).clamp(0., 1.) as f32;
-        across(self.halves(hours).map(|sun| light.opacity(NIGHT + (DAY - NIGHT) * share(sun))).collect())
-    }
-
     /// The night as a shadow over a day, between the same hours.
     pub fn shade(&self, night: Hsla) -> AnyElement {
         let bands: Vec<_> = (0..24)
@@ -178,9 +169,8 @@ impl Daylight {
 fn across(colors: Vec<Hsla>) -> AnyElement {
     let fade = |from: Hsla, to: Hsla| {
         let color = linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.));
-        // A hair wider, so that nothing shines through between two of them. See-through ones would show that.
-        let wider = if from.a < 1. { px(0.) } else { px(-0.5) };
-        div().h_full().flex_1().mr(wider).bg(color)
+        // A hair wider, so that nothing shines through between two of them.
+        div().h_full().flex_1().mr(px(-0.5)).bg(color)
     };
     let bands: Vec<_> = colors.windows(2).map(|pair| fade(pair[0], pair[1])).collect();
     div().absolute().inset_0().flex().children(bands).into_any_element()

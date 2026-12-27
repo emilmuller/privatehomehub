@@ -6,10 +6,11 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, Mutex, PoisonError},
+    sync::Arc,
     time::Duration,
 };
 
+use parking_lot::Mutex;
 use serde_json::json;
 use tokio::process::{Child, Command};
 use uuid::Uuid;
@@ -17,7 +18,7 @@ use uuid::Uuid;
 use crate::{
     BrowserError, Result,
     cdp::Connection,
-    gate::{Gate, Internet, Reach},
+    gate::{Gate, Internet, Reach, ThisComputer},
     kept::{self, Profile},
 };
 
@@ -31,7 +32,7 @@ pub fn find() -> impl Iterator<Item = PathBuf> {
     let found = if given.is_some() { Vec::new() } else { usual_places() };
     let mut found: Vec<PathBuf> =
         given.into_iter().chain(found.into_iter().filter(|program| program.is_file())).collect();
-    let works = WORKS.lock().unwrap_or_else(PoisonError::into_inner);
+    let works = WORKS.lock();
     found.sort_by_key(|program| Some(program) != works.as_ref());
     found.into_iter()
 }
@@ -84,9 +85,19 @@ pub struct Start<'a> {
     pub folder: &'a Path,
     /// How many pixels of the screen show one of a page.
     pub scale: f32,
+    /// Decides how pages write days and times, such as `en-GB`. Without it, that of the system does.
+    pub language: Option<&'a str>,
     /// What it remembers from before, and how far its pages may reach. Without it, it remembers nothing, and every
     /// conversation in it has a way out of its own.
     pub profile: Option<(&'a Profile, &'a Reach)>,
+    /// Set if it is only for programs of the AI, see [`crate::Sealed`].
+    pub seals: Option<Seals>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Seals {
+    /// Whether people hear them.
+    pub sounds: bool,
 }
 
 /// A running browser. It ends when this is dropped.
@@ -120,7 +131,7 @@ impl Program {
             match &result {
                 Err(error) => tracing::warn!("{}: {error}", program.display()),
                 Ok(_) => {
-                    *WORKS.lock().unwrap_or_else(PoisonError::into_inner) = Some(program);
+                    *WORKS.lock() = Some(program);
                     break;
                 }
             }
@@ -134,7 +145,7 @@ impl Program {
             Some((profile, reach)) => (kept::folder(how.folder, profile.id), reach.clone()),
             // Every conversation has a way out of its own. What the browser itself wants from the internet goes nowhere.
             None => {
-                let nowhere = Reach { this_computer: false, internet: Internet::Only(Vec::new()) };
+                let nowhere = Reach { this_computer: ThisComputer::Nothing, internet: Internet::Only(Vec::new()) };
                 (how.folder.join(Uuid::now_v7().simple().to_string()), nowhere)
             }
         };
@@ -152,8 +163,12 @@ impl Program {
             // Frames from other websites are pages of their own then, also where memory is short, see `Tab::frames`.
             "--site-per-process",
             // Browsers ask people before a page may talk to a computer nearby. Here, the gate decides about that.
-            "--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets",
+            // Without a window, nobody would see the list of accounts that the browser itself shows for “Sign in with …”.
+            // Websites open a window of their own instead.
+            "--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets,FedCm",
             // Calls between browsers would look for ways around it too.
+            // The first name is the one that newer versions know.
+            "--webrtc-ip-handling-policy=disable_non_proxied_udp",
             "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
             "--disable-quic",
             "--no-first-run",
@@ -162,15 +177,21 @@ impl Program {
             "--disable-background-networking",
             "--disable-component-update",
             "--disable-sync",
-            "--mute-audio",
             "--password-store=basic",
             "--use-mock-keychain",
             "--hide-scrollbars",
             "--window-size=1280,900",
             "about:blank",
         ];
-        let arguments = arguments.into_iter().chain(always.map(str::to_owned)).collect();
-        let (child, connection) = spawn(program, arguments).map_err(wrong)?;
+        let sometimes: &[&str] = match how.seals {
+            // 3D has to work on a computer without a graphics card as well. That is less safe for pages of strangers.
+            Some(Seals { sounds }) => &["--enable-unsafe-swiftshader", "--mute-audio"][..if sounds { 1 } else { 2 }],
+            None => &["--mute-audio"],
+        };
+        let language = how.language.map(|language| format!("--lang={language}"));
+        let always = sometimes.iter().copied().chain(always).map(str::to_owned);
+        let arguments = arguments.into_iter().chain(language).chain(always).collect();
+        let (child, connection) = spawn(program, arguments, how.language).map_err(wrong)?;
         let profile = how.profile.map(|(profile, _)| profile.clone());
         let mut this = Self { connection, gate: Arc::new(gate), child, folder, profile };
         let ready = this.connection.call(None, "Browser.getVersion", json!({}));
@@ -234,13 +255,15 @@ impl Program {
 /// Starts a browser that listens to this program and to nobody else. It ends when the pipe does, so none is left behind
 /// by a hub that stops at a bad moment.
 #[cfg(unix)]
-fn spawn(program: &Path, arguments: Vec<String>) -> io::Result<(Child, Connection)> {
+fn spawn(program: &Path, arguments: Vec<String>, language: Option<&str>) -> io::Result<(Child, Connection)> {
     // Browsers look for the pipe at 3 and 4. The shell puts it there and becomes the browser.
     let mut child = Command::new("/bin/sh")
         .args(["-c", r#"exec "$0" "$@" 3<&0 4>&1 </dev/null >/dev/null"#])
         .arg(program)
         .arg("--remote-debugging-pipe")
         .args(arguments)
+        // Only Windows and macOS listen to `--lang`.
+        .envs(language.map(|language| ("LANGUAGE", language.replace('-', "_"))))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -252,7 +275,7 @@ fn spawn(program: &Path, arguments: Vec<String>) -> io::Result<(Child, Connectio
 }
 
 #[cfg(windows)]
-fn spawn(program: &Path, arguments: Vec<String>) -> io::Result<(Child, Connection)> {
+fn spawn(program: &Path, arguments: Vec<String>, _: Option<&str>) -> io::Result<(Child, Connection)> {
     use std::os::windows::io::{AsRawHandle, OwnedHandle};
 
     use windows::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
@@ -294,7 +317,7 @@ mod tests {
             return;
         }
         let folder = tempfile::tempdir().unwrap();
-        let how = Start { folder: folder.path(), scale: 1., profile: None };
+        let how = Start { folder: folder.path(), scale: 1., language: None, profile: None, seals: None };
         let programs = [PathBuf::from("/bin/false")].into_iter().chain(find());
         Program::start_first(programs, how).await.map_err(|error| error.to_string()).unwrap().stop().await;
         let none = Program::start_first([PathBuf::from("/bin/false")].into_iter(), how).await;

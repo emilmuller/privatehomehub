@@ -5,11 +5,17 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Go, Loaded, Reference, go_to_screen, kind_in_words, online, seen_by, seen_by_icon, words::ago};
-use hub_client::protocol::search::{Entry, EntryPart, Find, Found};
-use hub_elements_ui::Screens;
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, close_dialog, dialog_buttons, dialog_content, open_one_beside};
+use hub_app::{AccessChip, Account, Go, Loaded, Reference, go_to_screen, online, window_used_last, words::ago};
+use hub_client::protocol::search::{Entry, EntryPart, Find, Found, Named};
+use hub_elements_ui::{Screens, go_to_screen_at};
+use hub_fields_ui::Details;
+use hub_ui::{
+    ActiveStyle, Button, Icon, Region, StyledText, close_dialog, dialog_buttons, dialog_content, open_one_beside,
+    region,
+};
+use hub_views::kinds::{kind_in_words, places_in_words};
 use jiff::civil::{Date, DateTime};
+use serde_json::{Map, json};
 use uuid::Uuid;
 
 /// Values up to this long stand beside their name, and longer ones below it.
@@ -27,17 +33,50 @@ pub fn show_entry(thing: Reference) -> Go {
     })
 }
 
+/// Opens a list or a task on the page with everything like it, such as To-do. If there is none, it shows what the hub
+/// knows about it. Nothing for other things.
+pub fn show_on_page(thing: &Reference) -> Option<Go> {
+    let looks_for = match (&*thing.source, &*thing.kind) {
+        ("home", "list") => "list",
+        ("home", "to_dos") => "task",
+        _ => return None,
+    };
+    let thing = thing.clone();
+    Some(Rc::new(move |_, cx| {
+        let thing = thing.clone();
+        let (session, id) = (Account::session(cx), thing.id);
+        let screen = online(cx, async move { session.screen_showing(id).await });
+        // The window that asked, such as the search, may have closed by then.
+        cx.spawn(async move |cx| {
+            let screen = screen.await.ok().flatten();
+            let state = Map::from_iter([(looks_for.to_owned(), json!(id))]);
+            cx.update(|cx| match (screen, window_used_last(cx)) {
+                (Some(screen), _) => go_to_screen_at(screen, state, cx),
+                (None, Some(window)) => _ = window.update(cx, |_, window, cx| show_entry(thing)(window, cx)),
+                (None, None) => {}
+            });
+        })
+        .detach();
+    }))
+}
+
 struct Shown {
     entry: Loaded<Entry>,
     /// The page that shows it with everything like it, if there is one.
     screen: Option<Uuid>,
     screens: Entity<Screens>,
+    /// What somebody can change right here, for anything that the databases of the home have a row for.
+    details: Option<Entity<Details>>,
     /// Pages of the wiki that rest on it.
     pages: Vec<Found>,
 }
 
 impl Shown {
     fn new(Reference { source, id, .. }: Reference, cx: &mut Context<Self>) -> Self {
+        let details = (source == "home").then(|| cx.new(|cx| Details::new(id, "", cx)));
+        if let Some(details) = &details {
+            cx.observe(details, |_, _, cx| cx.notify()).detach();
+        }
         // It can be in any table, so any change may be one of it.
         Loaded::follow_closely(
             cx,
@@ -65,24 +104,19 @@ impl Shown {
         .detach();
         let screens = Screens::all(cx);
         cx.observe(&screens, |_, _, cx| cx.notify()).detach();
-        Self { entry: Loaded::Loading, screen: None, screens, pages: Vec::new() }
+        Self { entry: Loaded::Loading, screen: None, screens, details, pages: Vec::new() }
     }
 
     fn head(Entry { about, parts }: &Entry, cx: &App) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let icon = Reference::from(about).icon();
-        // A row says which table it is from, and that is its kind already. What it has to do with others is below.
-        let kind = kind_in_words(&about.kind).to_lowercase();
-        let is_new =
-            |one: &&str| !one.is_empty() && one.to_lowercase() != kind && !parts.iter().any(|part| part.text == *one);
-        let within = about.within.split(", ").filter(is_new);
+        // What it has to do with others is below.
+        let is_new = |one: &&str| !parts.iter().any(|part| part.text == *one);
+        let within = places_in_words(&about.kind, &about.within).filter(is_new);
         let place = within.map(str::to_owned).chain(about.at.map(ago)).collect::<Vec<_>>().join(" · ");
-        let seen = SharedString::from(format!("Visible to: {}", seen_by(about.audience, cx)));
-        let quiet = |icon: Icon, words: SharedString| {
-            let icon = icon.size(px(13.)).flex_none().text_color(c.text_tertiary);
-            div().flex().items_center().gap(px(6.)).text_caption(&style).child(icon).child(words)
-        };
+        let seen =
+            AccessChip::new("entry-access", Named { source: about.source.clone(), id: about.id }, about.audience);
         div()
             .flex()
             .gap(px(14.))
@@ -106,7 +140,7 @@ impl Shown {
                     .gap(px(3.))
                     .child(div().text_subtitle(&style).child(about.title.clone()))
                     .when(!place.is_empty(), |this| this.child(div().text_caption(&style).child(place)))
-                    .child(quiet(seen_by_icon(about.audience), seen)),
+                    .child(div().flex().pt(px(3.)).child(seen)),
             )
             .into_any_element()
     }
@@ -114,7 +148,7 @@ impl Shown {
     fn part(EntryPart { name, text }: &EntryPart, is_first: bool, cx: &App) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let text = SharedString::from(for_people(text));
+        let text = SharedString::from(for_people(text, region()));
         let name = name.as_deref().map(|name| SharedString::from(kind_in_words(name)));
         let line = div().py(px(9.)).when(!is_first, |this| this.border_t_1().border_color(c.divider));
         let is_short = text.chars().count() <= SHORT && !text.contains('\n');
@@ -182,15 +216,22 @@ impl Render for Shown {
         let screen = self.screen.and_then(|id| self.screens.read(cx).get(id));
         let open = screen.map(|screen| {
             let id = screen.id;
-            Button::new("open-page", format!("Open {}", screen.name))
-                .icon(hub_elements_ui::icon(&screen.icon))
-                .on_click(move |_, window, cx| {
-                    close_dialog(window, cx);
-                    go_to_screen(id, cx);
-                })
+            Button::new("open-page", format!("Open {}", screen.name)).on_click(move |_, window, cx| {
+                close_dialog(window, cx);
+                go_to_screen(id, cx);
+            })
         });
+        if let (Some(details), Some(entry)) = (&self.details, self.entry.ready()) {
+            let title = entry.about.title.clone();
+            details.update(cx, |details, _| details.tell(title, &[]));
+        }
         let entry = self.entry.show(cx, |entry| {
-            let parts = entry.parts.iter().enumerate();
+            // What is a field stands there only once.
+            let is_field = |part: &EntryPart| {
+                let title = part.name.as_deref().map(kind_in_words);
+                title.is_some_and(|title| self.details.as_ref().is_some_and(|details| details.read(cx).has(&title)))
+            };
+            let parts = entry.parts.iter().filter(|part| !is_field(part)).enumerate();
             let parts: Vec<AnyElement> = parts.map(|(at, part)| Self::part(part, at == 0, cx)).collect();
             div()
                 .flex()
@@ -198,6 +239,7 @@ impl Render for Shown {
                 .gap(px(18.))
                 .child(Self::head(entry, cx))
                 .when(!parts.is_empty(), |this| this.child(div().flex().flex_col().children(parts)))
+                .children(self.details.clone())
                 .children(self.pages(cx))
                 .into_any_element()
         });
@@ -212,12 +254,12 @@ impl Render for Shown {
 }
 
 /// The database writes days and times the way computers read them.
-fn for_people(value: &str) -> String {
+fn for_people(value: &str, region: &Region) -> String {
     if let Ok(day) = Date::strptime("%Y-%m-%d", value) {
         return day.strftime("%-d %B %Y").to_string();
     }
     match DateTime::strptime("%Y-%m-%d %H:%M", value) {
-        Ok(time) => time.strftime("%-d %B %Y, %H:%M").to_string(),
+        Ok(time) => region.exactly(time),
         Err(_) if matches!(value, "yes" | "no") => kind_in_words(value),
         Err(_) => value.to_owned(),
     }
@@ -236,7 +278,7 @@ mod tests {
             ("12", "12"),
             ("2026-12-25 and later", "2026-12-25 and later"),
         ] {
-            assert_eq!(for_people(value), words);
+            assert_eq!(for_people(value, &Region::from_locale("nb-NO")), words);
         }
     }
 }

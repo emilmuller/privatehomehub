@@ -9,7 +9,8 @@
 //! - **A password for one app**, for programs that ask for a username and a password. See [`routes`].
 //! - **OAuth 2.1**, for apps that can ask by themselves, as the Model Context Protocol wants it: the app is known by
 //!   the address of its description (Client ID Metadata Documents), and a person lets it in with a code. They do that
-//!   in our own app, so nobody ever types the password of the hub into a web page. See [`authorize`] and [`token`].
+//!   in our own app, so the page that an app opens never asks for the password of the hub. See [`authorize`] and
+//!   [`token`].
 
 mod authorize;
 mod client;
@@ -22,7 +23,7 @@ use std::sync::Arc;
 
 use axum::{Router, middleware, routing::get};
 use hub_vault::Vault;
-use hub_web::{ApiError, Area};
+use hub_web::Area;
 
 pub use door::Door;
 pub use routes::router;
@@ -52,10 +53,18 @@ impl Apps {
         })))
     }
 
-    /// Every permission there is, as OAuth calls them.
-    fn scopes(&self) -> Vec<String> {
-        let areas = self.0.areas.iter();
+    /// The address that leads here from the internet, if there is one.
+    pub fn public_address(&self) -> Option<String> {
+        self.0.door.public()
+    }
+
+    /// Every permission there is for what is at this path, as OAuth calls them. Only some parts have a path of their own.
+    fn scopes(&self, path: &str) -> Vec<String> {
+        let is_there = |area: &&Area| area.path.is_some_and(|there| there.trim_matches('/') == path.trim_matches('/'));
+        let own: Vec<_> = self.0.areas.iter().filter(is_there).collect();
+        let areas = if own.is_empty() { self.0.areas.iter().collect() } else { own };
         areas
+            .into_iter()
             .flat_map(|area| [Some(area.read()), area.can_write.then(|| area.write())])
             .flatten()
             .map(|permission| permission.to_string())
@@ -63,7 +72,8 @@ impl Apps {
     }
 }
 
-/// All that is behind the door for other apps. `features` are the routes that features open for them.
+/// All that is behind the door for other apps. `features` are the routes that features open for them, and whatever else
+/// is there.
 pub fn outside(apps: &Apps, features: Router) -> Router {
     Router::new()
         .route("/.well-known/oauth-authorization-server", get(token::about_the_hub))
@@ -73,6 +83,5 @@ pub fn outside(apps: &Apps, features: Router) -> Router {
         .merge(authorize::router(apps.clone()))
         .merge(token::router(apps.clone()))
         .merge(features)
-        .fallback(async || ApiError::not_found())
-        .layer(middleware::from_fn_with_state(apps.0.door.clone(), door::guard))
+        .layer(middleware::from_fn_with_state(apps.clone(), door::guard))
 }

@@ -1,5 +1,3 @@
-use std::sync::PoisonError;
-
 use futures::future::BoxFuture;
 use hub_search::Thing;
 use jiff::Timestamp;
@@ -41,7 +39,7 @@ pub fn is_private(thing: &Thing) -> bool {
 impl Index {
     /// Says of a thing whether it is private.
     pub(crate) fn label(&self, audience: Audience, thing: &mut Thing) {
-        let circles = self.0.circles.read().unwrap_or_else(PoisonError::into_inner);
+        let circles = self.0.circles.read();
         if let (Audience::Own(id), Some(circles)) = (audience, circles.as_ref())
             && circles.is_there(id)
         {
@@ -104,6 +102,12 @@ pub trait Source: Send + Sync {
     /// These things as they are now. Whatever is missing in the answer is gone, for these people at least.
     fn read<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>>;
 
+    /// The same without what is written in them, for whoever only wants to know what they are called and what they are. A
+    /// source with long texts leaves them alone here.
+    fn name_them<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>> {
+        self.read(audience, ids)
+    }
+
     /// One of them for somebody who reads it, piece by piece. A source only needs this if a piece is more than one
     /// [`Part`](hub_search::Part) for the search, such as a row of a table with its columns.
     fn read_out(&self, audience: Audience, id: Uuid) -> BoxFuture<'_, anyhow::Result<Option<Thing>>> {
@@ -157,6 +161,17 @@ pub trait Source: Send + Sync {
     /// Somebody is typing, so [`look_for`](Self::look_for) comes next. A good moment to load what it needs. It must not take
     /// any time itself.
     fn get_ready(&self) {}
+}
+
+/// Knows what things on one shelf have to do with things on another, such as an event that everybody sees with a contact
+/// that only one person knows. Neither of their databases can say that, because whoever sees only one of the two must not
+/// hear of it.
+pub trait Across: Send + Sync {
+    /// What those of these that are on this shelf belong to. That can be on any shelf.
+    fn belong_to<'a>(&'a self, shelf: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>>;
+
+    /// What those belong to whom a text names, out of everybody on these shelves.
+    fn named<'a>(&'a self, shelves: &'a [Audience], text: &'a str) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>>;
 }
 
 /// A number for the version of a thing whose source has none. It is the same for as long as nothing about it changes.

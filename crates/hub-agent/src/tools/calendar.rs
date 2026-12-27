@@ -3,18 +3,21 @@
 
 use std::collections::HashMap;
 
+use hub_attachments::thing;
 use hub_calendar::{Overview, Own, Viewer, overview, special_days};
 use hub_home::Home;
+use hub_index::{Key, Reader};
 use hub_protocol::{
     Audience,
-    calendar::{AgendaRequest, EventStatus, Occurrence, When},
+    calendar::{AgendaRequest, EventStatus, Occurrence, Participant, When},
 };
+use hub_words::shortened;
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Work, first_words};
+use super::{Failure, Job, Output, Place, Work, attach};
 use crate::{
     account::{Account, WorksFor},
     clock,
@@ -25,7 +28,7 @@ const MOST: usize = 250;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct AgendaInput {
-    /// home for the calendars of the family, private for those and all others that the person sees.
+    /// home for the family's calendars, private for all that the person sees.
     database: Place,
     /// Such as 2026-12-24.
     #[schemars(with = "String")]
@@ -37,10 +40,10 @@ pub struct AgendaInput {
     /// Only these calendars, by id.
     #[serde(default)]
     calendars: Vec<Uuid>,
-    /// Only what has this in its title or place.
+    /// Only what has this in its title or place, or is with somebody of this name.
     #[serde(default)]
     text: Option<String>,
-    /// Also the ids and dates of special days such as easter-sunday and full-moon, which repeat can be relative to.
+    /// Also special days such as easter-sunday and full-moon, with the ids that repeat can use.
     #[serde(default)]
     special_days: bool,
 }
@@ -50,9 +53,9 @@ pub struct LookAtAgenda;
 impl Job for LookAtAgenda {
     type Input = AgendaInput;
     const NAME: &'static str = "agenda";
-    const ABOUT: &'static str = "Shows what is on in all calendars between two days, with everything that repeats, birthdays \
-        and holidays. For every question about when something is or who has time, and to check events you wrote. SQL only \
-        finds the first day of what repeats.";
+    const ABOUT: &'static str = "Shows what is on in all calendars between two days, with birthdays, holidays and everything \
+        that repeats, of which SQL only finds the first day. For every question about when something is or who has time, \
+        and to check events you wrote.";
 
     fn title(input: &Self::Input) -> String {
         match input.until.filter(|until| *until != input.from) {
@@ -62,7 +65,7 @@ impl Job for LookAtAgenda {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        agenda(&work.account, input).await
+        agenda(&work.account, input, &work.secrecy()).await
     }
 }
 
@@ -87,7 +90,7 @@ pub async fn coming_up(account: &Account, from: Date, soon: Date, later: Date) -
         notes.extend(some);
     }
     let line = |one: &Occurrence| {
-        let note = one.event.and_then(|id| notes.get(&id)).map(|note| format!(" · {}", first_words(note, 200)));
+        let note = one.event.and_then(|id| notes.get(&id)).map(|note| format!(" · {}", shortened(note, 200)));
         format!("{}{}", line(one, &found, &zone), note.unwrap_or_default())
     };
     Ok([near, far].map(|some| days(&some, from, &zone, line)))
@@ -99,11 +102,8 @@ pub async fn in_reach(account: &Account, database: Audience) -> Result<Vec<(Audi
         Audience::Home => vec![],
         Audience::Circle(_) => vec![(database, account.space(database).await?.home)],
         Audience::Private => {
-            let mut all = vec![(Audience::Private, account.private.home.clone())];
-            for group in account.groups.all() {
-                all.push((Audience::Circle(group.id), account.groups.open(group.id).await?.home));
-            }
-            all
+            let all = account.databases().await?.into_iter();
+            all.filter(|(audience, _)| *audience != Audience::Home).collect()
         }
     })
 }
@@ -126,10 +126,10 @@ async fn look_into(
         WorksFor::Person { user, person } => Some(Viewer { user, person }),
         WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
     };
-    let providers = account.hub.calendar_providers.clone();
+    let filled_by = (account.hub.calendar_providers.clone(), account.hub.linked.clone());
     let homes = in_reach(account, database).await?;
     let own = Own { viewer: viewer.filter(|_| !homes.is_empty()), homes };
-    Ok((overview(account.home.home.clone(), own, providers, request, |_| true).await?, zone))
+    Ok((overview(account.home.home.clone(), own, filled_by, request, |_| true).await?, zone))
 }
 
 /// One line for each of them, under the day it begins on.
@@ -153,26 +153,48 @@ fn days(all: &[&Occurrence], from: Date, zone: &TimeZone, line: impl Fn(&Occurre
     text
 }
 
-async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure> {
+/// `known` is who may know of what has come up in the conversation so far.
+async fn agenda(account: &Account, input: AgendaInput, known: &Secrecy) -> Result<Output, Failure> {
     let until = input.until.unwrap_or(input.from);
     let database = input.database.there(account).await?;
     let (found, zone) = look_into(account, database, (input.from, until), input.calendars).await?;
     let wanted = input.text.as_ref().map(|text| text.to_lowercase());
     let shown = |occurrence: &&Occurrence| {
         let has = |text: &str, wanted: &str| text.to_lowercase().contains(wanted);
-        wanted.as_ref().is_none_or(|text| has(&occurrence.title, text) || has(&occurrence.location, text))
+        let is_with = |text: &str| names(occurrence, &found).any(|name| has(name, text));
+        wanted
+            .as_ref()
+            .is_none_or(|text| has(&occurrence.title, text) || has(&occurrence.location, text) || is_with(text))
     };
     let all: Vec<&Occurrence> = found.agenda.occurrences.iter().filter(shown).collect();
     let audience = |occurrence: &Occurrence| {
         let calendar = found.calendars.iter().find(|calendar| calendar.id == occurrence.calendar);
         occurrence.audience.or(calendar.map(|calendar| calendar.audience)).unwrap_or(Audience::Home)
     };
-    let secrecy: Secrecy = all.iter().map(|occurrence| audience(occurrence)).collect();
+    // Whoever sees an event may not know of everybody who comes.
+    let known_to = |occurrence: &&Occurrence| {
+        let guests: Vec<Audience> = occurrence.guests.iter().map(|guest| guest.audience).collect();
+        guests.into_iter().chain([audience(occurrence)])
+    };
+    let secrecy: Secrecy = all.iter().flat_map(known_to).collect();
+    let names = account.groups.names().await?;
+    // What is only theirs is not told together with what the family sees, unless they ask for that.
+    let reader = match database {
+        Audience::Home => Reader::home(),
+        Audience::Circle(id) => Reader::circle(id),
+        Audience::Private => account.reader(),
+    };
+    let events: Vec<Key> = all.iter().take(MOST).filter_map(|one| one.event).map(thing).collect();
+    let attachments = account.hub.linked.attachments.of(&reader, &events).await?;
+    let attached = |event: Uuid| attachments.get(&thing(event)).map(|all| attach::listed(all, &names));
+    let known_to = events.iter().filter_map(|event| attached(event.id)).map(|(_, known_to)| known_to);
+    let secrecy = known_to.fold(secrecy, Secrecy::and);
 
     let mut text = days(&all, input.from, &zone, |occurrence| {
         let id = occurrence.event.map(|id| {
             let repeats = occurrence.original.map(|original| format!(", repeats, this one is {original}"));
-            format!(" · id {id}{}", repeats.unwrap_or_default())
+            let attached = attached(id).map(|(all, _)| format!(" · attached: {}", all.join("; ")));
+            format!(" · id {id}{}{}", repeats.unwrap_or_default(), attached.unwrap_or_default())
         });
         format!("{}{}", line(occurrence, &found, &zone), id.unwrap_or_default())
     });
@@ -180,13 +202,22 @@ async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure
         text.push_str(&format!("[Calendar {} is incomplete: {}]\n", problem.calendar, problem.reason));
     }
     text.push_str("\nCalendars:\n");
-    let names = account.groups.names().await?;
-    // The names of what not everyone sees are only told together with what is in there.
-    let is_told = |audience: Audience| secrecy.clone().and(audience.into()) == secrecy;
-    for calendar in found.calendars.iter().filter(|calendar| is_told(calendar.audience)) {
+    // The names of what not everyone sees are only told together with what is in there, or where something as private has
+    // come up already.
+    let secrecy_now = known.clone().and(secrecy.clone());
+    let (told, others): (Vec<_>, Vec<_>) =
+        found.calendars.iter().partition(|calendar| secrecy_now.includes(calendar.audience));
+    for calendar in told {
         let whose = names.of(calendar.audience);
         let kind = if calendar.details.content.can_change() { "takes events" } else { "fills itself" };
         text.push_str(&format!("- {} “{}” in {whose}, {kind}\n", calendar.id, calendar.details.name));
+    }
+    if !others.is_empty() {
+        text.push_str(&format!(
+            "[There are {} more that not everyone sees. Before you make a calendar, or put something private into one, look \
+             them up with SQL in the table calendars of the database private.]\n",
+            others.len()
+        ));
     }
     if input.special_days {
         text.push_str("\nSpecial days, next time:\n");
@@ -196,6 +227,13 @@ async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure
         }
     }
     Ok(Output::new(text, secrecy))
+}
+
+/// Who is there: people at home, and contacts that whoever asked can see.
+fn names<'a>(occurrence: &'a Occurrence, found: &'a Overview) -> impl Iterator<Item = &'a str> {
+    let known = |one: &Participant| found.people.iter().find(|person| person.id == one.person);
+    let people = occurrence.people.iter().filter_map(known).map(|person| person.name.as_str());
+    people.chain(occurrence.guests.iter().map(|guest| guest.name.as_str()))
 }
 
 fn day(day: Date) -> String {
@@ -226,12 +264,7 @@ fn line(occurrence: &Occurrence, found: &Overview, zone: &TimeZone) -> String {
     if !occurrence.notes.is_empty() {
         parts.push(occurrence.notes.clone());
     }
-    let names: Vec<&str> = occurrence
-        .people
-        .iter()
-        .filter_map(|one| found.people.iter().find(|person| person.id == one.person))
-        .map(|person| person.name.as_str())
-        .collect();
+    let names: Vec<&str> = names(occurrence, found).collect();
     if !names.is_empty() {
         parts.push(format!("with {}", names.join(", ")));
     }

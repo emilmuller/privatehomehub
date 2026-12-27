@@ -5,12 +5,13 @@
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use hub_calls::{Caller, Chats, Ending, From, Place, Setup, Stage};
 use hub_video::pretend;
+use parking_lot::Mutex;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -22,7 +23,7 @@ struct Chat(Room, Uuid);
 impl Chats for Chat {
     fn signal(&self, chat: Uuid, data: Vec<u8>) {
         let from = From { chat, account: self.1, device: self.1 };
-        self.0.0.lock().unwrap().iter().for_each(|other| other.hear(from, &data));
+        self.0.0.lock().iter().for_each(|other| other.hear(from, &data));
     }
 
     fn key(&self, _: Uuid, _: Uuid) -> Option<(u64, Zeroizing<[u8; 32]>)> {
@@ -52,7 +53,7 @@ fn watch(caller: &Caller, place: Place) -> Times {
                     Place::Mine => pretend::number(&(*image).clone().mirrored()),
                     _ => pretend::number(&image),
                 };
-                noted.lock().unwrap().push((number, now, (image.width, image.height)));
+                noted.lock().push((number, now, (image.width, image.height)));
             }
             std::thread::sleep(Duration::from_micros(500));
         }
@@ -88,7 +89,7 @@ fn main() {
         caller.drawn_at(Place::Mine, 320, 180);
         caller
     });
-    *room.0.lock().unwrap() = two.to_vec();
+    *room.0.lock() = two.to_vec();
     // The graphics card is asked once what it can do. An app does that when it starts.
     std::thread::sleep(Duration::from_secs(2));
 
@@ -107,7 +108,7 @@ fn main() {
     let mut seen = 0;
     for second in 1..=20 {
         std::thread::sleep(Duration::from_secs(1));
-        let theirs = theirs.lock().unwrap();
+        let theirs = theirs.lock();
         if second == 1 {
             println!("First picture after {:?}", theirs.first().map(|(_, at, _)| *at - start));
         }
@@ -120,7 +121,7 @@ fn main() {
     }
 
     // The same number comes around every two seconds, so the last time it was made is the right one.
-    let (mine, theirs) = (mine.lock().unwrap(), theirs.lock().unwrap());
+    let (mine, theirs) = (mine.lock(), theirs.lock());
     let mut made: HashMap<u32, Vec<Instant>> = HashMap::new();
     mine.iter().for_each(|(number, at, _)| made.entry(*number).or_default().push(*at));
     let took = |(number, at, _): &(u32, Instant, _)| {

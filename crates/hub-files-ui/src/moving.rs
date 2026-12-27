@@ -1,15 +1,14 @@
 //! Photos that move. Only one of them does at a time.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use gpui_kit::{Context, RenderImage, Task};
 use hub_app::{Account, online};
 use hub_media::{Clip, MediaError};
 use hub_soundtrack::Soundtrack;
-use image::{Frame, RgbaImage};
+use hub_tasks::Instant;
+use hub_ui::blue_first;
+use image::RgbaImage;
 use uuid::Uuid;
 
 use crate::pictures::Pictures;
@@ -71,7 +70,7 @@ impl Pictures {
                 Some(film) => Ok::<_, MediaError>(film),
                 None => {
                     let video = Arc::new(session.motion(photo).await?.to_vec());
-                    let opened = tokio::task::spawn_blocking(move || {
+                    let opened = hub_tasks::spawn_blocking(move || {
                         Clip::open(video.to_vec(), most).map(|clip| Film { clip: Arc::new(clip), video })
                     });
                     opened.await.expect("opening does not panic")
@@ -80,7 +79,7 @@ impl Pictures {
             let sound = match &film {
                 Ok(film) if aloud => {
                     let video = film.video.clone();
-                    tokio::task::spawn_blocking(move || Soundtrack::of(video.to_vec())).await.ok().flatten()
+                    hub_tasks::spawn_blocking(move || Soundtrack::of(video.to_vec())).await.ok().flatten()
                 }
                 _ => None,
             };
@@ -123,7 +122,7 @@ impl Pictures {
                         let (width, height, pixels) = clip.paint(&shot);
                         // It is in the order of the screen already.
                         let pixels = RgbaImage::from_raw(width, height, pixels)?;
-                        Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
+                        Some(blue_first(pixels))
                     });
                     let Some(image) = image.await else { return };
                     let shown = this.update(cx, |this, cx| {
@@ -134,7 +133,7 @@ impl Pictures {
                         if let Some(old) = movement.image.replace(image) {
                             cx.drop_image(old, None);
                         }
-                        cx.notify();
+                        this.changed(photo, cx);
                     });
                     if shown.is_err() {
                         return;
@@ -145,13 +144,13 @@ impl Pictures {
             let _ = this.update(cx, |this, cx| {
                 if let Some(movement) = &mut this.movement {
                     movement.settle();
-                    cx.notify();
+                    this.changed(photo, cx);
                 }
             });
         });
         let (now, since) = (Now::Coming, Instant::now());
         self.movement = Some(Movement { photo, most, film, image: None, since, now, aloud, work: Some(work) });
-        cx.notify();
+        self.changed(photo, cx);
     }
 
     /// Lets a photo be still again.
@@ -159,7 +158,7 @@ impl Pictures {
         if let Some(movement) = self.movement.as_mut().filter(|movement| movement.photo == photo) {
             movement.work = None;
             movement.settle();
-            cx.notify();
+            self.changed(photo, cx);
         }
     }
 
@@ -186,8 +185,10 @@ impl Pictures {
     }
 
     fn forget_movement(&mut self, cx: &mut Context<Self>) {
-        if let Some(image) = self.movement.take().and_then(|movement| movement.image) {
+        let Some(movement) = self.movement.take() else { return };
+        if let Some(image) = movement.image {
             cx.drop_image(image, None);
+            self.changed(movement.photo, cx);
         }
     }
 }

@@ -9,7 +9,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         Audience,
-        accounts::{NewAccount, SignIn},
+        accounts::{NewAccount, Part, Places, SignIn},
         apps::{Access, Allowed},
         calendar::*,
     },
@@ -39,7 +39,7 @@ fn event(calendar: Uuid, title: &str, day: Date, rule: Option<&str>) -> EventDet
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: vec![],
-        about: vec![],
+        guests: None,
         meeting: None,
     }
 }
@@ -76,7 +76,14 @@ async fn find(session: &Session, calendar: Uuid, title: &str) -> Event {
 
 async fn rename(session: &Session, event: &Event, title: &str) {
     let details = EventDetails { title: title.into(), ..event.details.clone() };
-    let edit = EditEvent { version: event.version, scope: Scope::All, original: None, undo: None, details };
+    let edit = EditEvent {
+        version: event.version,
+        scope: Scope::All,
+        original: None,
+        undo: None,
+        details,
+        attachments: Default::default(),
+    };
     session.change_event(event.id, &edit).await.unwrap();
 }
 
@@ -104,9 +111,10 @@ async fn service() -> (TestHub, Session, Uuid, NewAccount) {
     let key = there.connect_app("The other hub", allowed).await.unwrap();
     let account = NewAccount {
         service: "other".into(),
-        address: Some(format!("http://{}", hub.running.apps_address)),
         username: key.username,
         password: key.password,
+        parts: vec![Part::Calendars],
+        places: Places { calendars: Some(format!("http://{}", hub.running.apps_address)), ..Places::default() },
     };
     (hub, there, work, account)
 }
@@ -120,21 +128,22 @@ async fn both_sides_stay_in_line() {
 
     // The wrong password is noticed right away.
     let wrong = NewAccount { password: "nonsense".into(), ..account.clone() };
-    assert!(problem(emil.add_calendar_account(&wrong).await.unwrap_err()).contains("password"));
-    assert!(emil.calendar_accounts().await.unwrap().is_empty());
+    assert!(problem(emil.open_account(&wrong).await.unwrap_err()).contains("password"));
+    assert!(emil.accounts().await.unwrap().is_empty());
 
-    let found = emil.add_calendar_account(&account).await.unwrap();
+    let connected = emil.open_account(&account).await.unwrap().account.id;
+    let found = emil.calendars_in(connected).await.unwrap();
     let outside = found.calendars.iter().find(|calendar| calendar.name == "Work").unwrap();
     assert!(outside.can_write && outside.calendar.is_none());
     assert_eq!(outside.color, "#2F9E8F");
     let birthdays = found.calendars.iter().find(|calendar| calendar.name == "Birthdays").unwrap();
     assert!(!birthdays.can_write);
     let wanted = ConnectCalendars { audience: Audience::Private, addresses: vec![outside.address.clone()] };
-    let [here] = &emil.connect_calendars(found.account.id, &wanted).await.unwrap()[..] else { panic!() };
+    let [here] = &emil.connect_calendars(connected, &wanted).await.unwrap()[..] else { panic!() };
     assert_eq!(here.audience, Audience::Private);
     let here = here.id;
     says(&emil, here, &["Planning 05-04T16", "Lunch 05-06T16", "Planning 05-11T16", "Planning 05-18T16"]).await;
-    assert!(emil.connect_calendars(found.account.id, &wanted).await.unwrap().is_empty(), "it is here already");
+    assert!(emil.connect_calendars(connected, &wanted).await.unwrap().is_empty(), "it is here already");
 
     // From here to there: new, changed, a single occurrence, and gone.
     let party = emil.add_event(&event(here, "Party", date(2027, 5, 20), None)).await.unwrap();
@@ -168,7 +177,7 @@ async fn both_sides_stay_in_line() {
     assert!(anna.share_calendar(here, Audience::Private).await.is_err());
     anna.add_event(&event(here, "Anna was here", date(2027, 5, 21), None)).await.unwrap();
     says(&there, work, &["Lunch at the harbour 05-06T16", "Anna was here 05-21T16"]).await;
-    assert!(anna.calendar_accounts().await.unwrap().is_empty());
+    assert!(anna.accounts().await.unwrap().is_empty());
 
     // Nothing at home can point somebody's account somewhere else, and the databases know no password.
     let stored: String = sqlx::query_scalar("select string_agg(c::text, '') from connected_calendars c")
@@ -178,7 +187,7 @@ async fn both_sides_stay_in_line() {
     assert!(!stored.contains(&account.password) && !stored.contains(&account.username), "{stored}");
 
     // Letting go takes nothing away there.
-    emil.remove_calendar_account(found.account.id).await.unwrap();
+    emil.remove_account_elsewhere(connected).await.unwrap();
     assert!(emil.calendars().await.unwrap().iter().all(|calendar| calendar.id != here));
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(may(&there, work).await.len(), 2);
@@ -189,16 +198,24 @@ async fn both_change_the_same_event_and_a_restart_in_between() {
     let ((service, there, work, account), hub) = tokio::join!(service(), TestHub::start());
     let emil = owner(&hub).await;
     there.add_event(&event(work, "Dinner", date(2027, 5, 4), None)).await.unwrap();
-    let found = emil.add_calendar_account(&account).await.unwrap();
+    let connected = emil.open_account(&account).await.unwrap().account.id;
+    let found = emil.calendars_in(connected).await.unwrap();
     let address = found.calendars.iter().find(|calendar| calendar.name == "Work").unwrap().address.clone();
     let wanted = ConnectCalendars { audience: Audience::Home, addresses: vec![address] };
-    let here = emil.connect_calendars(found.account.id, &wanted).await.unwrap()[0].id;
+    let here = emil.connect_calendars(connected, &wanted).await.unwrap()[0].id;
     says(&emil, here, &["Dinner 05-04T16"]).await;
 
     // The place there and the title here, before either side has heard of the other.
     let dinner = find(&there, work, "Dinner").await;
     let details = EventDetails { location: "Harbour".into(), ..dinner.details.clone() };
-    let edit = EditEvent { version: dinner.version, scope: Scope::All, original: None, undo: None, details };
+    let edit = EditEvent {
+        version: dinner.version,
+        scope: Scope::All,
+        original: None,
+        undo: None,
+        details,
+        attachments: Default::default(),
+    };
     there.change_event(dinner.id, &edit).await.unwrap();
     rename(&emil, &find(&emil, here, "Dinner").await, "Dinner with Ida").await;
     says(&there, work, &["Dinner with Ida 05-04T16"]).await;
@@ -278,14 +295,16 @@ async fn a_server_that_others_made() {
     let emil = owner(&hub).await;
     let account = NewAccount {
         service: "other".into(),
-        address: Some(address.into()),
         username: username.into(),
         password: password.into(),
+        parts: vec![Part::Calendars],
+        places: Places { calendars: Some(address.into()), ..Places::default() },
     };
-    let found = emil.add_calendar_account(&account).await.unwrap();
+    let connected = emil.open_account(&account).await.unwrap().account.id;
+    let found = emil.calendars_in(connected).await.unwrap();
     let there = found.calendars.iter().find(|calendar| calendar.address == collection).unwrap();
     let wanted = ConnectCalendars { audience: Audience::Private, addresses: vec![there.address.clone()] };
-    let here = emil.connect_calendars(found.account.id, &wanted).await.unwrap()[0].id;
+    let here = emil.connect_calendars(connected, &wanted).await.unwrap()[0].id;
     says(&emil, here, &["Rehearsal 05-04T16", "Concert 05-06T16", "Rehearsal 05-11T16", "Rehearsal 05-18T16"]).await;
 
     // The invitation survives a change of one occurrence.
@@ -293,8 +312,14 @@ async fn a_server_that_others_made() {
     let original = date(2027, 5, 11).at(16, 0, 0, 0);
     let mut details = event(here, "Rehearsal in the church", date(2027, 5, 11), None);
     details.repeat = rehearsal.details.repeat.clone();
-    let edit =
-        EditEvent { version: rehearsal.version, scope: Scope::This, original: Some(original), undo: None, details };
+    let edit = EditEvent {
+        version: rehearsal.version,
+        scope: Scope::This,
+        original: Some(original),
+        undo: None,
+        details,
+        attachments: Default::default(),
+    };
     emil.change_event(rehearsal.id, &edit).await.unwrap();
     let text = async || ask("GET", "a.ics", String::new()).await.replace("\r\n ", "");
     for _ in 0..100 {

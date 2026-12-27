@@ -1,46 +1,21 @@
-//! Which model does which kind of work: for the home on the page with the models, and for each person next to what the
-//! assistant may do.
+//! Which model does which kind of work, for everyone at home and for each person. Both are on the page with the models.
 
 use std::{collections::BTreeMap, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online};
+use hub_app::{Account, AskHub, Loaded, failure};
 use hub_client::protocol::ai::{AiEvent, AiUse, AiUseNow, AiUses, ChooseForUse, ChosenBy};
 use hub_ui::{ActiveStyle, Card, Choice, Icon, Notice, Picked, Tone, row};
+use hub_views::models::{
+    picker::{cost, why},
+    uses::{Pays, about, name},
+};
 
 use crate::assistant::Assistant;
 
 /// Wide enough for the longest name of a model behind the word for the usual choice.
 const CHOICE: f32 = 270.;
-
-pub fn name(what: AiUse) -> &'static str {
-    match what {
-        AiUse::Assistant => "Chats",
-        AiUse::Coding => "Coding",
-        AiUse::Messages => "Messages",
-        AiUse::Tasks => "Scheduled tasks",
-        AiUse::Suggestions => "Suggestions",
-        AiUse::Reading => "Email and documents",
-        AiUse::Wiki => "Wiki",
-        AiUse::Small => "Small tasks",
-        AiUse::Other => "Other",
-    }
-}
-
-fn about(what: AiUse) -> &'static str {
-    match what {
-        AiUse::Assistant => "Answers in chats with the assistant",
-        AiUse::Coding => "Chats that work in a folder on a computer",
-        AiUse::Messages => "Replies in chats between people",
-        AiUse::Tasks => "Run on a schedule or when something happens",
-        AiUse::Suggestions => "Looks for things to help with",
-        AiUse::Reading => "Sorts and summarizes email, and reads documents",
-        AiUse::Wiki => "Keeps the pages up to date",
-        AiUse::Small => "Titles and yes or no decisions",
-        AiUse::Other => "",
-    }
-}
 
 fn icon(what: AiUse) -> Icon {
     match what {
@@ -50,6 +25,7 @@ fn icon(what: AiUse) -> Icon {
         AiUse::Tasks => Icon::Clock,
         AiUse::Suggestions => Icon::Idea,
         AiUse::Reading => Icon::Named("mail"),
+        AiUse::Photos => Icon::Photos,
         AiUse::Wiki => Icon::Notes,
         AiUse::Small | AiUse::Other => Icon::Chip,
     }
@@ -63,7 +39,7 @@ pub struct Shown<'a> {
     /// Whose own choice counts as one here.
     pub by: ChosenBy,
     /// The names of all models.
-    pub models: Vec<String>,
+    pub models: Vec<(String, Pays)>,
     /// This month, in dollars. Only for those who may know.
     pub spent: Option<&'a BTreeMap<AiUse, f64>>,
     /// None is for the usual choice.
@@ -81,25 +57,27 @@ pub fn list(shown: Shown, cx: &App) -> Card {
             true => uses.home.iter().find(|home| home.what == what && by == ChosenBy::Person),
             false => Some(&now[index]),
         };
-        let usual_by = usual.map(|usual| usual.chosen_by);
-        let usual = usual.and_then(|usual| usual.model.as_ref());
-        let default = usual.map_or("Default".into(), |usual| format!("Default: {}", usual.name));
-        let default = Picked::from(default).note(match what.is_small() {
-            _ if usual_by == Some(ChosenBy::Home) => "Set for everyone at home",
-            true => "Model for small tasks",
-            false => "Default model",
-        });
-        let options = models.iter().map(|name| {
-            let cost = uses.hundred.get(name);
-            Picked::from(name.clone()).note(cost.map_or("Free".into(), |dollars| cost_in_words(*dollars)))
+        let default = usual.and_then(|usual| usual.model.as_ref());
+        let default = Picked::from(default.map_or("Default".into(), |model| format!("Default: {}", model.name)));
+        let default = match usual {
+            Some(usual) => default.note(why(usual)),
+            None => default,
+        };
+        let options = models.iter().map(|(name, pays)| {
+            let cost = cost(uses.hundred.get(name).copied());
+            Picked::from(name.clone()).note(match pays {
+                Pays::Home => cost,
+                Pays::Person => format!("Your account. {cost}"),
+                Pays::Plan(of) => format!("Your {of} plan"),
+            })
         });
         let options = std::iter::once(default).chain(options).collect();
         let place = model.as_ref().filter(|_| is_chosen);
-        let place = place.and_then(|model| models.iter().position(|name| *name == model.name));
+        let place = place.and_then(|model| models.iter().position(|(name, _)| *name == model.name));
         let (on_pick, models) = (on_pick.clone(), models.clone());
         let choice = Choice::new(("model-for", index), options, Some(place.map_or(0, |place| place + 1)))
             .width(px(CHOICE))
-            .on_pick(move |picked, _, cx| on_pick(what, picked.checked_sub(1).map(|at| models[at].clone()), cx));
+            .on_pick(move |picked, _, cx| on_pick(what, picked.checked_sub(1).map(|at| models[at].0.clone()), cx));
         let spent = spent.and_then(|spent| spent.get(&what)).filter(|dollars| **dollars >= 0.005);
         let words = match spent {
             Some(dollars) => format!("{}. ${dollars:.2} this month", about(what)),
@@ -109,10 +87,6 @@ pub fn list(shown: Shown, cx: &App) -> Card {
         row(icon, name(what), words, vec![choice.into_any_element()], index == 0, cx)
     });
     Card::new().flush().children(rows.collect::<Vec<_>>())
-}
-
-fn cost_in_words(dollars: f64) -> String {
-    format!("About ${dollars:.2} for 100 messages")
 }
 
 /// The choice of one person, on top of what the home uses.
@@ -143,16 +117,12 @@ impl OwnUses {
     fn choose(&mut self, what: AiUse, model: Option<String>, cx: &mut Context<Self>) {
         self.trouble = None;
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.choose_for_use(&ChooseForUse { what, model }).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                match answer {
-                    Ok(uses) => this.uses = Loaded::Ready(uses),
-                    Err(error) => this.trouble = Some(failure(&error, cx)),
-                }
-                cx.notify();
-            })
+        cx.ask(async move { ai.choose_for_use(&ChooseForUse { what, model }).await }, |this, answer, cx| {
+            match answer {
+                Ok(uses) => this.uses = Loaded::Ready(uses),
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -160,7 +130,7 @@ impl OwnUses {
 
     fn shown(&self, uses: &AiUses, cx: &Context<Self>) -> AnyElement {
         let models = self.assistant.read(cx).status().map(|status| &status.models);
-        let models = models.into_iter().flatten().map(|model| model.name.clone()).collect();
+        let models = models.into_iter().flatten().map(|model| (model.name.clone(), Pays::from(model))).collect();
         let this = cx.weak_entity();
         let on_pick = move |what, model, cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.choose(what, model, cx));

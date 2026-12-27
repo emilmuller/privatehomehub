@@ -1,6 +1,10 @@
 //! What people send each other. Only the devices in a chat ever see it in this form.
 
-use hub_protocol::{Bytes, HubKey, ai::ChatAnswer};
+use hub_protocol::{
+    Bytes, Extra, HubKey,
+    ai::{AiChoice, ChatAnswer},
+    known::all_known,
+};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -32,6 +36,15 @@ pub enum Content {
     React {
         message: Uuid,
         emoji: Option<String>,
+    },
+    /// What somebody chooses in a [`Poll`], by the places of the options. It replaces what they chose before, and with none
+    /// they take their vote away.
+    Vote {
+        message: Uuid,
+        options: Vec<usize>,
+        /// Always empty: apps that do not know polls show nothing for each vote.
+        #[serde(default)]
+        text: String,
     },
     /// Begins to share where this person is. The id of the letter becomes the id of the share.
     Location(Share),
@@ -71,12 +84,34 @@ pub enum Content {
     Forget {
         memo: Uuid,
     },
+    /// What is said in a voice message, as an AI has written it down for everybody. Only its own word counts for that.
+    Heard {
+        message: Uuid,
+        /// One of the files of the message.
+        file: Uuid,
+        /// Empty if nobody says anything in it.
+        text: String,
+    },
+    /// Which models an AI uses in this chat from now on. It says so before others than so far read anything there. Only its
+    /// own word counts for that.
+    AiModels(AiModels),
     /// Asks the others to take this person out of the chat, because nobody can do that to themselves.
     Leave,
-    /// From a newer app, exactly as it came. Whatever reads it once this app is newer too finds all of it, and so do the
-    /// other devices of this person, which get it from the archive.
+    /// From a newer app, or from somebody's own version. Whoever sends something that is not in the list above says in a
+    /// field `text` what it is, for everybody who has to do without the rest, or leaves that empty if there is nothing to
+    /// see.
     #[serde(untagged)]
     Unknown(Value),
+}
+
+impl Content {
+    /// Reads what somebody said. If there is more in it than this version knows, the second one is all of it.
+    pub(crate) fn read(data: &[u8]) -> (Self, Option<Value>) {
+        let Ok(all) = serde_json::from_slice::<Value>(data) else { return (Self::Unknown(Value::Null), None) };
+        let content = Self::deserialize(&all).unwrap_or_else(|_| Self::Unknown(all.clone()));
+        let is_all = serde_json::to_value(&content).is_ok_and(|known| known == all);
+        (content, (!is_all).then_some(all))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,12 +137,64 @@ pub struct Text {
     pub answers: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Attachment>,
+    /// Something that not every app knows, such as a poll.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "all_known")]
+    pub extras: Vec<Extra>,
+}
+
+impl Text {
+    /// A question to everybody in the chat, with what they can choose.
+    pub fn poll(question: String, poll: &Poll) -> Self {
+        let options = poll.options.iter().map(|option| format!("\n• {option}")).collect::<String>();
+        let data = serde_json::to_value(poll).expect("a poll is only words");
+        let extra = Extra { name: POLL.into(), text: format!("Poll{options}"), data };
+        Self { text: question, extras: vec![extra], ..Self::default() }
+    }
+}
+
+/// What a [`Poll`] is called among the extras of a message.
+pub const POLL: &str = "poll";
+/// So many options one has at most.
+pub const MOST_OPTIONS: usize = 12;
+/// So long an option is at most, in letters.
+pub const LONGEST_OPTION: usize = 100;
+
+/// What people can choose, in a message that asks them something. The question is the text of the message.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Poll {
+    pub options: Vec<String>,
+    /// Whether everybody can choose more than one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub several: bool,
+}
+
+impl Poll {
+    /// The one in an extra of a message, unless somebody sent nonsense. It is the text of the extra that people read then.
+    pub fn read(extra: &Extra) -> Option<Self> {
+        let poll = Self::deserialize(&extra.data).ok().filter(|_| extra.name == POLL)?;
+        let is_fine = |option: &String| !option.trim().is_empty() && option.chars().count() <= LONGEST_OPTION;
+        ((2..=MOST_OPTIONS).contains(&poll.options.len()) && poll.options.iter().all(is_fine)).then_some(poll)
+    }
 }
 
 impl From<&str> for Content {
     fn from(text: &str) -> Self {
         Self::Text(Text { text: text.into(), ..Text::default() })
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiModels {
+    /// The one that writes what the AI says.
+    pub model: AiChoice,
+    /// Who runs those that may read what is said in the chat, such as `Claude`. Empty if all of them run at the home of the AI.
+    #[serde(default)]
+    pub sends_to: Vec<String>,
+    /// Who has chosen it for this chat. None if the home of the AI has changed something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<Address>,
+    /// The same in words, for apps that do not know this.
+    pub text: String,
 }
 
 /// A file that goes with a message. The hub keeps it sealed, and the key is only here.
@@ -230,6 +317,11 @@ pub enum Event {
         who: Address,
         name: String,
     },
+    /// Somebody changed the chat who may not, which only an app can do that is not like this one.
+    NotAllowed {
+        who: Address,
+        name: String,
+    },
     /// From a newer app.
     #[serde(untagged)]
     Unknown(Value),
@@ -256,9 +348,29 @@ pub struct Item {
     pub at: Timestamp,
     pub from: Address,
     pub what: What,
+    /// All of what was said, if this version does not know everything in it. Another device of this person may know it
+    /// already, and this one will when it is newer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact: Option<Value>,
     /// Said before, to a hub that has lost it since.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub again: bool,
+}
+
+impl Item {
+    /// As it is for this version, after an older one put it away.
+    pub(crate) fn read_again(mut self) -> Self {
+        let unread = match &self.what {
+            What::Said(Content::Unknown(all)) => Some(all),
+            What::Said(_) => self.exact.as_ref(),
+            _ => None,
+        };
+        if let Some(all) = unread {
+            let (content, exact) = Content::read(all.to_string().as_bytes());
+            (self.what, self.exact) = (What::Said(content), exact);
+        }
+        self
+    }
 }
 
 #[cfg(test)]
@@ -283,5 +395,30 @@ mod tests {
         assert_eq!(to_value(&what).unwrap(), events);
         let newer = json!({ "drawn": { "by": "Leo" } });
         assert_eq!(from_value::<What>(newer.clone()).unwrap(), What::Unknown(newer));
+    }
+
+    #[test]
+    fn what_is_put_away_can_be_read_again() {
+        let read = |said: &Value| Content::read(said.to_string().as_bytes());
+        assert_eq!(read(&json!({ "type": "text", "text": "Hi" })), ("Hi".into(), None));
+
+        // An older version knows only some of it and keeps the rest for the next one.
+        let said = json!({ "type": "text", "text": "Hi", "mood": "good", "extras": [
+            { "name": "io.github.anna.polls", "text": "Poll: pizza or fish?", "since": 3 },
+        ] });
+        let (content, exact) = read(&said);
+        assert!(matches!(&content, Content::Text(text) if text.extras[0].text == "Poll: pizza or fish?"));
+        assert_eq!(exact.as_ref(), Some(&said));
+        let from = Address { home: HubKey([1; 32]), account: Uuid::new_v4() };
+        let (chat, letter, at) = (Uuid::new_v4(), Uuid::new_v4(), Timestamp::now());
+        let item = Item { chat, letter, number: 1, at, from, what: What::Said(content), exact, again: false };
+        let archived: Item = from_value(to_value(&item).unwrap()).unwrap();
+        assert_eq!(archived.read_again(), item);
+
+        // What nobody knew at the time.
+        let hi = json!({ "type": "text", "text": "Hi" });
+        let older = Item { what: What::Said(Content::Unknown(hi)), exact: None, ..item };
+        assert_eq!(older.read_again().what, What::Said("Hi".into()));
+        assert_eq!(Content::read(b"\xff"), (Content::Unknown(Value::Null), None));
     }
 }

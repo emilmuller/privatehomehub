@@ -3,10 +3,12 @@
 //! - [`install_app`] puts the app onto this computer. The file that people download, see `hub-installer`, unpacks the app
 //!   and lets it do this.
 //! - [`set_up_hub`] puts a hub onto this computer, or onto another one in the same network, such as a Raspberry Pi.
+//! - [`keep_parts`] puts every part of the app into the Start menu, as an app of its own.
 //! - [`take_away`] removes all programs from this computer.
 //!
-//! Nothing here needs an administrator. Everything goes into the folders of whoever does it, so the programs can also
-//! replace themselves when there is a new version.
+//! The app belongs to whoever uses it and goes into their folders, so nobody has to be an administrator for it. The hub
+//! has an account of its own, see `hub-service`, so the system asks for an administrator once. Both can replace their
+//! programs themselves when there is a new version.
 //!
 //! The hub is always put in place by its own program, `homehub-server install`, wherever that is. This crate only gets
 //! the right one there, checks who made it, and hears how it goes.
@@ -15,13 +17,20 @@ mod app;
 mod hub;
 #[cfg(windows)]
 mod opens;
+mod parts;
 mod ssh;
 #[cfg(windows)]
 mod windows;
 
 pub use app::{has_hub, has_packages, install_app, is_installed, keep_entry, newer_app, take_away};
-pub use hub::{Done, Place, Stage, has_hub_for_here, has_hub_for_others, set_up_hub, sleeps, wake};
+pub use hub::{
+    Done, Place, Stage, has_hub_for_here, has_hub_for_others, set_automatic, set_up_hub, sleeps, starts_automatically,
+    wake,
+};
+pub use parts::{Part, keep_parts};
 pub use ssh::{Computer, host, likely_computer};
+#[cfg(windows)]
+pub use windows::enter_start_menu;
 
 /// A kind of link or file that the app can open for other programs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +92,30 @@ pub fn set_send_to(
     Ok(())
 }
 
+/// Whether the installed app should be set to start with the computer now, which nobody has to do themselves. That is so
+/// once. From then on it is only about what somebody wants, also if they have turned it off in the settings of Windows.
+pub fn is_to_start_by_itself() -> bool {
+    #[cfg(windows)]
+    return is_installed()
+        && windows::is_to_start_by_itself().unwrap_or_else(|error| {
+            tracing::warn!(%error, "Windows does not say whether it is to start the app");
+            false
+        });
+    #[cfg(not(windows))]
+    false
+}
+
+/// What people see in the Start menu and in the settings of the system.
+pub fn name() -> &'static str {
+    if hub_keeper::is_tryout() { "Private Home Hub (test)" } else { "Private Home Hub" }
+}
+
+/// What Windows calls the hub when it starts it, and where it keeps what it knows about the programs.
+#[cfg(windows)]
+fn key() -> &'static str {
+    if hub_keeper::is_tryout() { "PrivateHomeHub.Test" } else { "PrivateHomeHub" }
+}
+
 /// For programs without a black window of their own.
 #[cfg(windows)]
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -91,6 +124,8 @@ const NO_WINDOW: u32 = 0x0800_0000;
 pub enum Answer {
     Yes,
     No,
+    /// Do nothing at all. Only an answer to [`ask_or_cancel`].
+    Cancel,
 }
 
 /// Asks something in a small window of the system, when the app has none.
@@ -102,6 +137,14 @@ pub fn ask(title: &str, question: &str) -> Answer {
         println!("{title}: {question}");
         Answer::Yes
     }
+}
+
+/// The same, with a way out.
+pub fn ask_or_cancel(title: &str, question: &str) -> Answer {
+    #[cfg(windows)]
+    return windows::ask_or_cancel(title, question);
+    #[cfg(not(windows))]
+    ask(title, question)
 }
 
 /// Says something in the same way.
@@ -118,12 +161,17 @@ pub enum Error {
     Unreachable,
     #[error("the username or password is incorrect")]
     WrongPassword,
+    /// Somebody has answered the question for an administrator with no.
+    #[error("this needs administrator permission")]
+    Refused,
     /// The hub cannot run there. Says why, in words for people.
     #[error("{0}")]
     NotSuited(String),
     /// The hub is there, and says itself why it does not run.
     #[error("{0}")]
     Hub(String),
+    #[error("the hub stopped without an error message")]
+    Silent,
     #[error(transparent)]
     Release(#[from] hub_release::Error),
     #[error("the connection was lost: {0}")]

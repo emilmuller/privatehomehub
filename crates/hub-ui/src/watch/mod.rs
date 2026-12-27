@@ -1,8 +1,11 @@
 //! Finds out why something is not smooth. With `HUB_WATCH=1`, the app writes down when its windows stood still, for how
 //! long, what it was busy with, and what happened before and after that. If it does not say what it was busy with, it was
 //! the computer: another program needed it, or it had to fetch memory from the disk. On Windows it also says which functions
-//! it was in the middle of.
+//! it was in the middle of. While something moves, it says how long the pictures take.
 
+#[cfg(windows)]
+mod compositor;
+mod frames;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod stack;
 
@@ -54,6 +57,7 @@ pub(crate) fn init(cx: &mut App) {
     if let Err(error) = told {
         tracing::warn!(%error, "nobody can say what the app is busy with");
     }
+    frames::watch(cx);
     #[cfg(all(windows, target_arch = "x86_64"))]
     stack::watch(&FREE);
     cx.spawn(async move |cx| {

@@ -1,19 +1,18 @@
-//! What is beside the map: the search, and below it what it found, or else everything that the map can show. It
-//! stays as it is when somebody selects a row: the card on the map tells more, see [`crate::card`].
+//! What is beside the map: the search, and below it what it found, or else people and saved places. It stays as it is when somebody selects a row: the card on the map tells more, see [`crate::card`].
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Hsla, MouseButton, MouseDownEvent, Window, div, px};
-use hub_client::protocol::{Audience, MapPlace};
+use gpui_kit::{AnyElement, App, Context, MouseButton, MouseDownEvent, Window, div, px};
+use hub_app::{app_settings, icon_of, seen_sign};
+use hub_client::protocol::MapPlace;
 use hub_map::Spot;
 use hub_ui::{
-    ActiveStyle, Choice, Edge, Field, Icon, Notice, Rows, Scrolls, Side, StyledText, Tone, progress_ring, region, side,
-    side_heading, side_title, switch,
+    ActiveStyle, Edge, Field, Icon, Notice, Picture, Rows, Scrolls, Side, StyledText, Tone, Tools, in_order,
+    progress_ring, region, side, side_heading, side_icon, side_title, wide,
 };
 
 use crate::{
-    directions::MapApp,
-    page::{AROUND, MapPage, Row, WIDTH, home_spot, looks},
-    settings::Settings,
+    page::{AROUND, MapPage, Row, WIDTH, home_spot},
+    settings::MAP_SETTINGS,
 };
 
 /// The list, for [`hub_ui::side_width`].
@@ -32,22 +31,27 @@ impl MapPage {
         let field = Field::new(&self.words, "Search the map").icon(Icon::Search).bare();
         let field = self.keys.field(div(), Rows::new(self.rows(cx).len(), None), on_key, clear).child(field);
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, words));
-        let content = div().size_full().flex().flex_col().child(side_title("Map", div(), window, cx)).child(
-            div()
-                .id("map-list")
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .scrolls()
-                .track_scroll(self.keys.scroll())
-                .gap(px(10.))
-                .px(AROUND)
-                .pb(px(14.))
-                .child(field)
-                .children(trouble)
-                .child(below),
-        );
+        let content = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(side_title("Map", Tools::new().tool(app_settings(MAP_SETTINGS)), window, cx))
+            .child(
+                div()
+                    .id("map-list")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .scrolls()
+                    .track_scroll(self.keys.scroll())
+                    .gap(px(10.))
+                    .px(AROUND)
+                    .pb(px(14.))
+                    .child(field)
+                    .children(trouble)
+                    .child(below),
+            );
         side(LIST, Edge::Left, WIDTH, content, cx)
     }
 
@@ -81,6 +85,7 @@ impl MapPage {
             let away = here.map(|home| region().distance(home.distance(spot)));
             let note = [&place.kind, &place.address].into_iter().filter(|part| !part.is_empty());
             let note = note.cloned().collect::<Vec<_>>().join(" · ");
+            let (icon, color) = self.sign(place, cx);
             let (row, is_here) = (Row::Found(number), self.row == Some(Row::Found(number)));
             let line = div()
                 .id(("found", number))
@@ -92,7 +97,7 @@ impl MapPage {
                 .py(px(7.))
                 .on_click(cx.listener(move |this, _, window, cx| this.select(row, window, cx)))
                 .on_mouse_down(MouseButton::Right, self.asks(row, cx))
-                .child(badge(looks(place, cx), 30.))
+                .child(icon.badge(color, px(30.), cx))
                 .child(
                     div()
                         .flex_1()
@@ -111,7 +116,7 @@ impl MapPage {
         div().flex().flex_col().gap(px(1.)).children(lines).into_any_element()
     }
 
-    /// People, saved places, and what else can be on the map.
+    /// People and saved places.
     fn everything(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let nobody = self.sharers.read(cx).is_empty();
@@ -121,34 +126,19 @@ impl MapPage {
         let saved = self.saved.ready().map(Vec::as_slice).unwrap_or_default();
         let items = saved.iter().enumerate().map(|(number, saved)| {
             let (row, is_here) = (Row::Saved(saved.id), self.row == Some(Row::Saved(saved.id)));
-            let is_mine = saved.audience == Audience::Private;
-            let icon = if is_mine { Icon::Lock } else { Icon::Named("bookmark") };
-            self.keys
-                .item(("saved", number), icon, saved.place.name.clone(), is_here, cx)
+            let icon = match icon_of(&saved.place, cx) {
+                Some(emoji) => Picture::new(&emoji).size(wide(18.)).into_any_element(),
+                None => side_icon(Icon::Named("bookmark"), cx).into_any_element(),
+            };
+            let line = self
+                .keys
+                .item_with(("saved", number), icon, saved.place.name.clone(), None, is_here, cx)
+                .child(seen_sign(("saved-seen", number), saved.audience, cx))
                 .on_click(cx.listener(move |this, _, window, cx| this.select(row, window, cx)))
-                .on_mouse_down(MouseButton::Right, self.asks(row, cx))
+                .on_mouse_down(MouseButton::Right, self.asks(row, cx));
+            (saved.id, line)
         });
         let items: Vec<_> = items.collect();
-        let settings = self.settings;
-        let layer = |id: &'static str, name: &'static str, on: bool, set: fn(&mut Settings, bool)| {
-            let this = cx.entity().downgrade();
-            let change = move |on: bool, _: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |this, cx| {
-                    let mut settings = this.settings;
-                    set(&mut settings, on);
-                    this.set_settings(settings, cx);
-                });
-            };
-            div().px(px(10.)).py(px(4.)).child(switch(id, name, on, cx, change))
-        };
-        let this = cx.entity().downgrade();
-        let chosen = MapApp::ALL.iter().position(|app| *app == settings.directions);
-        let names = MapApp::ALL.iter().map(|app| app.name().into()).collect();
-        let app = Choice::new("map-app", names, chosen).on_pick(move |index, _, cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.set_settings(Settings { directions: MapApp::ALL[index], ..this.settings }, cx);
-            });
-        });
         div()
             .flex()
             .flex_col()
@@ -159,26 +149,7 @@ impl MapPage {
             })
             .child(side_heading("Saved places", cx))
             .when(items.is_empty(), |this| this.child(quiet("Click on a place to save it")))
-            .children(items)
-            .child(side_heading("Show on map", cx))
-            .child(layer("layer-saved", "Saved places", settings.saved, |settings, on| settings.saved = on))
-            .child(layer("layer-events", "Upcoming events", settings.events, |settings, on| settings.events = on))
-            .child(layer("layer-photos", "Photos", settings.photos, |settings, on| settings.photos = on))
-            .child(side_heading("Open directions in", cx))
-            .child(div().px(px(10.)).child(app))
+            .child(in_order("saved", px(0.), items))
             .into_any_element()
     }
-}
-
-/// The icon of a place in a circle, as on the map.
-pub(crate) fn badge((icon, color): (Icon, Hsla), size: f32) -> impl IntoElement {
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(size))
-        .rounded_full()
-        .bg(color)
-        .child(icon.size(px((size * 0.54).round())).plain().text_color(gpui_kit::white()))
 }

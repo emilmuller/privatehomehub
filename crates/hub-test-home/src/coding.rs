@@ -171,6 +171,7 @@ pub fn title(question: &str) -> &'static str {
     match question {
         words if words.contains("pocket money") => "Fix the pocket money",
         words if words.contains("birthday") => "A page for Emma's birthday",
+        words if words.contains("build the app") => "Build the app",
         _ => "Notes from the folder",
     }
 }
@@ -180,7 +181,137 @@ pub fn turn(question: &str, turn: usize) -> Option<Say> {
     match question {
         words if words.contains("birthday") => Some(birthday(turn)),
         words if words.contains("pocket money") => Some(pocket_money(turn)),
+        words if words.contains("build the app") => Some(build(turn)),
         _ => None,
+    }
+}
+
+/// The same for a chat without a folder. It gets one when it needs one.
+pub fn in_any_chat(question: &str, turn: usize) -> Option<Say> {
+    match question {
+        words if words.contains("mandelbrot") => Some(mandelbrot(turn)),
+        words if words.contains("on my mac") => Some(on_the_mac(turn)),
+        words if words.contains("how much space") => Some(space(turn)),
+        // Such as `Add the discount to the shop here, and to the app on Bob's Mac`.
+        words => words.split_once("the app on ").map(|(_, other)| on_both(other.trim_end_matches(['.', '\n']), turn)),
+    }
+}
+
+const MANDELBROT: &str = r#"import numpy as np
+from PIL import Image
+
+WIDTH, HEIGHT, STEPS = 1600, 1000, 120
+x = np.linspace(-2.45, 1.0, WIDTH)
+y = np.linspace(-1.08, 1.08, HEIGHT)
+c = (x + 1j * y[:, None]).ravel()
+smooth = np.zeros(c.size)
+
+# Only the points that are still inside are worth another step.
+left, start, z = np.arange(c.size), c, np.zeros_like(c)
+for step in range(STEPS):
+    z = z * z + start
+    size = np.abs(z)
+    gone = size > 16
+    smooth[left[gone]] = step + 1 - np.log2(np.log2(size[gone]))
+    left, start, z = left[~gone], start[~gone], z[~gone]
+smooth = smooth.reshape(HEIGHT, WIDTH)
+
+# Night blue, over violet and coral, to a warm light.
+stops = np.array([[11, 13, 38], [63, 32, 112], [190, 60, 110], [247, 140, 86], [255, 224, 160], [11, 13, 38]])
+at = (np.sqrt(np.maximum(smooth, 0)) * 0.62) % (len(stops) - 1)
+low = at.astype(int)
+share = (at - low)[..., None]
+colors = stops[low] * (1 - share) + stops[low + 1] * share
+colors.reshape(-1, 3)[left] = (6, 7, 18)
+picture = Image.fromarray(colors.astype("uint8"))
+picture.save("mandelbrot.png")
+print("Saved mandelbrot.png,", picture.size)
+"#;
+
+fn mandelbrot(turn: usize) -> Say {
+    match turn {
+        0 => Say { calls: vec![("open_tools", json!({ "groups": ["computer"] }))], ..Say::default() },
+        1 => {
+            let script = json!({ "purpose": "Drawing the Mandelbrot set", "code": MANDELBROT,
+                                 "packages": ["numpy", "pillow"] });
+            Say { thinking: "I'll draw it with Python.", calls: vec![("run_python", script)], ..Say::default() }
+        }
+        _ => Say {
+            text: "Here's the Mandelbrot set. The black part in the middle never escapes, and the colors show how \
+                   quickly everything around it does. Do you want to see a part of the edge up close?",
+            ..Say::default()
+        },
+    }
+}
+
+fn on_the_mac(turn: usize) -> Say {
+    match turn {
+        0 => Say { calls: vec![("open_tools", json!({ "groups": ["computer"] }))], ..Say::default() },
+        1 => {
+            let folder = json!({ "their_folder": true, "why": "Which folder is your app in?" });
+            Say { calls: vec![("use_computer", folder)], ..Say::default() }
+        }
+        2 => Say { calls: vec![("list_files", json!({ "depth": 2 }))], ..Say::default() },
+        _ => Say { text: "I found your app. What do you want to change?", ..Say::default() },
+    }
+}
+
+/// Something that needs two computers, at the same time as far as that goes.
+fn on_both(other: &str, turn: usize) -> Say {
+    let there = |(name, mut input): (&'static str, Value)| {
+        input["computer"] = other.into();
+        (name, input)
+    };
+    match turn {
+        0 => Say { calls: vec![("open_tools", json!({ "groups": ["computer"] }))], ..Say::default() },
+        1 => Say {
+            text: "The shop runs here, and the app is built on the other computer. I'll change both.",
+            calls: vec![
+                write("prices.json", "{\n  \"cake\": 40,\n  \"discount\": 0.1\n}\n"),
+                there(write("Prices.swift", "struct Prices {\n    let cake = 40.0\n    let discount = 0.1\n}\n")),
+                there(write("build.sh", "echo \"Building the app\"; sleep 4; echo \"Build succeeded\"\n")),
+            ],
+            ..Say::default()
+        },
+        2 => Say {
+            calls: vec![
+                run("grep discount prices.json", "Checking the shop"),
+                there(run("sh build.sh", "Building the app")),
+            ],
+            ..Say::default()
+        },
+        3 => Say {
+            text: "The app has the prices as well, so I'll keep a copy of them here.",
+            calls: vec![("copy_files", json!({ "from": other, "paths": ["Prices.swift"] }))],
+            ..Say::default()
+        },
+        4 => Say { calls: vec![("read_file", json!({ "path": "/etc/hosts" }))], ..Say::default() },
+        _ => Say {
+            text: "The discount of 10% is in the shop and in the app. The app was built without errors.",
+            ..Say::default()
+        },
+    }
+}
+
+fn space(turn: usize) -> Say {
+    match turn {
+        0 => Say { calls: vec![("open_tools", json!({ "groups": ["computer"] }))], ..Say::default() },
+        1 => Say { calls: vec![run("df -h .", "Checking the disk")], ..Say::default() },
+        _ => Say { text: "There is plenty of space left on this computer.", ..Say::default() },
+    }
+}
+
+/// Takes a minute, so that somebody can close the app meanwhile and see how it goes on.
+fn build(turn: usize) -> Say {
+    let parts = "for part in $(seq 1 20); do echo \"Compiling part $part of 20\"; sleep 3; done; echo Finished";
+    match turn {
+        0 => Say {
+            text: "I'll build it now. That takes about a minute.",
+            calls: vec![run(parts, "Building the app")],
+            ..Say::default()
+        },
+        1 => Say { calls: vec![write("built.txt", "The app was built.\n")], ..Say::default() },
+        _ => Say { text: "The app is built, without errors or warnings.", ..Say::default() },
     }
 }
 

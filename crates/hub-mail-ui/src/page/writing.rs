@@ -2,7 +2,9 @@
 //! conversations: a click opens one, keys go through them, and several can be picked at once.
 
 use super::{list::nothing, *};
-use crate::{leaving, when};
+use crate::leaving;
+use hub_app::{AskHub, moments};
+use hub_views::{mail, moments::to_send};
 
 /// What a menu offers for one of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +79,20 @@ impl MailPage {
         cx.notify();
     }
 
+    /// To one of them from somewhere else in the app. The list may not have it yet.
+    pub fn go_to_draft(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        let is_leaving = matches!(draft.state, DraftState::Waiting { .. } | DraftState::Sending);
+        self.go_to(if is_leaving { Here::Scheduled } else { Here::Drafts }, self.mailbox, window, cx);
+        if !is_leaving {
+            return self.write(draft, false, window, cx);
+        }
+        if let Some(thread) = draft.thread {
+            self.show(thread, window, cx);
+        }
+        (self.waiting, self.anchor) = (Some(draft.id), Some(draft.id));
+        cx.notify();
+    }
+
     /// Into the text of what is open.
     pub(super) fn begin_typing(&self, window: &mut Window, cx: &mut Context<Self>) {
         let answer = || self.open.as_ref().and_then(|open| open.read(cx).answer.clone());
@@ -90,7 +106,7 @@ impl MailPage {
             return;
         }
         let opened = self.opened(cx);
-        let next = opened.filter(|id| ids.contains(id)).map(|_| next_of(&self.listed(cx), &ids));
+        let next = opened.filter(|id| ids.contains(id)).map(|_| mail::next_of(&self.listed(cx), &ids));
         if next.is_some() {
             // Otherwise it would save what is deleted.
             let answer = self.open.as_ref().and_then(|open| open.read(cx).answer.clone());
@@ -110,7 +126,7 @@ impl MailPage {
         }
     }
 
-    pub(super) fn drafts(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn drafts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let drafts = self.drafts_here(cx);
         if drafts.is_empty() {
             return match self.here {
@@ -119,11 +135,12 @@ impl MailPage {
             };
         }
         let count = drafts.len();
+        self.arrange(drafts.iter().map(|draft| draft.id), window, cx);
         let rows = cx.processor(move |this: &mut Self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>| {
             let now = ZonedDateTime::now();
             let open = this.opened(cx).filter(|_| this.chosen.is_empty());
             let drafts = drafts.get(range).unwrap_or_default();
-            drafts.iter().map(|draft| this.draft_row(draft, open, &now, cx)).collect::<Vec<_>>()
+            drafts.iter().map(|draft| this.placed(draft.id, this.draft_row(draft, open, &now, cx))).collect::<Vec<_>>()
         });
         let list = uniform_list("drafts", count, rows).track_scroll(&self.scroll);
         with_bar(list.size_full().px(px(6.)), &self.scroll).into_any_element()
@@ -217,7 +234,6 @@ impl MailPage {
         time.into_iter().fold(toolbar, Toolbar::right).right(delete)
     }
 
-    /// An email that begins a conversation, as long as it waits for its time.
     /// Something that goes out later, if it is open.
     pub(super) fn waiting_draft(&self, cx: &App) -> Option<Box<Draft>> {
         let id = self.waiting?;
@@ -243,26 +259,26 @@ impl MailPage {
                     .w_full()
                     .max_w(px(780.))
                     .mx_auto()
-                    .px(px(28.))
+                    .px(PAGE_EDGE)
                     .pt(px(4.))
                     .pb(px(40.))
-                    .child(div().text_title(&style).child(words::subject(&draft.content.subject)))
+                    .child(div().text_title(&style).child(mail::subject(&draft.content.subject)))
                     .child(leaving::card(draft, act, cx)),
             )
             .into_any_element()
     }
 
     fn reschedule(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let now = when::now();
-        let moments = when::to_send(now);
-        let options = when::options("Send later", &moments, now);
+        let now = moments::now();
+        let moments = to_send(now);
+        let options = moments::options("Send later", &moments, now);
         let this = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let this = this.clone();
             let then = move |at, _: &mut Window, cx: &mut App| {
                 let _ = this.update(cx, |this, cx| this.send_scheduled(id, Some(at), cx));
             };
-            when::picked(&moments, index, "Send later", "Schedule", then, window, cx);
+            moments::picked(&moments, index, "Send later", "Schedule", then, window, cx);
         };
         open_menu(window.mouse_position(), options, pick, window, cx);
     }
@@ -284,20 +300,16 @@ impl MailPage {
     /// Nothing goes out while somebody still changes it.
     pub(super) fn stop_and_open(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.stop_mail(id).await });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            this.update_in(cx, |this, window, cx| match answer {
-                Ok(draft) => {
-                    this.here = Here::Drafts;
-                    this.write(draft, false, window, cx);
-                    this.begin_typing(window, cx);
-                }
-                Err(error) => {
-                    this.trouble = Some(failure(&error, cx));
-                    cx.notify();
-                }
-            })
+        cx.ask_in(window, async move { session.stop_mail(id).await }, |this, answer, window, cx| match answer {
+            Ok(draft) => {
+                this.here = Here::Drafts;
+                this.write(draft, false, window, cx);
+                this.begin_typing(window, cx);
+            }
+            Err(error) => {
+                this.trouble = Some(failure(&error, cx));
+                cx.notify();
+            }
         })
         .detach();
     }
@@ -316,26 +328,5 @@ impl MailPage {
             }
         })
         .detach();
-    }
-}
-
-/// What to show once these are gone from a list: the one behind them, or the one before.
-pub(super) fn next_of(listed: &[Uuid], gone: &[Uuid]) -> Option<Uuid> {
-    let at = listed.iter().position(|id| gone.contains(id))?;
-    let stays = |id: &&Uuid| !gone.contains(id);
-    listed[at..].iter().find(stays).or(listed[..at].iter().rfind(stays)).copied()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn after_deleting_somebody_sees_the_next_one() {
-        let all: Vec<Uuid> = (1..=4).map(Uuid::from_u128).collect();
-        assert_eq!(next_of(&all, &all[1..2]), Some(all[2]));
-        assert_eq!(next_of(&all, &all[1..]), Some(all[0]), "there is none behind them");
-        assert_eq!(next_of(&all, &[all[0], all[2]]), Some(all[1]));
-        assert_eq!(next_of(&all, &all), None);
     }
 }

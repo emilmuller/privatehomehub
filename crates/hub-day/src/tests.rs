@@ -17,6 +17,7 @@ use jiff::{
 use uuid::Uuid;
 
 use crate::{
+    absences::{self, Absence, Kind},
     brief::{Facts, day_to_show},
     known::{Known, Mark, Plan, Somebody},
     nature::{Nature, words_of},
@@ -27,6 +28,7 @@ const BOB: Uuid = Uuid::from_u128(1);
 const ALICE: Uuid = Uuid::from_u128(2);
 const LEO: Uuid = Uuid::from_u128(3);
 const ROSE: Uuid = Uuid::from_u128(4);
+const EMMA: Uuid = Uuid::from_u128(5);
 
 const FAMILY: Uuid = Uuid::from_u128(10);
 const WORK: Uuid = Uuid::from_u128(11);
@@ -95,17 +97,26 @@ impl Known {
         let zone = self.asked.zone.clone();
         let (when, starts_at, ends_at) = match clock.split_once('-') {
             Some((start, end)) => {
+                // Until `00:45` is in the night after, and until `+3 16:00` is three days later.
+                let (days, end) = match end.split_once(' ') {
+                    Some((days, end)) => (days.parse().unwrap(), end),
+                    None => (i32::from(clock_on(day, end) < clock_on(day, start)), end),
+                };
+                let last = day.saturating_add(days.days());
                 let when = When::Times {
                     start: clock_on(day, start),
-                    end: clock_on(day, end),
+                    end: clock_on(last, end),
                     time_zone: "Europe/Copenhagen".into(),
                     end_time_zone: None,
                 };
-                (when, moment(day, start, &zone), moment(day, end, &zone))
+                (when, moment(day, start, &zone), moment(last, end, &zone))
             }
+            // `+3` is whole days until three days later.
             None => {
-                let after = moment(day.tomorrow().unwrap(), "0:00", &zone);
-                (When::Days { first: day, last: day }, moment(day, "0:00", &zone), after)
+                let days: i32 = if clock.is_empty() { 0 } else { clock.parse().unwrap() };
+                let last = day.saturating_add(days.days());
+                let after = moment(last.tomorrow().unwrap(), "0:00", &zone);
+                (When::Days { first: day, last }, moment(day, "0:00", &zone), after)
             }
         };
         let it = Occurrence {
@@ -129,6 +140,7 @@ impl Known {
             busy: true,
             status: EventStatus::Confirmed,
             people: people.iter().map(|person| Participant { person: *person, reply: Reply::Yes }).collect(),
+            guests: vec![],
             reminders: vec![],
             meeting: None,
         };
@@ -279,6 +291,9 @@ fn the_first_frost_is_worth_a_word() {
         (notices[0].title.as_str(), notices[0].text.as_str()),
         ("Freezing temperatures from 22:00", "Until 06:00. Roads may be slippery.")
     );
+    let known = super::tests::known(BOB, "17:20");
+    let known = known.weather(|hour| (Sky::Clear, 0., if (39..45).contains(&hour) { -2. } else { 5. }));
+    assert_eq!(known.notices()[0].title, "Freezing temperatures tomorrow from 15:00");
     let cold = super::tests::known(BOB, "08:00").weather(|_| (Sky::Clear, 0., -2.));
     assert!(cold.notices().is_empty(), "in the cold it is nothing new");
 }
@@ -331,6 +346,10 @@ fn a_day_fits_into_a_sentence() {
     assert_eq!(three.brief(), "Three events today, from a private event at 09:00 to Movie night at 19:30.");
     let without = known(BOB, "08:00").with(FAMILY, "Swimming", 0, "15:00-16:00", &[LEO]);
     assert_eq!(without.brief(), "Nothing planned for you today. Leo has Swimming at 15:00.");
+    let hers = known(BOB, "08:00").with(FAMILY, "Choir", 0, "18:00-19:00", &[ALICE]);
+    assert_eq!(hers.brief(), "Nothing planned for you today.");
+    let both = without.with(FAMILY, "Coffee", 0, "13:00-14:00", &[BOB]);
+    assert_eq!(both.brief(), "Coffee at 13:00 is your only event today. Leo has Swimming at 15:00.");
     let late = known(BOB, "17:05").with(OWN, "Run", 0, "09:00-09:45", &[]);
     let late = late.with(FAMILY, "Football with Leo", 0, "16:30-17:45", &[LEO]);
     assert_eq!(late.brief(), "Nothing more planned for you today. Football with Leo is on until 17:45.");
@@ -384,6 +403,31 @@ fn in_the_evening_it_is_about_tomorrow() {
 }
 
 #[test]
+fn what_goes_on_past_midnight_belongs_to_the_evening() {
+    let party = |now| known(BOB, now).with(FAMILY, "Party", 0, "21:30-00:45", &[]);
+    assert_eq!(party("20:10").brief(), "Party at 21:30 is the only event today.");
+    assert_eq!(party("22:00").brief(), "Nothing planned tomorrow.");
+    let yesterday = |now| known(BOB, now).with(FAMILY, "Party", -1, "21:30-00:45", &[]);
+    assert_eq!(yesterday("00:10").brief(), "Party until 00:45, then nothing else.");
+    assert_eq!(yesterday("08:00").brief(), "Nothing planned today.");
+    let shift = known(BOB, "22:15").with(FAMILY, "Night shift", 0, "22:00-07:00", &[]);
+    assert_eq!(shift.brief(), "Tomorrow: Night shift until 07:00, then nothing else.");
+}
+
+#[test]
+fn what_takes_several_days_says_so_on_each() {
+    let trip = |now, day| known(BOB, now).with(FAMILY, "Cabin trip", day, "10:00-+3 16:00", &[]);
+    assert_eq!(trip("12:00", 0).brief(), "Cabin trip until Thursday at 16:00, then nothing else.");
+    assert_eq!(trip("08:00", -1).brief(), "Cabin trip is on today.");
+    assert_eq!(trip("08:00", -3).brief(), "Cabin trip until 16:00, then nothing else.");
+    let full = trip("08:00", -3).with(FAMILY, "Dinner", 0, "18:00-19:00", &[]).with(OWN, "Run", 0, "20:00-20:30", &[]);
+    assert_eq!(
+        full.brief(),
+        "Cabin trip until 16:00, then two more events today. The last is a private event at 20:00."
+    );
+}
+
+#[test]
 fn the_words_of_the_ai_have_to_be_true() {
     let known = known(BOB, "08:00").with(FAMILY, "Football with Leo", 0, "16:30-17:45", &[BOB, LEO]);
     let facts = Facts::new(&known, TODAY);
@@ -404,4 +448,107 @@ fn the_facts_stay_the_same_until_something_changes() {
     let name = |known: Known| Facts::new(&known, TODAY).name();
     assert_eq!(name(known("08:00")), name(known("12:00")));
     assert_ne!(name(known("08:00")), name(known("18:00")));
+}
+
+/// Who it is, and the days from today.
+fn absent(all: &[Absence]) -> Vec<(Option<Uuid>, Kind, i32, i32)> {
+    let days = |day: Date| (day - TODAY).get_days();
+    let mut found: Vec<_> =
+        all.iter().map(|one| (one.person, one.kind, days(one.starts_on), days(one.back_on))).collect();
+    found.sort_by_key(|(person, _, starts, _)| (*starts, *person));
+    found
+}
+
+#[test]
+fn whoever_is_away_or_ill_is_known_with_the_days() {
+    use Kind::{Away, Unwell};
+    let of = |known: &Known| absent(&absences::of_the_home(known, &[]));
+    let home = known(BOB, "08:00")
+        // They leave in the evening and are back for dinner, so the first day and the last are not lost.
+        .with(FAMILY, "Conference in Lisbon", 1, "18:00-+3 11:00", &[BOB])
+        .with(FAMILY, "Leo is ill", 2, "", &[LEO])
+        .with(FAMILY, "Boat trip", 5, "09:00-18:00", &[ALICE])
+        .with(WORK, "Business trip", 8, "06:00-+1 20:00", &[]);
+    assert_eq!(
+        of(&home),
+        [
+            (Some(BOB), Away, 2, 4),
+            (Some(LEO), Unwell, 2, 3),
+            // A calendar can say whose events it has.
+            (Some(ALICE), Away, 8, 10),
+        ]
+    );
+    // Whoever is only gone during the day can do everything at home, and so can somebody whose trip was cancelled.
+    let mut home = known(BOB, "08:00").with(FAMILY, "Holiday in Spain", 3, "+13", &[BOB]);
+    assert_eq!(of(&home), [(Some(BOB), Away, 3, 17)]);
+    home.last("Holiday in Spain").it.status = EventStatus::Cancelled;
+    assert_eq!(of(&home), []);
+}
+
+#[test]
+fn nobody_is_at_home_when_all_who_live_there_are_away() {
+    use Kind::Away;
+    let of = |known: &Known, off: &[_]| absent(&absences::of_the_home(known, off));
+    // Rose does not live here, and Leo comes along.
+    let together = known(BOB, "08:00").with(FAMILY, "Holiday in Spain", 3, "+13", &[BOB, ALICE]);
+    assert_eq!(
+        of(&together, &[]),
+        [(None, Away, 3, 17), (Some(BOB), Away, 3, 17), (Some(ALICE), Away, 3, 17), (Some(LEO), Away, 3, 17),]
+    );
+    // An account does not make somebody old enough to stay alone for two weeks.
+    let with_emma = |born| {
+        let mut known = known(BOB, "08:00").with(FAMILY, "Holiday in Spain", 3, "+13", &[BOB, ALICE]);
+        known.people.push(Somebody {
+            id: EMMA,
+            name: "Emma Berg".into(),
+            has_account: true,
+            birthday: Some(born),
+            carers: vec![BOB, ALICE],
+        });
+        of(&known, &[]).contains(&(Some(EMMA), Away, 3, 17))
+    };
+    assert_eq!([date(2012, 1, 9), date(2009, 1, 9)].map(with_emma), [true, false]);
+    // Each for themselves, and only at the same time for some days.
+    let apart = known(BOB, "08:00").with(FAMILY, "Conference in Lisbon", 1, "+3", &[BOB]).with(
+        WORK,
+        "Business trip",
+        3,
+        "+5",
+        &[],
+    );
+    let source = |known: &Known, title| {
+        let it = &known.plans.iter().find(|plan| plan.it.title == title).unwrap().it;
+        (it.event.unwrap(), it.original)
+    };
+    assert_eq!(
+        of(&apart, &[]),
+        [(Some(BOB), Away, 1, 5), (None, Away, 3, 5), (Some(ALICE), Away, 3, 9), (Some(LEO), Away, 3, 5),]
+    );
+    // Somebody said that everything goes on during one of them, so somebody is there.
+    assert_eq!(of(&apart, &[source(&apart, "Conference in Lisbon")]).len(), 2);
+}
+
+#[test]
+fn what_only_one_of_them_can_see_does_not_reach_the_others() {
+    let bob = known(BOB, "08:00").with(OWN, "Weekend trip for our anniversary", 4, "+2", &[]);
+    assert_eq!(absences::of_the_home(&bob, &[]), []);
+    assert_eq!(absent(&absences::of_one(&bob)), [(Some(BOB), Kind::Away, 4, 7)]);
+    // In their own calendar it can also be about somebody else, and that is not them.
+    let bob = known(BOB, "08:00").with(OWN, "Holiday of Alice", 4, "+2", &[ALICE]);
+    assert_eq!(absences::of_one(&bob), []);
+}
+
+#[test]
+fn it_only_asks_who_is_away_when_nobody_can_tell() {
+    let trip = |me, people: &[Uuid]| known(me, "08:00").with(FAMILY, "Holiday in Spain", 5, "+13", people).notices();
+    assert_eq!(trip(BOB, &[ALICE]).len(), 0);
+    let notices = trip(BOB, &[]);
+    let [notice] = notices.as_slice() else { panic!("{notices:#?}") };
+    assert_eq!(notice.title, "Who's going to Holiday in Spain?");
+    assert_eq!(notice.text, "Starts on Saturday. Their tasks at home can then wait or go to someone else.");
+    let labels: Vec<&str> = notice.presses.iter().map(|press| press.label.as_str()).collect();
+    assert_eq!(labels, ["Everyone", "Just me", "Alice"]);
+    let everyone = format!("{:?}", notice.presses[0].does);
+    assert_eq!([BOB, ALICE, LEO, ROSE].map(|one| everyone.contains(&one.to_string())), [true, true, true, false]);
+    assert_eq!(trip(ROSE, &[]).len(), 0, "it is not her home");
 }

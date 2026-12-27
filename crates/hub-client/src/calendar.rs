@@ -1,21 +1,17 @@
 use std::sync::Arc;
 
-use hub_protocol::{
-    Audience, Location,
-    accounts::{FinishSignIn, NewAccount, Registration, Service},
-    calendar::*,
-};
-use jiff::{ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
+use hub_protocol::{Audience, WallPhoto, calendar::*, changes::DeletedBy, colors};
+use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Error, Session, copies::Copies, hub::read};
+use crate::{Error, Session, copies::Copies, hub::read, now, time_zone};
 
-/// Where this device is, such as `Europe/Copenhagen`.
-pub fn time_zone() -> String {
-    TimeZone::system().iana_name().unwrap_or("UTC").to_owned()
-}
+mod ahead;
+mod guests;
+
+pub use ahead::Birthday;
 
 /// The name of the copy of what is on.
 const COPIED: &str = "agenda";
@@ -61,6 +57,24 @@ impl Session {
         self.put(&format!("/calendars/{id}"), edit).await
     }
 
+    /// The calendar where these people have their events. If they have none yet, they get one with this name.
+    pub async fn calendar_for(&self, audience: Audience, name: String) -> Result<Uuid, Error> {
+        let all = self.calendars().await?;
+        let is_theirs = |calendar: &&Calendar| calendar.audience == audience && calendar.details.content.can_change();
+        if let Some(calendar) = all.iter().find(is_theirs) {
+            return Ok(calendar.id);
+        }
+        let details = CalendarDetails {
+            name,
+            description: String::new(),
+            color: colors::free(all.iter().map(|calendar| calendar.details.color.as_str())).into(),
+            icon: None,
+            people: Vec::new(),
+            content: CalendarContent::Events,
+        };
+        Ok(self.add_calendar(&NewCalendar { audience, details }).await?.id)
+    }
+
     /// Shows a calendar to the family, or keeps it to this person again.
     pub async fn share_calendar(&self, id: Uuid, audience: Audience) -> Result<Calendar, Error> {
         self.post(&format!("/calendars/{id}/share"), &ShareCalendar { audience }).await
@@ -71,29 +85,9 @@ impl Session {
         self.post(&here("/calendar/find"), &FindCalendar { text: text.into() }).await
     }
 
-    /// The services whose calendars the hub can connect, the best known first.
-    pub async fn calendar_services(&self) -> Result<Vec<Service>, Error> {
-        self.get("/calendar/services").await
-    }
-
-    /// The accounts of this person at other services. The hub asks each of them what is in it.
-    pub async fn calendar_accounts(&self) -> Result<Vec<AccountCalendars>, Error> {
-        self.get("/calendar/accounts").await
-    }
-
-    pub async fn add_calendar_account(&self, account: &NewAccount) -> Result<AccountCalendars, Error> {
-        self.post("/calendar/accounts", account).await
-    }
-
-    /// Tells the hub under which name a service knows it. Only for administrators.
-    pub async fn register_service(&self, service: &str, registration: &Registration) -> Result<(), Error> {
-        let path = format!("/calendar/services/{service}");
-        self.send(Method::PUT, &path, |request| request.json(registration)).await.map(drop)
-    }
-
-    /// Hands the hub what the page of a service answered, see [`PageSignIn`](crate::PageSignIn).
-    pub async fn finish_calendar_sign_in(&self, answer: &FinishSignIn) -> Result<AccountCalendars, Error> {
-        self.post("/calendar/accounts/finish", answer).await
+    /// What is in an account right now. The hub asks the service.
+    pub async fn calendars_in(&self, account: Uuid) -> Result<AccountCalendars, Error> {
+        self.get(&format!("/calendar/accounts/{account}/calendars")).await
     }
 
     /// Connects some calendars of an account. Their events arrive a moment later.
@@ -101,14 +95,10 @@ impl Session {
         self.post(&format!("/calendar/accounts/{account}/calendars"), wanted).await
     }
 
-    /// Lets go of an account. Its calendars disappear here and stay as they are there.
-    pub async fn remove_calendar_account(&self, id: Uuid) -> Result<(), Error> {
-        self.send(Method::DELETE, &format!("/calendar/accounts/{id}"), |request| request).await.map(drop)
-    }
-
-    /// Deletes a calendar with everything in it.
-    pub async fn delete_calendar(&self, id: Uuid) -> Result<(), Error> {
-        self.send(Method::DELETE, &format!("/calendars/{id}"), |request| request).await.map(drop)
+    /// Deletes a calendar with everything in it. Undoing the change that comes back restores it, unless it was connected
+    /// to an account or belongs to another home. Then somebody has to connect or add it again.
+    pub async fn delete_calendar(&self, id: Uuid) -> Result<DeletedBy, Error> {
+        read(self.send(Method::DELETE, &format!("/calendars/{id}"), |request| request).await?).await
     }
 
     pub async fn agenda(&self, request: &AgendaRequest) -> Result<Agenda, Error> {
@@ -122,7 +112,7 @@ impl Session {
     /// Keeps what is on from last month until a year from now on this device, so that people can look at any part of it
     /// while the hub cannot be reached. Only for a session [with copies](Self::with_copies).
     pub async fn copy_agenda(&self) -> Result<(), Error> {
-        let month = ZonedDateTime::now().date().first_of_month();
+        let month = now().date().first_of_month();
         let request = AgendaRequest {
             from: month.saturating_sub(1.month()),
             to: month.saturating_add(13.months()),
@@ -132,6 +122,20 @@ impl Session {
         let agenda = self.post("/calendar/agenda", &request).await?;
         self.copy(COPIED, CopiedAgenda { request, agenda });
         Ok(())
+    }
+
+    /// All photos that these calendars have of a day, in the order they were taken.
+    pub async fn photos_on(&self, day: Date, calendars: Vec<Uuid>) -> Result<Vec<WallPhoto>, Error> {
+        let request = AgendaRequest { from: day, to: day.saturating_add(1.day()), time_zone: time_zone(), calendars };
+        let mut photos: Vec<WallPhoto> = Vec::new();
+        for occurrence in self.agenda(&request).await?.occurrences {
+            if let Look::Photos { photos: found, .. } = occurrence.look {
+                photos.extend(found);
+            }
+        }
+        photos.sort_by_key(|photo| (photo.taken_at, photo.id));
+        photos.dedup_by_key(|photo| photo.id);
+        Ok(photos)
     }
 
     pub async fn event(&self, id: Uuid) -> Result<Event, Error> {
@@ -146,6 +150,11 @@ impl Session {
         self.post(&here("/calendar/events"), event).await
     }
 
+    /// The same with something that is attached to it from the start.
+    pub async fn add_event_with(&self, event: &NewEvent) -> Result<Event, Error> {
+        self.post(&here("/calendar/events"), event).await
+    }
+
     /// Fails with [`ProblemCode::Conflict`](hub_protocol::ProblemCode::Conflict) if somebody else was faster.
     pub async fn change_event(&self, id: Uuid, edit: &EditEvent) -> Result<Event, Error> {
         self.put(&here(&format!("/calendar/events/{id}")), edit).await
@@ -156,6 +165,12 @@ impl Session {
         self.send(Method::POST, &path, |request| request.json(delete)).await.map(drop)
     }
 
+    /// Somebody at home knows whether a guest comes.
+    pub async fn say_guest_reply(&self, event: Uuid, contact: Uuid, reply: Reply) -> Result<Guest, Error> {
+        let path = format!("/calendar/events/{event}/guests/{contact}/reply");
+        Ok(self.send(Method::PUT, &path, |request| request.json(&reply)).await?.json().await?)
+    }
+
     /// Takes back a change that was given this name, see [`EditEvent::undo`].
     pub async fn undo_event_change(&self, undo: Uuid) -> Result<(), Error> {
         self.send(Method::POST, &format!("/calendar/undo/{undo}"), |request| request).await.map(drop)
@@ -164,10 +179,6 @@ impl Session {
     /// Understands an event in plain English without saving it.
     pub async fn read_event(&self, typed: &ReadText) -> Result<EventDraft, Error> {
         self.post("/calendar/read", typed).await
-    }
-
-    pub async fn preview_repeat(&self, repeat: &PreviewRepeat) -> Result<RepeatPreview, Error> {
-        self.post(&here("/calendar/preview"), repeat).await
     }
 
     /// The catalogue of feasts, moon phases and other days that move around.
@@ -184,19 +195,6 @@ impl Session {
     pub async fn touch_provided(&self, calendar: Uuid, touch: &TouchProvided) -> Result<(), Error> {
         let path = format!("/calendars/{calendar}/touch");
         self.send(Method::POST, &path, |request| request.json(touch)).await.map(drop)
-    }
-
-    /// The places elsewhere that this person sees next to their own hours.
-    pub async fn world_places(&self) -> Result<Vec<WorldPlace>, Error> {
-        self.get("/calendar/places").await
-    }
-
-    pub async fn add_world_place(&self, location: &Location) -> Result<(), Error> {
-        self.send(Method::POST, "/calendar/places", |request| request.json(location)).await.map(drop)
-    }
-
-    pub async fn remove_world_place(&self, id: Uuid) -> Result<(), Error> {
-        self.send(Method::DELETE, &format!("/calendar/places/{id}"), |request| request).await.map(drop)
     }
 
     /// The countries whose public holidays the hub knows.

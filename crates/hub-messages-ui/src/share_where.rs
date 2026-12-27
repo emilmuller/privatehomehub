@@ -83,19 +83,14 @@ impl ShareWhere {
 impl Render for ShareWhere {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity();
-        let button = Button::new("share-my-location", "Share location").icon(Icon::Named("place")).folds().opens_menu();
-        flyout(
-            "share-my-location-flyout",
-            button,
-            Anchor::TopRight,
-            move |_, cx| {
-                this.update(cx, |this, cx| match &this.asks {
-                    Some(asks) => asks.clone().into_any_element(),
-                    None => this.list(cx),
-                })
-            },
-            cx,
-        )
+        let button = Button::new("share-my-location", "Share location").icon(Icon::Named("place"));
+        let button = button.folds().opens_menu().in_toolbar();
+        flyout("share-my-location-flyout", button, Anchor::TopCenter, move |_, cx| {
+            this.update(cx, |this, cx| match &this.asks {
+                Some(asks) => asks.clone().into_any_element(),
+                None => this.list(cx),
+            })
+        })
         .open(self.is_open)
         .on_open_change(cx.listener(|this, is_open: &bool, _, cx| this.open(*is_open, cx)))
     }

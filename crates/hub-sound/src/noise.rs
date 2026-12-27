@@ -1,20 +1,18 @@
 //! Takes everything out of a recording that is not a voice.
 //!
 //! This is DeepFilterNet3 (Schröter and others, MIT or Apache-2.0) in the version that does not wait for what comes
-//! next, so it adds 10 ms and no more. `tools/make_noise_filter.py` made the file with the network, and
-//! `examples/noise_score.rs` compares filters. The network says two things about each piece of sound: how loud each of
+//! next, so it adds 10 ms and no more. `tools/make_noise_filter.py` made the file with the network, which is
+//! in `hub-extras`, and `examples/noise_score.rs` compares filters. The network says two things about each piece of sound: how loud each of
 //! 32 bands should stay, and, below 5 kHz where voices are, how to put every frequency together from its last five
 //! pieces. The second is what brings a voice back that noise had covered.
 
-use std::{collections::VecDeque, f32::consts::FRAC_PI_2, sync::Arc};
+use std::{borrow::Cow, collections::VecDeque, f32::consts::FRAC_PI_2, sync::Arc};
 
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex, num_complex::Complex32};
 use rten::{Model, NodeId, RunOptions, ThreadPool, Value};
 use rten_tensor::{NdTensor, prelude::*};
 
 use crate::{FRAME, Frame, Result, SoundError};
-
-static NETWORK: &[u8] = include_bytes!("../models/noise.onnx");
 
 const WINDOW: usize = 2 * FRAME;
 const FREQUENCIES: usize = FRAME + 1;
@@ -62,8 +60,13 @@ fn failed(error: impl std::fmt::Display) -> SoundError {
 }
 
 impl Noise {
-    pub fn new() -> Result<Self> {
-        let network = Model::load_static_slice(NETWORK).map_err(failed)?;
+    /// `network` is the file that `tools/make_noise_filter.py` made.
+    pub fn new(network: Cow<'static, [u8]>) -> Result<Self> {
+        let network = match network {
+            Cow::Borrowed(network) => Model::load_static_slice(network),
+            Cow::Owned(network) => Model::load(network),
+        };
+        let network = network.map_err(failed)?;
         let node = |name: &str| network.node_id(name).map_err(failed);
         let inputs = [node("bands")?, node("spectrum")?];
         let mut outputs = vec![node("gains")?, node("filters")?, node("clearness")?];

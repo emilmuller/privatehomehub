@@ -26,7 +26,7 @@ const WORK: &str = "restoring";
 /// Lies in the work folder once everything is there.
 const COMPLETE: &str = "complete";
 /// What a hub makes for itself and what does not go with the databases of another one.
-const OF_THIS_HUB: &[&str] = &["files", "uploads", "cache", "index", "ai-chats", "weather", "backup", "setup-link.txt"];
+const OF_THIS_HUB: &[&str] = &["files", "uploads", "cache", "ai-chats", "weather", "backup", "setup-link.txt"];
 
 /// Gathers the hub of a backup next to the one in `data`. Until [`finish`], nothing changes for that one.
 ///
@@ -34,6 +34,7 @@ const OF_THIS_HUB: &[&str] = &["files", "uploads", "cache", "index", "ai-chats",
 pub async fn prepare(data: &Path, mut place: PlaceConfig, key: Key) -> anyhow::Result<Restored> {
     if let PlaceConfig::Folder(folder) = &mut place {
         ensure!(folder.path.is_absolute(), "Enter the full path of the folder");
+        disks::take(&folder.path).await?;
         // People choose the disk, and not the folder on it.
         folder.path = disks::own_folder(&folder.path);
         ensure!(mark(&folder.path).is_some(), "There's no backup in {}", folder.path.display());

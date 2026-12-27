@@ -87,6 +87,6 @@ impl Render for OurPage {
         if let Some(page) = self.stand_in(cx) {
             return page.clone().into_any_element();
         }
-        self.ours.clone().map_or_else(|| Empty.into_any_element(), IntoElement::into_any_element)
+        self.ours.clone().map_or_else(|| Empty.into_any_element(), |ours| self.section.signed(ours))
     }
 }

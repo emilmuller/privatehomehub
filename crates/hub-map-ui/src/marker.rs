@@ -1,15 +1,13 @@
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, FontWeight, Hsla, ObjectFit, PathBuilder, Pixels, RenderImage, SharedString, black,
-    canvas, div, img, point, px,
+    AnyElement, App, BoxShadow, Div, FontWeight, Hsla, ObjectFit, PathBuilder, Pixels, RenderImage, SharedString,
+    black, canvas, div, img, point, px,
 };
 use hub_map::{Spot, World};
-use hub_ui::{ActiveStyle, Avatar, Icon, StyledText};
+use hub_tasks::Instant;
+use hub_ui::{ActiveStyle, Avatar, Icon, OnGlass, Picture, StyledText, glass};
 use uuid::Uuid;
 
 /// Somebody or something on the map.
@@ -37,7 +35,7 @@ pub enum Looks {
     Home,
     /// Somewhere to go, as an icon on a disc of this color.
     Place {
-        icon: Icon,
+        icon: Symbol,
         color: Hsla,
         name: SharedString,
         has_name: bool,
@@ -51,14 +49,52 @@ pub enum Looks {
     },
 }
 
+/// What people know a place by.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Symbol {
+    Icon(Icon),
+    /// One that people chose from all emoji.
+    Emoji(SharedString),
+}
+
+impl From<Icon> for Symbol {
+    fn from(icon: Icon) -> Self {
+        Self::Icon(icon)
+    }
+}
+
+impl Symbol {
+    /// In a circle, as wide as this. An emoji has its own colors, so it lies on paper with an edge of this color.
+    pub fn badge(&self, color: Hsla, size: Pixels, cx: &App) -> Div {
+        let circle = div().flex_none().flex().items_center().justify_center().size(size).rounded_full();
+        match self {
+            Self::Icon(icon) => {
+                circle.bg(color).child(icon.size((size * 0.54).round()).plain().text_color(gpui_kit::white()))
+            }
+            Self::Emoji(emoji) => circle
+                .bg(paper(cx))
+                .border(px(1.5))
+                .border_color(color)
+                .child(Picture::new(emoji).size((size * 0.58).round())),
+        }
+    }
+}
+
+/// Behind an emoji.
+fn paper(cx: &App) -> Hsla {
+    if cx.style().dark { gpui_kit::rgb(0x2b2e36).into() } else { gpui_kit::white() }
+}
+
 impl Marker {
-    pub fn place(id: Uuid, spot: Spot, icon: Icon, color: Hsla, name: impl Into<SharedString>) -> Self {
+    pub fn place(id: Uuid, spot: Spot, icon: impl Into<Symbol>, color: Hsla, name: impl Into<SharedString>) -> Self {
+        let icon = icon.into();
         let looks = Looks::Place { icon, color, name: name.into(), has_name: true, is_chosen: false };
         Self { id, spot, accuracy: None, heading: None, looks, is_old: false }
     }
 
-    pub fn chosen(id: Uuid, spot: Spot, color: Hsla, name: impl Into<SharedString>) -> Self {
-        let looks = Looks::Place { icon: Icon::Place, color, name: name.into(), has_name: false, is_chosen: true };
+    pub fn chosen(id: Uuid, spot: Spot, icon: impl Into<Symbol>, color: Hsla, name: impl Into<SharedString>) -> Self {
+        let icon = icon.into();
+        let looks = Looks::Place { icon, color, name: name.into(), has_name: false, is_chosen: true };
         Self { id, spot, accuracy: None, heading: None, looks, is_old: false }
     }
 
@@ -136,6 +172,11 @@ impl Moving {
         self.since.elapsed() < WALK
     }
 
+    /// Where it is going, or is already.
+    pub fn goal(&self) -> World {
+        self.marker.spot.on_map()
+    }
+
     pub fn place(&self) -> World {
         let to = self.marker.spot.on_map();
         let t = (self.since.elapsed().as_secs_f64() / WALK.as_secs_f64()).min(1.);
@@ -151,7 +192,7 @@ pub fn draw(marker: &Marker, radius: Pixels, cx: &App) -> AnyElement {
     let circle = div().flex().items_center().justify_center().size(radius * 2.).rounded_full().shadow(shadow);
     match &marker.looks {
         Looks::Home => circle
-            .bg(style.colors.accent)
+            .bg(style.colors.accent_ground)
             .border_2()
             .border_color(gpui_kit::white())
             .child(Icon::Home.size(radius).plain().text_color(style.colors.on_accent))
@@ -185,7 +226,22 @@ pub fn draw(marker: &Marker, radius: Pixels, cx: &App) -> AnyElement {
                     .absolute()
                     .bg(*color)
                     .when(!is_chosen, |this| this.border_2().border_color(gpui_kit::white()))
-                    .child(icon.clone().size(radius * 1.05).plain().text_color(gpui_kit::white())),
+                    .map(|this| match icon {
+                        Symbol::Icon(icon) => {
+                            this.child(icon.size(radius * 1.05).plain().text_color(gpui_kit::white()))
+                        }
+                        // On a pin there is an edge of its color around the paper.
+                        Symbol::Emoji(emoji) => this.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(if *is_chosen { radius * 2. - px(6.) } else { radius * 2. - px(4.) })
+                                .rounded_full()
+                                .bg(paper(cx))
+                                .child(Picture::new(emoji).size((radius * 1.16).round())),
+                        ),
+                    }),
             )
             .into_any_element(),
         Looks::Photos { picture, count } => div()
@@ -214,7 +270,7 @@ pub fn draw(marker: &Marker, radius: Pixels, cx: &App) -> AnyElement {
                         .right(px(-9.))
                         .px(px(6.))
                         .rounded_full()
-                        .bg(style.colors.accent)
+                        .bg(style.colors.accent_ground)
                         .text_caption(&style)
                         .text_color(style.colors.on_accent)
                         .font_weight(FontWeight::SEMIBOLD)
@@ -237,74 +293,11 @@ pub fn label(words: SharedString, cx: &App) -> AnyElement {
         .px(px(9.))
         .py(px(2.))
         .rounded_full()
-        .bg(style.colors.flyout)
-        .shadow(vec![BoxShadow::new(px(0.), px(1.), black().opacity(0.25)).blur_radius(px(4.))])
+        .on_glass(glass(px(99.)).thick(0.8).high(0.3))
         .text_caption(&style)
         .text_color(style.colors.text)
         .font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()
         .child(words)
         .into_any_element()
-}
-
-/// How far below its marker a name is.
-pub const BELOW: f32 = 3.;
-
-/// Whether there is room for the name of each marker. The later ones lie on top of the others, so theirs count more. Each
-/// is its circle, how many letters its name has, and whether the name has to be there.
-pub fn has_room(all: &[((f32, f32, f32), usize, bool)]) -> Vec<bool> {
-    // Left, top, right and bottom.
-    let mut taken: Vec<[f32; 4]> = Vec::new();
-    let mut room = vec![false; all.len()];
-    for (place, &((x, y, radius), letters, must)) in all.iter().enumerate().rev() {
-        let (half, top) = (letters as f32 * 3.2 + 9., y + radius + BELOW);
-        let name = [x - half, top, x + half, top + 20.];
-        let covers =
-            |other: &[f32; 4]| other[0] < name[2] && name[0] < other[2] && other[1] < name[3] && name[1] < other[3];
-        room[place] = letters > 0 && (must || !taken.iter().any(covers));
-        if room[place] {
-            taken.push(name);
-        }
-        // The corners of a circle are empty.
-        let wide = radius * 0.85;
-        taken.push([x - wide, y - wide, x + wide, y + wide]);
-    }
-    room
-}
-
-/// Whoever is at the same place as others stands next to them, on their right. Circles are their middle and radius.
-pub fn beside(others: &[(f32, f32, f32)], (mut x, y, radius): (f32, f32, f32)) -> f32 {
-    // They may cover a little of each other. Each step ends further right, so this ends.
-    let covers =
-        |x: f32| others.iter().find(move |other| (other.0 - x).hypot(other.1 - y) < (other.2 + radius) * 0.72).copied();
-    while let Some(other) = covers(x) {
-        x = other.0 + (other.2 + radius) * 0.75;
-    }
-    x
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_do_not_cover_each_other() {
-        let school = ((100., 100., 13.), 15, false);
-        let rose = |x, y| ((x, y, 23.), 4, true);
-        assert_eq!(has_room(&[school, rose(100., 300.)]), [true, true]);
-        assert_eq!(has_room(&[school, rose(120., 95.)]), [false, true]);
-        assert_eq!(has_room(&[school, ((110., 105., 13.), 10, false)]), [false, true]);
-        assert_eq!(has_room(&[school, ((100., 100., 25.), 0, false)]), [false, false]);
-    }
-
-    #[test]
-    fn those_at_the_same_place_stand_in_a_row() {
-        let mut taken = Vec::new();
-        for radius in [14., 23., 23., 14., 19.] {
-            let x = beside(&taken, (100., 50., radius));
-            assert!(taken.iter().all(|(other, _, r)| x - other >= (r + radius) * 0.72));
-            taken.push((x, 50., radius));
-        }
-        assert_eq!(beside(&taken, (100., 200., 23.)), 100.);
-    }
 }

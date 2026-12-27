@@ -4,19 +4,20 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, ElementId, Entity, Global, Pixels, SharedString};
-use hub_client::{
-    LOOK,
-    protocol::{
-        Circle, Location, Me, Outside, Person, PersonSummary,
-        homes::{HOMES, HomeState, Homes, OtherHome},
-        weather::{Conditions, Sky},
-    },
+use hub_client::protocol::{
+    Circle, Location, Me, Outside, Person, PersonSummary,
+    background::{BACKGROUND, Background},
+    homes::{HOMES, HomeState, Homes, OtherHome, PersonElsewhere},
+    weather::Conditions,
 };
-use hub_themes::Year;
 use hub_ui::{AssistantIcon, Icon, Place, Weather, set_place, set_weather};
+use hub_views::{
+    homes::{by_name, who_see},
+    weather,
+};
 use uuid::Uuid;
 
-use crate::{Account, Circles, HomeThemes, Loaded, themes::dress};
+use crate::{Account, Circles, HomeBackground, Loaded};
 
 /// Where the family lives.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -46,7 +47,7 @@ pub(crate) struct Facts {
     outside: Loaded<Outside>,
     people: Loaded<Vec<PersonSummary>>,
     assistant: Loaded<Person>,
-    themes: Loaded<Year>,
+    background: Loaded<Background>,
     homes: Loaded<Homes>,
     circles: Loaded<Vec<Circle>>,
 }
@@ -68,19 +69,7 @@ impl HomeWeather {
 
 /// The picture of a sky, wherever the app shows the weather.
 pub fn weather_icon(sky: Conditions, night: bool) -> Icon {
-    Icon::Named(match sky.kind {
-        Sky::Rain | Sky::Sleet | Sky::Snow if sky.thunder => "storm",
-        Sky::Clear if night => "moon",
-        Sky::Clear => "sun",
-        Sky::Fair | Sky::PartlyCloudy if night => "weather-night",
-        Sky::Fair | Sky::PartlyCloudy => "weather",
-        Sky::Cloudy => "cloud",
-        Sky::Fog => "fog",
-        Sky::Rain if sky.showers && !night => "showers",
-        Sky::Rain => "rain",
-        Sky::Sleet => "sleet",
-        Sky::Snow => "snowfall",
-    })
+    Icon::Named(weather::icon(sky, night))
 }
 
 fn as_said(weather: hub_client::protocol::Weather) -> Weather {
@@ -115,17 +104,13 @@ impl HomePeople {
     ///
     /// Everything else knows people by their id, because somebody in another home may have the same name.
     pub fn called(name: &str, cx: &App) -> Option<Uuid> {
-        only(Self::all(cx), name)
+        Self::by_name(cx)(name)
     }
-}
 
-fn only(people: &[Person], name: &str) -> Option<Uuid> {
-    let name = name.trim().to_lowercase();
-    let one = |is_it: &dyn Fn(&str) -> bool| {
-        let mut found = people.iter().filter(|person| is_it(&person.name.to_lowercase()));
-        found.next().filter(|_| found.next().is_none()).map(|person| person.id)
-    };
-    one(&|known| known == name).or_else(|| one(&|known| known.split_whitespace().next() == Some(&name)))
+    /// The same for many names, one after the other.
+    pub fn by_name(cx: &App) -> impl Fn(&str) -> Option<Uuid> + use<> {
+        by_name(Self::all(cx))
+    }
 }
 
 /// The homes that are connected with this one.
@@ -145,6 +130,11 @@ impl OtherHomes {
         found.map_or("Another home".into(), |home| home.name.clone().into())
     }
 
+    /// Somebody in one of them, by the id that this hub has for them.
+    pub fn person(person: Uuid, cx: &App) -> Option<(&OtherHome, &PersonElsewhere)> {
+        Self::all(cx).iter().find_map(|home| Some((home, home.people.iter().find(|one| one.id == person)?)))
+    }
+
     /// Whether the hub of the home with this name doesn't respond at the moment.
     pub fn is_offline(name: &str, cx: &App) -> bool {
         Self::all(cx).iter().any(|home| home.name == name && matches!(home.state, HomeState::Away { .. }))
@@ -152,9 +142,7 @@ impl OtherHomes {
 
     /// The names of those that see something of this home, as far as whoever is signed in may know.
     pub fn who_see(area: &str, item: Uuid, cx: &App) -> Vec<SharedString> {
-        let item = item.to_string();
-        let sees = |home: &&OtherHome| home.shares.iter().any(|share| share.area == area && share.item == item);
-        Self::all(cx).iter().filter(sees).map(|home| home.name.clone().into()).collect()
+        who_see(Self::all(cx), area, item).map(|name| name.to_owned().into()).collect()
     }
 }
 
@@ -229,9 +217,9 @@ impl TheFacts {
             );
             Loaded::follow(
                 cx,
-                &[LOOK],
-                |this: &mut Facts| &mut this.themes,
-                |session| async move { session.themes().await },
+                &[BACKGROUND],
+                |this: &mut Facts| &mut this.background,
+                |session| async move { session.background().await },
             );
             Loaded::follow(
                 cx,
@@ -276,12 +264,13 @@ impl TheFacts {
                 outside: Loaded::Loading,
                 people: Loaded::Loading,
                 assistant: Loaded::Loading,
-                themes: Loaded::Loading,
+                background: Loaded::Loading,
                 homes: Loaded::Loading,
                 circles: Loaded::Loading,
             }
         });
-        cx.observe(&facts, |facts, cx| {
+        let mut said: Vec<Circle> = Vec::new();
+        cx.observe(&facts, move |facts, cx| {
             if let Some(people) = facts.read(cx).people.ready() {
                 let with_account = people.iter().filter(|person| person.account.is_some());
                 let with_account = with_account.map(|person| (person.person.id, person.person.name.clone())).collect();
@@ -289,18 +278,23 @@ impl TheFacts {
                 let people = HomePeople { all, with_account };
                 if people != *cx.global::<HomePeople>() {
                     cx.set_global(people);
-                    cx.refresh_windows();
+                    cx.draw_changed();
                 }
             }
-            if let Some(circles) = facts.read(cx).circles.ready().filter(|circles| *circles != Circles::all(cx)) {
-                cx.set_global(Circles(circles.clone()));
-                cx.refresh_windows();
+            // This is called for every other answer of the hub as well. Until there is a new one about groups, what somebody
+            // has just made here is missing in the last one, see [`Circles::learn`].
+            if let Some(circles) = facts.read(cx).circles.ready().filter(|circles| **circles != said) {
+                said.clone_from(circles);
+                if said != Circles::all(cx) {
+                    cx.set_global(Circles(said.clone()));
+                    cx.draw_changed();
+                }
             }
             if let Some(assistant) = facts.read(cx).assistant.ready() {
                 let assistant = Some(assistant.clone());
                 if assistant != cx.global::<HomeAssistant>().0 {
                     cx.set_global(HomeAssistant(assistant));
-                    cx.refresh_windows();
+                    cx.draw_changed();
                 }
             }
             if let Some(homes) = facts.read(cx).homes.ready() {
@@ -308,11 +302,11 @@ impl TheFacts {
                     homes.homes.iter().filter(|home| !matches!(home.state, HomeState::Ended { .. })).cloned().collect();
                 if homes != cx.global::<OtherHomes>().0 {
                     cx.set_global(OtherHomes(homes));
-                    cx.refresh_windows();
+                    cx.draw_changed();
                 }
             }
-            if let Some(themes) = facts.read(cx).themes.ready().cloned() {
-                HomeThemes::learn(themes, cx);
+            if let Some(background) = facts.read(cx).background.ready().copied() {
+                HomeBackground::learn(background, cx);
             }
             let Facts { me, location, outside, .. } = facts.read(cx);
             let (me, location, outside) = (me.ready().cloned(), location.ready().cloned(), outside.ready().cloned());
@@ -336,7 +330,6 @@ impl TheFacts {
                 };
                 cx.set_global(location);
                 set_place(place, cx);
-                dress(cx);
             }
         })
         .detach();
@@ -351,19 +344,5 @@ impl TheFacts {
         cx.set_global(HomePeople::default());
         cx.set_global(OtherHomes::default());
         cx.set_global(Circles::default());
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_only_count_when_they_can_be_one_person() {
-        let person = |id, name: &str| Person { id: Uuid::from_u128(id), name: name.into() };
-        let home = [person(1, "Bob Berg"), person(2, "Alice Berg"), person(3, "Alice Dahl"), person(4, "Leo")];
-        let called = |name| only(&home, name).map(|id| id.as_u128());
-        assert_eq!([called("bob"), called("Alice Dahl"), called("Leo")], [Some(1), Some(3), Some(4)]);
-        assert_eq!([called("Alice"), called("Berg"), called("")], [None, None, None]);
     }
 }

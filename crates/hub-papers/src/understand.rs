@@ -1,11 +1,15 @@
 //! Has a model read a letter, and turns what it wrote down into proposals.
 
+use std::sync::Arc;
+
 use futures::future::BoxFuture;
-use hub_ai::{Content, Message, Reply, Stop, ToolDefinition};
+use hub_ai::{Content, Message, Reply, ToolDefinition, fill_in};
 use hub_protocol::{
     Audience,
     calendar::{Calendar, CalendarContent, EventDetails, EventStatus, Participant, Repeat, Reply as Answer, When},
-    papers::{NewChore, Suggested},
+    contacts::{Contact, Is, Way, Ways},
+    papers::Suggested,
+    to_dos::{ListKind, NewTask, TaskList},
 };
 use jiff::{
     ToSpan,
@@ -14,7 +18,7 @@ use jiff::{
 use uuid::Uuid;
 
 use crate::{
-    form::{Form, INSTRUCTIONS, Kind, TOOL, Thing, tool},
+    form::{Form, INSTRUCTIONS, Kind, Organization, Thing, tool},
     letter::{Letter, MOST_PAGES},
     pay,
     settle::{self, Settled, settle},
@@ -32,8 +36,10 @@ pub struct Known {
     pub people: Vec<(Uuid, String)>,
     /// All calendars that somebody can add to.
     pub calendars: Vec<Calendar>,
-    /// Whether there is a list of chores.
-    pub has_chores: bool,
+    /// All lists that somebody can add to.
+    pub lists: Vec<TaskList>,
+    /// Those that the person knows how to reach already.
+    pub organizations: Vec<Contact>,
     /// It came by email, which nobody else at home knows of. Whoever got it can still pick a shared calendar themselves.
     pub is_email: bool,
 }
@@ -47,11 +53,6 @@ impl Known {
 
     fn is_shared_email(&self) -> bool {
         self.is_email && self.calendars.iter().all(|calendar| calendar.audience != Audience::Private)
-    }
-
-    /// Everyone at home sees the chores.
-    fn takes_chores(&self) -> bool {
-        self.has_chores && !self.is_email
     }
 }
 
@@ -73,17 +74,15 @@ pub struct Found {
 }
 
 impl Found {
-    /// When it takes place or is due. A chore may have no day.
+    /// When it takes place or is due. A task may have no day.
     fn starts(&self) -> Option<DateTime> {
         match &self.what {
-            Suggested::Event(details) | Suggested::Reminder(details) => Some(details.when.start()),
-            Suggested::Chore(chore) => chore.due.map(|due| due.at(0, 0, 0, 0)),
+            Suggested::Event(details) => Some(details.when.start()),
+            Suggested::Task(task) => task.due.map(|due| due.at(0, 0, 0, 0)),
+            Suggested::Contact(_) => None,
         }
     }
 }
-
-/// How often a model may try to fill in the form. Small ones sometimes get it wrong the first time.
-const TRIES: usize = 3;
 
 const NO_DAY_TO_COUNT_FROM: &str = "\
 Something is due a number of days after the letter, but `written` does not say when the letter is from, or it is a day \
@@ -106,46 +105,17 @@ pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Res
     let mut content = vec![Content::Text { text: format!("{}\n\nThe letter:", about_home(known)) }];
     content.extend(letter.content);
     content.push(Content::Text { text: "That was the letter. Call sort_letter now.".into() });
-    let mut messages = vec![Message::User { content }];
-
-    let mut form = None;
-    let mut last = String::new();
-    for _ in 0..TRIES {
-        let reply = ask(INSTRUCTIONS, &[tool()], &messages).await?;
-        anyhow::ensure!(reply.stop != Stop::Refused, "The AI declined to read this");
-        anyhow::ensure!(reply.stop != Stop::Length, "This is too long for the AI");
-        let call = reply.calls().find(|call| call.name == TOOL).cloned();
-        let wrong = match &call {
-            Some(call) => match serde_json::from_value::<Form>(call.input.clone()) {
-                Ok(read) => {
-                    let has_day_to_count_from = written(&read, known).is_some() || !counts_from_letter(&read);
-                    // Whoever is asked for the second time has looked, and there is none.
-                    let is_done = has_day_to_count_from || form.is_some();
-                    form = Some(read);
-                    if is_done {
-                        break;
-                    }
-                    NO_DAY_TO_COUNT_FROM.into()
-                }
-                Err(error) => format!("The form is not right: {error}. Call sort_letter again with all of it."),
-            },
-            None => "Nothing was written down. Call sort_letter.".into(),
-        };
-        last.clone_from(&wrong);
-        messages.push(Message::Assistant(reply));
-        messages.push(match call {
-            Some(call) => Message::Tool {
-                call_id: call.id,
-                name: call.name,
-                output: wrong,
-                is_error: true,
-                pictures: vec![],
-                opens: vec![],
-            },
-            None => Message::user(wrong),
-        });
-    }
-    let form = form.ok_or_else(|| anyhow::anyhow!(last).context("The AI couldn't process this"))?;
+    let tool = tool();
+    let tools = std::slice::from_ref(&tool);
+    let ask = |messages: Arc<Vec<Message>>| async move { ask(INSTRUCTIONS, tools, &messages).await };
+    let mut has_looked = false;
+    let check = |form: &Form| {
+        let has_day_to_count_from = written(form, known).is_some() || !counts_from_letter(form);
+        // Whoever is asked for the second time has looked, and there is none.
+        let is_done = has_day_to_count_from || std::mem::replace(&mut has_looked, true);
+        (!is_done).then(|| NO_DAY_TO_COUNT_FROM.to_owned())
+    };
+    let form = fill_in(&tool, vec![Message::User { content }], ask, check).await?.form?;
 
     let written = written(&form, known);
     let mut summary = form.summary.trim().to_owned();
@@ -155,6 +125,8 @@ pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Res
     let mut found: Vec<_> = form.things.iter().filter_map(|thing| found(thing, written, known)).collect();
     // In the order in which they come up. A letter often says what to pay last, although that is due first.
     found.sort_by_key(|found| (found.starts().is_none(), found.starts()));
+    let organization = form.organization.as_ref().and_then(|from| organization(from, &found, known));
+    found.extend(organization);
     Ok(Understood {
         title: line(&form.title, 120),
         sender: line(&form.sender, 120),
@@ -178,9 +150,6 @@ fn about_home(known: &Known) -> String {
     }
     text += "\nWhat is about someone's health, money or work goes into a calendar that only they see, unless it is about \
         a child or everyone.";
-    if !known.takes_chores() {
-        text += "\nThere is no list of chores here, so write down none.";
-    }
     text
 }
 
@@ -198,76 +167,117 @@ fn found(thing: &Thing, written: Option<Date>, known: &Known) -> Option<Found> {
     }
     let people = people(&thing.people, known);
     let quote = line(&thing.quote, 400);
-    if thing.kind == Kind::Chore {
-        let what = NewChore { title, who: people.first().copied(), due: settled.map(|settled| settled.date) };
-        return known.takes_chores().then_some(Found { what: Suggested::Chore(what), quote, doubt });
+    let is_over = |last: Date| (last < known.today).then(|| "This date is in the past".to_owned());
+    if thing.kind != Kind::Event {
+        let (name, notes) = with_amount(thing, title);
+        let due = settled.map(|settled| settled.date);
+        doubt = doubt.or_else(|| pay::doubt(thing.amount.as_ref()?)).or_else(|| is_over(due?));
+        // Whom a bill is about is not who has to pay it.
+        let who = people.first().copied().filter(|_| thing.kind == Kind::Chore);
+        let task = NewTask { name, due, notes, who, list: list(thing, known), source: None };
+        return Some(Found { what: Suggested::Task(task), quote, doubt });
     }
 
-    let settled = match settled {
-        Some(settled) => settled,
-        // Something to do is worth remembering without a day too. Something that takes place some day is not.
-        None if thing.kind == Kind::Reminder => {
-            doubt = Some("It doesn't say until when".into());
-            Settled { date: known.today.saturating_add(7.days()), doubt: None, week_until: None }
-        }
-        None => return None,
+    // What takes place some day is nothing to remember yet.
+    let settled = settled?;
+    let when = when(thing, &settled, anchor, known);
+    let (last, has_times) = match &when {
+        When::Days { last, .. } => (*last, false),
+        When::Times { end, .. } => (end.date(), true),
     };
-    let mut details = EventDetails {
+    let (title, notes) = with_amount(thing, title);
+    let details = EventDetails {
         calendar: calendar(thing, known)?,
         title,
-        when: when(thing, &settled, anchor, known),
-        repeat: None,
+        when,
+        repeat: repeat(thing, anchor),
         location: thing.place.trim().into(),
-        notes: thing.notes.trim().into(),
+        notes,
         color: None,
         icon: thing.icon.as_deref().and_then(hub_emoji::find).map(|emoji| emoji.as_str().into()),
         busy: true,
         status: EventStatus::Confirmed,
-        reminders: vec![],
+        // An hour before, or at six the evening before.
+        reminders: vec![if has_times { 60 } else { 360 }],
         people: people.into_iter().map(|person| Participant { person, reply: Answer::Waiting }).collect(),
-        about: vec![],
+        guests: None,
         meeting: None,
     };
-    if let Some(amount) = &thing.amount {
-        doubt = doubt.or_else(|| pay::doubt(amount));
-        if let Some(shown) = pay::shown(amount) {
-            details.title = format!("{}, {shown}", details.title);
-        }
-        for (name, number) in [("Account", &amount.account), ("Reference", &amount.reference)] {
-            if !number.trim().is_empty() {
-                let gap = if details.notes.is_empty() { "" } else { "\n" };
-                details.notes += &format!("{gap}{name}: {}", number.trim());
-            }
-        }
-    }
-    let last = match &details.when {
-        When::Days { last, .. } => *last,
-        When::Times { end, .. } => end.date(),
-    };
-    let what = match thing.kind {
-        Kind::Reminder => {
-            details.busy = false;
-            // The same for all of them, so that people see at a glance that there is something to do.
-            details.icon = Some(if thing.amount.is_some() { "🧾" } else { "📌" }.into());
-            // At nine the day before and at nine that morning.
-            details.reminders = vec![900, -540];
-            Suggested::Reminder(details)
-        }
-        _ => {
-            details.repeat = repeat(thing, anchor);
-            // An hour before, or at six the evening before.
-            details.reminders = vec![if matches!(details.when, When::Times { .. }) { 60 } else { 360 }];
-            Suggested::Event(details)
-        }
-    };
+    doubt = doubt.or_else(|| pay::doubt(thing.amount.as_ref()?));
     if known.is_shared_email() {
         doubt =
             doubt.or_else(|| Some("Everyone at home will see this, because you don't have a private calendar".into()));
     }
-    if last < known.today && !matches!(&what, Suggested::Event(details) if details.repeat.is_some()) {
-        doubt = doubt.or_else(|| Some("This date is in the past".into()));
+    if details.repeat.is_none() {
+        doubt = doubt.or_else(|| is_over(last));
     }
-    Some(Found { what, quote, doubt })
+    Some(Found { what: Suggested::Event(details), quote, doubt })
+}
+
+/// Whom the letter is from, if it says how to reach them. Everyone at home may need the number of a school whose meeting is in
+/// the calendar of the family. Otherwise only the person sees who writes to them, until they choose something else.
+fn organization(from: &Organization, found: &[Found], known: &Known) -> Option<Found> {
+    let is_for_all = |found: &Found| match &found.what {
+        Suggested::Event(details) => {
+            let calendar = known.calendars.iter().find(|calendar| calendar.id == details.calendar);
+            calendar.is_some_and(|calendar| calendar.audience == Audience::Home)
+        }
+        _ => false,
+    };
+    let way = |label: &str, value: &str| Way { label: label.into(), value: line(value, 300) };
+    let one = |value: &str| vec![way("", value)];
+    let number = line(&from.customer_number, 60);
+    let number = (!number.is_empty()).then(|| format!("Customer number: {number}"));
+    let about = [Some(line(&from.about, 120)).filter(|about| !about.is_empty()), number];
+    let contact = Contact {
+        is: Is::Organization,
+        audience: if found.iter().any(is_for_all) { Audience::Home } else { Audience::Private },
+        name: line(&from.name, 120),
+        about: about.into_iter().flatten().collect::<Vec<_>>().join("\n"),
+        hours: line(&from.hours, 200),
+        ways: Ways {
+            phones: from.phones.iter().take(4).map(|phone| way("", phone)).collect(),
+            emails: one(&from.email),
+            addresses: one(&from.address),
+            links: one(&from.website),
+        },
+        ..Contact::new()
+    }
+    .clean();
+    let can_be_reached = contact.ways != Ways::default();
+    let is_new = !known.organizations.iter().any(|there| is_same_organization(&contact, there));
+    (can_be_reached && is_new && !contact.name.is_empty()).then(|| Found {
+        what: Suggested::Contact(contact),
+        quote: String::new(),
+        doubt: None,
+    })
+}
+
+/// Whether both are one organization, because they are called the same or answer the same phone.
+pub fn is_same_organization(one: &Contact, other: &Contact) -> bool {
+    let digits = |way: &Way| {
+        let digits: String = way.value.chars().filter(char::is_ascii_digit).collect();
+        // With or without the code of the country.
+        digits.chars().rev().take(8).collect::<String>()
+    };
+    let has_phone = |phone: &Way| other.ways.phones.iter().any(|there| digits(there) == digits(phone));
+    let has_email = |email: &Way| other.ways.emails.iter().any(|there| there.value.eq_ignore_ascii_case(&email.value));
+    one.name.to_lowercase() == other.name.to_lowercase()
+        || one.ways.phones.iter().any(has_phone)
+        || one.ways.emails.iter().any(has_email)
+}
+
+/// What to call it and what else to know, with what it costs.
+fn with_amount(thing: &Thing, title: String) -> (String, String) {
+    let mut notes = vec![thing.notes.trim().to_owned()];
+    let Some(amount) = &thing.amount else { return (title, notes.concat()) };
+    for (name, number) in [("Account", &amount.account), ("Reference", &amount.reference)] {
+        if !number.trim().is_empty() {
+            notes.push(format!("{name}: {}", number.trim()));
+        }
+    }
+    notes.retain(|line| !line.is_empty());
+    (pay::shown(amount).map_or(title.clone(), |shown| format!("{title}, {shown}")), notes.join("\n"))
 }
 
 fn when(thing: &Thing, settled: &Settled, anchor: Date, known: &Known) -> When {
@@ -325,14 +335,30 @@ fn people(names: &[String], known: &Known) -> Vec<Uuid> {
     found
 }
 
-/// The one the model chose. Without a choice, one that nobody else sees.
+/// The one the model chose.
+fn chosen<'a>(thing: &Thing, known: &'a Known) -> Option<&'a Calendar> {
+    let name = thing.calendar.as_deref()?.trim();
+    known.offered().find(|calendar| calendar.details.name.eq_ignore_ascii_case(name))
+}
+
+/// Without a choice, one that nobody else sees.
 fn calendar(thing: &Thing, known: &Known) -> Option<Uuid> {
-    let chosen = thing
-        .calendar
-        .as_deref()
-        .and_then(|name| known.offered().find(|calendar| calendar.details.name.eq_ignore_ascii_case(name.trim())));
     let private = || known.calendars.iter().find(|calendar| calendar.audience == Audience::Private);
-    chosen.or_else(private).or(known.calendars.first()).map(|calendar| calendar.id)
+    chosen(thing, known).or_else(private).or(known.calendars.first()).map(|calendar| calendar.id)
+}
+
+/// The list for a task. What came by email stays with whoever got it. Otherwise those who may see it in the calendar may
+/// see it there too, and what is practical, such as putting names on clothes, is for everyone at home.
+fn list(thing: &Thing, known: &Known) -> Option<Uuid> {
+    let without = if thing.kind == Kind::Chore { Audience::Home } else { Audience::Private };
+    let audience = match known.is_email {
+        true => Audience::Private,
+        false => chosen(thing, known).map_or(without, |calendar| calendar.audience),
+    };
+    let of = |audience| {
+        known.lists.iter().find(|list| list.kind == ListKind::Tasks && list.audience == audience).map(|list| list.id)
+    };
+    of(audience).or_else(|| of(Audience::Private))
 }
 
 /// Whether somebody can add to a calendar.
@@ -347,17 +373,15 @@ fn line(text: &str, longest: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use hub_ai::{Part, ToolCall};
+    use hub_ai::{Part, Stop, ToolCall};
     use hub_protocol::calendar::CalendarDetails;
     use jiff::civil::date;
     use serde_json::json;
 
     use super::*;
+    use crate::form::TOOL;
 
     fn known() -> Known {
         let calendar = |name: &str, audience| Calendar {
@@ -374,12 +398,15 @@ mod tests {
                 content: CalendarContent::Events,
             },
         };
+        let list =
+            |name: &str, audience| TaskList { id: Uuid::new_v4(), name: name.into(), kind: ListKind::Tasks, audience };
         Known {
             today: date(2027, 1, 6),
             time_zone: "Europe/Oslo".into(),
             people: vec![(Uuid::from_u128(1), "Emma Berg".into()), (Uuid::from_u128(2), "Leo Berg".into())],
             calendars: vec![calendar("Family", Audience::Home), calendar("Personal", Audience::Private)],
-            has_chores: true,
+            lists: vec![list("Tasks", Audience::Private), list("Chores", Audience::Home)],
+            organizations: vec![],
             is_email: false,
         }
     }
@@ -396,12 +423,40 @@ mod tests {
             "amount": { "value": "1250.00", "currency": "NOK", "account": "8601 11 17947", "reference": "2345676" },
         });
         let found = found_in(thing, &known).unwrap();
-        let Suggested::Reminder(details) = found.what else { panic!() };
-        assert_eq!(details.title, "Betale tannlegen, 1\u{a0}250\u{a0}kr");
-        assert_eq!(details.notes, "Account: 8601 11 17947\nReference: 2345676");
-        assert_eq!(details.when, When::Days { first: date(2027, 1, 20), last: date(2027, 1, 20) });
-        assert_eq!(details.calendar, known.calendars[1].id, "money is nobody else's business");
+        let Suggested::Task(task) = found.what else { panic!() };
+        assert_eq!(task.name, "Betale tannlegen, 1\u{a0}250\u{a0}kr");
+        assert_eq!(task.notes, "Account: 8601 11 17947\nReference: 2345676");
+        assert_eq!(task.due, Some(date(2027, 1, 20)));
+        assert_eq!(task.list, Some(known.lists[0].id), "money is nobody else's business");
         assert_eq!(found.doubt, None);
+    }
+
+    #[test]
+    fn whoever_sends_a_letter_can_be_reached_again() {
+        let school = json!({
+            "name": "Nordvang skole", "about": "Emmas skole", "phones": ["22 33 44 55", " "], "email": "post@nordvang.example",
+            "hours": "Man–fre 08:00–15:30", "customer_number": "4471",
+        });
+        let school: Organization = serde_json::from_value(school).unwrap();
+        let mut known = known();
+        let Suggested::Contact(contact) = organization(&school, &[], &known).unwrap().what else { panic!() };
+        let told = (contact.is, contact.audience, contact.ways.phones.len(), &*contact.about);
+        assert_eq!(told, (Is::Organization, Audience::Private, 1, "Emmas skole\nCustomer number: 4471"));
+        // Everyone sees the meeting, so everyone may need the number.
+        let meeting = json!({
+            "kind": "event", "title": "Foreldremøte", "day": { "day": 14, "month": 1 }, "calendar": "Family", "quote": "",
+        });
+        let meeting = [found_in(meeting, &known).unwrap()];
+        let Suggested::Contact(shown) = organization(&school, &meeting, &known).unwrap().what else { panic!() };
+        assert_eq!(shown.audience, Audience::Home);
+        // It is there already, under another name.
+        let office = Contact { name: "School".into(), ..contact };
+        let phones = vec![Way { label: "Office".into(), value: "+47 22334455".into() }];
+        known.organizations = vec![Contact { ways: Ways { phones, ..Ways::default() }, ..office }];
+        assert!(organization(&school, &[], &known).is_none());
+        // Nobody needs an entry that only has a name.
+        let nameless = Organization { name: "Post".into(), ..Organization::default() };
+        assert!(organization(&nameless, &[], &known).is_none());
     }
 
     #[test]
@@ -431,13 +486,13 @@ mod tests {
             })
         };
         let about = about_home(&known);
-        assert!(
-            !about.contains("Family") && about.contains("Personal") && about.contains("no list of chores"),
-            "{about}"
-        );
+        assert!(!about.contains("Family") && about.contains("Personal"), "{about}");
         let Suggested::Event(details) = found_in(thing("event"), &known).unwrap().what else { panic!() };
         assert_eq!(details.calendar, known.calendars[1].id, "whatever the model says");
-        assert!(found_in(thing("chore"), &known).is_none(), "everyone at home sees the chores");
+        for kind in ["chore", "reminder"] {
+            let Suggested::Task(task) = found_in(thing(kind), &known).unwrap().what else { panic!() };
+            assert_eq!(task.list, Some(known.lists[0].id), "nobody else at home sees it");
+        }
 
         known.calendars.pop();
         let found = found_in(thing("event"), &known).unwrap();
@@ -460,7 +515,8 @@ mod tests {
 
         assert!(found_in(json!({ "kind": "event", "title": "Later", "quote": "" }), &known).is_none());
         let answer = found_in(json!({ "kind": "reminder", "title": "Answer", "quote": "" }), &known).unwrap();
-        assert!(answer.doubt.is_some());
+        let Suggested::Task(task) = answer.what else { panic!() };
+        assert_eq!((task.due, answer.doubt), (None, None));
         let soon = serde_json::from_value(json!({
             "kind": "reminder", "title": "Pay", "day": { "days_after_letter": 14 }, "quote": "within 14 days",
         }));
@@ -468,8 +524,8 @@ mod tests {
         assert!(found(&soon, Some(date(2027, 1, 5)), &known).unwrap().doubt.is_none());
         assert!(found(&soon, None, &known).unwrap().doubt.is_some());
         let names = json!({ "kind": "chore", "title": "Merke klær", "people": ["Leo"], "quote": "" });
-        let Suggested::Chore(chore) = found_in(names, &known).unwrap().what else { panic!() };
-        assert_eq!((chore.who, chore.due), (Some(Uuid::from_u128(2)), None));
+        let Suggested::Task(task) = found_in(names, &known).unwrap().what else { panic!() };
+        assert_eq!((task.who, task.due, task.list), (Some(Uuid::from_u128(2)), None, Some(known.lists[1].id)));
     }
 
     /// Reads an invoice with a model that fills in these forms, one after the other. Also says how often it was asked.

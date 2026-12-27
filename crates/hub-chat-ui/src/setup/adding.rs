@@ -3,30 +3,25 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Subscription, Window, div, px};
-use hub_app::{Account, online};
-use hub_client::protocol::ai::{AiOffer, AiPrice, AiProtocol, AiProvider};
+use hub_app::{Account, Loaded, online};
+use hub_client::protocol::ai::{AiOffer, AiProtocol, AiProvider};
 use hub_ui::{
-    ActiveStyle, Asked, Button, Card, Choice, Field, Icon, Link, Picked, Scrolls, StyledText, close_dialog,
-    dialog_buttons, dialog_content, motion::Rise, open_dialog,
+    ActiveStyle, Asked, Button, Choice, Field, FormGroup, Icon, Link, Notice, Picked, Scrolls, StyledText, Tone,
+    close_dialog, dialog_buttons, dialog_content, form_words, motion::Appears, open_dialog, progress_ring,
+};
+use hub_views::models::{
+    self, OWN_PURPOSES, PURPOSES, Purpose,
+    costs::price,
+    sources::{self, LANGUAGES, SERVICES, Service, Source, Typed, source_of},
 };
 
-use super::{
-    Setup, explain,
-    source::{LANGUAGES, SERVICES, Source},
-};
-use crate::offers::{self, Purpose};
+use super::{Place, Setup, explain, icon_of};
 
 /// How much a model can read at once, when nobody else says so.
 const ROOMS: [u32; 5] = [16_000, 32_000, 64_000, 128_000, 256_000];
 
 /// More models than this are searched and not listed in a menu.
 const MANY: usize = 12;
-
-const PURPOSES: [(Purpose, &str, &str); 3] = [
-    (Purpose::Standin, "Fallback", "Used when the default model isn't available"),
-    (Purpose::First, "Default", "The current default becomes a fallback"),
-    (Purpose::Choice, "Optional", "Anyone can choose it above the chat"),
-];
 
 /// What somebody is doing.
 #[derive(Debug, Clone)]
@@ -74,7 +69,7 @@ impl Adding {
     }
 
     /// The service that somebody picked from the list of known ones.
-    fn known_service(&self) -> Option<&'static super::source::Service> {
+    fn known_service(&self) -> Option<&'static Service> {
         SERVICES.get(self.service).filter(|_| self.source == Source::Other)
     }
 
@@ -85,7 +80,7 @@ impl Adding {
 
     fn needs_address(&self) -> bool {
         match &self.task {
-            Task::Connect => self.source == Source::Home || self.is_something_else(),
+            Task::Connect => sources::needs_address(self.source, self.known_service()),
             Task::Renew(provider) => provider.address.is_some(),
             Task::AnotherModel(_) => false,
         }
@@ -99,42 +94,12 @@ impl Adding {
     fn provider(&self, at_home: &[AiProvider], cx: &App) -> Option<AiProvider> {
         let typed =
             |field: &Entity<InputState>| Some(field.read(cx).value().trim().to_owned()).filter(|it| !it.is_empty());
-        let key = typed(&self.key);
-        let has_key = key.is_some();
+        let typed = Typed { name: typed(&self.name), address: typed(&self.address), key: typed(&self.key) };
         match &self.task {
             Task::AnotherModel(provider) => Some(provider.clone()),
-            Task::Renew(provider) => {
-                let address = match &provider.address {
-                    Some(_) => Some(complete(&typed(&self.address)?)),
-                    None => None,
-                };
-                // A key only ever goes to the address it was entered for.
-                let keeps_key = provider.has_key && address == provider.address;
-                let is_same = address == provider.address && !has_key;
-                let provider = AiProvider { address, key, has_key: has_key || keeps_key, ..provider.clone() };
-                Some(provider).filter(|_| !is_same)
-            }
+            Task::Renew(provider) => sources::renew(provider, typed),
             Task::Connect => {
-                let (name, protocol, address) = match (self.source, self.known_service()) {
-                    (Source::Home, _) => {
-                        let address = complete(&typed(&self.address)?);
-                        let known = at_home.iter().find(|known| known.address.as_ref() == Some(&address));
-                        let name = known.map_or_else(|| "Your own computer".to_owned(), |known| known.name.clone());
-                        (name, self.source.protocol(), Some(address))
-                    }
-                    (Source::Other, Some(service)) => {
-                        (service.name.to_owned(), self.source.protocol(), Some(service.address.to_owned()))
-                    }
-                    (Source::Other, None) => {
-                        let address = complete(&typed(&self.address)?);
-                        let host = address.split("://").nth(1).and_then(|rest| rest.split(['/', ':']).next());
-                        let name = typed(&self.name).or(host.map(str::to_owned))?;
-                        (name, LANGUAGES[self.language].0, Some(address))
-                    }
-                    _ => (self.source.name().to_owned(), self.source.protocol(), None),
-                };
-                let may_lack_key = self.source == Source::Home || self.is_something_else();
-                Some(AiProvider { name, protocol, address, key, has_key }).filter(|_| has_key || may_lack_key)
+                sources::connect(self.source, self.known_service(), LANGUAGES[self.language].0, typed, at_home)
             }
         }
     }
@@ -153,9 +118,29 @@ impl Setup {
         self.take_on(source_of(&provider), Task::Renew(provider), window, cx);
     }
 
+    /// The hub got into an account with a subscription. `is_new` says that somebody still has to choose a model of it.
+    pub(super) fn signed_in(
+        &mut self,
+        provider: AiProvider,
+        is_new: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.troubles.clear();
+        if let Loaded::Ready(settings) = &mut self.settings
+            && !settings.providers.iter().any(|known| known.name == provider.name)
+        {
+            settings.providers.push(provider.clone());
+        }
+        if is_new {
+            self.begin(source_of(&provider), Task::AnotherModel(provider), window, cx);
+        }
+        cx.notify();
+    }
+
     /// In a dialog over the settings, or as the next step where the first AI is still missing.
     fn take_on(&mut self, source: Source, task: Task, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_page {
+        if self.place == Place::Welcome {
             return self.begin(source, task, window, cx);
         }
         let title: SharedString = match (&task, source) {
@@ -253,13 +238,14 @@ impl Setup {
         let named = Some(named).filter(|name| !name.is_empty() && adding.is_something_else());
         let service_room = adding.known_service().and_then(|service| service.room);
         let ai = Account::session(cx).ai();
-        let asked = provider.clone();
+        let (asked, is_own) = (provider.clone(), self.place == Place::Own);
         let answer = online(cx, async move {
             match named {
                 // Some services do not say what they have.
                 Some(model) => {
                     Ok(vec![AiOffer { model, title: None, context_window: None, max_output: None, price: None }])
                 }
+                None if is_own => ai.own_models(&asked).await,
                 None => ai.models(&asked).await,
             }
         });
@@ -286,11 +272,11 @@ impl Setup {
                         return this.change(change, cx);
                     }
                     (Ok(offers), _) => {
-                        let models = offers::to_talk(provider.protocol, &offers);
+                        let models = models::to_talk(&provider, &offers);
                         if models.is_empty() {
                             adding.problem = Some("Connected, but no chat models are available.".into());
                         } else {
-                            let chosen = offers::best(provider.protocol, &models);
+                            let chosen = models::best(provider.protocol, &models);
                             let says_nothing =
                                 provider.protocol == AiProtocol::OpenAiChat || provider.address.is_some();
                             adding.connected = Some(Connected {
@@ -319,8 +305,12 @@ impl Setup {
         let Some(chosen) = models.get(*chosen) else { return };
         let is_said = chosen.context_window.is_some() || provider.protocol != AiProtocol::OpenAiChat;
         let room = (!is_said || connected.asks_room).then(|| ROOMS[*room]);
-        offers::add(&mut settings, provider, offers, chosen, room, PURPOSES[*purpose].0);
-        self.save(settings, cx);
+        let is_own = self.place == Place::Own;
+        let purpose = if is_own { OWN_PURPOSES[*purpose].0 } else { PURPOSES[*purpose].0 };
+        models::add(&mut settings, provider, offers, chosen, room, purpose);
+        // Two programs can have the same name, and then the new one gets another.
+        let added = settings.providers.last().map(|provider| (provider.name.clone(), chosen.model.clone()));
+        self.save_and_use(settings, added.filter(|_| is_own && purpose == Purpose::First), cx);
     }
 
     /// One step back: from the models to what was typed, and from there to where the AI can come from.
@@ -342,20 +332,17 @@ impl Setup {
             (_, Source::Home) => "Local AI".into(),
             (_, source) => source.name().into(),
         };
-        let card = Card::new().child(
+        let all = div().flex().flex_col().w_full().gap(px(16.)).child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(
-                    Button::icon_only("back", Icon::Back, "Back")
-                        .on_click(cx.listener(|this, _, _, cx| this.step_back(cx))),
-                )
+                .child(Button::back("back").on_click(cx.listener(|this, _, _, cx| this.step_back(cx))))
                 .child(div().flex_1().text_subtitle(&style).child(title))
-                .child(adding.source.icon().size(px(20.)).text_color(c.accent_text)),
+                .child(icon_of(adding.source).size(px(20.)).text_color(c.accent_text)),
         );
         let (content, next) = self.step(adding, cx);
-        card.child(content).child(next.large().wide()).into_any_element()
+        all.child(content).child(next.large().wide()).into_any_element()
     }
 
     /// What has to be typed or chosen now, and the button that goes on. What was typed has done its job once there is an
@@ -366,6 +353,19 @@ impl Setup {
                 let add = Button::new("use", "Add model").primary().busy(self.is_saving);
                 let add = add.on_click(cx.listener(|this, _, _, cx| this.finish(cx)));
                 (self.connected(adding, connected, cx).into_any_element(), add)
+            }
+            // There is nothing to type, only an answer to wait for.
+            None if matches!(adding.task, Task::AnotherModel(_)) => {
+                let retry = cx.listener(|this, _, _, cx| this.connect(cx));
+                let next = match &adding.problem {
+                    Some(_) => Button::new("connect", "Try again").primary().on_click(retry),
+                    None => Button::new("use", "Add model").primary().busy(true),
+                };
+                let problem = adding.problem.clone().map(|problem| Notice::new(Tone::Critical, problem));
+                let ring = problem.is_none().then(|| progress_ring("models", px(22.), cx));
+                // About as high as what comes instead.
+                let waiting = div().min_h(px(150.)).flex().flex_col().justify_center().children(problem).children(ring);
+                (waiting.into_any_element(), next)
             }
             None => {
                 let is_new = matches!(adding.task, Task::Connect);
@@ -428,7 +428,7 @@ impl Setup {
             _ if had_key && adding.needs_address() => "Enter the key again if you change the address.",
             (_, Source::Home) => "Only if the program requires one.",
             _ if is_free => "Most providers need one. It's stored on your hub.",
-            _ => "Stored on your hub. Nobody else can see it, including the assistant.",
+            _ => "Stored on your hub. No one else can see it, including the assistant.",
         };
         let key_name = if had_key { "New API key" } else { "API key" };
         let key = Field::new(&adding.key, key_name).password().hint(key_hint).error(adding.problem.clone());
@@ -441,16 +441,26 @@ impl Setup {
                 .child(div().text_body(&style).text_color(c.text_secondary).child("Don't have a key?"))
                 .child(Link::new("keys", "Get one", move |_, _, cx| cx.open_url(page)))
         });
+        // Anthropic does not allow it, and many people who have one would look for it here.
+        let plans = (adding.source == Source::Claude).then(|| {
+            let words = "Claude subscriptions, such as Pro and Max, can't be used in other apps.";
+            div().text_caption(&style).child(words)
+        });
         div()
             .flex()
             .flex_col()
-            .gap(px(14.))
-            .children(service)
-            .children(name)
-            .children(address)
-            .children(language)
-            .child(div().flex().flex_col().items_start().gap(px(8.)).child(key).children(link))
-            .children(model)
+            .gap(px(12.))
+            .child(
+                FormGroup::new()
+                    .children(service)
+                    .children(name)
+                    .children(address)
+                    .children(language)
+                    .child(key)
+                    .children(model),
+            )
+            .children(link)
+            .children(plans)
     }
 
     /// It answered: which model, and what for.
@@ -468,42 +478,46 @@ impl Setup {
                 });
             }
         };
-        let models = match connected.models.len() > MANY {
-            true => self.finder(adding, connected, cx).into_any_element(),
-            false => {
-                let names = connected.models.iter().map(|offer| offers::title(offer).into()).collect();
-                Choice::new("model", names, Some(connected.chosen))
-                    .label("Model")
-                    .on_pick(pick(|connected, index| connected.chosen = index))
-                    .into_any_element()
-            }
-        };
+        let has_many = connected.models.len() > MANY;
+        let found = has_many.then(|| self.finder(adding, connected, cx));
+        let model = (!has_many).then(|| {
+            let names = connected.models.iter().map(|offer| models::title(offer).into()).collect();
+            Choice::new("model", names, Some(connected.chosen))
+                .label("Model")
+                .on_pick(pick(|connected, index| connected.chosen = index))
+        });
         let is_unknown = connected.models.get(connected.chosen).is_some_and(|offer| offer.context_window.is_none());
         let room = (is_unknown && connected.asks_room).then(|| {
             let rooms = ROOMS.map(|room| format!("{} pages", room / 500).into());
             div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
+                .w_full()
                 .child(
                     Choice::new("room", rooms.into(), Some(connected.room))
                         .label("Context window")
                         .on_pick(pick(|connected, index| connected.room = index)),
                 )
-                .child(div().text_caption(&style).child(match adding.source {
-                    Source::Home => {
-                        format!("Set the context length in the program to at least {} tokens.", ROOMS[connected.room])
-                    }
-                    _ => format!("{} tokens", ROOMS[connected.room]),
-                }))
+                .child(form_words(
+                    match adding.source {
+                        Source::Home => {
+                            let tokens = ROOMS[connected.room];
+                            format!("Set the context length in the program to at least {tokens} tokens.")
+                        }
+                        _ => format!("{} tokens", ROOMS[connected.room]),
+                    },
+                    cx,
+                ))
         });
-        let has_others = self.settings.ready().is_some_and(|settings| !settings.models.is_empty());
+        let is_own = self.place == Place::Own;
+        let has_others = is_own || self.settings.ready().is_some_and(|settings| !settings.models.is_empty());
         let purpose = has_others.then(|| {
-            let options = PURPOSES.iter().map(|(_, name, about)| Picked::from(*name).note(*about)).collect();
+            let purposes = if is_own { OWN_PURPOSES.as_slice() } else { PURPOSES.as_slice() };
+            let options = purposes.iter().map(|(_, name, about)| Picked::from(*name).note(*about)).collect();
             Choice::new("purpose", options, Some(connected.purpose))
                 .label("Use as")
                 .on_pick(pick(|connected, index| connected.purpose = index))
         });
+        let has_rows = model.is_some() || room.is_some() || purpose.is_some();
+        let rows = has_rows.then(|| FormGroup::new().children(model));
         div()
             .flex()
             .flex_col()
@@ -526,10 +540,9 @@ impl Setup {
                         _ => format!("Connected to {}", connected.provider.name),
                     })),
             )
-            .child(models)
-            .children(room)
-            .children(purpose)
-            .rise("connected", 0)
+            .children(found)
+            .children(rows.map(|rows| rows.children(room).children(purpose)))
+            .appears("connected")
     }
 
     /// For services with hundreds of models.
@@ -540,7 +553,7 @@ impl Setup {
         let wanted = adding.find.read(cx).value().to_lowercase();
         let words: Vec<_> = wanted.split_whitespace().collect();
         let fits = |offer: &AiOffer| {
-            let name = format!("{} {}", offers::title(offer), offer.model).to_lowercase();
+            let name = format!("{} {}", models::title(offer), offer.model).to_lowercase();
             words.iter().all(|word| name.contains(word))
         };
         let found = connected.models.iter().enumerate().filter(|(_, offer)| fits(offer)).take(MOST);
@@ -570,7 +583,7 @@ impl Setup {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_body(&style).truncate().child(offers::title(offer)))
+                            .child(div().text_body(&style).truncate().child(models::title(offer)))
                             .children((!about.is_empty()).then(|| div().text_caption(&style).truncate().child(about))),
                     )
                     .children(is_chosen.then(|| Icon::Check.size(px(16.)).text_color(c.accent_text)))
@@ -592,10 +605,10 @@ impl Setup {
 }
 
 /// The same over the settings, which stay as they are behind it.
-struct AddingDialog(Entity<Setup>);
+pub(super) struct AddingDialog(Entity<Setup>);
 
 impl AddingDialog {
-    fn new(setup: Entity<Setup>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(setup: Entity<Setup>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_in(&setup, window, |_, setup, window, cx| {
             // It is done.
             if setup.read(cx).adding.is_none() {
@@ -615,14 +628,15 @@ impl Render for AddingDialog {
             let adding = setup.adding.as_ref()?;
             // From the models back to what was typed for them.
             let back = (adding.connected.is_some() && matches!(adding.task, Task::Connect)).then(|| {
-                let back = Button::new("back", "Back").on_click(cx.listener(|this, _, _, cx| this.step_back(cx)));
+                let back =
+                    Button::new("back", "Back").leads_back().on_click(cx.listener(|this, _, _, cx| this.step_back(cx)));
                 back.into_any_element()
             });
             Some((setup.step(adding, cx), back, setup.trouble().into_any_element()))
         });
         let Some(((content, next), back, trouble)) = drawn else { return div() };
         let content = div().flex().flex_col().gap(px(16.)).child(content).child(trouble);
-        let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));
+        let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
         div()
             .flex()
             .flex_col()
@@ -630,35 +644,4 @@ impl Render for AddingDialog {
             .child(dialog_content(content, window, cx))
             .child(dialog_buttons(next, cancel, back, cx))
     }
-}
-
-/// What a million tokens cost.
-pub(super) fn price(price: AiPrice) -> String {
-    if price.output == 0. && price.input == 0. {
-        return "Free".into();
-    }
-    format!("${} input, ${} output per million tokens", short(price.input), short(price.output))
-}
-
-/// Without zeros that say nothing.
-pub(super) fn short(dollars: f64) -> String {
-    let text = format!("{dollars:.3}");
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
-}
-
-fn source_of(provider: &AiProvider) -> Source {
-    match (provider.protocol, &provider.address) {
-        (AiProtocol::Claude, None) => Source::Claude,
-        (AiProtocol::OpenAi, None) => Source::OpenAi,
-        (_, Some(address)) if address.starts_with("http://") => Source::Home,
-        _ => Source::Other,
-    }
-}
-
-/// People leave out the parts of an address that are always the same.
-fn complete(address: &str) -> String {
-    let address = address.trim_end_matches('/');
-    let address = if address.contains("://") { address.to_owned() } else { format!("http://{address}") };
-    let has_path = address.split_once("://").is_some_and(|(_, rest)| rest.contains('/'));
-    if has_path { address } else { format!("{address}/v1") }
 }

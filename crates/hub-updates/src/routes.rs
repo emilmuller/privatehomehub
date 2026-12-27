@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use axum::{
     Json, Router,
     body::Body,
@@ -10,11 +12,10 @@ use hub_protocol::{
     ProblemCode,
     updates::{AutomaticUpdates, Updates as Overview},
 };
-use hub_release::{Error, Sealed};
+use hub_release::{Error, Part, Sealed};
 use hub_web::{Administrator, ApiError, Gate};
-use tokio_util::io::ReaderStream;
 
-use crate::Updates;
+use crate::{Updates, apps::File};
 
 /// What the routes work with.
 #[derive(Clone, FromRef)]
@@ -34,9 +35,14 @@ pub fn router(gate: Gate, updates: Updates) -> Router {
 }
 
 /// For every app, also before anybody has signed in: an app that is too old to sign in has to be able to get its new
-/// version. Everything here is public anyway. **These two never change**, because old apps know no others.
+/// version. Everything here is public anyway. **These never change**, because old apps know no others.
 pub fn open_router(updates: Updates) -> Router {
-    Router::new().route("/app/release", get(release)).route("/app/package/{target}", get(package)).with_state(updates)
+    Router::new()
+        .route("/app/release", get(release))
+        .route("/app/package/{target}", get(app))
+        .route("/app/extra/{fingerprint}", get(extra))
+        .route("/helper/package/{target}", get(helper))
+        .with_state(updates)
 }
 
 async fn overview(State(updates): State<Updates>, _: Administrator) -> Json<Overview> {
@@ -68,23 +74,32 @@ async fn install(State(updates): State<Updates>, _: Administrator) -> StatusCode
 }
 
 async fn release(State(updates): State<Updates>) -> Result<Json<Sealed>, ApiError> {
-    updates.for_apps().await.map(Json).map_err(problem)
+    updates.for_apps().await.map(Json).map_err(|error| problem(error.into()))
 }
 
-async fn package(State(updates): State<Updates>, Path(target): Path<String>) -> Result<impl IntoResponse, ApiError> {
-    let file = updates.app_for(&target).await.map_err(problem)?;
-    let file = tokio::fs::File::open(file).await.map_err(ApiError::internal)?;
-    let length = file.metadata().await.map_err(ApiError::internal)?.len();
-    Ok(([(CONTENT_LENGTH, length)], Body::from_stream(ReaderStream::with_capacity(file, 1 << 16))))
+async fn app(State(updates): State<Updates>, Path(target): Path<String>) -> Result<impl IntoResponse, ApiError> {
+    updates.package_for(Part::App, &target).await.map(sent).map_err(problem)
 }
 
-fn problem(error: Error) -> ApiError {
-    match error {
+async fn helper(State(updates): State<Updates>, Path(target): Path<String>) -> Result<impl IntoResponse, ApiError> {
+    updates.package_for(Part::Helper, &target).await.map(sent).map_err(problem)
+}
+
+async fn extra(State(updates): State<Updates>, Path(fingerprint): Path<String>) -> Result<impl IntoResponse, ApiError> {
+    updates.extra_for(&fingerprint).await.map(sent).map_err(problem)
+}
+
+fn sent(File { size, pieces }: File) -> impl IntoResponse {
+    ([(CONTENT_LENGTH, size)], Body::from_stream(pieces))
+}
+
+fn problem(error: Arc<Error>) -> ApiError {
+    match &*error {
         Error::Nothing | Error::NothingForThisSystem | Error::NotGenuine => ApiError::not_found(),
         Error::Web(error) => {
             tracing::warn!(%error, "the hub cannot get the app for a device");
-            ApiError::new(ProblemCode::Away, "The hub can't download the update right now")
+            ApiError::new(ProblemCode::Away, "The hub can't download this right now")
         }
-        other => ApiError::internal(other),
+        _ => ApiError::internal(error),
     }
 }

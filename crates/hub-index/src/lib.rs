@@ -1,18 +1,20 @@
 //! Everything in the hub that can be found, whichever part of it keeps it.
 //!
-//! - **Who may see it** decides where it stands. Each [`Audience`] has a [`Shelf`] in a folder of its own, and a
-//!   [`Reader`] names the shelves that somebody can open. What stands on another one is not left out of an answer, it was
-//!   never looked at, so not even the order of the hits says anything about it.
+//! - **Who may see it** decides where it stands. Each [`Audience`] has a [`Shelf`] in a database of its own, the one that
+//!   its wiki is in, and a [`Reader`] names the shelves that somebody can open. What stands on another one is not left out
+//!   of an answer, it was never looked at, so not even the order of the hits says anything about it.
 //! - **A second look** at whoever keeps a thing comes before it is shown. If it is gone or belongs to others by now, it is
 //!   left out, even if the index has not heard of it.
 //! - **Everything is found by itself.** What is in the databases of the family and of each person needs nothing, also in
 //!   tables that the AI makes (see [`HomeSource`]). Whoever keeps books of their own is a [`Source`].
 //! - **At once**: what has changed is taken in before the next answer.
 //!
-//! The index can be made again at any time, so it is in no backup and no restore point. What people search for is not
+//! The index can be made again at any time, so all that it knows about words is in no backup and no restore point. What a
+//! model said about each text is, because that takes a small computer a day to find out. What people search for is not
 //! written down anywhere.
 
 mod ahead;
+mod closest;
 mod home;
 mod news;
 mod read;
@@ -20,22 +22,21 @@ mod reader;
 mod rerank;
 mod routes;
 mod source;
+mod touched;
 mod work;
 
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
-    time::Duration,
-};
+use std::{collections::HashMap, ops::Range, sync::Arc, time::Duration};
 
-use futures::future::join_all;
+use anyhow::Context;
+use futures::future::{BoxFuture, join_all};
 use hub_home::{Circles, Home, PrivateHomes};
 use hub_protocol::{
     self as protocol,
     search::{Find, Finds, Found},
 };
 use hub_search::{Hit, Model, Question, SearchError, Shelf, search};
+use parking_lot::{Mutex, RwLock};
+use sqlx::PgPool;
 use tokio::sync::{Notify, broadcast, oneshot};
 use uuid::Uuid;
 
@@ -46,7 +47,8 @@ pub use news::{Change, How, News};
 pub use reader::Reader;
 pub use rerank::Reranker;
 pub use routes::router;
-pub use source::{Audience, HIDDEN, OPEN, OUTSIDE, Only, Source, is_private, version_from, version_of};
+pub use source::{Across, Audience, HIDDEN, OPEN, OUTSIDE, Only, Source, is_private, version_from, version_of};
+pub use touched::{Touch, Touched, gone, touched, watched};
 
 use source::PRIVATE;
 use work::Pending;
@@ -61,14 +63,22 @@ const MOST: u32 = 200;
 #[derive(Clone)]
 pub struct Index(Arc<Inner>);
 
+/// Whoever has a database for each audience, in which it can keep what the search needs.
+pub trait Rooms: Send + Sync {
+    /// The one of this audience, which is made if there is none yet.
+    fn room(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<PgPool>>;
+}
+
 struct Inner {
-    folder: PathBuf,
+    rooms: RwLock<Option<Arc<dyn Rooms>>>,
     sources: RwLock<Vec<Arc<dyn Source>>>,
     models: RwLock<Models>,
     reranker: RwLock<Option<Arc<dyn Reranker>>>,
     /// Who is in which circle.
     circles: RwLock<Option<Circles>>,
     places: Mutex<HashMap<Audience, Arc<Place>>>,
+    /// Whoever opens a shelf has this, so that nobody opens the same one.
+    opening: tokio::sync::Mutex<()>,
     pending: Mutex<HashMap<Audience, Pending>>,
     /// Something has changed.
     news: Notify,
@@ -78,6 +88,8 @@ struct Inner {
     unread: Notify,
     /// What has just changed, for whoever wants to know at once.
     heard: broadcast::Sender<News>,
+    /// What an app has asked about before.
+    known: closest::Known,
 }
 
 #[derive(Clone, Default)]
@@ -92,74 +104,78 @@ struct Place {
     turn: tokio::sync::Mutex<()>,
 }
 
-fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
-    what.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Index {
-    pub fn new(folder: PathBuf) -> Self {
+    #[expect(clippy::new_without_default, reason = "it is no use until somebody has said where things are")]
+    pub fn new() -> Self {
         Self(Arc::new(Inner {
-            folder,
+            rooms: RwLock::default(),
             sources: RwLock::default(),
             models: RwLock::default(),
             reranker: RwLock::default(),
             circles: RwLock::default(),
             places: Mutex::default(),
+            opening: tokio::sync::Mutex::default(),
             pending: Mutex::default(),
             news: Notify::new(),
             marks: Mutex::default(),
             unread: Notify::new(),
             heard: broadcast::channel(news::MOST_WAITING).0,
+            known: closest::Known::default(),
         }))
+    }
+
+    /// Says where the shelves are. Nothing can be found before that.
+    pub fn keep_in(&self, rooms: Arc<dyn Rooms>) {
+        *self.0.rooms.write() = Some(rooms);
     }
 
     /// Adds a part of the hub that has something to find. Call it before [`work`](Self::work).
     pub fn add(&self, source: Arc<dyn Source>) {
-        self.0.sources.write().unwrap_or_else(PoisonError::into_inner).push(source);
+        self.0.sources.write().push(source);
     }
 
     /// Adds what is in the database of the family and in the private one of each person. Call it after the others, because
     /// it leaves out what they tell about.
-    pub fn add_homes(&self, home: Home, private_homes: PrivateHomes) {
+    pub fn add_homes(&self, home: Home, private_homes: PrivateHomes, across: Arc<dyn Across>) {
         self.add_circles(private_homes.circles().clone());
         let told = self.sources().iter().flat_map(|source| source.kinds()).copied().collect();
-        self.add(Arc::new(HomeSource::new(home, private_homes, told)));
+        self.add(Arc::new(HomeSource::new(home, private_homes, across, told)));
     }
 
     /// Lets people find what is on the shelves of the circles that they are in.
     pub fn add_circles(&self, circles: Circles) {
-        *self.0.circles.write().unwrap_or_else(PoisonError::into_inner) = Some(circles);
+        *self.0.circles.write() = Some(circles);
     }
 
     /// The model that reads everything from now on. The one before it goes on answering until that is done, so it is needed
     /// for as long. Without any, only words are found.
     pub fn read_with(&self, model: Option<Arc<dyn Model>>, before: Option<Arc<dyn Model>>) {
-        *self.0.models.write().unwrap_or_else(PoisonError::into_inner) = Models { reading: model, before };
+        *self.0.models.write() = Models { reading: model, before };
         self.0.unread.notify_one();
     }
 
     /// Lets this put the best of what was found in order. Nobody does it otherwise.
     pub fn rerank_with(&self, reranker: Option<Arc<dyn Reranker>>) {
-        *self.0.reranker.write().unwrap_or_else(PoisonError::into_inner) = reranker;
+        *self.0.reranker.write() = reranker;
     }
 
     /// How many pieces of text the newest model has not read yet, and how many there are.
     pub async fn progress(&self) -> anyhow::Result<(u64, u64)> {
-        let places: Vec<Arc<Place>> = lock(&self.0.places).values().cloned().collect();
+        let places: Vec<Arc<Place>> = self.0.places.lock().values().cloned().collect();
         let Some(model) = self.reading() else { return Ok((0, 0)) };
-        tokio::task::spawn_blocking(move || {
-            places.iter().try_fold((0, 0), |(left, all), place| {
-                let (more, pieces) = place.shelf.progress(model.name())?;
-                Ok((left + more, all + pieces))
-            })
-        })
-        .await?
+        let (mut left, mut all) = (0, 0);
+        for place in places {
+            let (more, pieces) = place.shelf.progress(model.name()).await?;
+            (left, all) = (left + more, all + pieces);
+        }
+        Ok((left, all))
     }
 
     /// Says that these are new, different or gone, for these people. If something moves from one audience to another, call
     /// it for both. It only takes a note, and thousands of ids are no problem.
     pub fn changed(&self, source: &'static str, audience: Audience, ids: impl IntoIterator<Item = Uuid>) {
-        self.note(audience, |pending| pending.soon.extend(ids.into_iter().map(|id| (source, id))));
+        let ids = ids.into_iter().inspect(|id| touched(source, *id, Touch::Changed, Some(audience)));
+        self.note(audience, |pending| pending.soon.extend(ids.map(|id| (source, id))));
     }
 
     /// Takes these in without telling anybody, because they are only new here, such as the old mail of a mailbox that
@@ -182,88 +198,78 @@ impl Index {
 
     /// Says that a mark is back, for a source that hears of changes in its own way. See [`Source::send_mark`].
     pub fn arrived(&self, mark: Uuid) {
-        if let Some(waits) = lock(&self.0.marks).remove(&mark) {
+        if let Some(waits) = self.0.marks.lock().remove(&mark) {
             // Whoever has given up does not hear it.
             let _ = waits.send(());
         }
     }
 
     fn note(&self, audience: Audience, note: impl FnOnce(&mut Pending)) {
-        note(lock(&self.0.pending).entry(audience).or_default());
+        note(self.0.pending.lock().entry(audience).or_default());
         self.0.news.notify_one();
     }
 
-    /// Takes a shelf away with everything on it, because the account is gone or a chat has ended.
-    pub async fn forget(&self, audience: Audience) -> anyhow::Result<()> {
-        lock(&self.0.pending).remove(&audience);
-        let place = lock(&self.0.places).remove(&audience);
+    /// Forgets a shelf, because the account is gone or a chat has ended. Call it when the database is gone as well.
+    pub async fn forget(&self, audience: Audience) {
+        self.0.pending.lock().remove(&audience);
+        let place = self.0.places.lock().remove(&audience);
         if let Some(place) = &place {
             // Whoever is writing finishes first.
             let _turn = place.turn.lock().await;
         }
-        drop(place);
-        let folder = self.folder_of(audience);
-        if tokio::fs::try_exists(&folder).await? {
-            tokio::fs::remove_dir_all(folder).await?;
-        }
-        Ok(())
-    }
-
-    fn folder_of(&self, audience: Audience) -> PathBuf {
-        self.0.folder.join(match audience {
-            Audience::Home => "home".to_owned(),
-            Audience::Own(id) => id.simple().to_string(),
-        })
     }
 
     fn sources(&self) -> Vec<Arc<dyn Source>> {
-        self.0.sources.read().unwrap_or_else(PoisonError::into_inner).clone()
+        self.0.sources.read().clone()
     }
 
     fn source(&self, name: &str) -> Option<Arc<dyn Source>> {
-        self.0.sources.read().unwrap_or_else(PoisonError::into_inner).iter().find(|s| s.name() == name).cloned()
+        self.0.sources.read().iter().find(|s| s.name() == name).cloned()
+    }
+
+    /// What this part of the hub is called, for as long as the program runs. Nothing if there is no such part.
+    pub fn name_of(&self, source: &str) -> Option<&'static str> {
+        self.source(source).map(|source| source.name())
     }
 
     /// The model that reads what is new.
     fn reading(&self) -> Option<Arc<dyn Model>> {
-        self.0.models.read().unwrap_or_else(PoisonError::into_inner).reading.clone()
+        self.0.models.read().reading.clone()
     }
 
     /// Those that can answer.
     fn models(&self) -> Vec<Arc<dyn Model>> {
-        let Models { reading, before } = self.0.models.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let Models { reading, before } = self.0.models.read().clone();
         reading.into_iter().chain(before).collect()
     }
 
     async fn place(&self, audience: Audience) -> anyhow::Result<Arc<Place>> {
-        if let Some(place) = lock(&self.0.places).get(&audience) {
+        if let Some(place) = self.0.places.lock().get(&audience) {
             return Ok(place.clone());
         }
-        let this = self.clone();
-        // Two must not open the same folder, so the list stays locked meanwhile. It takes a few milliseconds.
-        tokio::task::spawn_blocking(move || {
-            let mut places = lock(&this.0.places);
-            if let Some(place) = places.get(&audience) {
-                return Ok(place.clone());
-            }
-            let folder = this.folder_of(audience);
-            let is_new = !folder.exists();
-            let place = Arc::new(Place { shelf: Shelf::open(&folder)?, turn: Default::default() });
-            places.insert(audience, place.clone());
-            if is_new {
-                this.look_at_everything_again(audience);
-            }
-            Ok(place)
-        })
-        .await?
+        let _one_at_a_time = self.0.opening.lock().await;
+        if let Some(place) = self.0.places.lock().get(&audience) {
+            return Ok(place.clone());
+        }
+        let rooms = self.0.rooms.read().clone();
+        let rooms = rooms.context("nobody has said where the index is kept")?;
+        let shelf = Shelf::open(rooms.room(audience).await?).await?;
+        let was_empty = shelf.was_empty();
+        let place = Arc::new(Place { shelf, turn: Default::default() });
+        self.0.places.lock().insert(audience, place.clone());
+        if was_empty {
+            self.look_at_everything_again(audience);
+        }
+        Ok(place)
     }
 
     /// The shelves that this reader can open right now. Whoever has left a circle does not find anything of it from that
     /// moment on.
     fn audiences(&self, reader: &Reader) -> Vec<Audience> {
-        let circles = self.0.circles.read().unwrap_or_else(PoisonError::into_inner);
+        let circles = self.0.circles.read();
         let theirs = reader.person.zip(circles.as_ref()).map(|(person, circles)| circles.of(person));
-        let theirs = theirs.into_iter().flatten().map(|circle| Audience::Own(circle.id));
+        let of_the_chat = reader.circle.zip(circles.as_ref()).and_then(|(circle, circles)| circles.get(circle));
+        let theirs = theirs.into_iter().flatten().chain(of_the_chat).map(|circle| Audience::Own(circle.id));
         reader.audiences().iter().copied().chain(theirs).collect()
     }
 
@@ -298,7 +304,7 @@ impl Index {
         };
 
         let (skip, most) = (find.skip as usize, find.most.clamp(1, MOST) as usize);
-        let reranker = self.0.reranker.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let reranker = self.0.reranker.read().clone();
         let is_for_the_best = !find.is_typing && !find.is_newest_first && !find.text.trim().is_empty();
         let reranker = reranker.filter(|_| skip < rerank::BEST && is_for_the_best);
         let (hits, total) = match reranker {
@@ -327,45 +333,38 @@ impl Index {
         // Usually once. More often only if things have just disappeared.
         for n in 1.. {
             let (hits, total) = {
-                let (find, places, models) = (find.clone(), places.to_vec(), self.models());
-                let (only, suggested, most) = (only.clone(), suggested.to_vec(), most - all.len());
-                let except = reader.except.clone();
                 let sources = if find.source_for.is_some() { self.sources() } else { Vec::new() };
                 let own_words = sources.iter().filter(|source| !source.is_evidence()).map(|source| source.name());
                 let own_words: Vec<&str> = own_words.collect();
                 let without = [(reader.only_open, PRIVATE), (!reader.with_hidden, HIDDEN)];
                 let without: Vec<&str> =
                     without.into_iter().filter_map(|(leaves, what)| leaves.then_some(what)).collect();
-                tokio::task::spawn_blocking(move || {
-                    let shelves: Vec<&Shelf> = places.iter().map(|place| &place.shelf).collect();
-                    let kinds: Vec<&str> = only.kinds.iter().map(String::as_str).collect();
-                    let models: Vec<&dyn Model> = models.iter().map(|model| &**model).collect();
-                    let question = Question {
-                        text: &find.text,
-                        kinds: &kinds,
-                        from: only.from,
-                        until: only.until,
-                        with: &only.with,
-                        without: &without,
-                        without_sources: &own_words,
-                        except: &except,
-                        skip,
-                        most,
-                        is_long: find.is_long,
-                        suggested: &suggested,
-                        is_typing: find.is_typing,
-                        is_newest_first: find.is_newest_first,
-                    };
-                    let hits = match search(&shelves, &question, &models) {
-                        Err(SearchError::Model(why)) => {
-                            tracing::warn!("Searching only for words, because the embedding model failed: {why}");
-                            search(&shelves, &question, &[])
-                        }
-                        hits => hits,
-                    };
-                    hits.map(|hits| (hits.hits, hits.total))
-                })
-                .await??
+                let shelves: Vec<&Shelf> = places.iter().map(|place| &place.shelf).collect();
+                let kinds: Vec<&str> = only.kinds.iter().map(String::as_str).collect();
+                let question = Question {
+                    text: &find.text,
+                    kinds: &kinds,
+                    from: only.from,
+                    until: only.until,
+                    with: &only.with,
+                    without: &without,
+                    without_sources: &own_words,
+                    except: &reader.except,
+                    skip,
+                    most: most - all.len(),
+                    is_long: find.is_long,
+                    suggested,
+                    is_typing: find.is_typing,
+                    is_newest_first: find.is_newest_first,
+                };
+                let hits = match search(&shelves, &question, &self.models()).await {
+                    Err(SearchError::Model(why)) => {
+                        tracing::warn!("Searching only for words, because the embedding model failed: {why}");
+                        search(&shelves, &question, &[]).await?
+                    }
+                    hits => hits?,
+                };
+                (hits.hits, hits.total)
             };
             let wanted = hits.len();
             skip += wanted;
@@ -433,7 +432,11 @@ impl Index {
                 Ok(there) => {
                     let gone: Vec<Uuid> = ids.into_iter().filter(|id| !there.contains(id)).collect();
                     if !gone.is_empty() {
-                        self.changed(source.name(), audiences[shelf], gone);
+                        // Nobody touched them just now, so it only takes a note.
+                        let name = source.name();
+                        self.note(audiences[shelf], |pending| {
+                            pending.soon.extend(gone.into_iter().map(|id| (name, id)));
+                        });
                     }
                     Some(((shelf, name), read::shown(reader, &*source, audiences[shelf], there).await))
                 }
@@ -469,8 +472,17 @@ fn called(reader: &Reader, shelf: Audience) -> protocol::Audience {
     }
 }
 
+/// The text with this between its lines, and where the marks are in it then.
+fn on_one_line(text: &str, marks: Vec<Range<usize>>, between: &str) -> (String, Vec<(u32, u32)>) {
+    let moved = |at: usize| (at + text[..at].matches('\n').count() * (between.len() - 1)) as u32;
+    (text.replace('\n', between), marks.into_iter().map(|mark| (moved(mark.start), moved(mark.end))).collect())
+}
+
 fn found(hit: Hit, reader: &Reader, audiences: &[Audience]) -> Found {
     let audience = called(reader, audiences[hit.shelf]);
+    // Each line of what the database says is about something else.
+    let between = if hit.key.source == HomeSource::NAME { " · " } else { " " };
+    let (text, marks) = on_one_line(&hit.part.text, hit.marks, between);
     Found {
         source: hit.key.source.into_owned(),
         id: hit.key.id,
@@ -481,10 +493,25 @@ fn found(hit: Hit, reader: &Reader, audiences: &[Audience]) -> Found {
         page: hit.part.page,
         part: hit.part.name,
         part_id: hit.part.id,
-        text: hit.part.text,
-        marks: hit.marks.into_iter().map(|mark| (mark.start as u32, mark.end as u32)).collect(),
+        text,
+        marks,
         audience,
         private: hit.labels.iter().any(|label| label == PRIVATE),
         score: hit.score,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::on_one_line;
+
+    #[test]
+    fn marks_stay_at_their_words() {
+        let text = "birthday: 30 May\nattends Judo\nattends Dentist";
+        let from = text.find("Dentist").unwrap();
+        let (line, marks) = on_one_line(text, vec![from..from + 7], " · ");
+        assert_eq!(line, "birthday: 30 May · attends Judo · attends Dentist");
+        let (from, to) = marks[0];
+        assert_eq!(&line[from as usize..to as usize], "Dentist");
     }
 }

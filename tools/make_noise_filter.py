@@ -6,7 +6,7 @@ an input and gives it back as an output. Weights are kept with 8 bits, which mak
     curl -LO https://raw.githubusercontent.com/Rikorose/DeepFilterNet/main/models/DeepFilterNet3_ll_onnx.tar.gz
     tar xzf DeepFilterNet3_ll_onnx.tar.gz
     pip install onnx onnxsim
-    python3 make_noise_filter.py tmp/export crates/hub-sound/models/noise.onnx
+    python3 make_noise_filter.py tmp/export crates/hub-extras/files/noise-cancellation/noise.onnx
 """
 
 import sys

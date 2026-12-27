@@ -148,7 +148,8 @@ fn anchor_in_words(anchor: &Anchor) -> String {
     }
 }
 
-fn weekday_name(day: Weekday) -> &'static str {
+/// In English, for people.
+pub fn weekday_name(day: Weekday) -> &'static str {
     match day {
         Weekday::Monday => "Monday",
         Weekday::Tuesday => "Tuesday",

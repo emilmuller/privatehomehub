@@ -7,9 +7,10 @@ mod common;
 use common::{TestHub, ai_role, connect, family, form, hears, owner, refusal};
 use futures::StreamExt;
 use hub_client::{
-    Error, Hub as FoundHub, SavedSession, Session,
+    Error, Hub as FoundHub, ItIsMe, SavedSession, Session,
     protocol::{
-        Audience, Changed, HubLink, LinkPurpose, Location, NewPlace, ProblemCode, RestorePointReason, Role, SavePlace,
+        Audience, ChangePlace, Changed, HubLink, LinkPurpose, Location, NewPlace, ProblemCode, RestorePointReason,
+        Role, SavePlace,
     },
 };
 use hub_server::{Config, Maintenance};
@@ -50,8 +51,11 @@ async fn setting_up_signing_in_and_inviting() {
     assert!(!locked.is_open() && Session::restore(locked.clone()).await.is_err());
     assert!(matches!(found.sign_in_again(&locked, "wrong horse").await, Err(Error::WrongPassword)));
     let device = second.me().await.unwrap().device_id;
+    first.rename_device(device, " Kitchen  laptop ").await.unwrap();
     let again = found.sign_in_again(&locked, "correct horse").await.unwrap();
     assert_eq!(again.me().await.unwrap().device_id, device);
+    let named = again.devices().await.unwrap().into_iter().find(|one| one.id == device).unwrap();
+    assert_eq!(named.name, "Kitchen laptop");
     assert!(second.me().await.unwrap_err().is_signed_out());
     assert_eq!(again.devices().await.unwrap().len(), 2);
     let second = again;
@@ -92,21 +96,37 @@ async fn setting_up_signing_in_and_inviting() {
     assert_eq!(known.country.as_deref(), Some("NO"));
 
     // Saved places are for the family, or for nobody else.
-    let place = |name: &str| NewPlace { name: name.into(), address: String::new(), latitude: 59.9, longitude: 10.7 };
+    let place = |name: &str| NewPlace {
+        name: name.into(),
+        address: String::new(),
+        latitude: 59.9,
+        longitude: 10.7,
+        icon: None,
+        country: None,
+    };
     let names = async |session: &Session| {
         let places = session.saved_places().await.unwrap();
         places.into_iter().map(|saved| saved.place.name).collect::<Vec<_>>()
     };
+    let change = |name: &str, icon: Option<&str>| ChangePlace { name: name.into(), icon: icon.map(Into::into) };
     let shared = SavePlace { audience: Audience::Home, place: place("Kindergarten") };
     let secret = SavePlace { audience: Audience::Private, place: place("Jeweller") };
     let (shared, secret) = (first.save_place(&shared).await.unwrap(), first.save_place(&secret).await.unwrap());
     assert_eq!(names(&first).await, ["Jeweller", "Kindergarten"]);
     assert_eq!(names(&anna_session).await, ["Kindergarten"]);
-    assert_eq!(refusal(anna_session.rename_place(secret.id, "Shop").await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(
+        refusal(anna_session.change_place(secret.id, &change("Shop", None)).await.unwrap_err()),
+        ProblemCode::NotFound
+    );
     assert_eq!(refusal(anna_session.remove_place(secret.id).await.unwrap_err()), ProblemCode::NotFound);
-    anna_session.rename_place(shared.id, "School").await.unwrap();
+    anna_session.change_place(shared.id, &change("School", Some("🏫"))).await.unwrap();
+    assert_eq!(
+        refusal(first.change_place(shared.id, &change("School", Some("school"))).await.unwrap_err()),
+        ProblemCode::BadRequest
+    );
     first.remove_place(secret.id).await.unwrap();
     assert_eq!(names(&first).await, ["School"]);
+    assert_eq!(first.saved_places().await.unwrap()[0].place.icon.as_deref(), Some("🏫"));
 
     first.rename_hub("The cabin").await.unwrap();
     assert_eq!(anna_session.me().await.unwrap().hub.name, "The cabin");
@@ -259,6 +279,49 @@ async fn staying_signed_in_and_recovering() {
 }
 
 #[tokio::test]
+async fn changing_the_password() {
+    let hub = TestHub::start().await;
+    let session = owner(&hub).await;
+    let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
+    let phone = found.sign_in("emil", "correct horse").await.unwrap();
+    let old = || ItIsMe::Password("correct horse".into());
+    session.choose_code("4711").await.unwrap();
+    phone.choose_code("1234").await.unwrap();
+
+    // Being signed in is not enough, and neither is the code of this device.
+    for wrong in ["wrong horse", "4711"] {
+        let refused = session.change_password(ItIsMe::Password(wrong.into()), "somebody else's idea", true).await;
+        assert!(matches!(refused, Err(Error::WrongPassword)), "{refused:?}");
+    }
+
+    // A link to choose another one is of no use after that.
+    let maintenance = Maintenance::open(&Config { listen: hub.running.address, ..hub.config.clone() }).await.unwrap();
+    let link = maintenance.recover("emil").await.unwrap();
+    maintenance.close().await.unwrap();
+    session.change_password(old(), "a new password", false).await.unwrap();
+    assert!(found.inspect(&link).await.is_err());
+    assert!(matches!(found.sign_in("emil", "correct horse").await, Err(Error::WrongPassword)));
+
+    // Everything that is private still opens, and nobody was signed out.
+    let other = found.sign_in("emil", "a new password").await.unwrap();
+    assert_eq!(other.account_key().as_bytes(), session.account_key().as_bytes());
+    phone.me().await.unwrap();
+    assert_eq!(session.devices().await.unwrap().len(), 3);
+
+    // This time somebody else knows the password.
+    let new = ItIsMe::Password("a new password".into());
+    session.change_password(new, "yet another password", true).await.unwrap();
+    assert_eq!(session.devices().await.unwrap().len(), 1);
+    for gone in [&phone, &other] {
+        assert!(gone.me().await.unwrap_err().is_signed_out());
+    }
+    assert!(matches!(found.sign_in_with_code(&phone.save().locked(), "1234").await, Err(Error::NoCode)));
+    session.lock().await.unwrap();
+    found.sign_in_with_code(&session.save().locked(), "4711").await.unwrap();
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_code_gets_in_on_a_shared_device() {
     let hub = TestHub::start().await;
     let session = owner(&hub).await;
@@ -394,7 +457,9 @@ async fn private_databases_are_out_of_reach_for_everyone_else() {
         .unwrap();
     assert!(!seen.iter().flatten().any(|query| query.contains("something private")), "{seen:?}");
 
-    // Private databases have restore points of their own, also just before the AI changes something.
+    // Private databases have restore points of their own, also just before the AI changes something. This one is like those
+    // from before the hub knew papers.
+    sqlx::raw_sql("drop table papers cascade; drop table _paper_migrations").execute(&mut *connection).await.unwrap();
     drop(connection);
     let point = emils.restore_points.create_before_ai_change("Before a big change").await.unwrap().unwrap();
     assert_eq!(point.reason, RestorePointReason::BeforeAiChange);
@@ -407,6 +472,9 @@ async fn private_databases_are_out_of_reach_for_everyone_else() {
         .await
         .unwrap();
     assert_eq!(diary, "secret");
+    let papers = "select count(*) from papers";
+    let papers = sqlx::query_scalar::<_, i64>(papers).fetch_one(&mut *emils.home.connection().await.unwrap()).await;
+    assert_eq!(papers.unwrap(), 0, "the restore point has none of the tables that came after it");
     hub.running.stop().await.unwrap();
 }
 

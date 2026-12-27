@@ -7,13 +7,15 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use hub_protocol::{
-    Destination, File, ProblemCode,
-    accounts::{BeginSignIn, FinishSignIn, Service, SignInPage},
+    Keep, Kept, ProblemCode,
+    changes::DeletedBy,
+    data::{BroughtMail, MailCopy},
     mail::{
         AboutAddress, AnswerInvitation, Away, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
-        FileLook, FindNews, FindThreads, FoundService, Invitation, LARGEST_MAIL, Label, MailActivity, MailNews,
-        MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Overview, Party, Rule, RuleDetails,
-        SendDraft, StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
+        FileLook, FindNews, FindThreads, GuestList, Invitation, LARGEST_MAIL, Label, MailFile, MailNews, MailPage,
+        Mailbox, MailboxDetails, NewDraft, NewLabel, NewRule, Overview, Party, Rule, RuleDetails, SendDraft,
+        StopSubscription, Subscription, TellGuests, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
+        closed_to_the_assistant,
     },
     papers::Paper,
 };
@@ -33,18 +35,13 @@ struct RouterState {
 /// Every request opens only the mail of whoever makes it.
 pub fn router(gate: Gate, mail: Mail) -> Router {
     Router::new()
-        .route("/mail/services", get(services))
-        .route("/mail/services/find", post(find_service))
-        .route("/mail/accounts/begin", post(begin_sign_in))
-        .route("/mail/accounts/finish", post(finish_sign_in))
-        .route("/mail/mailboxes", get(mailboxes).post(add_mailbox))
-        .route("/mail/mailboxes/{id}", put(change_mailbox).delete(remove_mailbox))
+        .route("/mail/mailboxes", get(mailboxes))
+        .route("/mail/mailboxes/{id}", put(change_mailbox))
         .route("/mail/mailboxes/{id}/away", put(set_away))
         .route("/mail/look", post(look_now))
         .route("/mail/counts", get(counts))
         .route("/mail/news", post(news))
         .route("/mail/overview", get(overview))
-        .route("/mail/activity", get(activity))
         .route("/mail/threads/find", post(find))
         .route("/mail/threads/change", post(change))
         .route("/mail/threads/erase", post(erase))
@@ -56,11 +53,13 @@ pub fn router(gate: Gate, mail: Mail) -> Router {
         .route("/mail/mails/{id}/page", get(page))
         .route("/mail/mails/{id}/pictures", post(show_pictures))
         .route("/mail/mails/{id}/pictures/{number}", get(picture))
+        .route("/mail/mails/{id}/files", get(files))
         .route("/mail/mails/{id}/files/{index}", get(file))
         .route("/mail/mails/{id}/files/{index}/keep", post(keep_file))
         .route("/mail/mails/{id}/files/{index}/look", get(look))
         .route("/mail/mails/{id}/files/{index}/look/{page}/{size}", get(look_at))
         .route("/mail/mails/{id}/invitation", post(answer_invitation).delete(take_back_answer))
+        .route("/mail/invites/{event}", get(guest_list).post(tell_guests).delete(stop_telling))
         .route("/mail/labels", get(labels).post(add_label))
         .route("/mail/labels/{id}", put(change_label).delete(remove_label))
         .route("/mail/rules", get(rules).post(add_rule))
@@ -70,6 +69,8 @@ pub fn router(gate: Gate, mail: Mail) -> Router {
         .route("/mail/subscriptions/stop", post(stop_subscription))
         .route("/mail/templates", get(templates).post(add_template))
         .route("/mail/templates/{id}", put(change_template).delete(remove_template))
+        .route("/mail/bring", post(bring))
+        .route("/mail/logos/{id}", get(logo))
         .route("/mail/people", get(people))
         .route("/mail/about-address", get(about_address))
         .route("/mail/drafts", get(drafts).post(begin_draft))
@@ -78,6 +79,8 @@ pub fn router(gate: Gate, mail: Mail) -> Router {
         .route("/mail/drafts/{id}/send", post(send))
         .route("/mail/drafts/{id}/stop", post(stop_sending))
         .route("/mail/drafts/{id}/restore", post(restore_draft))
+        .route("/mail/drafts/{id}/original", get(draft_original))
+        .route("/mail/drafts/{id}/original/pictures/{number}", get(draft_picture))
         .route("/mail/drafts/{id}/files/hub/{file}", post(attach_from_hub))
         .route("/mail/drafts/{id}/files/{index}", delete(detach))
         .route("/mail/drafts/{id}/files", post(attach).layer(DefaultBodyLimit::max(LARGEST_MAIL as usize)))
@@ -87,19 +90,17 @@ pub fn router(gate: Gate, mail: Mail) -> Router {
 impl From<MailError> for ApiError {
     fn from(error: MailError) -> Self {
         match error {
-            MailError::NotFound | MailError::Accounts(hub_accounts::Error::NotFound) => Self::not_found(),
+            MailError::NotFound => Self::not_found(),
             MailError::Invalid(why) | MailError::Service(why) => Self::bad_request(why),
-            MailError::Accounts(hub_accounts::Error::SignIn(why) | hub_accounts::Error::Later(why)) => {
-                Self::bad_request(why)
-            }
-            MailError::NotAllowed { address, access } => Self::new(ProblemCode::NotAllowed, access.refusal(&address)),
-            MailError::Accounts(error) => Self::internal(error),
+            MailError::NotAllowed { address } => Self::new(ProblemCode::NotAllowed, closed_to_the_assistant(&address)),
+            MailError::Accounts(error) => error.into(),
             MailError::Files(error) => error.into(),
             MailError::Papers(error) => error.into(),
             MailError::Contacts(error) => error.into(),
             MailError::Calendar(error) => error.into(),
             MailError::Home(error) => error.into(),
             MailError::Database(error) => error.into(),
+            MailError::ToDo(error) => error.into(),
         }
     }
 }
@@ -111,28 +112,8 @@ fn reader(me: &SignedIn) -> Reader {
     Reader { user: me.user_id, person: me.person_id, is_assistant: me.is_assistant }
 }
 
-async fn services(State(mail): State<Mail>, _: SignedIn) -> Json<Vec<Service>> {
-    Json(mail.services())
-}
-
-async fn find_service(State(mail): State<Mail>, _: SignedIn, Body(email): Body<String>) -> Reply<FoundService> {
-    Ok(Json(mail.find_service(&email).await?))
-}
-
-async fn begin_sign_in(State(mail): State<Mail>, me: SignedIn, Body(wanted): Body<BeginSignIn>) -> Reply<SignInPage> {
-    Ok(Json(mail.begin_sign_in(reader(&me), &wanted)?))
-}
-
-async fn finish_sign_in(State(mail): State<Mail>, me: SignedIn, Body(finish): Body<FinishSignIn>) -> Reply<Mailbox> {
-    Ok(Json(mail.finish_sign_in(reader(&me), &finish).await?))
-}
-
 async fn mailboxes(State(mail): State<Mail>, me: SignedIn) -> Reply<Vec<Mailbox>> {
     Ok(Json(mail.mailboxes(reader(&me)).await?))
-}
-
-async fn add_mailbox(State(mail): State<Mail>, me: SignedIn, Body(new): Body<NewMailbox>) -> Reply<Mailbox> {
-    Ok(Json(mail.add_mailbox(reader(&me), new).await?))
 }
 
 async fn change_mailbox(
@@ -151,11 +132,6 @@ async fn set_away(
     Body(away): Body<Option<Away>>,
 ) -> Reply<Mailbox> {
     Ok(Json(mail.set_away(reader(&me), id, away.as_ref()).await?))
-}
-
-async fn remove_mailbox(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Done {
-    mail.remove_mailbox(reader(&me), id).await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn look_now(State(mail): State<Mail>, me: SignedIn) -> Done {
@@ -188,15 +164,6 @@ async fn overview(State(mail): State<Mail>, me: SignedIn) -> Reply<Overview> {
     Ok(Json(mail.overview(reader(&me)).await?))
 }
 
-#[derive(Deserialize)]
-struct AskedActivity {
-    before: Option<i64>,
-}
-
-async fn activity(State(mail): State<Mail>, me: SignedIn, Query(asked): Query<AskedActivity>) -> Reply<MailActivity> {
-    Ok(Json(mail.activity(reader(&me), asked.before).await?))
-}
-
 async fn history(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Vec<Deed>> {
     Ok(Json(mail.history(reader(&me), id).await?))
 }
@@ -222,6 +189,18 @@ async fn page(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> R
     Ok(Json(mail.page(reader(&me), id).await?))
 }
 
+async fn draft_original(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<MailPage> {
+    Ok(Json(mail.draft_original(reader(&me), id).await?))
+}
+
+async fn draft_picture(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Path((id, number)): Path<(Uuid, u32)>,
+) -> Result<Response, ApiError> {
+    Ok(as_bytes(mail.draft_picture(reader(&me), id, number).await?))
+}
+
 async fn show_pictures(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Done {
     mail.show_pictures(reader(&me), id).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -238,6 +217,15 @@ async fn picture(
     Path((id, number)): Path<(Uuid, u32)>,
 ) -> Result<Response, ApiError> {
     Ok(as_bytes(mail.picture(reader(&me), id, number).await?))
+}
+
+/// Whatever has another picture gets another id, so an app never has to ask twice.
+async fn logo(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Result<Response, ApiError> {
+    Ok(as_bytes(mail.logo(reader(&me), id).await?))
+}
+
+async fn files(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Vec<MailFile>> {
+    Ok(Json(mail.files(reader(&me), id).await?))
 }
 
 async fn file(
@@ -264,9 +252,9 @@ async fn keep_file(
     State(mail): State<Mail>,
     me: SignedIn,
     Path((id, index)): Path<(Uuid, u32)>,
-    Body(to): Body<Destination>,
-) -> Reply<File> {
-    Ok(Json(mail.keep_file(reader(&me), id, index, to).await?))
+    Body(keep): Body<Keep>,
+) -> Reply<Kept> {
+    Ok(Json(mail.keep_file(reader(&me), id, index, keep).await?))
 }
 
 #[derive(Deserialize)]
@@ -349,6 +337,23 @@ async fn take_back_answer(State(mail): State<Mail>, me: SignedIn, Path(id): Path
     Ok(Json(mail.take_back_answer(reader(&me), id).await?))
 }
 
+async fn guest_list(State(mail): State<Mail>, me: SignedIn, Path(event): Path<Uuid>) -> Reply<GuestList> {
+    Ok(Json(mail.guest_list(reader(&me), event).await?))
+}
+
+async fn tell_guests(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Path(event): Path<Uuid>,
+    Body(how): Body<TellGuests>,
+) -> Reply<GuestList> {
+    Ok(Json(mail.tell_guests(reader(&me), event, how).await?))
+}
+
+async fn stop_telling(State(mail): State<Mail>, me: SignedIn, Path(event): Path<Uuid>) -> Reply<GuestList> {
+    Ok(Json(mail.stop_telling(reader(&me), event).await?))
+}
+
 async fn stop_sending(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Draft> {
     Ok(Json(mail.stop_sending(reader(&me), id).await?))
 }
@@ -379,6 +384,11 @@ async fn detach(State(mail): State<Mail>, me: SignedIn, Path((id, index)): Path<
     Ok(Json(mail.detach(reader(&me), id, index).await?))
 }
 
+/// What somebody had set up in another hub.
+async fn bring(State(mail): State<Mail>, me: SignedIn, Body(copy): Body<MailCopy>) -> Reply<BroughtMail> {
+    Ok(Json(mail.bring(reader(&me), copy).await?))
+}
+
 async fn labels(State(mail): State<Mail>, me: SignedIn) -> Reply<Vec<Label>> {
     Ok(Json(mail.labels(reader(&me)).await?))
 }
@@ -396,9 +406,8 @@ async fn change_label(
     Ok(Json(mail.change_label(reader(&me), id, &new).await?))
 }
 
-async fn remove_label(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Done {
-    mail.remove_label(reader(&me), id).await?;
-    Ok(StatusCode::NO_CONTENT)
+async fn remove_label(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    Ok(Json(DeletedBy { change: mail.remove_label(reader(&me), id).await? }))
 }
 
 async fn rules(State(mail): State<Mail>, me: SignedIn) -> Reply<Vec<Rule>> {
@@ -422,9 +431,8 @@ async fn change_rule(
     Ok(Json(mail.change_rule(reader(&me), id, &details).await?))
 }
 
-async fn remove_rule(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Done {
-    mail.remove_rule(reader(&me), id).await?;
-    Ok(StatusCode::NO_CONTENT)
+async fn remove_rule(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    Ok(Json(DeletedBy { change: mail.remove_rule(reader(&me), id).await? }))
 }
 
 async fn subscriptions(State(mail): State<Mail>, me: SignedIn) -> Reply<Vec<Subscription>> {
@@ -453,7 +461,6 @@ async fn change_template(
     Ok(Json(mail.save_template(reader(&me), Some(id), &content).await?))
 }
 
-async fn remove_template(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Done {
-    mail.remove_template(reader(&me), id).await?;
-    Ok(StatusCode::NO_CONTENT)
+async fn remove_template(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<DeletedBy> {
+    Ok(Json(DeletedBy { change: mail.remove_template(reader(&me), id).await? }))
 }

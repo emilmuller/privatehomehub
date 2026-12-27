@@ -71,6 +71,7 @@ impl Window {
             busy: false,
             status: EventStatus::Confirmed,
             people: vec![],
+            guests: vec![],
             reminders: vec![],
             meeting: None,
         })
@@ -145,6 +146,11 @@ pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &Ag
         let store = stores.of(audience)?;
         stored_events(store, &calendars, &window, &mut agenda).await?;
         agenda.problems.extend(store.out_of_date(&calendars).await?);
+    }
+    let ids: HashSet<Uuid> = agenda.occurrences.iter().filter_map(|occurrence| occurrence.event).collect();
+    let guests = stores.guests(&ids.into_iter().collect::<Vec<_>>()).await?;
+    for occurrence in &mut agenda.occurrences {
+        occurrence.guests = occurrence.event.and_then(|event| guests.get(&event).cloned()).unwrap_or_default();
     }
     // Marks stay in the order their calendar gave them, so that they stand in the same place on every day.
     let name = |of: &Occurrence| {
@@ -239,6 +245,7 @@ fn occurrence(row: &Row, happening: Happening) -> Occurrence {
         busy: row.busy,
         status: row.status,
         people: row.people.clone(),
+        guests: vec![],
         reminders: row.reminders.clone(),
         meeting: row.meeting,
     }
@@ -284,6 +291,7 @@ fn provided(calendar: Uuid, found: Provided, window: &Window) -> Option<Occurren
         busy: false,
         status: EventStatus::Confirmed,
         people: found.people.into_iter().map(|person| Participant { person, reply: Reply::Yes }).collect(),
+        guests: vec![],
         reminders: vec![],
         meeting: None,
     })

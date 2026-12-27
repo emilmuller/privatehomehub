@@ -1,0 +1,30 @@
+[package]
+name = "hub-attachments"
+description = "What is attached to anything in the hub, for whoever can see both"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+futures.workspace = true
+hub-changes.workspace = true
+hub-home.workspace = true
+hub-index.workspace = true
+hub-live.workspace = true
+hub-migrations.workspace = true
+hub-protocol.workspace = true
+hub-web.workspace = true
+jiff.workspace = true
+jiff-sqlx.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

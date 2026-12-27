@@ -14,7 +14,7 @@ use hub_client::protocol::screens::Screen;
 use hub_ui::{Icon, Toolbar, screen};
 use uuid::Uuid;
 
-pub use hub_elements_ui::{SCREEN, Screens, Whereabouts, icon};
+pub use hub_elements_ui::{Brought, ProgramWidget, SCREEN, Screens, icon};
 pub use ours::section_thing;
 pub use page::ScreenPage;
 

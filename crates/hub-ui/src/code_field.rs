@@ -7,10 +7,7 @@ use gpui_kit::{
     Window, div, px,
 };
 
-use crate::{
-    ActiveStyle, Icon, StyledText,
-    motion::{Late, Rise, Warm, blend},
-};
+use crate::{ActiveStyle, Icon, StyledText, focus::field_ring, motion::Late};
 
 const BOX: (Pixels, Pixels) = (px(54.), px(62.));
 
@@ -59,12 +56,12 @@ impl RenderOnce for CodeField {
             let is_next = is_focused && at == filled.min(len - 1);
             let id = ElementId::from((SharedString::from(format!("digit-{id}")), at));
             let radius = style.metrics.control_radius;
-            let (rest, lit) = ((c.field, c.field_edge), (c.field_focused, line));
+            let is_lit = is_next || failed;
+            let (ground, edge) = if is_lit { (c.field_focused, line) } else { (c.field, c.field_edge) };
             let inside = if at < filled {
-                let dot = div().size(px(12.)).rounded_full().bg(c.text);
-                Some(dot.rise_for(Duration::from_millis(90), 3., ("dot", at), 0).into_any_element())
+                Some(div().size(px(12.)).rounded_full().bg(c.text))
             } else {
-                (is_next && blinks).then(|| div().w(px(1.5)).h(px(24.)).bg(c.accent).into_any_element())
+                (is_next && blinks).then(|| div().w(px(1.5)).h(px(24.)).bg(c.accent))
             };
             div()
                 .relative()
@@ -75,20 +72,10 @@ impl RenderOnce for CodeField {
                 .h(BOX.1)
                 .rounded(radius)
                 .border_1()
+                .bg(ground)
+                .border_color(edge)
                 .children(inside)
-                .warm(&id, is_next || failed, move |this, t| {
-                    let spill = px(3.5 * t);
-                    this.bg(blend(rest.0, lit.0, t)).border_color(blend(rest.1, lit.1, t)).when(t > 0.01, |this| {
-                        this.child(
-                            div()
-                                .absolute()
-                                .inset(-spill - px(1.))
-                                .rounded(radius + spill)
-                                .border(spill)
-                                .border_color(line.opacity(0.24 * t)),
-                        )
-                    })
-                })
+                .children(is_lit.then(|| field_ring(id, radius, line)))
         });
         let boxes = div().flex().gap(px(10.)).children(boxes);
         let boxes = match self.wrong {

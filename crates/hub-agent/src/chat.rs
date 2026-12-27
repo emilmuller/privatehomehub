@@ -6,32 +6,33 @@
 //! What the AI remembers of a chat belongs to exactly the people who were in it. When somebody joins, the chat gets a
 //! new [`Room::memory`] and the AI starts afresh, so it cannot tell them what was said before they came.
 
-use std::sync::{Arc, RwLock};
+use std::{borrow::Cow, sync::Arc};
 
 use anyhow::Context;
+use hub_ai::Message;
+use hub_home::Asking;
 use hub_index::Audience;
 use hub_protocol::{
     activity::ModelRequest,
-    ai::{AiEvent, AiUse, Answer, ChatAnswer, ChatStep, Content, ConversationKind, WaitsFor},
+    ai::{AiEffort, AiEvent, AiInChat, AiUse, Answer, ChatAnswer, ChatStep, Content, Conversation, ConversationKind},
     screens::{Look, Touch},
 };
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
+use parking_lot::RwLock;
 use sqlx::FromRow;
-use tokio::sync::{
-    Notify,
-    broadcast::{self, error::RecvError},
-};
+use tokio::sync::broadcast::{self, error::RecvError};
 use uuid::Uuid;
 
 use crate::{
     Agents, AskError,
-    account::{Account, WorksFor, lock},
+    account::{Account, WorksFor},
     answer::{self, Composer},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk},
     clock, context,
     journal::Occasion,
     secrecy::Secrecy,
+    settings::Wishes,
     spending::what_for,
     standins::Candidate,
     tools,
@@ -52,6 +53,26 @@ pub struct Room {
     pub others: Vec<OtherAi>,
     /// Whether everybody with an account at home is in it. Then nothing said there is a secret at home.
     pub is_whole_home: bool,
+    /// The group at home whose chat it is. The AI gets to what the group has, as long as nobody else is in the chat.
+    pub group: Option<Uuid>,
+    pub wish: RoomWish,
+}
+
+/// Which model the people in a chat want the AI to use there. It does not change when somebody joins.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoomWish {
+    /// One of those that the home has set up. None for the one that it uses in chats.
+    pub model: Option<String>,
+    /// Whether that one ran at home when somebody chose it. Nothing that is said there goes anywhere else then, also when
+    /// the home does not have the model any more.
+    pub at_home: bool,
+    pub effort: Option<AiEffort>,
+}
+
+impl From<RoomWish> for Wishes {
+    fn from(RoomWish { model, at_home, effort }: RoomWish) -> Self {
+        Self { model, effort, stays: at_home, ..Self::default() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,8 +151,6 @@ pub struct Chat {
     spoken: broadcast::Sender<Spoken>,
     /// Only one answer at a time.
     turn: tokio::sync::Mutex<()>,
-    /// Somebody has said something.
-    news: Notify,
 }
 
 /// How the AI says that it says nothing.
@@ -186,11 +205,11 @@ nobody answered the question.";
 impl Chat {
     fn new(room: Room, spoken: broadcast::Sender<Spoken>) -> Arc<Self> {
         let has_guests = room.has_guests();
-        Arc::new(Self { room: RwLock::new(room), has_guests, spoken, turn: Default::default(), news: Notify::new() })
+        Arc::new(Self { room: RwLock::new(room), has_guests, spoken, turn: Default::default() })
     }
 
     pub fn room(&self) -> Room {
-        self.room.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.room.read().clone()
     }
 
     /// Who is in it, with `None` for somebody this home does not know.
@@ -198,8 +217,24 @@ impl Chat {
         self.room().people.iter().map(|member| member.person.filter(|_| !member.is_guest)).collect()
     }
 
+    /// The person behind an account of this home that is in it.
+    pub fn person_of(&self, account: Uuid) -> Option<Uuid> {
+        self.room().people.iter().find(|member| member.account == Some(account))?.person
+    }
+
     pub fn has_guests(&self) -> bool {
         self.has_guests
+    }
+
+    /// See [`Room::group`].
+    pub fn group(&self) -> Option<Uuid> {
+        self.room().group.filter(|_| !self.has_guests)
+    }
+
+    /// Whether all of these people are here.
+    pub fn has_all(&self, people: &[Uuid]) -> bool {
+        let here = self.people();
+        people.iter().all(|person| here.contains(&Some(*person)))
     }
 
     /// The way people read about it.
@@ -213,7 +248,7 @@ impl Chat {
     }
 
     pub fn is_whole_home(&self) -> bool {
-        self.has_guests || self.room.read().unwrap_or_else(|e| e.into_inner()).is_whole_home
+        self.has_guests || self.room.read().is_whole_home
     }
 
     /// Whether somebody is there to pass on the answer. Not after the hub was switched off in the middle of one.
@@ -233,11 +268,6 @@ impl Chat {
             .replace("{chat}", &room.name.map(|name| format!(" named “{name}”")).unwrap_or_default())
             .replace("{you}", &room.ai_name)
             .replace("{members}", &members.collect::<Vec<_>>().join(", "))
-    }
-
-    /// Waits until there is something new to look at.
-    pub async fn somebody_spoke(&self) {
-        self.news.notified().await;
     }
 
     /// Says something when nobody waits for an answer.
@@ -264,7 +294,7 @@ impl Agents {
         for said in &said {
             write_down(&account, said).await?;
         }
-        chat.news.notify_one();
+        account.somebody_spoke.notify_one();
         let words: Vec<&Said> = said.iter().filter(|said| said.kind == Kind::Words).collect();
         if words.is_empty() {
             return Ok(None);
@@ -299,7 +329,8 @@ impl Agents {
         };
         let asks = match outcome {
             Outcome::Done(_) => None,
-            Outcome::Asks(question) => Some(question),
+            Outcome::Asks(calls) => Some(calls.iter().find_map(question).unwrap_or_default()),
+            Outcome::Failed(problem) => anyhow::bail!("{problem}"),
         };
         let answer = composer.finish(asks).await?;
         if let Some(answer) = &answer {
@@ -311,6 +342,19 @@ impl Agents {
     /// What the AI says in chats when nobody has just written something, such as reminders.
     pub fn spoken(&self) -> broadcast::Receiver<Spoken> {
         self.0.spoken.subscribe()
+    }
+
+    /// Which models work in a chat where people wish for this, and what there is to choose from.
+    pub fn models_in_room(&self, wish: &RoomWish) -> AiInChat {
+        self.0.shared.settings.in_chat(&wish.clone().into())
+    }
+
+    /// The people in this chat have chosen another model, which the AI there uses from its next step on.
+    pub async fn wish_changed(&self, room: Room) -> anyhow::Result<()> {
+        if self.0.books.is_there(room.memory).await? {
+            self.chat_account(room).await?.go_on().await?;
+        }
+        Ok(())
     }
 
     /// Goes on with what the AI has planned in these chats. For when the hub starts.
@@ -332,14 +376,20 @@ impl Agents {
     /// in any more, and for an account that is deleted, by its id: all that is in their databases, and what the index has
     /// of it.
     pub async fn forget_all_of(&self, memory: Uuid) -> anyhow::Result<()> {
-        let account = lock(&self.0.accounts).remove(&memory);
+        let account = self.0.accounts.lock().remove(&memory);
         if let Some(account) = account.as_ref().and_then(|cell| cell.get()) {
             account.stop().await;
+        }
+        self.0.shared.own.forget(memory)?;
+        self.0.shared.lending.forget(memory)?;
+        if let Some(workroom) = self.0.shared.workroom.clone() {
+            tokio::task::spawn_blocking(move || workroom.forget(memory)).await??;
         }
         self.0.books.remove(memory).await?;
         self.0.private_homes.remove(memory).await?;
         self.0.shared.wikis.remove(memory).await?;
-        self.0.shared.index.forget(Audience::Own(memory)).await
+        self.0.shared.index.forget(Audience::Own(memory)).await;
+        Ok(())
     }
 
     /// What went into a step of an answer in this chat and what came out. Whoever calls this has made sure that the
@@ -362,18 +412,19 @@ impl Agents {
     }
 
     /// Shows a piece of an answer in this chat as it is now, after doing something with it if there is something to do.
-    /// `by` is the person who does.
+    /// `by` is who does, with their own account.
     pub async fn touch_in_room(
         &self,
         memory: Uuid,
         call: &str,
         touch: Touch,
-        by: Uuid,
+        by: Asking,
     ) -> Result<Option<Look>, TouchError> {
         let Some((account, talk)) = self.open_room(memory).await? else { return Ok(None) };
-        let input = account.books.call_input(talk, tools::SHOW, call).await.map_err(anyhow::Error::from)?;
-        let Some(input) = input else { return Ok(None) };
-        Ok(tools::touch(&account, &input, touch, Some(by)).await?)
+        let shown = account.books.call_and_extras(talk, tools::SHOW, call).await.map_err(anyhow::Error::from)?;
+        let Some((input, extras)) = shown else { return Ok(None) };
+        let by = self.account(by.user, by.person).await?;
+        Ok(tools::touch(&account, (talk, call, &input), &extras.elements, touch, Some(by)).await?)
     }
 
     /// What the AI wrote in this chat while it worked elsewhere. Otherwise it would not know its own words there.
@@ -386,7 +437,7 @@ impl Agents {
 
     /// Only chats that the AI follows since the hub was started. It does so from the start in all that it knows.
     async fn open_room(&self, memory: Uuid) -> anyhow::Result<Option<(Arc<Account>, Uuid)>> {
-        let cell = lock(&self.0.accounts).get(&memory).cloned();
+        let cell = self.0.accounts.lock().get(&memory).cloned();
         let Some(account) = cell.and_then(|cell| cell.get().cloned()) else { return Ok(None) };
         let Some(chat) = account.chat().cloned() else { return Ok(None) };
         let talk = talk(&account, &chat).await?.shown.id;
@@ -397,18 +448,18 @@ impl Agents {
         anyhow::ensure!(!self.0.shared.is_stopping(), "the hub is being switched off");
         let memory = room.memory;
         let has_guests = room.has_guests();
-        let cell = lock(&self.0.accounts).entry(memory).or_default().clone();
+        let cell = self.0.accounts.lock().entry(memory).or_default().clone();
         if let Some(account) = cell.get() {
             let chat = account.chat().context("this id belongs to a person")?;
             if chat.has_guests == has_guests {
-                *chat.room.write().unwrap_or_else(|e| e.into_inner()) = room;
+                *chat.room.write() = room;
                 return Ok(account.clone());
             }
             // It has to be connected to something else from now on.
             account.stop().await;
-            lock(&self.0.accounts).remove(&memory);
+            self.0.accounts.lock().remove(&memory);
         }
-        let cell = lock(&self.0.accounts).entry(memory).or_default().clone();
+        let cell = self.0.accounts.lock().entry(memory).or_default().clone();
         let chat = || WorksFor::Chat(Chat::new(room, self.0.spoken.clone()));
         Ok(cell.get_or_try_init(|| self.open(memory, chat())).await?.clone())
     }
@@ -437,7 +488,7 @@ async fn talk(account: &Account, chat: &Chat) -> anyhow::Result<Talk> {
             }
             talk
         }
-        None => books.new_talk(ConversationKind::Chat, None, "The chat", None, None, &is_private.into()).await?,
+        None => books.new_talk(ConversationKind::Chat, "The chat", None, None, &is_private.into()).await?,
     })
 }
 
@@ -517,6 +568,10 @@ async fn should_speak(account: &Account, chat: &Chat, said: &[Said]) -> anyhow::
     let recent = lines(&recent, &format!("{name} (the AI)"), &clock::zone(&account.time_zone().await?));
     let data = match chat.has_guests {
         true => "It knows only what was said here.",
+        false if !account.groups.all().is_empty() => {
+            "It has the shared data of the family and of the group that this chat belongs to: calendars, people, \
+             birthdays, photos, files, lists and more."
+        }
         false => "It has the family's shared data: calendar, people, birthdays, photos, files, lists and more.",
     };
     let others = if chat.room().others.is_empty() { "" } else { AFTER_OTHERS };
@@ -593,6 +648,21 @@ pub(crate) async fn ask_small(
     Ok(ask(account, &line, job, occasion, instructions, question).await?.to_lowercase())
 }
 
+/// The same about what goes on in a conversation. What stays with an AI at home there is not shown to another one for this.
+pub(crate) async fn ask_beside(
+    account: &Account,
+    talk: &Conversation,
+    job: &'static str,
+    title: &'static str,
+    instructions: &str,
+    question: String,
+) -> anyhow::Result<String> {
+    let what = Some(what_for(job)).filter(|what| what.is_small()).unwrap_or(AiUse::Small);
+    let line = account.line_in(talk, what).await?;
+    let occasion = account.part_of(talk, title);
+    Ok(ask(account, &line, job, &occasion, instructions, question).await?.to_lowercase())
+}
+
 /// A few words from the first of these that answers.
 pub(crate) async fn ask(
     account: &Account,
@@ -602,22 +672,22 @@ pub(crate) async fn ask(
     instructions: &str,
     question: String,
 ) -> anyhow::Result<String> {
-    Ok(account.hub.few_words(line, job, occasion, instructions, question).await?)
+    Ok(account.hub.few_words(line, job, occasion, instructions, Message::user(question)).await?)
 }
 
 /// The call that waits for a permission from the chat.
 async fn waiting(account: &Account, talk: &Talk) -> anyhow::Result<Option<StoredCall>> {
     let calls = account.books.calls(talk.shown.id).await?;
-    Ok(calls.into_iter().find(|call| call.state == CallState::Waiting && call.answer.is_none()))
+    Ok(calls.into_iter().find(is_asking))
 }
 
-fn question(call: &StoredCall) -> Option<String> {
-    match call.waits_for.as_ref()? {
-        WaitsFor::Approval { question, .. } | WaitsFor::Question { question, .. } => Some(question.clone()),
-        WaitsFor::Preview { summary, .. } => Some(summary.clone()),
-        WaitsFor::TakeOver { what, .. } => Some(what.clone()),
-        WaitsFor::Computer { .. } => None,
-    }
+/// Whether somebody has to say something about it, and has not yet.
+fn is_asking(call: &StoredCall) -> bool {
+    call.state == CallState::Waiting && call.answer.is_none() && question(call).is_some()
+}
+
+pub fn question(call: &StoredCall) -> Option<String> {
+    call.waits_for.as_ref()?.asks().map(Cow::into_owned)
 }
 
 async fn answer_to(account: &Account, call: &StoredCall, said: &[&Said]) -> anyhow::Result<Option<Answer>> {
@@ -625,7 +695,9 @@ async fn answer_to(account: &Account, call: &StoredCall, said: &[&Said]) -> anyh
     let written = written.join("\n");
     let asked = question(call).unwrap_or_default();
     let ask = format!("<question>\n{asked}\n</question>\n\n<answers>\n{written}\n</answers>\n\nYes, no or other?");
-    let occasion = account.occasion(format!("answer:{}", call.conversation), "Read the answer to a question in a chat");
+    let occasion = account
+        .occasion(format!("answer:{}", call.conversation), "Read the answer to a question in a chat")
+        .because("The assistant asked something there");
     let answer = ask_small(account, "whether it is a yes", &occasion, IS_IT_A_YES, ask).await?;
     Ok(match answer.trim_matches(|c: char| !c.is_alphabetic()) {
         "yes" => Some(Answer::AllowOnce),
@@ -638,8 +710,34 @@ async fn answer_to(account: &Account, call: &StoredCall, said: &[&Said]) -> anyh
 pub enum Outcome {
     /// What the AI said last.
     Done(String),
-    /// It waits for an answer to this.
-    Asks(String),
+    /// It waits for an answer to these.
+    Asks(Vec<StoredCall>),
+    /// This went wrong.
+    Failed(String),
+}
+
+/// How the work on a conversation ended. None as long as the AI is on it.
+pub async fn outcome(account: &Account, id: Uuid) -> anyhow::Result<Option<Outcome>> {
+    // First how far it is and then what is there, because questions are written down before anybody waits for them.
+    let run = account.books.run(id).await?;
+    let look = account.books.look_at(id).await?.context("the conversation is gone")?;
+    match run {
+        Some(run) if run.is_waiting() => {
+            let asks = look.calls.into_iter().filter(is_asking).collect::<Vec<_>>();
+            // Otherwise it goes on in a moment, or a computer is still at it.
+            return Ok((!asks.is_empty()).then_some(Outcome::Asks(asks)));
+        }
+        Some(_) => return Ok(None),
+        None if !look.letters.is_empty() => return Ok(None),
+        None => {}
+    }
+    if let Some(problem) = look.talk.shown.problem {
+        return Ok(Some(Outcome::Failed(problem)));
+    }
+    Ok(Some(Outcome::Done(match context::last_said(&look.path) {
+        Some(Body::Ai { reply, .. }) => reply.text(),
+        _ => String::new(),
+    })))
 }
 
 /// Lets the AI work on a conversation and waits until there is nothing left to do.
@@ -648,30 +746,14 @@ pub async fn finished(account: &Arc<Account>, id: Uuid) -> anyhow::Result<Outcom
     account.nudge(id);
     loop {
         match events.recv().await {
-            Ok(event) if matches!(&event.event, AiEvent::Conversation { conversation } if conversation.id == id) => {}
+            Ok(event) if matches!(&event, AiEvent::Conversation { conversation } if conversation.id == id) => {}
             Err(RecvError::Lagged(_)) => {}
             Err(RecvError::Closed) => anyhow::bail!("the hub is being switched off"),
             Ok(_) => continue,
         }
-        // First how far it is and then what is there, because questions are written down before anybody waits for them.
-        let run = account.books.run(id).await?;
-        let look = account.books.look_at(id).await?.context("the conversation is gone")?;
-        match run {
-            Some(run) if run.is_waiting() => {
-                let mut waiting = look.calls.iter().filter(|call| call.state == CallState::Waiting);
-                return Ok(Outcome::Asks(waiting.find_map(question).unwrap_or_default()));
-            }
-            Some(_) => continue,
-            None if !look.letters.is_empty() => continue,
-            None => {}
+        if let Some(outcome) = outcome(account, id).await? {
+            return Ok(outcome);
         }
-        if let Some(problem) = look.talk.shown.problem {
-            anyhow::bail!("{problem}");
-        }
-        return Ok(Outcome::Done(match context::last_said(&look.path) {
-            Some(Body::Ai { reply, .. }) => reply.text(),
-            _ => String::new(),
-        }));
     }
 }
 

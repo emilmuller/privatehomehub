@@ -21,15 +21,14 @@ pub enum Wanted {
 pub struct Clean {
     /// Without echo, for a computer that listens. Taking out noise makes it harder for them to understand.
     pub plain: Frame,
-    /// Without echo and noise and with even volume, for people. One piece later than `plain`.
+    /// Without echo and noise and with even volume, for people. One piece later than `plain`, once there is a filter.
     pub voice: Frame,
-    /// How many decibels the voice is louder than the noise, from -15 to 35.
-    pub clearness: f32,
 }
 
 pub struct Cleaner {
     echo: AudioProcessing,
-    noise: Noise,
+    /// Not every computer has it from the beginning.
+    noise: Option<Noise>,
     volume: AudioProcessing,
     pub wanted: Wanted,
 }
@@ -71,10 +70,10 @@ fn failed(error: impl std::fmt::Debug) -> SoundError {
 }
 
 impl Cleaner {
-    pub fn new() -> Result<Self> {
-        Ok(Self {
+    pub fn new() -> Self {
+        Self {
             echo: without_echo(),
-            noise: Noise::new()?,
+            noise: None,
             volume: builder(Config {
                 gain_controller2: Some(GainController2 {
                     adaptive_digital: Some(AdaptiveDigital { initial_gain_db: 6., ..AdaptiveDigital::default() }),
@@ -84,7 +83,12 @@ impl Cleaner {
             })
             .build(),
             wanted: Wanted::default(),
-        })
+        }
+    }
+
+    /// Takes out noise from now on.
+    pub fn filter_with(&mut self, noise: Noise) {
+        self.noise = Some(noise);
     }
 
     /// Everything the speakers play has to come through here before the microphone hears it, also what other programs
@@ -98,7 +102,9 @@ impl Cleaner {
         let mut plain = SILENCE;
         self.echo.process_capture_f32(&[microphone], &mut [&mut plain]).map_err(failed)?;
         let mut quiet = plain;
-        let clearness = self.noise.filter(&mut quiet)?;
+        if let Some(noise) = &mut self.noise {
+            noise.filter(&mut quiet)?;
+        }
         let voice = match self.wanted {
             Wanted::Voices => {
                 let mut voice = SILENCE;
@@ -107,12 +113,14 @@ impl Cleaner {
             }
             Wanted::Everything => plain,
         };
-        Ok(Clean { plain, voice, clearness })
+        Ok(Clean { plain, voice })
     }
 
     /// The microphone or the speakers are other ones now.
     pub fn forget(&mut self) {
-        self.noise.forget();
+        if let Some(noise) = &mut self.noise {
+            noise.forget();
+        }
         self.echo = without_echo();
     }
 }

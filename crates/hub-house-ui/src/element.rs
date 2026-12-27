@@ -2,12 +2,10 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, Context, Entity, SharedString, Window, div, px};
-use hub_client::protocol::{
-    house::{Device, DeviceKind},
-    screens::Part,
-};
+use hub_client::protocol::{house::DeviceKind, screens::Part};
 use hub_elements_ui::Live;
 use hub_ui::{ActiveStyle, StyledText, progress_ring};
+use hub_views::house::find;
 use uuid::Uuid;
 
 use crate::{state::House, tile::Tiles};
@@ -30,29 +28,10 @@ struct Shown {
     title: Option<SharedString>,
 }
 
-impl Shown {
-    /// Those that were asked for by name, in that order. Otherwise all that fit and are worth seeing.
-    fn find(&self, all: Vec<Device>) -> Vec<Device> {
-        if !self.ids.is_empty() {
-            return self.ids.iter().filter_map(|id| all.iter().find(|device| device.id == *id).cloned()).collect();
-        }
-        let fits = |device: &Device| {
-            let room = device.room.as_deref().unwrap_or_default();
-            self.room.as_ref().is_none_or(|wanted| wanted.eq_ignore_ascii_case(room))
-                && self.kind.is_none_or(|kind| kind == device.kind)
-                && !device.hidden
-                && !device.minor
-        };
-        let mut found: Vec<Device> = all.into_iter().filter(fits).collect();
-        found.sort_by_key(|device| (device.kind, device.name.to_lowercase()));
-        found
-    }
-}
-
 impl Render for Shown {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let found = self.house.read(cx).devices().map(|all| self.find(all));
+        let found = self.house.read(cx).devices().map(|all| find(&all, &self.ids, self.room.as_deref(), self.kind));
         let shown = match found {
             None => progress_ring("loading", px(24.), cx).into_any_element(),
             Some(found) if found.is_empty() => div()

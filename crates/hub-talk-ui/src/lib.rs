@@ -5,8 +5,6 @@
 //! A [`Listener`] tells people what others said, wherever they are.
 
 mod listen;
-mod pending;
-mod words;
 
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
@@ -15,28 +13,28 @@ use gpui_kit::{
     SharedString, Subscription, Window, canvas, div, point, px,
 };
 use hub_app::{
-    Account, failure, half_written, keep_half_written, online,
+    Account, AskHub, can_restore, failure, half_written, keep_half_written, online,
     words::{ago, capital},
 };
 use hub_client::{
     Topic,
-    protocol::{Comment, Talk, Who},
+    protocol::{Comment, Talk, Who, changes::DeletedBy},
 };
 use hub_elements_ui::written::Writings;
+use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, Nearby, PickedEmoji, Reachable, StyledText, Sure, flyout,
-    go_on_with, smooth, well,
+    ActiveStyle, Avatar, Button, Cheer, EmojiPicker, Icon, Link, Nearby, PickedEmoji, Reachable, StyledText, cheer,
+    flyout, go_on_with, in_order, motion::pop, smooth, well,
 };
 use jiff::Timestamp;
-use std::{
-    collections::HashSet,
-    time::{Duration, Instant},
-};
+use std::{collections::HashSet, rc::Rc, time::Duration};
 use uuid::Uuid;
 
+use hub_views::{
+    pending::Pending,
+    who::{homes_in_words, lovers},
+};
 pub use listen::Listener;
-use pending::Pending;
-use words::{homes_in_words, lovers};
 
 /// Half as high as the field with one line, so that its ends are round.
 const RADIUS: Pixels = px(18.);
@@ -44,6 +42,9 @@ const RADIUS: Pixels = px(18.);
 const SPACE: (Pixels, Pixels) = (px(10.), px(8.));
 /// This many comments stand under a post, and the earlier ones behind a click.
 const SHOWN: usize = 3;
+
+/// Draws what belongs to the comment with this id.
+type Below = Rc<dyn Fn(Uuid, &App) -> Vec<AnyElement>>;
 
 pub struct Conversation {
     about: Option<Topic>,
@@ -58,6 +59,8 @@ pub struct Conversation {
     earlier: HashSet<Uuid>,
     entry: Entity<TextareaState>,
     writings: Writings,
+    /// What stands below a comment, see [`Conversation::with_below`].
+    below: Option<Below>,
     /// Made when somebody wants one, because there is a conversation under every post.
     emoji: Option<(Entity<EmojiPicker>, Subscription)>,
     /// Counts how often somebody gave a heart here, which makes it beat.
@@ -91,6 +94,7 @@ impl Conversation {
             earlier: HashSet::new(),
             entry,
             writings: Writings::small(),
+            below: None,
             emoji: None,
             beats: 0,
             trouble: None,
@@ -110,6 +114,12 @@ impl Conversation {
     /// Shows every comment from the start.
     pub fn whole(mut self) -> Self {
         self.is_whole = true;
+        self
+    }
+
+    /// For a page that knows more about a comment, such as what the wiki remembers of it. It says when that changes.
+    pub fn with_below(mut self, draw: impl Fn(Uuid, &App) -> Vec<AnyElement> + 'static) -> Self {
+        self.below = Some(Rc::new(draw));
         self
     }
 
@@ -159,14 +169,10 @@ impl Conversation {
         self.trouble = None;
         let number = self.pending.set_heart(on);
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.set_heart(about, on).await });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            this.update(cx, |this, cx| {
-                this.pending.heart_answered(number, answer.is_ok());
-                this.trouble = answer.err().map(|error| failure(&error, cx));
-                cx.notify();
-            })
+        cx.ask(async move { session.set_heart(about, on).await }, move |this, answer, cx| {
+            this.pending.heart_answered(number, answer.is_ok());
+            this.trouble = answer.err().map(|error| failure(&error, cx));
+            cx.notify();
         })
         .detach();
         cx.notify();
@@ -228,19 +234,6 @@ impl Conversation {
         cx.notify();
     }
 
-    /// `author` is who wrote it, if that is somebody else.
-    fn ask_to_delete(comment: Uuid, author: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        let title = match author {
-            Some(author) => format!("Delete {author}'s comment?"),
-            None => "Delete comment?".to_owned(),
-        };
-        let this = cx.weak_entity();
-        let delete = move |cx: &mut App| {
-            let _ = this.update(cx, |this, cx| this.take_back(comment, cx));
-        };
-        Sure::ask(title, "This can't be undone.", "Delete", "Cancel", delete, window, cx);
-    }
-
     fn take_back(&mut self, comment: Uuid, cx: &mut Context<Self>) {
         let Some(about) = self.about else { return };
         self.pending.take_back(comment);
@@ -249,6 +242,9 @@ impl Conversation {
         let answer = online(cx, async move { session.remove_comment(about, comment).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
+            if let Ok(DeletedBy { change }) = answer {
+                cx.update(|cx| can_restore("Comment deleted", change, cx));
+            }
             this.update(cx, |this, cx| {
                 this.pending.taken_back(comment, answer.is_ok());
                 this.trouble = answer.err().map(|error| failure(&error, cx));
@@ -292,26 +288,27 @@ impl Conversation {
 
     /// The heart with who gave one. All of it can be pressed.
     fn heart(&self, cx: &mut Context<Self>) -> AnyElement {
-        const BEAT: Duration = Duration::from_millis(320);
+        const BEAT: Duration = Duration::from_millis(420);
         let style = cx.style();
         let c = &style.colors;
         let hearts = self.hearts(cx);
         let is_loved = self.is_loved(cx);
-        let icon = match hearts.is_empty() {
-            true => Icon::Heart.size(px(16.)).plain().text_color(c.text_secondary).into_any_element(),
-            false => Icon::Loved.size(px(16.)).painted().into_any_element(),
-        };
-        let icon = div().flex().flex_none().items_center().justify_center().size(px(20.)).child(icon);
+        let loved = move |size: Pixels| Icon::Loved.size(size).painted();
+        let icon = div().flex().flex_none().items_center().justify_center().size(px(20.));
         let icon = match self.beats {
-            0 => icon.into_any_element(),
+            _ if hearts.is_empty() => {
+                icon.child(Icon::Heart.size(px(16.)).plain().text_color(c.text_secondary)).into_any_element()
+            }
+            0 => icon.child(loved(px(16.))).into_any_element(),
+            _ if !is_loved => icon.child(loved(px(16.))).into_any_element(),
             beats => icon
-                .with_animation(("beat", beats), Animation::new(BEAT), |this, t| {
-                    // Up a little and back down, once.
-                    let lift = (t * std::f32::consts::PI).sin() * (1. - t);
-                    this.relative().top(px(-7. * lift))
+                .with_animation(("beat", beats), Animation::new(BEAT), move |this, t| {
+                    this.child(loved(px(16. * pop(t))))
                 })
                 .into_any_element(),
         };
+        let cheers = cheer(Cheer::Hearts, if is_loved { self.beats } else { 0 }, px(20.));
+        let icon = div().relative().flex_none().child(icon).children(cheers);
         let words = if hearts.is_empty() { "Like".to_owned() } else { lovers(&hearts, my_id(cx)) };
         div()
             .flex()
@@ -341,7 +338,6 @@ impl Conversation {
 
     fn comment(&mut self, comment: &Comment, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let c = style.colors.clone();
         let Comment { id, author, text, at, removable, waits } = comment;
         let id = *id;
         let when = if *waits { "will be sent when their home is online".to_owned() } else { ago(*at) };
@@ -349,8 +345,11 @@ impl Conversation {
             Some(home) => format!("{home} · {when}"),
             None => when,
         };
-        let is_mine = author.id == my_id(cx);
-        let words = self.writings.draw(id.as_u64_pair().1, text, c.text, false, cx);
+        let words = self.writings.draw(id.as_u64_pair().1, text, cx);
+        let below = self.below.as_ref().map(|draw| {
+            let lines = draw(id, cx).into_iter().map(|line| div().pt(px(6.)).child(line));
+            smooth("below").children(lines)
+        });
         div()
             .id(id)
             .group("comment")
@@ -371,13 +370,13 @@ impl Conversation {
                             .child(div().text_strong(&style).child(author.name.clone()))
                             .child(div().text_caption(&style).child(capital(&when))),
                     )
-                    .child(words),
+                    .child(words)
+                    .children(below),
             )
             .when(*removable, |this| {
-                let author = (!is_mine).then(|| author.name.clone());
-                let delete = Button::icon_only("delete", Icon::Delete, "Delete").small().on_click(
-                    cx.listener(move |_, _, window, cx| Self::ask_to_delete(id, author.as_deref(), window, cx)),
-                );
+                let delete = Button::icon_only("delete", Icon::Delete, "Delete")
+                    .small()
+                    .on_click(cx.listener(move |this, _, _, cx| this.take_back(id, cx)));
                 this.child(div().flex_none().self_start().child(Nearby::new("tools", "comment").child(delete)))
             })
             .into_any_element()
@@ -404,9 +403,8 @@ impl Conversation {
         let emoji = flyout(
             "emoji",
             Button::icon_only("emoji-button", Icon::Named("react"), "Emoji"),
-            Anchor::BottomRight,
+            Anchor::BottomCenter,
             move |_, _| div().children(picker.clone()),
-            cx,
         )
         .open(self.emoji.is_some())
         .on_open_change(cx.listener(|this, is_open: &bool, window, cx| this.offer_emoji(*is_open, window, cx)));
@@ -478,7 +476,7 @@ impl Render for Conversation {
             });
             div().flex().py(px(6.)).child(Link::new("earlier", words, unfold))
         });
-        let rows: Vec<AnyElement> = comments.iter().map(|comment| self.comment(comment, cx)).collect();
+        let rows: Vec<_> = comments.iter().map(|comment| (comment.id, self.comment(comment, cx))).collect();
         let homes = Some(&self.talk.homes).filter(|homes| self.is_beside && !homes.is_empty());
         let me = me(cx);
         div()
@@ -488,7 +486,7 @@ impl Render for Conversation {
             .w_full()
             .child(self.eyes(cx))
             .child(self.heart(cx))
-            .child(smooth("said").child(smooth("earlier").children(earlier)).children(rows))
+            .child(smooth("said").child(smooth("earlier").children(earlier)).child(in_order("comments", px(0.), rows)))
             .child(
                 div()
                     .flex()

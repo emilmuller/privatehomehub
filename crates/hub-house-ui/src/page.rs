@@ -3,21 +3,24 @@
 use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, Entity, MouseButton, SharedString, Task, Window, div, px};
-use hub_app::{Account, Hit, Loaded, could_not_load, go_to, keep_in};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, Pixels, Role, SharedString, Task,
+    Window, div, px,
+};
+use hub_app::{Account, CONNECTIONS, Hit, Loaded, could_not_load, go_to, keep_in};
 use hub_client::protocol::house::{Device, DeviceKind};
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, ListKey, ListKeys, Scrolls, Side, StyledText, Toolbar, Turn,
-    high, list_room, motion::Rise, page_width, paper, progress_ring, screen, side, side_heading, side_icon, side_item,
-    side_title, smooth, wide, with_list,
+    ActiveStyle, AfterClick, AppIcon, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, PAGE_EDGE, Picture,
+    Reachable, Scrolls, Side, StyledText, Toolbar, Tools, Turn, cheer, fitting_icon, high, list_room, motion::Appears,
+    page_width, paper, progress_ring, region, screen, side, side_heading, side_icon, side_item, side_title, smooth,
+    wide, with_list,
 };
+use hub_views::house::{self, Note, Room, Weight, notes, rooms};
 
 use crate::{
-    HOUSE, PLUGINS, controls,
-    notes::{Note, Weight, notes, warmth},
+    HOUSE, controls, signs,
     state::{House, act},
     tile::{Tiles, menu},
-    words,
 };
 
 const LIST: &str = "house-rooms-list";
@@ -28,47 +31,6 @@ const WIDEST: f32 = 1180.;
 const BETWEEN: f32 = 28.;
 /// From this many devices without a room on, it is work to sort them.
 const MANY: usize = 4;
-
-/// What stands under each other for one room, or for everything that is in none.
-struct Room<'a> {
-    name: Option<&'a str>,
-    scenes: Vec<&'a Device>,
-    /// What can be used.
-    tiles: Vec<&'a Device>,
-    /// What can only be looked at.
-    readings: Vec<&'a Device>,
-    /// Both, of what nobody looks for.
-    more: Vec<&'a Device>,
-    warmth: Option<(f64, String)>,
-}
-
-/// The room with the most in it first, and what is in none of them at the end.
-fn rooms(all: &[Device], with_hidden: bool) -> Vec<Room<'_>> {
-    let shown: Vec<&Device> = all.iter().filter(|device| with_hidden || !device.hidden).collect();
-    let mut names: Vec<Option<&str>> = shown.iter().map(|device| device.room.as_deref()).collect();
-    names.sort_by_key(|name| (name.is_none(), name.map(str::to_lowercase)));
-    names.dedup();
-    let room = |name: Option<&'_ str>| {
-        let here: Vec<&Device> = shown.iter().copied().filter(|device| device.room.as_deref() == name).collect();
-        let of = |wanted: &dyn Fn(&Device) -> bool| -> Vec<&Device> {
-            let mut some: Vec<&Device> = here.iter().copied().filter(|device| wanted(device)).collect();
-            some.sort_by_key(|device| (device.kind, device.name.to_lowercase()));
-            some
-        };
-        let is_scene = |device: &Device| device.kind == DeviceKind::Scene;
-        Room {
-            scenes: of(&|device| !device.minor && is_scene(device)),
-            tiles: of(&|device| !device.minor && !is_scene(device) && !device.can.is_empty()),
-            readings: of(&|device| !device.minor && !is_scene(device) && device.can.is_empty()),
-            more: of(&|device| device.minor),
-            warmth: name.and_then(|_| warmth(&here)),
-            name: None,
-        }
-    };
-    let mut rooms: Vec<_> = names.into_iter().map(|name| Room { name, ..room(name) }).collect();
-    rooms.sort_by_key(|room| (room.name.is_none(), std::cmp::Reverse(room.tiles.len())));
-    rooms
-}
 
 /// What a room looks like in the list. Many of them are the name of an icon.
 fn sign_of(room: &str) -> Icon {
@@ -122,10 +84,11 @@ impl HousePage {
         });
         let items =
             rooms.iter().filter_map(|room| Some((room.name?, room))).enumerate().map(|(index, (name, room))| {
-                let count = room.warmth.as_ref().map(|(value, unit)| words::measure(*value, Some(unit)).into());
+                let count =
+                    room.warmth.as_ref().map(|(value, unit)| house::measure(*value, Some(unit), region()).into());
                 let to = name.to_owned();
                 let is_here = self.room.as_deref() == Some(name);
-                let front = side_icon(sign_of(name), is_here, cx);
+                let front = side_icon(sign_of(name), cx);
                 self.keys
                     .item_with(("room", index), front, name.to_owned(), count, is_here, cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.go(Some(to.clone()), cx)))
@@ -142,29 +105,30 @@ impl HousePage {
                 cx.notify();
             }))
         });
-        let content = div().size_full().flex().flex_col().child(side_title(HOUSE.name, div(), window, cx)).child(
-            self.keys
-                .over(div(), rows, Some(&self.room), move |key, window, cx| on_key(&key, window, cx), cx)
-                .id("house-rooms")
-                .track_scroll(self.keys.scroll())
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .scrolls()
-                .gap(px(1.))
-                .px(px(8.))
-                .pb(px(12.))
-                .child(all)
-                .when(has_rooms, |this| this.child(side_heading("Rooms", cx)))
-                .children(items)
-                .child(div().flex_1())
-                .children(show),
-        );
+        let content =
+            div().size_full().flex().flex_col().child(side_title(HOUSE.name, Tools::new(), window, cx)).child(
+                self.keys
+                    .over(div(), rows, Some(&self.room), move |key, window, cx| on_key(&key, window, cx), cx)
+                    .id("house-rooms")
+                    .track_scroll(self.keys.scroll())
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .scrolls()
+                    .gap(px(1.))
+                    .px(px(8.))
+                    .pb(px(12.))
+                    .child(all)
+                    .when(has_rooms, |this| this.child(side_heading("Rooms", cx)))
+                    .children(items)
+                    .child(div().flex_1())
+                    .children(show),
+            );
         side(LIST, Edge::Left, WIDE, content, cx)
     }
 
-    fn room(&self, room: &Room<'_>, turn: usize, is_alone: bool, width: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn room(&self, room: &Room<'_>, is_alone: bool, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let owned = room.name.map(str::to_owned);
@@ -214,7 +178,7 @@ impl HousePage {
         });
         let has_heading = name.is_some() || off.is_some();
         let warm = room.warmth.as_ref().filter(|_| !is_alone);
-        let warm = warm.map(|(value, unit)| words::measure(*value, Some(unit)));
+        let warm = warm.map(|(value, unit)| house::measure(*value, Some(unit), region()));
         let heading = has_heading.then(|| {
             div()
                 .flex()
@@ -263,7 +227,7 @@ impl HousePage {
             .when(!room.tiles.is_empty(), |this| this.child(Tiles::new(key.clone(), of(&room.tiles)).as_wide_as(width)))
             .child(smooth(SharedString::from(format!("{key} unfolds"))).in_gap(px(10.)).children(rest))
             .children(more.map(|more| div().flex().child(more)))
-            .rise(SharedString::from(format!("{key} rises")), turn)
+            .appears(SharedString::from(format!("{key} rises")))
             .into_any_element()
     }
 }
@@ -279,7 +243,7 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
         div()
             .id(SharedString::from(format!("{key} reading {index}")))
             .role(gpui_kit::Role::Button)
-            .aria_label(format!("{}. {}", device.name, words::how(device)))
+            .aria_label(format!("{}. {}", device.name, house::how(device, region())))
             .relative()
             .flex()
             .flex_none()
@@ -298,13 +262,13 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
                 menu(&menued, event.position, window, cx);
             })
             .child(paper(px(17.)))
-            .child(words::icon(device).size(px(16.)).flex_none())
+            .child(signs::icon(device).size(px(16.)).flex_none())
             .child(
                 div()
                     .flex_none()
                     .text_strong(&style)
                     .when(is_lively, |this| this.text_color(c.accent_text))
-                    .child(words::how(device)),
+                    .child(house::how(device, region())),
             )
             .child(div().min_w_0().truncate().text_caption(&style).child(device.name.clone()))
     });
@@ -313,18 +277,68 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
 
 /// What sets several things at once.
 fn scenes(devices: &[&Device]) -> Option<Div> {
-    let buttons = devices.iter().map(|device| {
-        let of = (*device).clone();
-        Button::new(SharedString::from(format!("scene {}", device.id)), device.name.clone())
-            .icon(words::icon(device))
-            .disabled(!device.reachable)
-            .on_click(move |_, window, cx| {
-                if let Some(command) = words::by_click(&of) {
-                    act(&of, command, window, cx);
-                }
+    let scenes = devices.iter().map(|device| Scene((*device).clone()));
+    (!devices.is_empty()).then(|| div().flex().flex_wrap().gap(px(10.)).children(scenes))
+}
+
+/// One of them, with an icon that fits its name. Sparks say that it was done, because what it does can be in another room.
+#[derive(IntoElement)]
+struct Scene(Device);
+
+impl RenderOnce for Scene {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const ICON: Pixels = px(34.);
+        let Self(device) = self;
+        let (style, id) = (cx.style(), SharedString::from(format!("scene {}", device.id)));
+        let c = &style.colors;
+        let done = window.use_keyed_state((ElementId::from(id.clone()), "done"), cx, |_, _| 0_usize);
+        let guess = window
+            .use_keyed_state((ElementId::from(id.clone()), "icon"), cx, |_, _| fitting_icon(&device.name, &[], None));
+        let icon = match guess.read(cx) {
+            Some(emoji) => Picture::new(emoji).size(px(19.)).into_any_element(),
+            None => signs::icon(&device).size(px(18.)).into_any_element(),
+        };
+        let icon = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(ICON)
+            .rounded_full()
+            .bg(c.subtle_hover)
+            .child(icon)
+            .children(cheer(Cheer::Sparks(c.accent), *done.read(cx), ICON));
+        let (name, reachable) = (device.name.clone(), device.reachable);
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(name.clone())
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .min_h(px(50.))
+            .pl(px(8.))
+            .pr(px(18.))
+            .py(px(7.))
+            .rounded(style.metrics.card_radius)
+            .bg(c.card)
+            .child(icon)
+            .child(div().text_strong(&style).child(name))
+            .map(|this| match reachable {
+                false => this.opacity(0.5),
+                true => this
+                    .hover(|this| this.bg(c.control_hover))
+                    .active(|this| this.bg(c.subtle_pressed))
+                    .reachable(cx)
+                    .on_click(move |_, window, cx| {
+                        if let Some(command) = house::by_click(&device) {
+                            act(&device, command, window, cx);
+                            done.update(cx, |done, _| *done += 1);
+                        }
+                    }),
             })
-    });
-    (!devices.is_empty()).then(|| div().flex().flex_wrap().gap(px(8.)).children(buttons))
+    }
 }
 
 /// What is worth knowing, with what can be done about it right there.
@@ -361,15 +375,15 @@ fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
             .pr(px(if has_button { 6. } else { 16. }))
             .rounded(px(12.))
             .map(|this| match note.weight {
-                Weight::Danger => this.bg(c.critical_background).border_1().border_color(c.critical.opacity(0.4)),
-                Weight::Mind => this.bg(c.waiting_background).border_1().border_color(c.waiting.opacity(0.35)),
+                Weight::Danger => this.bg(c.critical_background),
+                Weight::Mind => this.bg(c.waiting_background),
                 Weight::Fine => this.child(paper(px(12.))),
             })
             // One thing leads to what it can do. Several are on the page anyway.
             .when_some(first.filter(|_| note.devices.len() == 1), |this, device| {
                 this.on_click(move |_, window, cx| controls::open(&device, window, cx))
             })
-            .child(note.icon.size(px(20.)).flex_none())
+            .child(signs::named(note.icon).size(px(20.)).flex_none())
             .child(div().min_w_0().truncate().text_strong(&style).child(note.words))
             .children(act_on)
     });
@@ -392,16 +406,16 @@ fn nothing(cx: &App) -> AnyElement {
         .justify_center()
         .gap(px(8.))
         .px(px(28.))
-        .child(Icon::Named("smart-home").size(px(72.)))
+        .child(AppIcon::new(Icon::Named("smart-home"), px(72.)))
         .child(div().pt(px(8.)).text_title(&style).child("Set up your smart home"))
         .child(
             div().max_w(px(400.)).text_center().text_body(&style).text_color(style.colors.text_secondary).child(words),
         )
         .when(is_in_charge, |this| {
             let connect = Button::new("connect", "Add devices").primary().large();
-            this.child(div().pt(px(12.)).child(connect.on_click(|_, _, cx| go_to(PLUGINS.id, cx))))
+            this.child(div().pt(px(12.)).child(connect.on_click(|_, _, cx| go_to(CONNECTIONS, cx))))
         })
-        .rise("nothing", 0)
+        .appears("nothing")
         .into_any_element()
 }
 
@@ -452,22 +466,20 @@ impl HousePage {
             .collect();
         let title: SharedString = here.unwrap_or("All devices").to_owned().into();
         let detail = shown.first().filter(|_| is_alone).and_then(|room| room.warmth.as_ref());
-        let detail = detail.map(|(value, unit)| words::measure(*value, Some(unit))).unwrap_or_default();
+        let detail = detail.map(|(value, unit)| house::measure(*value, Some(unit), region())).unwrap_or_default();
         let scenes = rooms.iter().find(|room| room.name.is_none() && !is_alone).and_then(|room| scenes(&room.scenes));
         // Rooms with little in them share a line, or most of the page would be empty.
         let is_small = |room: &Room<'_>| room.tiles.len() <= 2;
         let room = page_width(window, cx).as_f32() - list_room(LIST, WIDE, window, cx);
         let room_for_two = room > wide(740.).as_f32();
-        let edge = if page_width(window, cx) < px(560.) { 16. } else { 28. };
-        let width = (room - 2. * edge).min(WIDEST);
+        let width = (room - 2. * PAGE_EDGE.as_f32()).min(WIDEST);
         let mut sections: Vec<AnyElement> = Vec::new();
         let mut left = shown.as_slice();
         while let [first, rest @ ..] = left {
-            let turn = sections.len() + 1;
             match rest {
                 [second, others @ ..] if room_for_two && is_small(first) && is_small(second) => {
                     let mut half = |room| {
-                        let room = self.room(room, turn, is_alone, (width - BETWEEN) / 2., cx);
+                        let room = self.room(room, is_alone, (width - BETWEEN) / 2., cx);
                         div().flex_1().min_w_0().child(room)
                     };
                     let (one, other) = (half(first), half(second));
@@ -475,13 +487,13 @@ impl HousePage {
                     left = others;
                 }
                 _ => {
-                    sections.push(self.room(first, turn, is_alone, width, cx));
+                    sections.push(self.room(first, is_alone, width, cx));
                     left = rest;
                 }
             }
         }
-        let known = known(notes(&here_now), all, cx);
-        let content = div().id("house").size_full().scrolls().px(px(edge)).pt(px(18.)).pb(px(32.)).child(
+        let known = known(notes(&here_now, region()), all, cx);
+        let content = div().id("house").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(32.)).child(
             div()
                 .flex()
                 .flex_col()
@@ -513,37 +525,12 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     }
     found.sort_by_key(|(is_far, device)| (*is_far, device.kind, device.name.to_lowercase()));
     let hits = found.into_iter().take(6).map(|(_, device)| {
-        let how = words::how(&device);
+        let how = house::how(&device, region());
         let note: Vec<String> =
             device.room.clone().into_iter().chain(Some(how).filter(|how| !how.is_empty())).collect();
-        Hit::new(words::icon(&device), device.name.clone(), note.join(" · "), move |window, cx| {
+        Hit::new(signs::icon(&device), device.name.clone(), note.join(" · "), move |window, cx| {
             controls::open(&device, window, cx);
         })
     });
     Task::ready(hits.collect())
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-    use crate::state::tests::device;
-
-    #[test]
-    fn everything_has_its_place() {
-        let all = [
-            device(json!({ "name": "Roof", "can": ["on"] })),
-            device(json!({ "name": "Spots", "room": "kitchen", "can": ["on", "off"] })),
-            device(json!({ "name": "Battery", "room": "kitchen", "kind": "sensor", "minor": true })),
-            device(json!({ "name": "Air", "room": "Bath", "kind": "sensor", "what": "temperature", "value": 23 })),
-            device(json!({ "name": "Old", "room": "Attic", "hidden": true })),
-        ];
-        let names = |with_hidden| rooms(&all, with_hidden).iter().map(|room| room.name).collect::<Vec<_>>();
-        assert_eq!(names(false), [Some("kitchen"), Some("Bath"), None]);
-        assert_eq!(names(true)[1], Some("Attic"));
-        let rooms = rooms(&all, false);
-        assert_eq!((rooms[1].readings.len(), rooms[1].warmth.clone()), (1, Some((23., "°C".into()))));
-        assert_eq!((rooms[0].tiles.len(), rooms[0].more.len()), (1, 1));
-    }
 }

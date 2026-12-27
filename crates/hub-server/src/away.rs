@@ -14,9 +14,10 @@ use axum::{
     routing::{get, put},
 };
 use futures::{FutureExt, future::BoxFuture};
+use hub_apps::Apps;
 use hub_away::{DeviceName, Door, Porter, Reach, Visit};
 use hub_live::{Live, To};
-use hub_protocol::{AWAY, Bytes, FromAnywhere, NewWay, Place, WayHome};
+use hub_protocol::{AWAY, Bytes, FromAnywhere, NewWay, Place, RemoteAccess, WayHome};
 use hub_vault::Vault;
 use hub_web::{Administrator, ApiError, SignedIn};
 use hyper::{body::Incoming, service::service_fn};
@@ -29,7 +30,7 @@ use tokio::{sync::Mutex, sync::mpsc, task::JoinSet};
 use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt;
 
-use crate::app::App;
+use crate::{app::App, relay::Relay, site::Site};
 
 /// The hub learns within a few seconds how it looks from outside, bit by bit. Devices only have to hear the end of it.
 const SETTLING: Duration = Duration::from_secs(2);
@@ -38,19 +39,35 @@ const SETTLING: Duration = Duration::from_secs(2);
 const HANDSHAKE: Duration = Duration::from_secs(20);
 
 pub fn router() -> Router<App> {
-    Router::new().route("/hub/away", get(is_on).put(switch)).route("/hub/way", put(way))
+    Router::new().route("/hub/away", get(who).put(switch)).route("/hub/way", put(way))
 }
 
-async fn is_on(State(vault): State<Vault>, _: Administrator) -> Result<Json<FromAnywhere>, ApiError> {
-    Ok(Json(FromAnywhere { on: vault.away().await? }))
+async fn who(
+    State(apps): State<Apps>,
+    State(vault): State<Vault>,
+    State(site): State<Site>,
+    State(relay): State<Relay>,
+    _: SignedIn,
+) -> Result<Json<RemoteAccess>, ApiError> {
+    Ok(Json(RemoteAccess {
+        who: vault.from_anywhere().await?,
+        has_page: site.is_there(),
+        page: apps.public_address(),
+        relay: relay.in_use(),
+    }))
 }
 
 async fn switch(
     State(away): State<Away>,
+    State(site): State<Site>,
+    State(vault): State<Vault>,
     _: Administrator,
-    Json(FromAnywhere { on }): Json<FromAnywhere>,
+    Json(who): Json<FromAnywhere>,
 ) -> Result<StatusCode, ApiError> {
-    away.switch(on).await?;
+    away.switch(who.on).await?;
+    site.switch(who.browsers).await?;
+    // Everybody hears of this and asks for the way.
+    vault.set_from_anywhere(who).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -84,7 +101,7 @@ struct Inner {
 #[derive(Default)]
 struct Inside {
     /// What is behind the door. Only there while the hub runs.
-    router: Option<Router>,
+    behind: Option<Router>,
     door: Option<Door>,
     /// Everybody who came in. They have to go when the door is closed.
     work: JoinSet<()>,
@@ -95,33 +112,32 @@ impl Away {
         Self(Arc::new(Inner { secret, reach, tls: tls.into(), vault, live, state: Mutex::default() }))
     }
 
-    /// Opens the door if the owner wants that. `router` is what is behind it.
-    pub async fn start(&self, router: Router) -> anyhow::Result<()> {
+    /// Opens the door if the owner wants that.
+    pub async fn start(&self, behind: Router) -> anyhow::Result<()> {
         let mut state = self.0.state.lock().await;
-        state.router = Some(router);
-        if self.0.vault.away().await? {
-            // Without it everything at home still works.
-            if let Err(error) = self.open(&mut state).await {
-                tracing::warn!("Nobody can reach the hub from outside: {error:#}");
-            }
+        state.behind = Some(behind);
+        // Without it everything at home still works.
+        if self.0.vault.from_anywhere().await?.on
+            && let Err(error) = self.open(&mut state).await
+        {
+            tracing::warn!("Nobody can reach the hub from outside: {error:#}");
         }
         Ok(())
     }
 
-    async fn switch(&self, on: bool) -> anyhow::Result<()> {
+    async fn switch(&self, is_on: bool) -> anyhow::Result<()> {
         let mut state = self.0.state.lock().await;
-        if on {
+        if is_on {
             self.open(&mut state).await?;
         } else {
             close(&mut state).await;
         }
-        // Everybody hears of this and asks for the way.
-        Ok(self.0.vault.set_away(on).await?)
+        Ok(())
     }
 
     pub async fn stop(&self) {
         let mut state = self.0.state.lock().await;
-        state.router = None;
+        state.behind = None;
         close(&mut state).await;
     }
 
@@ -134,10 +150,10 @@ impl Away {
         if state.door.is_some() {
             return Ok(());
         }
-        let router = state.router.clone().context("the hub is stopping")?;
+        let behind = state.behind.clone().context("the hub is stopping")?;
         let porter = Arc::new(Doorman(self.0.vault.clone()));
         let (door, visits) = Door::open(&self.0.secret, self.0.reach.clone(), porter).await?;
-        state.work.spawn(welcome(visits, self.0.tls.clone(), router));
+        state.work.spawn(welcome(visits, self.0.tls.clone(), behind));
         let (moved, live) = (door.moved(), self.0.live.clone());
         state.work.spawn(async move {
             loop {

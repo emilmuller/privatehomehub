@@ -178,7 +178,7 @@ async fn renames_for_everyone(world: &mut World) -> anyhow::Result<()> {
     let answer = world.ask("Can we call Photos “Memories” instead? For all of us, and put it first.").await?;
     let annas = world.anna.arrangement().await?;
     world.check_saw("Anna sees the new name", annas.name("photos") == Some("Memories"), format!("{annas:?}"));
-    world.check_saw("it is first", annas.pinned().first() == Some(&"photos"), format!("{annas:?}"));
+    world.check_saw("it is first", annas.order.first().is_some_and(|first| first == "photos"), format!("{annas:?}"));
     world.check_plain(&answer, 300);
     Ok(())
 }

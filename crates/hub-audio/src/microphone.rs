@@ -13,17 +13,26 @@ use cpal::{
     BufferSize, Device, FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
     traits::{DeviceTrait, StreamTrait},
 };
-use hub_sound::{Clean, Cleaner, FRAME, Frame, RATE, Timeline, Wanted};
+use hub_extras::{Extra, Files, Needed, needed};
+use hub_sound::{Clean, Cleaner, FRAME, Frame, Noise, RATE, Timeline, Wanted};
 
 use crate::{AudioError, Pair, Result, device, pieces::Pieces};
 
 /// Records for as long as it exists. The system shows people that a microphone is on.
 pub struct Microphone {
     _streams: Vec<Stream>,
+    /// While the filter for noise is being downloaded.
+    _filter: Option<Needed>,
     broken: Arc<AtomicBool>,
-    wishes: mpsc::Sender<Wanted>,
+    wishes: mpsc::Sender<Wish>,
     /// It records from one and takes out the echo of the other.
     pub of: Pair,
+}
+
+/// Something that changes while it records.
+enum Wish {
+    Want(Wanted),
+    FilterWith(Box<Noise>),
 }
 
 /// More pieces than this never wait. If the computer is that busy, old sound is worth nothing.
@@ -54,21 +63,21 @@ impl Microphone {
                 Err(error) => tracing::warn!("Echo cannot be taken out: {error}"),
             }
         }
-        let cleaner = Cleaner::new().map_err(|error| AudioError::Device(error.to_string()))?;
-        let (wishes, wanted) = mpsc::channel();
+        let (wishes, wished) = mpsc::channel();
+        let filter = filter_noise(&wishes);
         thread::Builder::new()
             .name("microphone".into())
-            .spawn(move || clean(cleaner, &to_clean, &to_remove, &wanted, hear))
+            .spawn(move || clean(&to_clean, &to_remove, &wished, hear))
             .map_err(|error| AudioError::Device(error.to_string()))?;
         for stream in &streams {
             stream.play()?;
         }
-        Ok(Self { _streams: streams, broken, wishes, of })
+        Ok(Self { _streams: streams, _filter: filter, broken, wishes, of })
     }
 
     /// Whether to let only voices through or everything, such as an instrument.
     pub fn want(&self, wanted: Wanted) {
-        _ = self.wishes.send(wanted);
+        _ = self.wishes.send(Wish::Want(wanted));
     }
 
     /// Somebody pulled the plug. Open another one.
@@ -77,18 +86,45 @@ impl Microphone {
     }
 }
 
+/// Brings the filter for noise, at once if this computer has it. Otherwise it is downloaded, and until then others hear
+/// the noise as well, which is better than to hear nothing.
+fn filter_noise(wishes: &mpsc::Sender<Wish>) -> Option<Needed> {
+    let wishes = wishes.clone();
+    let open = move |files: &Files| {
+        let network = files.read("noise.onnx").map_err(|error| error.to_string());
+        match network.and_then(|network| Noise::new(network).map_err(|error| error.to_string())) {
+            // Nobody records any more if nobody wants it.
+            Ok(noise) => _ = wishes.send(Wish::FilterWith(Box::new(noise))),
+            Err(error) => tracing::warn!("Noise can't be taken out: {error}"),
+        }
+    };
+    if let Some(files) = Extra::NOISE_CANCELLATION.files() {
+        open(&files);
+        return None;
+    }
+    let (needed, need) = needed();
+    thread::spawn(move || {
+        if let Some(files) = Extra::NOISE_CANCELLATION.wait(need) {
+            open(&files);
+        }
+    });
+    Some(needed)
+}
+
 fn clean(
-    mut cleaner: Cleaner,
     to_clean: &Receiver<Piece>,
     to_remove: &Receiver<Piece>,
-    wanted: &mpsc::Receiver<Wanted>,
+    wished: &mpsc::Receiver<Wish>,
     mut hear: impl FnMut(Clean),
 ) {
-    let mut timeline = Timeline::default();
+    let (mut cleaner, mut timeline) = (Cleaner::new(), Timeline::default());
     // Ends when the microphone is dropped.
     while let Ok(said) = to_clean.recv() {
-        if let Some(wanted) = wanted.try_iter().last() {
-            cleaner.wanted = wanted;
+        for wish in wished.try_iter() {
+            match wish {
+                Wish::Want(wanted) => cleaner.wanted = wanted,
+                Wish::FilterWith(noise) => cleaner.filter_with(*noise),
+            }
         }
         for played in to_remove.try_iter() {
             timeline.played(&played.sound, played.began, played.came);

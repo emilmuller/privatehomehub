@@ -212,6 +212,7 @@ impl Calendars {
                 }
             }
         }
+        self.linked.come_along(&all).await?;
         self.save(store, all).await.map(drop)
     }
 

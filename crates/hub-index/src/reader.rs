@@ -1,3 +1,4 @@
+use hub_home::Doer;
 use hub_search::Key;
 use hub_web::SignedIn;
 use uuid::Uuid;
@@ -16,6 +17,8 @@ pub struct Reader {
     audiences: Vec<Audience>,
     /// Also opens the shelves of the circles that this person is in at that moment.
     pub(crate) person: Option<Uuid>,
+    /// Also opens the shelf of this circle, for as long as it is there.
+    pub(crate) circle: Option<Uuid>,
     pub(crate) only_open: bool,
     pub(crate) except: Vec<Key>,
     pub(crate) with_hidden: bool,
@@ -25,6 +28,13 @@ impl Reader {
     /// Somebody who lives here: what everybody may see, what is theirs, and what is in their circles.
     pub fn who_lives_here(user: Uuid, person: Uuid) -> Self {
         Self { person: Some(person), ..Self::of(vec![Audience::Home, Audience::Own(user)]) }
+    }
+
+    /// Whoever does what runs right now, for a part of the hub that only knows whose account it is. The assistant does not
+    /// find what is hidden from it, also when it does something for them.
+    pub fn now(user: Uuid, person: Uuid) -> Self {
+        let is_in_person = Doer::now().is_some_and(|doer| !doer.is_assistant);
+        Self { with_hidden: is_in_person, ..Self::who_lives_here(user, person) }
     }
 
     /// Nobody in particular, for work that everybody can see.
@@ -39,13 +49,18 @@ impl Reader {
         Self::of(if sees_the_home { vec![Audience::Home, own] } else { vec![own] })
     }
 
+    /// Those who are in the chat of a circle with the AI, and all of them are in the circle.
+    pub fn chat_of_a_circle(memory: Uuid, circle: Uuid) -> Self {
+        Self { circle: Some(circle), ..Self::chat(memory, true) }
+    }
+
     /// Nobody in particular, for work that everybody in this circle can see.
     pub fn circle(id: Uuid) -> Self {
         Self::of(vec![Audience::Home, Audience::Own(id)])
     }
 
     fn of(audiences: Vec<Audience>) -> Self {
-        Self { audiences, person: None, only_open: false, except: Vec::new(), with_hidden: false }
+        Self { audiences, person: None, circle: None, only_open: false, except: Vec::new(), with_hidden: false }
     }
 
     /// For work that others will see: leaves out what is private to this person.

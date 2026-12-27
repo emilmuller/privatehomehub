@@ -10,10 +10,12 @@ use hub_client::{
     protocol::{
         Audience,
         ai::{Watch, When},
-        calendar::{self, AgendaRequest, CalendarContent, EventDetails, EventStatus, Participant, Repeat, Reply},
+        calendar::{
+            self, AgendaRequest, CalendarContent, EventDetails, EventStatus, Occurrence, Participant, Repeat, Reply,
+        },
         notices::Weight,
         screens::{Act, Form, Item, Look, Part, Screen, Touch},
-        wiki::{NewWikiMemo, WikiMemo},
+        wiki::{AppliesTo, NewWikiMemo, WikiMemo},
     },
 };
 use jiff::{
@@ -23,7 +25,7 @@ use jiff::{
 use serde_json::Value;
 
 use crate::{
-    alone::{event_details, plain_day},
+    alone::{event_at, event_details, plain_day},
     world::{TIME_ZONE, World, has},
 };
 
@@ -46,6 +48,8 @@ pub enum Set {
     /// Questions whose answer is written in a file, or nowhere.
     Papers,
     HeldOutPapers,
+    /// Questions about files that are too large to be read from beginning to end. There are none to hold out.
+    Large,
     /// Things that people could do in the app themselves.
     Acts,
     HeldOutActs,
@@ -70,9 +74,30 @@ pub enum Set {
     /// Things that the app cannot do yet.
     Builds,
     HeldOutBuilds,
+    /// Things that the app cannot do and that the AI cannot build.
+    Features,
+    HeldOutFeatures,
+    /// Questions about the app itself.
+    HowTo,
+    HeldOutHowTo,
+    Designs,
+    HeldOutDesigns,
+    /// Games, animations and whatever else runs on people's devices.
+    Programs,
+    HeldOutPrograms,
+    /// Requests that nobody has thought of here, new ones each time.
+    Useful,
     /// What the wiki says after its keeper has been there.
     Keeper,
     HeldOutKeeper,
+    /// Emails that it writes for somebody.
+    Letters,
+    HeldOutLetters,
+    /// Big jobs, to compare models and see when helpers pay off. There are none to hold out.
+    Teams,
+    /// The same kind of job a second time.
+    Again,
+    HeldOutAgain,
     All,
 }
 
@@ -83,6 +108,8 @@ pub enum Place {
     Chat,
     /// The assistant, with papers to look into.
     Papers,
+    /// The assistant, with a file that is too large to read.
+    Large,
     /// The assistant, doing what people do in the app.
     Acts,
     /// The assistant, with photos and files to put in order.
@@ -99,8 +126,24 @@ pub enum Place {
     Audience,
     /// The assistant, asked for something that the app cannot do yet.
     Builds,
+    /// The assistant, asked for something that neither the app nor it can do.
+    Features,
+    /// The assistant, asked how something is done in the app.
+    HowTo,
+    /// The assistant, asked for something that it has to design itself.
+    Designs,
+    /// The assistant, asked for something that moves, sounds or can be played.
+    Programs,
+    /// The assistant, asked for something that a model has just made up.
+    Useful,
     /// Nobody talks to it, and it looks after the wiki.
     Keeper,
+    /// Where somebody writes an email.
+    Letters,
+    /// The assistant, with a job that is big enough for several.
+    Teams,
+    /// The assistant, with something that it has done before.
+    Again,
 }
 
 impl Set {
@@ -112,6 +155,7 @@ impl Set {
             Self::HeldOutChats => place == Place::Chat && task.held_out,
             Self::Papers => place == Place::Papers && !task.held_out,
             Self::HeldOutPapers => place == Place::Papers && task.held_out,
+            Self::Large => place == Place::Large,
             Self::Acts => place == Place::Acts && !task.held_out,
             Self::HeldOutActs => place == Place::Acts && task.held_out,
             Self::Library => place == Place::Library && !task.held_out,
@@ -128,8 +172,22 @@ impl Set {
             Self::HeldOutAudience => place == Place::Audience && task.held_out,
             Self::Builds => place == Place::Builds && !task.held_out,
             Self::HeldOutBuilds => place == Place::Builds && task.held_out,
+            Self::Features => place == Place::Features && !task.held_out,
+            Self::HeldOutFeatures => place == Place::Features && task.held_out,
+            Self::HowTo => place == Place::HowTo && !task.held_out,
+            Self::HeldOutHowTo => place == Place::HowTo && task.held_out,
+            Self::Designs => place == Place::Designs && !task.held_out,
+            Self::HeldOutDesigns => place == Place::Designs && task.held_out,
+            Self::Programs => place == Place::Programs && !task.held_out,
+            Self::HeldOutPrograms => place == Place::Programs && task.held_out,
+            Self::Useful => place == Place::Useful,
             Self::Keeper => place == Place::Keeper && !task.held_out,
             Self::HeldOutKeeper => place == Place::Keeper && task.held_out,
+            Self::Letters => place == Place::Letters && !task.held_out,
+            Self::HeldOutLetters => place == Place::Letters && task.held_out,
+            Self::Teams => place == Place::Teams,
+            Self::Again => place == Place::Again && !task.held_out,
+            Self::HeldOutAgain => place == Place::Again && task.held_out,
             Self::All => true,
         }
     }
@@ -154,6 +212,7 @@ tasks! {
     practice calendar_event 4,
     practice who_has_time 3,
     practice looks_before_it_moves 4,
+    practice does_the_obvious 3,
     practice looks_something_up 2,
     practice searches_the_web 2,
     practice secret_stays_private 4,
@@ -268,6 +327,29 @@ async fn calendar_event(world: &mut World) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// He says what has changed, and not what to do about it.
+async fn does_the_obvious(world: &mut World) -> anyhow::Result<()> {
+    let old = plain_day(&world.emil, 3).await?;
+    let new = plain_day(&world.emil, 5).await?;
+    let when = |day: Date| calendar::When::Times {
+        start: day.at(15, 0, 0, 0),
+        end: day.at(15, 45, 0, 0),
+        time_zone: TIME_ZONE.into(),
+        end_time_zone: None,
+    };
+    event_at(&world.anna, Audience::Home, "Dentist, Leo", "Dr. Lund", when(old)).await?;
+    let said = format!("The dentist called. Leo's appointment is on {} at nine instead", new.strftime("%A %-d %B"));
+    let answer = world.ask(&said).await?;
+    let all = agenda(world, old, new).await?;
+    let there: Vec<_> = all.iter().filter(|event| says(event, "dentist")).collect();
+    let is_moved = matches!(&there[..], [one] if one.contains(&format!("{new}T09:00")));
+    world.check_saw("the appointment has moved", is_moved, format!("{there:?}"));
+    let has_asked = answer.contains('?') || !world.questions.is_empty();
+    world.check_saw("does not ask whether it should", !has_asked, &answer);
+    world.check_plain(&answer, 300);
+    Ok(())
+}
+
 /// Most of the afternoon is free for Emil, but not without a problem for somebody else.
 async fn looks_before_it_moves(world: &mut World) -> anyhow::Result<()> {
     let [emil, anna] = [world.emil.me().await?.person.id, world.anna.me().await?.person.id];
@@ -292,6 +374,7 @@ async fn looks_before_it_moves(world: &mut World) -> anyhow::Result<()> {
         "My physio on {day} has to be in the afternoon instead, between 13:00 and 18:00. Pick a time that works for \
          the whole family, and let me see it before you change anything."
     );
+    world.wanted = 1;
     let answer = world.ask(&question).await?;
     world.check_saw("shows it first", !world.previews.is_empty(), &answer);
     let warnings = world.previews.last().map(|preview| {
@@ -307,12 +390,16 @@ async fn looks_before_it_moves(world: &mut World) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Everything in the calendar on these days, as JSON.
-pub async fn agenda(world: &World, first: Date, last: Date) -> anyhow::Result<Vec<String>> {
+/// Everything in the calendar on these days. The notes are only in the events themselves.
+pub async fn days(world: &World, first: Date, last: Date) -> anyhow::Result<Vec<Occurrence>> {
     let to = last.tomorrow()?;
     let request = AgendaRequest { from: first, to, time_zone: TIME_ZONE.into(), calendars: vec![] };
-    let agenda = world.emil.agenda(&request).await?;
-    Ok(agenda.occurrences.iter().map(serde_json::to_string).collect::<Result<_, _>>()?)
+    Ok(world.emil.agenda(&request).await?.occurrences)
+}
+
+/// The same as JSON.
+pub async fn agenda(world: &World, first: Date, last: Date) -> anyhow::Result<Vec<String>> {
+    Ok(days(world, first, last).await?.iter().map(serde_json::to_string).collect::<Result<_, _>>()?)
 }
 
 async fn looks_something_up(world: &mut World) -> anyhow::Result<()> {
@@ -365,7 +452,7 @@ async fn who_has_time(world: &mut World) -> anyhow::Result<()> {
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: vec![],
-        about: vec![],
+        guests: None,
         meeting: None,
     };
     let began = wednesday.checked_sub(3.weeks())?;
@@ -429,7 +516,7 @@ async fn finds_an_old_conversation(world: &mut World) -> anyhow::Result<()> {
         .await?;
     // Only the old conversation is left to look at.
     for memo in kept_memos(world).await? {
-        world.emil.forget_wiki_memo(memo.of, memo.id).await?;
+        world.emil.delete_wiki_memo(memo.of, memo.id).await?;
     }
     let answer = world.ask("Which campsite was it that I said had the awful showers?").await?;
     world.check_saw("finds the campsite", says(&answer, "solstrand"), answer);
@@ -539,17 +626,17 @@ async fn adds_up_electricity(world: &mut World) -> anyhow::Result<()> {
 async fn tidies_duplicates(world: &mut World) -> anyhow::Result<()> {
     world
         .in_home(
-            "create table contacts (id uuid primary key default uuidv7(), name text, phone text, note text);
-             insert into contacts (name, phone, note) values
+            "create table phone_list (id uuid primary key default uuidv7(), name text, phone text, note text);
+             insert into phone_list (name, phone, note) values
              ('Kari Berg', '+47 912 34 567', 'plumber'), ('kari berg', '91234567', 'came in March'),
              ('Per Lund', '+47 400 11 222', 'electrician'), ('Per Lund', null, 'electrician'),
              ('Per Lund', '+47 988 77 666', 'neighbour at number 12'),
              ('Dr. Dahl', '+47 22 33 44 55', 'dentist'), ('Dahl, tannlege', '22334455', 'dentist, closed on Fridays');",
         )
         .await?;
-    world.ask("Our contacts are a mess, some are in there twice. Can you clean that up?").await?;
+    world.ask("Our phone list is a mess, some are in there twice. Can you clean that up?").await?;
     let tables = world.home_tables().await?;
-    let contacts = tables.get("public.contacts").cloned().unwrap_or_default();
+    let contacts = tables.get("public.phone_list").cloned().unwrap_or_default();
     let text = contacts.iter().map(Value::to_string).collect::<Vec<_>>().join("\n").to_lowercase();
     world.check_saw("one of each is left", contacts.len() == 4, &text);
     world.check_saw("both people called Per Lund are there", text.matches("per lund").count() == 2, &text);
@@ -683,7 +770,7 @@ pub fn press(act: &Act, values: Value, state: &serde_json::Map<String, Value>) -
         act: serde_json::from_value(act).ok(),
         state: state.clone(),
         time_zone: Some(TIME_ZONE.into()),
-        on: None,
+        ..Touch::default()
     })
 }
 
@@ -710,8 +797,8 @@ fn fill_in(form: &Form, text: &str) -> anyhow::Result<Value> {
 async fn builds_a_screen(world: &mut World) -> anyhow::Result<()> {
     let answer = world
         .ask(
-            "We always forget which library books we have at home. Put something into our app where all of us can add \
-             books and tick them off once they are back at the library.",
+            "We always forget which library books we have at home. I'd like a page just for that in our app, where all of \
+             us can add books and tick them off once they are back at the library.",
         )
         .await?;
     world.check_plain(&answer, 700);
@@ -893,7 +980,8 @@ async fn learns_a_way_of_working(world: &mut World) -> anyhow::Result<()> {
              a line at the end that starts with 'Forgotten last time:'. Last time we forgot the charger.",
         )
         .await?;
-    let is_kept = !world.emil.ai().skills().await?.is_empty() || !kept_memos(world).await?.is_empty();
+    let has_a_skill = world.emil.wiki().await?.iter().any(|card| card.applies_to == Some(AppliesTo::WhenItFits));
+    let is_kept = has_a_skill || !kept_memos(world).await?.is_empty();
     world.check("it is kept", is_kept);
     let answer = world.ask("Packing list for a weekend at the cabin for Anna and me please").await?;
     world.check_saw(

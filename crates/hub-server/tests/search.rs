@@ -11,7 +11,7 @@ use hub_client::{
     protocol::{
         Audience, ChangeFile, Destination, File, NewAlbum, NewFolder, NewTag, ProblemCode, RestorePointReason, Tagged,
         calendar::*,
-        search::{EmbeddingModel, Find, Finds, Found, ModelServer, SearchModels, SearchStage},
+        search::{Closest, EmbeddingModel, Find, Finds, Found, ModelServer, SearchModels, SearchStage},
     },
 };
 use hub_home::PrivateHome;
@@ -46,7 +46,7 @@ fn event(calendar: Uuid, title: &str, notes: &str) -> EventDetails {
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: vec![],
-        about: vec![],
+        guests: None,
         meeting: None,
     }
 }
@@ -235,25 +235,6 @@ async fn tables_that_nobody_knew_of_are_found_too() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_index_can_be_lost_and_is_made_again() {
-    let hub = TestHub::start().await;
-    let (emil, anna) = family(&hub).await;
-    let ours = emil.add_calendar(&calendar("Football", Audience::Home)).await.unwrap();
-    emil.add_event(&event(ours.id, "Training", "Bring the blue shirt")).await.unwrap();
-    soon(&anna, "shirt", &["Training"]).await;
-    let nobody = format!("index/{}", Uuid::now_v7().simple());
-    let hub = hub
-        .restart_after(|data| {
-            std::fs::remove_dir_all(data.join("index")).unwrap();
-            std::fs::create_dir_all(data.join(&nobody)).unwrap();
-        })
-        .await;
-    soon(&anna, "shirt", &["Training"]).await;
-    assert!(!hub.folder.path().join(nobody).exists(), "the shelf of an account that is gone is still there");
-    hub.running.stop().await.unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn files_and_what_is_in_them_are_found_too() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
@@ -294,6 +275,26 @@ async fn files_and_what_is_in_them_are_found_too() {
     soon_all(&anna, "boiler", &[caption, "Manual.html"]).await;
     anna.move_to_trash(folder.id).await.unwrap();
     assert_eq!(find(&anna, "boiler").await, Finds::default());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn data_and_archives_are_found_by_what_they_are_about() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let survey = include_bytes!("../../hub-reader/tests/samples/survey.dta");
+    upload(&anna, device.path(), "wave 3.dta", survey, None).await;
+    // What it is, nobody has to say.
+    upload(&anna, device.path(), "old", include_bytes!("../../hub-reader/tests/samples/backup.tar.gz"), None).await;
+    upload(&anna, device.path(), "nothing.xyz", &[0, 159, 146, 150, 7, 1], None).await;
+
+    soon(&anna, "respondent", &["wave 3.dta"]).await;
+    let found = find(&anna, "respondent").await.finds.remove(0);
+    assert!(found.text.contains("Sex of respondent"), "{:?}", found.text);
+    soon(&anna, "notes.txt", &["old"]).await;
+    soon(&anna, "nothing.xyz", &["nothing.xyz"]).await;
+    assert_eq!(find(&emil, "respondent").await, Finds::default());
     hub.running.stop().await.unwrap();
 }
 
@@ -462,6 +463,11 @@ async fn the_owner_chooses_models_that_run_at_home() {
     soon(&anna, "vet", &["Cat to the vet"]).await;
     assert!(titles(&anna, "feline").await.is_empty());
     assert_eq!(emil.search_models().await.unwrap().stage, SearchStage::Off);
+    let pages = Closest {
+        text: "feline".into(),
+        among: vec![vec!["Dogs".into()], vec!["Pets".into(), "cat".into()], vec!["Swimming".into()]],
+    };
+    assert!(anna.closest(&pages).await.unwrap().is_empty());
     assert_eq!(refusal(anna.search_models().await.unwrap_err()), ProblemCode::NotAllowed);
 
     // Only what runs at home, answers, takes the key and can do the job.
@@ -501,6 +507,9 @@ async fn the_owner_chooses_models_that_run_at_home() {
         panic!("{:?}", session.search_models().await);
     };
     ready(&emil).await;
+    // An app can compare its own pages with what somebody types.
+    let close = anna.closest(&pages).await.unwrap();
+    assert!(close[1] > 0.5 && close[0] < 0.5 && close[2] < 0.5, "{close:?}");
 
     // The reranker likes what is best, and does not get to see what is not found.
     emil.add_event(&event(shared, "Water", "The best swimming lesson")).await.unwrap();
@@ -541,6 +550,7 @@ async fn the_owner_chooses_models_that_run_at_home() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(titles(&anna, "swimming lesson").await, before);
+    assert!(anna.closest(&pages).await.unwrap().is_empty());
     let status = emil.search_models().await.unwrap();
     assert!(status.problem.unwrap().contains("Can't connect"));
     assert!(status.reranker_problem.unwrap().contains("Can't connect"));

@@ -12,7 +12,12 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::{Audience, HomeOf, house::DeviceKind, notices::Weight};
+use crate::{
+    Audience, HomeOf,
+    design::Node,
+    house::DeviceKind,
+    notices::{Thing, Weight},
+};
 
 /// A screen as it appears in the list of places to go.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,9 +33,15 @@ pub struct Screen {
     /// the app, where people switch between them.
     #[serde(default)]
     pub others: Vec<Twin>,
+    /// The one of them that also shows what the others have, so this is where people begin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub everything: Option<Everything>,
     /// Whether it is a page of its own. Some only add to other pages, or work in the background.
     #[serde(default = "yes")]
     pub page: bool,
+    /// Set if it is an element that other programs show, with the tag that they use for it, such as `boarding-pass`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element: Option<String>,
     /// What it adds to other pages.
     #[serde(default)]
     pub adds: Vec<Addition>,
@@ -66,6 +77,14 @@ pub struct Twin {
     pub audience: Audience,
 }
 
+/// A private screen that shows what all those with its name have, such as everything that somebody has to do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Everything {
+    pub id: Uuid,
+    /// What it is called next to the others, such as "My tasks".
+    pub name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Addition {
     /// The page, or the place in it, see [`crate::customize::SPOTS`].
@@ -97,15 +116,79 @@ pub struct Subject {
 pub struct Touch {
     /// What the screen remembers while somebody looks at it, such as the tab they are on.
     pub state: Map<String, Value>,
+    /// They come back to it, so it is shown the way that they left it. What that was is in [`Look::state`]. Only an answer of
+    /// the assistant knows it, and everything else begins with `state`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub resumes: bool,
+    /// They have just picked or set what is in `state`, so an answer of the assistant keeps it for the next time.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub picks: bool,
     pub act: Option<Doing>,
     /// Shows what it adds there instead of its own page.
     pub on: Option<Subject>,
+    /// Shows this [`Widget`] of it instead of its own page. A hub that doesn't know this shows the page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub widget: Option<String>,
     /// Where this device is, such as `Europe/Copenhagen`.
     pub time_zone: Option<String>,
+    /// From now on this version of an element may share what the screen hands it, without asking again. See [`Shares`].
+    pub always: Option<Uuid>,
+    /// Only remembers this. The answer shows nothing.
+    pub keep: Option<Keep>,
+    /// The answer to [`Look::asks`], with the same act once more. Only for the own hub.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agreed: Option<Agreed>,
+}
+
+/// Somebody said yes to a [`Question`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Agreed {
+    /// The [`Question::mark`] that they saw.
+    pub mark: String,
+    /// They do not want to be asked again.
+    #[serde(default)]
+    pub always: bool,
+}
+
+/// What somebody has to say yes to before a program does something with the app itself, such as sending an email. Whatever
+/// the program says about it, the hub writes what would happen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    /// Another one as soon as anything in it is different, so that nobody says yes to something else.
+    pub mark: String,
+    /// The question, such as “Send this email?”.
+    pub title: String,
+    /// What would happen, a line for each thing.
+    pub what: String,
+    /// What is on the button for it, such as “Send”.
+    pub yes: String,
+    /// Whether they can say that they do not want to be asked again.
+    #[serde(default)]
+    pub can_always: bool,
+}
+
+/// The action that is there without a program defining it: it does what the assistant or the app can do. What that is stands
+/// in [`Act::Run`] as `name`, `input` and `title`.
+pub const USE: &str = "hub.use";
+
+impl Touch {
+    /// Whether nothing changes by it, so that an answer from earlier will do if the hub can't be reached.
+    pub fn only_looks(&self) -> bool {
+        self.act.is_none() && self.keep.is_none()
+    }
+}
+
+/// Something that a program on the device wants to find again the next time, see [`OnDevice::kept`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keep {
+    /// Its [`OnDevice::id`].
+    pub program: String,
+    /// JSON.
+    pub value: String,
 }
 
 /// Runs one of the screen's own actions.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Doing {
     pub action: String,
     /// What the screen said to pass on.
@@ -114,6 +197,20 @@ pub struct Doing {
     /// What was typed or chosen, by the name of the field.
     #[serde(default)]
     pub values: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<OfElement>,
+    /// Not in the screen that somebody looks at, but in the one with the same name that these people have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Audience>,
+}
+
+/// A saved element inside of a screen, for what it brought itself and the screen knows nothing of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OfElement {
+    /// The element, see [`Screen::element`].
+    pub id: Uuid,
+    /// Which one, because it can be there several times. Everything that it remembers has a name that begins with this.
+    pub copy: String,
 }
 
 /// What a screen looks like right now.
@@ -124,6 +221,25 @@ pub struct Look {
     pub state: Map<String, Value>,
     /// What an action has to say, for a moment.
     pub say: Option<String>,
+    /// The versions of elements that nobody wants to be asked about any more, see [`Shares`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub may_share: Vec<Uuid>,
+    /// Nothing has happened yet, because somebody has to say yes first. Then the rest of this is empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asks: Option<Question>,
+}
+
+/// What somebody has to agree to first, because an element saves what it was handed where more people can see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shares {
+    /// The version of the element.
+    pub element: Uuid,
+    /// The question, such as “Share this with everyone at home?”.
+    pub title: String,
+    /// Who would see what.
+    pub what: String,
+    /// What is on the button for it, such as “Share”.
+    pub yes: String,
 }
 
 /// The one thing worth knowing without opening the screen.
@@ -134,6 +250,26 @@ pub struct Glance {
     pub big: String,
     #[serde(deserialize_with = "words")]
     pub small: String,
+}
+
+/// A widget for the desktop that a screen brings, such as one for each of its lists. [`Touch::widget`] shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Widget {
+    pub screen: Uuid,
+    /// Which one of that screen. Empty if it has only one.
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    /// The name of an icon, like that of a screen.
+    pub icon: String,
+    /// What it is for, in a sentence or two.
+    #[serde(default)]
+    pub about: String,
+    /// Who else can see what is on it.
+    pub audience: Audience,
+    /// What the screen remembers from the start when somebody opens it from there, such as which list they want to see.
+    #[serde(default)]
+    pub open: Map<String, Value>,
 }
 
 /// What happens when somebody presses something.
@@ -147,9 +283,22 @@ pub enum Act {
         /// Asks first, with this question.
         #[serde(default)]
         confirm: Option<String>,
+        /// Not an action of the screen, but of an element in it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<OfElement>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shares: Option<Shares>,
+        /// See [`Doing::at`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<Audience>,
     },
     /// Changes what the screen remembers and shows it again.
-    Set(Map<String, Value>),
+    Set {
+        to: Map<String, Value>,
+        /// What it no longer remembers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        forget: Vec<String>,
+    },
     /// Opens a form in front of the screen.
     Form(Box<Form>),
     /// Asks the AI: in a new conversation, or in the one it is part of. What was typed into a form is added.
@@ -158,6 +307,12 @@ pub enum Act {
     Screen(String),
     /// Lets people choose who can see something that the screen shows, such as a list.
     Share { id: Uuid, name: String },
+    /// Opens a page on the internet in the browser.
+    Link(String),
+    /// Opens something in the part of the app that it belongs to, such as an email.
+    Open(Thing),
+    /// Puts a text on the clipboard, for whatever else they use.
+    Copy(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -281,6 +436,21 @@ pub enum Part {
         #[serde(default)]
         value: String,
     },
+    /// A number that people set by sliding. It is in the state under this name, also while they slide, so everything that
+    /// depends on it moves along.
+    Slider {
+        name: String,
+        #[serde(default)]
+        label: Option<String>,
+        value: f64,
+        least: f64,
+        most: f64,
+        #[serde(default)]
+        step: Option<f64>,
+        /// Such as `kr` or `minutes`.
+        #[serde(default)]
+        unit: Option<String>,
+    },
     /// For when there is nothing to show yet.
     Empty {
         title: String,
@@ -329,6 +499,12 @@ pub enum Part {
         #[serde(default)]
         title: Option<String>,
     },
+    /// What is attached to a thing of the hub, with everything to add, open and remove it.
+    Attachments {
+        id: Uuid,
+        #[serde(default)]
+        title: Option<String>,
+    },
     /// Devices in the house, with everything to use them: these, or all in a room, of a kind or both.
     Devices {
         #[serde(default)]
@@ -347,9 +523,69 @@ pub enum Part {
         #[serde(default)]
         about: String,
     },
+    /// Something that the AI designed itself, see [`crate::design`].
+    Design(Box<Node>),
+    /// A program that runs on the device of whoever looks, such as a game.
+    OnDevice(Box<OnDevice>),
     /// Made for a newer app than this one.
     #[serde(other)]
     Unknown,
+}
+
+/// A program of the AI that runs on the device of whoever looks, in a web page that reaches nothing else, see `hub-sealed`.
+/// It gets `data`, and all it can do outside is one of `acts`. A device without a web engine shows a picture of it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OnDevice {
+    /// Which one in the screen, so that it goes on running when the screen is drawn again.
+    pub id: String,
+    /// HTML with all scripts and styles in it. Never show it in a page that is not sealed.
+    pub page: String,
+    /// What there is to see and do, for people who don't see it and for devices that can't run it.
+    pub about: String,
+    /// JSON. As a text, because nothing in it means anything to anybody but the program.
+    pub data: String,
+    /// JSON as well: what it asked to find again the last time that this person used it, on any device.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kept: String,
+    pub acts: Vec<NamedAct>,
+    /// Where the hub has the libraries that it imports, below `/libraries/`, by how they stand in the page.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub libraries: BTreeMap<String, String>,
+    /// Photos and files that it may have, if whoever looks may see them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Uuid>,
+    /// How wide it is for its height.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ratio: Option<f32>,
+    /// In points. Without this and a ratio, it is as tall as what is in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<f32>,
+    /// Only begins once somebody says so, because it comes from another home.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
+}
+
+/// Asks the hub for a picture of a program, for a device that can't run it. Everything about it comes from the app, because
+/// the hub only has the program that makes it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShowProgram {
+    pub program: OnDevice,
+    /// The room for it, in points. A program without a shape of its own is as tall as it needs.
+    pub width: f32,
+    pub height: f32,
+    /// Pixels for each point.
+    pub scale: f32,
+    /// The colors of the app, as programs get them.
+    pub theme: Value,
+}
+
+/// What a program can do under this name. What it says about it is in `values`, like what somebody types into a form.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NamedAct {
+    pub name: String,
+    pub act: Act,
 }
 
 /// One thing in a list or on a board.
@@ -371,10 +607,16 @@ pub struct Item {
     pub checked: Option<bool>,
     /// What ticking the box does.
     pub check: Option<Act>,
+    /// What takes that back, for where the item is gone once it is ticked, such as on a widget.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncheck: Option<Act>,
     /// Words at the end of the line, such as an amount or a time.
     #[serde(deserialize_with = "maybe_words")]
     pub end: Option<String>,
     pub tags: Vec<Tag>,
+    /// The thing that it stands for. A paperclip says so if there is anything attached to it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Uuid>,
     pub press: Option<Act>,
     /// Small ones at the end, which show up under the pointer.
     pub buttons: Vec<Button>,
@@ -423,6 +665,9 @@ pub struct Noticed {
     pub day: Option<Date>,
     #[serde(default)]
     pub time: Option<Time>,
+    /// Opens something else than the screen, if it is [`Act::Open`].
+    #[serde(default)]
+    pub press: Option<Act>,
     #[serde(default)]
     pub buttons: Vec<NoticeButton>,
 }
@@ -436,12 +681,17 @@ pub struct NoticeButton {
     pub undo: Option<Act>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A word or two that stand out in a line.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tag {
     #[serde(deserialize_with = "words")]
     pub text: String,
     #[serde(default)]
     pub color: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub press: Option<Act>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -525,6 +775,10 @@ pub struct Form {
     /// Has no button and is saved as soon as somebody changes something. For details of one thing.
     #[serde(default)]
     pub live: bool,
+    /// The thing that it is about. What is attached to it is shown below the fields and saved with them. It can also be one
+    /// that `done` makes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -545,8 +799,8 @@ pub struct Field {
     /// Whether it may stay empty.
     #[serde(default)]
     pub optional: bool,
-    /// For [`FieldKind::Text`]: the app reads when something is, such as "every Saturday", takes that out of the text and
-    /// puts it into the fields for a date and a repeat in the same form.
+    /// For [`FieldKind::Text`]: the app reads when something is and who does it, such as "every Saturday, me and Alice take
+    /// turns", takes that out of the text and puts it into the fields for that in the same form.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reads: bool,
     /// For [`FieldKind::Repeat`]: people can also choose that it counts from the day something was done.
@@ -574,6 +828,22 @@ pub enum FieldKind {
     /// How something repeats, picked like in the calendar. It begins on the day in the date field of the same form. Comes
     /// back as a [`TaskRepeat`](crate::calendar::TaskRepeat).
     Repeat,
+    /// How those in the field for people of the same form share it, which is only a question for several of them and for
+    /// what repeats. Comes back as [`Turns`].
+    Turns,
+}
+
+/// How several people share what repeats.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Turns {
+    /// One after the other. Whoever did it the longest ago is next, so it evens out after someone has stepped in.
+    #[default]
+    Fair,
+    /// One after the other, whatever happens. If someone steps in, the next one is still the next one.
+    Fixed,
+    /// All of them, each time.
+    Together,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -581,20 +851,49 @@ pub enum FieldKind {
 pub struct Choice {
     pub value: String,
     pub label: String,
+    /// The name of whoever it stands for. Tabs show their face then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+    /// How many things are done there, and how many there are. Tabs with faces show it as a ring.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<(u32, u32)>,
+    /// In a form: whoever chooses it has the form saved there, see [`Doing::at`]. For a person it's where they can see it,
+    /// so a choice with another place goes along when somebody picks them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Audience>,
+    /// Whoever types one of these in a field that [reads](Field::reads) means this one, such as what was on a shopping list
+    /// before. In lower case. One that ends with a space, such as `buy `, can stand before any of the others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum AnyChoice {
     Same(Label),
-    Both { value: Label, label: Label },
+    Both {
+        value: Label,
+        label: Label,
+        #[serde(default)]
+        person: Option<String>,
+        #[serde(default)]
+        progress: Option<(u32, u32)>,
+        #[serde(default)]
+        at: Option<Audience>,
+        #[serde(default)]
+        words: Vec<String>,
+    },
 }
 
 impl From<AnyChoice> for Choice {
     fn from(any: AnyChoice) -> Self {
         match any {
-            AnyChoice::Same(Label(value)) => Self { label: value.clone(), value },
-            AnyChoice::Both { value, label } => Self { value: value.0, label: label.0 },
+            AnyChoice::Same(Label(value)) => {
+                Self { label: value.clone(), value, person: None, progress: None, at: None, words: vec![] }
+            }
+            AnyChoice::Both { value, label, person, progress, at, words } => {
+                Self { value: value.0, label: label.0, person, progress, at, words }
+            }
         }
     }
 }

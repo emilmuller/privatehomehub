@@ -4,10 +4,9 @@ use std::{collections::HashMap, fs, path::PathBuf, time::Duration};
 
 use gpui_kit::{App, Context, Entity, Task};
 use hub_app::{keep, own_folder};
+use hub_views::files::{order::Column, places::Where};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-
-use super::{order::Column, places::Where};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -48,8 +47,8 @@ struct Kept {
     widths: HashMap<Column, f32>,
     pinned: Vec<Uuid>,
     aside: bool,
-    /// Whether what is known about a photo is shown next to it.
-    about_photos: bool,
+    /// Whether somebody wants what is known about a photo next to it.
+    photo_details: Option<bool>,
     /// How loud videos are, from 0 to 1, and whether they are silent for now.
     loudness: Option<f32>,
     muted: bool,
@@ -123,12 +122,13 @@ impl Habits {
         self.changed(cx);
     }
 
-    pub fn about_photos(&self) -> bool {
-        self.kept.about_photos
+    /// `None` as long as nobody has chosen.
+    pub fn photo_details(&self) -> Option<bool> {
+        self.kept.photo_details
     }
 
-    pub fn set_about_photos(&mut self, about: bool, cx: &mut Context<Self>) {
-        self.kept.about_photos = about;
+    pub fn set_photo_details(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.kept.photo_details = Some(shown);
         self.changed(cx);
     }
 

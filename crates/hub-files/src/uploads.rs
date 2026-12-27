@@ -1,7 +1,8 @@
 use bytes::Bytes;
 use futures::{Stream, TryStreamExt, stream};
 use hub_blobs::BlobId;
-use hub_protocol::{Destination, File, FileKind, NewUpload, Replaces, UploadState};
+use hub_index::Touch;
+use hub_protocol::{Audience, Destination, File, FileKind, Kept, NewUpload, Replaces, UploadState};
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
@@ -9,6 +10,9 @@ use uuid::Uuid;
 use crate::{
     Files, FilesError, Result, Viewer,
     items::{add_blob, blob_id, clean_file_name, kind_name},
+    previews::PDF,
+    unsorted,
+    versions::{Replaced, keep_version},
 };
 
 /// Marks an upload as in use until dropped.
@@ -16,13 +20,13 @@ struct Busy<'a>(&'a Files, Uuid);
 
 impl Drop for Busy<'_> {
     fn drop(&mut self) {
-        self.0.0.busy.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.1);
+        self.0.0.busy.lock().remove(&self.1);
     }
 }
 
 impl Files {
     fn reserve(&self, upload: Uuid) -> Result<Busy<'_>> {
-        if self.0.busy.lock().unwrap_or_else(|e| e.into_inner()).insert(upload) {
+        if self.0.busy.lock().insert(upload) {
             Ok(Busy(self, upload))
         } else {
             Err(FilesError::BadRequest("This file is already being uploaded".into()))
@@ -76,7 +80,42 @@ impl Files {
         mime: String,
         content: impl Into<Bytes>,
     ) -> Result<File> {
+        self.add_here(viewer, to, name, mime, content.into(), false).await
+    }
+
+    /// Keeps a document that came in some other way than as an upload, such as with an email, in a chat or from a
+    /// website. This is the one way to do that, whoever finds it worth keeping: what they see among the files already is
+    /// not added again, and the assistant puts away what is new. Only they see it until somebody shares it.
+    pub async fn keep(&self, viewer: &Viewer, name: String, mime: String, content: impl Into<Bytes>) -> Result<Kept> {
+        self.keep_at(viewer, Destination { space: Audience::Private, parent: None }, name, mime, content).await
+    }
+
+    /// The same for what is `at` a folder until then.
+    pub async fn keep_at(
+        &self,
+        viewer: &Viewer,
+        at: Destination,
+        name: String,
+        mime: String,
+        content: impl Into<Bytes>,
+    ) -> Result<Kept> {
         let content = content.into();
+        if let Some(file) = self.with_content(viewer, blake3::hash(&content).as_bytes()).await? {
+            return Ok(Kept { file, was_there: true });
+        }
+        let file = self.add_here(viewer, at, name, mime, content, true).await?;
+        Ok(Kept { file, was_there: false })
+    }
+
+    async fn add_here(
+        &self,
+        viewer: &Viewer,
+        to: Destination,
+        name: String,
+        mime: String,
+        content: Bytes,
+        unsorted: bool,
+    ) -> Result<File> {
         let new = NewUpload {
             space: to.space,
             parent: to.parent,
@@ -87,6 +126,7 @@ impl Files {
             modified_at: None,
             replaces: None,
             history: None,
+            unsorted,
         };
         match self.begin_upload(viewer, new).await? {
             UploadState::Send { upload, offset } => {
@@ -144,15 +184,23 @@ impl Files {
         if !is_part {
             // Parts have no previews.
             sqlx::query(
-                "insert into preview_jobs (blob) select blob from items where id = $1 and kind in ('photo', 'video')
+                "insert into preview_jobs (blob) select blob from items
+                 where id = $1 and (kind in ('photo', 'video') or mime = $2)
                      and not exists (select from previews where source = blob) on conflict do nothing",
             )
             .bind(id)
+            .bind(PDF)
             .execute(&mut *tx)
             .await?;
         }
         self.remember(&mut tx, viewer, new, id).await?;
+        if new.unsorted {
+            unsorted::mark(&mut tx, id, viewer.user).await?;
+        }
         tx.commit().await?;
+        if new.unsorted {
+            self.0.new_unsorted.notify_one();
+        }
         self.0.new_pictures.notify_one();
         self.home_changed();
         self.file(viewer, id).await.map(Some)
@@ -169,7 +217,7 @@ impl Files {
         let mut tx = self.0.pool.begin().await?;
         let now = unchanged(&mut tx, viewer.audience(new.space)?, replaces).await?;
         let (kind, mime) = hub_media::kind(&new.mime, &now.name);
-        keep_version(&mut tx, replaces.file, blob_id(blob)?).await?;
+        keep_version(&mut tx, replaces.file, blob_id(blob)?, Replaced::Saved).await?;
         let changed = sqlx::query(
             "update items i set kind = $3, mime = $4, blob = o.blob, width = o.width, height = o.height,
                  seconds = o.seconds,
@@ -336,14 +384,14 @@ impl Files {
                  live_name = $14, motion_at = $15, motion_len = $16, edited_at = coalesce($17, now())
              where id = $12 returning id";
         if let Some(old) = instead_of {
-            keep_version(&mut tx, old, blob).await?;
+            keep_version(&mut tx, old, blob, Replaced::Saved).await?;
         }
         let sent = sqlx::query_scalar(if instead_of.is_some() { REPLACE } else { ADD })
             .bind(audience)
             .bind(parent)
             .bind(kind_name(kind))
             .bind(&request.name)
-            .bind(mime)
+            .bind(&mime)
             .bind(blob.as_bytes())
             .bind(facts.width.map(|n| n as i32))
             .bind(facts.height.map(|n| n as i32))
@@ -361,7 +409,7 @@ impl Files {
             None => sent,
         };
         let item: Uuid = sent.fetch_one(&mut *tx).await?;
-        if matches!(kind, FileKind::Photo | FileKind::Video) {
+        if matches!(kind, FileKind::Photo | FileKind::Video) || mime == PDF {
             sqlx::query("insert into preview_jobs (blob) values ($1) on conflict do nothing")
                 .bind(blob.as_bytes())
                 .execute(&mut *tx)
@@ -371,11 +419,19 @@ impl Files {
             sqlx::query("select comes_from_outside(array[$1])").bind(item).execute(&mut *tx).await?;
         }
         self.remember(&mut tx, viewer, &request, item).await?;
+        let is_unsorted = request.unsorted && instead_of.is_none();
+        if is_unsorted {
+            unsorted::mark(&mut tx, item, viewer.user).await?;
+        }
         sqlx::query("delete from uploads where id = $1").bind(id).execute(&mut *tx).await?;
         tx.commit().await?;
 
         if blob != stored.id {
             self.0.store.delete(&stored.id).await?;
+        }
+        viewer.touched(item, audience, if instead_of.is_some() { Touch::Changed } else { Touch::Added });
+        if is_unsorted {
+            self.0.new_unsorted.notify_one();
         }
         self.0.new_pictures.notify_one();
         self.home_changed();
@@ -414,7 +470,8 @@ struct Now {
 async fn unchanged(tx: &mut PgConnection, audience: Uuid, replaces: &Replaces) -> Result<Now> {
     let now: Option<(String, Option<Uuid>)> = sqlx::query_as(
         "select i.name, i.parent from items i join blobs b on b.id = i.blob
-         where i.id = $1 and i.audience = $2 and i.trashed_at is null and i.kind <> 'enclosed' and b.content = $3
+         where i.id = $1 and i.audience = $2 and i.trashed_at is null
+           and i.kind not in ('enclosed', 'part') and b.content = $3
          for update of i",
     )
     .bind(replaces.file)
@@ -423,24 +480,4 @@ async fn unchanged(tx: &mut PgConnection, audience: Uuid, replaces: &Replaces) -
     .fetch_optional(tx)
     .await?;
     now.map(|(name, parent)| Now { name, parent }).ok_or(FilesError::Conflict)
-}
-
-/// Puts what a file held until now in the trash, so that an app that saves nonsense cannot destroy anything. Programs
-/// that save every minute leave one version an hour.
-pub(crate) async fn keep_version(tx: &mut PgConnection, item: Uuid, new: BlobId) -> Result<()> {
-    sqlx::query(
-        "insert into items (audience, parent, kind, name, mime, blob, width, height, seconds, taken_at, latitude,
-                            longitude, uploaded_by, trashed_at, live_name, motion_at, motion_len)
-         select i.audience, i.parent, i.kind, i.name, i.mime, i.blob, i.width, i.height, i.seconds, i.taken_at, i.latitude,
-                i.longitude, i.uploaded_by, now(), i.live_name, i.motion_at, i.motion_len
-         from items i join blobs b on b.id = i.blob
-         where i.id = $1 and b.len > 0 and i.blob <> $2 and not exists (
-             select from items t where t.audience = i.audience and t.parent is not distinct from i.parent
-               and t.name = i.name and t.trashed_at > now() - interval '1 hour')",
-    )
-    .bind(item)
-    .bind(new.as_bytes())
-    .execute(tx)
-    .await?;
-    Ok(())
 }

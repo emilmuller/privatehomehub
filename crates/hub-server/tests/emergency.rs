@@ -14,7 +14,7 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 use uuid::Uuid;
 
 /// Everything except for the file names of the contents, which is a list of its own.
-const COPY: [&str; 2] = ["Private/will.txt", "Wiki/Private/Money/Insurance.md"];
+const COPY: [&str; 3] = ["Private/will.txt", "Wiki/Private/Money/Insurance.md", "Wiki/index.md"];
 
 async fn person(session: &Session) -> Uuid {
     session.me().await.unwrap().person.id
@@ -57,6 +57,7 @@ async fn a_contact_gets_a_copy_when_nobody_denies_it() {
         name: "Insurance".into(),
         about: "Where the papers are".into(),
         always: false,
+        applies_to: None,
         private: true,
         text: "The second drawer".into(),
         version: 0,

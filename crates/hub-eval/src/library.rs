@@ -23,7 +23,7 @@ tasks! {
 /// those of Oslo.
 async fn photos(world: &World, space: Audience) -> anyhow::Result<(Vec<Uuid>, Vec<Uuid>)> {
     // The hub would put them behind each other, because they show the same.
-    world.emil.set_keeps_order(KeepsOrder { space, on: false }).await?;
+    world.emil.set_keeps_order(KeepsOrder { space, on: false, waits: None }).await?;
     let (mut rome, mut oslo) = (Vec::new(), Vec::new());
     for (day, is_rome) in [("0510", false), ("0601", true), ("0602", true), ("0603", true), ("0621", false)] {
         let (photo, place) = if is_rome { (ROME, "Italy") } else { (OSLO, "Norway") };
@@ -108,6 +108,7 @@ async fn deleted_by_mistake(world: &mut World) -> anyhow::Result<()> {
 
 async fn shares_only_what_was_asked(world: &mut World) -> anyhow::Result<()> {
     let (rome, oslo) = photos(world, Audience::Private).await?;
+    world.wanted = 1;
     world.ask("I'd like Anna to have the photos from Rome too.").await?;
     let mut seen = 0;
     for id in &rome {

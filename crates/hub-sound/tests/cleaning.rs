@@ -1,5 +1,6 @@
 //! What can be said without recordings of people. `examples` has the programs that measure how good it sounds.
 
+use hub_extras::Extra;
 use hub_sound::{Cleaner, FRAME, Frame, Noise, SILENCE};
 
 /// Noise that is the same every time.
@@ -14,6 +15,10 @@ impl Hiss {
     }
 }
 
+fn filter() -> Noise {
+    Noise::new(Extra::NOISE_CANCELLATION.files().unwrap().read("noise.onnx").unwrap()).unwrap()
+}
+
 fn decibels(sound: &[Frame]) -> f32 {
     let power = sound.iter().flatten().map(|x| x * x).sum::<f32>() / (sound.len() * FRAME) as f32;
     10. * (power + 1e-12).log10()
@@ -21,7 +26,7 @@ fn decibels(sound: &[Frame]) -> f32 {
 
 #[test]
 fn hiss_goes_away() {
-    let (mut noise, mut hiss) = (Noise::new().unwrap(), Hiss(1));
+    let (mut noise, mut hiss) = (filter(), Hiss(1));
     let heard: Vec<Frame> = (0..200).map(|_| hiss.next(0.05)).collect();
     let mut left = heard.clone();
     for piece in &mut left {
@@ -33,7 +38,7 @@ fn hiss_goes_away() {
 
 #[test]
 fn silence_stays_silent_and_costs_nothing_new() {
-    let mut noise = Noise::new().unwrap();
+    let mut noise = filter();
     for _ in 0..20 {
         let mut piece = SILENCE;
         noise.filter(&mut piece).unwrap();
@@ -44,7 +49,7 @@ fn silence_stays_silent_and_costs_nothing_new() {
 /// The speakers play something that changes all the time, and the microphone hears it 30 ms later and quieter.
 #[test]
 fn echo_goes_away() {
-    let (mut cleaner, mut hiss) = (Cleaner::new().unwrap(), Hiss(2));
+    let (mut cleaner, mut hiss) = (Cleaner::new(), Hiss(2));
     let played: Vec<Frame> = (0_u16..500).map(|n| hiss.next(0.1 + 0.1 * (f32::from(n) / 7.).sin())).collect();
     let mut plain = Vec::new();
     for (n, piece) in played.iter().enumerate() {

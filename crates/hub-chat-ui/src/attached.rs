@@ -2,6 +2,7 @@
 //! which goes to the person's private files and is only named in the message.
 
 use std::{
+    io,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -9,12 +10,10 @@ use std::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use gpui_kit::{Image, ImageFormat, SharedString};
 use hub_app::for_a_moment;
-use hub_client::{Error, Session, protocol::ai::Content};
+use hub_client::protocol::ai::Content;
+use hub_views::conversation::begin::{is_picture, picture_type};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
-
-/// What the largest models accept. Larger pictures go along as files.
-const LARGEST_PICTURE: u64 = 5_000_000;
 
 #[derive(Debug, Clone)]
 pub enum Attached {
@@ -70,6 +69,14 @@ impl Attached {
         }
     }
 
+    /// A file that is on the hub only because of this message.
+    pub fn new_file(&self) -> Option<Uuid> {
+        match self {
+            Self::File(file) if !file.was_there => file.id,
+            Self::File(_) | Self::Picture(_) => None,
+        }
+    }
+
     /// Nothing for a file that the hub does not have yet.
     pub fn content(&self) -> Option<Content> {
         match self {
@@ -82,39 +89,28 @@ impl Attached {
     }
 }
 
-/// Whether models can look at it as it is.
-pub fn is_picture(name: &str, size: u64) -> bool {
-    format_of(Path::new(name)).is_some() && size <= LARGEST_PICTURE
-}
-
 /// What kind of picture it is, if models can look at that kind.
 pub fn format_of(path: &Path) -> Option<ImageFormat> {
-    match path.extension()?.to_str()?.to_lowercase().as_str() {
-        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
-        "png" => Some(ImageFormat::Png),
-        "gif" => Some(ImageFormat::Gif),
-        "webp" => Some(ImageFormat::Webp),
-        _ => None,
+    ImageFormat::from_mime_type(picture_type(path.file_name()?.to_str()?)?)
+}
+
+/// Reads files from this computer. Folders are left out.
+pub async fn read(paths: Vec<PathBuf>) -> Vec<Found> {
+    let mut found = Vec::new();
+    for path in paths {
+        let Ok(size) = hub_disk::size(&path).await else { continue };
+        let picture = format_of(&path).filter(|_| is_picture(&path.to_string_lossy(), size));
+        let read = match picture {
+            Some(format) => hub_disk::read(&path).await.ok().map(|bytes| Image::from_bytes(format, bytes)),
+            None => None,
+        };
+        found.push(read.map_or(Found::File(path), |picture| Found::Picture(Arc::new(picture))));
     }
+    found
 }
 
-/// Reads files from this computer. Takes a moment.
-pub fn read(paths: Vec<PathBuf>) -> Vec<Found> {
-    let files = paths.into_iter().filter(|path| path.is_file());
-    let found = files.map(|path| {
-        let name = path.to_string_lossy();
-        let size = std::fs::metadata(&path).map_or(u64::MAX, |about| about.len());
-        let picture = format_of(&path).filter(|_| is_picture(&name, size));
-        match picture.and_then(|format| Some((format, std::fs::read(&path).ok()?))) {
-            Some((format, bytes)) => Found::Picture(Arc::new(Image::from_bytes(format, bytes))),
-            None => Found::File(path),
-        }
-    });
-    found.collect()
-}
-
-/// A picture that somebody copied. If models cannot look at it as it is, it becomes a file.
-pub fn pasted(image: &Image) -> Option<Found> {
+/// What a picture that somebody copied is called from now on. Nothing if it can't go along.
+pub fn name_of_pasted(image: &Image) -> Option<String> {
     let ending = match image.format {
         ImageFormat::Png => "png",
         ImageFormat::Jpeg => "jpg",
@@ -124,29 +120,29 @@ pub fn pasted(image: &Image) -> Option<Found> {
         ImageFormat::Tiff => "tiff",
         _ => return None,
     };
-    let name = format!("Pasted {}.{ending}", ZonedDateTime::now().strftime("%Y-%m-%d %H.%M.%S"));
-    if is_picture(&name, image.bytes.len() as u64) {
-        return Some(Found::Picture(Arc::new(image.clone())));
-    }
-    let folder = for_a_moment().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&folder).ok()?;
-    let path = folder.join(name);
-    std::fs::write(&path, &image.bytes).ok()?;
-    Some(Found::File(path))
+    Some(format!("Pasted {}.{ending}", ZonedDateTime::now().strftime("%Y-%m-%d %H.%M.%S")))
 }
 
-/// Brings one to the hub, to where the originals of letters are.
-pub async fn upload(session: Session, path: PathBuf) -> Result<Uuid, Error> {
-    let place = session.papers_place().await?;
-    Ok(session.upload(&path, place.space, place.parent, |_| {}).await?.id)
+/// If models cannot look at it as it is, it becomes a file.
+pub async fn pasted(name: String, image: Image) -> io::Result<Found> {
+    if is_picture(&name, image.bytes.len() as u64) {
+        return Ok(Found::Picture(Arc::new(image)));
+    }
+    let folder = for_a_moment().join(Uuid::new_v4().to_string());
+    hub_disk::create_dir_all(&folder).await?;
+    let path = folder.join(name);
+    hub_disk::write(&path, &image.bytes).await?;
+    Ok(Found::File(path))
 }
 
 #[cfg(test)]
 mod tests {
+    use hub_views::conversation::begin::LARGEST_PICTURE;
+
     use super::*;
 
-    #[test]
-    fn pictures_go_into_the_message_and_everything_else_is_a_file() {
+    #[tokio::test]
+    async fn pictures_go_into_the_message_and_everything_else_is_a_file() {
         let folder = std::env::temp_dir().join(format!("homehub-attached-{}", Uuid::new_v4()));
         std::fs::create_dir_all(folder.join("a folder.png")).unwrap();
         let path = |name: &str| folder.join(name);
@@ -154,7 +150,7 @@ mod tests {
         std::fs::write(path("invoice.pdf"), b"%PDF").unwrap();
         std::fs::write(path("huge.png"), vec![0; LARGEST_PICTURE as usize + 1]).unwrap();
         let names = ["note.JPG", "invoice.pdf", "huge.png", "a folder.png", "gone.pdf"];
-        let found = read(names.iter().map(|name| path(name)).collect());
+        let found = read(names.iter().map(|name| path(name)).collect()).await;
         std::fs::remove_dir_all(&folder).unwrap();
         let found: Vec<_> = found.iter().map(|found| matches!(found, Found::Picture(_))).collect();
         assert_eq!(found, [true, false, false]);

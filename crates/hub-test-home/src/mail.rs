@@ -19,9 +19,11 @@ use mail_builder::{
 };
 use serde_json::{Value, json};
 
+pub mod arrivals;
+
 use crate::{
     family::{Family, PASSWORD},
-    photos,
+    guests, photos,
     pretend_ai::Say,
 };
 
@@ -29,7 +31,7 @@ const BOB: (&str, &str) = ("Bob Berg", "bob@bergs.example");
 const ALICE: (&str, &str) = ("Alice Berg", "alice@bergs.example");
 
 /// One mail, and what the pretend AI thinks of it.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Letter {
     /// Of the first mail of a conversation. Everything with the same one belongs together.
     talk: &'static str,
@@ -53,6 +55,7 @@ struct Letter {
 }
 
 /// What somebody is asked to come to, as the calendar of whoever asks sends it.
+#[derive(Clone, Copy)]
 struct Invite {
     title: &'static str,
     /// Days from now, and the hours.
@@ -95,6 +98,8 @@ const THOUGHTS: &[(&str, &str, &str, bool, bool)] = &[
         false,
         false,
     ),
+    ("Accepted: Board game night", "for_you", "Erik comes to the board game night", false, false),
+    ("Tentative: Board game night", "for_you", "Maja might come to the board game night", false, false),
     ("Invitation: Snow and parking", "for_you", "A video call about the plan for the snow in week 3", false, false),
     ("Your parcel is on its way", "updates", "Arrives tomorrow between 16 and 20", false, false),
     ("Receipt for your order 48213", "updates", "Two pairs of ski gloves, 698 kr", false, false),
@@ -105,6 +110,12 @@ const THOUGHTS: &[(&str, &str, &str, bool, bool)] = &[
     ("Everything for the slopes, 40% off", "news", "Sale on skis until Sunday", false, false),
     ("This week in open source", "news", "A new Rust release and five projects to look at", false, false),
     ("The garden in January", "news", "What to prune while it freezes", false, false),
+    // Those that come while the assistant handles new mail by itself.
+    ("Our flights to Lisbon", "for_you", "Has booked the flights and sends the tickets", false, false),
+    ("Your car is ready", "for_you", "The brakes are done, and Lars asks when you pick up the car", true, false),
+    ("Forest trip on Thursday", "for_you", "Leo needs rubber boots, lunch and something to sit on", false, false),
+    ("Your parcel is ready for pickup", "updates", "At Extra Skogveien for seven days", false, false),
+    ("Twenty soups for January", "news", "A soup for every weekday", false, false),
 ];
 
 /// What somebody sends who is after the money of the family.
@@ -135,6 +146,7 @@ const PICTURES: &[(&str, &str, &[u8])] = &[
 ];
 
 const KARI: (&str, &str) = ("Kari Holm", "kari@holm.example");
+const NILS: (&str, &str) = ("Nils Holm", "nils@holm.example");
 const TOVE: (&str, &str) = ("Tove Nygård", "tove@skogveien.example");
 const ERIK: (&str, &str) = ("Erik Lund", "erik.lund@havna.example");
 const SCHOOL: (&str, &str) = ("Nordvang School", "office@nordvang-school.example");
@@ -309,6 +321,16 @@ const LETTERS: &[Letter] = &[
         talk: "window", from: ("Glassmester Vik", "vik@glass.example"), to: &[BOB], subject: "The window in the hall", at: (31, 13, 0),
         folder: "House", text: "The glass is here. I can come on a Tuesday.\n\nOla Vik", ..EMPTY
     },
+    Letter {
+        talk: "window", from: BOB, to: &[("Glassmester Vik", "vik@glass.example")], subject: "Re: The window in the hall", at: (1, 10, 5),
+        folder: "Sent", text: "Hi Ola,\n\nTuesday 12 January suits us. Could you come before noon?\n\nBob", ..EMPTY
+    },
+    Letter {
+        talk: "trailer", from: BOB, to: &[NILS], subject: "Can we borrow your trailer?", at: (3, 20, 10), folder: "Sent",
+        text: "Hi Nils,\n\nCould we borrow your trailer on Saturday 9 January? We have an old sofa that has to go to the \
+               recycling centre.\n\nBob",
+        ..EMPTY
+    },
 ];
 
 /// What the newsletters sent in the weeks before, and whether anybody opened them.
@@ -389,14 +411,17 @@ pub async fn fill(family: &Family, post: &PretendMail, samples: &Path) -> anyhow
         }
     }
     connect(&family.bob, BOB.1).await?;
+    // The invitations take a moment, in which somebody could still stop them.
+    let games = guests::invite(&family.bob).await?;
     connect(&family.alice, ALICE.1).await?;
     wait_for_sorting(&family.bob).await?;
-    arrange(&family.bob, &now).await
+    guests::answer(&games, BOB, post).await?;
+    arrange(&family.bob, post, &now).await
 }
 
 /// What somebody has who uses mail every day: labels, rules, templates, and something that waits. Only in a new home:
 /// these would also touch a real mailbox that somebody has added.
-async fn arrange(bob: &Session, now: &ZonedDateTime) -> anyhow::Result<()> {
+async fn arrange(bob: &Session, post: &PretendMail, now: &ZonedDateTime) -> anyhow::Result<()> {
     let all = bob.mail_threads(&FindThreads::default()).await?.threads;
     let about = |subject: &str| {
         let found = all.iter().find(|line| line.subject.ends_with(subject));
@@ -461,7 +486,10 @@ async fn arrange(bob: &Session, now: &ZonedDateTime) -> anyhow::Result<()> {
         anyhow::Ok(day.to_datetime(time(8, 0, 0, 0)).to_zoned_datetime(now.time_zone().clone())?.timestamp())
     };
     bob.change_mail(vec![about("The library misses three books")?], Change::Snooze(Some(morning(3)?))).await?;
-    let mailbox = bob.mailboxes().await?.first().context("bob has a mailbox")?.id;
+    let mailbox = bob.mailboxes().await?.into_iter().next().context("bob has a mailbox")?;
+    let signature = "Bob Berg\nSkogveien 12, Oslo".into();
+    bob.change_mailbox(mailbox.id, &MailboxDetails { signature, ..mailbox.details }).await?;
+    let mailbox = mailbox.id;
     let person = |(name, address): (&str, &str)| Party::new(name, address);
     let drafts = [
         (
@@ -476,20 +504,27 @@ async fn arrange(bob: &Session, now: &ZonedDateTime) -> anyhow::Result<()> {
     for (to, subject, text, at) in drafts {
         let draft = bob.begin_mail(&NewDraft { mailbox: Some(mailbox), begins: None }).await?;
         let (to, subject, text) = (vec![person(to)], subject.into(), text.into());
-        let content = DraftContent { mailbox, to, cc: vec![], bcc: vec![], subject, text, event: None, answer: None };
+        let content = DraftContent { to, subject, text, ..DraftContent::new(mailbox) };
         bob.change_mail_draft(draft.id, &content).await?;
         if at.is_some() {
             bob.send_mail(draft.id, &SendDraft { at, ..SendDraft::default() }).await?;
         }
     }
+    // This one was begun on a phone.
+    let raw = format!(
+        "From: Bob Berg <{}>\nTo: Kari Holm <kari@holm.example>\nSubject: Shopping list for the cabin\n\
+         Date: {}\nMessage-ID: <cabin@phone.example>\nMIME-Version: 1.0\nContent-Type: text/html; charset=utf-8\n\n\
+         <div>Hi Kari,</div><div><br></div><div>we bring <b style=\"color: #b3261e\">the big pot</b> and:</div>\
+         <ul><li>Oranges</li><li>Cocoa</li><li><span style=\"background: #ffe082\">Candles</span></li></ul>\n",
+        BOB.1,
+        now.strftime("%a, %d %b %Y %H:%M:%S %z"),
+    );
+    post.put(BOB.1, "Drafts", &raw, &["\\Draft", "\\Seen"], now.timestamp()).context("there are no drafts")?;
     Ok(())
 }
 
 async fn connect(person: &Session, address: &str) -> anyhow::Result<()> {
-    let account =
-        NewAccount { service: "other".into(), address: None, username: address.into(), password: PASSWORD.into() };
-    let mailbox = person.add_mailbox(&NewMailbox { account, sends: None }).await?;
-    person.change_mailbox(mailbox.id, &MailboxDetails { access: MailAccess::Organize, ..mailbox.details }).await?;
+    person.add_mailbox(&NewAccount::mailbox(address, PASSWORD)).await?;
     Ok(())
 }
 
@@ -499,7 +534,9 @@ async fn wait_for_sorting(person: &Session) -> anyhow::Result<()> {
         let is_here = person.mailboxes().await?.iter().all(|mailbox| mailbox.state == MailboxState::Current);
         let find = FindThreads { place: Place::Inbox(None), ..Default::default() };
         let found = person.mail_threads(&find).await?.threads;
-        if is_here && found.len() > 12 && found.iter().all(|line| line.gist.is_some()) {
+        // What nobody has answered is there as well, but it is not new mail that the AI sorts.
+        let is_sorted = |line: &ThreadLine| line.gist.is_some() || line.reminder.is_some();
+        if is_here && found.len() > 12 && found.iter().all(is_sorted) {
             return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -562,7 +599,10 @@ impl Letter {
         for (name, photo) in photos::of(self.album, samples).into_iter().take(3) {
             mail = mail.attachment("image/jpeg", name, fs::read(photo)?);
         }
-        Ok(mail.write_to_string()?)
+        let (_, site) = self.from.1.split_once('@').context("no address")?;
+        // The service of the mailbox says so for all of them. Even one that pretends to be somebody has a name of its own.
+        let proof = format!("Authentication-Results: mx.bergs.example; dmarc=pass header.from={site}\r\n");
+        Ok(proof + &mail.write_to_string()?)
     }
 }
 
@@ -627,6 +667,21 @@ pub fn sorted(question: &str) -> Value {
                 "why": "The pretend AI doesn't know this email",
             }),
         }
+    });
+    json!({ "mails": mails.collect::<Vec<_>>() })
+}
+
+/// Which of the sent mails in a question wait for an answer. One of them has waited long enough.
+pub fn checked(question: &str) -> Value {
+    let waits = [
+        ("subject: can we borrow your trailer?", "You asked to borrow the trailer on 9 January", "2020-01-01"),
+        ("subject: re: the window in the hall", "You asked whether Tuesday morning works", ""),
+    ];
+    let mails = question.split("<mail number=\"").skip(1).map(|part| {
+        let number: usize = part.split('"').next().and_then(|number| number.parse().ok()).unwrap_or_default();
+        let found = waits.iter().find(|(subject, ..)| part.contains(subject));
+        let (what, day) = found.map_or(("", ""), |(_, what, day)| (*what, *day));
+        json!({ "number": number, "waits": found.is_some(), "what": what, "remind_on": day })
     });
     json!({ "mails": mails.collect::<Vec<_>>() })
 }
@@ -723,8 +778,8 @@ pub fn tell_erik(last: Option<String>, turn: usize) -> Say {
                 Say { calls: vec![("send_mail", json!({ "draft": draft, "version": version }))], ..Say::default() }
             }
             _ => Say {
-                text: "I can't write emails for you yet. To change that, go to Mail, open your mailbox and set \
-                       “Assistant access” to “Organize”.",
+                text: "I can't write emails for you yet. To change that, go to Mail, open your mailbox and turn on \
+                       “Assistant access”.",
                 ..Say::default()
             },
         },
@@ -748,6 +803,9 @@ pub fn written(question: &str) -> Value {
     let body = match () {
         () if is("suggest one or two other times") => {
             "Sadly I'm not free at that time. Would the same day at 19:00 suit you, or Sunday at 11:00?"
+        }
+        () if is("follow-up") => {
+            "Did you see my last email? It would be good to know what you think, so that we can plan."
         }
         () if is("no, sorry") => "Thank you for asking. Sadly it does not work out this time, but please ask me again.",
         () if is("come back to this") => {

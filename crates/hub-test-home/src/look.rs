@@ -26,21 +26,23 @@ pub type Seen = BTreeMap<String, Value>;
 const LISTS: &[&str] = &[
     "/assistant",
     "/hub/away",
-    "/calendar/places",
+    "/places",
     "/photos/order/spaces",
     "/posts?count=100",
+    "/wall",
+    "/wall/removed",
     "/notices/kinds",
     "/ai/settings",
-    "/ai/skills",
     "/ai/ideas",
 ];
 
 /// Where a list has its things, and what there is to ask about each of them.
 const DETAILS: &[(&str, &str, &[&str])] = &[
-    ("/people", "", &["/facts?person={}"]),
+    ("/people", "", &["/things/{}/fields"]),
     ("/files/tree", "/items", &["/files/{}", "/files/{}/details", "/files/{}/tags"]),
     ("/albums", "", &["/albums/{}?after=0"]),
     ("/posts?count=100", "/posts", &["/posts/{}", "/posts/{}/talk"]),
+    ("/wall", "/notes", &["/posts/{}", "/posts/{}/talk"]),
     ("/papers", "", &["/papers/{}", "/papers/{}/pages"]),
     ("/ai/conversations", "", &["/ai/conversations/{}"]),
     ("/mail/drafts", "", &["/mail/drafts/{}"]),

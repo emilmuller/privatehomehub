@@ -1,25 +1,25 @@
-//! What the AI did to files on this computer: which lines are new and which are gone, and the way back.
+//! What the AI did to files on one of the person's computers: which lines are new and which are gone, and the way back.
 
-use std::{collections::HashSet, path::Path, time::Instant};
+use std::collections::HashSet;
 
 use gpui_kit::component::diff::{Diff, DiffFile, DiffHunkSeparator, DiffState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, EventEmitter, SharedString, Window, div, px};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, ObjectFit, Role, SharedString, Window, div, img,
+    px,
+};
 use hub_client::protocol::ai::{
     Computer,
-    computer::{ChangeKind, FileChange},
+    computer::ChangeKind,
+    computers::{Ask, Step, StepsThere, Undone},
 };
-use hub_local::{Step, Undone};
+use hub_tasks::Instant;
 use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, StyledText, fold_arrow, high, paper, smooth};
+use hub_views::conversation::{Changed, ChangedFile, is_for_photos, is_result};
 use uuid::Uuid;
 
-use crate::{
-    exactly,
-    hands::{self, Hands},
-    talk::{Changed, ChangedFile},
-};
+use crate::{assistant::Assistant, exactly, hands, signs::picture, transcript::WIDTH, workplace::Workplace};
 
-/// The size of the letters, and what one line takes with that.
 /// How many times as high as its letters a line of a diff is.
 const LINE: f32 = 1.6;
 /// Longer ones scroll.
@@ -103,29 +103,33 @@ pub fn path(path: &str, cx: &App) -> Div {
         )
 }
 
-/// Something to look at, which people want to open, unlike the code of a program.
-fn is_result(path: &str) -> bool {
-    const RESULTS: [&str; 16] = [
-        "html", "htm", "pdf", "docx", "xlsx", "pptx", "odt", "ods", "png", "jpg", "jpeg", "gif", "webp", "svg", "mp3",
-        "mp4",
-    ];
-    path.rsplit_once('.').is_some_and(|(_, ending)| RESULTS.iter().any(|result| ending.eq_ignore_ascii_case(result)))
-}
-
 /// Everything that is different after the AI has done something, at the end of its answer.
 pub struct Card {
     computer: Option<Computer>,
     steps: Vec<Step>,
     changed: Changed,
-    /// Whether it is undone. Nothing if this computer cannot do that.
+    /// Whether it is undone. Nothing if its computer cannot do that, or is off.
     is_undone: Option<bool>,
+    was_on: bool,
     /// In view, by their place in the list.
     open: HashSet<usize>,
     lines: Vec<Option<Vec<Lines>>>,
     /// Somebody else changed these since, so undoing would take that away too.
     in_the_way: Option<Vec<String>>,
     trouble: Option<SharedString>,
+    saved: Saved,
     shows_all: bool,
+    /// The chat uses several computers.
+    pub says_where: bool,
+}
+
+/// Whether the files are on the hub as well, where the person finds them on all of their devices.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Saved {
+    #[default]
+    No,
+    Now,
+    Yes,
 }
 
 /// It is about to have another height.
@@ -143,37 +147,53 @@ impl Card {
             steps: Vec::new(),
             changed: Changed::default(),
             is_undone: None,
+            was_on: false,
             open: HashSet::new(),
             lines: Vec::new(),
             in_the_way: None,
             trouble: None,
+            saved: Saved::No,
             shows_all: false,
+            says_where: false,
         };
         this.set(conversation, changed, cx);
+        let assistant = Assistant::listening(cx);
+        cx.observe(&assistant, |this, _, cx| {
+            if this.is_on(cx) != this.was_on {
+                this.look(cx);
+            }
+        })
+        .detach();
         this
+    }
+
+    fn is_on(&self, cx: &App) -> bool {
+        self.computer.as_ref().is_some_and(|computer| hands::is_on(computer.device_id, cx))
     }
 
     /// There may be more of it later, when a command in the background changes something.
     pub fn set(&mut self, conversation: Uuid, changed: &Changed, cx: &mut Context<Self>) {
         self.steps = changed.calls.iter().map(|call| Step { conversation, call: call.to_string() }).collect();
         self.take(changed.clone());
-        if !self.computer.as_ref().is_some_and(|computer| hands::is_here(computer, cx)) {
-            return;
-        }
-        let works = Hands::of_the_ai(cx).read(cx).works.clone();
-        let steps = self.steps.clone();
-        let known = cx.background_spawn(async move {
-            let undone: Vec<bool> = steps.iter().filter_map(|step| works.is_undone(step)).collect();
-            let is_undone = (!undone.is_empty()).then(|| undone.iter().all(|undone| *undone));
-            (is_undone, works.together(&steps))
-        });
+        self.look(cx);
+    }
+
+    /// Asks the computer what is there now.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        self.was_on = self.is_on(cx);
+        let Some(computer) = self.computer.as_ref().filter(|_| self.was_on) else {
+            self.is_undone = None;
+            return cx.notify();
+        };
+        let there = hands::ask::<StepsThere>(computer.device_id, Ask::Steps { steps: self.steps.clone() }, cx);
         cx.spawn(async move |this, cx| {
-            let (is_undone, together) = known.await;
+            // Without an answer it only shows what the conversation knows.
+            let there = there.await.unwrap_or_default();
             this.update(cx, |this, cx| {
-                this.is_undone = is_undone;
+                this.is_undone = there.is_undone;
                 // One change for each file instead of one for each step.
-                if !together.is_empty() {
-                    let files = together.into_iter().map(ChangedFile::from).collect();
+                if !there.changes.is_empty() {
+                    let files = there.changes.into_iter().map(ChangedFile::from).collect();
                     this.take(Changed { files, ..this.changed.clone() });
                 }
                 cx.emit(Resizes(Instant::now()));
@@ -183,11 +203,17 @@ impl Card {
         .detach();
     }
 
-    fn take(&mut self, changed: Changed) {
+    fn take(&mut self, mut changed: Changed) {
+        // The computer only knows the files, and the conversation how the pictures look.
+        for file in changed.files.iter_mut().filter(|file| file.shot.is_none() && file.kind != ChangeKind::Deleted) {
+            let known = self.changed.files.iter().find(|known| known.path == file.path);
+            file.shot = known.and_then(|known| known.shot.clone());
+        }
         if self.changed != changed {
             self.lines = changed.files.iter().map(|_| None).collect();
             self.open.retain(|place| *place < changed.files.len());
             self.changed = changed;
+            self.saved = Saved::No;
         }
     }
 
@@ -207,16 +233,15 @@ impl Card {
     fn undo(&mut self, anyway: bool, cx: &mut Context<Self>) {
         let (Some(is_undone), Some(computer)) = (self.is_undone, &self.computer) else { return };
         (self.in_the_way, self.trouble) = (None, None);
-        let works = Hands::of_the_ai(cx).read(cx).works.clone();
         let (folder, steps) = (computer.folder.clone(), self.steps.clone());
-        let done = cx.background_spawn(async move { works.undo(folder.as_ref(), &steps, is_undone, anyway) });
+        let done = hands::ask(computer.device_id, Ask::Undo { folder, steps, again: is_undone, anyway }, cx);
         cx.spawn(async move |this, cx| {
             let done = done.await;
             this.update(cx, |this, cx| {
                 match done {
                     Ok(Undone::Done(_)) => this.is_undone = Some(!is_undone),
                     Ok(Undone::ChangedSince(files)) => this.in_the_way = Some(files),
-                    Err(error) => this.trouble = Some(error.into()),
+                    Err(why) => this.trouble = Some(why),
                 }
                 this.resizes(cx);
             })
@@ -224,16 +249,115 @@ impl Card {
         .detach();
     }
 
+    /// What somebody may want to have on their other devices, or to share.
+    fn results(&self) -> Vec<String> {
+        let results =
+            self.changed.files.iter().filter(|file| file.kind != ChangeKind::Deleted && is_result(&file.path));
+        results.map(|file| file.path.to_string()).collect()
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let Some(computer) = &self.computer else { return };
+        (self.saved, self.trouble) = (Saved::Now, None);
+        let saved = hands::save(computer, self.results(), cx);
+        cx.spawn(async move |this, cx| {
+            let saved = saved.await;
+            this.update(cx, |this, cx| {
+                this.saved = if saved.is_ok() { Saved::Yes } else { Saved::No };
+                this.trouble = saved.err();
+                this.resizes(cx);
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn save_button(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let results = self.results();
+        // A website is more than its pages.
+        let is_whole = !results.is_empty() && results.len() == self.changed.files.len();
+        let (words, icon) = match self.saved {
+            Saved::Yes => ("Saved", Icon::Check),
+            _ if results.iter().all(|path| is_for_photos(path)) => ("Save to Photos", Icon::Photos),
+            _ => ("Save to Files", Icon::Folder),
+        };
+        let button = Button::new("save", words).icon(icon).kind(Kind::Subtle).busy(self.saved == Saved::Now);
+        let button = button.on_click(cx.listener(|this, _, _, cx| this.save(cx)));
+        (is_whole && self.was_on).then_some(button.disabled(self.saved == Saved::Yes))
+    }
+
+    /// Whether the pictures already show everything that there is.
+    fn is_only_pictures(&self) -> bool {
+        self.changed.files.iter().all(|file| file.shot.is_some())
+    }
+
+    /// What was drawn, large enough to look at.
+    fn pictures(&self, cx: &mut Context<Self>) -> Option<Div> {
+        /// Around the pictures, and between them.
+        const ROOM: f32 = 6.;
+        const SMALLEST: f32 = 48.;
+        let style = cx.style();
+        let shots = self.changed.files.iter().enumerate().filter_map(|(place, file)| Some((place, file.shot.clone()?)));
+        let shots: Vec<_> = shots.collect();
+        let (widest, highest) = match shots.len() {
+            0 => return None,
+            1 => (WIDTH - 2. * ROOM, 460.),
+            _ => ((WIDTH - 3. * ROOM) / 2., 300.),
+        };
+        let has_names = shots.len() > 1;
+        let shots = shots.into_iter().map(|(place, shot)| {
+            let shape = shot.shape;
+            let width = shot.width.max(SMALLEST).min(widest).min(highest * shape);
+            let name = self.changed.files[place].path.clone();
+            let opens = self.workplace(cx).map(|workplace| {
+                let path = name.clone();
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    exactly::open_result(&workplace, &path, window, cx);
+                }
+            });
+            let picture = div()
+                .id(("picture", place))
+                .max_w_full()
+                .w(px(width))
+                .h(px(width / shape))
+                .rounded(px(9.))
+                .overflow_hidden()
+                .role(Role::Image)
+                .aria_label(name.clone())
+                .children(picture(&shot).map(|it| img(it).size_full().object_fit(ObjectFit::Contain).rounded(px(9.))))
+                .when_some(opens, |this, opens| this.role(Role::Button).cursor_pointer().on_click(opens));
+            let name =
+                has_names.then(|| div().px(px(4.)).text_caption(&style).truncate().child(SharedString::from(name)));
+            div().flex().flex_col().gap(px(4.)).max_w_full().child(picture).children(name)
+        });
+        Some(div().flex().flex_wrap().justify_center().gap(px(ROOM)).p(px(ROOM)).pb(px(0.)).children(shots))
+    }
+
     fn head(&self, cx: &mut Context<Self>) -> Div {
         let style = cx.style();
         let c = &style.colors;
         let (files, is_undone) = (&self.changed.files, self.is_undone == Some(true));
-        let words: SharedString = match (&files[..], is_undone) {
-            ([_], false) => "Changed 1 file".into(),
-            (files, false) => format!("Changed {} files", files.len()).into(),
-            (_, true) => "Undone".into(),
+        let verb = match files.iter().all(|file| file.kind == ChangeKind::Created) {
+            true => "Created",
+            false => "Changed",
         };
+        let words: SharedString = match (&files[..], is_undone) {
+            (_, true) => "Undone".into(),
+            ([one], false) if one.shot.is_some() => one.path.clone().into(),
+            ([_], false) => format!("{verb} 1 file").into(),
+            (files, false) => format!("{verb} {} files", files.len()).into(),
+        };
+        let open = (files.len() == 1 && self.is_only_pictures() && !is_undone).then(|| self.open_button(0, true, cx));
+        let save = (!is_undone).then(|| self.save_button(cx)).flatten();
         let (added, removed) = self.changed.lines();
+        // Undoing needs that computer, so it says which one that is.
+        let place = self.computer.as_ref().filter(|on| self.says_where || !hands::is_here(on, cx)).map(|on| {
+            let words = match self.was_on {
+                true => hands::on_which(on, cx),
+                false => format!("{}. {}", hands::on_which(on, cx), hands::OFF).into(),
+            };
+            div().min_w_0().truncate().text_caption(&style).text_color(c.text_tertiary).child(words)
+        });
         let undo = self.is_undone.map(|_| {
             let (words, icon) = if is_undone { ("Redo", Icon::Named("redo")) } else { ("Undo", Icon::Undo) };
             Button::new("undo", words)
@@ -248,9 +372,19 @@ impl Card {
             .h(high(40.))
             .pl(px(14.))
             .pr(px(6.))
-            .child(div().text_strong(&style).text_color(if is_undone { c.text_tertiary } else { c.text }).child(words))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_strong(&style)
+                    .text_color(if is_undone { c.text_tertiary } else { c.text })
+                    .child(words),
+            )
+            .children(place)
             .children(counts(added, removed, cx).filter(|_| !is_undone))
             .child(div().flex_1())
+            .children(save)
+            .children(open.flatten())
             .children(undo)
     }
 
@@ -303,11 +437,16 @@ impl Card {
         div().flex().flex_col().child(line).child(smooth(("lines", place)).children(more)).into_any_element()
     }
 
+    /// Where its files can be opened, as long as that computer is on.
+    fn workplace(&self, cx: &mut App) -> Option<Workplace> {
+        Some(Workplace::of(self.computer.as_ref().filter(|_| self.was_on)?, cx))
+    }
+
     /// Opens what is made to be looked at in the app that this computer has for it, and shows the text of the rest here.
-    fn open_button(&self, place: usize, is_result: bool, cx: &App) -> Option<Button> {
+    fn open_button(&self, place: usize, is_result: bool, cx: &mut Context<Self>) -> Option<Button> {
         let file = &self.changed.files[place];
-        let computer = self.computer.as_ref().filter(|computer| hands::is_here(computer, cx))?;
-        let there = Path::new(&computer.folder).join(&*file.path);
+        let workplace = self.workplace(cx)?;
+        let path = file.path.clone();
         let button = match is_result {
             true => Button::new(("open", place), "Open").kind(Kind::Subtle),
             false => Button::icon_only(("open", place), Icon::Window, "Open"),
@@ -315,8 +454,8 @@ impl Card {
         let button = button.on_click(move |_, window, cx| {
             cx.stop_propagation();
             match is_result {
-                true => cx.open_with_system(&there),
-                false => exactly::open_file(there.clone(), None, window, cx),
+                true => exactly::open_result(&workplace, &path, window, cx),
+                false => exactly::open_file(&workplace, &path, None, window, cx),
             }
         });
         (file.kind != ChangeKind::Deleted).then_some(button)
@@ -350,19 +489,11 @@ impl Card {
             .gap(px(8.))
             .pl(px(40.))
             .child(Button::new("anyway", "Undo anyway").on_click(cx.listener(|this, _, _, cx| this.undo(true, cx))))
-            .child(Button::new("leave", "Cancel").kind(Kind::Subtle).on_click(cx.listener(|this, _, _, cx| {
+            .child(Button::cancel("leave").kind(Kind::Subtle).on_click(cx.listener(|this, _, _, cx| {
                 this.in_the_way = None;
                 this.resizes(cx);
             })));
         Some(div().flex().flex_col().gap(px(10.)).pb(px(12.)).child(words(text.into())).child(buttons))
-    }
-}
-
-impl From<FileChange> for ChangedFile {
-    fn from(change: FileChange) -> Self {
-        let FileChange { path, kind, added, removed, diff } = change;
-        let diffs = if diff.is_empty() { vec![] } else { vec![diff.into()] };
-        Self { path: path.into(), kind, added, removed, diffs }
     }
 }
 
@@ -372,7 +503,9 @@ impl Render for Card {
         let count = self.changed.files.len();
         let shown = if self.shows_all || count <= FEW + 1 { count } else { FEW };
         let is_undone = self.is_undone == Some(true);
-        let files: Vec<_> = (0..shown).map(|place| self.file(place, window, cx)).collect();
+        let has_list = !is_undone && !self.is_only_pictures();
+        let pictures = self.pictures(cx).filter(|_| !is_undone);
+        let files: Vec<_> = (0..shown).filter(|_| has_list).map(|place| self.file(place, window, cx)).collect();
         let more = (shown < count).then(|| {
             let words = format!("Show {} more", count - shown);
             div().px(px(4.)).child(Button::new("all", words).kind(Kind::Subtle).on_click(cx.listener(
@@ -388,10 +521,11 @@ impl Render for Card {
                 .relative()
                 .flex()
                 .flex_col()
+                .child(smooth("pictures").children(pictures))
                 .child(self.head(cx))
                 .child(smooth("warning").children(self.warning(cx)))
                 .child(smooth("files").children(
-                    (!is_undone).then(|| {
+                    has_list.then(|| {
                         div().flex().flex_col().pb(px(6.)).child(smooth("list").children(files).children(more))
                     }),
                 )),
@@ -401,18 +535,12 @@ impl Render for Card {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_result, measure};
+    use super::measure;
 
     #[test]
     fn a_diff_is_measured_before_it_is_drawn() {
         assert_eq!(measure("@@ -1,2 +1,3 @@\n one\n+two\n three\n"), (3, 1));
         assert_eq!(measure("@@ -5 +5 @@\n-a\n+b\n@@ -9,2 +9 @@\n-c\n d\n\\ No newline at end of file\n"), (4, 2));
         assert_eq!(measure(""), (0, 0));
-    }
-
-    #[test]
-    fn code_is_not_a_result() {
-        assert!(is_result("site/Index.HTML") && is_result("invite.pdf"));
-        assert!(!is_result("src/main.rs") && !is_result("html"));
     }
 }

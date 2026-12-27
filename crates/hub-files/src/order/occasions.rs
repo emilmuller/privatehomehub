@@ -19,8 +19,10 @@ const HOUR: i64 = 3600;
 const TRIP_PAUSE: SignedDuration = SignedDuration::from_hours(60);
 /// And so long after the last photo, a party is.
 const PARTY_PAUSE: SignedDuration = SignedDuration::from_hours(5);
-/// Fewer photos are not worth an album.
+/// Fewer photos are not worth an album, as far as the hub can tell.
 const FEWEST: usize = 8;
+/// So many are enough for the AI to see whether they are worth one.
+pub const FEW: usize = 5;
 
 #[derive(Debug, Clone)]
 pub struct Shot {
@@ -53,6 +55,12 @@ impl Occasion {
         let mut hasher = DefaultHasher::new();
         self.shots.iter().for_each(|shot| (shot.item, shot.at, shot.place.is_some()).hash(&mut hasher));
         hasher.finish()
+    }
+
+    /// A stop on the way to work is not a trip, but a day in another city is.
+    fn is_long(&self) -> bool {
+        let (count, long) = (self.shots.len(), self.last().at.duration_since(self.first().at).as_secs());
+        count >= FEW && long > 14 * HOUR || count >= 2 * FEWEST && long > 2 * HOUR
     }
 
     fn places(&self) -> impl Iterator<Item = At> {
@@ -129,25 +137,30 @@ pub fn find(shots: &[Shot], home: Option<At>) -> Vec<Occasion> {
     for shot in shots {
         people.entry(shot.by).or_default().push(shot.clone());
     }
-    let mut trips: Vec<Occasion> = Vec::new();
+    let mut away: Vec<Occasion> = Vec::new();
     let mut rest: Vec<Shot> = Vec::new();
     for shots in people.into_values() {
         // Who has never told where they live could have been at home on every photo.
         let homes = homes(&shots, home);
         let (own, others) = if homes.is_empty() { (Vec::new(), shots) } else { trips_of(shots, &homes) };
         rest.extend(others);
-        for trip in own {
-            // A family travels together.
-            let together = |other: &Occasion| {
-                let overlap = trip.first().at <= other.last().at && other.first().at <= trip.last().at;
-                overlap && trip.places().step_by(5).any(|a| other.places().step_by(5).any(|b| km(a, b) < 100.))
-            };
-            match trips.iter_mut().find(|other| together(other)) {
-                Some(other) => other.add(trip),
-                None => trips.push(trip),
-            }
+        away.extend(own);
+    }
+    away.sort_by_key(|trip| (trip.first().at, trip.first().item));
+    let mut trips: Vec<Occasion> = Vec::new();
+    for trip in away {
+        // A family travels together, and each of them may only have taken a few photos.
+        let together = |other: &Occasion| {
+            let overlap = trip.first().at <= other.last().at && other.first().at <= trip.last().at;
+            overlap && trip.places().step_by(5).any(|a| other.places().step_by(5).any(|b| km(a, b) < 100.))
+        };
+        match trips.iter_mut().rev().find(|other| together(other)) {
+            Some(other) => other.add(trip),
+            None => trips.push(trip),
         }
     }
+    let (trips, stops): (Vec<_>, Vec<_>) = trips.into_iter().partition(Occasion::is_long);
+    rest.extend(stops.into_iter().flat_map(|stop| stop.shots));
     rest.sort_by_key(|shot| (shot.at, shot.item));
     let parties = rest.chunk_by(|a, b| b.at.duration_since(a.at) < PARTY_PAUSE);
     let parties = parties.map(|shots| Occasion { shots: shots.to_vec(), is_trip: false });
@@ -174,7 +187,7 @@ pub fn changed(mut all: Vec<Occasion>, before: &HashSet<u64>, near: i32) -> Vec<
     all
 }
 
-/// The trips of one person, and everything else.
+/// Each time that one person was away from home, however short, and everything else.
 fn trips_of(shots: Vec<Shot>, homes: &[At]) -> (Vec<Occasion>, Vec<Shot>) {
     let away = |shot: &Shot| shot.place.map(|at| homes.iter().all(|home| km(at, *home) > NEAR_HOME));
     // From the first to the last photo away from home, with no photo at home in between.
@@ -193,13 +206,6 @@ fn trips_of(shots: Vec<Shot>, homes: &[At]) -> (Vec<Occasion>, Vec<Shot>) {
         }
         is_open = away(shot) == Some(true);
     }
-    // A stop on the way to work is not a trip, but a day in another city is.
-    let is_worth_it = |(first, last): &(usize, usize)| {
-        let count = last - first + 1;
-        let long = shots[*last].at.duration_since(shots[*first].at).as_secs();
-        count >= FEWEST && (long > 14 * HOUR || count >= 2 * FEWEST && long > 2 * HOUR)
-    };
-    spans.retain(is_worth_it);
     let (mut trips, mut rest) = (Vec::new(), Vec::new());
     let mut spans = spans.into_iter().peekable();
     let mut now: Vec<Shot> = Vec::new();
@@ -218,7 +224,7 @@ fn trips_of(shots: Vec<Shot>, homes: &[At]) -> (Vec<Occasion>, Vec<Shot>) {
     (trips, rest)
 }
 
-/// Whether there is enough for an album.
+/// Whether there is enough for an album, even if nobody has looked at it.
 pub fn is_large(count: usize) -> bool {
     count >= FEWEST
 }
@@ -316,6 +322,25 @@ mod tests {
         let occasions = found(&mut life);
         assert_eq!(occasions.iter().map(|one| one.shots.len()).collect::<Vec<_>>(), [66]);
         assert_eq!(occasions[0].destination(&Atlas::open()).unwrap(), "Scotland");
+    }
+
+    #[test]
+    fn each_of_a_family_only_took_a_few() {
+        let mut life = a_year_in_oslo();
+        for person in 0..3 {
+            life.by = Uuid::from_u128(2000 + person);
+            for day in 12..16 {
+                life.take(&format!("2026-05-{day}T{:02}:00", 10 + 2 * person), 1, Some(ROME));
+            }
+        }
+        // A stop on the way to work.
+        life.take("2026-06-02T08:00", 9, Some((60.8, 11.07)));
+        life.shots.sort_by_key(|shot| shot.at);
+        let occasions: Vec<_> = find(&life.shots, Some(OSLO)).into_iter().filter(|one| one.shots.len() > 3).collect();
+        assert_eq!(
+            occasions.iter().map(|one| (one.is_trip, one.shots.len())).collect::<Vec<_>>(),
+            [(true, 12), (false, 9)]
+        );
     }
 
     #[test]
