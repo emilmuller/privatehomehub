@@ -612,7 +612,7 @@ async fn a_task_has_a_time_and_a_reminder() {
     };
     let agenda = to_dos(&emil, Audience::Private).await;
     let [once] = &agenda[..] else { panic!("{agenda:?}") };
-    let starts = once.starts_at.to_zoned(jiff::tz::TimeZone::get(&hub_client::time_zone()).unwrap());
+    let starts = once.starts_at.in_tz(&hub_client::time_zone()).unwrap();
     assert_eq!((starts.date(), starts.time(), &once.reminders[..]), (tomorrow, nine, &[0][..]));
 
     // Without the time, nobody is reminded.
@@ -635,14 +635,14 @@ async fn a_task_has_a_time_and_a_reminder() {
     let seen = look(&anna, screen).await;
     let bins = below(&seen, "Next 7 days").into_iter().find(|item| item.title == "Take out the bins").unwrap();
     assert_eq!(bins.person.as_ref(), Some(&hers.name));
-    assert!(bins.text.as_ref().unwrap().ends_with(&format!("Next time: {}", his.name)), "{bins:?}");
+    assert!(bins.text.as_ref().unwrap().ends_with("Next time: Emil"), "{bins:?}");
 
     // What is on the list is not added again, and what was bought is.
     let shopping = on("Shopping").id;
     let milk = NewTask { name: "Oat milk".into(), list: Some(shopping), ..NewTask::default() };
     let first = emil.add_task(&milk).await.unwrap();
     let again = NewTask { name: "oat milk".into(), ..milk };
-    assert_eq!(refusal(anna.add_task(&again).await.unwrap_err()), ProblemCode::Invalid);
+    assert_eq!(refusal(anna.add_task(&again).await.unwrap_err()), ProblemCode::BadRequest);
     anna.tick_task(first, true).await.unwrap();
     let second = anna.add_task(&again).await.unwrap();
     let all = "select id, done_at is not null from to_dos where lower(name) = 'oat milk'";
@@ -677,7 +677,7 @@ async fn people_share_a_task_the_way_they_choose() {
     };
     let adding = form(&look(&emil, own).await);
     let kinds: Vec<_> = adding.fields.iter().map(|field| field.name.as_str()).collect();
-    assert_eq!(kinds, ["name", "list", "people", "turns", "due", "repeat"]);
+    assert_eq!(kinds, ["name", "list", "people", "turns", "due", "time", "repeat"]);
     let people = &adding.fields[2].options;
     assert_eq!((people[0].label.as_str(), people[0].at), (his.name.as_str(), None), "whoever adds it comes first");
     assert_eq!((people[1].label.as_str(), people[1].at), (hers.name.as_str(), Some(Audience::Home)));

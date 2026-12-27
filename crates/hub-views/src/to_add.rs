@@ -196,7 +196,11 @@ mod tests {
 
     fn lists() -> Vec<TaskList> {
         let list = |name: &str, kind, audience| TaskList {
-            id: Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("{name} {audience:?}").as_bytes()),
+            id: Uuid::from_u128(
+                format!("{name} {audience:?}")
+                    .bytes()
+                    .fold(0, |all: u128, byte| all.wrapping_mul(257) + u128::from(byte)),
+            ),
             name: name.into(),
             kind,
             audience,

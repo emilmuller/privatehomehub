@@ -455,36 +455,41 @@ fn says_to_buy<'a>(text: &'a str, words: &[String]) -> Option<&'a str> {
 
 /// The list that has this anyway.
 pub fn list_for(text: &str, lists: &[ListWords]) -> Option<usize> {
-    lists.iter().position(|list| !list.words.is_empty() && things_on(text, list.words).is_some())
+    lists.iter().position(|list| !list.words.is_empty() && are_on(text, list.words))
 }
 
-/// Every single thing in `buy milk, eggs and bread`, if that is what all of them are.
-fn things_on(text: &str, words: &[String]) -> Option<Vec<String>> {
+/// Whether all of it is something to buy. After `buy`, one thing that is known is enough, such as in `buy milk and
+/// saffron`.
+fn are_on(text: &str, words: &[String]) -> bool {
     let things = things(text, words);
-    let is_known = |thing: &String| is_among(&thing.to_lowercase(), words);
-    (!things.is_empty() && things.iter().all(is_known)).then_some(things)
+    let mut known = things.iter().map(|thing| is_among(&thing.to_lowercase(), words));
+    match says_to_buy(text, words) {
+        Some(_) => known.any(|is_known| is_known),
+        None => !things.is_empty() && known.all(|is_known| is_known),
+    }
 }
 
-/// Every single thing in a text about what to buy. It is only cut at `and` if that is not a single thing, such as mac and
-/// cheese.
+/// Every single thing in a text about what to buy or to pack. It is only cut at `and` if that is not a single thing, such
+/// as mac and cheese.
 pub fn things(text: &str, words: &[String]) -> Vec<String> {
     let text = text.trim();
-    let what = says_to_buy(text, words).map_or(text, |start| text[start.len()..].trim_start());
+    let to_buy = says_to_buy(text, words);
+    let what = to_buy.map_or(text, |start| text[start.len()..].trim_start());
+    let is_known = |thing: &str| is_among(&thing.to_lowercase(), words);
+    let all: Vec<&str> = what.split([',', ';', '\n']).map(str::trim).filter(|thing| !thing.is_empty()).collect();
     let mut found = Vec::new();
-    for thing in what.split([',', ';', '\n']) {
-        let thing = thing.trim();
+    for (at, thing) in all.iter().enumerate() {
         let thing = ["and ", "og ", "& "].iter().find_map(|and| thing.strip_prefix(and)).unwrap_or(thing).trim();
-        if thing.is_empty() {
-            continue;
-        }
-        let parts = [" and ", " og ", " & "]
+        let parts: Vec<&str> = [" and ", " og ", " & "]
             .iter()
-            .fold(vec![thing], |parts, and| parts.into_iter().flat_map(|part| part.split(and)).collect::<Vec<_>>());
-        let is_one = is_among(&thing.to_lowercase(), words);
-        if !is_one && parts.iter().all(|part| is_among(&part.to_lowercase(), words)) {
-            found.extend(parts.into_iter().map(|part| part.trim().to_owned()));
-        } else {
-            found.push(thing.to_owned());
+            .fold(vec![thing], |parts, and| parts.into_iter().flat_map(|part| part.split(and)).collect());
+        // In `milk, saffron and bread`, that is the end of the list.
+        let is_end = at > 0 && at + 1 == all.len() && parts.len() == 2;
+        let are_known =
+            parts.iter().all(|part| is_known(part)) || to_buy.is_some() && parts.iter().any(|part| is_known(part));
+        match !is_known(thing) && (is_end || are_known) {
+            true => found.extend(parts.into_iter().map(|part| part.trim().to_owned())),
+            false => found.push(thing.to_owned()),
         }
     }
     found
@@ -581,6 +586,7 @@ mod tests {
             ("we're out of coffee", "Coffee · Shopping"),
             ("we are almost out of toilet paper", "Toilet paper · Shopping"),
             ("add oat milk to the shopping list", "Oat milk · Shopping"),
+            ("buy milk and saffron", "buy milk and saffron · Shopping"),
             ("put batteries on the grocery list", "Batteries · Shopping"),
             ("kjøp melk", "kjøp melk · Shopping"),
             ("vi mangler brød", "Brød · Shopping"),
@@ -733,6 +739,9 @@ mod tests {
             ("mac and cheese", &["mac and cheese"]),
             ("2 l milk, and 3 eggs", &["2 l milk", "3 eggs"]),
             ("a present and a card", &["a present and a card"]),
+            ("buy milk, saffron and bread", &["milk", "saffron", "bread"]),
+            ("buy milk and saffron", &["milk", "saffron"]),
+            ("passport, sunscreen and a hat", &["passport", "sunscreen", "a hat"]),
         ] {
             assert_eq!(things(text, &words), expected, "{text}");
         }

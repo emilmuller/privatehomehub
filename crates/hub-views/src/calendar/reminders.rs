@@ -35,8 +35,9 @@ impl Due {
 /// How many minutes it takes until an occurrence starts, if that is so soon that a person wants to see it all the time.
 /// 0 and less from the moment when it has started.
 pub fn starts_in(occurrence: &Occurrence, person: Uuid, now: Timestamp) -> Option<i64> {
-    // What somebody wants no reminder of may start without them.
-    if occurrence.reminders.is_empty() || is_bar(occurrence) || !is_on_for(occurrence, person) {
+    // What somebody wants no reminder of may start without them, and a task does not start.
+    let is_task = matches!(occurrence.look, Look::Task { .. });
+    if occurrence.reminders.is_empty() || is_task || is_bar(occurrence) || !is_on_for(occurrence, person) {
         return None;
     }
     let left = occurrence.starts_at.duration_since(now);
@@ -166,6 +167,23 @@ mod tests {
 
         dentist.people = vec![Participant { person: me, reply: Reply::No }];
         assert!(found(&[dentist], "10:30", "11:55").is_empty());
+    }
+
+    #[test]
+    fn a_task_reminds_those_who_do_it_until_it_is_done() {
+        let at = |time: &str| format!("2026-12-22T{time}:00Z").parse::<Timestamp>().unwrap();
+        let (me, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut task = event("2026-12-22T12:00:00Z", "2026-12-22T12:30:00Z");
+        (task.reminders, task.look) = (vec![0], Look::Task { done: false });
+        let count = |task: &Occurrence| due(std::slice::from_ref(task), me, at("11:59"), at("12:00")).len();
+        assert_eq!((count(&task), starts_in(&task, me, at("12:00"))), (1, None), "it does not start");
+        let does = |person| vec![Participant { person, reply: Reply::Waiting }];
+        task.people = does(other);
+        assert_eq!(count(&task), 0);
+        task.people = does(me);
+        assert_eq!(count(&task), 1);
+        task.look = Look::Task { done: true };
+        assert_eq!(count(&task), 0);
     }
 
     #[test]
