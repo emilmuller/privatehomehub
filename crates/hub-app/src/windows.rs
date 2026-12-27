@@ -342,6 +342,8 @@ struct Open {
     opening: HashMap<SharedString, Vec<Then>>,
     /// How many times somebody gets many windows back right now.
     returning: usize,
+    /// Those of them that are not there yet. Whoever closes the app now still has them the next time.
+    coming: Vec<Rc<Saved>>,
     /// The last one at the end.
     closed: Vec<Saved>,
     /// All windows that something can be dropped on, the one that was used last at the end.
@@ -1031,16 +1033,26 @@ fn open_all(windows: Vec<Saved>, cx: &mut App) {
         return;
     }
     let who = cx.global::<Account>().me.user_id;
-    cx.global_mut::<Open>().returning += 1;
+    let windows: Vec<_> = windows.into_iter().map(Rc::new).collect();
+    let open = cx.global_mut::<Open>();
+    open.returning += 1;
+    open.coming.extend(windows.iter().cloned());
     cx.spawn(async move |cx| {
+        let has_come = |saved: &Rc<Saved>, cx: &mut App| {
+            cx.global_mut::<Open>().coming.retain(|other| !Rc::ptr_eq(other, saved));
+        };
         let mut all = Vec::new();
         for saved in windows {
             let is_still_there = |cx: &App| Account::is_in(cx) && cx.global::<Account>().me.user_id == who;
-            all.extend(cx.update(|cx| is_still_there(cx).then(|| Opening::saved(&saved, cx)).flatten()));
+            match cx.update(|cx| is_still_there(cx).then(|| Opening::saved(&saved, cx)).flatten()) {
+                Some(opening) => all.push((opening, saved)),
+                None => cx.update(|cx| has_come(&saved, cx)),
+            }
             cx.background_executor().timer(BREATH).await;
         }
-        for opening in all {
+        for (opening, saved) in all {
             let (window, asked) = (opening.show(cx).await, Instant::now());
+            cx.update(|cx| has_come(&saved, cx));
             let comes = |window: AnyWindowHandle, cx: &mut App| {
                 window.update(cx, |_, window, _| !window.is_window_active()).unwrap_or(false)
             };
@@ -1221,6 +1233,7 @@ pub fn close_own_windows(cx: &mut App) {
     cx.global_mut::<Places>().waiting = None;
     let open = cx.global_mut::<Open>();
     open.closed.clear();
+    open.coming.clear();
     let windows: Vec<_> = open.windows.drain(..).map(|(window, _)| window).collect();
     for window in windows {
         cx.defer(move |cx| drop(window.update(cx, |_, window, _| window.remove_window())));
@@ -1316,6 +1329,12 @@ fn saved_windows(cx: &App) -> Vec<Saved> {
     windows.into_iter().map(|(_, view)| view.read(cx).saved()).collect()
 }
 
+fn still_coming(cx: &App) -> Vec<Saved> {
+    let is_there = |saved: &Saved| saved.tabs.iter().all(|key| own_window(key, cx).is_some());
+    let coming = cx.global::<Open>().coming.iter();
+    coming.filter(|saved| !is_there(saved)).map(|saved| Saved::clone(saved)).collect()
+}
+
 fn save_soon(cx: &mut App) {
     let saving = cx.spawn(async move |cx| {
         cx.background_executor().timer(Duration::from_millis(500)).await;
@@ -1330,7 +1349,9 @@ fn save(cx: &mut App) {
         return;
     }
     let me = cx.global::<Account>().me.user_id;
-    let open = saved_windows(cx);
+    let mut open = saved_windows(cx);
+    // They come from the back to the front.
+    open.extend(still_coming(cx));
     let has_start = cx.global::<Open>().start.is_some();
     let sides = hub_ui::side_widths(cx);
     let places = cx.global_mut::<Places>();
