@@ -22,9 +22,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, Nearby, OnGlass, Picked, Scrolls, Side,
-    Style, StyledText, Tools, fold_arrow, glass, high, in_order, main_row, open_menu, side, side_heading, side_item,
-    side_title, smooth,
+    ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, ListKey, ListKeys, Nearby, OnGlass, Picked, Reachable as _,
+    Scrolls, Side, Style, StyledText, Tools, fold_arrow, glass, high, in_order, main_row, open_menu, side,
+    side_heading, side_item, side_title, smooth,
 };
 use hub_views::conversations::{self, words};
 use hub_views::search::{around, plain};
@@ -383,6 +383,8 @@ impl Page {
             .text_color(c.text_tertiary)
             .when(chats.is_empty(), |this| this.opacity(0.))
             .hover(|this| this.bg(c.subtle_hover))
+            .announced(if is_unfolded { "Hide chats" } else { "Show chats" })
+            .aria_expanded(is_unfolded)
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.fold(id, cx);

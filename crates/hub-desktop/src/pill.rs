@@ -18,8 +18,8 @@ use hub_app::{
     Deed, Front, Line, Live, Shown, all_live, close_live, end_live, is_test_copy, on_live, reveals, when_live,
 };
 use hub_ui::{
-    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Picture, Style, StyledText, drag_picture, floating_options,
-    floating_sheet, glides, hide_from_captures, high, is_screen_taken, keep_on_top,
+    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Picture, Reachable as _, Style, StyledText, drag_picture,
+    floating_options, floating_sheet, glides, hide_from_captures, high, is_screen_taken, keep_on_top,
     motion::{ALERT_GOES, Appears, Moving, USUAL, follow, mix},
     never_take_keys, progress_ring, remove_system_shadow, screen_in_use, see_through, share_ring, take_clicks_in,
 };
@@ -248,6 +248,7 @@ impl Pill {
             .pr(px(12.))
             .rounded(px(radius))
             .hover(|this| this.bg(c.subtle_hover))
+            .as_button(title.clone(), cx)
             .on_click(Self::does(open.clone(), &shown.live, cx))
             .when_some(file.clone(), |this, file| {
                 let picture = front.clone();

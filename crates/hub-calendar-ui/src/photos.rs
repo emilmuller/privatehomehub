@@ -14,7 +14,7 @@ use hub_app::{
 };
 use hub_client::{Error, Session, protocol::WallPhoto};
 use hub_files_ui::{show_photos, show_together};
-use hub_ui::{ActiveStyle, Icon, Style, StyledText};
+use hub_ui::{ActiveStyle, Icon, Reachable as _, Style, StyledText};
 use hub_views::{
     calendar::page::DayPhotos,
     collage::{Fill, arrange},
@@ -229,7 +229,7 @@ pub fn beside(
             cx.stop_propagation();
             this.open_photos(day, window, cx);
         });
-        photo.child(div().id("all").absolute().inset_0().on_click(all))
+        photo.child(div().id("all").announced(all_in_words(photos)).absolute().inset_0().on_click(all))
     };
     let number = (with_number && photos.count > 1).then(|| {
         let words = all_in_words(&photos);

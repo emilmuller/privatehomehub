@@ -32,8 +32,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, CARD_EDGE, Card, Icon, Notice, Scrolls, StyledText, Tone, fold_arrow,
-    motion::Appears, note_width, progress_ring, row, section, smooth,
+    ActiveStyle, AssistantIcon, Button, CARD_EDGE, Card, Icon, Notice, Reachable as _, Scrolls, StyledText, Tone,
+    fold_arrow, motion::Appears, note_width, progress_ring, row, section, smooth,
 };
 use hub_views::models::{sources::Source, uses::Pays};
 
@@ -153,6 +153,8 @@ impl Setup {
             .id("advanced")
             .rounded(style.metrics.card_radius)
             .hover(|this| this.bg(style.colors.subtle_hover))
+            .as_button("Advanced", cx)
+            .aria_expanded(is_open)
             .on_click(cx.listener(|this, _, _, cx| this.show_advanced(!this.is_advanced, cx)))
             .child(line);
         div().pt(px(12.)).flex().flex_col().child(Card::new().flush().child(line)).child(

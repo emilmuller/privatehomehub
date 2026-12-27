@@ -10,7 +10,10 @@ use gpui_kit::{
 };
 use hub_client::protocol::weather::{Soon, Warning, WarningLevel};
 use hub_colors::Hue;
-use hub_ui::{ActiveStyle, Button, Icon, Link, Style, StyledText, close_dialog, dialog_content, high, open_one_beside};
+use hub_ui::{
+    ActiveStyle, Button, Icon, Link, Reachable as _, Style, StyledText, close_dialog, dialog_content, high,
+    open_one_beside,
+};
 use hub_views::weather::{from_to, in_force};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 
@@ -47,6 +50,7 @@ pub fn warnings(warnings: &[&Warning], now: Timestamp, zone: &TimeZone, cx: &App
             .border_1()
             .border_color(colour(warning.level, &style).opacity(0.55))
             .hover(|this| this.bg(gpui_kit::black().opacity(0.5)))
+            .as_button(warning.title.clone(), cx)
             .on_click(move |_, window, cx| open(&opened, &zone_there, window, cx))
             .child(Icon::Warning.size(px(16.)).text_color(colour(warning.level, &style)))
             .child(div().text_strong(&style).child(warning.title.clone()))

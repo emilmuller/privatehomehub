@@ -837,7 +837,14 @@ impl Render for Explorer {
                     cx.notify();
                 });
                 let notice = Notice::new(Tone::Critical, "Something went wrong").text(words);
-                div().id("trouble").px(px(16.)).pt(px(12.)).cursor_pointer().on_click(close).child(notice)
+                div()
+                    .id("trouble")
+                    .px(px(16.))
+                    .pt(px(12.))
+                    .cursor_pointer()
+                    .as_button("Dismiss", cx)
+                    .on_click(close)
+                    .child(notice)
             })))
             .child(div().flex_1().min_h_0().child(files));
         let top = self.toolbar(window, cx);

@@ -25,8 +25,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, FileIcon, Icon, Kind, LineAbove, Scrolls, StyledText, Sure, glass,
-    motion::Appears, smooth,
+    ActiveStyle, AssistantIcon, Button, FileIcon, Icon, Kind, LineAbove, Reachable as _, Scrolls, StyledText, Sure,
+    glass, motion::Appears, smooth,
 };
 use hub_views::{
     ai_sees::{asked, question},
@@ -462,6 +462,7 @@ impl Organizer {
             .py(px(4.))
             .rounded(px(8.))
             .hover(|this| this.bg(c.subtle_hover))
+            .as_button(format!("Open {}", name_of(&placed.spot, self.folders.read(cx))), cx)
             .on_click(move |_, window, cx| open_spot(&spot, window, cx))
             .child(div().flex_none().child(icon))
             .child(div().min_w_0().truncate().text_label(&style).child(name_of(&placed.spot, self.folders.read(cx))));

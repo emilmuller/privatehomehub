@@ -6,7 +6,7 @@ use gpui_kit::{
     linear_gradient, px, rgb, white,
 };
 use hub_client::protocol::accounts::Service;
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, colors_of, pt};
+use hub_ui::{ActiveStyle, Button, Icon, Reachable as _, StyledText, colors_of, pt};
 
 use crate::OTHER;
 
@@ -70,6 +70,7 @@ pub fn service_tiles(
             .active(|this| this.opacity(0.8))
             .child(service_tile(&service, px(40.), cx))
             .child(div().text_caption(&style).child(name))
+            .as_button(name.clone(), cx)
             .on_click(move |_, window, cx| on_pick(&service, window, cx))
     });
     div().flex().justify_between().children(tiles.collect::<Vec<_>>()).into_any_element()

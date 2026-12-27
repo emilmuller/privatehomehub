@@ -221,6 +221,8 @@ fn small_day(page: &CalendarPage, day: Date, circle: f32, cx: &mut Context<Calen
                 .border_color(if picked && !is_today { c.accent } else { transparent_black() })
                 .when(is_today, |this| this.bg(c.today).font_weight(FontWeight::SEMIBOLD))
                 .when(!is_today, |this| this.hover(|this| this.bg(c.subtle_hover)))
+                .announced(words::day(day, page.today))
+                .aria_selected(picked)
                 .on_click(cx.listener(move |this, _, _, cx| this.go(day, cx)))
                 .child(day.day().to_string()),
         )

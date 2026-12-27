@@ -5,7 +5,7 @@ use gpui_kit::{
     px, relative,
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
-use hub_ui::{ActiveStyle, Settling, StyledText, high, pt, region, wide};
+use hub_ui::{ActiveStyle, Reachable as _, Settling, StyledText, high, pt, region, wide};
 use hub_views::calendar::{ahead::done, fit};
 use hub_views::collage::Fill;
 use jiff::civil::Date;
@@ -213,6 +213,7 @@ fn week(
                         .rounded(px(4.))
                         .text_caption(&style)
                         .hover(|this| this.bg(c.subtle_hover))
+                        .announced(format!("Show {} more", hidden.len()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.open_day(day, cx);
@@ -279,6 +280,7 @@ fn day_cell(
         .when(weekend || outside, |this| this.bg(c.subtle_hover.opacity(0.4)))
         .hover(|this| this.bg(c.subtle_hover))
         .when(day == page.day && !is_today, |this| this.bg(c.selected))
+        .announced(words::day(day, page.today))
         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| match event.click_count() {
             2 => this.new_event(day.at(9, 0, 0, 0), true, window, cx),
             _ => this.go(day, cx),
@@ -344,6 +346,7 @@ fn day_cell(
                         this.justify_end().pr(px(NUMBER_EDGE - AROUND_CIRCLE)).hover(|this| this.bg(c.subtle_hover))
                     }
                 })
+                .announced(format!("Open {}", words::day(day, page.today)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.open_day(day, cx);

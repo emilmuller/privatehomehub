@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Pixels, Point, SharedString, Window, div, px};
 use hub_app::Account;
 use hub_client::protocol::{Person, calendar::Occurrence};
-use hub_ui::{ActiveStyle, Picture, Scrolls, StyledText, high};
+use hub_ui::{ActiveStyle, Picture, Reachable as _, Scrolls, StyledText, high};
 use hub_views::calendar::plans::{Plan, plans_on};
 use jiff::ZonedDateTime;
 
@@ -120,6 +120,7 @@ fn about_the_day(
             .text_caption(&style)
             .text_color(c.text)
             .hover(|this| this.bg(tint.soft_hover))
+            .as_button(plan.title.clone(), cx)
             .on_click(cx.listener(move |this, _, window, cx| this.open(&shown, window, cx)))
             .children(plan.icon.as_ref().map(|icon| Picture::new(icon).size(px(15.))))
             .child(SharedString::from(plan.title.clone()))

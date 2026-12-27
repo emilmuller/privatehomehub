@@ -9,7 +9,7 @@ use gpui_kit::{
     anchored, div, px, size,
 };
 use hub_client::protocol::{Location, NewPlace, SavedPlace};
-use hub_ui::{ActiveStyle, Icon, Picture, StyledText, fitting_icon, floats, in_front, wide};
+use hub_ui::{ActiveStyle, Icon, Picture, Reachable as _, StyledText, fitting_icon, floats, in_front, wide};
 
 use crate::{HomePeople, Loaded, keep};
 
@@ -167,6 +167,7 @@ pub(crate) fn place_row(
         .rounded(style.metrics.control_radius)
         .hover(|this| this.bg(c.subtle_hover))
         .active(|this| this.bg(c.subtle_pressed))
+        .as_button(name.clone(), cx)
         .on_click(on_click)
         .child(div().flex_none().text_color(c.accent_text).child(icon))
         .child(

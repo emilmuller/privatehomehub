@@ -4,7 +4,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, div, px, white};
 use hub_client::protocol::calendar::{CalendarContent, Occurrence};
-use hub_ui::{ActiveStyle, StyledText, pt};
+use hub_ui::{ActiveStyle, Reachable as _, StyledText, pt};
 use jiff::civil::Date;
 
 use crate::page::CalendarPage;
@@ -72,6 +72,7 @@ pub fn marks(
             .gap(px(4.))
             .rounded(px(4.))
             .hover(|this| this.opacity(0.75))
+            .announced(words.clone())
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.open(&mark, window, cx);

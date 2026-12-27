@@ -193,7 +193,7 @@ fn line(computer: &KnownComputer, is_first: bool, is_last: bool, cx: &App) -> An
         .when(is_first, |this| this.rounded_t(radius))
         .when(is_last, |this| this.rounded_b(radius))
         .hover(|this| this.bg(c.subtle_hover))
-        .reachable(cx)
+        .as_button(name.clone(), cx)
         .on_click({
             let name = name.clone();
             move |_, window, cx| details::open(id, name.clone(), window, cx)

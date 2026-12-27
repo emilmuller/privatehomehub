@@ -8,7 +8,7 @@ use hub_client::{
     Error,
     protocol::{Audience, accounts::ConnectedAccount, calendar::*},
 };
-use hub_ui::{ActiveStyle, Icon, Notice, StyledText, Tone, high, motion::Appears};
+use hub_ui::{ActiveStyle, Icon, Notice, Reachable as _, StyledText, Tone, high, motion::Appears};
 use uuid::Uuid;
 
 use crate::tint::Tint;
@@ -74,6 +74,8 @@ impl Which {
             .px(px(10.))
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(style.colors.subtle_hover))
+            .as_button(calendar.name.clone(), cx)
+            .aria_selected(is_picked)
             .on_click(cx.listener(move |this, _, _, cx| this.turn(&known, cx)))
             .child(
                 div()

@@ -6,8 +6,9 @@ use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Subscr
 use hub_app::{Account, Loaded, online};
 use hub_client::protocol::ai::{AiOffer, AiProtocol, AiProvider};
 use hub_ui::{
-    ActiveStyle, Asked, Button, Choice, Field, FormGroup, Icon, Link, Notice, Picked, Scrolls, StyledText, Tone,
-    close_dialog, dialog_buttons, dialog_content, form_words, motion::Appears, open_dialog, progress_ring,
+    ActiveStyle, Asked, Button, Choice, Field, FormGroup, Icon, Link, Notice, Picked, Reachable as _, Scrolls,
+    StyledText, Tone, close_dialog, dialog_buttons, dialog_content, form_words, motion::Appears, open_dialog,
+    progress_ring,
 };
 use hub_views::models::{
     self, OWN_PURPOSES, PURPOSES, Purpose,
@@ -573,6 +574,8 @@ impl Setup {
                     .cursor_pointer()
                     .when(is_chosen, |this| this.bg(c.selected))
                     .when(!is_chosen, |this| this.hover(|this| this.bg(c.subtle_hover)))
+                    .as_button(models::title(offer), cx)
+                    .aria_selected(is_chosen)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(connected) = this.adding.as_mut().and_then(|adding| adding.connected.as_mut()) {
                             connected.chosen = index;

@@ -12,7 +12,10 @@ use hub_app::{
     words::{length, playback_time},
 };
 use hub_client::messenger::Attachment;
-use hub_ui::{ActiveStyle, Button, Icon, Style, StyledText, high, motion::Appears, progress_ring, progress_ring_on};
+use hub_ui::{
+    ActiveStyle, Button, Icon, Reachable as _, Style, StyledText, high, motion::Appears, progress_ring,
+    progress_ring_on,
+};
 use hub_words::cut;
 use uuid::Uuid;
 
@@ -457,6 +460,8 @@ impl Files {
             .pb(px(8.))
             .text_caption(&style)
             .text_color(style.colors.critical)
+            .as_button("Dismiss", cx)
+            .aria_description(words.clone())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.trouble = None;
                 cx.notify();

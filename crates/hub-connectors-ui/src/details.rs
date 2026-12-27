@@ -15,9 +15,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, Choice, Field, FormGroup, Kind, LineAbove, Notice, Picked, StyledText, Sure,
-    Tone, close_dialog, dialog_buttons, dialog_content, fold_arrow, form_row, form_words, menu, open_one_beside,
-    section, smooth, switch,
+    ActiveStyle, Button, CARD_EDGE, Card, Choice, Field, FormGroup, Kind, LineAbove, Notice, Picked, Reachable as _,
+    StyledText, Sure, Tone, close_dialog, dialog_buttons, dialog_content, fold_arrow, form_row, form_words, menu,
+    open_one_beside, section, smooth, switch,
 };
 use uuid::Uuid;
 
@@ -219,6 +219,8 @@ impl Details {
                             .child(div().text_strong(&style).child(format!("{title} ({})", tools.len())))
                             .child(div().text_caption(&style).child(about)),
                     )
+                    .as_button(title, cx)
+                    .aria_expanded(is_open)
                     .on_click(turn),
             )
             .child(all);

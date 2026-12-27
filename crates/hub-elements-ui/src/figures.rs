@@ -21,7 +21,7 @@ use hub_client::protocol::screens::Color;
 use hub_extras::{APART, Extra};
 pub use hub_figures::ready;
 use hub_figures::{DRAWER, Figure, Look, Series, Words, drawn_by, formula, is_formula};
-use hub_ui::{ActiveStyle, Button, Icon, Style, StyledText};
+use hub_ui::{ActiveStyle, Button, Icon, Reachable as _, Style, StyledText};
 use markdown::mdast;
 
 use crate::{
@@ -403,6 +403,7 @@ fn framed(id: gpui_kit::ElementId, larger: Larger, picture: Option<Arc<RenderIma
         .max_w(px(widest))
         .aspect_ratio(ratio)
         .children(picture.map(|picture| img(picture).size_full().object_fit(ObjectFit::Contain)))
+        .announced("View larger")
         .on_click(move |_, window, cx| open.clone().open(window, cx));
     div()
         .w_full()

@@ -21,7 +21,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, Colors, DateField, Field, FormGroup, Icon, Kind, Link, LongField, Notice,
-    Picked, StyledText, Tick, Tone, close_dialog, date_state, dialog_buttons, form_words, open_dialog,
+    Picked, Reachable as _, StyledText, Tick, Tone, close_dialog, date_state, dialog_buttons, form_words, open_dialog,
 };
 use hub_views::kinds::source_in_words;
 use hub_words::{Urgency, due};
@@ -379,6 +379,7 @@ pub fn task_line(listed: &Listed, on_tick: impl Fn(bool, &mut Window, &mut App) 
         .flex_1()
         .min_w_0()
         .cursor_pointer()
+        .as_button(format!("{}. Show in To-do", listed.task.name), cx)
         .on_click(|_, _, cx| go_to_to_do(cx))
         .child(
             div()

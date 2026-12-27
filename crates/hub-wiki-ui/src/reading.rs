@@ -36,8 +36,8 @@ use hub_elements_ui::{
     look, ready, with_figures,
 };
 use hub_ui::{
-    ActiveStyle, Button, Choice, CopyButton, FileIcon, Icon, InView, Kind, Notice, Scrolls, StyledText, Tone, high,
-    menu, motion::Appears, progress_ring, region, smooth,
+    ActiveStyle, Button, Choice, CopyButton, FileIcon, Icon, InView, Kind, Notice, Reachable as _, Scrolls, StyledText,
+    Tone, high, menu, motion::Appears, progress_ring, region, smooth,
 };
 use hub_views::{
     wiki::{
@@ -845,6 +845,7 @@ impl Reading {
                     .child(FileIcon::of(&file.path).size(px(18.)))
                     .child(div().flex_1().min_w_0().text_body(&style).truncate().child(file.path.clone()))
                     .child(div().flex_none().text_caption(&style).child(size(file.size.cast_signed())))
+                    .as_button(file.path.clone(), cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.open_file(path.clone(), cx)))
                     .into_any_element()
             })
@@ -906,6 +907,7 @@ impl Reading {
                     .text_body(&style)
                     .child(sign(card, px(16.), cx))
                     .child(card.name.clone())
+                    .as_button(card.name.clone(), cx)
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::To(of, id))))
                     .into_any_element()
             })
@@ -1133,6 +1135,8 @@ impl Reading {
                                     .child(who),
                             )
                             .children(why.map(|why| div().text_caption(&style).child(why)))
+                            .as_button(hub_app::words::capital(&ago(edit.at)), cx)
+                            .aria_selected(is_shown)
                             .on_click(cx.listener(move |this, _, _, cx| this.look_at(version, cx)))
                             .into_any_element()
                     })
