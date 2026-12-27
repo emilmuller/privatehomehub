@@ -83,6 +83,9 @@ const LONGEST_ALLOWED: usize = 1_500;
 
 const CALL_CUT_OFF: &str = "Your answer became too long while you were writing this call, so it did not run. Do it in \
                             smaller steps.";
+/// For a child, whose message the provider has declined. It is the same after every such message, so it gives nothing away.
+const WITHOUT_AN_ANSWER: &str = "If you're in danger or someone hurts you, talk to an adult you trust, or call the \
+                                 emergency services.";
 pub const CUT_OFF: &str = "Your last answer was cut off because it was too long. Go on exactly where it stopped.";
 pub const SAID_NOTHING: &str =
     "Your last answer was empty. Finish what you were doing, then tell the person the result.";
@@ -687,7 +690,13 @@ impl Thread {
             self.account.show(self.account.books.set_state(id, ConversationState::Working, None).await?.shown);
         }
         if stop == Stop::Refused {
-            self.fail(talk, run, "The AI provider declined to answer this").await?;
+            const DECLINED: &str = "The AI provider declined to answer this";
+            // It could have been about a danger. Only the chat says so, because anyone near the screen reads the rest.
+            let in_chat = match self.account.is_for_a_child().await.unwrap_or(false) {
+                true => &format!("{DECLINED}. {WITHOUT_AN_ANSWER}"),
+                false => DECLINED,
+            };
+            self.fail_with(talk, run, DECLINED, in_chat).await?;
         }
         Ok(())
     }
@@ -897,9 +906,14 @@ impl Thread {
 
     /// Ends the work because of a problem that somebody has to know about.
     async fn fail(&mut self, talk: &Talk, run: &Run, problem: &str) -> Result<Next> {
+        self.fail_with(talk, run, problem, problem).await
+    }
+
+    /// `in_chat` is what the conversation itself says about the problem.
+    async fn fail_with(&mut self, talk: &Talk, run: &Run, problem: &str, in_chat: &str) -> Result<Next> {
         let books = &self.account.books;
         books.set_run_state(run.id, RunState::Failed).await?;
-        self.account.show(books.set_state(talk.shown.id, ConversationState::Failed, Some(problem)).await?.shown);
+        self.account.show(books.set_state(talk.shown.id, ConversationState::Failed, Some(in_chat)).await?.shown);
         self.account.note(self.account.work_in(&talk.shown).failed(problem)).await;
         self.report(talk, run, Ending::Failed, problem).await?;
         // Nobody waits for helpers, and what could not be put in order now has time.
