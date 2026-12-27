@@ -4,11 +4,13 @@
 use std::{fmt::Write, fs, path::Path};
 
 /// What needs no name, although it has a click: the file, the id and why.
-const WITHOUT: [(&str, &str); 10] = [
+const WITHOUT: [(&str, &str); 11] = [
     // A row gets its role from the list that it is in.
     ("hub-atlas-ui/src/list.rs", "(\"found\", number)"),
     ("hub-pages-ui/src/pages/licenses.rs", "at"),
     ("hub-pages-ui/src/pages/people/contacts.rs", "ElementId::Uuid(id)"),
+    // What is in it has the role and the name.
+    ("hub-repeat-ui/src/lib.rs", "\"repeat\""),
     // A button does the same.
     ("hub-calls-ui/src/window.rs", "\"call\""),
     ("hub-pages-ui/src/home/mod.rs", "\"beside\""),
