@@ -50,7 +50,7 @@ use hub_live::{Live, To};
 use jiff::civil::Date;
 use jiff_sqlx::Date as SqlDate;
 use parking_lot::{Mutex, RwLock};
-use sqlx::{Connection, PgConnection, PgPool, Postgres, migrate::Migrator, pool::PoolConnection};
+use sqlx::{PgConnection, PgPool, Postgres, migrate::Migrator, pool::PoolConnection};
 use tokio::sync::OwnedRwLockReadGuard;
 use uuid::Uuid;
 

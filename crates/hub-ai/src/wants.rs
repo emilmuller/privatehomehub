@@ -43,6 +43,8 @@ impl Wants {
         let said = error.said().to_lowercase();
         let is_about = |words: &[&str]| words.iter().any(|word| said.contains(word));
         match error {
+            // Whoever has sent the pictures can leave them out.
+            Error::Rejected(_) if is_about(&["image", "picture", "vision"]) => return None,
             Error::Rejected(_) => {}
             // llama.cpp calls it a mistake of its own when a template refuses something.
             Error::Unavailable { .. } if is_about(&["role", "template", "jinja"]) => {}
@@ -108,6 +110,7 @@ mod tests {
         assert_eq!(usual.after(&template), Some(order));
         assert_eq!(usual.after(&Error::unavailable("Overloaded")), None);
         assert_eq!(usual.after(&Error::TooLong), None);
+        assert_eq!(usual.after(&Error::Rejected("This model cannot read images".into())), None);
         // Whatever it says, there is an end to it.
         for said in [missing, "\"llama3\" does not support thinking", "Bad request"] {
             let error = Error::Rejected(said.into());

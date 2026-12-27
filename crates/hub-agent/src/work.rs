@@ -170,6 +170,8 @@ struct Shift {
     failed: HashSet<String>,
     /// Those who only hear that there is a picture, because nobody could be asked who can look at it.
     blind: HashSet<String>,
+    /// Those whose service refused the conversation, so that they get it in words.
+    in_words: HashSet<String>,
     /// See [`Thread::deed`].
     deed: Option<Uuid>,
 }
@@ -446,6 +448,9 @@ impl Thread {
         if self.shift.blind.contains(&who.choice.name) {
             seen.leave_out_pictures();
         }
+        if self.shift.in_words.contains(&who.choice.name) {
+            seen.put_in_words();
+        }
         let just_shortened = context::is_just_shortened(self.path());
         // There is a tool for it. With the provider's own, everything else would have to carry that along.
         let who = Candidate { model: Model { web_search: false, ..model.clone() }, ..who.clone() };
@@ -651,6 +656,15 @@ impl Thread {
             && Seen::of(self.path()).has_pictures()
         {
             self.shift.blind.extend(self.shift.failed.drain());
+            return Ok(Next::Again);
+        }
+        // Or about something in what was said before. That stays there, so nobody could ever go on with it.
+        if matches!(error, Error::Rejected(_))
+            && !self.shift.in_words.contains(&who.choice.name)
+            && Seen::of(self.path()).has_answers()
+        {
+            tracing::warn!(model = who.choice.name, "The conversation was refused, so it is tried in words: {error}");
+            self.shift.in_words.extend(self.shift.failed.drain());
             return Ok(Next::Again);
         }
         let provider = &who.choice.provider;

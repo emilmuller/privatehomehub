@@ -867,6 +867,54 @@ impl Seen {
         }
     }
 
+    /// Whether the model has said or done something yet.
+    pub fn has_answers(&self) -> bool {
+        self.messages.iter().any(|message| matches!(message, Message::Assistant(_)))
+    }
+
+    /// Writes everything that was said and done into one message. A service that refuses the conversation, for whatever
+    /// reason, may still take that, and then nobody has to begin anew.
+    pub fn put_in_words(&mut self) {
+        let opened: HashSet<String> = self
+            .messages
+            .iter()
+            .flat_map(|message| if let Message::Tool { opens, .. } = message { opens.as_slice() } else { &[] })
+            .cloned()
+            .collect();
+        for tool in self.tools.iter_mut().filter(|tool| opened.contains(&tool.name)) {
+            tool.on_request = false;
+        }
+        let mut images = Vec::new();
+        let mut picture = |media_type, data| {
+            images.push(hub_ai::Content::Image { media_type, data });
+            format!("[Picture {}, see below]", images.len())
+        };
+        let words = self.messages.split_off(self.shared).into_iter().map(|message| match message {
+            Message::User { content } => {
+                let content = content.into_iter().map(|content| match content {
+                    hub_ai::Content::Text { text } => text,
+                    hub_ai::Content::Image { media_type, data } => picture(media_type, data),
+                });
+                content.collect::<Vec<_>>().join("\n")
+            }
+            Message::Assistant(reply) => {
+                let said = Some(reply.text()).filter(|text| !text.is_empty()).map(|text| format!("[You said]\n{text}"));
+                let calls = reply.calls().map(|call| format!("[You called {} with {}]", call.name, call.input));
+                said.into_iter().chain(calls).collect::<Vec<_>>().join("\n")
+            }
+            Message::Tool { name, output, is_error, pictures, .. } => {
+                let how = if is_error { "It failed" } else { "The result" };
+                let pictures = pictures.into_iter().map(|one| picture(one.media_type, one.data));
+                let all = std::iter::once(format!("[{how} of {name}]\n{output}")).chain(pictures);
+                all.collect::<Vec<_>>().join("\n")
+            }
+        });
+        let words = words.collect::<Vec<_>>().join("\n\n");
+        let text = format!("{IN_WORDS}\n\n{words}");
+        let content = std::iter::once(hub_ai::Content::Text { text }).chain(images).collect();
+        self.messages.push(Message::User { content });
+    }
+
     /// How much of the model's room this takes. The model counted everything up to its last answer.
     pub fn size(&self) -> usize {
         let counted = self.messages.iter().rposition(
@@ -887,6 +935,9 @@ impl Seen {
         }
     }
 }
+
+const IN_WORDS: &str = "[This is the conversation so far, written down by the hub, because the AI service refused it as it \
+    was. Go on where it ends. To do something, use your tools as always, not these words.]";
 
 /// Whether the AI still has a result in front of it that has these words.
 pub fn has_in_front(path: &[Entry], words: &str) -> bool {
@@ -1234,6 +1285,31 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
+
+    #[test]
+    fn a_conversation_can_be_put_in_words() {
+        let mut seen = Seen::of(&turn(0, "a long result"));
+        let tool =
+            ToolDefinition { name: "later".into(), description: String::new(), input: json!({}), on_request: true };
+        seen.tools = vec![tool.clone(), ToolDefinition { name: "never".into(), ..tool }];
+        let image = hub_ai::Content::Image { media_type: "image/png".into(), data: "abc".into() };
+        seen.messages.push(Message::User { content: vec![image.clone()] });
+        for message in &mut seen.messages {
+            if let Message::Tool { opens, .. } = message {
+                opens.push("later".into());
+            }
+        }
+        assert!(seen.has_answers());
+        seen.put_in_words();
+        assert!(!seen.has_answers());
+        assert_eq!(seen.tools.iter().map(|tool| tool.on_request).collect::<Vec<_>>(), [false, true]);
+        let [Message::User { content }] = seen.messages.as_slice() else { panic!("{:?}", seen.messages) };
+        let [hub_ai::Content::Text { text }, last] = content.as_slice() else { panic!("{content:?}") };
+        assert_eq!(*last, image);
+        let places = ["[You called show with", "[The result of show]\na long result", "[Picture 1, see below]"]
+            .map(|words| text.find(words).unwrap_or_else(|| panic!("{words} is not in {text}")));
+        assert!(places.is_sorted(), "{text}");
+    }
 
     #[test]
     fn tables_that_matter_less_are_shortened_first() {

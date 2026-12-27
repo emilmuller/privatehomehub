@@ -180,15 +180,45 @@ struct FakeModel {
     shares: Arc<Mutex<&'static str>>,
     /// The same once the conversation knows something that the others may not know.
     shares_from_private: Arc<Mutex<&'static str>>,
-    /// Refuses messages in an order that Mistral and many templates refuse.
-    is_strict: Arc<AtomicBool>,
+    service: Arc<Mutex<Service>>,
+}
+
+/// Services say that they speak the same protocol, and yet some refuse what the others take.
+#[derive(Clone, Copy, Default)]
+enum Service {
+    #[default]
+    Usual,
+    /// As Mistral and many templates.
+    InTurns,
+    /// As DeepSeek and Kimi, whose models get to read what they thought before.
+    Thinks,
+}
+
+impl Service {
+    fn refuses(self, seen: &Seen) -> Option<&'static str> {
+        let has_thoughts = |message: &Value| {
+            message["role"] != "assistant" || message["reasoning_content"].as_str().is_some_and(|text| !text.is_empty())
+        };
+        match self {
+            Self::InTurns if !is_in_turns(seen.messages()) => {
+                Some("Expected last role User or Tool, or unexpected role after role")
+            }
+            Self::Thinks if !seen.messages().iter().all(has_thoughts) => {
+                Some("The `reasoning_content` in the thinking mode must be passed back to the API.")
+            }
+            Self::Thinks if seen.0["reasoning_effort"] == "medium" => {
+                Some("Unknown value for reasoning_effort: medium")
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Starts a model server and makes the hub use it.
 async fn model(owner: &Session, window: u32, script: impl Fn(&Seen) -> Say + Send + Sync + 'static) -> FakeModel {
     let [shares, shares_from_private] = ["yes", "no"].map(|word| Arc::new(Mutex::new(word)));
-    let (script, seen, is_strict) = (Arc::new(script), Arc::default(), Arc::default());
-    let model = FakeModel { script, seen, shares, shares_from_private, is_strict };
+    let (script, seen, service) = (Arc::new(script), Arc::default(), Arc::default());
+    let model = FakeModel { script, seen, shares, shares_from_private, service };
     let app = Router::new().route("/v1/chat/completions", post(answer)).with_state(model.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -245,12 +275,10 @@ async fn at_home_and_away(owner: &Session, script: impl Fn(&Seen) -> Say + Send 
 async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> axum::response::Response {
     use axum::response::IntoResponse;
     let seen = Seen(request);
-    let is_refused = model.is_strict.load(Ordering::SeqCst) && !is_in_turns(seen.messages());
+    let service = *model.service.lock();
+    let refused = service.refuses(&seen);
     let say = match () {
-        () if is_refused => Say {
-            error: Some((400, "Expected last role User or Tool, or unexpected role after role")),
-            ..Say::default()
-        },
+        () if refused.is_some() => Say { error: refused.map(|why| (400, why)), ..Say::default() },
         () if seen.is_title() => say("A fitting title"),
         () if seen.is_about_sharing() && seen.last().contains("has also read private things") => {
             say(*model.shares_from_private.lock())
@@ -271,7 +299,7 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
         () => (model.script)(&seen),
     };
     // They come after most answers and instructions, and what the tests count is something else.
-    if !seen.is_about_a_claim() && !seen.is_about_instructions() && !is_refused {
+    if !seen.is_about_a_claim() && !seen.is_about_instructions() && refused.is_none() {
         model.seen.lock().push(seen.0);
     }
     if let Some((status, message)) = say.error {
@@ -280,6 +308,9 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
     }
     let (start, end) = say.text.split_at(say.text.len() / 2);
     let mut chunks = vec![json!({ "choices": [{ "delta": { "content": start } }] })];
+    if matches!(service, Service::Thinks) {
+        chunks.insert(0, json!({ "choices": [{ "delta": { "reasoning_content": "Let me see." } }] }));
+    }
     chunks.push(json!({ "choices": [{ "delta": { "content": end } }] }));
     for (index, (name, input)) in say.calls.iter().enumerate() {
         let id = format!("call_{}", Uuid::now_v7().simple());
@@ -850,6 +881,35 @@ async fn every_step_happens_once(trouble: impl AsyncFnOnce(&mut Program, &Sessio
     println!("{} requests, {unsure} after a step that was cut off", model.seen.lock().len());
     assert_eq!(done, all.collect::<Vec<_>>());
     hub.stop().await;
+}
+
+/// Nobody can take a step out of a conversation. If a service refuses one for some reason, it would refuse the conversation
+/// from then on.
+#[tokio::test]
+async fn a_conversation_goes_on_after_a_service_refused_it() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.messages().iter().any(|message| message["role"] == "tool") => {
+            Say { error: Some((400, "There is something wrong with message 3")), ..Say::default() }
+        }
+        last if last.contains("And how is that?") => say("Even better."),
+        last if last.contains("[The result of open_tools]") => say("That works."),
+        _ => call("open_tools", json!({ "groups": ["wiki"] })),
+    })
+    .await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    ai.say(id, "How is it going?").await.unwrap();
+    until_idle(&ai, id).await;
+    ai.say(id, "And how is that?").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(answers(&details), ["That works.", "Even better."]);
+    // It has the tools that it had opened.
+    let seen = model.seen.lock().last().unwrap().clone();
+    let tools: Vec<_> = seen["tools"].as_array().unwrap().iter().map(|tool| &tool["function"]["name"]).collect();
+    assert!(tools.iter().any(|name| **name == "write_page"), "{tools:?}");
+    hub.running.stop().await.unwrap();
 }
 
 #[tokio::test]
@@ -2921,8 +2981,6 @@ async fn a_page_shows_a_table_live() {
 async fn opening_tools_adds_little() {
     /// In characters.
     const MOST: usize = 14_000;
-    /// With the tables that are there.
-    const MOST_FOR_DATA: usize = 16_000;
     /// With all parts, how to design something and how to write a program, which nothing else needs.
     const MOST_FOR_DESIGN: usize = 29_000;
     /// With the shape of the databases, which saves it from looking first.
@@ -13070,8 +13128,7 @@ async fn it_stays_in_order_whatever_models_and_people_do() {
         }
     })
     .await;
-    // Every third seed has a service that is strict about the order.
-    model.is_strict.store(seed.is_multiple_of(3), Ordering::SeqCst);
+    *model.service.lock() = [Service::InTurns, Service::Usual, Service::Thinks][seed as usize % 3];
     let ai = emil.ai();
     let text = |text: String| NewMessage { content: vec![Content::Text { text }], ..NewMessage::default() };
     let chats = (0..CHATS).map(async |chat| {
@@ -13180,5 +13237,48 @@ async fn it_stays_in_order_whatever_models_and_people_do() {
     let there: HashSet<String> = rows.into_iter().collect();
     println!("{} requests, {} rows, of which {} were reported", seen.len(), there.len(), done.len());
     assert!(done.is_subset(&there), "{:?}", done.difference(&there));
+    hub.running.stop().await.unwrap();
+}
+// TEMPORARY MEASUREMENT
+#[tokio::test]
+async fn zz_time_of_steps() {
+    const STEPS: usize = 40;
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let times: Arc<Mutex<Vec<(std::time::Instant, String, usize)>>> = Arc::default();
+    let heard = times.clone();
+    let model = model(&emil, 100_000, move |seen| {
+        let is_main = seen.all().contains("Do all of it") && seen.messages().iter().any(|m| m["role"] == "user") && !seen.is_title() && !seen.is_about_sharing();
+        let done = seen.messages().iter().filter(|message| message["role"] == "tool").count();
+        let kind = if is_main { format!("step {done}") } else { format!("other: {}", seen.last().chars().take(60).collect::<String>().replace('\n', " ")) };
+        heard.lock().push((std::time::Instant::now(), kind, seen.0.to_string().len()));
+        if !is_main {
+            return say("yes");
+        }
+        match done {
+            n if n >= STEPS => say("Done."),
+            n if n % 4 == 0 => call("query", json!({ "database": "home", "summary": "Looking", "sql": "select * from entities limit 50" })),
+            n if n % 4 == 1 => call("change_data", json!({ "database": "home", "summary": "Doing", "statements": format!("insert into entities (kind, name) values ('thing', 'Thing {n}')") })),
+            n if n % 4 == 2 => call("search", json!({ "query": "cabin" })),
+            _ => call("open", json!({ "what": ["calendar"] })),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    for round in 0..2 {
+        let id = new_chat(&ai).await;
+        times.lock().clear();
+        let began = std::time::Instant::now();
+        ai.say(id, "Do all of it.").await.unwrap();
+        let said = began.elapsed();
+        until_idle(&ai, id).await;
+        eprintln!("ROUND {round}: say {said:?}, all {:?}", began.elapsed());
+        let mut before = began;
+        for (at, kind, size) in times.lock().iter() {
+            eprintln!("{:>7.1} ms  {size:>7}  {kind}", at.duration_since(before).as_secs_f64() * 1000.);
+            before = *at;
+        }
+    }
+    drop(model);
     hub.running.stop().await.unwrap();
 }
