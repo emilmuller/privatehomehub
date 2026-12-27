@@ -26,6 +26,8 @@ pub struct InMind {
     pub others: Vec<WikiCard>,
     /// Those with instructions, except for what applies to everything and for what it reads where it works anyway.
     pub instructions: Vec<WikiCard>,
+    /// The skills that people have turned off, so that nobody writes them once more.
+    pub off: Vec<WikiCard>,
     /// How many private pages and memos there are that do not belong into this conversation.
     pub hidden: usize,
 }
@@ -43,14 +45,23 @@ impl Wiki {
         let mut mind = InMind::default();
         let mut size = 0;
         for card in cards {
-            if let Some(applies_to) = &card.applies_to {
-                let is_to_look_up = match applies_to {
-                    AppliesTo::Everything => false,
-                    AppliesTo::WhenItFits => true,
-                    AppliesTo::Topic(topic) => !topic.comes_by_itself(),
-                };
-                mind.instructions.extend(is_to_look_up.then_some(card));
-                continue;
+            match &card.applies_to {
+                Some(AppliesTo::WhenItFits | AppliesTo::WhenAsked) => {
+                    mind.instructions.push(card);
+                    continue;
+                }
+                Some(AppliesTo::Topic(topic)) => {
+                    if !topic.comes_by_itself() {
+                        mind.instructions.push(card);
+                    }
+                    continue;
+                }
+                Some(AppliesTo::Never) => {
+                    mind.off.push(card);
+                    continue;
+                }
+                Some(AppliesTo::Everything) => continue,
+                None => {}
             }
             let text = if card.always { self.known_of(&card, sight).await? } else { String::new() };
             size += text.len();

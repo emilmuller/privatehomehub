@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use hub_protocol::{
     Audience,
     ai::ConversationKind,
-    wiki::{AppliesTo, WikiPage, WikiSource},
+    wiki::{AppliesTo, WikiLine, WikiPage, WikiSource},
     wiki_data::{LiveBlock, fence},
 };
 use hub_screens::{Reach, Task};
@@ -24,7 +24,7 @@ use super::{
 };
 use crate::{
     account::{Account, WorksFor},
-    clock, instructions,
+    clock, contradictions, instructions,
     knowledge::{self, Shelf},
     notes,
     presses::Presses,
@@ -120,7 +120,7 @@ async fn find(work: &Work, which: Which<'_>, asked: &Asked<'_>) -> Result<Option
             As::History => history(&shelf, &page, &zone).await?,
             _ => shown(account, &shelf, &page, &zone).await,
         });
-        let doing = if is_skill(&page) { "Reading a skill" } else { "Reading a wiki page" };
+        let doing = if page.card.is_skill() { "Reading a skill" } else { "Reading a wiki page" };
         called.get_or_insert((doing, page.card.name));
         secrecy = secrecy.and(shelf.secrecy());
     }
@@ -138,11 +138,6 @@ async fn find(work: &Work, which: Which<'_>, asked: &Asked<'_>) -> Result<Option
         None => part(&text, asked)?,
     };
     Ok(Some(Opened::new(text, secrecy).titled(doing, name)))
-}
-
-/// Whether the page says how to do something, for when it is needed.
-fn is_skill(page: &WikiPage) -> bool {
-    page.card.applies_to == Some(AppliesTo::WhenItFits)
 }
 
 /// Long pages come in parts.
@@ -179,12 +174,19 @@ const PRIVATE: &str = "private";
 async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZone) -> String {
     let card = &page.card;
     let mut text = format!("“{}” ({}", card.name, shelf.whose());
-    if !card.folder.is_empty() {
+    // People see skills in a list of their own, where nothing has a folder.
+    if !card.folder.is_empty() && !card.is_skill() {
         let _ = write!(text, ", in {}", card.folder);
     }
-    let is_always = card.always || card.applies_to == Some(AppliesTo::Everything);
-    let kind = if is_skill(page) { ", a skill" } else { "" };
-    let _ = writeln!(text, "{kind}{}, id {})", if is_always { ", always in mind" } else { "" }, card.id);
+    let kind = match card.applies_to {
+        Some(AppliesTo::WhenItFits) => ", a skill",
+        Some(AppliesTo::WhenAsked) => ", a skill for when the person asks for it by name",
+        Some(AppliesTo::Never) => ", a skill that somebody turned off. Don't use it, unless they turn it on again",
+        Some(AppliesTo::Everything) => ", always in mind",
+        _ if card.always => ", always in mind",
+        _ => "",
+    };
+    let _ = writeln!(text, "{kind}, id {})", card.id);
     if !card.about.is_empty() {
         let _ = writeln!(text, "{}", card.about);
     }
@@ -227,7 +229,12 @@ async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZon
         }
     }
     if let Some(origin) = &page.origin {
-        let _ = writeln!(text, "\nBrought in from {}, version {}", origin.from, origin.version);
+        if let Some(needs) = origin.needs() {
+            let _ = writeln!(text, "\nIt needs: {needs}");
+        }
+        if !origin.from.is_empty() {
+            let _ = writeln!(text, "\nBrought in from {}, version {}", origin.from, origin.version);
+        }
     }
     if !page.files.is_empty() {
         let files: Vec<&str> = page.files.iter().map(|file| file.path.as_str()).collect();
@@ -411,6 +418,85 @@ fn contradicts_a_line(steps: &[StepInput]) -> Result<(), Failure> {
     Ok(())
 }
 
+/// What a page will say, for finding out whether something new contradicts the rest.
+#[derive(Default)]
+struct Statements {
+    /// With the numbers of the lines.
+    known: Vec<(u32, String)>,
+    new: Vec<String>,
+}
+
+impl Statements {
+    /// Leaves out what somebody has to decide about anyway.
+    fn of(steps: &[StepInput], questions: &[String], page: Option<&WikiPage>) -> Self {
+        let written = || steps.iter().filter(|step| step.r#do != Do::Remove && !step.sources.is_empty());
+        if !questions.is_empty() {
+            return Self::default();
+        }
+        let mut new = Vec::new();
+        for step in written().filter(|step| step.against.clone().and_then(OtherLine::named).is_none()) {
+            let mut quotes: Vec<String> = Vec::new();
+            for source in &step.sources {
+                let quote = source.quote.trim();
+                if !quote.is_empty() && !quotes.iter().any(|known| known.eq_ignore_ascii_case(quote)) {
+                    quotes.push(quote.to_owned());
+                }
+            }
+            // A sentence that was made of several can hide that they say different things.
+            new.extend(if quotes.len() > 1 { quotes } else { vec![step.text.trim().to_owned()] });
+        }
+        let lines = || page.iter().flat_map(|page| &page.lines);
+        let gone = |number: u32| steps.iter().any(|step| step.r#do != Do::Add && step.line == Some(number));
+        let is_open = |number: u32| {
+            lines().any(|line| line.against.is_some() && (line.number == number || line.against == Some(number)))
+        };
+        let is_known = |line: &&WikiLine| {
+            !line.sources.is_empty() && !gone(line.number) && !is_open(line.number) && !new.contains(&line.text)
+        };
+        let known = lines().filter(is_known).map(|line| (line.number, line.text.clone())).collect();
+        Self { known, new }
+    }
+
+    /// Whoever writes hears of a contradiction before anything is written, and decides. The same one is only named once, and
+    /// a page is held up twice at most, because the small model that finds them can be wrong.
+    async fn contradict_nothing(&self, work: &Work, page: &str) -> Result<(), Failure> {
+        const MOST: usize = 2;
+        let known: Vec<&str> = self.known.iter().map(|(_, text)| text.as_str()).collect();
+        let new: Vec<&str> = self.new.iter().map(String::as_str).collect();
+        let pairs = match contradictions::find(&work.account, &known, &new).await {
+            Ok(pairs) => pairs,
+            Err(error) => {
+                tracing::warn!("Nobody looked for contradictions on a page: {error:#}");
+                return Ok(());
+            }
+        };
+        let text = |place: usize| known.iter().chain(&new).nth(place).copied().unwrap_or_default();
+        let both = |one: &str, other: &str| format!("- “{one}”\n- “{other}”\n");
+        for (one, other) in pairs {
+            let is_told = notes::has_heard(work, &both(text(one), text(other))).await?
+                || notes::has_heard(work, &both(text(other), text(one))).await?;
+            if is_told {
+                continue;
+            }
+            for time in 1..=MOST {
+                let beginning = format!("Nothing is written on “{page}” yet ({time} of {MOST}).");
+                if notes::has_heard(work, &beginning).await? {
+                    continue;
+                }
+                let line = self.known.get(one).map(|(number, _)| format!(" The first one is line {number}."));
+                return Err(Failure(format!(
+                    "{beginning} Only one of these can be right:\n{}If one of them is out of date, only write what is true \
+                     now, and replace the line that is not. If you can't know which one is right, write a line for each, \
+                     with the other one in against, and ask in questions. If both are right, write it again as it is.{}",
+                    both(text(one), text(other)),
+                    line.unwrap_or_default()
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum Do {
@@ -522,6 +608,10 @@ impl Job for WritePage {
         };
         let known = page.as_ref().map(|page| page.card.id);
         let now = page.as_ref().and_then(|page| page.card.applies_to.clone());
+        if input.always.is_some() && matches!(now, Some(AppliesTo::WhenAsked | AppliesTo::Never)) {
+            let why = "People chose when this skill is used, so that stays as it is. Leave always out";
+            return Err(Failure(why.into()));
+        }
         let applies_to = match used {
             Some(topic) => Some(AppliesTo::Topic(topic)),
             None => applies_to(now.clone(), page.is_none(), input.how_to.is_some(), input.always),
@@ -544,6 +634,7 @@ impl Job for WritePage {
             }
             _ => {}
         }
+        let new = Statements::of(&input.steps, &input.questions, page.as_ref());
         let listed = page.map(|page| page.sources).unwrap_or_default();
         let folder = input.folder.filter(|folder| !folder.trim().is_empty());
         let mut steps = Vec::new();
@@ -572,6 +663,7 @@ impl Job for WritePage {
             });
         }
         try_out(work, audience, &steps).await?;
+        new.contradict_nothing(work, &input.name).await?;
         let is_empty = steps.is_empty();
         let about = match input.about {
             Some(About { text, sources }) => Some((text, cites(work, &shelf, sources, &listed).await?)),
@@ -669,6 +761,8 @@ fn applies_to(now: Option<AppliesTo>, is_new: bool, is_how_to: bool, always: Opt
     match now {
         // It stays what it is about, and what applies to their mail or a project of theirs is for people to decide.
         Some(AppliesTo::Topic(_)) => None,
+        // Whoever turned it off, or asks for it themselves, has decided that.
+        Some(AppliesTo::WhenAsked | AppliesTo::Never) => None,
         None if !is_how_to || !is_new => None,
         now => match always {
             Some(true) => Some(AppliesTo::Everything),

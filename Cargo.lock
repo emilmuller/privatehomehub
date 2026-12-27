@@ -7033,6 +7033,7 @@ version = "0.1.0"
 dependencies = [
  "data-encoding",
  "globset",
+ "hub-words",
  "json5",
  "percent-encoding",
  "serde",
@@ -10142,6 +10143,7 @@ dependencies = [
  "hub-web",
  "hub-wiki",
  "hub-words",
+ "jiff 1.1.1",
  "parking_lot 0.13.0",
  "percent-encoding",
  "reqwest",
@@ -10775,6 +10777,7 @@ dependencies = [
  "gpui-kit",
  "hub-activity-ui",
  "hub-app",
+ "hub-chat-ui",
  "hub-client",
  "hub-connectors-ui",
  "hub-disk",
@@ -10784,6 +10787,7 @@ dependencies = [
  "hub-instructions-ui",
  "hub-ui",
  "hub-views",
+ "hub-words",
  "jiff 1.1.1",
  "uuid",
 ]

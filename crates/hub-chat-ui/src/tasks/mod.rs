@@ -8,8 +8,8 @@ use gpui_kit::{
     AnyElement, App, Context, Div, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div, px,
 };
 use hub_app::{
-    Account, AskHub, Loaded, ModelPicker, Standing, StandingKind, StandingState, ThereFor, can_restore, failure,
-    go_to_part, half_written, keep_half_written, online, words::ago,
+    Account, AskHub, INSTRUCTIONS, Loaded, ModelPicker, Standing, StandingKind, StandingState, ThereFor, can_restore,
+    failure, go_to, half_written, keep_half_written, online, words::ago,
 };
 use hub_client::{
     Error,
@@ -515,7 +515,7 @@ impl Tasks {
             let words = "This task is from your instructions. Editing or deleting it changes the instruction too.";
             let open = Button::new(("instruction", number), "Open instructions")
                 .small()
-                .on_click(|_, _, cx| go_to_part("wiki", "Instructions", cx));
+                .on_click(|_, _, cx| go_to(INSTRUCTIONS, cx));
             div()
                 .flex()
                 .flex_wrap()

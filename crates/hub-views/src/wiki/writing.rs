@@ -6,7 +6,7 @@ use hub_protocol::{
 };
 use uuid::Uuid;
 
-use super::{Change, heading, mark, next_mark, rewritten};
+use super::{Change, heading, mark, next_mark, put, rewritten, speaks_for_itself};
 
 /// Which line somebody writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,8 +173,23 @@ fn behind_line(text: &str, cursor: usize) -> usize {
     }
 }
 
+/// The whole page to change, and the sources whose numbers stand in its text.
+pub fn whole(page: &WikiPage) -> (SaveWikiPage, Vec<WikiSource>) {
+    let save = page.unchanged();
+    if !speaks_for_itself(page) {
+        // What the sources are stands beside the text, and the hub writes it anew every time.
+        return (SaveWikiPage { text: without_definitions(&save.text), ..save }, page.sources.clone());
+    }
+    // The hub notes by itself who wrote what is different afterwards.
+    let mut text = String::new();
+    for line in &page.lines {
+        put(&mut text, &line.text, line.gap);
+    }
+    (SaveWikiPage { text: text.trim_end().to_owned(), sources: Vec::new(), ..save }, Vec::new())
+}
+
 /// The text without the lines at its end that say what the sources are.
-pub fn without_definitions(text: &str) -> String {
+fn without_definitions(text: &str) -> String {
     let is_definition = |line: &&str| line.strip_prefix("[^").is_some_and(|rest| rest.contains("]:"));
     let lines: Vec<&str> = text.lines().filter(|line| !is_definition(line)).collect();
     lines.join("\n").trim_end().to_owned()
@@ -182,7 +197,7 @@ pub fn without_definitions(text: &str) -> String {
 
 #[cfg(test)]
 pub mod tests {
-    use hub_protocol::wiki::WikiSource;
+    use hub_protocol::wiki::{AppliesTo, WikiSource};
 
     use super::*;
     use crate::wiki::tests::page;
@@ -252,6 +267,23 @@ pub mod tests {
     fn a_source_is_named_behind_the_words() {
         assert_eq!(cited("Red\nBlue", 2, 3), (3, " [^3]".into()));
         assert_eq!(cited("Red [^1]", 0, 2), (8, "[^2]".into()));
+    }
+
+    #[test]
+    fn nobody_sees_numbers_that_only_say_who_wrote_it() {
+        let mut page = page(&[("Size 38", &[1], None), ("", &[], None), ("- Red", &[2], None)]);
+        page.text = "Size 38 [^1]\n\n- Red [^2]\n\n[^1]: Emma\n[^2]: Leo\n".into();
+        page.sources = vec![by_hand(1, "Emma"), by_hand(2, "Leo")];
+        let (save, sources) = whole(&page);
+        assert_eq!((save.text.as_str(), sources.len(), save.sources.len()), ("Size 38 [^1]\n\n- Red [^2]", 2, 2));
+
+        page.card.applies_to = Some(AppliesTo::WhenItFits);
+        let (save, sources) = whole(&page);
+        assert_eq!((save.text.as_str(), sources, save.sources), ("Size 38\n\n- Red", vec![], vec![]));
+        page.sources[1].kind = "mail".into();
+        assert_eq!(whole(&page).0.text, "Size 38 [^1]\n\n- Red [^2]");
+        (page.card.applies_to, page.sources[1]) = (None, by_hand(2, "Emma"));
+        assert_eq!(whole(&page).0.text, "Size 38\n\n- Red");
     }
 
     #[test]

@@ -127,6 +127,11 @@ impl Job for SaveField {
             }
         }
         let (field, is) = (input.field.clone(), input.says().to_owned());
+        if !is.is_empty() && planned.before.as_deref() == Some(&*is) {
+            // Small models save the same thing again and again if nobody tells them that they are done.
+            let text = format!("“{field}” of {} says that already, so nothing was changed. This is done.", thing.name);
+            return Ok(Output::new(text, audience));
+        }
         // Whoever keeps a wiki only comes this far with something that was said later.
         let change = Change { is_newer: work.is_tidying(), ..input.change(audience.into(), planned.statements) };
         let output = change.run(work).await?;

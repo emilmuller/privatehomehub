@@ -312,14 +312,14 @@ pub fn marker(line: &str) -> &str {
 }
 
 /// A line without any signs, for where it stands alone. A row of a table is its cells beside each other. What comes from a
-/// database is only called that, because few people read queries.
+/// database is left open, because few people read queries, and nobody knows any more what it was at the time.
 pub fn plain(line: &str) -> String {
     if let Some(block) = LiveBlock::read(line) {
         return called(&block).to_owned();
     }
     let mut words = line.to_owned();
     for (at, _) in live_values(line).into_iter().rev() {
-        words.replace_range(at, "[value]");
+        words.replace_range(at, "…");
     }
     with_queries(&words)
 }
@@ -341,7 +341,10 @@ pub fn with_queries(line: &str) -> String {
     let line = without_links(line);
     if let Some(row) = line.trim().strip_prefix('|') {
         let cells = row.split('|').map(str::trim);
-        return cells.filter(|cell| cell.contains(char::is_alphanumeric)).collect::<Vec<_>>().join(", ");
+        return cells
+            .filter(|cell| cell.contains(|sign: char| sign.is_alphanumeric() || sign == '…'))
+            .collect::<Vec<_>>()
+            .join(", ");
     }
     fn read(node: &Node, words: &mut String) {
         match node {
@@ -509,7 +512,8 @@ Below it
             ("|---|:-:|", ""),
             ("Costs 2 * 3 kr", "Costs 2 * 3 kr"),
             ("```live bar\nselect year,\n  sum(paid) from bills\n```", "Live chart"),
-            ("| Water | `= sum(a || b) from bills` kr |", "Water, [value] kr"),
+            ("| Water | `= sum(a || b) from bills` kr |", "Water, … kr"),
+            ("| Water | `= sum(a) from bills` |", "Water, …"),
         ] {
             assert_eq!(plain(line), words);
         }

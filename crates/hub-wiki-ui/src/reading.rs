@@ -12,13 +12,13 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, MouseButton, ScrollAnchor,
+    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, EventEmitter, MouseButton, ScrollAnchor,
     ScrollHandle, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window, div, px,
 };
 use hub_app::{
     AccessChip, Account, AskHub, Loaded, ToShare, ask_where_to, did_not_work, every_minute, failure, on_any_change,
     on_change, online, open, share,
-    words::{ago, size},
+    words::{ago, capital, size},
 };
 use hub_client::{
     Error, Session,
@@ -27,7 +27,7 @@ use hub_client::{
         homes::WIKI,
         search::Named,
         skills::INCLUDED,
-        wiki::{AppliesTo, SaveWikiPage, WikiEdit, WikiLine, WikiPage, WikiSource},
+        wiki::{AppliesTo, SaveWikiPage, WikiCard, WikiEdit, WikiLine, WikiPage, WikiSource},
         wiki_data::{LiveBlock, Shows, live_values},
     },
 };
@@ -37,14 +37,16 @@ use hub_elements_ui::{
 };
 use hub_fields_ui::Details;
 use hub_ui::{
-    ActiveStyle, Button, Choice, CopyButton, FileIcon, Icon, InView, Kind, Notice, Reachable, Scrolls, StyledText,
-    Tone, high, menu, motion::Appears, progress_ring, region, smooth,
+    ActiveStyle, Button, Card, Choice, CopyButton, FileIcon, FormGroup, Icon, InView, Kind, Notice, Picked, Reachable,
+    Scrolls, StyledText, Tone, form_words, high, menu, motion::Appears, progress_ring, region, smooth,
 };
 use hub_views::{
     wiki::{
         Block, Piece, Target,
         detail::detail,
-        edited, known_from, pieces, target,
+        edited,
+        edits::besides,
+        known_from, linked_file, pieces, target,
         writing::{self, Place, Writing, line, said_anew, ticked},
     },
     wiki_sources::{details, numbers, title},
@@ -53,11 +55,15 @@ use jiff::{ZonedDateTime, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
-    deeds::{can_undo_change, part_deeds},
+    deeds::{can_undo_change, part_deeds, use_skill},
+    guide::Told,
     live,
     sign::sign,
     source::{self, Preview, changed_since},
 };
+
+/// What a skill is written in, wherever it goes.
+pub const SKILL_FILE: &str = "SKILL.md";
 
 /// Where somebody wants to go from here.
 #[derive(Clone)]
@@ -70,7 +76,7 @@ pub enum Leads {
     /// To a page that somebody has yet to write.
     New(String),
     Edit(Arc<WikiPage>),
-    /// The page is not there any more.
+    /// To the list with the page, because it is not there any more or somebody goes back.
     Away,
 }
 
@@ -524,14 +530,18 @@ impl Reading {
         let style = cx.style();
         let Some(state) = laid.texts.get(&block.markdown) else { return div().into_any_element() };
         let this: WeakEntity<Self> = cx.weak_entity();
-        let targets = laid.targets.clone();
-        let on_link = move |url: &SharedString, click: &ClickEvent, window: &mut Window, cx: &mut App| match target(
-            url, &targets,
+        let (targets, page) = (laid.targets.clone(), laid.page.clone());
+        let on_link = move |url: &SharedString, click: &ClickEvent, window: &mut Window, cx: &mut App| match (
+            target(url, &targets),
+            linked_file(&page, url),
         ) {
-            Some(target) => drop(this.update(cx, |this, cx| this.follow(target, window, cx))),
-            None => open_link(url, click, cx),
+            (Some(target), _) => drop(this.update(cx, |this, cx| this.follow(target, window, cx))),
+            (None, Some(file)) => drop(this.update(cx, |this, cx| this.open_file(file.to_owned(), cx))),
+            (None, None) => open_link(url, click, cx),
         };
-        let links = laid.targets.clone();
+        let (targets, page) = (laid.targets.clone(), laid.page.clone());
+        let is_link =
+            move |url: &str| target(url, &targets).is_some() || linked_file(&page, url).is_some() || is_safe(url);
         let (targets, page) = (laid.targets.clone(), laid.page.clone());
         let tooltip = move |url: &SharedString, window: &mut Window, cx: &mut App| -> AnyView {
             let words: SharedString = match target(url, &targets) {
@@ -559,7 +569,7 @@ impl Reading {
             .text_reading(&style)
             .text_color(ink)
             .list_style(StyleRefinement::default().text_color(style.colors.text_tertiary))
-            .link(move |link, _| (target(&link.url, &links).is_some() || is_safe(&link.url)).then(|| link.clone()))
+            .link(move |link, _| is_link(&link.url).then(|| link.clone()))
             .on_link_click(on_link)
             .link_tooltip(tooltip)
             .when(is_current, |text| {
@@ -848,7 +858,9 @@ impl Reading {
     }
 
     fn sources(&self, laid: &Laid, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if laid.page.sources.is_empty() {
+        // Who wrote what the assistant is told is in the version history.
+        let is_told = laid.page.card.tells_the_assistant();
+        if laid.page.sources.iter().all(|source| is_told && source.kind == "hand") {
             return None;
         }
         let style = cx.style();
@@ -1016,22 +1028,29 @@ impl Reading {
         };
         let changed = edited(card.changed_by.as_deref(), card.changed_at, &ZonedDateTime::now(), region());
         let by = if card.changed_by.is_some() { Icon::Edit } else { Icon::Assistant };
-        let origin = page.origin.as_ref().map(|origin| {
-            let version = Some(&origin.version).filter(|version| !version.is_empty());
-            let from = match origin.from.starts_with(INCLUDED) {
-                true => "Included with your hub".to_owned(),
-                false => format!("From {}", origin.from.trim_start_matches("https://")),
+        let origin = page.origin.as_ref().and_then(|origin| {
+            // One that somebody pasted or opened from a file is from nowhere that others could look.
+            let from = match origin.from.as_str() {
+                "" => None,
+                from if from.starts_with(INCLUDED) => Some("Included with your hub".to_owned()),
+                from => Some(format!("From {}", from.trim_start_matches("https://"))),
             };
-            let words = [Some(from), version.map(|version| format!("version {version}"))];
+            let version = Some(&origin.version).filter(|version| !version.is_empty());
+            let version = version.map(|version| format!("version {version}"));
             let license = origin.license.as_ref().map(|license| format!("license {license}"));
-            let words = words.into_iter().flatten().chain(license).collect::<Vec<_>>().join(", ");
+            let words = [from, version, license].into_iter().flatten().collect::<Vec<_>>().join(", ");
             let address = Some(origin.from.clone()).filter(|from| is_safe(from));
-            quiet(Icon::Globe, words.into()).id("origin").when_some(address, |this, address| {
-                this.cursor_pointer()
-                    .hover(|this| this.text_color(c.accent_text))
-                    .on_click(move |_, _, cx| cx.open_url(&address))
+            let icon = if address.is_some() { Icon::Globe } else { Icon::File };
+            (!words.is_empty()).then(|| {
+                quiet(icon, capital(&words).into()).id("origin").when_some(address, |this, address| {
+                    this.cursor_pointer()
+                        .hover(|this| this.text_color(c.accent_text))
+                        .on_click(move |_, _, cx| cx.open_url(&address))
+                })
             })
         });
+        let needs = page.origin.as_ref().and_then(|origin| origin.needs());
+        let needs = needs.map(|needs| quiet(Icon::Info, format!("Compatibility: {needs}").into()));
         div()
             .flex()
             .flex_wrap()
@@ -1042,8 +1061,34 @@ impl Reading {
             .when(card.always || card.applies_to == Some(AppliesTo::Everything), |this| {
                 this.child(quiet(Icon::Named("pin"), "Used in every conversation".into()))
             })
-            .when(card.applies_to == Some(AppliesTo::WhenItFits), |this| this.child(quiet(Icon::Idea, "Skill".into())))
             .children(origin)
+            .children(needs)
+    }
+
+    /// When the assistant uses a skill, for whoever wants something else.
+    fn use_of(&self, card: &WikiCard, cx: &mut Context<Self>) -> Option<AnyElement> {
+        const EACH: [(AppliesTo, &str, &str); 3] = [
+            (AppliesTo::WhenItFits, "Automatically", "Your assistant uses it when it fits the task."),
+            (AppliesTo::WhenAsked, "Only when asked", "Your assistant uses it when you ask for it by name."),
+            (AppliesTo::Never, "Off", "Your assistant doesn't use it."),
+        ];
+        let now = EACH.iter().position(|(applies_to, ..)| card.applies_to.as_ref() == Some(applies_to))?;
+        let options = EACH.iter().map(|(_, name, means)| Picked::from(*name).note(*means)).collect();
+        let of = card.clone();
+        let choice =
+            Choice::new("use-skill", options, Some(now)).label("Use this skill").on_pick(move |index, _, cx| {
+                if index != now
+                    && let Some((applies_to, ..)) = EACH.get(index)
+                {
+                    use_skill(&of, applies_to.clone(), cx);
+                }
+            });
+        let mut means = EACH[now].2.to_owned();
+        if card.of != Audience::Private {
+            means += " This applies to everyone who can see the skill.";
+        }
+        let choice = div().w_full().child(choice).child(form_words(means, cx));
+        Some(FormGroup::new().child(choice).into_any_element())
     }
 
     fn head(&self, laid: &Laid, cx: &mut Context<Self>) -> AnyElement {
@@ -1147,6 +1192,7 @@ impl Reading {
         });
         let notices: Vec<AnyElement> =
             notices.into_iter().flatten().chain(then).map(IntoElement::into_any_element).collect();
+        let told = Told::of(&laid.page.card);
         let pieces: Vec<AnyElement> = laid
             .pieces
             .iter()
@@ -1158,21 +1204,29 @@ impl Reading {
             .collect();
         let last = laid.page.lines.last().map(|line| line.number);
         let add = (self.is_current() && self.line.is_none()).then(|| {
-            let what = if laid.page.card.applies_to.is_some() { "Add an instruction" } else { "Add a fact" };
+            let what = match told {
+                Some(Told::Skill) => "Add text",
+                Some(Told::Instructions) => "Add an instruction",
+                None => "Add a fact",
+            };
             let add = Button::new("add-line", what)
                 .icon(Icon::Add)
                 .kind(Kind::Subtle)
                 .on_click(cx.listener(move |this, _, window, cx| this.write(Place::After(last), window, cx)));
             div().flex().ml(-Button::EDGE).pt(px(10.)).child(add)
         });
+        let text = div().children(pieces).children(add);
+        let is_skill = told == Some(Told::Skill);
+        let text = if is_skill { as_file(SKILL_FILE, text, cx) } else { text };
+        let use_of = (is_skill && self.is_current()).then(|| self.use_of(&laid.page.card, cx)).flatten();
         div()
             .w_full()
             .child(smooth("notices").children(
                 (!notices.is_empty()).then(|| div().flex().flex_col().gap(px(10.)).pb(px(18.)).children(notices)),
             ))
             .child(self.head(laid, cx))
-            .children(pieces)
-            .children(add)
+            .children(use_of.map(|use_of| div().pb(px(20.)).child(use_of)))
+            .child(text)
             .children(self.fields(laid))
             .children(self.files(laid, cx))
             .children(self.sources(laid, cx))
@@ -1194,7 +1248,8 @@ impl Reading {
                         let version = (at > 0).then_some(edit.version);
                         let is_shown = self.then == version;
                         let who = edit.by.clone().unwrap_or_else(|| "Automatic".into());
-                        let why = if edit.why.is_empty() { None } else { Some(edit.why.clone()) };
+                        let why = (!edit.why.is_empty()).then(|| edit.why.clone());
+                        let words = besides(edit).into_iter().chain(why);
                         div()
                             .id(("version", edit.version as usize))
                             .px(px(12.))
@@ -1205,7 +1260,7 @@ impl Reading {
                                 true => this.bg(c.selected),
                                 false => this.hover(|this| this.bg(c.subtle_hover)),
                             })
-                            .child(div().text_body(&style).child(hub_app::words::capital(&ago(edit.at))))
+                            .child(div().text_body(&style).child(capital(&ago(edit.at))))
                             .child(
                                 div()
                                     .flex()
@@ -1219,8 +1274,8 @@ impl Reading {
                                     )
                                     .child(who),
                             )
-                            .children(why.map(|why| div().text_caption(&style).child(why)))
-                            .as_button(hub_app::words::capital(&ago(edit.at)), cx)
+                            .children(words.map(|words| div().text_caption(&style).child(words)))
+                            .as_button(capital(&ago(edit.at)), cx)
                             .aria_selected(is_shown)
                             .on_click(cx.listener(move |this, _, _, cx| this.look_at(version, cx)))
                             .into_any_element()
@@ -1252,6 +1307,23 @@ impl Reading {
             .child(div().id("versions").flex_1().min_h_0().scrolls().px(px(8.)).pb(px(12.)).children(edits))
             .into_any_element()
     }
+}
+
+/// What is written in a file, under its name.
+fn as_file(name: &'static str, text: Div, cx: &App) -> Div {
+    let style = cx.style();
+    let c = &style.colors;
+    let head = div()
+        .flex()
+        .items_center()
+        .gap(px(9.))
+        .px(px(16.))
+        .h(high(40.))
+        .border_b_1()
+        .border_color(c.divider)
+        .child(FileIcon::of(name).size(px(18.)))
+        .child(div().text_strong(&style).child(name));
+    div().child(Card::new().flush().child(head).child(text.px(px(20.)).pt(px(18.)).pb(px(14.))))
 }
 
 fn section(title: &'static str, content: impl IntoElement, cx: &App) -> AnyElement {

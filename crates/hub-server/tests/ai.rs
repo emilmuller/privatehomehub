@@ -4416,6 +4416,63 @@ async fn it_asks_somebody_else_and_goes_on_with_the_answer() {
     hub.running.stop().await.unwrap();
 }
 
+/// Small models write both down as if they were right, or make one sentence of them.
+#[tokio::test]
+async fn it_hears_once_that_two_things_on_a_page_contradict_each_other() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let to_do: Arc<Mutex<Vec<(&'static str, Value)>>> = Arc::default();
+    let calls = to_do.clone();
+    let model = model(&emil, 100_000, move |seen| {
+        if seen.all().contains("You look for contradictions") {
+            let last = seen.last();
+            let number = |line: &str| line.split_once('.').map(|(number, _)| number.to_owned());
+            let one = last.lines().find(|line| line.contains("September")).and_then(number);
+            let other = last.lines().rfind(|line| line.contains("October")).and_then(number);
+            return say(&one.zip(other).map_or("none".into(), |(one, other)| format!("{one}, {other}")));
+        }
+        let calls = std::mem::take(&mut *calls.lock());
+        Say { text: "Fine.".into(), calls, ..Say::default() }
+    })
+    .await;
+    let ai = emil.ai();
+    let [october, september] = ["Rune serviced the boiler in October", "Rune serviced the boiler in September"];
+    let mut memos = Vec::new();
+    for text in [october, september] {
+        memos.push(emil.add_wiki_memo(&NewWikiMemo { of: Audience::Private, text: text.into() }).await.unwrap().id);
+    }
+    let sources = [json!({ "id": memos[0], "quote": october }), json!({ "id": memos[1], "quote": september })];
+    let id = new_chat(&ai).await;
+    let write = async |name: &str, steps: Value| {
+        let page = json!({ "name": name, "folder": "House", "steps": steps, "why": "It was new" });
+        *to_do.lock() = vec![("write_page", page)];
+        ai.say(id, "Write that down").await.unwrap();
+        results(&until_idle(&ai, id).await).pop().unwrap()
+    };
+
+    let one = json!([{ "do": "add", "text": "Serviced in October or September", "sources": sources }]);
+    let (text, failed) = write("Boiler", one.clone()).await;
+    assert!(failed && text.contains(october) && text.contains(september), "{text}");
+    assert!(emil.wiki().await.unwrap().iter().all(|card| card.name != "Boiler"));
+    let each = |text: &str, source: &Value| json!({ "do": "add", "text": text, "sources": [source] });
+    let first = each("Serviced in October", &sources[0]);
+    let mut second = each("Serviced in September", &sources[1]);
+    second["against"] = "Serviced in October".into();
+    let asked =
+        || model.seen.lock().iter().filter(|seen| seen.to_string().contains("You look for contradictions")).count();
+    let (text, failed) = write("Boiler", json!([first, second])).await;
+    assert!(!failed && text.starts_with("Written"), "{text}");
+    assert_eq!(asked(), 1, "nothing is left to compare when both say that they disagree");
+
+    // It can be wrong about that, so whoever writes has the last word.
+    let (text, failed) = write("Rune", one).await;
+    assert!(!failed && text.starts_with("Written"), "{text}");
+    // What is on the page counts as well, with its number.
+    let (text, failed) = write("Rune", json!([each("He comes in October", &sources[0])])).await;
+    assert!(failed && text.contains("is line 1") && text.contains("He comes in October"), "{text}");
+    hub.running.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn long_conversations_are_shortened() {
     let hub = TestHub::start().await;
@@ -4554,12 +4611,12 @@ async fn what_it_knows_rests_on_what_was_said_and_on_what_is_there() {
     tell(new_chat(&ai).await, "Ahoy", vec![]).await;
     let seen = last_seen().all();
     assert!(seen.contains("You are a pirate.") && !seen.contains("Boil water"), "{seen}");
-    assert!(seen.contains("- Instructions/Tea: Making tea") && seen.contains("Emil likes tea (Emil"), "{seen}");
+    assert!(seen.contains("- Tea: Making tea") && seen.contains("Emil likes tea (Emil"), "{seen}");
     let hers = new_chat(&anna.ai()).await;
     anna.ai().say(hers, "Ahoy").await.unwrap();
     until_idle(&anna.ai(), hers).await;
     let seen = last_seen().all();
-    assert!(seen.contains("- Instructions/Tea: Making tea"));
+    assert!(seen.contains("- Tea: Making tea"));
     assert!(!seen.contains("pirate") && !seen.contains("likes tea"));
 
     // It improves what it wrote, which leaves alone what people wrote there.
@@ -5135,7 +5192,10 @@ async fn the_wiki_of_a_group_has_a_keeper_of_its_own() {
 
     tokio::time::sleep(Duration::from_secs(1)).await;
     let seen: Vec<Seen> = model.seen.lock().iter().cloned().map(Seen).collect();
-    let (theirs, others): (Vec<_>, Vec<_>) = seen.into_iter().partition(is_theirs);
+    let (theirs, others): (Vec<_>, Vec<_>) = seen.into_iter().partition(|seen| {
+        // This small question also sees what they write.
+        is_theirs(seen) || seen.all().contains("You look for contradictions")
+    });
     assert!(theirs.iter().all(|seen| seen.0["model"] == "home"), "Anna is one of them");
     let results: String = theirs.iter().map(Seen::all).collect();
     assert!(results.contains("The boiler is from 2019") && results.contains("The train to Rome"), "{results}");

@@ -380,15 +380,17 @@ impl RenderOnce for LongField {
         let id = ElementId::from(("long-field", self.state.entity_id()));
         let (ground, edge) = if focused { (c.field_focused, c.accent) } else { (c.field, c.field_edge) };
         let radius = style.metrics.control_radius;
+        let is_in_group = is_in_group(window);
         let text = Textarea::new(&self.state)
             .appearance(false)
             .map(|this| match self.height {
                 Some(height) => this.h(height).px(px(0.)).py(px(0.)),
+                None if is_in_group => this.px(px(0.)).py(px(0.)),
                 None => this.px(px(10.)).py(px(7.)),
             })
             .letters(style.metrics.body)
             .aria_label(self.label.clone());
-        if is_in_group(window) {
+        if is_in_group {
             let label = (!self.label.is_empty()).then(|| form_block().pb(px(0.)).child(self.label));
             return div().w_full().text_body(&style).children(label).child(
                 // It has some of the room at its sides itself.

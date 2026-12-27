@@ -26,6 +26,8 @@ static PLACES: &[Section] = &[
     hub_atlas_ui::MAP,
     hub_weather_ui::WEATHER,
     hub_house_ui::HOUSE,
+    hub_wiki_ui::INSTRUCTIONS,
+    hub_wiki_ui::SKILLS,
     hub_wiki_ui::WIKI,
     hub_files_ui::PHOTOS,
     hub_files_ui::FILES,

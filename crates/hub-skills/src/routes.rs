@@ -2,17 +2,23 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, FromRef, Path, Query, State},
+    http::header::CONTENT_TYPE,
+    response::IntoResponse,
     routing::{get, post},
 };
 use hub_connectors::Who;
 use hub_home::Home;
-use hub_protocol::skills::{AddSkills, AddedSkill, FoundSkills, LookForSkills, Package};
+use hub_protocol::{
+    Audience,
+    skills::{AddSkills, AddedSkill, FoundSkills, LookForSkills, Package, SkillFolder},
+    wiki::WikiPage,
+};
 use hub_web::{ApiError, Body, Gate, SignedIn};
-use hub_wiki::{WikiError, Wikis};
+use hub_wiki::{Sight, WikiError, Wikis};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{Error, Skills, picked::add as add_page};
+use crate::{Error, Skills, folder, link, picked::add as add_page};
 
 /// The largest file that somebody can choose.
 const LARGEST: usize = 64 * 1024 * 1024;
@@ -33,6 +39,8 @@ pub fn router(gate: Gate, skills: Skills, wikis: Wikis, home: Home) -> Router {
         .route("/packages/{id}", get(package))
         .route("/packages/{id}/file", get(file))
         .route("/packages/{id}/add", post(add))
+        .route("/wiki/{of}/pages/{id}/skill", get(as_folder))
+        .route("/wiki/{of}/pages/{id}/skill.zip", get(as_zip))
         .with_state(RouterState { gate, skills, wikis, home })
 }
 
@@ -67,8 +75,23 @@ struct At {
     path: String,
 }
 
-async fn look(State(skills): State<Skills>, me: SignedIn, Body(what): Body<LookForSkills>) -> Reply<FoundSkills> {
-    Ok(Json(skills.look(person(&me)?, &what.text).await?))
+async fn look(
+    State(skills): State<Skills>,
+    State(wikis): State<Wikis>,
+    me: SignedIn,
+    Body(what): Body<LookForSkills>,
+) -> Reply<FoundSkills> {
+    let mut found = skills.look(person(&me)?, &what.text).await?;
+    if found.leads.iter().any(|lead| !lead.is_collection) {
+        let mut known = Vec::new();
+        for wiki in wikis.all_there(me.user_id, me.person_id).await? {
+            known.extend(wiki.brought().await?);
+        }
+        for lead in &mut found.leads {
+            lead.is_added = known.iter().any(|known| link::is_same(&known.origin.from, &lead.link));
+        }
+    }
+    Ok(Json(found))
 }
 
 async fn open(State(skills): State<Skills>, me: SignedIn, Query(file): Query<Named>, bytes: Bytes) -> Reply<Package> {
@@ -109,4 +132,32 @@ async fn add(
         })?);
     }
     Ok(Json(added))
+}
+
+/// The skill on this page the way other programs take it, with the page.
+async fn folder_of(wikis: &Wikis, me: &SignedIn, of: Audience, id: Uuid) -> Result<(WikiPage, SkillFolder), ApiError> {
+    let wiki = wikis.of(of, me.user_id, me.person_id).await?;
+    let page = wiki.page(id, None, Sight::All).await?;
+    let name = folder::name(id, wiki.cards(Sight::All).await?).ok_or_else(ApiError::not_found)?;
+    let page = wiki.with_values(wiki.with_blocks_as_text(page).await, Some(me.person_id), None).await;
+    let folder = folder::folder(name, &page, wiki.files(id, Sight::All).await?);
+    Ok((page, folder))
+}
+
+async fn as_folder(
+    State(wikis): State<Wikis>,
+    me: SignedIn,
+    Path((of, id)): Path<(Audience, Uuid)>,
+) -> Reply<SkillFolder> {
+    Ok(Json(folder_of(&wikis, &me, of, id).await?.1))
+}
+
+async fn as_zip(
+    State(wikis): State<Wikis>,
+    me: SignedIn,
+    Path((of, id)): Path<(Audience, Uuid)>,
+) -> Result<impl IntoResponse, ApiError> {
+    let (page, folder) = folder_of(&wikis, &me, of, id).await?;
+    let zip = folder::zipped(&folder, page.card.changed_at).map_err(ApiError::internal)?;
+    Ok(([(CONTENT_TYPE, "application/zip")], zip))
 }

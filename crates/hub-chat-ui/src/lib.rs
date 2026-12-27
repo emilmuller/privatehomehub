@@ -87,14 +87,15 @@ mod workplace;
 
 use std::{path::PathBuf, rc::Rc};
 
-use gpui_kit::App;
-use hub_app::{Create, Section, Seen, Taker, kept, offer_standing};
+use gpui_kit::{AnyView, App, Window};
+use hub_app::{Create, Section, Seen, Taker, kept, offer_standing, sections_within};
 use hub_ui::Icon;
 
 pub use assistant::Assistant;
 pub use computers::COMPUTERS;
 pub use glance::AtHand;
 pub use hub_elements_ui::{links, look, written};
+pub use list::{NAME as LIST, WIDTH as LIST_WIDTH};
 pub use mind::MIND;
 pub use model::where_it_goes;
 pub use naming::Naming;
@@ -157,6 +158,13 @@ pub fn ask_about(files: Vec<PathBuf>, cx: &mut App) {
 /// Asks the AI from anywhere in the app, and shows the answer.
 pub fn ask(words: String, cx: &mut App) {
     page::in_the_window(move |page, window, cx| page.ask(words, None, window, cx), cx);
+}
+
+/// Shows the page of a section that is [within](Section::within) the one of the assistant, in the window that has that.
+pub fn show_part(section: &'static str, page: impl Into<AnyView>, window: &mut Window, cx: &mut App) {
+    if let Some(section) = sections_within(ASSISTANT.id, cx).into_iter().find(|part| part.id == section) {
+        Page::of(window, cx).update(cx, |this, cx| this.show_part(section, page.into(), cx));
+    }
 }
 
 /// The same for words that the AI wrote itself, on something that somebody pressed.

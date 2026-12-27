@@ -13,6 +13,7 @@ use crate::{
     Result, Wiki, WikiError,
     edit::{Draft, MOST_LINES, NewLine, Why},
     files::Besides,
+    instructions::folder_for,
     page::{COVER, Cited, Cover, LINE, Line, Sight},
     refused, sources,
     text::{self, Change, Written, difference, heading},
@@ -89,7 +90,11 @@ impl Wiki {
         let new: Vec<&str> =
             after.iter().map(|line| line.text.as_str()).filter(|line| !shown.contains(*line)).collect();
         self.can_show(&new, true).await?;
-        let mut cover = Cover::new(&change.folder, &change.name).with(change.always, change.applies_to.as_ref());
+        let folder = match &change.applies_to {
+            Some(applies_to) if change.id.is_none() && change.folder.trim().is_empty() => folder_for(applies_to),
+            _ => &change.folder,
+        };
+        let mut cover = Cover::new(folder, &change.name).with(change.always, change.applies_to.as_ref());
         cover.origin = besides.as_ref().and_then(|besides| besides.origin.clone()).map(Json);
         let (base, draft) = match change.id {
             Some(page) => {

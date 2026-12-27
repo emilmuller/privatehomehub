@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 
 use hub_protocol::{
     Bytes,
+    skills::INCLUDED,
     wiki::{AppliesTo, BringWikiPage, SaveWikiPage, SavedWikiPage, WikiFile, WikiFileCopy, WikiOrigin},
 };
 use sqlx::{FromRow, types::Json};
@@ -50,7 +51,7 @@ pub struct Brought {
     pub name: String,
     pub about: String,
     pub text: String,
-    /// For a skill, that is [`AppliesTo::WhenItFits`].
+    /// For a skill, that is mostly [`AppliesTo::WhenItFits`].
     pub applies_to: AppliesTo,
     pub files: Vec<PageFile>,
     pub origin: Option<WikiOrigin>,
@@ -97,8 +98,11 @@ impl Wiki {
                 let version = self.brought_as(page).await?;
                 let lines = self.lines_of(page, Some(version)).await?;
                 let then = self.cover_then(page, version).await?;
+                // Whoever has turned a skill off since then, or on, wants that for the newer one as well.
+                let is_changed = self.page_row(page).await?.cover.applies_to() != then.applies_to();
                 SaveWikiPage {
                     id: Some(page),
+                    applies_to: if is_changed { then.applies_to() } else { new.applies_to.clone() },
                     folder: then.folder,
                     name: then.name,
                     version: version as u32,
@@ -107,7 +111,12 @@ impl Wiki {
                 }
             }
         };
-        let from = origin.as_ref().map(|origin| format!(" from {}", origin.from)).unwrap_or_default();
+        let from = origin.as_ref().map(|origin| origin.from.as_str()).filter(|from| !from.is_empty());
+        let from = match from {
+            Some(from) if from.starts_with(INCLUDED) => " from the skills included with your hub".to_owned(),
+            Some(from) => format!(" from {from}"),
+            None => String::new(),
+        };
         let why = format!("{}{from}", if page.is_some() { "Updated" } else { "Added" });
         Ok(self.save_with(who, &change, Some(Besides { files: &files, origin, why })).await?.page.card.id)
     }
