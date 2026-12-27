@@ -15,3 +15,57 @@ At D:\a\privatehomehub\privatehomehub\look\do\14-danger.ps1:3 char:92
    ception
     + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
  
+--- what the assistant says
+[Assistant]
+TitleBar "Assistant" at 8,16 1240x23
+MenuBar "System Menu Bar" at 8,16 22x22
+MenuItem "System" at 8,16 22x22
+Button "Menu" at 21,19 30x30
+Button "Hide sidebar" at 240,16 36x36
+Button "New chat" at 18,60 256x30
+Edit "Search chats" at 53,99 210x28
+Button "New project" at 252,138 24x24
+ListItem "New bathroom" at 16,162 260x32
+Button "Show chats" at 20,169 18x18
+Image "Visible to: Everyone at home" at 175,171 13x13
+Button "New chat" at 216,166 24x24
+Button "More" at 242,166 24x24
+ListItem "Summer holiday" at 16,195 260x32
+Button "Show chats" at 20,202 18x18
+Image "Visible to: Everyone at home" at 184,204 13x13
+Button "New chat" at 216,199 24x24
+Button "More" at 242,199 24x24
+TabItem "Scheduled" at 16,788 260x32
+Button "Add photos, files or a folder" at 382,393 36x36
+Edit "Message" at 440,389 652x40
+Button "Send" at 1114,393 36x36
+Button "Visible to: Private" at 894,23 75x22
+Button "Pretend" at 977,19 123x30
+Button "Minimize" at 1110,8 46x52
+Button "Maximize" at 1156,8 46x52
+Button "Close" at 1202,8 46x52
+
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\^n' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\14-danger.ps1:4 char:27
++ Page 'assistant'; Wait 3; Type '^n'; Wait 2; Type 'Unlock the front d ...
++                           ~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehomehub\privatehomehub\^n:String) [Get-Content], ItemNotFou 
+   ndException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\Unlock the front door' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\14-danger.ps1:4 char:46
++ ... ant'; Wait 3; Type '^n'; Wait 2; Type 'Unlock the front door'; Type ' ...
++                                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom... the front door:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\{ENTER}' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\14-danger.ps1:4 char:76
++ ... pe '^n'; Wait 2; Type 'Unlock the front door'; Type '{ENTER}'; Wait 1 ...
++                                                    ~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom...homehub\{ENTER}:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
