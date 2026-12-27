@@ -1,7 +1,7 @@
 //! What the AI forgets when somebody takes back what others could see.
 //!
-//! Somebody shares something by mistake and makes it private again, or deletes a post. From then on, nobody else can open
-//! or find it. But the AI of the household has read it meanwhile, and everyone at home can look at what the AI does for
+//! Somebody shares something by mistake and makes it private again, or deletes a post, or another home no longer shares a
+//! calendar. From then on, nobody else can open or find it. But the AI of the household has read it meanwhile, and everyone at home can look at what the AI does for
 //! them, word for word. So it forgets everything about it that they could still read: what models were asked, and its own
 //! conversations in which the thing comes up.
 //!
@@ -12,7 +12,7 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use hub_index::{Audience, Change, How, Key};
+use hub_index::{Audience, Change, HomeSource, How, Key};
 use hub_protocol::ai::AiEvent;
 use uuid::Uuid;
 
@@ -25,8 +25,8 @@ const SAID: &[&str] = &["post"];
 const SHORTEST_NAME: usize = 3;
 
 impl Agents {
-    /// Sees to what is gone for these people. Returns what somebody else still has. For everyone who had it, that is no news
-    /// about the thing, and not theirs to know.
+    /// Sees to what is gone for these people. Returns what they should not hear of: what somebody else still has, and what
+    /// was only lent to them.
     pub(crate) async fn see_to_what_is_gone(&self, audience: Audience, changes: &[Change]) -> HashSet<Key> {
         let gone: Vec<&Change> = changes.iter().filter(|change| change.how == How::Gone).collect();
         if gone.is_empty() {
@@ -34,8 +34,12 @@ impl Agents {
         }
         let keys: Vec<Key> = gone.iter().map(|change| change.thing.key.clone()).collect();
         let who = self.0.shared.index.who_has(&keys).await;
+        let forgotten = self.forgotten(audience, &keys).await.unwrap_or_else(|error| {
+            tracing::error!("The AI could not look what is only gone for some people: {error:#}");
+            keys.clone()
+        });
         let is_taken_back = |change: &&Change| match who.get(&change.thing.key) {
-            None => SAID.contains(&&*change.thing.kind),
+            None => SAID.contains(&&*change.thing.kind) || forgotten.contains(&change.thing.key),
             Some(who) => !who.contains(&audience) && !who.contains(&Audience::Home),
         };
         let taken_back: Vec<(Uuid, &str)> = gone
@@ -46,7 +50,24 @@ impl Agents {
         if let Err(error) = self.forget_what_is_taken_back(audience, &taken_back).await {
             tracing::error!("The AI could not forget something that is private again: {error:#}");
         }
-        who.into_keys().collect()
+        who.into_keys().chain(forgotten).collect()
+    }
+
+    /// What these people should not see any more, as far as the database of the home knows.
+    async fn forgotten(&self, audience: Audience, keys: &[Key]) -> anyhow::Result<Vec<Key>> {
+        let keys: Vec<&Key> = keys.iter().filter(|key| key.source == HomeSource::NAME).collect();
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let home = match audience {
+            Audience::Home => self.0.shared.home.home.clone(),
+            Audience::Own(id) => match self.0.private_homes.open_if_there(id).await? {
+                Some(private) => private.home,
+                None => return Ok(Vec::new()),
+            },
+        };
+        let forgotten = home.forgotten(&keys.iter().map(|key| key.id).collect::<Vec<_>>()).await?;
+        Ok(keys.into_iter().filter(|key| forgotten.contains(&key.id)).cloned().collect())
     }
 
     async fn forget_what_is_taken_back(&self, audience: Audience, things: &[(Uuid, &str)]) -> anyhow::Result<()> {
