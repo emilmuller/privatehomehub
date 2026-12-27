@@ -290,6 +290,7 @@ mod tests {
             data: json!({ "name": "Emma" }),
             acts: vec!["save".into()],
             libraries: [("greeting".to_owned(), "greeting@1.0.0".to_owned())].into(),
+            is_tall: true,
             ..Begin::default()
         };
         let files: Files = Arc::new(|address| {
@@ -363,6 +364,18 @@ mod tests {
         }
         let heard = all(&mut says).await;
         assert!(heard.contains(&Said::Note { text: "true 50".into() }), "{heard:?}");
+        browsers.stop().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn it_says_how_tall_it_is_before_it_is_ready() {
+        let page = "<div style=\"height:300px\">Hi</div>";
+        let Some((browsers, _sealed, mut says, _folder)) = start(page).await else { return };
+        let mut before = Vec::new();
+        while let Some(said) = says.recv().await.filter(|said| *said != Said::Ready) {
+            before.push(said);
+        }
+        assert_eq!(before, [Said::Tall { height: 300. }]);
         browsers.stop().await;
     }
 
