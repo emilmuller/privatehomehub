@@ -907,7 +907,7 @@ impl Page {
             _ => return,
         };
         let ai = Account::session(cx).ai();
-        cx.ask(async move { ai.get_ready(about).await }, |_, _, _| {});
+        cx.ask(async move { ai.get_ready(about).await }, |_, _, _| {}).detach();
     }
 
     fn set_up(&mut self, cx: &mut Context<Self>) {
