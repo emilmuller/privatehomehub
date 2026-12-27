@@ -156,7 +156,7 @@ function Strip($name) {
 # The hub that runs, and where it is.
 function Hub { Get-Process homehub -ErrorAction SilentlyContinue | Select-Object -First 1 }
 $programs = "$env:LOCALAPPDATA\Programs\PrivateHomeHub"
-function App { (Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter homehub.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
+function Installed { (Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter homehub.exe -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }
 function CloseHub($title = [NullString]::Value) { "closed: $([Win]::CloseAll((Hub).Id, $title))" }
 $env:HOMEHUB_SIGN_IN = 'alice:123'; $env:HOMEHUB_MARK = 'off'
 
@@ -196,7 +196,8 @@ function Says($words = '', $title = '') { [Hub]::Find($words, $title, $true) }
 function Press($name, $title = '') { $p = [Hub]::At($name, $title); if (!$p) { "nothing is called $name"; return }; "press $name at $p"; [Win]::Click($p[0], $p[1]) }
 $env:HOMEHUB_SIGN_IN = 'bob:123'
 
-function Type($words) { [System.Windows.Forms.SendKeys]::SendWait($words); Wait 0.4 }
+# Type is Get-Content to PowerShell.
+function Keys($words) { [System.Windows.Forms.SendKeys]::SendWait($words); Wait 0.4 }
 function Page($name) { $env:HOMEHUB_APP_DATA = "$env:RUNNER_TEMP\app"; Start-Process "$PWD\programs\homehub.exe" -ArgumentList "--open $name"; Wait 4 }
 function Log($lines = 15) { "--- log"; Get-Content "$env:RUNNER_TEMP\app.txt" -Tail $lines; "--- errors"; Get-Content "$env:RUNNER_TEMP\app-errors.txt" -Tail 8 }
 function StartHome($log) {
@@ -212,3 +213,30 @@ function Problems($log) { "--- warnings and errors of $log"; Get-Content "$env:R
 
 # What stands in the app, once each and in one paragraph.
 function Texts { ([regex]::Matches((Says), '"([^"]*)" at') | % { $_.Groups[1].Value } | Select-Object -Unique | Select-Object -First 150) -join ' | ' }
+
+# Checks what a page shows. The run fails if it does not come up in time, and says which one it was.
+function Fail($what) { "::error::$what"; $what | Add-Content "$env:LOOK_OUT\failed.txt" }
+function Shows($words, $seconds = 15) {
+  $until = (Get-Date).AddSeconds($seconds)
+  while ((Get-Date) -lt $until) { if (Says $words | Select-String -SimpleMatch "`"") { "shows $words"; return }; Wait 0.5 }
+  Fail "does not show: $words. It shows: $((Texts).Substring(0, [Math]::Min(300, (Texts).Length)))"
+}
+function Lacks($words, $seconds = 15) {
+  $until = (Get-Date).AddSeconds($seconds)
+  while ((Get-Date) -lt $until) { if (!(Says $words | Select-String -SimpleMatch "`"")) { "lacks $words"; return }; Wait 0.5 }
+  Fail "still shows: $words"
+}
+# Presses the first thing whose name begins like this, as soon as it is there.
+function PressLike($words, $seconds = 15) {
+  Shows $words $seconds
+  $line = (Says $words) -split "`n" | ? { $_ -match ('"' + [regex]::Escape($words) + '[^"]*" at (-?\d+),(-?\d+) (\d+)x(\d+)') } | Select-Object -First 1
+  if ($line -match '" at (-?\d+),(-?\d+) (\d+)x(\d+)') { [Win]::Click([int]$matches[1] + [int]$matches[3] / 2, [int]$matches[2] + [int]$matches[4] / 2); "press $words"; Wait 1 } else { Fail "cannot press: $words" }
+}
+function App($data, $sign_in, $page) {
+  Get-Process homehub -ErrorAction SilentlyContinue | Stop-Process -Force; Wait 2
+  if ($sign_in) { $env:HOMEHUB_SIGN_IN = $sign_in } else { Remove-Item Env:HOMEHUB_SIGN_IN -ErrorAction SilentlyContinue }
+  $env:HOMEHUB_APP_DATA = "$env:RUNNER_TEMP\$data"; $env:RUST_LOG = 'info'; $env:RUST_MIN_STACK = '8388608'
+  $start = @{ WindowStyle = 'Hidden'; FilePath = '.\programs\homehub.exe'; RedirectStandardOutput = "$env:RUNNER_TEMP\app.txt"; RedirectStandardError = "$env:RUNNER_TEMP\app-errors.txt" }
+  if ($page) { $start.ArgumentList = "--open $page" }
+  Start-Process @start; Wait 12; [Win]::Hide('CASCADIA_HOSTING_WINDOW_CLASS'); Wait 1
+}

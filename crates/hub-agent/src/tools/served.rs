@@ -274,7 +274,8 @@ impl Served {
             _ if work.press.is_some() => false,
             Some(is_wanted) => is_wanted,
             None => {
-                let plan = consent::Plan { who: &who, what: &what, is_question: false, knows_more: true };
+                let plan =
+                    consent::Plan { who: &who, what: &what, already_there: "", is_question: false, knows_more: true };
                 let is_wanted = consent::is_wanted(work, &[], &plan).await?;
                 work.account.judged_requests.lock().insert(judged, is_wanted);
                 is_wanted

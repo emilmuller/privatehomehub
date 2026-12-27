@@ -19,7 +19,6 @@ use hub_client::{
             Ways, Whom,
         },
         homes,
-        notices::{Does, Notice, PressNotice, TakeBack, ThingKind},
         search::Find,
     },
 };
@@ -466,36 +465,6 @@ async fn an_event_can_be_typed_with_a_contact() {
     assert_eq!(read(&emil, text).await, (vec![maja.id], Some(Audience::Private)));
 }
 
-/// Everyone at home could see every new contact once. Whoever added one hears that this is different now.
-#[tokio::test(flavor = "multi_thread")]
-async fn contacts_from_before_stay_the_way_they_are_until_somebody_decides() {
-    let hub = TestHub::start().await;
-    let (emil, anna) = family(&hub).await;
-    for name in ["Kari Lund", "Nordvang School"] {
-        emil.save_contact(&contact(name, Audience::Home, Ways::default())).await.unwrap();
-    }
-    let about = async |session: &Session| -> Option<Notice> {
-        session.notices().await.unwrap().into_iter().find(|notice| notice.id.starts_with("contacts:"))
-    };
-    assert_eq!(about(&emil).await, None);
-    sqlx::query(
-        "update entities set created_at = created_at - interval '1 day' where kind in ('person', 'organization')",
-    )
-    .execute(&mut hub.home().await)
-    .await
-    .unwrap();
-    assert_eq!((names(&anna).await.len(), about(&anna).await), (2, None));
-    let notice = about(&emil).await.unwrap();
-    assert_eq!(notice.title, "Everyone at home can see 2 people you added earlier");
-    assert_eq!(notice.opens.map(|thing| thing.kind), Some(ThingKind::Contacts));
-    let Does::Touch(touch) = &notice.presses[0].does else { panic!("{:?}", notice.presses) };
-    let press = PressNotice { id: notice.id.clone(), with: Some(touch.clone()) };
-    let pressed = emil.press_notice(&press).await.unwrap();
-    assert_eq!((names(&emil).await.len(), names(&anna).await.len(), about(&emil).await), (2, 0, None));
-    emil.take_back_press(&TakeBack { id: notice.id, with: pressed.back.unwrap() }).await.unwrap();
-    assert_eq!(names(&anna).await.len(), 2);
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn what_somebody_is_to_one_person_stays_with_them() {
     let hub = TestHub::start().await;
@@ -766,9 +735,8 @@ async fn people_belong_to_organizations() {
     assert_eq!((there.is, &there.ways.phones, there.birthday), (Is::Organization, &phones, None));
     assert_eq!((seen.known.len(), seen.known[0].relation.as_str()), (1, "doctor"));
     let kinds = "select string_agg(kind, ' ' order by kind) from entities e where kind in ('person', 'organization')
-        and not exists (select from people p where p.id = e.id and p.at_home)";
-    let user = emil.me().await.unwrap().user_id;
-    let mut private = common::database(&hub, "private", user).await;
+        and e.seen_by = hub.writes()";
+    let mut private = hub.private(emil.me().await.unwrap().user_id).await;
     assert_eq!(sqlx::query_scalar::<_, String>(kinds).fetch_one(&mut private).await.unwrap(), "organization");
 }
 

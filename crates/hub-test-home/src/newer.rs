@@ -6,7 +6,7 @@ use std::{fs, net::SocketAddr, path::Path};
 use hub_pretend_mail::PretendMail;
 
 use crate::{
-    attachments, connectors, contacts, details,
+    attachments, children, connectors, contacts, details,
     family::{Family, sign_in},
     files, groups, house, keepsakes, mail, places, posts, pretend_ai, to_do, wiki,
 };
@@ -26,6 +26,8 @@ const DETAILS: &str = "has-details";
 const GROUP: &str = "has-a-group";
 const CONNECTORS: &str = "has-connectors";
 const ATTACHMENTS: &str = "has-attachments";
+/// Emma's requests, together with the friends.
+const REQUESTS: &str = "has-requests";
 /// Only the friends lack one. The family gets it before everything else.
 const ASSISTANT: &str = "has-an-assistant";
 
@@ -47,6 +49,7 @@ pub fn has_everything(data: &Path) -> anyhow::Result<()> {
         ASSISTANT,
         CONNECTORS,
         ATTACHMENTS,
+        REQUESTS,
     ]
     .into_iter()
     .try_for_each(|name| Ok(fs::write(data.join(name), "")?))
@@ -148,6 +151,14 @@ pub async fn bring_friends(friends: SocketAddr, family: SocketAddr, data: &Path)
             (sign_in(family, "bob").await?, sign_in(friends, "kari").await?, sign_in(friends, "nils").await?);
         posts::between_friends(&bob, &kari, &nils).await?;
         for session in [bob, kari, nils] {
+            session.sign_out().await?;
+        }
+    }
+    if lacks(data, REQUESTS)? {
+        let (bob, emma, nils) =
+            (sign_in(family, "bob").await?, sign_in(family, "emma").await?, sign_in(friends, "nils").await?);
+        children::ask(&emma, &bob, &nils, data.parent().unwrap_or(data)).await?;
+        for session in [bob, emma, nils] {
             session.sign_out().await?;
         }
     }

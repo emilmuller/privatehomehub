@@ -213,7 +213,7 @@ impl Contacts {
 pub async fn known_in(homes: Vec<(Audience, Home)>, only: Option<&[Uuid]>) -> Result<Vec<Contact>> {
     let mut all = Vec::new();
     for (audience, home) in homes {
-        all.extend(Store::open(home, audience).await?.contacts(only).await?);
+        all.extend(Store::new(home, audience).contacts(only).await?);
     }
     Ok(all)
 }

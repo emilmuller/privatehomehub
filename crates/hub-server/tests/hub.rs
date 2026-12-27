@@ -4,7 +4,9 @@
 
 mod common;
 
-use common::{TestHub, ai_role, connect, family, form, hears, owner, password_link, refusal};
+use std::collections::BTreeSet;
+
+use common::{TestHub, connect, family, form, hears, owner, password_link, refusal, role, sees};
 use futures::StreamExt;
 use hub_client::{
     Error, Hub as FoundHub, ItIsMe, SavedSession, Session,
@@ -13,6 +15,8 @@ use hub_client::{
         Role, SavePlace,
     },
 };
+use hub_home::rooms::Kept;
+use hub_server::{Config, Maintenance, WayBack};
 use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
@@ -197,12 +201,11 @@ async fn an_account_can_be_removed_and_restored() {
     assert_eq!(refusal(refused), ProblemCode::Refused);
     assert!(matches!(found.sign_in("anna", "something else").await, Err(Error::WrongPassword)));
 
-    // The others see it. She gets no second account, and nobody takes her out of the home for good by accident.
+    // The others see it, and nobody takes her out of the home for good by accident.
     let people = emil.people().await.unwrap();
     let known = people.iter().find(|person| person.person.id == annas).unwrap();
     assert!(known.account.is_none());
     assert_eq!(known.removed.as_ref().unwrap().username, "anna");
-    assert_eq!(refusal(emil.invite(annas, false).await.unwrap_err()), ProblemCode::Refused);
     assert_eq!(refusal(emil.remove_person(annas).await.unwrap_err()), ProblemCode::Refused);
 
     // It stays that way after a restart, and everything is as before once it is restored.
@@ -371,6 +374,38 @@ async fn a_code_gets_in_on_a_shared_device() {
     hub.running.stop().await.unwrap();
 }
 
+/// Somebody at the hub's computer does not disturb those who work with their assistant at that moment.
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_next_to_a_running_hub_take_no_rooms_away() {
+    let hub = TestHub::start().await;
+    let session = owner(&hub).await;
+    hub.assists(None, "create table lists (title text); insert into lists values ('Shoes')").await;
+    let admin = role(hub.folder.path(), "admin", "hub_admin").database("postgres");
+    let mut admin = connect(&admin).await;
+    let mut rooms = async || -> Vec<String> {
+        let rooms = "select format('%s %s', datname, oid) from pg_database where datname like 'room%' order by datname";
+        sqlx::query_scalar(rooms).fetch_all(&mut admin).await.unwrap()
+    };
+    let before = rooms().await;
+    assert!(before.len() > 1, "{before:?}");
+
+    let config = Config { listen: hub.running.address, ..hub.config.clone() };
+    for name in ["One", "Two", "Three"] {
+        let maintenance = Maintenance::open(&config).await.unwrap();
+        let point = maintenance.create_restore_point(name).await.unwrap();
+        assert!(matches!(maintenance.recover("emil").await.unwrap(), WayBack::Code { .. }));
+        session.add_person(name).await.unwrap();
+        maintenance.restore(point.id).await.unwrap();
+        assert!(session.people().await.unwrap().iter().all(|one| one.person.name != name));
+        maintenance.close().await.unwrap();
+    }
+    // The hub can have made more of them in the meantime.
+    let after = rooms().await;
+    assert!(before.iter().all(|room| after.contains(room)), "{before:?} {after:?}");
+    assert_eq!(hub.finds::<String>(None, "select title from lists").await, "Shoes");
+    hub.running.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn restore_points_bring_back_people_but_never_touch_accounts() {
     let hub = TestHub::start().await;
@@ -387,88 +422,111 @@ async fn restore_points_bring_back_people_but_never_touch_accounts() {
     assert_eq!(session.people().await.unwrap().len(), 2);
     assert!(session.restore_points().await.unwrap().iter().any(|p| p.label == "Before the experiment"));
 
-    // What the AI's own role can do: everything inside home, nothing outside.
-    let role = ai_role(hub.folder.path());
-    let mut home = PgConnection::connect_with(&role.clone().database("home")).await.unwrap();
-    for allowed in
-        ["create table lists (id uuid primary key, title text)", "alter table people add column shoe_size int"]
-    {
-        sqlx::raw_sql(allowed).execute(&mut home).await.unwrap();
-    }
-    let copy: String =
-        sqlx::query_scalar("select datname::text from pg_database where datname like 'home_restore_%' limit 1")
-            .fetch_one(&mut home)
-            .await
-            .unwrap();
-    let forbidden = format!("drop database {copy}");
-    assert!(sqlx::raw_sql(sqlx::AssertSqlSafe(forbidden)).execute(&mut home).await.is_err());
-    for other in ["vault", "postgres", "template1", &copy] {
-        assert!(PgConnection::connect_with(&role.clone().database(other)).await.is_err(), "the AI got into {other}");
-    }
+    // The assistant changes how the home is made, and going back undoes that as well.
+    let point = session.create_restore_point("Before the lists").await.unwrap();
+    hub.assists(None, "create table lists (title text); insert into lists values ('Shoes')").await;
+    assert_eq!(hub.finds::<i64>(None, "select count(*) from lists").await, 1);
+    let made = session.go_back_to(point.id).await.unwrap();
+    assert!(hub.finds::<bool>(None, "select to_regclass('lists') is null").await);
+    session.go_back_to(made.id).await.unwrap();
+    assert_eq!(hub.finds::<String>(None, "select title from lists").await, "Shoes");
 
-    // The AI drops what the server needs. A restore point repairs it.
-    let point = session.create_restore_point("Before the accident").await.unwrap();
-    let mut home = PgConnection::connect_with(&role.database("home")).await.unwrap();
-    sqlx::raw_sql("drop table people cascade").execute(&mut home).await.unwrap();
-    assert_eq!(refusal(session.people().await.unwrap_err()), ProblemCode::Internal);
-    session.go_back_to(point.id).await.unwrap();
+    // What the hub needs stays, whatever the assistant tries.
+    assert!(!matches!(hub.tries(None, "drop table people cascade").await, Ok(Kept::Yes)));
     assert_eq!(session.people().await.unwrap().len(), 2);
     hub.running.stop().await.unwrap();
 }
 
 #[tokio::test]
-async fn private_databases_are_out_of_reach_for_everyone_else() {
+async fn everyone_with_an_account_is_at_home_whatever_the_home_goes_back_to() {
     let hub = TestHub::start().await;
-    let (emil, anna) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+    let emil = owner(&hub).await;
+    let point = emil.create_restore_point("Before Anna came").await.unwrap();
+    let anna = emil.add_person("Anna").await.unwrap();
+    let link: HubLink = emil.invite(anna.id, false).await.unwrap().link.parse().unwrap();
+    let found = FoundHub::from_link(&link).await.unwrap();
+    found.sign_up(&link, form("anna", "Anna", "battery staple")).await.unwrap();
+    emil.add_person("Ben").await.unwrap();
+    let everyone = async || {
+        let people = emil.people().await.unwrap().into_iter();
+        people.map(|one| (one.person.name, one.account.is_some())).collect::<BTreeSet<_>>()
+    };
+
+    // Nobody knew Anna then, but the account stays. Ben had none.
+    emil.go_back_to(point.id).await.unwrap();
+    assert_eq!(everyone().await, [("Emil Müller".into(), true), ("anna".into(), true)].into());
+
+    // The same if the hub starts with a home that knows nobody.
+    let nobody = "delete from people; delete from entities where kind = 'person'";
+    sqlx::raw_sql(nobody).execute(&mut hub.home().await).await.unwrap();
+    assert_eq!(everyone().await, BTreeSet::new());
+    let hub = hub.restart().await;
+    assert_eq!(everyone().await, [("emil".into(), true), ("anna".into(), true)].into());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn what_is_private_is_out_of_reach_for_everyone_else() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = (Uuid::now_v7(), Uuid::now_v7());
     let homes = hub.running.private_homes();
     let (emils, annas) = tokio::join!(homes.open(emil), homes.open(anna));
     let (emils, annas) = (emils.unwrap(), annas.unwrap());
-    let mut connection = emils.home.connection().await.unwrap();
-    sqlx::raw_sql("create table diary (entry text); insert into diary values ('secret')")
-        .execute(&mut *connection)
+    let secret = "create table diary (entry text); insert into diary values ('secret');
+        insert into entities (kind, name) values ('note', 'secret')";
+    hub.assists(Some(emil), secret).await;
+
+    // Whoever has Anna's login or that of the family gets no further than what is theirs.
+    for whose in [anna, Uuid::nil()] {
+        let role = sees(hub.folder.path(), whose);
+        let mut connection = connect(&role).await;
+        let seen: i64 = sqlx::query_scalar(
+            "select (select count(*) from entities where name = 'secret') + (select count(*) from hub.made_rows)
+                + (select count(*) from hub.changes where became::text like '%secret%')",
+        )
+        .fetch_one(&mut connection)
         .await
         .unwrap();
+        assert_eq!(seen, 0);
+        let his = format!("sees_{}", &emil.simple().to_string()[18..]);
+        for refused in [
+            format!("set role {his}"),
+            "set role hub_owner".into(),
+            format!("insert into entities (kind, name, seen_by) values ('note', 'For Emil', '{emil}')"),
+            format!(
+                "update entities set seen_by = '{emil}'; select 1 / (select count(*) from entities where seen_by = '{emil}')"
+            ),
+            "create table mine (id int)".into(),
+            "drop table entities cascade".into(),
+            "alter table entities disable row level security".into(),
+            "alter table entities no force row level security".into(),
+            "drop policy seen on entities".into(),
+        ] {
+            let mut tx = connection.begin().await.unwrap();
+            assert!(sqlx::raw_sql(sqlx::AssertSqlSafe(refused.clone())).execute(&mut *tx).await.is_err(), "{refused}");
+        }
+        for other in ["vault", "messages", "postgres", "template1"] {
+            assert!(PgConnection::connect_with(&role.clone().database(other)).await.is_err(), "{other}");
+        }
 
-    // Anna's role with Anna's password, and the shared one, are refused by Emil's database.
-    let name = |user: uuid::Uuid| format!("private_{}", &user.simple().to_string()[18..]);
-    let shared = ai_role(hub.folder.path());
-    let password = std::fs::read_to_string(hub.folder.path().join(format!("secrets/database-{}", name(anna)))).unwrap();
-    let annas_role = shared.clone().username(&name(anna)).password(&password);
-    connect(&annas_role.clone().database(&name(anna))).await;
-    for role in [&annas_role, &shared] {
-        let error = PgConnection::connect_with(&role.clone().database(&name(emil))).await.unwrap_err();
-        assert!(error.to_string().contains("permission denied for database"), "{error}");
+        // What Emil's assistant runs is not shown to anybody else.
+        let room = emils.home.room().await.unwrap();
+        let mut busy = room.connection().await.unwrap();
+        sqlx::raw_sql("select 'something private'").execute(&mut *busy).await.unwrap();
+        let seen: Vec<Option<String>> =
+            sqlx::query_scalar("select query from pg_stat_activity").fetch_all(&mut connection).await.unwrap();
+        assert!(!seen.iter().flatten().any(|query| query.contains("something private")), "{seen:?}");
     }
-    assert!(PgConnection::connect_with(&annas_role.database("home")).await.is_err());
 
-    // What the shared role runs is not shown to others with the same role, which are the AIs of other people.
-    let mut one = connect(&shared.clone().database("home")).await;
-    let mut other = connect(&shared.database("home")).await;
-    sqlx::raw_sql("select 'something private'").execute(&mut one).await.unwrap();
-    let seen: Vec<Option<String>> = sqlx::query_scalar("select query from pg_stat_activity where datname = 'home'")
-        .fetch_all(&mut other)
-        .await
-        .unwrap();
-    assert!(!seen.iter().flatten().any(|query| query.contains("something private")), "{seen:?}");
-
-    // Private databases have restore points of their own, also just before the AI changes something. This one is like those
-    // from before the hub knew papers.
-    sqlx::raw_sql("drop table papers cascade; drop table _paper_migrations").execute(&mut *connection).await.unwrap();
-    drop(connection);
+    // Everybody has restore points of their own, also just before the assistant changes something.
     let point = emils.restore_points.create_before_ai_change("Before a big change").await.unwrap().unwrap();
     assert_eq!(point.reason, RestorePointReason::BeforeAiChange);
     assert!(emils.restore_points.create_before_ai_change("Right after it").await.unwrap().is_none());
     assert!(annas.restore_points.list().await.unwrap().is_empty());
-    sqlx::raw_sql("drop table diary").execute(&mut *emils.home.connection().await.unwrap()).await.unwrap();
+    hub.assists(Some(emil), "drop table diary").await;
     emils.restore_points.restore(point.id).await.unwrap();
-    let diary: String = sqlx::query_scalar("select entry from diary")
-        .fetch_one(&mut *emils.home.connection().await.unwrap())
-        .await
-        .unwrap();
-    assert_eq!(diary, "secret");
-    let papers = "select count(*) from papers";
-    let papers = sqlx::query_scalar::<_, i64>(papers).fetch_one(&mut *emils.home.connection().await.unwrap()).await;
-    assert_eq!(papers.unwrap(), 0, "the restore point has none of the tables that came after it");
+    assert_eq!(hub.finds::<String>(Some(emil), "select entry from diary").await, "secret");
+    assert!(hub.finds::<bool>(Some(anna), "select to_regclass('diary') is null").await);
     hub.running.stop().await.unwrap();
 }
 
@@ -588,9 +646,9 @@ async fn a_child_is_looked_after_until_it_has_an_account() {
     hub.running.stop().await.unwrap();
 }
 
-/// Several parts of the hub use the private database of an account, and none of them waits for the others.
+/// Several parts of the hub use what is private to an account, and none of them waits for the others.
 #[tokio::test]
-async fn a_private_database_is_never_opened_while_it_is_deleted() {
+async fn what_is_private_is_never_opened_while_it_is_deleted() {
     let hub = TestHub::start().await;
     let homes = hub.running.private_homes().clone();
     for _ in 0..3 {
@@ -670,8 +728,11 @@ async fn parents_manage_the_account_of_a_child() {
     assert_eq!(emil.devices_of(leo).await.unwrap().len(), 1);
     emil.look_after(leo, vec![me]).await.unwrap();
 
-    // One day he is old enough.
+    // One day he is old enough. Nobody keeps a link that would still open his account.
+    let link: HubLink = emil.password_link(leo).await.unwrap().link.parse().unwrap();
+    assert!(found.inspect(&link).await.is_ok());
     emil.hand_over(leo).await.unwrap();
+    assert_eq!(refusal(found.inspect(&link).await.unwrap_err()), ProblemCode::LinkNotValid);
     assert_eq!(leos.me().await.unwrap().role, Role::Member);
     assert!(summary(leo).await.carers.is_empty());
     not_allowed(emil.password_link(leo).await.map(drop));

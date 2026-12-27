@@ -4,6 +4,7 @@
 //! harness asks it whether somebody has to allow it. That decision is code, so nothing the AI reads or thinks can talk
 //! it out of it.
 
+mod alert;
 mod ask;
 mod attach;
 mod browser;
@@ -38,7 +39,7 @@ mod mail_invitation;
 mod map;
 mod memory;
 mod message;
-mod needs_yes;
+pub mod needs_yes;
 mod open;
 pub mod other_folder;
 mod page;
@@ -61,6 +62,7 @@ mod web;
 mod whereabouts;
 mod words;
 
+pub use alert::Danger;
 pub use ask::{AnswerFor, AskWhoSees};
 pub use browser::BrowserTakeOver;
 pub use calendar::coming_up;
@@ -97,7 +99,7 @@ use std::{
     collections::{HashMap, HashSet},
     marker::PhantomData,
     ops::Deref,
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, atomic::Ordering},
 };
 
 use futures::future::BoxFuture;
@@ -109,6 +111,7 @@ use hub_protocol::{
     access::Saved,
     activity::Sent,
     ai::{Area, ConversationKind, WaitsFor},
+    children::ChildArea,
     connectors::Form,
     screens::Look,
 };
@@ -349,6 +352,8 @@ pub struct Request {
     pub can_always: bool,
     /// What that would allow, when it is not obvious.
     pub always: Option<String>,
+    /// Set if somebody it is for is a child, and whoever manages the child decides about this.
+    pub for_carers: Option<ChildArea>,
 }
 
 /// What somebody can read before they allow something.
@@ -358,6 +363,9 @@ pub struct Exactly {
     pub details: String,
     /// Exactly what would run, for those who want to know.
     pub code: String,
+    /// What of it is there already for everyone who will see it, and what would be different. Only the check whether somebody
+    /// wants it reads this.
+    pub already_there: String,
 }
 
 impl From<String> for Exactly {
@@ -402,6 +410,14 @@ trait Job: Send + Sync + 'static {
 
     fn permission(_work: &Work, _input: &Self::Input) -> impl Future<Output = Result<Option<Request>, Failure>> + Send {
         async { Ok(None) }
+    }
+
+    /// Where a child does not decide by itself, but whoever manages it, see [`crate::children`].
+    const CARE: Option<ChildArea> = None;
+
+    /// What they have to allow. Only asked for a child, and only if there is an area.
+    fn care(work: &Work, input: &Self::Input) -> impl Future<Output = Result<Option<Request>, Failure>> + Send {
+        Self::permission(work, input)
     }
 
     /// What it would look like, for whoever has to allow it. If it does not work, nobody is asked.
@@ -463,6 +479,13 @@ pub trait Tool: Send + Sync {
     /// Empty when the input makes no sense.
     fn title(&self, input: &Value) -> String;
     fn permission<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>>;
+    /// See [`Job::CARE`].
+    fn care_area(&self) -> Option<ChildArea> {
+        None
+    }
+    fn care<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>> {
+        self.permission(work, input)
+    }
     fn look<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Look>, Failure>>;
     fn unasked(&self) -> Option<Area>;
     fn cannot_undo(&self, work: &Work, input: &Value) -> Result<Option<String>, Failure>;
@@ -674,6 +697,14 @@ impl<J: Job> Tool for Hidden<J> {
         Box::pin(async move { J::permission(work, &read::<J>(input)?).await })
     }
 
+    fn care_area(&self) -> Option<ChildArea> {
+        J::CARE
+    }
+
+    fn care<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>> {
+        Box::pin(async move { J::care(work, &read::<J>(input)?).await })
+    }
+
     fn look<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Look>, Failure>> {
         Box::pin(async move { J::look(work, &read::<J>(input)?).await })
     }
@@ -782,6 +813,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<mail_care::SetAutomaticReply>(),
         hidden::<message::SendMessage>(),
         hidden::<ask::Notify>(),
+        hidden::<alert::AlertParents>(),
         hidden::<ask::AskPerson>(),
         hidden::<ask::AskWhoSees>(),
         hidden::<ask::AnswerFor>(),
@@ -859,6 +891,7 @@ const IN_A_FOLDER: &[&str] = &[
     <page::WritePage as Job>::NAME,
     <project::SaveProject as Job>::NAME,
     <feature::RequestFeature as Job>::NAME,
+    <alert::AlertParents as Job>::NAME,
     <ask::Notify as Job>::NAME,
     <ask::AskPerson as Job>::NAME,
     <delegate::Delegate as Job>::NAME,
@@ -994,6 +1027,8 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
             .contains(&tool.name());
     // Only administrators can change plugins, and a chat has none.
     let is_plugin = [<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME].contains(&tool.name());
+    let is_alert = tool.name() == <alert::AlertParents as Job>::NAME;
+    let is_a_childs = || is_for_a_person && account.is_a_childs.load(Ordering::Relaxed);
     let is_question = [ASK_PERSON, ASK_WHO_SEES].contains(&tool.name());
     let is_project = tool.name() == <project::SaveProject as Job>::NAME;
     let is_mail = OF_THE_MAIL.contains(&tool.name()) || OF_THE_MAILBOX.contains(&tool.name());
@@ -1002,6 +1037,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     tool.is_offered(talk)
         && (!is_report || account.autonomy().acts())
         && (!is_mail || has_mail(account))
+        && (!is_alert || is_a_childs())
         && (!is_tidying
             || FOR_TIDYING.contains(&tool.name())
             || FOR_TIDYING_DATA.contains(&tool.name()) && tidy::has_data(account, !talk.secrecy.is_open()))
@@ -1115,6 +1151,13 @@ pub async fn permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<O
 
 /// The permission still needed for this call, if any.
 pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> Result<Option<Request>, Failure> {
+    if let Some(area) = tool.care_area()
+        && !work.account.decide_themselves(area).await?
+        && let Some(request) = tool.care(work, input).await?
+    {
+        // Each time, whatever the child has allowed before.
+        return Ok(Some(Request { keys: vec![], can_always: false, always: None, for_carers: Some(area), ..request }));
+    }
     let Some(request) = permission(tool, work, input).await? else { return Ok(None) };
     if work.talk.asks_first && TO_PEOPLE.contains(&tool.name()) {
         // They want to see each one, so nothing that was allowed before counts, and nothing can be allowed for later.
@@ -1223,7 +1266,7 @@ fn reaching_homes(
         ([], homes) => format!("Change something that {} can see?", listed(homes)),
         (homes, _) => format!("Send this to {}?", listed(homes)),
     };
-    let Exactly { details, code } = exactly.into();
+    let Exactly { details, code, .. } = exactly.into();
     Some(Request { question, details, code, ..Request::default() })
 }
 
@@ -1235,7 +1278,7 @@ async fn sharing(
     question: impl FnOnce(&str) -> String,
     exactly: impl Into<Exactly>,
 ) -> Result<Option<Request>, Failure> {
-    let Exactly { details, code } = exactly.into();
+    let Exactly { details, code, already_there } = exactly.into();
     let account = &work.account;
     let (knows_more, others) = news(work, to);
     // Whoever may tell everyone at home here may also tell some of them.
@@ -1248,8 +1291,8 @@ async fn sharing(
     }
     let who = listed(&who);
     let question = question(&who);
-    let plan =
-        consent::Plan { who: &who, what: &format!("{question}\n{details}\n{code}"), is_question: false, knows_more };
+    let what = format!("{question}\n{details}\n{code}");
+    let plan = consent::Plan { who: &who, what: &what, already_there: &already_there, is_question: false, knows_more };
     if consent::is_wanted(work, to, &plan).await? {
         return Ok(None);
     }
@@ -1352,12 +1395,14 @@ mod tests {
         "use_page",
     ];
 
-    /// These only look, stay with the person, or start work that is as private as the conversation.
+    /// These only look, stay with the person, or start work that is as private as the conversation. What parents read in
+    /// an alert are words of the hub.
     const REACH_NOBODY: &[&str] = &[
         "agenda",
         "answer_for",
         "ask_home",
         "ask_person",
+        "alert_parents",
         "ask_who_sees",
         "bring_files",
         "browser_look",

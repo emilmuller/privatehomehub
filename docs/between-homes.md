@@ -199,7 +199,7 @@ One hub keeps each chat: the one of the person who started a group, and in a cha
 |---|---|
 | `GET /v1/chats` | Chats that this hub keeps with somebody from the other home, `{ "chat", "version" }` |
 | `POST /v1/chats` | Starts a chat. The ID is the start of the SHA-256 hash of the key of the keeper and `seed`, so nobody can take the ID of another chat |
-| `GET /v1/chats/people` | Keys of people who can be written to |
+| `GET /v1/chats/people` | Keys of people who can be written to, and in `assistant` the account of the home's assistant |
 | `POST /v1/chats/{id}/visit` | Says how far the hub is and what is new with its people, and gets everything after that |
 | `POST /v1/chats/{id}/letters` | Sends a message or a change of the group |
 | `POST /v1/chats/{id}/now` | Something that only matters now: somebody is typing, a signal of a call, a position |

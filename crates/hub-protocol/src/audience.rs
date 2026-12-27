@@ -51,6 +51,10 @@ pub struct Circle {
     /// things that others would see, but not which group that is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub can_grow: bool,
+    /// Those who are in it again once they can sign in to the account that they had, or once somebody else in here has said
+    /// that a new one is theirs. Until then, they see nothing of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<Uuid>,
     /// When somebody last gave it another name or other people. Its chat follows whatever is newest.
     #[serde(default)]
     pub changed: Timestamp,
@@ -81,12 +85,12 @@ impl Audience {
 
     /// The same for whoever knows the circles that they are in. Everyone at home is more than all who are here now.
     pub fn is_within_as_known(self, other: Self, circles: &[Circle]) -> bool {
-        let people = |id| circles.iter().find(|circle| circle.id == id).map(|circle| &circle.people);
+        let find = |id| circles.iter().find(|circle| circle.id == id);
         self.is_within(other)
             || match (self, other) {
-                (Self::Circle(one), Self::Circle(other)) => people(one)
-                    .zip(people(other))
-                    .is_some_and(|(one, other)| one.iter().all(|person| other.contains(person))),
+                (Self::Circle(one), Self::Circle(other)) => find(one).zip(find(other)).is_some_and(|(one, other)| {
+                    one.people.iter().chain(&one.waiting).all(|person| other.people.contains(person))
+                }),
                 _ => false,
             }
     }
@@ -117,6 +121,7 @@ impl Circle {
             groups: Vec::new(),
             besides: Vec::new(),
             can_grow: false,
+            waiting: Vec::new(),
             changed: Timestamp::default(),
             changed_by: None,
             chat_by: None,

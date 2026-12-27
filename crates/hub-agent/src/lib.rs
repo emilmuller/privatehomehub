@@ -18,6 +18,7 @@ mod computers;
 mod consents;
 mod context;
 mod copies;
+pub mod decisions;
 mod deeds;
 mod deleted;
 mod devices;
@@ -86,6 +87,7 @@ mod writing;
 mod written;
 
 pub use chat::{Kind, Member, OtherAi, Room, RoomWish, Said, Spoken, TouchError, calls};
+pub use children::{Carers, CarersSay, ForAChild};
 pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};
 pub use handling::Arrival;
 pub use happenings::Happening;
@@ -95,6 +97,7 @@ pub use minutes::{Amends, Minute, Shown};
 pub use on_the_hub::{HubLine, Workroom};
 pub use post::{Chats, Line, Listener, Neighbour, SentFile, SharedChat};
 pub use routes::{outside_router, router};
+pub use tools::Danger;
 pub use whereabouts::Located;
 pub use written::{Heard, Wrote};
 
@@ -193,6 +196,8 @@ pub struct Setup {
     pub owners: Owners,
     /// Everybody whom the home knows, and who looks after whom.
     pub people: People,
+    /// Those who manage children, and decide some things for them.
+    pub carers: Arc<dyn Carers>,
     /// The devices of the house, and whatever else plugins can do.
     pub plugins: Plugins,
     /// Servers outside of the home that people let their assistant use.
@@ -280,6 +285,7 @@ pub struct Shared {
     /// Who may use computers of others.
     lending: Lending,
     people: People,
+    carers: Arc<dyn Carers>,
     atlas: Atlas,
     plugins: Plugins,
     connectors: Connectors,
@@ -525,6 +531,7 @@ impl Agents {
                 setup.private_homes.circles().clone(),
             ),
             people: setup.people,
+            carers: setup.carers,
             plugins: setup.plugins,
             connectors: setup.connectors,
             homes: setup.homes,
@@ -841,6 +848,7 @@ impl Agents {
         let own = person.map(|person| self.0.shared.own.open(id, person)).transpose()?;
         let account = Account::new((id, person), works_for, self.0.shared.clone(), books, private, groups, own);
         account.load_autonomy().await?;
+        account.is_a_childs.store(account.is_for_a_child().await?, Ordering::Relaxed);
         account.note_the_hub().await?;
         account.resume().await?;
         Ok(account)

@@ -12,8 +12,8 @@ use hub_protocol::{
     HubKey, HubLink, LinkDetails, Proof,
     chats::{Address, Contact},
     recovery::{
-        ChooseRecoveryContact, Confirm, Confirmed, GiveRecoveryCode, NewRecoveryCode, Recovery, RecoveryCodeMade, RecoveryContact,
-        RecoveryDetails,
+        ChooseRecoveryContact, Confirm, Confirmed, GiveRecoveryCode, NewRecoveryCode, Recovery, RecoveryCodeMade,
+        RecoveryContact, RecoveryDetails,
     },
 };
 use jiff::Timestamp;
@@ -63,10 +63,8 @@ impl Session {
     pub async fn new_recovery_code(&self) -> Result<NewCode, Error> {
         let hub = self.hub().key();
         let (code, opens) = slowly(move || Opens::new(&hub)).await?;
-        let new = NewRecoveryCode {
-            proof: opens.proof().into(),
-            wrapped_account_key: opens.lock(self.account_key()).into(),
-        };
+        let new =
+            NewRecoveryCode { proof: opens.proof().into(), wrapped_account_key: opens.lock(self.account_key()).into() };
         NewCode::of(code, self.post("/recovery/code", &new).await?)
     }
 

@@ -57,11 +57,18 @@
             delete globalThis.state;
         }
     };
-    const press = act => typeof act === 'string' ? act_(act) : act;
+    // A press gets to the app as data. A function would get lost on the way, and nobody could tell where.
+    const press = act => {
+        if (isPlain(act)) return act;
+        if (typeof act === 'string' && act) return act_(act);
+        const is = typeof act === 'function' ? 'a function' : act ? json(act) : 'nothing';
+        throw new TypeError(`A press takes an action, such as act("add", { id: 1 }) or set({ open: true }), and this is ${is}`);
+    };
     const act_ = (action, input = {}, more = {}) => ({ run: { action, with: input, ...more } });
     const with_press = (thing, ...names) => {
         const made = { ...thing };
-        for (const name of names) if (made[name] !== undefined && made[name] !== null) made[name] = press(made[name]);
+        // `press: can_add && act("add")` leaves a false when it cannot.
+        for (const name of names) if (made[name]) made[name] = press(made[name]); else delete made[name];
         return made;
     };
     const item = thing => {

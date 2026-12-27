@@ -51,6 +51,7 @@ use sqlx::{PgPool, types::Json};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+pub use entities::furnish;
 pub use routes::{between_homes, router};
 
 /// How many posts somebody gets at once at most.
@@ -500,6 +501,7 @@ impl Posts {
             return Err(PostsError::BadRequest("This post is empty".into()));
         }
         self.checked_homes(&new.homes)?;
+        self.may_share(me, id, &text, &new.homes).await?;
         let circle = self.circle(me, new.audience)?;
         let person = self.0.home.person(me.person).await?.ok_or(PostsError::NotFound)?;
         if !new.photos.is_empty() {
@@ -567,6 +569,8 @@ impl Posts {
         // Homes that do not see it any more must not get the new words, and new ones must not get the old words.
         if let Some(homes) = &homes {
             self.checked_homes(homes)?;
+            let new: Vec<Uuid> = homes.iter().copied().filter(|home| !before.homes.contains(home)).collect();
+            self.may_share(me, id, &text, &new).await?;
             for home in before.homes.iter().filter(|home| !homes.contains(home)) {
                 self.0.homes.stop_sharing(*home, POSTS, &id.to_string()).await?;
             }
@@ -622,6 +626,15 @@ impl Posts {
             self.share_as(me.user, id, &title(text), audience, *home).await?;
         }
         Ok(())
+    }
+
+    /// Before anything about the post is different. A child is told which homes need permission once they all were asked for.
+    async fn may_share(&self, me: &Me, id: Uuid, text: &str, homes: &[Uuid]) -> Result<()> {
+        let mut answer = Ok(());
+        for home in homes {
+            answer = answer.and(self.0.homes.may_share(*home, me.user, POSTS, &id.to_string(), &title(text)).await);
+        }
+        Ok(answer?)
     }
 
     /// `audience` are those at home who see it.

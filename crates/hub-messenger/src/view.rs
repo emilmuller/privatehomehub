@@ -101,6 +101,8 @@ pub struct ChatView {
     pub keeper: HubKey,
     /// The home that keeps the chat does not answer, so what is written waits on this device. Its name.
     pub waits_for: Option<String>,
+    /// This person is a child and needs permission to chat with these. Until then, nothing goes out or comes in.
+    pub locked: Option<Vec<Address>>,
     /// When something last happened.
     pub at: Timestamp,
 }
@@ -520,6 +522,7 @@ pub(crate) fn chat<'a>(
             (Some(hub), _) => hub.keeper,
             (None, start) => start.as_ref().map_or(me.home, |start| start.keeper),
         },
+        locked: row.locked_for(me),
         waits_for: (row.hub.as_ref().filter(|hub| hub.is_out_of_reach()))
             .and_then(|hub| names.home_with(hub.keeper))
             .filter(|_| !row.gone),

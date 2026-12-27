@@ -14,8 +14,8 @@ use hub_client::{
 };
 use hub_pages_ui::hub_details;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait,
-    Scrolls, StyledText, TitleBar, Tone, by_night, logo, motion::Appears, progress_ring, pt, sheet, smooth, switch,
+    ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, Scrolls,
+    StyledText, TitleBar, Tone, by_night, logo, motion::Appears, progress_ring, pt, sheet, smooth, switch,
 };
 
 use hub_app::words::{and, explain};
@@ -278,7 +278,12 @@ impl Welcome {
                     .child(div().flex_1().min_w_0().child("Retrying. You'll be signed in when the hub responds.")),
             )
             .children(self.new_hub(cx))
-            .child(div().pt(px(4.)).child(another))
+            .child(div().flex().flex_wrap().items_center().gap(px(16.)).pt(px(4.)).child(another).children(
+                Self::can_make_hub().then(|| {
+                    let restore = cx.listener(|this, _, window, cx| this.restore_lost_hub(window, cx));
+                    Link::new("restore", "Restore from backup", restore)
+                }),
+            ))
     }
 
     /// Leads to the new hub on this computer.

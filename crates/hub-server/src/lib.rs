@@ -8,6 +8,7 @@ mod approvals;
 mod arrivals;
 mod auth;
 mod away;
+mod children;
 mod circles;
 mod config;
 mod control;
@@ -61,7 +62,7 @@ use hub_agent::Agents;
 use hub_calendar::Calendars;
 use hub_chat_ai::ChatAi;
 use hub_crypto::recovery::Recovery;
-use hub_home::{Entry, Journal, PrivateHomes};
+use hub_home::{Entry, Home, Journal, PrivateHomes};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_jobs::Jobs;
@@ -84,7 +85,7 @@ pub use start_by_itself::StartByItself;
 pub use trial::{Trouble, first_questions};
 
 use app::{About, App};
-use databases::Databases;
+use databases::{Beside, Databases};
 use nearby::Sign;
 use parts::Ground;
 use secrets::Secrets;
@@ -229,7 +230,12 @@ impl Hub {
         self.app.restore.is_ready().await;
     }
 
-    /// The private databases of the people on this hub.
+    /// What everyone at home shares.
+    pub fn home(&self) -> &Home {
+        &self.databases.home
+    }
+
+    /// What belongs only to some of the people on this hub.
     pub fn private_homes(&self) -> &PrivateHomes {
         &self.databases.private_homes
     }
@@ -353,14 +359,17 @@ fn write_private(path: &PathBuf, text: &str) -> io::Result<()> {
 pub enum WayBack {
     Link(HubLink),
     /// Works once the hub was on for so many hours.
-    Code { code: String, hours: u16 },
+    Code {
+        code: String,
+        hours: u16,
+    },
     /// Only they themselves and the contacts they chose can do that.
     OnlyTheirs,
 }
 
 /// Things to do on the hub's own computer, next to the running server or without it.
 pub struct Maintenance {
-    databases: Databases,
+    databases: Beside,
     about: About,
 }
 
@@ -375,7 +384,7 @@ impl Maintenance {
             setup_link_file: data.join(SETUP_LINK_FILE),
             any_password_in_browsers: config.any_password_in_browsers,
         };
-        Ok(Self { databases: Databases::open(config, &data, &secrets, &Live::default()).await?, about })
+        Ok(Self { databases: Beside::open(config, &data, &secrets).await?, about })
     }
 
     /// A way for someone who forgot their password to choose a new one.

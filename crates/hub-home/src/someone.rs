@@ -1,12 +1,11 @@
 //! Whom people know: those at home, everybody else, and organizations.
 //!
-//! All of them are rows of `people` or `organizations`, in the database of those who can see them. Whoever gets an account
-//! or moves in stays the same person, with the same id and everything that is about them.
+//! All of them are rows of `people` or `organizations`, for those who can see them. Whoever gets an account or moves in
+//! stays the same person, with the same id and everything that is about them.
 //!
-//! Something can be about somebody who is in another database, such as a private note about a teacher whom everyone at
-//! home knows. Then this database has a row with only their name, which stands in for them.
+//! Everybody is there only once, and something can be about somebody whom others have added, such as a private note about a
+//! teacher whom everyone at home knows. In a [room](crate::rooms), only their name stands in for them.
 
-use hub_postgres::quote_text;
 use hub_protocol::{Person, contacts::Is};
 use sqlx::{AssertSqlSafe, Connection, FromRow, PgConnection};
 use uuid::Uuid;
@@ -14,6 +13,7 @@ use uuid::Uuid;
 use crate::{
     Home, HomeError, Result, columns,
     moving::{quoted, run, ties},
+    rooms::until_kept,
 };
 
 /// Somebody, or an organization, by name.
@@ -46,11 +46,11 @@ impl From<Row> for Someone {
     }
 }
 
-/// Those who are in this database, and not only stand in for somebody in another one.
+/// Those whom these people have added, and everyone at home.
 const KNOWN: &str = "
     select e.id, e.name, k.is_organization, k.at_home
-    from (select id, false as is_organization, at_home from people where not stands_in
-          union all select id, true, false from organizations where not stands_in) k
+    from (select id, false as is_organization, at_home from people where seen_by = hub.writes() or at_home
+          union all select id, true, false from organizations where seen_by = hub.writes()) k
     join entities e on e.id = k.id
     where $1::uuid[] is null or e.id = any($1) order by e.name, e.id";
 
@@ -59,7 +59,8 @@ pub(crate) async fn known_in(connection: &mut PgConnection, only: Option<&[Uuid]
     Ok(rows.into_iter().map(Into::into).collect())
 }
 
-/// The tables of people and organizations, whose rows can stand in for somebody who is in another database.
+/// The tables of people and organizations. In a [room](crate::rooms), some of their rows only stand in for somebody whom
+/// others have added.
 pub const SOMEONE: [&str; 2] = [table(Is::Person), table(Is::Organization)];
 
 const fn table(is: Is) -> &'static str {
@@ -69,34 +70,10 @@ const fn table(is: Is) -> &'static str {
     }
 }
 
-/// The statements that make sure that something in a database can refer to somebody. They leave whoever is there alone. This
-/// is the only way to do that, so that everybody can tell who only stands in for somebody.
-pub fn standing_in(for_whom: &Someone) -> [String; 2] {
-    let Someone { id, name, is, at_home } = for_whom;
-    let (kind, name, table) = (is.kind(), quote_text(name), table(*is));
-    // An organization is never at home.
-    let (columns, row) = match is {
-        Is::Person => ("id, at_home, stands_in", format!("id, {at_home}, {}", !at_home)),
-        Is::Organization => ("id, stands_in", "id, true".into()),
-    };
-    [
-        format!(
-            "insert into public.entities (id, kind, name) values ('{id}', '{kind}', {name}) on conflict (id) do nothing"
-        ),
-        // Only if the row there is about the same.
-        format!(
-            "insert into public.{table} ({columns}) select {row} from public.entities
-             where id = '{id}' and kind = '{kind}' on conflict (id) do nothing"
-        ),
-    ]
-}
-
-/// Makes sure that something in a database can refer to these, see [`standing_in`].
-pub async fn stand_in(connection: &mut PgConnection, for_whom: &[Someone]) -> Result<()> {
-    for statement in for_whom.iter().flat_map(standing_in) {
-        sqlx::raw_sql(AssertSqlSafe(statement)).execute(&mut *connection).await?;
-    }
-    Ok(())
+/// These people say more about somebody whom others have added, or about anything else that others have. So they find what
+/// that is called next to what they say. It does nothing about what they can't see anywhere.
+pub async fn know(connection: &mut PgConnection, ids: &[Uuid]) -> sqlx::Result<()> {
+    sqlx::query("select hub.know($1)").bind(ids).execute(connection).await.map(drop)
 }
 
 /// Copies the row about somebody to a table that says the same about others, as far as both have the same columns.
@@ -116,10 +93,33 @@ pub(crate) async fn copy(connection: &mut PgConnection, from: &str, to: &str, id
     Ok(())
 }
 
-/// Somebody turns out to be an organization, or the other way round, and keeps the same id and whatever both can have.
-/// That includes what was added about them, see [`columns`]. Whatever else is about them only makes sense for what they were,
-/// so it keeps them that way.
-pub async fn turn_into(connection: &mut PgConnection, id: Uuid, is: Is) -> Result<()> {
+/// Those who have something in the table beside another one than the one they are in, and where it belongs. It happens when
+/// somebody else has said that they are an organization, or a person after all.
+const TURNED: [[&str; 2]; 2] = [["people", "organizations"], ["organizations", "people"]];
+
+/// Takes along what these people have added about somebody whom others now call an organization, or the other way round.
+pub(crate) async fn follow_turned(room: &mut PgConnection) -> Result<u64> {
+    let mut count = 0;
+    for [before, after] in TURNED {
+        let details = columns::details_of(before);
+        let is_there = "select to_regclass(format('public.%I', $1::text)) is not null";
+        if !sqlx::query_scalar(is_there).bind(&details).fetch_one(&mut *room).await? {
+            continue;
+        }
+        let turned = format!(
+            "select id from public.{} where id not in (select id from {before}) and id in (select id from {after})",
+            quoted(&details)
+        );
+        let turned: Vec<Uuid> = sqlx::query_scalar(AssertSqlSafe(turned)).fetch_all(&mut *room).await?;
+        for id in turned {
+            columns::take_along(room, before, after, id).await?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+async fn turn_into(connection: &mut PgConnection, id: Uuid, is: Is) -> Result<()> {
     let (before, after) = match is {
         Is::Person => (table(Is::Organization), table(Is::Person)),
         Is::Organization => (table(Is::Person), table(Is::Organization)),
@@ -148,77 +148,46 @@ pub async fn turn_into(connection: &mut PgConnection, id: Uuid, is: Is) -> Resul
 }
 
 impl Home {
+    /// Somebody turns out to be an organization, or the other way round, and keeps the same id and whatever both can have.
+    /// That includes what was added about them, see [`columns`]. Whatever else is about them only makes sense for what they
+    /// were, so it keeps them that way.
+    pub async fn turn_into(&self, id: Uuid, is: Is) -> Result<()> {
+        let room = self.room().await?;
+        until_kept(|| async {
+            let mut connection = room.connection().await?;
+            let mut tx = connection.begin().await?;
+            let begun = room.begins(&mut tx).await?;
+            turn_into(&mut tx, id, is).await?;
+            Ok((room.keeps(tx, begun).await?, ()))
+        })
+        .await
+    }
+
     /// Adds somebody at home, or makes sure one with this id exists.
     pub async fn ensure_person(&self, id: Uuid, name: &str) -> Result<Person> {
         let mut connection = self.connection().await?;
-        let mut tx = connection.begin().await?;
-        stand_in(&mut tx, &[Someone::at_home(id, name)]).await?;
-        let name = sqlx::query_scalar("select name from entities where id = $1").bind(id).fetch_one(&mut *tx).await?;
-        tx.commit().await?;
+        sqlx::query(
+            "with new as (insert into entities (id, kind, name) values ($1, 'person', $2) on conflict (id) do nothing returning id)
+             insert into people (id, at_home) select id, true from new",
+        )
+        .bind(id)
+        .bind(name)
+        .execute(&mut *connection)
+        .await?;
+        let name =
+            sqlx::query_scalar("select name from entities where id = $1").bind(id).fetch_one(&mut *connection).await?;
         Ok(Person { id, name })
     }
 
-    /// Makes sure that something in this database can be about somebody who is in another one.
-    pub async fn stand_in(&self, for_whom: &[Someone]) -> Result<()> {
-        let mut connection = self.connection().await?;
-        let mut tx = connection.begin().await?;
-        stand_in(&mut tx, for_whom).await?;
-        Ok(tx.commit().await?)
-    }
-
-    /// Everybody in this database, and every organization. All of them, or only those with these ids.
+    /// Everybody whom these people have added or who is at home, and every organization of theirs. All of them, or only
+    /// those with these ids.
     pub async fn known(&self, only: Option<&[Uuid]>) -> Result<Vec<Someone>> {
         known_in(&mut *self.connection().await?, only).await
     }
 
-    /// Takes over what these are called, what they are and whether they are at home, where they stand in for somebody. The
-    /// others stay unknown.
-    pub async fn follow(&self, all: &[Someone]) -> Result<()> {
-        let ids: Vec<Uuid> = all.iter().map(|one| one.id).collect();
-        let names: Vec<&str> = all.iter().map(|one| one.name.as_str()).collect();
-        let at_home: Vec<bool> = all.iter().map(|one| one.at_home).collect();
-        let kinds: Vec<&str> = all.iter().map(|one| one.is.kind()).collect();
-        let mut connection = self.connection().await?;
-        let mut tx = connection.begin().await?;
-        let others: Vec<(Uuid, bool)> = sqlx::query_as(
-            "select e.id, new.kind = 'organization' from unnest($1::uuid[], $2::text[]) new (id, kind) join entities e using (id)
-             where e.kind <> new.kind and (exists (select from people p where p.id = e.id and p.stands_in)
-                 or exists (select from organizations o where o.id = e.id and o.stands_in))",
-        )
-        .bind(&ids)
-        .bind(kinds)
-        .fetch_all(&mut *tx)
-        .await?;
-        for (id, is_organization) in others {
-            turn_into(&mut tx, id, if is_organization { Is::Organization } else { Is::Person }).await?;
-        }
-        sqlx::query(
-            "update people p set at_home = new.at_home, stands_in = not new.at_home
-             from unnest($1::uuid[], $2::boolean[]) new (id, at_home)
-             where p.id = new.id and (p.at_home or p.stands_in) and p.at_home <> new.at_home",
-        )
-        .bind(&ids)
-        .bind(at_home)
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query(
-            "update entities set name = new.name, updated_at = now()
-             from unnest($1::uuid[], $2::text[]) new (id, name)
-             where entities.id = new.id and entities.name <> new.name
-               and (exists (select from people p where p.id = new.id and (p.at_home or p.stands_in))
-                   or exists (select from organizations o where o.id = new.id and o.stands_in))",
-        )
-        .bind(&ids)
-        .bind(names)
-        .execute(&mut *tx)
-        .await?;
-        Ok(tx.commit().await?)
-    }
-
-    /// Somebody moves in or out. They have to be in this database, which is the one that everyone at home sees. Returns
-    /// whether that was different before.
+    /// Somebody moves in or out. Everyone at home has to see them already. Returns whether that was different before.
     pub async fn set_at_home(&self, id: Uuid, at_home: bool) -> Result<bool> {
-        let changed = sqlx::query("update people set at_home = $2 where id = $1 and at_home <> $2 and not stands_in")
+        let changed = sqlx::query("update people set at_home = $2 where id = $1 and at_home <> $2")
             .bind(id)
             .bind(at_home)
             .execute(&mut *self.connection().await?)

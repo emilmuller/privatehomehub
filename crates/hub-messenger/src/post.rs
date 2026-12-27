@@ -11,6 +11,10 @@ pub enum PostError {
     /// The chat is kept in another home, and nobody answers there. It works again once the hub says that chats changed.
     #[error("the other home is away")]
     Away,
+    /// This person is a child, and has no permission to be in a chat with everybody in it. The same goes for when it works
+    /// again.
+    #[error("the chat needs permission")]
+    Locked,
     #[error("the chat is gone")]
     NotFound,
     /// This device is not signed in any more.

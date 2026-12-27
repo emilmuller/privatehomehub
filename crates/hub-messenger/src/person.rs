@@ -11,7 +11,12 @@ use openmls_traits::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{Error, envelope::KEM_BYTES, group::SUITE, identity::{Address, Identity}};
+use crate::{
+    Error,
+    envelope::KEM_BYTES,
+    group::SUITE,
+    identity::{Address, Identity},
+};
 
 /// Something sealed for one `purpose` or about one thing does not open for another.
 pub fn seal_for(them: &PublicIdentity, purpose: &str, about: Uuid, data: &[u8]) -> Result<Bytes, Error> {

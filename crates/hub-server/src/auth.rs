@@ -257,7 +257,7 @@ async fn register_finish(
         let username = normalize_username(&body.username)
             .map_err(|error| ApiError::bad_request(format!("The username {error}")))?;
         // Checked before the person is created. The database has the last word if two people pick it at once.
-        if app.vault.credentials(&username).await?.is_some() {
+        if app.vault.is_username_taken(&username, link.person_id).await? {
             return Err(hub_vault::VaultError::UsernameTaken.into());
         }
         // First the person, then the account: if this is interrupted, using the link again picks up where it stopped.
@@ -422,11 +422,7 @@ async fn password_chosen(
 }
 
 /// Lets whoever is signed in here do what would let them sign in later, for some minutes. See [`hub_web::Confirmed`].
-async fn confirm(
-    State(app): State<App>,
-    device: SignedIn,
-    Json(body): Json<Confirm>,
-) -> Result<StatusCode, ApiError> {
+async fn confirm(State(app): State<App>, device: SignedIn, Json(body): Json<Confirm>) -> Result<StatusCode, ApiError> {
     if device.is_assistant {
         return Err(ApiError::refused("Only you can confirm that it's you"));
     }

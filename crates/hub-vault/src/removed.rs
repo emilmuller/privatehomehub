@@ -36,7 +36,8 @@ impl Vault {
                 .await?
                 .ok_or(VaultError::NotFound)?;
         let replaced = remove(&mut tx, by, person_id).await?;
-        let restored = sqlx::query("update users set removed_at = null where id = $1 and deleting_at is null").bind(user);
+        let restored =
+            sqlx::query("update users set removed_at = null where id = $1 and deleting_at is null").bind(user);
         if restored.execute(&mut *tx).await?.rows_affected() == 0 {
             return Err(VaultError::NotFound);
         }
@@ -58,11 +59,10 @@ impl Vault {
 
     /// Those that can be restored, with the person each of them belongs to. One at most for each of them.
     pub async fn removed_accounts(&self) -> Result<Vec<(Uuid, AccountRemoved)>> {
-        let rows: Vec<(Uuid, String, SqlTimestamp)> = sqlx::query_as(
-            "select person_id, username, removed_at from removed_accounts where deleting_at is null",
-        )
-        .fetch_all(&self.pool)
-        .await?;
+        let rows: Vec<(Uuid, String, SqlTimestamp)> =
+            sqlx::query_as("select person_id, username, removed_at from removed_accounts where deleting_at is null")
+                .fetch_all(&self.pool)
+                .await?;
         Ok(rows
             .into_iter()
             .map(|(person, username, at)| (person, AccountRemoved { username, at: at.to_jiff() }))
@@ -126,9 +126,11 @@ impl Vault {
         Ok(there.bind(user).fetch_one(&self.pool).await?)
     }
 
-    /// The same as [`Vault::owners`], of accounts that were removed.
+    /// The same as [`Vault::owners`], of accounts that were removed, the last one first.
     pub async fn owners_of_removed(&self) -> Result<Vec<(Uuid, Uuid)>> {
-        Ok(sqlx::query_as("select id, person_id from users where removed_at is not null").fetch_all(&self.pool).await?)
+        Ok(sqlx::query_as("select id, person_id from users where removed_at is not null order by removed_at desc")
+            .fetch_all(&self.pool)
+            .await?)
     }
 }
 

@@ -142,7 +142,7 @@ impl Home {
     pub async fn show_place(&self, place: Uuid, shown_in: ShownIn) -> Result<()> {
         sqlx::query(
             "insert into place_uses (place, clock, weather) values ($1, $2, $3)
-             on conflict (place) do update set clock = excluded.clock, weather = excluded.weather",
+             on conflict (seen_by, place) do update set clock = excluded.clock, weather = excluded.weather",
         )
         .bind(place)
         .bind(shown_in.clock)

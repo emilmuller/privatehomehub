@@ -13,7 +13,10 @@ use hub_client::{
     protocol::{LinkDetails, Me, normalize_username},
 };
 use hub_pages_ui::{KEEP, print_button};
-use hub_ui::{ActiveStyle, Button, CopyButton, Icon, InView, Link, StyledText, motion::Appears, progress_ring, secret_groups, smooth, switch};
+use hub_ui::{
+    ActiveStyle, Button, CopyButton, Icon, InView, Link, StyledText, motion::Appears, progress_ring, secret_groups,
+    smooth, switch,
+};
 use jiff::Timestamp;
 
 use super::{
@@ -125,7 +128,7 @@ impl Welcome {
             div().relative().child(self.help.mark(&self.scroll)).child(ways)
         });
         column()
-            .child(heading("Forgot your password?", text, cx))
+            .child(heading("Account recovery", text, cx))
             .child(self.notice(cx))
             .child(
                 self.field(Ask::RecoveryCode, "Recovery code")
@@ -138,9 +141,13 @@ impl Welcome {
     }
 
     pub(super) fn waits(&self, opens_at: Timestamp, cx: &mut Context<Self>) -> Div {
-        let text = "Until then, you're notified on all your devices and can deny it, in case someone else asked for it.";
+        let text = format!(
+            "It works from {}. Until then, you're notified on all your devices and can deny it, in case someone else \
+             asked for it.",
+            until(opens_at)
+        );
         column()
-            .child(heading(format!("Your code works from {}", until(opens_at)), text, cx))
+            .child(heading("Your code doesn't work yet", text, cx))
             .child(self.notice(cx))
             .child(
                 div()
@@ -161,9 +168,8 @@ impl Welcome {
             cx.notify();
         });
         let on = self.signs_out_others;
-        let choice = switch("sign-out-others", "Sign out my other devices", on, cx, move |on, window, cx| {
-            pick(&on, window, cx)
-        });
+        let choice =
+            switch("sign-out-others", "Sign out my other devices", on, cx, move |on, window, cx| pick(&on, window, cx));
         let about = "Keep this on if you lost a device or someone else may know your password.";
         let about = div().text_caption(&cx.style()).child(about);
         div().flex().flex_col().gap(px(6.)).child(div().flex().child(choice)).child(about)
@@ -184,13 +190,11 @@ impl Welcome {
         column()
             .child(heading("Save your recovery code", KEEP, cx))
             .child(secret_groups(&code.code, cx))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(print_button(code.clone(), me.clone()))
-                    .child(CopyButton::new("copy", "Copy code", code.code.clone())),
-            )
+            .child(div().flex().gap(px(8.)).child(print_button(code.clone(), me.clone())).child(CopyButton::new(
+                "copy",
+                "Copy code",
+                code.code.clone(),
+            )))
             .child(Button::new("saved", "I've saved it").primary().large().wide().on_click(saved))
     }
 }
@@ -205,7 +209,7 @@ fn other_ways(username: &str, cx: &Context<Welcome>) -> Div {
     let style = cx.style();
     let command = format!("homehub-server recover {username}");
     let command = div().text_code(&style).child(command).into_any_element();
-    let ways: [(_, _, Option<AnyElement>); 4] = [
+    let ways: [(_, _, Option<AnyElement>); 5] = [
         (
             "Another device where you're signed in",
             "Create a recovery code there under “Sign-in and security”. It works after 24 hours.",
@@ -221,6 +225,12 @@ fn other_ways(username: &str, cx: &Context<Welcome>) -> Div {
             "Your own hub",
             "If you're its owner, run this command on the hub's computer. The code works after 3 days.",
             Some(command),
+        ),
+        (
+            "A new account",
+            "If nothing else works, an administrator can create a new account for you. Your old private data stays \
+             locked.",
+            None,
         ),
     ];
     div().flex().flex_col().gap(px(14.)).children(ways.into_iter().enumerate().map(|(turn, (title, text, more))| {

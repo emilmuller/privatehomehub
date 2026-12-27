@@ -111,6 +111,8 @@ pub struct Welcome {
     made: Option<Task<()>>,
     /// The new hub is one that they have just set up here.
     has_made_hub: bool,
+    /// The new hub is there for a home that comes back from a backup. Nobody has to name it.
+    wants_backup: bool,
     looks_for_backups: Option<Task<()>>,
     /// The home that came back a moment ago.
     restored: Option<Restored>,
@@ -129,6 +131,8 @@ pub enum Arrival {
     Person(Person),
     /// Somebody this computer has not met yet takes over, at the same hub.
     Somebody(Hub),
+    /// The hub of this person is gone, and they want its home back on another one.
+    Lost(Person),
 }
 
 /// How long the hub on this computer may take until it answers, before the app stops being sure that it will.
@@ -302,6 +306,7 @@ impl Welcome {
             found_computer: false,
             made: None,
             has_made_hub: false,
+            wants_backup: false,
             looks_for_backups: None,
             restored: None,
             _listens: listens,
@@ -357,6 +362,13 @@ impl Welcome {
                     None => self.go_to(Step::Who, window, cx),
                 }
             }
+            Arrival::Lost(person) => match self.people.iter().find(|known| known.person.is_same(&person)).cloned() {
+                Some(known) => {
+                    self.step = Step::Unreachable(Again::Hub(known.into()));
+                    self.restore_lost_hub(window, cx);
+                }
+                None => self.go_to(Step::Find, window, cx),
+            },
             Arrival::Start | Arrival::SignedOut(_) => {
                 match self.people.as_slice() {
                     [] => self.look(find_out(None), window, cx),
@@ -679,6 +691,9 @@ impl Welcome {
             LinkPurpose::Join | LinkPurpose::Recover => Step::Account { hub, link, details },
         };
         self.go_to(step, window, cx);
+        if std::mem::take(&mut self.wants_backup) {
+            self.choose_backup(window, cx);
+        }
     }
 
     /// `Kari Nordmann` most likely wants to be `kari`.

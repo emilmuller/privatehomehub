@@ -23,6 +23,7 @@ mod pictures;
 mod player;
 mod portrait;
 mod print;
+mod recovery_key;
 mod restore_points;
 mod roll;
 mod shelf;

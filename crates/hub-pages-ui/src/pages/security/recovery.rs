@@ -2,7 +2,7 @@
 //! give them one.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, WeakEntity, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, SharedString, WeakEntity, Window, div, px};
 use hub_app::{
     Account, AskHub, Loaded, failure,
     words::{ago, explain, until},
@@ -15,8 +15,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, Choice, FormGroup, Icon, Notice, Picked, StyledText, Sure, Tone, close_dialog,
-    dialog_buttons, open_dialog, row, row_icon, section_with, smooth,
+    ActiveStyle, Avatar, Button, Card, Choice, FormGroup, Icon, LEAST_FACE, Notice, Picked, StyledText, Sure, Tone,
+    close_dialog, dialog_buttons, open_dialog, row, row_icon, section_with, smooth,
 };
 use uuid::Uuid;
 
@@ -75,6 +75,12 @@ struct Other {
     person: Uuid,
     name: SharedString,
     is_owner: bool,
+}
+
+/// Their picture, in line with the icons of the other rows.
+fn face(person: Uuid, name: &SharedString) -> Div {
+    let picture = Avatar::new(name.clone()).of(person).size(LEAST_FACE);
+    div().w(px(24.)).flex_none().flex().justify_center().child(div().flex_none().child(picture))
 }
 
 fn days(days: u16) -> String {
@@ -185,7 +191,9 @@ impl Recoveries {
             RecoveryFrom::Unknown => "Someone created a recovery code for your account".into(),
         };
         let words = match request.opens_at {
-            Some(at) => format!("It works from {}, and then opens your account. If you don't need it, deny it.", until(at)),
+            Some(at) => {
+                format!("It works from {}, and then opens your account. If you don't need it, deny it.", until(at))
+            }
             None => "It works now and opens your account. If you don't need it, deny it.".into(),
         };
         let id = request.id;
@@ -219,7 +227,7 @@ impl Recoveries {
                 .on_click(cx.listener(move |this, _, window, cx| this.remove(person, &removes, window, cx)))
                 .into_any_element()
         });
-        let front = Avatar::new(name.clone()).of(person).size(px(32.));
+        let front = face(person, &name);
         row(front, name, words, remove.into_iter().collect(), false, cx).into_any_element()
     }
 
@@ -274,7 +282,7 @@ impl Recoveries {
                 (words, vec![cancel.into_any_element()])
             }
         };
-        let front = Avatar::new(name.clone()).of(person).size(px(32.));
+        let front = face(person, &name);
         row(front, name, words, if CAN_CHANGE { actions } else { vec![] }, false, cx).into_any_element()
     }
 
@@ -295,8 +303,9 @@ impl Render for Recoveries {
         let list = match &known {
             Some(known) => {
                 let Recovery { requests, contacts, chosen_by, .. } = &known.recovery;
-                let mut rows = vec![self.code(known, cx)];
-                rows.extend(requests.iter().map(|request| self.request(known, request, cx)));
+                // What somebody has to decide in time comes first.
+                let mut rows: Vec<_> = requests.iter().map(|request| self.request(known, request, cx)).collect();
+                rows.push(self.code(known, cx));
                 rows.extend(contacts.iter().map(|contact| self.contact(known, contact, cx)));
                 rows.extend(chosen_by.iter().map(|by| self.chosen_by(known, by, cx)));
                 Card::new().flush().children(rows).into_any_element()

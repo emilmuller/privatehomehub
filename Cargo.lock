@@ -6946,6 +6946,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-adult-sites"
+version = "0.1.0"
+dependencies = [
+ "hub-sites",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "hub-agent"
 version = "0.1.0"
 dependencies = [
@@ -6958,6 +6966,7 @@ dependencies = [
  "data-encoding",
  "futures",
  "hub-accounts",
+ "hub-adult-sites",
  "hub-ai",
  "hub-atlas",
  "hub-attachments",
@@ -7295,6 +7304,7 @@ dependencies = [
  "hub-service",
  "hub-vault",
  "hub-web",
+ "hub-words",
  "jiff 1.1.1",
  "parking_lot 0.13.0",
  "serde",
@@ -7370,6 +7380,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "futures",
+ "hub-adult-sites",
  "hub-crypto",
  "hub-internet",
  "hub-passkey",
@@ -7779,7 +7790,6 @@ dependencies = [
  "hub-logos",
  "hub-media",
  "hub-migrations",
- "hub-notice",
  "hub-protocol",
  "hub-sites",
  "hub-vision",
@@ -8059,11 +8069,13 @@ dependencies = [
  "dta",
  "fastrand",
  "futures",
+ "hub-agent",
  "hub-agent-files",
  "hub-ai",
  "hub-client",
  "hub-design",
  "hub-emoji",
+ "hub-home",
  "hub-local",
  "hub-meaning",
  "hub-pretend-mail",
@@ -8072,6 +8084,7 @@ dependencies = [
  "hub-server",
  "hub-snapshot",
  "hub-vision",
+ "hub-words",
  "include_dir",
  "jiff 1.1.1",
  "parking_lot 0.13.0",
@@ -8411,11 +8424,14 @@ dependencies = [
  "hub-autostart",
  "hub-client",
  "hub-conformance",
+ "hub-home",
  "hub-licenses",
+ "hub-live",
  "hub-local",
  "hub-postgres",
  "hub-release",
  "hub-server",
+ "hub-vault",
  "image",
  "keepawake",
  "parking_lot 0.13.0",
@@ -8663,6 +8679,7 @@ dependencies = [
  "bytes",
  "htmd",
  "html-escape",
+ "hub-adult-sites",
  "hub-sites",
  "hub-words",
  "regex-lite",
@@ -9821,9 +9838,11 @@ dependencies = [
  "hub-live",
  "hub-notice",
  "hub-plugins",
+ "hub-postgres",
  "hub-protocol",
  "hub-snapshot",
  "hub-tables",
+ "hub-to-dos",
  "hub-vault",
  "hub-web",
  "jiff 1.1.1",
@@ -9832,6 +9851,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -10013,6 +10033,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "sqlx",
  "tempfile",
  "tokio",

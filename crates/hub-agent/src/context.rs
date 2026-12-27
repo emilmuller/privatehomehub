@@ -625,7 +625,7 @@ async fn of_groups(account: &Account, secrecy: &Secrecy, home: &[String]) -> any
     Ok(topics)
 }
 
-/// The groups that somebody is in and what is special about their databases, for the AI.
+/// The groups that somebody is in and what is special about their rooms, for the AI.
 pub async fn groups(account: &Account) -> anyhow::Result<String> {
     let home = tables(&account.home).await;
     let all = account.groups.all().into_iter().map(|group| Audience::Circle(group.id)).collect();
@@ -667,11 +667,12 @@ impl Use {
     fn turn(self, lost: usize) -> usize {
         match (self, lost) {
             (Self::Rare, 0) => 0,
-            (Self::Daily, 0) => 1,
-            (Self::Rare, _) => 2,
-            (Self::Made, 0) => 3,
-            (Self::Daily | Self::Made, _) => 4,
-            (Self::Everywhere, _) => 5,
+            (Self::Rare, 1) => 1,
+            (Self::Daily, 0) => 2,
+            (Self::Rare, _) => 3,
+            (Self::Made, 0) => 4,
+            (Self::Daily | Self::Made, _) => 5,
+            (Self::Everywhere, _) => 6,
         }
     }
 }
@@ -697,10 +698,12 @@ fn shorten(mut tables: Vec<String>, most: usize, kind: impl Fn(&str) -> Use) -> 
     let full = tables.clone();
     let kinds: Vec<_> = tables.iter().map(|table| kind(name_of(table))).collect();
     // Of those whose turn it is, the longest loses something, until all of it fits.
-    let steps: [fn(&str) -> String; 2] = [names_only, purpose_only];
+    let steps: [fn(&str) -> String; 3] = [names_only, purpose_only, |table| name_of(table).to_owned()];
+    // Only what the hub brings is there in every hub, and only its names say enough.
+    let steps_of = |kind: Use| if matches!(kind, Use::Rare) { 3 } else { 2 };
     let mut taken = vec![0; tables.len()];
     while length > most {
-        let left = (0..tables.len()).filter(|at| taken[*at] < steps.len());
+        let left = (0..tables.len()).filter(|at| taken[*at] < steps_of(kinds[*at]));
         let next = left.min_by_key(|at| (kinds[*at].turn(taken[*at]), Reverse(tables[*at].len())));
         let Some(at) = next else { break };
         let brief = steps[taken[at]](&full[at]);
@@ -710,20 +713,32 @@ fn shorten(mut tables: Vec<String>, most: usize, kind: impl Fn(&str) -> Use) -> 
             tables[at] = brief;
         }
     }
+    let (named, tables): (Vec<_>, Vec<_>) = tables.into_iter().partition(|table| name_of(table) == table);
+    let named = match named.is_empty() {
+        true => String::new(),
+        false => format!("\n\nThere are also {}.", named.join(", ")),
+    };
     let note = "Tables with only the [names] of their columns or without any are shortened. describe_data shows them in \
                 full if you name them.";
-    format!("{note}\n\n{}{own}", short(tables, most))
+    format!("{note}\n\n{}{named}{own}", short(tables, most))
 }
 
 /// Tables that the hub looks after by itself. Knowing that they are there is enough.
 const OWN_BOOKS: &[&str] = &[
     "connected_calendars",
     "connected_events",
+    "day_words",
     "feature_request_reasons",
     "followed_calendars",
+    "home_looks",
+    "home_opened",
+    "home_pages",
+    "home_wishes",
     "imported_events",
+    "notice_kinds",
     "offered_calendars",
     "plan_natures",
+    "to_do_trips",
 ];
 
 fn name_of(table: &str) -> &str {
@@ -1378,6 +1393,9 @@ mod tests {
         assert!(used.contains("\nrare: For rare.\n") && used.contains("little: For little."), "{used}");
         let base = map(vec![table("entities", 100), table("people", 90), table("events", 90)], 9000);
         assert!(base.contains("entities: For entities. With more to say.\n  c0 text not null"), "{base}");
+        let names = map(vec![table("boats", 9), table("rare", 50), table("little", 9)], 410);
+        assert!(names.contains("There are also rare, little."), "{names}");
+        assert!(names.contains("boats: For boats. With more to say.\n  c0 text not null"), "{names}");
         assert_eq!(map(Vec::new(), 9000), "None yet.");
     }
 

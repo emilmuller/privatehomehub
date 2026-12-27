@@ -364,6 +364,8 @@ fn with_menu(content: Div, today: &Entity<Today>, notice: &Notice) -> gpui_kit::
 
 #[cfg(test)]
 mod tests {
+    use hub_client::protocol::notices::Weight;
+
     use super::*;
 
     fn notices(names: &str) -> Vec<Notice> {

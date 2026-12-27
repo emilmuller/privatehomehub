@@ -12,6 +12,8 @@ env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
+  # The assistant looks up in there how the hub works, and the folder that it was built from is not on that computer.
+  HOMEHUB_PACK_SOURCE: 1
   # It should run on a Windows without the libraries of the compiler, too.
   CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
 

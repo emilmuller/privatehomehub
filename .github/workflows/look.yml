@@ -31,7 +31,7 @@ jobs:
         with:
           path: programs
           # Another name builds them again.
-          key: look-third
+          key: recover-2
 
       - name: Build the app and the test home
         if: hashFiles('programs/homehub.exe') == ''
@@ -53,7 +53,7 @@ jobs:
             "$($script.Name): $([int]((Get-Date) - $began).TotalSeconds) s"
             Get-Content "$env:LOOK_OUT\$($script.Name).txt" | Select-Object -First 80
           }
-          exit 0
+          if (Test-Path "$env:LOOK_OUT\failed.txt") { exit 1 }
 
       - uses: actions/upload-artifact@v7
         if: always()

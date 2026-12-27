@@ -10,10 +10,7 @@ use futures::future::BoxFuture;
 use hub_attachments::key;
 use hub_changes::{Asked, Elsewhere, Turned, Viewer};
 use hub_files::FilesError;
-use hub_home::{
-    Doer, HomeError,
-    undo::{self, Recorded},
-};
+use hub_home::{Doer, HomeError, undo::Recorded};
 use hub_protocol::{
     Audience, ChangeFile, Destination, Role,
     ai::Undone,
@@ -26,7 +23,7 @@ use hub_protocol::{
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize};
-use sqlx::{Connection, FromRow, types::Json};
+use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
 
 use crate::{
@@ -308,10 +305,7 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
     let mut stayed = 0;
     let the_other_way = match back {
         Back::Rows { place, recorded } => {
-            let mut connection = account.space(place).await?.home.connection().await?;
-            let mut tx = connection.begin().await?;
-            stayed = undo::undo(&mut tx, &recorded).await?;
-            tx.commit().await?;
+            stayed = account.space(place).await?.home.put_back(&recorded).await?;
             None
         }
         Back::Screen { place, version } => {
@@ -529,7 +523,10 @@ impl Agents {
         if self.0.books.is_there(FAMILY).await? {
             accounts.push(self.keeper().await?);
         }
-        let chats = self.0.shared.post.chats().map(|chats| chats.shared_with(viewer.user)).unwrap_or_default();
+        let chats = match self.0.shared.post.chats() {
+            Some(chats) => chats.shared_with(viewer.user).await,
+            None => vec![],
+        };
         let chats: HashSet<Uuid> = chats.into_iter().map(|chat| chat.id).collect();
         let is_theirs = |account: &Arc<Account>| account.chat().is_some_and(|chat| chats.contains(&chat.room().chat));
         accounts.extend(self.opened().into_iter().filter(is_theirs));

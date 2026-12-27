@@ -36,6 +36,7 @@ use crate::{
         self, Body, Books, CallState, Entry, Extras, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk,
         text_of,
     },
+    children::key_of_call,
     claims,
     context::{self, Notes, Scene, Seen},
     finds::CONVERSATIONS,
@@ -901,6 +902,7 @@ impl Thread {
         for call in books.calls(id).await?.iter().filter(|call| call.state != CallState::Done) {
             self.cancel(call);
             books.call_done(call.id, STOPPED, true, &Extras::default()).await?;
+            self.is_over_for_carers(call).await;
         }
         self.file_results(talk).await?;
         account.hub.browsers.take_back(id).await;
@@ -923,6 +925,13 @@ impl Thread {
         .await?;
         helpers.into_iter().for_each(|helper| account.nudge(helper));
         Ok(Next::Again)
+    }
+
+    /// Nobody has to say yes to this call any more, and a yes doesn't count for another one.
+    async fn is_over_for_carers(&self, call: &StoredCall) {
+        if let Some(area) = tools::find(&self.account, &call.call.name).and_then(|tool| tool.care_area()) {
+            self.account.is_over_for_carers(area, &key_of_call(call.id)).await;
+        }
     }
 
     fn cancel(&self, call: &StoredCall) {
@@ -1171,6 +1180,8 @@ impl Thread {
         let mut problem = None;
         let mut away = None;
         let mut question = None;
+        // The hub asks whoever manages a child, and the child has nothing to do.
+        let mut for_carers = None;
         let mut sign_in = None;
         for waits_for in waiting {
             match waits_for {
@@ -1179,13 +1190,16 @@ impl Thread {
                     away = Some(*device_id);
                 }
                 waits_for => {
-                    question = question.or(waits_for.asks());
+                    let question = if waits_for.decided_by().is_empty() { &mut question } else { &mut for_carers };
+                    *question = question.take().or(waits_for.asks());
                     if let WaitsFor::SignIn(asked) = waits_for {
                         sign_in.get_or_insert(asked);
                     }
                 }
             }
         }
+        let is_theirs = question.is_some();
+        let question = question.or(for_carers);
         // As long as the computer is busy, nobody has to do anything.
         let state = match problem.is_none() && question.is_none() {
             true => ConversationState::Working,
@@ -1225,7 +1239,7 @@ impl Thread {
             }
             None => false,
         };
-        if let Some(question) = question.as_deref().filter(|_| !is_seen && !is_asked) {
+        if let Some(question) = question.as_deref().filter(|_| !is_seen && !is_asked && is_theirs) {
             let has_a_name = for_another || talk.shown.task.is_some();
             let title = match sign_in {
                 Some(sign_in) => sign_in.question(),
@@ -1398,6 +1412,7 @@ impl Thread {
                 Some(books.keep(call.conversation, "text/plain; charset=utf-8", whole.as_bytes()).await?);
         }
         books.call_done(call.id, &cut, failed, &extras).await?;
+        self.is_over_for_carers(call).await;
         let result = Some(show::result(&call.call.id, &cut, failed, &extras));
         let (conversation, call) = (work.talk.shown.id, call.call.id.clone());
         self.account.emit(AiEvent::CallDone { conversation, call, result });
@@ -1427,6 +1442,13 @@ impl Thread {
         let Some(tool) = self.tool(work, call) else { return Ok(None) };
         let Some(request) = tools::missing_permission(&*tool, work, &call.call.input).await? else { return Ok(None) };
         self.can_be_asked(work)?;
+        let decided_by = match request.for_carers {
+            Some(area) => match self.account.who_allows(area, &key_of_call(call.id), &request).await? {
+                nobody if nobody.is_empty() => return Ok(None),
+                names => names,
+            },
+            None => vec![],
+        };
         let look = tool.look(work, &call.call.input).await?.map(Box::new);
         Ok(Some(WaitsFor::Approval {
             question: request.question,
@@ -1437,6 +1459,7 @@ impl Thread {
             always: request.always,
             can_repeat: !request.keys.is_empty(),
             look,
+            decided_by,
         }))
     }
 
@@ -1550,9 +1573,15 @@ impl Thread {
                 return Ok(Some(Err(Failure(initiative::ENOUGH.into()))));
             }
         }
-        if !is_allowed {
+        // Whoever manages a child decides some things for it, so the yes of the child is not enough there.
+        let is_enough = match (tool.care_area(), &self.account.works_for) {
+            (Some(area), WorksFor::Person { .. }) => self.account.decide_themselves(area).await?,
+            _ => true,
+        };
+        if !is_allowed || !is_enough {
             match self.question(work, call).await {
                 Ok(None) => {}
+                Ok(Some(question)) if is_allowed && question.decided_by().is_empty() => {}
                 Ok(Some(question)) => {
                     self.wait_for(work, call, question).await?;
                     return Ok(None);

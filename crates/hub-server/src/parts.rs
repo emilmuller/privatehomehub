@@ -59,6 +59,7 @@ use crate::{
     across::ThroughContacts,
     app::{self, About, App},
     away::Away,
+    children,
     config::Config,
     databases::Databases,
     diary::{HomeDiary, PhotoJudge},
@@ -241,6 +242,7 @@ impl App {
                     Box::pin(async move { manage::everybody(&home, &vault).await })
                 })
             },
+            carers: Arc::new(children::ByVault(databases.vault.clone())),
             plugins: plugins.clone(),
             connectors: connectors.clone(),
             homes: homes.clone(),
@@ -374,7 +376,12 @@ impl App {
             live.clone(),
         );
         // Before anybody begins to work for them.
-        for (user, _) in databases.vault.owners_of_removed().await? {
+        let there = databases.vault.owners().await?;
+        for (user, person) in databases.vault.owners_of_removed().await? {
+            // In case the hub was switched off between the two.
+            if there.iter().all(|(_, one)| *one != person) {
+                databases.private_homes.circles().account_removed(person, user).await?;
+            }
             accounts.set_resting(user, true);
             connectors.set_resting(user, true);
             sources.set_resting(user, true);
@@ -501,7 +508,6 @@ impl App {
         notices.add(self.screens.clone());
         notices.add(self.papers.clone());
         notices.add(self.mail.clone());
-        notices.add(self.contacts.clone());
         notices.add(wikis.clone());
         notices.add(self.plugins.clone());
         notices.add(self.weather.clone());
@@ -511,7 +517,9 @@ impl App {
         notices.add(set_up::SetUp { home: self.home.clone(), vault: vault.clone() });
         notices.add(sign_ins::SignIns { vault: vault.clone(), logins: self.logins.clone(), live: self.live.clone() });
         notices.add(emergency::EmergencyRequests { vault: vault.clone(), home: self.home.clone() });
-        notices.add(recovery::Recoveries { vault: vault.clone(), home: self.home.clone() });
+        notices.add(self.permissions());
+        let circles = self.private_homes.circles().clone();
+        notices.add(recovery::Recoveries { vault: vault.clone(), home: self.home.clone(), circles });
         notices.add(hub_backup::Watch { backups: self.backups.clone(), vault: vault.clone() });
         notices.add(CrashNotices { crashes: self.crashes.clone(), vault: vault.clone() });
         notices.add(self.features.clone());

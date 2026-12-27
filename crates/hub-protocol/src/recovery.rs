@@ -47,8 +47,12 @@ pub struct RecoveryRequest {
 #[serde(tag = "from", rename_all = "snake_case")]
 pub enum RecoveryFrom {
     /// Somebody at a device of this person, without their password.
-    Device { name: String },
-    Contact { person: Uuid },
+    Device {
+        name: String,
+    },
+    Contact {
+        person: Uuid,
+    },
     /// Somebody at the computer of the hub.
     Hub,
     #[serde(other)]

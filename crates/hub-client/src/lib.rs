@@ -101,6 +101,7 @@ pub use hub::{Hub, KnownHub, SignUp};
 #[cfg(not(target_family = "wasm"))]
 pub use hub_away::Flow;
 pub use hub_crypto::locker::Locker;
+pub use hub_crypto::recovery::is_code as is_recovery_code;
 pub use hub_messenger as messenger;
 pub use hub_passkey as passkey;
 pub use hub_protocol as protocol;
@@ -113,9 +114,8 @@ pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};
 pub use on_map::EventsThere;
 pub use passkeys::passkey_for_website;
 pub use password::Strength;
-pub use hub_crypto::recovery::is_code as is_recovery_code;
-pub use recovery::NewCode;
 pub use phone::{Phone, now, people_write_like, time_zone};
+pub use recovery::NewCode;
 pub use session::{ItIsMe, SavedSession, Session};
 pub use sign_in::PageSignIn;
 pub use talk::{Topic, Topics};

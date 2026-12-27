@@ -7,7 +7,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px,
 };
 use hub_app::{
-    AccessChip, Account, AskHub, Fact as AccessFact, HomePeople, InTab, Loaded, Sign, Thing, failure,
+    AccessChip, Account, AskHub, Circles, Fact as AccessFact, HomePeople, InTab, Loaded, Sign, Thing, failure,
     words::{capital, until},
 };
 use hub_attachments_ui::AttachmentList;
@@ -34,10 +34,12 @@ use uuid::Uuid;
 use super::{
     PEOPLE, TOPICS,
     belonging::Belonging,
-    care::{self, Care, Change},
+    care::{self, Care, Change, Replaced},
     child::{self, Child},
     first_name,
+    new_account::new_account,
     one_line::{OneLine, Saved},
+    permissions::{self, Permissions},
     ways::{self, Whose},
     wiki,
 };
@@ -75,6 +77,8 @@ pub struct Person {
     care: Entity<Care>,
     /// Only for the account of a child that whoever looks manages.
     child: Option<Entity<Child>>,
+    /// The same, and the child sees it too.
+    permissions: Option<Entity<Permissions>>,
     /// The day they were born, as long as nobody has said it.
     birthday: Entity<OneLine>,
     asks_birthday: bool,
@@ -110,12 +114,14 @@ impl Person {
         }
         let care = cx.new(|cx| Care::new(id, is_inner, window, cx));
         cx.observe(&care, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&care, |this, _, _: &Replaced, cx| this.open_invitation(false, cx)).detach();
         let birthday = cx.new(|cx| care::birthday(id, window, cx));
         cx.subscribe(&birthday, |this, _, _: &Saved, cx| {
             this.asks_birthday = false;
             cx.notify();
         })
         .detach();
+        cx.observe_global::<Circles>(|_, cx| cx.notify()).detach();
         let additions = additions("people.person", Some(id), None, cx);
         cx.observe(&additions, |_, _, cx| cx.notify()).detach();
         Self {
@@ -135,6 +141,7 @@ impl Person {
             belonging: cx.new(|cx| Belonging::new(id, Is::Person, window, cx)),
             care,
             child: None,
+            permissions: None,
             birthday,
             asks_birthday: false,
             is_child: None,
@@ -243,12 +250,12 @@ impl Person {
             Button::new("write", "Message").primary().icon(Icon::Comment).on_click(move |_, _, cx| write_to(id, cx))
         });
         let ask = (self.birthdays.ready().is_some() && birthday.is_none()).then(|| self.ask_birthday(is_me, cx));
-        let invite = (is_in_charge && !has_account && person.removed.is_none()).then(|| {
+        let invite = (is_in_charge && !has_account).then(|| {
             let is_young = person.birthday.is_some_and(|born| is_young(born, ZonedDateTime::now().date()));
             let managed_by = looked_after_by(person, people, me.person.id).unwrap_or_else(|| "Managed by you".into());
-            self.ask_invite(&person.person.name, is_young, managed_by, cx)
+            self.ask_invite(&person.person.name, is_young, managed_by, person.removed.is_some(), cx)
         });
-        let restore = (is_in_charge && person.removed.is_some()).then(|| {
+        let restore = (rights.restores_account() && !has_account).then(|| {
             let (care, person) = (self.care.clone(), person.clone());
             Button::new("restore", "Restore account").icon(Icon::Undo).on_click(move |_, window, cx| {
                 care.update(cx, |care, cx| care.ask(Change::RestoreAccount, &person, window, cx));
@@ -330,10 +337,12 @@ impl Person {
         name: &str,
         is_young: bool,
         managed_by: String,
+        has_old_one: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let (this, name) = (cx.entity(), first_name(name).to_owned());
-        let trigger = Button::new("invite", "Create account").icon(Icon::Link);
+        let label = if has_old_one { "Create new account" } else { "Create account" };
+        let trigger = Button::new("invite", label).icon(Icon::Link);
         let content = {
             let this = this.clone();
             move |_: &mut Window, cx: &mut App| {
@@ -346,9 +355,13 @@ impl Person {
                 });
                 let after = match is_child {
                     true => format!(
-                        "{managed_by}, also after {name} signs in: name and picture, contacts in other homes, devices \
-                         and a lost password. {name}'s messages, email and files stay private, but whoever resets the \
-                         password can sign in."
+                        "{managed_by}, also after {name} signs in: profile, permissions, devices and a lost password. \
+                         {name} needs permission to chat with people outside your home, for example. {name}'s messages, \
+                         email and files stay private, but whoever resets the password can sign in."
+                    ),
+                    false if has_old_one => format!(
+                        "{name} chooses a new password and sees what's shared with everyone at home. What's private in \
+                         the old account stays there, and nobody else can see it."
                     ),
                     false => format!(
                         "{name} chooses a password and keeps everything that's here. After that, only {name} can edit \
@@ -459,6 +472,12 @@ impl Render for Person {
             Some(Some(person)) => child::part(&mut self.child, person, people.as_deref().unwrap_or_default(), cx),
             _ => None,
         };
+        let permissions = match &person {
+            Some(Some(person)) => {
+                permissions::part(&mut self.permissions, person, people.as_deref().unwrap_or_default(), cx)
+            }
+            _ => None,
+        };
         let child = child.map(|child| part("Child account", child.into_any_element()));
         let there = person.as_ref().and_then(Option::as_ref);
         let ways = there.and_then(|person| self.ways(person, cx));
@@ -478,6 +497,11 @@ impl Render for Person {
                 .flex_col()
                 .gap(px(28.))
                 .child(self.top(&person, people.as_deref().unwrap_or_default(), window, cx))
+                .child(smooth("new-account").in_gap(px(28.)).children(new_account(
+                    self.id,
+                    first_name(&person.person.name),
+                    cx,
+                )))
                 .child(smooth("where").in_gap(px(28.)).child(self.where_is.clone()))
                 .child(smooth("ways").in_gap(px(28.)).children(ways))
                 .child(smooth("belonging").in_gap(px(28.)).children(belonging))
@@ -485,6 +509,7 @@ impl Render for Person {
                 .child(smooth("wiki").in_gap(px(28.)).children(wiki))
                 .child(AttachmentList::group(&self.attachments, cx))
                 .child(smooth("additions").in_gap(px(28.)).children(additions))
+                .child(smooth("permissions").in_gap(px(28.)).children(permissions))
                 .child(smooth("child").in_gap(px(28.)).children(child))
                 .child(smooth("next").child(self.next.clone()))
                 .child(part("Photos", smooth("photos").child(self.photos.clone()).into_any_element()))

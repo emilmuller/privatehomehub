@@ -382,6 +382,8 @@ enum Heard {
     TellsThePage,
     /// It sends an event, upon which the page is shown again.
     SendsIt,
+    /// It also writes it into something that others can read, and nobody does.
+    WritesItDown,
 }
 
 struct Form {
@@ -400,6 +402,11 @@ struct Moved;
 
 impl crate::EventEmitter<Moved> for Field {}
 
+#[derive(Default)]
+struct Moves(usize);
+
+impl crate::Global for Moves {}
+
 impl Render for Field {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.builds.set(self.builds.get() + 1);
@@ -414,8 +421,10 @@ impl Render for Field {
                     }
                     this.update(cx, |this, cx| {
                         this.moves += 1;
-                        if heard == Heard::SendsIt {
-                            cx.emit(Moved);
+                        match heard {
+                            Heard::SendsIt => cx.emit(Moved),
+                            Heard::WritesItDown => cx.default_global::<Moves>().0 += 1,
+                            Heard::KeepsIt | Heard::TellsThePage => {}
                         }
                     });
                     if heard == Heard::TellsThePage {
@@ -477,12 +486,32 @@ fn build_field(heard: Heard) -> (usize, usize) {
 #[test]
 fn a_field_that_only_listens_is_not_built() {
     assert_eq!(build_field(Heard::KeepsIt), (0, 0));
+    assert_eq!(build_field(Heard::WritesItDown), (0, 0));
 }
 
 #[test]
 fn a_listener_that_tells_somebody_has_everything_shown() {
     assert_eq!(build_field(Heard::TellsThePage), (3, 3));
     assert_eq!(build_field(Heard::SendsIt), (3, 3));
+}
+
+#[test]
+fn what_is_beside_an_element_is_not_inside_it() {
+    let mut cx = TestAppContext::single();
+    let window = cx.add_window(|_, _| crate::Empty);
+    cx.update_window(window.into(), |_, window, _| {
+        let id = |window: &mut Window| window.element_id_stack.global_id();
+        window.with_id("page", |window| {
+            let (within, beside, after) = window.with_id("box", |window| {
+                let within = window.with_id("bar", id);
+                (within, window.with_id_beside("bar", id), id(window))
+            });
+            assert!(within.starts_with(&after));
+            assert!(!beside.starts_with(&after));
+            assert_eq!((beside.len(), beside[0].clone()), (after.len(), after[0].clone()));
+        });
+    })
+    .unwrap();
 }
 
 struct Placed {

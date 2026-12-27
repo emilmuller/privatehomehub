@@ -211,7 +211,9 @@ pub enum Proof {
     Password(LoginFinish),
     Passkey(PasskeyLoginFinish),
     /// What follows from a recovery code that works, see [`crate::recovery`].
-    RecoveryCode { proof: String },
+    RecoveryCode {
+        proof: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

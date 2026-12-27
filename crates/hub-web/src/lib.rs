@@ -12,5 +12,8 @@ pub mod visitors;
 
 pub use body::Body;
 pub use error::{ApiError, Result};
-pub use gate::{Administrator, Confirmed, FromWithin, Gate, Owner, SignedIn, add_nonce, is_lasting, remember_who};
+pub use gate::{
+    Administrator, Confirmed, FromWithin, Gate, Owner, SignedIn, add_nonce, is_lasting, remember_who, wish,
+};
+pub use hub_vault::Wish;
 pub use outside::{AppUser, Area, OutsideApp, Permission};

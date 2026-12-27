@@ -3,8 +3,11 @@ use std::{collections::HashMap, fs, io::Write, path::Path};
 use anyhow::{Context, ensure};
 use hub_blobs::BlobId;
 use hub_protocol::{Backup, BackupState, PlaceConfig};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
+
+use crate::recovery_key::Saved;
 
 /// In the folder with the hub's secrets, because it holds the logins of storage services. It is part of the snapshots,
 /// so a hub that is brought back knows its other places.
@@ -20,6 +23,8 @@ pub struct Settings {
     pub lost: u64,
     /// The last day, counted from 1970, on which some of the files were read to see if they are still good.
     pub checked_on: i64,
+    /// `None` until the owner has shown that they have a copy of the recovery key.
+    pub saved: Option<Saved>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -86,6 +91,20 @@ impl Target {
         }
     }
 
+    /// Its id says that.
+    pub fn added(&self) -> Option<Timestamp> {
+        let (seconds, _) = self.id.get_timestamp()?.to_unix();
+        Timestamp::from_second(seconds as i64).ok()
+    }
+
+    /// Something can keep a run from ever coming to an end, such as a disk that no longer answers. Then nothing says that
+    /// there is a problem, but there would have been a snapshot.
+    pub fn is_stuck(&self, now: Timestamp) -> bool {
+        const LONG: SignedDuration = SignedDuration::from_hours(48);
+        let last = self.state.databases_at.max(self.added());
+        last.is_some_and(|last| now.duration_since(last) > LONG) && self.state.waits_until.is_none()
+    }
+
     pub fn show(&self) -> Backup {
         Backup {
             id: self.id,
@@ -140,4 +159,24 @@ pub fn ensure_secure(place: &PlaceConfig) -> anyhow::Result<()> {
 /// Which backup a folder belongs to.
 pub fn mark(folder: &Path) -> Option<Uuid> {
     fs::read_to_string(folder.join(MARK)).ok()?.trim().parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use hub_protocol::Folder;
+
+    use super::*;
+
+    #[test]
+    fn a_backup_without_a_snapshot_for_days_is_stuck() {
+        let mut target = Target::new("Disk".into(), PlaceConfig::Folder(Folder { path: "/media/disk".into() }));
+        let now = Timestamp::now();
+        let later = |hours| now + SignedDuration::from_hours(hours);
+        assert!(!target.is_stuck(later(24)) && target.is_stuck(later(72)));
+        target.state.databases_at = Some(later(48));
+        assert!(!target.is_stuck(later(72)) && target.is_stuck(later(120)));
+        // It says itself what it waits for.
+        target.state.waits_until = Some(later(125));
+        assert!(!target.is_stuck(later(120)));
+    }
 }

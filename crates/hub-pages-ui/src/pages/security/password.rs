@@ -199,7 +199,9 @@ impl Change {
                         say_here("Password changed".into(), cx);
                     }
                     Err(Error::WrongPassword) => this.complain(At::Old, "Wrong password. Try again.", window, cx),
-                    Err(error @ (Error::NotARecoveryCode | Error::RecoveryCodeNotValid)) => this.complain(At::Old, explain(&error), window, cx),
+                    Err(error @ (Error::NotARecoveryCode | Error::RecoveryCodeNotValid)) => {
+                        this.complain(At::Old, explain(&error), window, cx)
+                    }
                     Err(error) if passkeys::is_cancelled(&error) => {}
                     Err(error) => this.complain(At::Elsewhere, explain(&error), window, cx),
                 }

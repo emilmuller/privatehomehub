@@ -118,6 +118,7 @@ impl Error {
                 ProblemCode::SignedOut => "You've been signed out on this device. Sign in again.",
                 // The hub says why, in words for people.
                 ProblemCode::NotAllowed
+                | ProblemCode::NeedsPermission
                 | ProblemCode::BadRequest
                 | ProblemCode::WrongKey
                 | ProblemCode::NotSupported => {

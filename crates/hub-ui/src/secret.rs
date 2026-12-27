@@ -10,7 +10,7 @@ pub fn secret_groups(secret: &str, cx: &App) -> Div {
     let c = &style.colors;
     let groups: Vec<&str> =
         secret.split(|c: char| c == '-' || c.is_whitespace()).filter(|group| !group.is_empty()).collect();
-    let (beside, width, size) = if groups.len() > 6 { (7., 68., 16.) } else { (3., 102., 18.) };
+    let (beside, width, size) = if groups.len() > 6 { (7., 68., 16.) } else { (3., 110., 18.) };
     let (width, gap) = (wide(width), px(8.));
     let groups = groups.into_iter().map(|group| {
         div()

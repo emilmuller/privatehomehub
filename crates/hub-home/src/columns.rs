@@ -9,7 +9,7 @@ use hub_postgres::{quote_name, quote_text};
 use sqlx::{AssertSqlSafe, PgConnection};
 use uuid::Uuid;
 
-use crate::{Result, announce::give_voice, moving::run};
+use crate::{Result, moving::run, undo};
 
 pub(crate) const DETAILS: &str = "_details";
 
@@ -31,21 +31,11 @@ pub fn making_details_of(table: &str) -> [String; 2] {
     ]
 }
 
-pub(crate) const FUNCTIONS: &str = "
-    create table if not exists hub.gone_columns (
-        tab   text not null,
-        name  text not null,
-        kind  text not null,
-        about text,
-        primary key (tab, name)
-    );
-    comment on table hub.gone_columns is 'Columns that somebody has removed, for whoever undoes that.';
+/// What rooms and the hub's database do with columns. What somebody has removed is in `hub.made`, and a room knows it while
+/// something is changed there, see [`rooms`](crate::rooms).
+pub(crate) const FUNCTIONS: &str = r"
     create or replace function hub.remove_column(tab text, name text) returns void language plpgsql as $$
     begin
-        insert into hub.gone_columns
-        select remove_column.tab, remove_column.name, format_type(a.atttypid, a.atttypmod), col_description(a.attrelid, a.attnum)
-        from pg_attribute a where a.attrelid = to_regclass(format('public.%I', tab)) and a.attname = remove_column.name
-        on conflict on constraint gone_columns_pkey do update set kind = excluded.kind, about = excluded.about;
         execute format('alter table public.%I alter column %I drop not null', tab, name);
         -- So that every value is written down.
         execute format('update public.%1$I set %2$I = null where %2$I is not null', tab, name);
@@ -55,49 +45,135 @@ pub(crate) const FUNCTIONS: &str = "
     create or replace function hub.rename_column(tab text, name text, into_name text) returns void language plpgsql as $$
     begin
         execute format('alter table public.%I rename column %I to %I', tab, name, into_name);
-        update hub.origins o set says = o.says - name || jsonb_build_object(into_name, o.says -> name)
-        where o.tab = rename_column.tab and o.says ? name;
-        update hub.changes c set was = c.was - name || jsonb_build_object(into_name, c.was -> name)
-        where c.tab = rename_column.tab and c.was ? name;
-        update hub.changes c set became = c.became - name || jsonb_build_object(into_name, c.became -> name)
-        where c.tab = rename_column.tab and c.became ? name;
+        create temp table if not exists hub_renamed
+            (n bigint generated always as identity, tab text, name text, into_name text) on commit drop;
+        insert into pg_temp.hub_renamed (tab, name, into_name) values (tab, name, into_name);
     end
     $$;
-    create or replace function hub.forget_field(tab text, name text, id uuid) returns void language plpgsql as $$
+    create or replace function hub.know_gone(gone jsonb) returns void language plpgsql as $$
     begin
-        -- Every row has all columns, so what happened to others gives away what this one was called.
-        update hub.changes c set was = c.was - name, became = c.became - name
-        where c.tab = forget_field.tab and (c.was ? name or c.became ? name) and (
-            coalesce(c.became, c.was) ->> 'id' = forget_field.id::text or coalesce(c.became ->> name, c.was ->> name) is null);
-        delete from hub.changes c
-        where c.tab = forget_field.tab and coalesce(c.became, c.was) ->> 'id' = forget_field.id::text
-            and jsonb_strip_nulls(coalesce(c.was, '{}') - 'id') = jsonb_strip_nulls(coalesce(c.became, '{}') - 'id');
-        update hub.origins o set says = o.says - name
-        where o.tab = forget_field.tab and o.says ? name
-            and (o.key ->> 'id' = forget_field.id::text or o.says ->> name is null);
-        delete from hub.origins o
-        where o.tab = forget_field.tab and o.key ->> 'id' = forget_field.id::text and o.says = '{}';
-        delete from hub.gone_columns g
-        where g.tab = forget_field.tab and g.name = forget_field.name and not exists (
-            select from hub.changes c
-            where c.tab = g.tab and coalesce(c.became ->> g.name, c.was ->> g.name) is not null);
-        perform pg_notify('hub', 'changes');
+        create temp table if not exists hub_gone (tab text, name text, made text, about text) on commit drop;
+        insert into pg_temp.hub_gone
+            select * from jsonb_to_recordset(gone) as g (tab text, name text, made text, about text);
     end
     $$;
     create or replace function hub.bring_columns_back(tab text, line jsonb) returns void language plpgsql as $$
     -- Those that this row had a value in.
-    declare gone hub.gone_columns;
+    declare gone record;
     begin
+        if line is null or to_regclass('pg_temp.hub_gone') is null then
+            return;
+        end if;
         for gone in
-            select g.* from hub.gone_columns g where g.tab = bring_columns_back.tab and line ->> g.name is not null
+            select g.* from pg_temp.hub_gone g where g.tab = bring_columns_back.tab and line ->> g.name is not null
+                and not exists (select from pg_attribute a where a.attrelid = to_regclass(format('public.%I', g.tab))
+                    and a.attname = g.name and not a.attisdropped)
         loop
-            if not exists (select from pg_attribute a where a.attrelid = to_regclass(format('public.%I', tab))
-                    and a.attname = gone.name and not a.attisdropped) then
-                execute format('alter table public.%I add column %I %s', tab, gone.name, gone.kind);
-                execute format('comment on column public.%I.%I is %L', tab, gone.name, gone.about);
+            execute format('alter table public.%I add column %s', tab, gone.made);
+            if gone.about is not null then
+                execute gone.about;
             end if;
-            delete from hub.gone_columns g where g.tab = gone.tab and g.name = gone.name;
         end loop;
+    end
+    $$;
+    create or replace function hub.renamed_column(tab text, name text, into_name text) returns void language plpgsql as $$
+    -- In what was written down about it.
+    begin
+        update hub.origins o set says = o.says - name || jsonb_build_object(into_name, o.says -> name)
+        where o.seen_by = hub.writes() and o.tab = renamed_column.tab and o.says ? name;
+        update hub.changes c set was = c.was - name || jsonb_build_object(into_name, c.was -> name)
+        where c.seen_by = hub.writes() and c.tab = renamed_column.tab and c.was ? name;
+        update hub.changes c set became = c.became - name || jsonb_build_object(into_name, c.became -> name)
+        where c.seen_by = hub.writes() and c.tab = renamed_column.tab and c.became ? name;
+    end
+    $$;
+    create or replace function hub.called(tab text, name text) returns text[] language plpgsql stable as $$
+    -- What a column is called, and what it was called before.
+    begin
+        return (with recursive called (name) as (
+            select called.name
+            union
+            select r ->> 'name' from called c join hub.made m on m.seen_by = hub.writes(), jsonb_array_elements(m.renamed) r
+            where r ->> 'tab' = called.tab and r ->> 'into_name' = c.name
+        ) select array_agg(c.name) from called c);
+    end
+    $$;
+    create or replace function hub.forget_values(tab text, key jsonb, names text[]) returns void language plpgsql as $$
+    -- Of one row. The rows of the assistant's tables are written down once more, for restore points, where columns have the
+    -- names that they had then.
+    begin
+        update hub.changes c set was = c.was - names, became = c.became - names
+        where c.seen_by = hub.writes() and c.tab = forget_values.tab
+            and coalesce(c.became, c.was) @> forget_values.key;
+        names := array(select unnest(hub.called(tab, n)) from unnest(names) n);
+        update hub.changes c set was = jsonb_set(c.was, '{row}', (c.was -> 'row') - names),
+            became = jsonb_set(c.became, '{row}', (c.became -> 'row') - names)
+        where c.seen_by = hub.writes() and c.tab = 'hub.made_rows'
+            and coalesce(c.became, c.was) @> jsonb_build_object('tab', forget_values.tab, 'key', forget_values.key);
+    end
+    $$;
+    create or replace function hub.made_without(made jsonb, tab text, names text[]) returns jsonb language plpgsql immutable as $$
+    -- How the tables are made, as if this one had never had such a column.
+    declare word text := '\m(' || (select string_agg(regexp_replace(n, '(\W)', '\\\1', 'g'), '|') from unnest(names) n) || ')\M';
+    begin
+        return made || jsonb_build_object(
+            'gone', (select coalesce(jsonb_agg(g order by at), '[]') from jsonb_array_elements(made -> 'gone') with ordinality as x (g, at)
+                where g ->> 'tab' <> made_without.tab or g ->> 'name' <> all (names)),
+            'renamed', (select coalesce(jsonb_agg(r order by at), '[]') from jsonb_array_elements(made -> 'renamed') with ordinality as x (r, at)
+                where r ->> 'tab' <> made_without.tab or r ->> 'name' <> all (names)),
+            'shape', made -> 'shape' || jsonb_build_object(
+                'tables', (select coalesce(jsonb_agg(case when t ->> 'name' <> made_without.tab then t else t || jsonb_build_object(
+                        'columns', (select coalesce(jsonb_agg(c order by n), '[]') from jsonb_array_elements(t -> 'columns') with ordinality as y (c, n)
+                            where c ->> 'name' <> all (names)),
+                        'rules', (select coalesce(jsonb_agg(r order by n), '[]') from jsonb_array_elements(t -> 'rules') with ordinality as y (r, n)
+                            where r #>> '{}' !~ word)) end order by at), '[]')
+                    from jsonb_array_elements(made -> 'shape' -> 'tables') with ordinality as x (t, at)),
+                'on_top', (select coalesce(jsonb_agg(o order by at), '[]') from jsonb_array_elements(made -> 'shape' -> 'on_top') with ordinality as x (o, at)
+                    where strpos(o #>> '{}', made_without.tab) = 0 or o #>> '{}' !~ word)));
+    end
+    $$;
+    create or replace function hub.forget_field(tab text, name text, id uuid) returns void language plpgsql as $$
+    declare
+        itself jsonb := jsonb_build_object('id', id);
+        names text[] := hub.called(tab, name);
+    begin
+        perform hub.forget_values(tab, itself, array[name]);
+        -- Every row has all columns, so what happened to others gives away what this one was called.
+        update hub.changes c set was = c.was - name, became = c.became - name
+        where c.seen_by = hub.writes() and c.tab = forget_field.tab and (c.was ? name or c.became ? name)
+            and coalesce(c.became ->> name, c.was ->> name) is null;
+        update hub.changes c set
+            was = jsonb_set(c.was, '{row}', (select jsonb_object_agg(k, v) from jsonb_each(c.was -> 'row') as r (k, v)
+                where k <> all (names) or v <> 'null')),
+            became = jsonb_set(c.became, '{row}', (select jsonb_object_agg(k, v) from jsonb_each(c.became -> 'row') as r (k, v)
+                where k <> all (names) or v <> 'null'))
+        where c.seen_by = hub.writes() and c.tab = 'hub.made_rows' and coalesce(c.became, c.was) ->> 'tab' = forget_field.tab
+            and (c.was -> 'row' ?| names or c.became -> 'row' ?| names);
+        delete from hub.changes c
+        where c.seen_by = hub.writes() and c.tab = forget_field.tab and coalesce(c.became, c.was) @> itself
+            and jsonb_strip_nulls(coalesce(c.was, '{}') - 'id') = jsonb_strip_nulls(coalesce(c.became, '{}') - 'id');
+        update hub.origins o set says = o.says - name
+        where o.seen_by = hub.writes() and o.tab = forget_field.tab and o.says ? name
+            and (o.key @> itself or o.says ->> name is null);
+        delete from hub.origins o
+        where o.seen_by = hub.writes() and o.tab = forget_field.tab and o.key @> itself and o.says = '{}';
+
+        -- Without anything in it, now or before, the column itself is nobody's business any more.
+        if exists (select from hub.made m, jsonb_array_elements(m.shape -> 'tables') t, jsonb_array_elements(t -> 'columns') c
+                where m.seen_by = hub.writes() and t ->> 'name' = forget_field.tab and c ->> 'name' = forget_field.name)
+            or exists (select from hub.changes c where c.seen_by = hub.writes() and c.tab = forget_field.tab
+                and coalesce(c.became ->> forget_field.name, c.was ->> forget_field.name) is not null) then
+            perform hub.say(hub.writes(), 'changes');
+            return;
+        end if;
+        update hub.made m set (shape, gone, renamed) = (
+            select w -> 'shape', w -> 'gone', w -> 'renamed' from hub.made_without(to_jsonb(m), forget_field.tab, names) w)
+        where m.seen_by = hub.writes();
+        update hub.changes c set was = hub.made_without(c.was, forget_field.tab, names),
+            became = hub.made_without(c.became, forget_field.tab, names)
+        where c.seen_by = hub.writes() and c.tab = 'hub.made' and exists (
+                select from unnest(names) n where strpos(c.was::text, n) > 0 or strpos(c.became::text, n) > 0);
+        perform hub.say(hub.writes(), 'changes');
     end
     $$;
 ";
@@ -149,7 +225,7 @@ pub(crate) async fn take_along(tx: &mut PgConnection, from: &str, to: &str, id: 
         for statement in making.chain(adding(&after, &name, &kind, &about.unwrap_or_default())) {
             run(tx, statement).await?;
         }
-        give_voice(&mut *tx).await?;
+        sqlx::raw_sql(undo::TRIGGERS).execute(&mut *tx).await?;
         let known = "select format_type(a.atttypid, a.atttypmod) from pg_attribute a
             where a.attrelid = to_regclass(format('public.%I', $1::text)) and a.attname = $2 and not a.attisdropped";
         let mut known: String = sqlx::query_scalar(known).bind(&after).bind(&name).fetch_one(&mut *tx).await?;
@@ -178,9 +254,8 @@ pub async fn remove(tx: &mut PgConnection, table: &str, name: &str) -> sqlx::Res
 }
 
 /// Leaves nothing about one field of a thing among the last changes, among what values are from or among the columns that
-/// were removed, for whoever moves it to other people. This belongs at the end of the transaction that does so. Otherwise it
-/// would be a change itself.
-pub async fn forget(tx: &mut PgConnection, table: &str, name: &str, id: Uuid) -> sqlx::Result<()> {
+/// were removed, for whoever moves it to other people. This belongs at the end of the transaction that does so.
+pub(crate) async fn forget(tx: &mut PgConnection, table: &str, name: &str, id: Uuid) -> sqlx::Result<()> {
     sqlx::query("select hub.forget_field($1, $2, $3)").bind(table).bind(name).bind(id).execute(tx).await.map(drop)
 }
 

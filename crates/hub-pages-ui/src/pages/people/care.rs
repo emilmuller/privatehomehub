@@ -3,7 +3,7 @@
 //! administrators whose account ends.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, Context, Entity, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{Anchor, App, Context, Entity, EventEmitter, SharedString, Subscription, Task, Window, div, px};
 use hub_app::{Account, AskHub, did_not_work, failure, online};
 use hub_client::protocol::{PersonSummary, Role, clean_name};
 use hub_ui::{ActiveStyle, Button, Icon, Notice, Picked, StyledText, Sure, Tone, flyout, options, smooth, wide};
@@ -58,6 +58,8 @@ pub enum Change {
     /// Becomes this from now on.
     Role(Role),
     RemoveAccount,
+    /// Gets another one, because nothing they have opens this one any more.
+    ReplaceAccount,
     RestoreAccount,
     DeleteAccount,
     /// Doesn't live here any more, but people still know them.
@@ -71,6 +73,11 @@ impl Change {
         matches!(self, Self::RemoveAccount | Self::DeleteAccount | Self::Remove)
     }
 }
+
+/// Their account was set aside, and they can be invited to another one.
+pub struct Replaced;
+
+impl EventEmitter<Replaced> for Care {}
 
 pub struct Care {
     person: Uuid,
@@ -151,6 +158,8 @@ impl Care {
     /// Asks before it changes something that others notice or that somebody could miss later.
     pub fn ask(&self, change: Change, person: &PersonSummary, window: &mut Window, cx: &mut Context<Self>) {
         let name = first_name(&person.person.name);
+        // They can have another one by now.
+        let old = if person.account.is_some() { "old " } else { "" };
         let (title, words, yes) = match change {
             Change::Name | Change::Birthday | Change::Carers => return,
             Change::Role(Role::Administrator) => (
@@ -175,18 +184,30 @@ impl Care {
                 ),
                 "Remove account",
             ),
+            Change::ReplaceAccount => (
+                format!("Create a new account for {name}?"),
+                format!(
+                    "Do this only if {name} has no way left to sign in. The old account stays locked, and you can restore \
+                     it. Someone else in each group has to confirm the new account before {name} sees the group again."
+                ),
+                "Create account",
+            ),
             Change::RestoreAccount => {
                 let username = person.removed.as_ref().map(|account| account.username.as_str()).unwrap_or_default();
+                let replaces = match &person.account {
+                    Some(_) => " The account in use now is removed, and you can restore it the same way.",
+                    None => "",
+                };
                 (
-                    format!("Restore the account of {name}?"),
-                    format!("{name} can sign in again as “{username}” with the same password."),
+                    format!("Restore the {old}account of {name}?"),
+                    format!("{name} can sign in again as “{username}” with the password from then.{replaces}"),
                     "Restore account",
                 )
             }
             Change::DeleteAccount => (
-                format!("Delete the account of {name} permanently?"),
+                format!("Delete the {old}account of {name} permanently?"),
                 format!(
-                    "This deletes everything that only {name} can see on this hub, such as private events, files, \
+                    "This deletes everything in it that only {name} can see, such as private events, files, \
                      emails, chats and connected accounts. What {name} shared with others stays. Existing backups keep \
                      a copy for up to a year. You can't undo this."
                 ),
@@ -226,16 +247,19 @@ impl Care {
             match change {
                 Change::Name | Change::Birthday | Change::Carers => Ok(()),
                 Change::Role(role) => session.change_role(person, role).await,
-                Change::RemoveAccount => session.remove_account(person).await,
+                Change::RemoveAccount | Change::ReplaceAccount => session.remove_account(person).await,
                 Change::RestoreAccount => session.restore_account(person).await,
                 Change::DeleteAccount => session.delete_account(person).await,
                 Change::MoveOut => session.set_at_home(person, false).await,
                 Change::Remove => session.remove_person(person).await,
             }
         });
-        cx.spawn_in(window, async move |_, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let answer = call.await;
             cx.update(|window, cx| match answer {
+                Ok(()) if change == Change::ReplaceAccount => {
+                    let _ = this.update(cx, |_, cx| cx.emit(Replaced));
+                }
                 // There is nobody left to show.
                 Ok(()) if matches!(change, Change::Remove | Change::MoveOut) => {
                     match is_inner {
@@ -314,12 +338,23 @@ impl Care {
             (decides && has_birthday, Change::Birthday, Icon::Named("birthday"), "Edit birthday".to_owned()),
             (decides && !is_me, Change::Carers, Icon::Heart, format!("Change who manages {name}")),
             (rights.decides_role(), Change::Role(role.0), Icon::Shield, role.1.to_owned()),
+            (rights.replaces_account(), Change::ReplaceAccount, Icon::Key, "Create new account".to_owned()),
+            // Without one in use, this is a button on the page.
+            (
+                rights.restores_account() && person.account.is_some(),
+                Change::RestoreAccount,
+                Icon::Undo,
+                "Restore old account".to_owned(),
+            ),
             (rights.removes_account(), Change::RemoveAccount, Icon::Delete, "Remove account".to_owned()),
             (
                 rights.deletes_account(Timestamp::now()),
                 Change::DeleteAccount,
                 Icon::Delete,
-                "Delete account permanently".to_owned(),
+                match person.account {
+                    Some(_) => "Delete old account permanently".to_owned(),
+                    None => "Delete account permanently".to_owned(),
+                },
             ),
             (
                 decides && !is_me && person.account.is_none() && person.removed.is_none(),
@@ -342,6 +377,7 @@ impl Care {
                 let row = Picked::from(words.clone()).icon(*icon);
                 match change {
                     Change::Role(_) => row.note(role.2),
+                    Change::ReplaceAccount => row.note(format!("If {name} can't sign in anymore")),
                     Change::RemoveAccount => row.divided().note("Signs them out everywhere. Nothing is deleted"),
                     Change::MoveOut => row.note("For someone who doesn't live with you any more"),
                     change if change.is_removal() => row.divided(),

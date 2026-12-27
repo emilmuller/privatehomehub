@@ -53,6 +53,7 @@ impl From<HomesError> for ApiError {
             HomesError::NotAllowed => Self::new(ProblemCode::NotAllowed, "You don't have permission to change this"),
             HomesError::LinkNotValid => Self::new(ProblemCode::LinkNotValid, "This invitation is no longer valid"),
             HomesError::Refused(why) => Self::refused(why),
+            HomesError::Vault(error) => error.into(),
             HomesError::Bridge(error) => {
                 tracing::debug!(%error, "another home could not be asked");
                 Self::refused("The other home isn't responding right now")

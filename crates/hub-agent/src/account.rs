@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::Arc,
+    sync::{Arc, atomic::AtomicBool},
 };
 
 use hub_home::{Home, HomeError, PrivateHome, RestorePoints};
@@ -106,6 +106,8 @@ pub struct Account {
     pub looking_around: tokio::sync::Mutex<()>,
     /// What this person has chosen, as it is in the books.
     pub autonomy: RwLock<AutonomySettings>,
+    /// Whether it belongs to a child, as of the last look, see [`crate::children`].
+    pub is_a_childs: AtomicBool,
     events: broadcast::Sender<AiEvent>,
     /// The conversation that somebody has in front of them, for each device with one.
     in_view: Mutex<HashMap<Uuid, Uuid>>,
@@ -199,6 +201,7 @@ impl Account {
             somebody_spoke: Notify::new(),
             looking_around: tokio::sync::Mutex::default(),
             autonomy: RwLock::default(),
+            is_a_childs: AtomicBool::default(),
             events: broadcast::channel(1024).0,
             in_view: Mutex::default(),
             listening: Mutex::default(),

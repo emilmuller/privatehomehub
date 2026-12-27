@@ -14,8 +14,10 @@ use hub_protocol::{
     AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, ChooseRelay, CodeFinish, CodeStart, CodeStarted, Device,
     FindPlaces, FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewDeviceName, NewHubName,
     NewInvite, NewPasswordFinish, NewPasswordStart, NewPasswordStarted, NewPerson, NewRelay, NewRestorePoint, Outside,
-    PasswordState, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown, ProblemCode,
-    RemoteAccess, RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
+    PasswordState, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown, ProblemCode, RemoteAccess,
+    RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
+    chats::Address,
+    children::{AnswerChild, ChildArea, ChildPermissions, ChildRule, SetChildRule},
     emergency::EMERGENCY_HEADER,
     weather::Forecast,
     web_address::{AddressFrom, ChooseAddress, WebAddressSetup},
@@ -559,6 +561,34 @@ impl Session {
     /// The account of a child is like any other from now on. Only for those who look after them.
     pub async fn hand_over(&self, person: Uuid) -> Result<(), Error> {
         self.send(Method::DELETE, &format!("/people/{person}/carers"), |request| request).await.map(drop)
+    }
+
+    /// What a child needs permission for, and what it has asked for. For the child and those who look after them.
+    pub async fn child_permissions(&self, person: Uuid) -> Result<ChildPermissions, Error> {
+        self.get(&format!("/people/{person}/permissions")).await
+    }
+
+    /// Only for those who look after them.
+    pub async fn set_child_rule(&self, person: Uuid, area: ChildArea, rule: ChildRule) -> Result<(), Error> {
+        let area = serde_json::to_value(area).map_err(|_| Error::Protocol)?;
+        let path = format!("/people/{person}/permissions/{}", area.as_str().unwrap_or_default());
+        self.send(Method::PUT, &path, |request| request.json(&SetChildRule { rule })).await.map(drop)
+    }
+
+    /// Allows or denies what a child has asked for, or changes the answer. Only for those who look after them.
+    pub async fn answer_child(&self, person: Uuid, request: Uuid, is_allowed: bool) -> Result<(), Error> {
+        let path = format!("/people/{person}/requests/{request}");
+        self.send(Method::POST, &path, |request| request.json(&AnswerChild { is_allowed })).await.map(drop)
+    }
+
+    /// A child doesn't want any more what it has asked for.
+    pub async fn withdraw_request(&self, person: Uuid, request: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/people/{person}/requests/{request}"), |request| request).await.map(drop)
+    }
+
+    /// A child asks for permission to chat with these people.
+    pub async fn ask_for_contacts(&self, people: &[Address]) -> Result<(), Error> {
+        self.send(Method::POST, "/chats/contacts/ask", |request| request.json(people)).await.map(drop)
     }
 
     /// Makes a link with which a child chooses a new password. Only for those who look after them.

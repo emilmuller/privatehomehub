@@ -78,6 +78,16 @@ pub enum Changed {
     Everything,
 }
 
+impl Changed {
+    /// Whether it can be about this topic.
+    pub fn has(&self, topic: &str) -> bool {
+        match self {
+            Self::Topics(topics) => topics.contains(topic),
+            Self::Everything => true,
+        }
+    }
+}
+
 /// One change rarely comes alone. This is how long to wait for the others.
 const TOGETHER: Duration = Duration::from_millis(25);
 

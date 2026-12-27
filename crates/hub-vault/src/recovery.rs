@@ -139,10 +139,12 @@ impl Vault {
         .await?;
         let device: Option<String> = match me.is_confirmed {
             true => None,
-            false => sqlx::query_scalar("select name from devices where id = $1")
-                .bind(me.device_id)
-                .fetch_optional(&mut *tx)
-                .await?,
+            false => {
+                sqlx::query_scalar("select name from devices where id = $1")
+                    .bind(me.device_id)
+                    .fetch_optional(&mut *tx)
+                    .await?
+            }
         };
         sqlx::query(
             "insert into recovery_codes (user_id, secret_hash, endpoint, device, wrapped_account_key, wait_hours)
@@ -278,15 +280,13 @@ impl Vault {
             .bind(user)
             .execute(&mut *tx)
             .await?;
-        sqlx::query(
-            "insert into recovery_codes (user_id, secret_hash, endpoint, wait_hours) values ($1, $2, $3, $4)",
-        )
-        .bind(user)
-        .bind(hash_secret(proof).as_slice())
-        .bind(AwayKey::of_link(proof).name().as_slice())
-        .bind(i32::from(ON_HUB_HOURS))
-        .execute(&mut *tx)
-        .await?;
+        sqlx::query("insert into recovery_codes (user_id, secret_hash, endpoint, wait_hours) values ($1, $2, $3, $4)")
+            .bind(user)
+            .bind(hash_secret(proof).as_slice())
+            .bind(AwayKey::of_link(proof).name().as_slice())
+            .bind(i32::from(ON_HUB_HOURS))
+            .execute(&mut *tx)
+            .await?;
         event(&mut tx, user, "recovery code on the hub", "").await?;
         tx.commit().await?;
         Ok(ON_HUB_HOURS)

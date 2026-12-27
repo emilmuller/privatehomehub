@@ -1,6 +1,7 @@
 //! One chat, from its beginning to who is writing right now.
 
 mod location;
+mod locked;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -84,6 +85,8 @@ pub struct Conversation {
     pub composer: Entity<Composer>,
     /// The last words about a home that does not answer, for as long as they fade away.
     silence: SharedString,
+    /// For a child who needs permission for this chat.
+    asking: locked::Asking,
     chat: Option<Arc<ChatView>>,
     rows: Vec<Row>,
     /// When rows appeared that were not there from the beginning.
@@ -175,6 +178,7 @@ impl Conversation {
             files,
             composer,
             silence: SharedString::default(),
+            asking: locked::Asking::default(),
             chat: None,
             rows: Vec::new(),
             born: HashMap::new(),
@@ -225,6 +229,10 @@ impl Conversation {
         };
         let new = rows(&chat, chats.writers(&chat), self.new_after, &ZonedDateTime::now(), region());
         let is_first = self.chat.is_none();
+        if self.chat.as_ref().is_some_and(|before| before.locked != chat.locked) {
+            // Somebody else is in it now, or it was allowed.
+            self.asking = locked::Asking::NotYet;
+        }
         self.chat = Some(chat);
 
         let start = new.iter().zip(&self.rows).take_while(|(a, b)| a == b).count();
@@ -1325,6 +1333,7 @@ impl Render for Conversation {
             self.chat.as_deref().filter(|_| ended.is_none()).map_or_else(Vec::new, |chat| requests(chat, cx));
         let not_there = self.chat.as_deref().filter(|_| ended.is_none()).and_then(|chat| not_there(chat, cx));
         let not_there = not_there.map(|words| div().pb(px(10.)).child(words));
+        let locked = if ended.is_none() { self.locked(cx) } else { None };
         let silence = self.chat.as_deref().filter(|_| ended.is_none()).and_then(silence);
         if let Some(words) = &silence {
             self.silence = words.clone().into();
@@ -1377,7 +1386,7 @@ impl Render for Conversation {
             .pb(px(16.))
             .children(trouble.map(|trouble| inside().occlude().child(trouble)))
             .children(photo_trouble.map(|trouble| inside().occlude().child(trouble)))
-            .child(inside().children(requests).children(not_there).children(silence).child(bottom));
+            .child(inside().children(requests).children(not_there).children(locked).children(silence).child(bottom));
         let (glow, line) = (c.selected, c.selected_border);
         div()
             .id("conversation")

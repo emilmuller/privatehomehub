@@ -302,6 +302,7 @@ async fn uses(mine: Mine) -> Reply<AiUses> {
         home,
         hundred: settings::cost_of_a_hundred(&models),
         effort: first.map(|one| settings::effort_of(&one.model)).unwrap_or_default(),
+        too_small_for: mine.account.hub.too_small_for(&models),
         models: models.into_iter().map(|one| one.choice).collect(),
         instead: mine.account.instead(),
     }))
@@ -903,6 +904,12 @@ async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply
         mine.who.may_allow(tool.is_some_and(|tool| tool.is_lasting(&call.call.input)))?;
     }
     match (&call.waits_for, &answer) {
+        (Some(waits_for), Answer::AllowOnce | Answer::AllowInConversation | Answer::AllowAlways)
+            if !waits_for.decided_by().is_empty() =>
+        {
+            let who = hub_words::listed(waits_for.decided_by());
+            return Err(ApiError::new(ProblemCode::NeedsPermission, format!("Only {who} can allow this")));
+        }
         (Some(WaitsFor::Approval { can_always: false, .. }), Answer::AllowAlways) => {
             return Err(ApiError::bad_request("This needs approval each time"));
         }
@@ -1433,7 +1440,7 @@ async fn take_permission(mine: Mine, permission: Sent<PermissionKey>) -> Reply<(
     Ok(Json(mine.account.disallow(&permission?.key).await?))
 }
 
-// Going back in the private database
+// Going back in what only they see
 
 async fn restore_points(mine: Mine) -> Reply<Vec<RestorePoint>> {
     Ok(Json(mine.account.private.restore_points.list().await?))

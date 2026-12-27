@@ -253,8 +253,7 @@ async fn an_app_asks_and_is_let_in_from_our_own_app() {
 
 /// The database of accounts, which only the server opens otherwise.
 fn vault_role(hub: &TestHub) -> sqlx::postgres::PgConnectOptions {
-    let password = std::fs::read_to_string(hub.folder.path().join("secrets/database-vault")).unwrap();
-    common::ai_role(hub.folder.path()).username("hub_vault").password(&password).database("vault")
+    common::role(hub.folder.path(), "vault", "hub_vault")
 }
 
 /// A calendar program that speaks CalDAV.

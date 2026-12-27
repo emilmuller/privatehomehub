@@ -4,12 +4,12 @@ mod common;
 
 use std::{path::Path, time::Duration};
 
-use common::{TestHub, family, finished, refusal};
+use common::{TestHub, back_up, family, finished, refusal};
 use hub_client::{
     Session,
     messenger::{ChatKind, View},
     protocol::{
-        Audience, BackupOverview, Folder, MoveFiles, NewBackup, NewFolder, PlaceConfig, ProblemCode,
+        Audience, BackupOverview, Folder, KeyCopy, MoveFiles, NewBackup, NewFolder, PlaceConfig, ProblemCode, Secret,
         ai::{AiProtocol, AiProvider, AiSettings},
     },
 };
@@ -159,6 +159,8 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     let overview = finished(&emil).await;
     assert_eq!((overview.files, overview.lost), (3, 0));
     assert_eq!(overview.backups[0].id, backup.id);
+    // Whoever restored it had the key.
+    assert!(overview.key_copy.unwrap().is_complete());
     assert_eq!(overview.backups[0].state.problem, None);
     let content = anna.content(files[1].id, 0..u64::MAX).await.unwrap();
     assert_eq!(content, "content 1 ".repeat(50_000).as_bytes());
@@ -166,6 +168,40 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     let folder = NewFolder { space: Audience::Private, parent: None, name: "New".into(), keep_out_of_photos: false };
     anna.create_folder(&folder).await.unwrap();
     running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_hears_what_a_restore_would_fail_on() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let disk = tempfile::tempdir().unwrap();
+    let key = back_up(&emil, disk.path()).await;
+    let copy = async || emil.backups().await.unwrap().key_copy.unwrap();
+    assert_eq!(copy().await, KeyCopy::default());
+    assert_eq!(emil.recovery_key().await.unwrap().places.len(), 1);
+    let ending = |typed: &str| Secret::new(typed);
+    let last = key.rsplit('-').next().unwrap().to_lowercase();
+    assert_eq!(refusal(anna.check_recovery_key(ending(&last)).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert!(emil.check_recovery_key(ending(&last[1..])).await.is_err());
+    assert!(emil.check_recovery_key(ending(&key[..4])).await.is_err());
+    assert!(!copy().await.is_complete());
+    emil.check_recovery_key(ending(&last)).await.unwrap();
+    assert!(copy().await.is_complete());
+
+    // Something is wrong with the hub's own files, so it doesn't even get to the disk.
+    let (files, away) = (hub.folder.path().join("files/blobs"), hub.folder.path().join("files/away"));
+    let _ = std::fs::rename(&files, &away);
+    std::fs::write(&files, "").unwrap();
+    let after_a_run = async || {
+        emil.run_backups().await.unwrap();
+        finished(&emil).await.backups[0].state.clone()
+    };
+    let state = after_a_run().await;
+    let problem = state.problem.unwrap();
+    assert!(problem.starts_with("The hub can't read its own files. "), "{problem}");
+    std::fs::remove_file(&files).unwrap();
+    let _ = std::fs::rename(&away, &files);
+    assert_eq!(after_a_run().await.problem, None);
 }
 
 async fn moved(owner: &Session) -> BackupOverview {

@@ -6,6 +6,7 @@
 mod apps;
 mod away;
 mod carers;
+mod children;
 mod codes;
 mod emergency;
 mod passkeys;
@@ -15,6 +16,7 @@ mod removed;
 
 pub use apps::{AppOfUser, NewConnection, Tokens};
 pub use away::KnownAddress;
+pub use children::{May, SentAlert, Wish};
 pub use codes::Code;
 pub use passkeys::{FoundPasskey, NewPasskey};
 pub use recovery::WithCode;
@@ -63,6 +65,11 @@ pub enum VaultError {
     NeedsCarer,
     #[error("the account of a child has no other role")]
     StaysChild,
+    /// Whoever manages this child was asked just now, or has not answered yet.
+    #[error("the child has to wait for permission")]
+    NeedsPermission,
+    #[error("the child may not do this")]
+    NoPermission,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
@@ -153,6 +160,10 @@ pub struct NewDevice<'a> {
     pub kind: DeviceKind,
 }
 
+/// An account that was removed keeps its username, except for the same person.
+const IS_TAKEN: &str =
+    "select exists (select from users where username = $1 and (removed_at is null or person_id <> $2))";
+
 impl Vault {
     /// Opens the vault, creating or updating its tables.
     pub async fn open(pool: PgPool, default_hub_name: &str, live: Live) -> Result<Self> {
@@ -207,7 +218,6 @@ impl Vault {
         if self.account_of(person_id).await?.is_some() {
             return Err(VaultError::UsernameTaken);
         }
-        self.has_no_removed_account(person_id).await?;
         sqlx::query("delete from links where person_id = $1").bind(person_id).execute(&self.pool).await?;
         if is_child {
             sqlx::query(
@@ -309,10 +319,9 @@ impl Vault {
         new_password(&mut tx, link.user_id, password).await?;
         // The same as when somebody who is signed in chooses another password.
         recovery::forget_requests(&mut tx, link.user_id).await?;
-        for ends in [
-            "delete from links where user_id = $1",
-            "delete from devices where user_id = $1 and kind = 'browser'",
-        ] {
+        for ends in
+            ["delete from links where user_id = $1", "delete from devices where user_id = $1 and kind = 'browser'"]
+        {
             sqlx::query(ends).bind(link.user_id).execute(&mut *tx).await?;
         }
         if sign_out_others {
@@ -358,9 +367,7 @@ impl Vault {
             recovery::forget_all(&mut tx, link.user_id).await?;
             sqlx::query("delete from apps where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
         } else {
-            // Theirs are the only removed accounts that may have this name too.
-            let taken = "select exists (select from users where username = $1 and person_id <> $2)";
-            if sqlx::query_scalar(taken).bind(account.username).bind(link.person_id).fetch_one(&mut *tx).await? {
+            if sqlx::query_scalar(IS_TAKEN).bind(account.username).bind(link.person_id).fetch_one(&mut *tx).await? {
                 return Err(VaultError::UsernameTaken);
             }
             sqlx::query(
@@ -401,6 +408,11 @@ impl Vault {
         event(&mut tx, link.user_id, purpose_text(link.purpose), device.name).await?;
         tx.commit().await?;
         Ok(token)
+    }
+
+    /// Whether this person has to choose another username.
+    pub async fn is_username_taken(&self, username: &str, person: Uuid) -> Result<bool> {
+        Ok(sqlx::query_scalar(IS_TAKEN).bind(username).bind(person).fetch_one(&self.pool).await?)
     }
 
     /// What proves that somebody knows the password. Also for accounts that were removed: whoever knows it hears what

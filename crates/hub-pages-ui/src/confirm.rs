@@ -211,8 +211,7 @@ impl Render for Confirm {
                 let without = self.without.as_ref().map(|_| self.link("I don't have one", With::Nothing, cx));
                 let mut links = vec![self.link("Use your password instead", With::Password, cx)];
                 links.extend(without);
-                let words = format!("Enter your recovery code to {}. You can still use it later.", self.what);
-                (words.into(), field.into_any_element(), links, "Confirm")
+                ("Enter your recovery code. This doesn't use it up.".into(), field.into_any_element(), links, "Confirm")
             }
             With::Nothing => {
                 let without = self.without.as_ref();

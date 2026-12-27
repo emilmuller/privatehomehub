@@ -28,6 +28,11 @@ impl Session {
         self.post("/circles", &NewCircle { name: Some(name), people, groups: Vec::new(), starts_chat: true }).await
     }
 
+    /// Says that the new account of this person is really theirs, so that they see again what both of them were in.
+    pub async fn vouch_for(&self, person: Uuid) -> Result<(), Error> {
+        self.send(Method::POST, &format!("/circles/waiting/{person}"), |request| request).await.map(drop)
+    }
+
     pub async fn change_circle(&self, id: Uuid, name: String, people: Vec<Uuid>) -> Result<Circle, Error> {
         self.put(&format!("/circles/{id}"), &EditCircle { name, people }).await
     }

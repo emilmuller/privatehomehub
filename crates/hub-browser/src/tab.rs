@@ -7,6 +7,7 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use hub_internet::ONLY_FOR_ADULTS;
 use hub_protocol::ai::page::Step;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -396,7 +397,10 @@ impl Tab {
             }
             Some("net::ERR_TUNNEL_CONNECTION_FAILED" | "net::ERR_PROXY_CONNECTION_FAILED") => {
                 let reason = match self.reach().internet {
-                    Internet::Everywhere => "Only the public internet can be opened",
+                    Internet::ForAChild if hub_adult_sites::is_adult(address) => {
+                        return Err(BrowserError::Page(ONLY_FOR_ADULTS.into()));
+                    }
+                    Internet::Everywhere | Internet::ForAChild => "Only the public internet can be opened",
                     Internet::Only(_) => "It isn't allowed, or it isn't responding",
                 };
                 Err(BrowserError::Page(format!("This website can't be reached. {reason}")))

@@ -739,6 +739,14 @@ fn stale_rows(
     };
     rows.iter()
         .filter(|(_, row)| row.hovers.iter().any(|(id, was)| hovered(*id) != *was))
+        .inspect(|(_, row)| {
+            #[cfg(feature = "profiler")]
+            crate::fast::why::note_row(&row.views, || {
+                "the pointer came to something in it, or left it".into()
+            });
+            #[cfg(not(feature = "profiler"))]
+            let _ = row;
+        })
         .map(|(ix, _)| *ix)
         .collect()
 }
@@ -1155,6 +1163,15 @@ fn changed_rows(window: &Window, cx: &App, id: &GlobalElementId) -> BTreeSet<usi
         .rows
         .iter()
         .filter(|(_, row)| row_changed(window, cx, row, source.as_ref(), owner_writes.as_ref()))
+        .inspect(|(_, row)| {
+            #[cfg(feature = "profiler")]
+            crate::fast::why::note_row(&row.views, || {
+                let changed = cx.first_changed(&row.dependencies, window.inside_notified_view());
+                changed.unwrap_or_else(|| "something in it was notified, or scrolled".into())
+            });
+            #[cfg(not(feature = "profiler"))]
+            let _ = row;
+        })
         .map(|(ix, _)| *ix)
         .collect()
 }
@@ -2033,7 +2050,11 @@ pub(crate) fn begin_list(
     let viewport = window.content_mask().bounds.intersect(&bounds);
     let scroll_top = state.scroll_top(&state.logical_scroll_top());
     let scroll_offset = paint::snap_scroll_offset(window, point(px(0.), -scroll_top));
-    invalidate::note_list_at_end(window, &version, scrolled_to_end(state));
+    let stands = invalidate::ListStands {
+        at_end: scrolled_to_end(state),
+        first: state.logical_scroll_top().item_ix,
+    };
+    invalidate::note_list_stands(window, &version, stands);
     // A view rendering again and splicing its list moves its rows to other
     // indices: they are not only rendered again, but painted afresh.
     let item_count = state.items.summary().count;
@@ -3353,7 +3374,7 @@ pub(crate) fn end_paint_rows(window: &mut Window, cx: &mut App, id: Option<&Glob
         dependencies,
         views,
         handing,
-        has_paths: false,
+        replayed: false,
         overlay: Rc::from([]),
         view_layouts: Rc::default(),
         a11y: None,

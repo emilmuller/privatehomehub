@@ -1,4 +1,4 @@
-//! What somebody did with notices, in their private database.
+//! What somebody did with notices, which only they see.
 
 use hub_home::{Home, HomeConnection, Tables};
 use hub_protocol::notices::{Notice, NoticeKind, WantNotices};
@@ -8,7 +8,7 @@ use crate::{
     order::{Habit, Known},
 };
 
-static TABLES: Tables = Tables::new(
+pub static TABLES: Tables = Tables::new(
     || sqlx::migrate!(),
     "_notice_migrations",
     &[
@@ -28,9 +28,8 @@ pub struct Store(Home);
 impl Store {
     /// Gets the database ready. Cheap after the first time, so it is done for every request: going back to an old
     /// restore point can take the tables away while the hub runs.
-    pub async fn open(home: Home) -> Result<Self> {
-        TABLES.furnish(&home).await?;
-        Ok(Self(home))
+    pub fn new(home: Home) -> Self {
+        Self(home)
     }
 
     async fn connection(&self) -> Result<HomeConnection> {
@@ -64,7 +63,7 @@ impl Store {
     pub async fn wave_off(&self, notice: &Notice) -> Result<()> {
         sqlx::query(
             "insert into notices (id, kind, title, waved_off_at) values ($1, $2, $3, now())
-             on conflict (id) do update set title = excluded.title, waved_off_at = now()",
+             on conflict (seen_by, id) do update set title = excluded.title, waved_off_at = now()",
         )
         .bind(&notice.id)
         .bind(&notice.kind)
@@ -87,7 +86,7 @@ impl Store {
     pub async fn pressed(&self, notice: &Notice) -> Result<()> {
         sqlx::query(
             "insert into notices (id, kind, title, pressed_at) values ($1, $2, $3, now())
-             on conflict (id) do update set title = excluded.title, pressed_at = now()",
+             on conflict (seen_by, id) do update set title = excluded.title, pressed_at = now()",
         )
         .bind(&notice.id)
         .bind(&notice.kind)
@@ -127,7 +126,7 @@ impl Store {
     pub async fn want(&self, want: &WantNotices) -> Result<()> {
         sqlx::query(
             "insert into notice_kinds (kind, wanted, example) values ($1, $2, $3)
-             on conflict (kind) do update set wanted = excluded.wanted,
+             on conflict (seen_by, kind) do update set wanted = excluded.wanted,
                  example = coalesce(nullif(excluded.example, ''), notice_kinds.example)",
         )
         .bind(&want.kind)

@@ -234,9 +234,22 @@ impl Rights<'_> {
         self.me.role.is_in_charge() && self.person.removed.as_ref().is_some_and(is_time)
     }
 
+    /// Whether I can bring back their removed account. Another one that they have by now is removed for it.
+    pub fn restores_account(&self) -> bool {
+        let is_free = self.person.account.is_none() || self.removes_account();
+        self.me.role.is_in_charge() && self.person.removed.is_some() && is_free
+    }
+
+    /// Whether I can give them another account instead of the one that they can't sign in to. Whoever manages a child
+    /// chooses a new password for it.
+    pub fn replaces_account(&self) -> bool {
+        self.removes_account() && self.role() != Some(Role::Child)
+    }
+
     /// Whether there is anything to change about them.
     pub fn any(&self, now: Timestamp) -> bool {
-        self.decides() || self.decides_role() || self.removes_account() || self.deletes_account(now)
+        let about_removed = self.restores_account() || self.deletes_account(now);
+        self.decides() || self.decides_role() || self.removes_account() || about_removed
     }
 }
 

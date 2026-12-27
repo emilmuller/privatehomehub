@@ -5,6 +5,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use sha2::{Digest, Sha256};
+
+/// The migrations of the last public version, as `scripts/keep-migrations.sh` writes them down.
+const RELEASED: &str = "released-migrations.txt";
+
 fn main() {
     hub_stamp::stamp("homehub-server", "Private Home Hub, server", "../hub-desktop/windows/app.ico");
 
@@ -31,6 +36,13 @@ fn main() {
             );
         }
     }
+    println!("cargo:rerun-if-changed={RELEASED}");
+    if let Some(changed) = changed(&fs::read_to_string(RELEASED).expect("the list is there"), &files) {
+        panic!(
+            "{changed} was changed, renamed or removed, but homes that people have already ran it, and would refuse to \
+             start. Bring it back as it was, and add a new migration for the change",
+        );
+    }
     let mut hasher = DefaultHasher::new();
     files.hash(&mut hasher);
     println!("cargo:rustc-env=HUB_SHAPE_OF_DATA={:016x}", hasher.finish());
@@ -38,13 +50,15 @@ fn main() {
 }
 
 /// The assistant looks up in there how something works. While somebody develops, it reads the files themselves, so that not
-/// every change of any of them builds the hub again.
+/// every change of any of them builds the hub again. With `HOMEHUB_PACK_SOURCE`, a program that is built for another computer
+/// has it too.
 fn pack_the_source_code() {
     let var = |name: &str| env::var(name).unwrap_or_else(|_| panic!("cargo sets {name}"));
     let folder = PathBuf::from(var("CARGO_MANIFEST_DIR"));
     let root = folder.ancestors().nth(2).expect("this is one of the crates of the hub");
     let mut packed = Vec::new();
-    if var("PROFILE") == "release" {
+    println!("cargo:rerun-if-env-changed=HOMEHUB_PACK_SOURCE");
+    if var("PROFILE") == "release" || env::var_os("HOMEHUB_PACK_SOURCE").is_some() {
         for place in hub_source_code::places(root).expect("the folder is there") {
             println!("cargo:rerun-if-changed={}", place.display());
         }
@@ -54,6 +68,17 @@ fn pack_the_source_code() {
     }
     fs::write(Path::new(&var("OUT_DIR")).join("source-code.zst"), packed)
         .expect("the folder to build in can be written");
+}
+
+/// The first of the released migrations that isn't there any more as it was.
+fn changed<'a>(released: &'a str, files: &BTreeMap<PathBuf, Vec<u8>>) -> Option<&'a str> {
+    released.lines().filter_map(|line| line.split_once("  ")).find_map(|(print, name)| {
+        let file = files.get(Path::new(name.strip_prefix("crates/")?));
+        let is_same = file.is_some_and(|sql| {
+            Sha256::digest(sql).iter().map(|byte| format!("{byte:02x}")).collect::<String>() == print
+        });
+        (!is_same).then_some(name)
+    })
 }
 
 /// Migrations are files such as `0001_pets.sql`, or folders with them.

@@ -21,8 +21,8 @@ fn recovery_sheet(code: &NewCode, me: &Me) -> Sheet {
         me.hub.name
     );
     let steps = [
-        "Open Private Home Hub and choose your account, or enter your username.",
-        "Choose “Forgot your password?” and enter this code.",
+        "Open Private Home Hub. On a new device, do this at home, so that it finds your hub.",
+        "Choose your account or enter your username. Then choose “Forgot your password?” and enter this code.",
         "Choose a new password, and create a new code. Each code works only once.",
     ];
     let created = format!("Created on {}.", date(Timestamp::now()));

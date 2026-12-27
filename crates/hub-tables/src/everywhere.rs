@@ -1,7 +1,7 @@
-//! A table as somebody sees it: once, with the rows of everyone whose database they may read, and with who can see each.
+//! A table as somebody sees it: once, with the rows of every audience that they belong to, and with who can see each.
 //!
-//! The databases stay apart, and none of them learns about another. Each says how its rows compare, one of them puts them in
-//! one order, the way PostgreSQL does it, and then each hands over only the rows that are looked at.
+//! Each audience is asked with a login of its own, which meets only its rows. It says how they compare, one of them puts all
+//! in one order, the way PostgreSQL does it, and then each hands over only the rows that are looked at.
 //!
 //! A thing can have a row in several of them, such as a child who has an allergy that everyone at home knows about and a
 //! personal number that only the parents do. That is one row here too, see [`Shared`].
@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use futures::future::try_join_all;
-use hub_home::{Asking, Home, SOMEONE, sql};
+use hub_home::{Asking, Home, SOMEONE, is_nobodys};
 use hub_protocol::{
     Audience,
     tables::{MOST_TABLE_ROWS, TABLE_ROWS, TableCard, TableCell, TableColumn, TableRow, TableRows, TableView},
@@ -18,9 +18,11 @@ use sqlx::{AssertSqlSafe, Connection, Postgres, QueryBuilder, Transaction};
 use uuid::Uuid;
 
 use crate::{
-    Cells, LONGEST, Result, Rows, TableError, Things, connect, only, read,
+    Cells, Result, Rows, TableError, Things, connect, only, read,
     shape::{self, Order, Shape, quoted},
 };
+
+const ENTITIES: &str = "entities";
 
 /// Whoever may be asked, and what they have, the most people first.
 type Homes = [(Audience, Home)];
@@ -43,26 +45,42 @@ impl Things {
     }
 }
 
+/// Those in a table of the hub who are in the rooms of several audiences, because everyone knows them, or because they only
+/// stand in there for one whom others have added.
+fn in_several_places(table: &str) -> Option<String> {
+    match table {
+        ENTITIES => Some("select id from entities where kind in ('person', 'organization', 'assistant')".into()),
+        _ => SOMEONE.contains(&table).then(|| format!("select id from {table}")),
+    }
+}
+
 pub async fn tables(homes: &Homes) -> Result<Vec<TableCard>> {
     let lists = homes.iter().map(async |(_, home)| {
-        let mut connection = sql::connect(home, LONGEST, "UTC").await?;
+        let mut connection = connect(home, "UTC").await?;
         let cards = shape::cards(&mut connection, home).await?;
-        let known = SOMEONE.map(|table| format!("select '{table}' as tab, id from {table}")).join(" union all ");
+        // Whoever is known in several places is only counted once.
+        let known = [ENTITIES]
+            .iter()
+            .chain(&SOMEONE)
+            .filter_map(|table| Some(format!("select '{table}' as tab, id from ({}) k", in_several_places(table)?)));
+        let known = known.collect::<Vec<_>>().join(" union all ");
         let known: Vec<(String, Uuid)> = sqlx::query_as(AssertSqlSafe(known)).fetch_all(&mut *connection).await?;
         Ok::<_, TableError>((cards, known))
     });
     let mut all: Vec<TableCard> = Vec::new();
     let mut everybody = HashSet::new();
     for ((of, _), (cards, known)) in homes.iter().zip(try_join_all(lists).await?) {
-        // Here somebody may only stand in for one in a database that comes before this one.
-        let new: Vec<String> =
-            known.into_iter().filter(|(_, id)| everybody.insert(*id)).map(|(table, _)| table).collect();
+        let twice: Vec<String> =
+            known.into_iter().filter(|one| !everybody.insert(one.clone())).map(|(table, _)| table).collect();
         for mut card in cards {
-            if SOMEONE.contains(&card.name.as_str()) {
-                card.rows = new.iter().filter(|table| **table == card.name).count() as u64;
+            let is_nobodys = is_nobodys(&card.name);
+            if is_nobodys && all.iter().any(|known| known.name == card.name) {
+                continue;
             }
-            // Every database has the tables of the hub, so an empty one says nothing about who uses it.
-            if !card.is_from_hub || card.rows > 0 {
+            let twice = twice.iter().filter(|table| **table == card.name).count();
+            card.rows = card.rows.saturating_sub(twice as u64);
+            // Everybody has the tables of the hub, so an empty one says nothing about who uses it.
+            if !is_nobodys && (!card.is_from_hub || card.rows > 0) {
                 card.seen_by.push(*of);
             }
             match all.iter_mut().find(|known| known.name == card.name) {
@@ -82,6 +100,8 @@ pub async fn tables(homes: &Homes) -> Result<Vec<TableCard>> {
 }
 
 pub async fn table(homes: &Homes, name: &str, view: &TableView, zone: &str) -> Result<TableRows> {
+    // Whoever looks at that sees the same rows.
+    let homes = if is_nobodys(name) { &homes[..homes.len().min(1)] } else { homes };
     let found = homes.iter().map(async |(of, home)| {
         let mut connection = connect(home, zone).await?;
         match shape::of(&mut connection, home, name).await {
@@ -110,7 +130,10 @@ pub async fn table(homes: &Homes, name: &str, view: &TableView, zone: &str) -> R
     let own: Vec<(Audience, u64)> = parts.iter().zip(&wanted.shared.twice).map(own).collect();
     let about = parts.iter().map(|part| &part.shape.card.about).find(|about| !about.is_empty());
     let card = TableCard {
-        seen_by: own.iter().filter(|(_, rows)| !is_from_hub || *rows > 0).map(|(of, _)| *of).collect(),
+        seen_by: match is_nobodys(name) {
+            true => Vec::new(),
+            false => own.iter().filter(|(_, rows)| !is_from_hub || *rows > 0).map(|(of, _)| *of).collect(),
+        },
         about: about.cloned().unwrap_or_default(),
         rows: own.iter().map(|(_, rows)| rows).sum(),
         ..first.card.clone()
@@ -123,7 +146,7 @@ pub async fn table(homes: &Homes, name: &str, view: &TableView, zone: &str) -> R
     Ok(TableRows { card, columns, rows, count, can_change, can_add_columns, is_about_things, of })
 }
 
-/// The table in one database.
+/// The table as one audience sees it.
 struct Part<'a> {
     of: Audience,
     tx: Transaction<'a, Postgres>,
@@ -163,7 +186,7 @@ impl Wanted<'_> {
         self.view.find.trim().is_empty() && self.shared.things.is_empty()
     }
 
-    /// The condition for those that only one database has.
+    /// The condition for those that only one audience has.
     fn only(&self, query: &mut QueryBuilder<Postgres>, shape: &Shape) {
         query.push(" where true");
         if !self.view.find.trim().is_empty() {
@@ -176,7 +199,7 @@ impl Wanted<'_> {
     }
 }
 
-/// The things that several of the databases say something about, and the order of all rows.
+/// The things that several audiences say something about, and the order of all rows.
 struct Shared {
     things: Vec<Thing>,
     /// How many rows each part has for something that is from another one.
@@ -198,18 +221,18 @@ impl Shared {
     async fn among(parts: &mut [Part<'_>], view: &TableView) -> Result<Self> {
         let shapes: Vec<&Shape> = parts.iter().map(|part| part.shape).collect();
         let mut shared = Self { things: Vec::new(), twice: vec![0; parts.len()], order: Order::of(&shapes, view) };
-        if parts.len() < 2 || !shapes[0].has_things() {
+        if parts.len() < 2 || !shapes[0].has_things() && in_several_places(&shapes[0].card.name).is_none() {
             return Ok(shared);
         }
         // Somebody can stand in for one who is somewhere else, and what somebody has added to a thing is where they keep it.
-        // Anything else in a table of the hub is in one database only.
+        // Anything else in a table of the hub is there for one audience only.
         let mut ids = BTreeSet::new();
         for part in &mut parts[1..] {
             let card = &part.shape.card;
             let details = part.shape.details.as_ref().filter(|details| details.is_there).map(|details| &details.table);
-            let own = (SOMEONE.contains(&card.name.as_str()) || !card.is_from_hub).then_some(&card.name);
-            let from: Vec<String> =
-                details.into_iter().chain(own).map(|table| format!("select id from {}", quoted(table))).collect();
+            let own = (!card.is_from_hub).then_some(&card.name);
+            let own = details.into_iter().chain(own).map(|table| format!("select id from {}", quoted(table)));
+            let from: Vec<String> = own.chain(in_several_places(&card.name)).collect();
             if !from.is_empty() {
                 let query = sqlx::query_scalar::<_, Uuid>(AssertSqlSafe(from.join(" union ")));
                 ids.extend(query.fetch_all(&mut *part.tx).await?);
@@ -256,7 +279,7 @@ impl Shared {
     }
 }
 
-/// What one database says about a thing.
+/// What one audience says about a thing.
 struct Said {
     /// Whether it has a row in the table itself.
     is_here: bool,
@@ -379,7 +402,7 @@ async fn rows(
         let cells = columns.iter().map(|column| {
             let mut said = said(column).into_iter();
             let first = said.next().unwrap_or_default();
-            // Every database repeats what the hub knows about it, such as its name.
+            // Every audience repeats what the hub knows about it, such as its name.
             let others = said.filter(|cell| column.shown.is_own && cell.is != first.is).collect();
             TableCell { others, ..first }
         });

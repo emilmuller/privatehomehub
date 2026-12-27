@@ -33,10 +33,15 @@ pub(crate) async fn in_the_way(account: &Account, talk: &Conversation, note: &st
         return Ok(Some(found));
     }
     let (job, title) = ("whether a note is private", "Checked that a note about a website says nothing private");
-    let asks = Asks::among(asked(note), &["private", "fine"]).after(&TRIAL);
-    let answer = chat::ask_beside(account, talk, job, title, IS_IT_PRIVATE, asks).await?;
+    let (system, asks) = question(note);
+    let answer = chat::ask_beside(account, talk, job, title, system, asks).await?;
     let is_fine = answer.trim_matches(|c: char| !c.is_alphabetic()) == "fine";
     Ok((!is_fine).then(|| "it says something about a person, and not only how the site works".into()))
+}
+
+/// With the instructions for whoever answers.
+pub(crate) fn question(note: &str) -> (&'static str, Asks) {
+    (IS_IT_PRIVATE, Asks::among(asked(note), &["private", "fine"]).after(&TRIAL))
 }
 
 fn asked(note: &str) -> String {
