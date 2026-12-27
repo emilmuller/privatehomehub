@@ -10,3 +10,4 @@
 15:58:22 did 7-find.ps1: 0
 15:58:49 did 8-file.ps1: 0
 15:59:05 did 9-add.ps1: 0
+15:59:24 did 10-open.ps1: 0
