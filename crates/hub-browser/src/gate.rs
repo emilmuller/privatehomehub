@@ -24,9 +24,28 @@ const LONGEST_HEAD: usize = 64 * 1024;
 /// How far pages may reach. Other devices at home are never part of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reach {
-    /// Programs that run on this very computer, for somebody who is making a website on it.
-    pub this_computer: bool,
+    pub this_computer: ThisComputer,
     pub internet: Internet,
+}
+
+/// Which programs on this very computer pages may reach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThisComputer {
+    Nothing,
+    /// Only what listens on this port, such as made-up websites. For the AI they are like any other website.
+    Port(u16),
+    /// All of them, for somebody who is making a website on it.
+    Everything,
+}
+
+impl ThisComputer {
+    fn allows(self, port: u16) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Port(only) => port == only,
+            Self::Everything => true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,7 +57,7 @@ pub enum Internet {
 
 impl Reach {
     /// Everything on the public internet, and nothing at home.
-    pub const PUBLIC: Self = Self { this_computer: false, internet: Internet::Everywhere };
+    pub const PUBLIC: Self = Self { this_computer: ThisComputer::Nothing, internet: Internet::Everywhere };
 
     fn allows(&self, host: &str) -> bool {
         match &self.internet {
@@ -169,7 +188,7 @@ async fn connect(url: &Url, rules: &Mutex<Rules>) -> Result<TcpStream, String> {
     let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']);
     let port = url.port_or_known_default().unwrap_or(80);
     let reach = rules.lock().reach.clone();
-    if reach.this_computer && is_this_computer(host) {
+    if reach.this_computer.allows(port) && is_this_computer(host) {
         // Some programs only listen on one of the two.
         let both =
             [SocketAddr::from((Ipv4Addr::LOCALHOST, port)), SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port))];
@@ -192,4 +211,27 @@ async fn connect(url: &Url, rules: &Mutex<Rules>) -> Result<TcpStream, String> {
 async fn refuse(mut browser: TcpStream, status: &str, why: &str) -> io::Result<()> {
     let head = format!("HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n");
     browser.write_all(format!("{head}Content-Length: {}\r\n\r\n{why}", why.len()).as_bytes()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn one_port_of_this_computer_is_not_all_of_it() {
+        let made_up = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let private = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = made_up.local_addr().unwrap().port();
+        let reaches = async |this_computer, host: &str, of: &TcpListener| {
+            let url = format!("http://{host}:{}/", of.local_addr().unwrap().port()).parse().unwrap();
+            let reach = Reach { this_computer, internet: Internet::Only(Vec::new()) };
+            connect(&url, &Mutex::new(Rules { reach, refused: Vec::new() })).await.is_ok()
+        };
+        for host in ["clinic.localhost", "localhost", "127.0.0.1"] {
+            assert!(reaches(ThisComputer::Port(port), host, &made_up).await, "{host}");
+            assert!(!reaches(ThisComputer::Port(port), host, &private).await, "{host}");
+            assert!(reaches(ThisComputer::Everything, host, &private).await, "{host}");
+            assert!(!reaches(ThisComputer::Nothing, host, &made_up).await, "{host}");
+        }
+    }
 }

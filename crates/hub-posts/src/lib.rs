@@ -283,7 +283,7 @@ fn checked(text: &str) -> Result<String> {
 impl Posts {
     pub async fn open(setup: Setup) -> anyhow::Result<Self> {
         let Setup { pool, home, private_homes, homes, files, index, live, is_read, ask, tell } = setup;
-        sqlx::migrate!().run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!(), &pool).await?;
         let said = Books::open(pool.clone(), homes.clone(), live.clone(), POSTS).await?;
         Ok(Self(Arc::new(Inner {
             pool,

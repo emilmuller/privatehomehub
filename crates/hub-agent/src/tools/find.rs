@@ -126,7 +126,11 @@ impl Job for Search {
         }
         let seen = input.after + finds.finds.len() as u32;
         if finds.finds.is_empty() {
-            text += if input.after == 0 { "No results." } else { "No more results." };
+            text += match input.after {
+                0 if work.is_tidying() => "No results.",
+                0 => "No results. For how something is done in this app, open source_code with find.",
+                _ => "No more results.",
+            };
         } else if is_elsewhere && finds.total > seen {
             text += &format!("\n[{} more. Search without kinds to see them.]", finds.total - seen);
         } else if finds.total > seen {

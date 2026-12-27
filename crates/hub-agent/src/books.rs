@@ -696,7 +696,7 @@ async fn letters(from: impl PgExecutor<'_>, talk: Uuid) -> Result<Vec<Letter>> {
 impl Books {
     pub async fn open(database: &AccountDatabase<'_>) -> anyhow::Result<Self> {
         let pool = database.pool();
-        sqlx::migrate!().run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!(), &pool).await?;
         sqlx::raw_sql(hub_postgres::trash::TABLES).execute(&pool).await?;
         Ok(Self { pool })
     }

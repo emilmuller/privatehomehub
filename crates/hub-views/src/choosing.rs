@@ -65,6 +65,19 @@ impl<'a> Everyone<'a> {
         }
     }
 
+    /// Those who see what is for `now`, but not what is for these: “Alice and Emma”.
+    pub fn left_out(&self, now: Audience, chosen: &Chosen) -> Option<String> {
+        let still = chosen.circle(self.me, self.circles).people;
+        let sees = |person: &Uuid| match now {
+            Audience::Home => true,
+            Audience::Private => false,
+            Audience::Circle(id) => self.circles.iter().any(|one| one.id == id && one.people.contains(person)),
+        };
+        let out = self.people.iter().filter(|(id, _)| sees(id) && !still.contains(id));
+        let names: Vec<_> = out.map(|(_, name)| first_name(name)).collect();
+        (!names.is_empty()).then(|| listed(names))
+    }
+
     /// Those whom one of the groups leaves out on purpose, but who see it for another reason: “Rose isn't in “Rose's
     /// birthday”, but can see this as a member of Family.”
     ///
@@ -137,6 +150,10 @@ mod tests {
             ("Parents and Leo".into(), "You and Rose".into())
         );
         assert_eq!(all.visible_to(&parents_and_leo), "Visible to: You, Kari and Leo. Hidden from Rose.");
+        let parents_and_leo_now = Audience::Circle(ID(14));
+        assert_eq!(all.left_out(parents_and_leo_now, &chosen(&[12], &[])), None, "all three are in this one as well");
+        assert_eq!(all.left_out(parents_and_leo_now, &chosen(&[], &[4])).unwrap(), "Kari and Leo");
+        assert_eq!(all.left_out(Audience::Private, &chosen(&[], &[4])), None);
         assert_eq!(all.visible_later(&parents_and_leo).unwrap(), "People who join Parents later can see it too.");
         assert_eq!(all.comes_with(ID(2), &parents_and_leo).unwrap(), "Parents");
         assert_eq!((all.comes_with(ID(3), &parents_and_leo), all.visible_anyway(&parents_and_leo)), (None, None));

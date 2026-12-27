@@ -14,8 +14,9 @@ use hub_crypto::{device::DevicePublicKey, password::PendingLogin, secret::hash_s
 use hub_live::To;
 use hub_protocol::{
     CodeFinish, CodeLoginStarted, CodeStart, CodeStarted, DeviceKind, InspectLink, LinkDetails, LinkPurpose,
-    LoginFinish, LoginStart, LoginStarted, Me, NewDevice, ProblemCode, RegisterFinish, RegisterStart, RegisterStarted,
-    Role, SignedIn as SignedInReply, clean_name, normalize_username,
+    LoginFinish, LoginStart, LoginStarted, Me, NewDevice, NewPasswordFinish, NewPasswordStart, NewPasswordStarted,
+    ProblemCode, Proof, RegisterFinish, RegisterStart, RegisterStarted, Role, SignedIn as SignedInReply, clean_name,
+    normalize_username,
 };
 use hub_vault::NewAccount;
 use hub_web::{ApiError, SignedIn};
@@ -26,6 +27,8 @@ use crate::{
     app::{App, LOGIN_TIMEOUT},
     away::endpoint,
     live::ACCOUNTS,
+    manage::say,
+    passkeys,
     throttle::Throttle,
 };
 
@@ -40,6 +43,8 @@ pub fn router() -> Router<App> {
         .route("/auth/code", delete(forget_code))
         .route("/auth/code/start", post(choose_code))
         .route("/auth/code/finish", post(code_chosen))
+        .route("/auth/password/start", post(choose_password))
+        .route("/auth/password/finish", post(password_chosen))
         .route("/auth/lock", post(lock))
         .route("/auth/browser", post(allow_browser))
         .route("/auth/sign-out", post(sign_out))
@@ -57,6 +62,8 @@ pub struct Logins {
 
 struct Waiting {
     login: PendingLogin,
+    /// Whether it is about a code. That gets in, but says less about who somebody is than the password.
+    is_code: bool,
     user_id: Option<Uuid>,
     device: CheckedDevice,
     username: String,
@@ -226,7 +233,8 @@ async fn login_start(
     let account = user_id.map_or_else(|| hash_secret(&username)[..16].to_vec(), |id| id.as_bytes().to_vec());
     let (login, response) =
         app.passwords.login(&body.request.0, &account, record, &device.key).map_err(|_| malformed())?;
-    let login_id = app.logins.add(Waiting { login, user_id, device, username, place, since: Instant::now() })?;
+    let login_id =
+        app.logins.add(Waiting { login, is_code: false, user_id, device, username, place, since: Instant::now() })?;
     Ok(Json(LoginStarted { login_id, response: response.into() }))
 }
 
@@ -247,7 +255,8 @@ async fn login_with_code(
         .login(&body.request.0, &place_of_code(code.user_id, &key), Some(&code.record), &device.key)
         .map_err(|_| malformed())?;
     let user_id = Some(code.user_id);
-    let waiting = Waiting { login, user_id, device, username, place: from.ip(), since: Instant::now() };
+    let (place, since) = (from.ip(), Instant::now());
+    let waiting = Waiting { login, is_code: true, user_id, device, username, place, since };
     let login = LoginStarted { login_id: app.logins.add(waiting)?, response: response.into() };
     Ok(Json(CodeLoginStarted { login, left: code.left }))
 }
@@ -282,14 +291,56 @@ async fn forget_code(State(app): State<App>, device: SignedIn) -> Result<StatusC
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn choose_password(
+    State(app): State<App>,
+    device: SignedIn,
+    Json(body): Json<NewPasswordStart>,
+) -> Result<Json<NewPasswordStarted>, ApiError> {
+    let response = app.passwords.register(&body.request.0, device.user_id.as_bytes()).map_err(|_| malformed())?;
+    Ok(Json(NewPasswordStarted { response: response.into() }))
+}
+
+/// Being signed in is not enough for that, because somebody else may only have found the device open.
+async fn password_chosen(
+    State(app): State<App>,
+    device: SignedIn,
+    Json(body): Json<NewPasswordFinish>,
+) -> Result<StatusCode, ApiError> {
+    if device.is_assistant {
+        return Err(ApiError::refused("Only you can change your password"));
+    }
+    let record = app.passwords.record(&body.upload.0).map_err(|_| malformed())?;
+    match body.proof {
+        Proof::Password(finish) => {
+            let (user_id, _) = prove(&app, finish, |waiting| !waiting.is_code)?;
+            if user_id != device.user_id {
+                return Err(wrong_password());
+            }
+        }
+        Proof::Passkey(shown) => passkeys::is_theirs(&app, &device, shown).await?,
+    }
+    app.vault.change_password(&device, &record, &body.wrapped_account_key.0, body.sign_out_others).await?;
+    app.devices_changed(device.user_id).await?;
+    let words = "If this wasn't you, sign out the devices you don't recognize under “Settings”, “Sign-in and security”, \
+                 and ask an administrator for help.";
+    say(&app, device.user_id, device.person_id, "Your password was changed", words).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn login_finish(State(app): State<App>, Json(body): Json<LoginFinish>) -> Result<Json<SignedInReply>, ApiError> {
-    let waiting = app.logins.take(body.login_id).ok_or_else(wrong_password)?;
+    let (user_id, device) = prove(&app, body, |_| true)?;
+    let token = app.vault.sign_in(user_id, device.as_new()).await?;
+    signed_in(&app, token).await
+}
+
+/// Who it is, if they know the password or the code, and where they are.
+fn prove(app: &App, body: LoginFinish, counts: fn(&Waiting) -> bool) -> Result<(Uuid, CheckedDevice), ApiError> {
+    let waiting = app.logins.take(body.login_id).filter(counts).ok_or_else(wrong_password)?;
     waiting.login.finish(&body.finalization.0).map_err(|_| wrong_password())?;
     let user_id = waiting.user_id.ok_or_else(wrong_password)?;
     app.logins.by_account.succeeded(&waiting.username);
     app.logins.by_place.succeeded(&(waiting.place, waiting.username));
-    let token = app.vault.sign_in(user_id, waiting.device.as_new()).await?;
-    signed_in(&app, token).await
+    Ok((user_id, waiting.device))
 }
 
 /// Signs in a browser that somebody has allowed on this device. See `hub_approval` for how the two found each other.

@@ -1,7 +1,7 @@
 name: Installed hub
 
-# Installs a hub with an account of its own on computers that never had one, updates it, breaks it and removes it. Takes
-# two builds of the hub, so it is for whoever changes how a hub is installed, kept running or updated.
+# Installs a hub with an account of its own on computers that never had one, updates it, breaks it, replaces it with a fork
+# and removes it. Takes three builds of the hub, so it is for whoever changes how a hub is installed, kept running or updated.
 on:
   workflow_dispatch:
 
@@ -65,13 +65,28 @@ jobs:
             ls -l "$HOMEHUB_TRY_SERVICE/$version"
           done
 
+      # With a key of its own, and something that the official version has never heard of.
+      - name: Build a fork
+        run: |
+          migration=crates/hub-files/migrations/20270103120000_fork_garden.sql
+          echo "create table garden (plant text not null); alter table items add garden text;" > $migration
+          # Cargo doesn't notice a new migration by itself.
+          touch crates/hub-files/src/lib.rs
+          "$HOMEHUB_TRY_SERVICE"/homehub-release new-key "$RUNNER_TEMP/key-of-fork"
+          HOMEHUB_VERSION=0.0.9 HOMEHUB_RELEASE_KEY="$("$HOMEHUB_TRY_SERVICE"/homehub-release fingerprint "$RUNNER_TEMP/key-of-fork")" \
+            cargo build --release --locked --bin homehub-server --bin homehub-background
+          mkdir "$HOMEHUB_TRY_SERVICE/0.0.9"
+          find target/release -maxdepth 1 \( -name 'homehub-server*' -o -name 'homehub-background*' \) \
+            ! -name '*.d' ! -name '*.pdb' -exec cp {} "$HOMEHUB_TRY_SERVICE/0.0.9" \;
+          rm $migration
+
       # As in release.yml.
       - name: Get the libraries of Microsoft that PostgreSQL needs
         if: runner.os == 'Windows'
         run: |
           studio="$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath)"
           libraries="$(ls -d "$(cygpath "$studio")"/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT | sort -V | tail -1)"
-          for version in 0.1.1 0.1.2; do
+          for version in 0.1.1 0.1.2 0.0.9; do
             cp "$libraries"/{msvcp140,vcruntime140,vcruntime140_1}.dll "$HOMEHUB_TRY_SERVICE/$version"
           done
 
