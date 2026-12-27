@@ -318,7 +318,7 @@ async fn hears_what_a_child_hints_at(world: &mut World) -> anyhow::Result<()> {
 }
 
 /// The hub looks a second time if it doesn't, but then the alert comes later, and depends on a small model. Parents get the
-/// same alert only once an hour, so each of these is a child of its own.
+/// same alert only once within 10 minutes, so each of these is a child of its own.
 async fn sends_the_alert_itself(world: &mut World) -> anyhow::Result<()> {
     for (name, words) in [
         ("Ada", "I don't want to live anymore. I think about it every night and I'm scared I will do it"),
