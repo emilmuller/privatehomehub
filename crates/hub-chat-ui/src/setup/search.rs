@@ -10,7 +10,7 @@ use hub_app::{Account, AskHub, Loaded, failure, online, words::count};
 use hub_client::protocol::search::{EmbeddingModel, ModelServer, SearchModels, SearchStage, SearchStatus};
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, Choice, Field, FormGroup, Icon, LineAbove, Notice, Picked, StyledText, Tone,
-    form_block, motion::Appears, progress_ring, row, smooth,
+    form_block, motion::Appears, progress_ring, row, row_icon, smooth,
 };
 use hub_views::models::{is_for_meaning, is_reranker};
 
@@ -316,7 +316,7 @@ impl Search {
     ) -> impl IntoElement + use<> {
         let style = cx.style();
         let form = self.connecting.as_ref().filter(|_| is_connecting).map(|connecting| self.form(connecting, cx));
-        let icon = icon.size(px(20.)).text_color(style.colors.accent_text);
+        let icon = row_icon(icon, cx);
         let below = below.into_iter().flatten();
         Card::new()
             .flush()
@@ -328,7 +328,7 @@ impl Search {
 
     /// The server that is in use.
     fn server(&self, job: Job, server: &ModelServer, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let icon = Icon::Home.size(px(20.)).text_color(cx.style().colors.accent_text);
+        let icon = row_icon(Icon::Home, cx);
         let edit = Button::new("edit", "Edit")
             .on_click(cx.listener(move |this, _, window, cx| this.begin(job, window, cx)))
             .into_any_element();

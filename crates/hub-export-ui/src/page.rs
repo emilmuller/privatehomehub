@@ -3,7 +3,8 @@ use gpui_kit::{AnyElement, Context, Entity, Pixels, Window, div, px, relative};
 use hub_app::keep;
 use hub_export::{Outcome, Progress};
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, Icon, Notice, StyledText, Tone, on_off, page, progress_ring, row, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, Icon, Notice, StyledText, Tone, on_off, page, progress_ring, row, row_icon,
+    smooth,
 };
 use std::path::Path;
 
@@ -42,7 +43,7 @@ impl Page {
         let style = cx.style();
         let shared = self.exporter.read(cx).shared;
         let rows = WHAT.into_iter().enumerate().map(|(index, (icon, name, how))| {
-            let front = icon.size(px(24.)).text_color(style.colors.accent_text);
+            let front = row_icon(icon, cx);
             row(front, name, how, Vec::new(), index == 0, cx)
         });
         let rows: Vec<_> = rows.collect();
@@ -54,7 +55,7 @@ impl Page {
             });
         });
         let everyone = row(
-            Icon::People.size(px(24.)).text_color(style.colors.accent_text),
+            row_icon(Icon::People, cx),
             "Include what everyone at home shares",
             "Otherwise only what's private to you",
             vec![turn.into_any_element()],

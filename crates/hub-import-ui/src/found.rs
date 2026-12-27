@@ -6,8 +6,8 @@ use hub_app::words;
 use hub_client::protocol::Audience;
 use hub_import::{Chat, Choices, Data, Found, Unreadable};
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Icon, Kind, Notice, Picked, StyledText, Tone, motion::Appears, row, smooth,
-    switch,
+    ActiveStyle, Button, Card, Choice, Icon, Kind, Notice, Picked, StyledText, Tone, motion::Appears, row, row_icon,
+    smooth, switch,
 };
 
 use crate::importer::{Importer, ask};
@@ -129,7 +129,7 @@ impl Rows<'_> {
             };
             controls.push(switch(("take", index), "", on, self.cx, turn).into_any_element());
         }
-        let front = icon.size(px(24.)).text_color(self.cx.style().colors.accent_text);
+        let front = row_icon(icon, cx);
         self.all.push(row(front, name, text, controls, index == 0, self.cx).into_any_element());
     }
 }

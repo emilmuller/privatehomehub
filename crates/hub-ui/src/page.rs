@@ -240,6 +240,13 @@ pub fn row(
     row_of(front, title.into(), text.into(), None, actions, first, cx)
 }
 
+/// What stands in front of a [`row`] that is about a thing and not about somebody. The color stays free for what needs
+/// attention.
+pub fn row_icon(icon: Icon, cx: &App) -> Div {
+    let icon = icon.size(px(20.)).text_color(cx.style().colors.text_secondary);
+    div().flex().flex_none().justify_center().w(px(24.)).child(icon)
+}
+
 /// The same for a text that others have written and that can be of any length. Two lines of it are enough to recognise it.
 pub fn short_row(
     front: impl IntoElement,

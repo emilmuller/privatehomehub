@@ -10,7 +10,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Field, FormGroup, Icon, LongField, Notice, Tone, close_dialog, dialog_buttons,
-    dialog_content, empty_page, open_dialog, row, smooth,
+    dialog_content, empty_page, open_dialog, row, row_icon, smooth,
 };
 use uuid::Uuid;
 
@@ -75,7 +75,7 @@ impl Render for Templates {
                 });
                 let delete = Button::icon_only(("delete-template", index), Icon::Delete, "Delete")
                     .on_click(move |_, _, cx| drop(this.update(cx, |this, cx| this.remove(gone.clone(), cx))));
-                let front = Icon::Notes.size(px(20.)).text_color(cx.style().colors.accent_text);
+                let front = row_icon(Icon::Notes, cx);
                 let actions = vec![edit.into_any_element(), delete.into_any_element()];
                 row(front, template.content.name.clone(), beginning, actions, index == 0, cx)
             });

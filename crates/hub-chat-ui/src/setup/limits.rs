@@ -3,7 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, ElementId, div, px};
 use hub_client::protocol::ai::AiSettings;
-use hub_ui::{ActiveStyle, Avatar, Card, Choice, Icon, Picked, StyledText, row, section};
+use hub_ui::{ActiveStyle, Avatar, Card, Choice, Icon, Picked, StyledText, row, row_icon, section};
 use hub_views::models::costs::{ALLOWANCES, LIMITS, costs, what_for};
 
 use super::{Place, Setup};
@@ -132,7 +132,7 @@ impl Setup {
                 this.change(|settings| settings.daily_tokens = Some(ALLOWANCES[index].0), cx);
             });
         });
-        let icon = Icon::Clock.size(px(20.)).text_color(cx.style().colors.accent_text);
+        let icon = row_icon(Icon::Clock, cx);
         let words = "Daily limit per person for tasks and suggestions. Chatting doesn't count.";
         Card::new().flush().child(row(icon, "Background usage", words, vec![choice.into_any_element()], true, cx))
     }

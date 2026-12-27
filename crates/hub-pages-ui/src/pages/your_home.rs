@@ -6,7 +6,9 @@ use hub_client::{
     Error,
     protocol::{AWAY, Audience, FromAnywhere, HubKey, RemoteAccess, StartByItself, clean_name},
 };
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, on_off, page, row, smooth, wide};
+use hub_ui::{
+    ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, on_off, page, row, row_icon, smooth, wide,
+};
 
 use super::relay::relay;
 use crate::device::device;
@@ -98,7 +100,7 @@ impl YourHome {
         let style = cx.style();
         let me = cx.global::<Account>().me.clone();
         let is_in_charge = me.role.is_in_charge();
-        let front = |icon: Icon| icon.size(px(24.)).text_color(style.colors.text_secondary);
+        let front = |icon: Icon| row_icon(icon, cx);
         let name = if is_in_charge {
             let save = (self.new_name(cx).is_some() || self.saving).then(|| {
                 let save = Button::new("rename", "Save").primary().busy(self.saving);
@@ -150,14 +152,7 @@ impl YourHome {
              the connection is end-to-end encrypted."
         };
         let pick = on_off("from-anywhere", "Remote access", on, cx, move |on, window, cx| turn(&on, window, cx));
-        row(
-            Icon::Globe.size(px(24.)).text_color(cx.style().colors.text_secondary),
-            "Remote access",
-            words,
-            vec![pick.into_any_element()],
-            false,
-            cx,
-        )
+        row(row_icon(Icon::Globe, cx), "Remote access", words, vec![pick.into_any_element()], false, cx)
     }
 
     /// Whether people get in with a browser on any computer.
@@ -181,7 +176,7 @@ impl YourHome {
         let pick =
             on_off("in-browsers", "Browser access", who.browsers, cx, move |on, window, cx| turn(&on, window, cx));
         row(
-            Icon::Globe.size(px(24.)).text_color(cx.style().colors.text_secondary),
+            row_icon(Icon::Globe, cx),
             "Browser access",
             words,
             copy.into_iter().chain([pick.into_any_element()]).collect(),
@@ -221,14 +216,7 @@ impl YourHome {
             "The hub starts when you sign in to the computer it runs on."
         };
         let pick = on_off("starts", "Start with the computer", on, cx, move |on, window, cx| turn(&on, window, cx));
-        row(
-            Icon::Power.size(px(24.)).text_color(cx.style().colors.text_secondary),
-            "Start with the computer",
-            words,
-            vec![pick.into_any_element()],
-            false,
-            cx,
-        )
+        row(row_icon(Icon::Power, cx), "Start with the computer", words, vec![pick.into_any_element()], false, cx)
     }
 
     /// Only the computer itself can change this, and it asks for an administrator.
@@ -271,14 +259,7 @@ impl YourHome {
             this.change(async move { session.allow_weather(allowed).await }, cx);
         });
         let pick = on_off("weather", "Weather", outside.allowed, cx, move |on, window, cx| allow(&on, window, cx));
-        row(
-            Icon::Cloud.size(px(24.)).text_color(style.colors.text_secondary),
-            "Weather",
-            words,
-            vec![pick.into_any_element()],
-            false,
-            cx,
-        )
+        row(row_icon(Icon::Cloud, cx), "Weather", words, vec![pick.into_any_element()], false, cx)
     }
 }
 

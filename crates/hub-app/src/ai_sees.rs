@@ -8,7 +8,7 @@ use hub_client::{
     Session,
     protocol::ai::{AiMaySee, AiSees, LetAiSee},
 };
-use hub_ui::{ActiveStyle, Button, Card, Icon, offer, on_off, row, smooth};
+use hub_ui::{ActiveStyle, Button, Card, Icon, offer, on_off, row, row_icon, smooth};
 use hub_views::{
     ai_sees::{MaySee, about, asked, names, place, question},
     models::picker::Place,
@@ -147,7 +147,7 @@ impl AiSeesRows {
     fn row(&self, at: usize, is_first: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let these: Vec<&AiMaySee> = self.answers.all().filter(|one| place(one.space) == at).collect();
         let MaySee { one, on, words } = MaySee::of(self.answers.what, at, &these)?;
-        let icon = seen_by_icon(one.space).size(px(20.)).text_color(cx.style().colors.accent_text);
+        let icon = row_icon(seen_by_icon(one.space), cx);
         let title = names(self.answers.what)[at];
         let mut actions = vec![self.models[at].clone().into_any_element()];
         if one.yours {

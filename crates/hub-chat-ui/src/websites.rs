@@ -15,7 +15,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Choice, FormGroup, Icon, Kind, Notice, Picked, Tone, close_dialog, dialog_buttons,
-    form_row, open_dialog, row, section, smooth, switch,
+    form_row, open_dialog, row, row_icon, section, smooth, switch,
 };
 use hub_views::{models::where_it_runs, search::is_address};
 use uuid::Uuid;
@@ -81,7 +81,7 @@ impl Websites {
                 let remove = Button::new(("remove", index), "Sign out")
                     .kind(Kind::Subtle)
                     .on_click(cx.listener(move |this, _, _, cx| this.remove(id, cx)));
-                let front = Icon::Globe.size(px(20.)).text_color(c.accent_text);
+                let front = row_icon(Icon::Globe, cx);
                 let facts = [
                     Fact::new(Icon::Assistant, "Your assistant can use this website as you."),
                     Fact::new(Icon::Key, "Your assistant never sees your password."),

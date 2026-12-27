@@ -7,7 +7,7 @@ use hub_files_ui::show_only;
 use hub_import::{GUIDES, Guide, Outcome, Progress, State};
 use hub_ui::{
     ActiveStyle, AppIcon, Button, Card, Icon, Kind, Notice, StyledText, Tone, motion::Appears, page, paper,
-    progress_ring, row, section, smooth,
+    progress_ring, row, row_icon, section, smooth,
 };
 use uuid::Uuid;
 
@@ -99,7 +99,7 @@ impl Bring {
         let immich = Button::new("immich", "Connect").on_click(|_, _, cx| go_to_and(CONNECTIONS, connect::ask, cx));
         let immich = (Icon::Server, "Immich", "Import your library and keep new photos in sync", immich);
         let rows = guides.chain([immich]).enumerate().map(|(index, (icon, name, brings, open))| {
-            let front = icon.size(px(20.)).text_color(style.colors.accent_text);
+            let front = row_icon(icon, cx);
             row(front, name, brings, vec![open.into_any_element()], index == 0, cx)
         });
         let rows: Vec<_> = rows.collect();

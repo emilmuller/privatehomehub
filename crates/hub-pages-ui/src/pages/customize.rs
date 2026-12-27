@@ -16,7 +16,7 @@ use hub_elements_ui::{Gallery, Half, Screens, ask_for_change, ask_to_remove};
 use hub_features_ui::Requests;
 use hub_ui::{
     ActiveStyle, AppIcon, AskName, Button, Card, Field, Icon, LineAbove, Notice, ON_OFF, OnGlass, Picked, Segmented,
-    StyledText, Tone, glass, high, menu, on_off, page, row, section,
+    StyledText, Tone, glass, high, menu, on_off, page, row, row_icon, section,
 };
 use uuid::Uuid;
 
@@ -395,7 +395,7 @@ impl Customizing {
             true => FOR_EVERYONE,
             false => ONLY_YOU,
         };
-        let front = Icon::Named("screen").size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let front = row_icon(Icon::Named("screen"), cx);
         let actions = whose.map(IntoElement::into_any_element).into_iter().chain([reset.into_any_element()]);
         let head = row(front, "Pages", words, actions.collect(), true, cx);
         Card::new()

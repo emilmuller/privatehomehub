@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, SharedString, Window, div, px};
 use hub_chat_ui::levels::{Levels, choice};
 use hub_client::protocol::mail::Mailbox;
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, on_off, row, row_within};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, on_off, row, row_icon, row_within};
 use hub_views::autonomy::{Level, about_mail};
 use uuid::Uuid;
 
@@ -58,7 +58,7 @@ impl Render for MailboxAccess {
         let turn = on_off("access", ACCESS, can_read, cx, move |is_in, _, cx| {
             let _ = post.update(cx, |post, cx| post.let_assistant(id, is_in, cx));
         });
-        let eye = Icon::Eye.size(px(20.)).text_color(cx.style().colors.accent_text);
+        let eye = row_icon(Icon::Eye, cx);
         let access = row(eye, ACCESS, about_access(can_read), vec![turn.into_any_element()], true, cx);
         let level = self.levels.read(cx).at(&mailbox.topic()).filter(|_| can_read).map(|level| {
             let front = AssistantIcon::new("level", px(20.));

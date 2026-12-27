@@ -2,7 +2,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
 use hub_app::{Account, AskHub, Loaded, ask_to_sign_out, failure, rename_device_button, words::ago};
 use hub_client::protocol::{AWAY, Device, RemoteAccess};
-use hub_ui::{ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Sure, Tone, in_order, row, section_with, smooth};
+use hub_ui::{
+    ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Sure, Tone, in_order, row, row_icon, section_with, smooth,
+};
 use uuid::Uuid;
 
 use super::browser::sign_in_on_browser;
@@ -70,7 +72,7 @@ impl Devices {
         Card::new()
             .flush()
             .child(row(
-                Icon::Shield.size(px(24.)).text_color(style.colors.text_secondary),
+                row_icon(Icon::Shield, cx),
                 format!("Connected to {}", me.hub.name),
                 "Your data is stored on your hub. The connection is encrypted.",
                 vec![],
@@ -102,7 +104,7 @@ pub fn device_row(device: &Device, actions: Vec<AnyElement>, first: bool, cx: &A
     } else {
         format!("{system}, last active {}", ago(device.last_seen_at))
     };
-    let front = icon.size(px(24.)).text_color(cx.style().colors.text_secondary);
+    let front = row_icon(icon, cx);
     row(front, device.name.clone(), seen, actions, first, cx)
 }
 
