@@ -54,16 +54,26 @@ pub const PEOPLE: Section =
     Section::new(hub_app::PEOPLE, "People", Icon::People, |window, cx| People::of(window, cx).into())
         .seen(Seen::Each)
         .about("Your family, contacts and other homes")
+        .also("family members, users, phone number, birthdays, who lives here, shoe size, familie, brukere, bursdager")
         .parts(&[
-            Part::of(INVITE, Icon::PersonAdd).entered(|window, cx| {
-                People::of(window, cx).update(cx, |this, cx| this.ask(window, cx));
-            }),
-            Part::of("Contacts", Icon::Phone).entered(|window, cx| {
-                People::of(window, cx).update(cx, |this, cx| this.go(Here::Contacts, cx));
-            }),
-            Part::of("Groups", Icon::Named("group")).entered(|window, cx| {
-                People::of(window, cx).update(cx, |this, cx| this.go(Here::Everybody, cx));
-            }),
+            Part::of(INVITE, Icon::PersonAdd)
+                .also(
+                    "add family member, add user, add person, invite someone, new account, child account, new baby, \
+                     add my brother, grandma, partner, legg til person, inviter",
+                )
+                .entered(|window, cx| {
+                    People::of(window, cx).update(cx, |this, cx| this.ask(window, cx));
+                }),
+            Part::of("Contacts", Icon::Phone).also("address book, phone numbers, addresses, kontakter").entered(
+                |window, cx| {
+                    People::of(window, cx).update(cx, |this, cx| this.go(Here::Contacts, cx));
+                },
+            ),
+            Part::of("Groups", Icon::Named("group")).also("who sees what together, parents only").entered(
+                |window, cx| {
+                    People::of(window, cx).update(cx, |this, cx| this.go(Here::Everybody, cx));
+                },
+            ),
         ])
         .size(1080., 780.)
         .handles(file::HANDLES)

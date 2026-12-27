@@ -19,9 +19,9 @@ use gpui_kit::{
     hsla, point, px, size, white,
 };
 use hub_app::{
-    AccessChip, Account, AddWho, AskHub, Asks, AttachmentsOf, FindWho, HomeBackground, InTab, Loaded, TasksOf, Thing,
-    ToShare, WhoPicked, add_to_do, add_to_do_button, ask_where_to, did_not_work, failure, on_change, online,
-    online_aside, open_window, share, show, show_on_desktop_words, words,
+    AccessChip, Account, AddWho, AskHub, Asks, AttachmentsOf, DraggedFiles, FindWho, HomeBackground, InTab, Loaded,
+    TasksOf, Thing, ToShare, WhoPicked, add_to_do, add_to_do_button, ask_where_to, can_send_files, did_not_work,
+    failure, on_change, online, online_aside, open_window, send_files, share, show, show_on_desktop_words, words,
 };
 use hub_client::{
     Error, Session, Topic,
@@ -62,6 +62,7 @@ use crate::{
 /// How long the longer side of a photo that moves is here. More than most phones record.
 const LARGE: u32 = 1920;
 const SHEET: f32 = 320.;
+const ROOM_FOR_DETAILS: Pixels = px(1100.);
 /// The words and buttons for photos that show nearly the same.
 const ALIKE: f32 = 50.;
 
@@ -143,6 +144,10 @@ pub struct Viewer {
     focus: FocusHandle,
 }
 
+fn to_share(photo: &WallPhoto) -> ToShare {
+    ToShare::all(FILES, [(photo.id, photo.space)], if photo.video { "video" } else { "photo" })
+}
+
 impl Viewer {
     fn new(roll: Entity<Roll>, index: usize, tab: InTab, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let photos = roll.read(cx).photos().clone();
@@ -152,7 +157,10 @@ impl Viewer {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let habits = Habits::of(cx);
-        let about = habits.read(cx).about_photos();
+        // Who is in it, its albums and the comments are what people look for, so all that is there from the start where the
+        // photo still has most of the window.
+        let has_room = window.viewport_size().width >= ROOM_FOR_DETAILS;
+        let about = habits.read(cx).photo_details().unwrap_or(has_room);
         let wants_film = photos[index].video && !cx.reduce_motion();
         let viewer = cx.weak_entity();
         let there = move |cx: &App| viewer.upgrade().map(|viewer| viewer.read(cx).tagged(false)).unwrap_or_default();
@@ -1029,6 +1037,13 @@ impl Viewer {
             let play = Picked::from("Slideshow").icon(Icon::Named("play")).keys("F5");
             all.push((play, |this, window, cx| this.show_slides(false, window, cx)));
         }
+        if !fixed {
+            let shares = Picked::from("Share").icon(Icon::Named("share"));
+            all.push((shares, |this, window, cx| share(to_share(&this.photos[this.index]), window, cx)));
+        }
+        if can_send_files(cx) {
+            all.push((Picked::from("Send").icon(Icon::Send), |this, _, cx| this.send(cx)));
+        }
         all.push((Picked::from("Download").icon(Icon::Download), |this, _, cx| this.save(cx)));
         let full = Icon::Named(if window.is_fullscreen() { "fullscreen-exit" } else { "fullscreen" });
         all.push((Picked::from("Full screen").icon(full).keys("F11"), |_, window, _| window.toggle_fullscreen()));
@@ -1041,6 +1056,13 @@ impl Viewer {
             let _ = this.update(cx, |this, cx| does[index](this, window, cx));
         };
         open_menu(at, options, pick, window, cx);
+    }
+
+    /// Asks which chat or email it goes to.
+    fn send(&self, cx: &mut App) {
+        let photo = &self.photos[self.index];
+        let name = if photo.video { "Video" } else { "Photo" };
+        send_files(DraggedFiles::new([photo.id], Icon::Named("image"), name), cx);
     }
 
     /// Whether nothing about it can be changed, because it belongs to another home or to a document. A copy can.
@@ -1153,7 +1175,7 @@ impl Viewer {
     fn toggle_sheet(&mut self, cx: &mut Context<Self>) {
         let to = 1. - self.sheet.target();
         self.sheet.send(to, INSPECTOR, cx);
-        self.habits.update(cx, |habits, cx| habits.set_about_photos(to == 1., cx));
+        self.habits.update(cx, |habits, cx| habits.set_photo_details(to == 1., cx));
         cx.notify();
     }
 
@@ -1224,6 +1246,9 @@ impl Viewer {
             does.push(tool("edit", Icon::Named("crop"), "Edit photo", cx, |this: &mut Self, window, cx| {
                 this.edit(window, cx)
             }));
+        }
+        if can_send_files(cx) {
+            does.push(tool("send", Icon::Send, "Send", cx, |this: &mut Self, _, cx| this.send(cx)));
         }
         does.push(tool("save", Icon::Download, "Download", cx, |this: &mut Self, _, cx| this.save(cx)));
         if !self.is_fixed() {
@@ -1379,8 +1404,7 @@ impl Viewer {
             let attached_to = around
                 .filter(|lines| !lines.is_empty())
                 .map(|lines| div().child(part("Attached to")).child(div().flex().flex_col().children(lines)));
-            let what = if self.photos[self.index].video { "video" } else { "photo" };
-            let to_share = ToShare::all(FILES, [(file.id, file.space)], what);
+            let to_share = to_share(&self.photos[self.index]);
             let facts = [
                 ("Name", file.name.clone()),
                 ("Size", size_of(file)),

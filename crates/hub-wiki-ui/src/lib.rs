@@ -24,7 +24,7 @@ mod whole;
 use std::rc::Rc;
 
 use gpui_kit::{App, SharedString, Window};
-use hub_app::{Go, Part, Reference, Section, Seen, Thing, show};
+use hub_app::{Create, Go, Part, Reference, Section, Seen, Thing, show};
 use hub_client::protocol::Audience;
 use hub_ui::Icon;
 
@@ -34,18 +34,26 @@ use uuid::Uuid;
 pub const WIKI: Section = Section::new("wiki", "Wiki", Icon::Book, |window, cx| WikiPages::of(window, cx).into())
     .seen(Seen::Each)
     .about("Facts about your family and home")
+    .also("knowledge, notes, how things work at home, recipes, manuals, oppskrifter")
     .size(SIZE.0, SIZE.1)
     .parts(&[
-        Part::of("Instructions", INSTRUCTIONS).entered(enter_instructions),
-        Part::of("Skills", Icon::Idea).entered(enter_instructions),
-        Part::of("Memories", Icon::Notes).entered(enter_memories),
+        Part::of("Instructions", INSTRUCTIONS)
+            .also("tell the assistant how to answer, system prompt, custom instructions, rules for the assistant")
+            .entered(enter_instructions),
+        Part::of("Skills", Icon::Idea).also("teach the assistant something").entered(enter_instructions),
+        Part::of("Memories", Icon::Notes)
+            .also("what does it know about me, what the assistant remembers, forget something, delete memory, husker")
+            .entered(enter_memories),
         Part::of("Tables", Icon::Table).entered(enter_tables),
     ])
     .things(|key, _| Some(thing_at(Here::from_key(key)?, "Wiki".into())))
     .opens(opens)
-    .creates("New page", |window, cx| {
-        WikiPages::of(window, cx).update(cx, |page, cx| page.new_page(window, cx));
-    });
+    .creates(
+        Create::of("New page", |window, cx| {
+            WikiPages::of(window, cx).update(cx, |page, cx| page.new_page(window, cx));
+        })
+        .also("write something down, save recipe, wifi password, note to remember, ny side"),
+    );
 
 const INSTRUCTIONS: Icon = Icon::Named("checklist");
 

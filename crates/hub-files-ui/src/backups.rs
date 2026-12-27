@@ -30,11 +30,12 @@ pub const BACKUPS: Section = Section::new("backups", "Storage and backup", Icon:
 })
 .seen(Seen::App)
 .parts(&[
-    Part::of("Restore points", Icon::History),
+    Part::of("Restore points", Icon::History).also("go back in time, snapshot, undo everything"),
     Part::of("Recovery key", Icon::Key),
-    Part::of("Backups", Icon::Server),
+    Part::of("Backups", Icon::Server).also("back up, is everything safe, safe copy, copy in the cloud, sikkerhetskopi"),
 ])
 .setting()
+.also("disk space, storage full, hard drive, usb, nas, lagring")
 .for_administrators();
 
 /// With less room than this the places are below each other.

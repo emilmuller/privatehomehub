@@ -6,8 +6,9 @@ use gpui_kit::{Anchor, AnyElement, AnyView, App, Context, Entity, KeyBinding, Sh
 use hub_app::{Account, InTab, Part, Section, show};
 use hub_ui::{
     ActiveStyle, AppIcon, Avatar, Button, Field, Icon, ListKey, ListKeys, Reachable, Scrolls, StyledText,
-    left_of_window, main_row, scroll_to_place, search_key, side_heading, turns, wide, window_menu_button,
+    left_of_window, main_row, scroll_to_place, side_heading, turns, wide, window_menu_button,
 };
+use hub_views::called::Typed;
 
 use crate::{
     account::account_menu,
@@ -54,20 +55,20 @@ impl Line {
     }
 }
 
-/// The pages and settings that all of the words are about, each page before what is on it.
+/// The pages and settings that somebody means, the best first. A page comes before what is on it if both fit as well.
 fn found(sections: &[&'static Section], words: &str, is_in_charge: bool) -> Vec<Line> {
-    let words = search_key(words);
-    let fits = |text: &str| {
-        let text = search_key(text);
-        words.split_whitespace().all(|word| text.contains(word))
-    };
+    let typed = Typed::new(words);
     let lines = sections.iter().flat_map(|section| {
-        let page = fits(section.name) || fits(section.about);
-        let page = page.then_some(Line { section, part: None });
-        let parts = section.parts_for(is_in_charge).filter(|part| fits(part.name));
-        page.into_iter().chain(parts.map(|part| Line { section, part: Some(part) }))
+        let page = typed.fits(section.name, section.also).or_else(|| typed.fits(section.name, section.about));
+        let page = page.map(|fit| (fit, Line { section, part: None }));
+        let parts = section.parts_for(is_in_charge);
+        let parts =
+            parts.filter_map(|part| Some((typed.fits(part.name, part.also)?, Line { section, part: Some(part) })));
+        page.into_iter().chain(parts)
     });
-    lines.collect()
+    let mut lines: Vec<_> = lines.collect();
+    lines.sort_by_key(|(fit, _)| *fit);
+    lines.into_iter().map(|(_, line)| line).collect()
 }
 
 impl Settings {
@@ -176,7 +177,7 @@ impl Settings {
             .hover(|this| this.bg(style.colors.subtle_hover))
             .active(|this| this.bg(style.colors.subtle_pressed))
             .reachable(cx)
-            .on_click(move |_, _, cx| show(person::thing(id, cx), cx))
+            .on_click(|_, _, cx| open_profile(cx))
             .child(Avatar::new(me.name.clone()).of(id).size(px(38.)))
             .child(
                 div()
@@ -291,6 +292,12 @@ impl Render for Settings {
     }
 }
 
+/// Shows the own name, picture and contact details, where they can be changed.
+pub fn open_profile(cx: &mut App) {
+    let id = cx.global::<Account>().me.person.id;
+    show(person::thing(id, cx), cx);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,5 +310,7 @@ mod tests {
         assert!(names("text SIZE").contains(&"Text size"));
         assert_eq!(names("appearance")[0], "Appearance", "the page comes before what is on it");
         assert!(names("no such thing").is_empty());
+        assert_eq!(names("font size")[0], "Text size", "people do not know what the app calls it");
+        assert_eq!(names("i lost my phone")[0], "Your devices");
     }
 }

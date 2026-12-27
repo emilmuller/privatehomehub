@@ -28,8 +28,8 @@ use gpui_kit::{
     NavigationDirection, Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
-    Account, AttachmentsOf, Create, DraggedFiles, InTab, Loaded, Section, Seen, Taker, TasksOf, Thing, Turns, failure,
-    keep_in, kept_in, on_change, online, open, open_tab, open_window, show, show_and, soon,
+    Account, AttachmentsOf, Create, DraggedFiles, InTab, Loaded, Part, Section, Seen, Taker, TasksOf, Thing, Turns,
+    failure, go_to_part, keep_in, kept_in, on_change, online, open, open_tab, open_window, show, show_and, soon,
 };
 use hub_client::{
     Error, Session,
@@ -68,6 +68,8 @@ use habits::{Habits, View};
 use places::{AllFolders, icon};
 use preview::Preview;
 
+const TRASH: &str = "Trash";
+
 pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window, cx| {
     let page = keep_in(window, cx, Explorer::new);
     window.focus(&page.read(cx).focus.clone(), cx);
@@ -75,6 +77,10 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
 })
 .seen(Seen::Each)
 .about("Documents and folders on your hub")
+.also("papers, pdf, google drive, dropbox, onedrive, dokumenter, filer")
+.parts(&[Part::of(TRASH, Icon::Delete)
+    .also("deleted photos, deleted files, recycle bin, undelete, restore a file, get a photo back, papirkurv, slettede bilder")
+    .entered(|window, cx| keep_in(window, cx, Explorer::new).update(cx, |page, cx| page.go(Where::Trash, window, cx)))])
 .size(SIZE.0, SIZE.1)
 .things(thing)
 .takes(|_, cx| {
@@ -82,12 +88,18 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
         if Organizer::of(cx).read(cx).is_allowed() { "Organize automatically" } else { "Upload to your private files" };
     vec![Taker::new(Icon::Folder, "Files", words, |paths, cx| save(paths, None, cx))]
 })
-.creates("New folder", |window, cx| keep_in(window, cx, Explorer::new).update(cx, |page, cx| page.make_folder(cx)))
+.creates(
+    Create::of("New folder", |window, cx| {
+        keep_in(window, cx, Explorer::new).update(cx, |page, cx| page.make_folder(cx));
+    })
+    .also("ny mappe"),
+)
 .also_creates(&[Create::of("Upload files", |window, cx| {
     // The page shows what becomes of them.
     keep_in(window, cx, Explorer::new);
     ask_for_files(window, cx);
-})])
+})
+.also("add document, save a paper, upload pdf, scan, store a contract, last opp")])
 .opens(|thing, _| {
     let file = Some(thing.id).filter(|_| thing.source == "files" && thing.kind != "album")?;
     Some(Rc::new(move |_, cx| open_by_id(file, cx)))
@@ -98,6 +110,11 @@ const SIZE: (f32, f32) = (1180., 760.);
 /// Opens the files of a group, or of whoever else can see them.
 pub fn show_files(space: Audience, cx: &mut App) {
     show_place(Where::Top(space), cx);
+}
+
+/// Shows everything that somebody deleted, photos too.
+pub fn go_to_trash(cx: &mut App) {
+    go_to_part(FILES.id, TRASH, cx);
 }
 
 /// A place in the files, for a window or a tab.

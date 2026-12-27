@@ -19,20 +19,32 @@ pub const CONNECTIONS: Section =
         .seen(Seen::Each)
         .about("Accounts, services, devices and apps your hub works with")
         .setting()
+        .also("integrations, link account, tilkoblinger")
         .parts(&[
-            Part::of("Add connection", Icon::Add).entered(|window, cx| {
-                page(window, cx).update(cx, |page, cx| page.add(window, cx));
-            }),
+            Part::of("Add connection", Icon::Add).also("connect something, link account, koble til").entered(
+                |window, cx| {
+                    page(window, cx).update(cx, |page, cx| page.add(window, cx));
+                },
+            ),
             Part::of("Accounts", Icon::Named("at-sign")),
-            Part::of("Email accounts", Icon::Named("mail")).titled("Accounts"),
-            Part::of("Calendar accounts", Icon::Calendar).titled("Accounts"),
+            Part::of("Email accounts", Icon::Named("mail"))
+                .titled("Accounts")
+                .also("connect gmail, connect outlook, hotmail, icloud mail, email address, epostkonto"),
+            Part::of("Calendar accounts", Icon::Calendar)
+                .titled("Accounts")
+                .also("google calendar, outlook calendar, icloud calendar, apple calendar, sync calendar"),
             Part::of("Immich", Icon::Photos).titled("Photos"),
-            Part::of("Plugins", Icon::Named("puzzle")).titled("Smart home and other plugins").for_administrators(),
+            Part::of("Plugins", Icon::Named("puzzle"))
+                .titled("Smart home and other plugins")
+                .also("home assistant, add lights, smart home, extensions")
+                .for_administrators(),
             Part::of("Connectors", Icon::Named("link-place")),
             Part::of("MCP servers", Icon::Server).titled("Connectors"),
             Part::of("Signed-in websites", Icon::Globe),
             Part::of("Connected apps", Icon::Named("plug")).titled("Apps that use your hub"),
-            Part::of("App passwords", Icon::Key).titled("Apps that use your hub"),
+            Part::of("App passwords", Icon::Key)
+                .titled("Apps that use your hub")
+                .also("calendar on my phone, caldav, webdav, favorite calendar app"),
             Part::of("Server addresses", Icon::Server).titled("Apps that use your hub"),
         ]);
 
