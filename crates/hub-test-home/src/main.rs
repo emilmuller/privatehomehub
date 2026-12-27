@@ -77,6 +77,9 @@ struct Arguments {
     /// Make the weather up instead of asking Yr.
     #[arg(long)]
     pretend_weather: bool,
+    /// Add an event that starts ten minutes after everything is ready, for whatever counts down to it.
+    #[arg(long)]
+    starts_soon: bool,
     /// Start a second home as well, with friends who are connected with this one: kari and nils, with the same password.
     #[arg(long)]
     friends: bool,
@@ -201,6 +204,9 @@ async fn start() -> anyhow::Result<()> {
             "In a browser, until the home has a web address: http://localhost:{}",
             config.apps_listen.port()
         );
+    }
+    if arguments.starts_soon {
+        calendar::start_soon(hub.address).await?;
     }
     pretend_ai::be_watched();
     tracing::info!(
