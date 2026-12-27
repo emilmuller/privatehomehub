@@ -1,6 +1,7 @@
 //! What goes on right now and matters whatever program somebody uses: an event that is about to start, files on their
-//! way, the screenshot they just took. The desktop shows it as a small pill at the edge of the screen. A nudge says that
-//! something happened, and this says how it stands, so it changes while it is there and goes away by itself.
+//! way, the screenshot they just took. The desktop shows it as a small pill at the edge of the screen, and our own windows
+//! say it below their page, where it covers nothing. A nudge says that something happened, and this says how it stands, so
+//! it changes while it is there and goes away by itself.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -11,17 +12,19 @@ use std::{
     time::Duration,
 };
 
-use gpui_kit::{App, Context, Global, RenderImage, SharedString};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Context, Global, ObjectFit, RenderImage, SharedString, WindowId, div, img, px};
 use hub_tasks::Instant;
-use hub_ui::Icon;
+use hub_ui::{ActiveStyle, Button, Icon, Picture, progress_ring, share_ring};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Account, Says, all_doing,
+    below::is_said_below,
     doing::{Doing, when_doing},
     own_folder,
-    windows::{has_home_window, is_looked_at},
+    windows::{has_home_window, has_in_view, is_looked_at},
 };
 
 type Then = Rc<dyn Fn(&mut App)>;
@@ -50,12 +53,46 @@ pub enum Front {
     Picture(Arc<RenderImage>),
 }
 
+/// Draws it this wide.
+pub fn front_of(front: &Front, width: f32, cx: &App) -> AnyElement {
+    let style = cx.style();
+    let c = &style.colors;
+    let content = match front {
+        Front::Icon(icon) => icon.size(px(width * 0.86)).painted().into_any_element(),
+        Front::Emoji(emoji) => Picture::new(emoji).size(px(width * 0.86)).into_any_element(),
+        Front::Share(Some(share)) => share_ring(*share, px(width * 0.8), c.accent_text).into_any_element(),
+        Front::Share(None) => progress_ring("goes-on", px(width * 0.8), cx).into_any_element(),
+        // Wider than it is high, as most of them are.
+        Front::Picture(picture) => {
+            let (wide, high) = (width * 1.7, width * 1.2);
+            let picture = img(picture.clone()).size_full().rounded(px(5.)).object_fit(ObjectFit::Cover);
+            let frame = div().flex_none().w(px(wide)).h(px(high)).rounded(px(6.)).border_1().border_color(c.divider);
+            return frame.child(picture).into_any_element();
+        }
+    };
+    div().flex().flex_none().items_center().justify_center().size(px(width)).child(content).into_any_element()
+}
+
 /// Something to do about it, as a button.
 #[derive(Clone)]
 pub struct Deed {
     pub name: SharedString,
     pub icon: Option<Icon>,
     pub then: Then,
+}
+
+impl Deed {
+    /// The first one says its name, because that is what most people want.
+    pub fn button(&self, of: &SharedString, index: usize) -> Button {
+        let Self { name, icon, .. } = self;
+        let id = SharedString::from(format!("{of} {name}"));
+        let button = match icon {
+            Some(icon) if index > 0 => Button::icon_only(id, *icon, name.clone()),
+            Some(icon) => Button::new(id, name.clone()).icon(*icon),
+            None => Button::new(id, name.clone()),
+        };
+        button.small()
+    }
 }
 
 #[derive(Clone)]
@@ -200,13 +237,32 @@ pub fn close_live(id: &SharedString, cx: &mut App) {
     end_live(id, cx);
 }
 
-/// Everything that there is to see right now, the oldest first.
+/// Everything that goes on, the oldest first.
 pub fn all_live(cx: &App) -> Vec<Shown> {
-    let has_home = has_home_window(cx);
-    let is_there = |place| is_looked_at(place, cx);
-    let is_seen =
-        |shown: &&Shown| !(has_home && shown.live.only_without_home || shown.live.place.is_some_and(is_there));
-    cx.global::<All>().shown.iter().filter(is_seen).cloned().collect()
+    cx.global::<All>().shown.clone()
+}
+
+/// What the pill says right now. What stays is not there while somebody uses one of our windows, because that says it below
+/// its page.
+pub fn live_in_pill(cx: &App) -> Vec<Shown> {
+    let is_below = is_said_below(cx);
+    let mut all = all_live(cx);
+    all.retain(|Shown { live, .. }| {
+        !(live.stays && is_below) && is_needed(live, cx) && !live.place.is_some_and(|place| is_looked_at(place, cx))
+    });
+    all
+}
+
+/// What this window says below its page. What is only there for a moment is in the pill, also above our windows.
+pub(crate) fn live_below(window: WindowId, cx: &App) -> Vec<Live> {
+    let Some(all) = cx.try_global::<All>() else { return vec![] };
+    let is_here = |live: &Live| live.place.is_some_and(|place| has_in_view(window, place, cx));
+    let all = all.shown.iter().map(|shown| &shown.live);
+    all.filter(|live| live.stays && is_needed(live, cx) && !is_here(live)).cloned().collect()
+}
+
+fn is_needed(live: &Live, cx: &App) -> bool {
+    !(live.only_without_home && has_home_window(cx))
 }
 
 /// Whether there is something to see here, now or once somebody looks at something else.

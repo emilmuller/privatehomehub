@@ -110,13 +110,15 @@ impl Axis {
     }
 
     /// The times to write on it, at least `apart` from each other: where something begins, and whole minutes in between.
+    /// A time takes about half of that, so there is none where less is left before the end.
     pub fn marks(&self, apart: f32) -> Vec<(f32, Timestamp)> {
         const STEPS: [i64; 11] = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10_800, 21_600, 43_200];
         let step = STEPS.into_iter().find(|step| *step as f64 * self.scale >= f64::from(apart)).unwrap_or(86_400);
         let mut marks: Vec<(f32, Timestamp)> = Vec::new();
         for (place, stretch) in self.stretches.iter().enumerate() {
             let next = self.stretches.get(place + 1).map_or(self.room, |next| next.x);
-            if marks.last().is_some_and(|(x, _)| stretch.x - x < apart) {
+            let has_room = |(x, _): &(f32, _)| stretch.x - x >= apart && self.room - stretch.x >= apart / 2.;
+            if !marks.last().is_none_or(has_room) {
                 continue;
             }
             marks.push((stretch.x, stretch.from));
@@ -446,6 +448,16 @@ mod tests {
         // It says when something begins, and whole minutes where there is room.
         let marks: Vec<_> = axis.marks(50.).into_iter().map(|(x, moment)| (x, seconds(at(0), moment))).collect();
         assert_eq!(marks, [(0., 0.), (120., 60.), (240., 120.), (326., 7350.)]);
+    }
+
+    #[test]
+    fn a_time_has_room_before_the_end() {
+        let spans = vec![span(SpanKind::Works, 0, Some(190)), span(SpanKind::Works, 7350, Some(7360))];
+        let team = Team { members: vec![member(1, spans)], messages: vec![], now: at(7360) };
+        let axis = Axis::of(&[team], at(7360), 426.);
+        assert_eq!(axis.at(at(7350)), 406.);
+        let marks: Vec<_> = axis.marks(50.).into_iter().map(|(_, moment)| seconds(at(0), moment)).collect();
+        assert_eq!(marks, [0., 60., 120.]);
     }
 
     #[test]
