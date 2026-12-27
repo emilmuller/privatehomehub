@@ -3,12 +3,15 @@
 //! The file is made for reading, not for programs: dates and words are in the language of the phone, iPhones and
 //! Android phones write it differently, and nothing says who exported it. So this looks at the whole file to find out
 //! what the dates mean, and recognises attachments by whether there is a file of that name.
+//!
+//! Another hub writes its messages the same way, and says more about them in a file of its own.
 
 use std::{
     collections::{HashMap, HashSet},
     sync::LazyLock,
 };
 
+use hub_client::protocol::data::MessagesCopy;
 use jiff::{
     ToSpan,
     civil::{Date, Time},
@@ -74,7 +77,9 @@ impl Reader for WhatsApp {
                 .filter(|(_, other)| (&other.container, other.folder()) == (&entry.container, entry.folder()))
                 .map(|(id, other)| (other.name(), id))
                 .collect();
-            let Some(chat) = read(&text, &title(entry), &beside, hints) else {
+            let known = things.messages.get(&id).cloned();
+            let title = known.as_ref().map_or_else(|| title(entry), |known| known.title.clone());
+            let Some(mut chat) = read(&text, &title, &beside, hints) else {
                 if name == "_chat.txt" {
                     taken.take(id);
                     things.trouble(entry, "This chat has a format that isn't supported yet");
@@ -84,6 +89,9 @@ impl Reader for WhatsApp {
             taken.take(id);
             for file in chat.lines.iter().filter_map(|line| line.file) {
                 taken.take(file);
+            }
+            if let Some(MessagesCopy { is_group, service, .. }) = known {
+                (chat.is_group, chat.service) = (is_group, service);
             }
             things.chats.push(chat);
         }
@@ -157,7 +165,7 @@ fn read(text: &str, title: &str, beside: &HashMap<&str, Id>, hints: &Hints) -> O
         return None;
     }
     let me = me(&people, title, is_group, hints);
-    Some(Chat { service: SERVICE, title: title.to_owned(), is_group, people, me, lines })
+    Some(Chat { service: SERVICE.into(), title: title.to_owned(), is_group, people, me, lines })
 }
 
 /// The day and the time at the beginning of a message.

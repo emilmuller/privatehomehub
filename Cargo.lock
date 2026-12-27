@@ -8068,6 +8068,7 @@ dependencies = [
  "futures",
  "hub-client",
  "hub-sync",
+ "hub-views",
  "hub-words",
  "jiff 1.1.1",
  "percent-encoding",

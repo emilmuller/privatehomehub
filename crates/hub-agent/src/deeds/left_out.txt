@@ -403,6 +403,7 @@ GET /ai/notifications
 POST /ai/notifications/read
 POST /ai/programs/picture
 DELETE /ai/queued/{id}
+POST /ai/schedules/bring
 POST /ai/sharing/check
 PUT /ai/sharing/check/{id}
 GET /ai/status
@@ -437,6 +438,7 @@ PUT /hub/way
 GET /libraries/{bundle}/{file}
 POST /links/inspect
 GET /live
+POST /mail/bring
 GET /mail/counts
 GET /mail/drafts/{id}/original
 GET /mail/drafts/{id}/original/pictures/{number}
@@ -455,9 +457,11 @@ GET /posts/said
 GET /screens/glances
 GET /screens/showing/{thing}
 GET /screens/widgets
+POST /search/closest
 POST /uploads
 GET,PATCH,DELETE /uploads/{id}
 POST /uploads/{id}/finish
+POST /wiki/pages/bring
 POST /wiki/{of}/pages/{id}/lines/{line}
 
 # Other homes and other programs ask for these

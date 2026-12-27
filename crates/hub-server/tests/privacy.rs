@@ -898,6 +898,12 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         &["circles"],
         r#"{"of":"$id","id":null,"folder":"","name":"in yours","about":"","always":true,"private":false,"text":"mine"}"#,
     ),
+    (
+        "POST",
+        "/wiki/pages/bring",
+        &["circles"],
+        r#"{"page":{"of":"$id","id":null,"folder":"","name":"in yours","about":"","always":true,"private":false,"text":"mine"},"files":[]}"#,
+    ),
     ("POST", "/ai/projects", &["circles"], r#"{"name":"in yours","audience":"$id"}"#),
     ("POST", "/features", &["circles"], r#"{"title":"in yours","missing":"mine","idea":"mine","audience":"$id"}"#),
     (
@@ -1479,6 +1485,8 @@ const WITHOUT_IDS: &[&str] = &[
     // Text and files that come along with the request.
     "/ai/conversations/bring",
     "/ai/schedules",
+    "/ai/schedules/bring",
+    "/mail/bring",
     "/connectors",
     "/connectors/look",
     "/packages/look",

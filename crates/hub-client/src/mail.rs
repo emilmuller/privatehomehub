@@ -2,6 +2,7 @@ use hub_protocol::{
     Keep, Kept,
     accounts::NewAccount,
     changes::DeletedBy,
+    data::{BroughtMail, MailCopy},
     mail::{
         AboutAddress, AnswerInvitation, Away, Change, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
         FileLook, FindNews, FindThreads, GuestList, Invitation, Label, MailNews, MailPage, Mailbox, MailboxDetails,
@@ -157,6 +158,11 @@ impl Session {
     /// Puts a file of a mail among the files of the hub.
     pub async fn keep_mail_file(&self, mail: Uuid, index: u32, keep: &Keep) -> Result<Kept, Error> {
         self.post(&format!("/mail/mails/{mail}/files/{index}/keep"), keep).await
+    }
+
+    /// Labels, rules and templates from another hub.
+    pub async fn bring_mail(&self, copy: &MailCopy) -> Result<BroughtMail, Error> {
+        self.post("/mail/bring", copy).await
     }
 
     pub async fn mail_labels(&self) -> Result<Vec<Label>, Error> {

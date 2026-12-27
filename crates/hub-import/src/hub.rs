@@ -5,7 +5,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hub_client::protocol::{
     Audience, Post,
-    data::{ASSISTANT, DATA, DataCopy, FILES, FOR_ANOTHER_HUB, FilesCopy, POSTS, WIKI},
+    ai::Schedule,
+    data::{
+        ASSISTANT, DATA, DataCopy, FILES, FOR_ANOTHER_HUB, FilesCopy, MAIL, MESSAGES, MailCopy, MessagesCopy, POSTS,
+        TASKS, WIKI, WIKI_FILES,
+    },
     wiki::WikiPage,
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -16,7 +20,7 @@ use crate::{Bundle, Hints, Id, Photo, Reader, Taken, Things};
 pub struct Hub;
 
 /// The folders of an export that people read. All of it is in the other one as well.
-const TO_READ: [&str; 6] = ["Calendars/", "Contacts/", "Wiki/", "Assistant/", "Posts/", "Data/"];
+const TO_READ: [&str; 7] = ["Calendars/", "Contacts/", "Wiki/", "Assistant/", "Mail/", "Posts/", "Data/"];
 
 /// The tables with what some people shared.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +130,25 @@ fn read(bundle: &Bundle, (container, top): &(String, String), taken: &mut Taken,
     {
         things.wiki.push(Several { count: pages.len(), file: id });
     }
+    let files = format!("{FOR_ANOTHER_HUB}/{WIKI_FILES}/");
+    things.wiki_files.extend(ids.iter().filter_map(|(path, id)| {
+        let page = path.strip_prefix(&files)?.strip_suffix(".json")?.parse().ok()?;
+        Some((page, *id))
+    }));
+    if let Some(id) = exact(TASKS)
+        && let Some(tasks) = parsed::<Vec<Schedule>>(bundle, id, things)
+    {
+        things.tasks.push(Several { count: tasks.len(), file: id });
+    }
+    if let Some(id) = exact(MAIL)
+        && let Some(mail) = parsed::<MailCopy>(bundle, id, things)
+    {
+        let count = mail.labels.len() + mail.rules.len() + mail.templates.len();
+        things.mail.push(Several { count, file: id });
+    }
+    let messages = exact(MESSAGES).and_then(|id| parsed::<Vec<MessagesCopy>>(bundle, id, things));
+    let messages = messages.into_iter().flatten().filter_map(|chat| Some((*ids.get(&chat.path)?, chat)));
+    things.messages.extend(messages);
     if let Some(id) = exact(POSTS)
         && let Some(posts) = parsed::<Vec<Post>>(bundle, id, things)
     {
