@@ -171,8 +171,8 @@ impl Welcome {
 
     pub(super) fn new_recovery_code(&self, code: Option<&NewCode>, cx: &mut Context<Self>) -> Div {
         let Some(code) = code else {
-            let text = "If you forget your password or lose your devices, this code signs you in. Nobody else at home can \
-                        do that for you, because your data is private.";
+            let text = "If you forget your password or lose your devices, this code signs you in. Your data is private, so \
+                        an administrator can't reset your password.";
             let not_now = cx.listener(|this, _, window, cx| this.leave_new_recovery_code(window, cx));
             return column()
                 .child(heading("Create a recovery code", text, cx))
