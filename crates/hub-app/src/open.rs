@@ -3,7 +3,10 @@
 #[cfg_attr(target_family = "wasm", path = "open/brought_in_browser.rs")]
 mod brought;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use gpui_kit::{App, Global, Task};
 pub use hub_client::protocol::safe_name;
@@ -12,7 +15,7 @@ use hub_ui::is_text;
 pub use hub_words::{can_open, is_program};
 use uuid::Uuid;
 
-use brought::bring;
+use brought::{bring, forget};
 
 /// Longer texts are for other programs.
 pub const LONGEST_TEXT: u64 = 4 << 20;
@@ -60,6 +63,30 @@ where
     cx.spawn(async move |cx| {
         let path = ready.await?;
         cx.update(|cx| cx.open_with_system(&path));
+        Ok(())
+    })
+}
+
+/// The same for something secret, which is deleted as soon as the program has had time to read it.
+pub fn open_briefly<F>(
+    name: &str,
+    fetch: impl FnOnce(PathBuf) -> F + Send + 'static,
+    cx: &mut App,
+) -> Task<Result<(), Error>>
+where
+    F: Future<Output = Result<(), Error>> + Send + 'static,
+{
+    /// A browser that isn't running yet can take a while on an old computer.
+    const TO_READ: Duration = Duration::from_secs(120);
+    let ready = bring(Uuid::now_v7(), name, fetch, cx);
+    cx.spawn(async move |cx| {
+        let path = ready.await?;
+        cx.update(|cx| cx.open_with_system(&path));
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(TO_READ).await;
+            forget(&path);
+        })
+        .detach();
         Ok(())
     })
 }
