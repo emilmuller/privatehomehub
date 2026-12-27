@@ -131,11 +131,8 @@ pub async fn turn_into(connection: &mut PgConnection, id: Uuid, is: Is) -> Resul
                 copy(connection, &tie.child, &same, column, id).await?;
             }
             _ => {
-                let refers = format!(
-                    "select exists (select from public.{} where {} = $1)",
-                    quoted(&tie.child),
-                    quoted(column)
-                );
+                let refers =
+                    format!("select exists (select from public.{} where {} = $1)", quoted(&tie.child), quoted(column));
                 if sqlx::query_scalar(AssertSqlSafe(refers)).bind(id).fetch_one(&mut *connection).await? {
                     let why = "Something else uses this as what it is now, so it has to stay that way";
                     return Err(HomeError::Stays(why.into()));
@@ -223,12 +220,11 @@ impl Home {
     /// Somebody moves in or out. They have to be in this database, which is the one that everyone at home sees. Returns
     /// whether that was different before.
     pub async fn set_at_home(&self, id: Uuid, at_home: bool) -> Result<bool> {
-        let changed =
-            sqlx::query("update people set at_home = $2 where id = $1 and at_home <> $2 and not stands_in")
-                .bind(id)
-                .bind(at_home)
-                .execute(&mut *self.connection().await?)
-                .await?;
+        let changed = sqlx::query("update people set at_home = $2 where id = $1 and at_home <> $2 and not stands_in")
+            .bind(id)
+            .bind(at_home)
+            .execute(&mut *self.connection().await?)
+            .await?;
         Ok(changed.rows_affected() > 0)
     }
 

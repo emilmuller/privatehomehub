@@ -69,8 +69,7 @@ async fn everybody_sees_who_changed_what_and_can_undo_it() {
     assert_eq!((&field("Phone").was, &field("Phone").became), (&text("1"), &text("2")));
 
     // Anna cannot undo what Emil did, and Emil takes care of the hub.
-    let [deleted, .., added] = &changes.iter().filter(is_about_others).collect::<Vec<_>>()[..]
-    else {
+    let [deleted, .., added] = &changes.iter().filter(is_about_others).collect::<Vec<_>>()[..] else {
         panic!("there are three")
     };
     let seen = anna.recent_changes(None).await.unwrap().changes;

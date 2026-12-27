@@ -38,7 +38,9 @@ impl Session {
     }
 
     pub async fn leaves(&self, organization: Uuid, person: Uuid) -> Result<(), Error> {
-        self.send(Method::DELETE, &format!("/contacts/{organization}/people/{person}"), |request| request).await.map(drop)
+        self.send(Method::DELETE, &format!("/contacts/{organization}/people/{person}"), |request| request)
+            .await
+            .map(drop)
     }
 
     /// The pictures of all contacts that this person sees, and where each is from.

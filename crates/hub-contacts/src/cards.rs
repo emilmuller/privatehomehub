@@ -256,7 +256,10 @@ mod tests {
         assert_eq!((found[0].photo.as_deref(), &found[1].photo), (Some(&b"\xff\xd8\xff\xe0\0\x10JFIF"[..]), &None));
         let found: Vec<Contact> = found.into_iter().map(|card| card.contact).collect();
         let [kari, grandma, per, school, plumber] = &found[..] else { unreachable!() };
-        assert_eq!([kari, grandma, per, school, plumber].map(|one| one.is.is_person()), [true, true, true, false, false]);
+        assert_eq!(
+            [kari, grandma, per, school, plumber].map(|one| one.is.is_person()),
+            [true, true, true, false, false]
+        );
         assert_eq!((school.hours.as_str(), school.birthday, school.about.as_str()), ("Mon–Fri 08:00–16:00", None, ""));
         assert_eq!(kari.about, "Dentist, Sentrum Tannklinikk\nClosed on Fridays, and in July");
         assert_eq!(kari.ways.phones, [way("Reception", "+47 22 33 44 55"), way("Mobile", "900 11 222")]);

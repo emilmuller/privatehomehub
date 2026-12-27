@@ -472,10 +472,12 @@ async fn contacts_from_before_stay_the_way_they_are_until_somebody_decides() {
         session.notices().await.unwrap().into_iter().find(|notice| notice.id.starts_with("contacts:"))
     };
     assert_eq!(about(&emil).await, None);
-    sqlx::query("update entities set created_at = created_at - interval '1 day' where kind in ('person', 'organization')")
-        .execute(&mut hub.home().await)
-        .await
-        .unwrap();
+    sqlx::query(
+        "update entities set created_at = created_at - interval '1 day' where kind in ('person', 'organization')",
+    )
+    .execute(&mut hub.home().await)
+    .await
+    .unwrap();
     assert_eq!((names(&anna).await.len(), about(&anna).await), (2, None));
     let notice = about(&emil).await.unwrap();
     assert_eq!(notice.title, "Everyone at home can see 2 people you added earlier");
@@ -614,8 +616,16 @@ async fn somebody_who_moves_in_stays_the_same_person() {
     std::fs::write(&path, common::people::photo([200, 80, 40])).unwrap();
     let photo = emil.upload(&path, Audience::Home, None, |_| ()).await.unwrap().id;
     let calendars = emil.calendars().await.unwrap();
-    let calendar = calendars.iter().find(|one| one.details.content == CalendarContent::Events && one.audience == Audience::Home).unwrap().id;
-    let own = calendars.iter().find(|one| one.details.content == CalendarContent::Events && one.audience == Audience::Private).unwrap().id;
+    let calendar = calendars
+        .iter()
+        .find(|one| one.details.content == CalendarContent::Events && one.audience == Audience::Home)
+        .unwrap()
+        .id;
+    let own = calendars
+        .iter()
+        .find(|one| one.details.content == CalendarContent::Events && one.audience == Audience::Private)
+        .unwrap()
+        .id;
 
     let phones = vec![way("Mobile", "900 11 222")];
     let maja = Contact {
@@ -641,9 +651,8 @@ async fn somebody_who_moves_in_stays_the_same_person() {
     assert_eq!(refusal(anna.set_at_home(maja.id, true).await.unwrap_err()), ProblemCode::NotFound);
     emil.set_at_home(maja.id, true).await.unwrap();
 
-    let at_home = async |session: &Session| {
-        session.people().await.unwrap().into_iter().find(|one| one.person.id == maja.id)
-    };
+    let at_home =
+        async |session: &Session| session.people().await.unwrap().into_iter().find(|one| one.person.id == maja.id);
     for session in [&emil, &anna] {
         let there = at_home(session).await.unwrap();
         assert_eq!((there.person.name.as_str(), there.birthday), ("Maja Strand", maja.birthday));
@@ -682,6 +691,15 @@ async fn somebody_who_moves_in_stays_the_same_person() {
         assert!(pictures.iter().any(|one| one.contact == maja.id && one.from == PictureFrom::Chosen));
     }
     assert_eq!(emil.contacts().await.unwrap().known[0].relation, "sister");
+
+    // Undoing that they moved in means that only those see them who did before.
+    emil.set_at_home(maja.id, true).await.unwrap();
+    emil.set_at_home(maja.id, false).await.unwrap();
+    emil.save_contact(&maja).await.unwrap();
+    assert_eq!(names(&emil).await, ["Maja Strand", "Nordvang School"]);
+    assert_eq!(names(&anna).await, ["Nordvang School"]);
+    assert!(anna.tags(photo).await.unwrap().is_empty());
+    assert!(anna.event(dinner).await.unwrap().details.guests.unwrap_or_default().is_empty());
     // And whoever added them can keep them to themselves again.
     emil.show_to(homes::CONTACTS, &maja.id.to_string(), Audience::Private).await.unwrap();
     assert_eq!((names(&emil).await.len(), names(&anna).await), (2, vec!["Nordvang School".to_owned()]));

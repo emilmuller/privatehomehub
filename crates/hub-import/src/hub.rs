@@ -180,7 +180,8 @@ fn kinds(copy: &DataCopy) -> BTreeMap<String, usize> {
             Self { id: Uuid::nil(), at_home: true, stands_in: false }
         }
     }
-    let rows = |name: &'static str| copy.tables.iter().filter(move |table| table.name == name).flat_map(|table| &table.rows);
+    let rows =
+        |name: &'static str| copy.tables.iter().filter(move |table| table.name == name).flat_map(|table| &table.rows);
     let who = rows("people").chain(rows("organizations")).filter_map(|row| serde_json::from_str::<Who>(row.get()).ok());
     let others: HashSet<Uuid> = who.filter(|who| who.at_home || who.stands_in).map(|who| who.id).collect();
     let mut kinds = BTreeMap::new();

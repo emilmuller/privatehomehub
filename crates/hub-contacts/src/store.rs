@@ -284,7 +284,6 @@ impl Store {
 
     /// What somebody is to the person. No words at all take it back.
     pub async fn relate(&self, who: &Someone, relation: &str) -> Result<()> {
-
         let mut connection = self.home.connection().await?;
         let mut tx = connection.begin().await?;
         // They may be in the database of others.

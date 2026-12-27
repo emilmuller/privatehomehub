@@ -184,8 +184,7 @@ fn is_overtaken(error: &sqlx::Error) -> bool {
 }
 
 async fn move_once(from: &Home, to: &Home, family: &Home, what: &Moving<'_>) -> Result<()> {
-    let everyone: HashMap<Uuid, Someone> =
-        family.known(None).await?.into_iter().map(|one| (one.id, one)).collect();
+    let everyone: HashMap<Uuid, Someone> = family.known(None).await?.into_iter().map(|one| (one.id, one)).collect();
     let (mut here, mut there) = (from.connection().await?, to.connection().await?);
     let mut here = here.begin_with("begin isolation level repeatable read").await?;
     let mut there = there.begin().await?;

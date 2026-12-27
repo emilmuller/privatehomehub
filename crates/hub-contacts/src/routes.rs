@@ -81,7 +81,11 @@ struct Find {
     text: String,
 }
 
-async fn find(State(contacts): State<Contacts>, me: SignedIn, Query(find): Query<Find>) -> Reply<Json<Vec<FoundContact>>> {
+async fn find(
+    State(contacts): State<Contacts>,
+    me: SignedIn,
+    Query(find): Query<Find>,
+) -> Reply<Json<Vec<FoundContact>>> {
     Ok(Json(contacts.search((&me).into(), &find.text).await?))
 }
 

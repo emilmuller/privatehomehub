@@ -232,9 +232,14 @@ async fn somebody_can_turn_out_to_be_an_organization() {
     turn_into(&mut connection, TEACHER, Is::Organization).await.unwrap();
     let now = "select e.kind, o.about, o.phones, d.number, exists (select from people) as is_person
         from organizations o join entities e using (id) join organizations_details d using (id)";
-    let as_expected = r#"{"kind": "organization", "about": "Dentist", "number": "A-17", "phones": ["1"], "is_person": false}"#;
+    let as_expected =
+        r#"{"kind": "organization", "about": "Dentist", "number": "A-17", "phones": ["1"], "is_person": false}"#;
     assert_eq!(all(&family, now).await, [as_expected]);
-    run(&family, "create table visits (at uuid references organizations); insert into visits select id from organizations").await;
+    run(
+        &family,
+        "create table visits (at uuid references organizations); insert into visits select id from organizations",
+    )
+    .await;
     let mut tx = connection.begin().await.unwrap();
     assert!(why(turn_into(&mut tx, TEACHER, Is::Person).await).contains("Something else uses"));
     drop(tx);
