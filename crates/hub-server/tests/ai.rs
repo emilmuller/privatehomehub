@@ -7567,10 +7567,10 @@ async fn it_looks_up_how_the_app_works() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let model = model(&emil, 100_000, |seen| match seen.last().as_str() {
-        last if last.contains(", from line 300:") => say("Choose who takes turns under Assigned to."),
-        last if last.contains("If it repeats, they take turns") => {
+        last if last.contains(", from line 320:") => say("Choose who takes turns under Assigned to."),
+        last if last.contains("To take turns, choose how often it repeats") => {
             // Without the name of the place, as such a path stands in the code itself.
-            call("open", json!({ "what": ["crates/hub-screens/src/to_do.js"], "line": 300 }))
+            call("open", json!({ "what": ["crates/hub-elements-ui/src/doers.rs"], "line": 320 }))
         }
         _ => call("open", json!({ "what": ["source_code"], "find": "“take turns” task repeat Monday" })),
     })
@@ -7592,7 +7592,8 @@ async fn it_looks_up_how_the_app_works() {
         "{}",
         his[0]
     );
-    assert!(his[1].starts_with("# source_code/crates/hub-screens/src/to_do.js"), "it hears that only once: {}", his[1]);
+    let doers = "# source_code/crates/hub-elements-ui/src/doers.rs";
+    assert!(his[1].starts_with(doers), "it hears that only once: {}", his[1]);
     assert!(!private, "everybody has this app");
 
     // How somebody has arranged the app for themselves is their business.
