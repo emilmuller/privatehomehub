@@ -182,7 +182,7 @@ impl Welcome {
             Step::Recover { hub, who } => self.recover(&hub.info().name, who.as_ref(), cx),
             Step::Waits { opens_at, .. } => self.waits(*opens_at, cx),
             Step::NewCode { choose, .. } => self.new_code(choose, cx),
-            Step::NewRecoveryCode { code, .. } => self.new_recovery_code(code.as_ref(), cx),
+            Step::NewRecoveryCode { account, code, .. } => self.new_recovery_code(&account.me, code.as_ref(), cx),
             Step::NewPasskey { new_here, .. } => self.new_passkey(new_here.is_some(), cx),
             Step::Assistant(_) => self.assistant(cx),
         }

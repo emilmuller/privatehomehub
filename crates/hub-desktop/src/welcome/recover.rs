@@ -10,10 +10,10 @@ use hub_app::{
 };
 use hub_client::{
     Error, Hub, NewCode,
-    protocol::{LinkDetails, normalize_username},
+    protocol::{LinkDetails, Me, normalize_username},
 };
-use hub_pages_ui::{KEEP, code_groups};
-use hub_ui::{ActiveStyle, Button, CopyButton, Icon, InView, Link, StyledText, motion::Appears, progress_ring, smooth, switch};
+use hub_pages_ui::{KEEP, print_button};
+use hub_ui::{ActiveStyle, Button, CopyButton, Icon, InView, Link, StyledText, motion::Appears, progress_ring, secret_groups, smooth, switch};
 use jiff::Timestamp;
 
 use super::{
@@ -169,7 +169,7 @@ impl Welcome {
         div().flex().flex_col().gap(px(6.)).child(div().flex().child(choice)).child(about)
     }
 
-    pub(super) fn new_recovery_code(&self, code: Option<&NewCode>, cx: &mut Context<Self>) -> Div {
+    pub(super) fn new_recovery_code(&self, me: &Me, code: Option<&NewCode>, cx: &mut Context<Self>) -> Div {
         let Some(code) = code else {
             let text = "If you forget your password or lose your devices, this code signs you in. Your data is private, so \
                         an administrator can't reset your password.";
@@ -183,8 +183,14 @@ impl Welcome {
         let saved = cx.listener(|this, _, window, cx| this.leave_new_recovery_code(window, cx));
         column()
             .child(heading("Save your recovery code", KEEP, cx))
-            .child(code_groups(&code.code, cx))
-            .child(CopyButton::new("copy", "Copy code", code.code.clone()))
+            .child(secret_groups(&code.code, cx))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(print_button(code.clone(), me.clone()))
+                    .child(CopyButton::new("copy", "Copy code", code.code.clone())),
+            )
             .child(Button::new("saved", "I've saved it").primary().large().wide().on_click(saved))
     }
 }

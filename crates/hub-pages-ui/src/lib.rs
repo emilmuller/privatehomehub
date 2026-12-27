@@ -29,7 +29,7 @@ pub use account::account_menu;
 pub use confirm::confirm_first;
 pub use device::{Device, HubHere, Leaves, Offers, Run, Update, UpdateIsHere, is as is_on};
 pub use hub_details::hub_details;
-pub use recovery_code::{KEEP, code_groups};
+pub use recovery_code::{KEEP, print_button};
 pub use settings::{Settings, open_profile};
 
 /// Everything here works after this. The program has said where it runs before, see [`is_on`].
