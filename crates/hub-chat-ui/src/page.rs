@@ -18,8 +18,8 @@ use hub_app::{
 use hub_client::protocol::{
     Audience,
     ai::{
-        AboutToWrite, AiEvent, AiUse, Answer, Begun, Computer, Content, Conversation, ConversationChange,
-        ConversationKind, ConversationState, NewConversation, NewMessage, Notification, computer::RunningCommand,
+        AboutToWrite, AiEvent, AiUse, Begun, Computer, Content, Conversation, ConversationChange, ConversationKind,
+        ConversationState, NewConversation, NewMessage, Notification, computer::RunningCommand,
     },
     plan::WorkPlan,
     projects::{Project, ProjectChange},
@@ -52,7 +52,7 @@ use crate::{
     tasks::ShowChat,
     this_computer::Previews,
     timeline::Timeline,
-    transcript::{Edits, ShowsHelper, Transcript, message},
+    transcript::{Edits, NotSent, ShowsHelper, Transcript, message},
 };
 
 pub use panel::{AtField, PANEL, PANEL_RADIUS, at_field, panel, when_at_field};
@@ -94,6 +94,10 @@ pub struct Page {
     /// Something did not work, in words for the person.
     trouble: Option<SharedString>,
     editing: Option<Editing>,
+    /// The last message that was written again, for as long as nobody knows whether the hub has it.
+    edited: Option<Editing>,
+    /// What did not get to the hub, until the field has it.
+    not_sent: Option<Vec<Content>>,
     /// The same as `shown`, for the assistant.
     in_view: Rc<Cell<InView>>,
     /// Another chat stands where this one was, and it may come back.
@@ -236,6 +240,11 @@ impl Shows {
     }
 }
 
+/// Where what somebody has begun to write in a chat waits for them.
+fn place_of_chat(id: Uuid) -> SharedString {
+    format!("assistant-chat-{id}").into()
+}
+
 /// Shows a chat, in its own window if it has one, and otherwise in that of the assistant.
 pub fn show(id: Uuid, cx: &mut App) {
     if own_window(&window_of(id), cx).is_some() {
@@ -289,6 +298,8 @@ impl Page {
             previews: Previews::default(),
             trouble: None,
             editing: None,
+            edited: None,
+            not_sent: None,
             in_view,
             is_hidden: false,
             left: None,
@@ -556,6 +567,9 @@ impl Page {
                 this.edit(edits, cx);
             }
         }));
+        self.subscriptions.push(cx.subscribe(transcript, |this, transcript, not_sent: &NotSent, cx| {
+            this.get_back(&transcript, not_sent, cx);
+        }));
         self.subscriptions.push(cx.subscribe(transcript, |this, transcript, ShowsHelper(id), cx| {
             if this.open() != Some(&transcript) {
                 return;
@@ -663,14 +677,31 @@ impl Page {
         };
         if let Some(editing) = self.editing.take() {
             open.update(cx, |open, cx| open.replace(editing.entry, content, editing.undo, cx));
+            self.edited = Some(editing);
             return cx.notify();
         }
-        let words = content.iter().find_map(|c| if let Content::Text { text } = c { Some(text.clone()) } else { None });
-        open.update(cx, |open, cx| match (open.question(), words) {
-            (Some(call), Some(text)) => open.answer(call, Answer::Text { text }, cx),
+        open.update(cx, |open, cx| match (open.question(), &content[..]) {
+            // An answer has no room for files. With one, it is a message, which the assistant reads as well.
+            (Some(call), [Content::Text { text }]) => open.answer_in_words(call, text.clone(), cx),
             _ => open.send(content, cx),
         });
         cx.notify();
+    }
+
+    /// What somebody wrote in a chat did not get to the hub, so it is in the field again.
+    fn get_back(&mut self, chat: &Entity<Transcript>, NotSent { content, replaces }: &NotSent, cx: &mut Context<Self>) {
+        let edited = self.edited.take_if(|edited| Some(edited.entry) == *replaces);
+        if self.open() == Some(chat) && self.editing.is_none() {
+            match edited {
+                Some(edited) => self.editing = Some(Editing { fills: Some(content.clone()), ..edited }),
+                None => self.not_sent.get_or_insert_default().extend(content.iter().cloned()),
+            }
+            return cx.notify();
+        }
+        // They look at something else by now, and find it when they are back.
+        if let (Some(id), Some(composer)) = (chat.read(cx).id, &self.composer) {
+            composer.update(cx, |composer, cx| composer.give_back_at(&place_of_chat(id), content.clone(), cx));
+        }
     }
 
     /// Puts an earlier message into the field, to write it again.
@@ -930,7 +961,7 @@ impl Page {
         }
         let name = match &self.shown {
             Shown::Chat(open) => match open.shows.id {
-                Some(id) => format!("assistant-chat-{id}").into(),
+                Some(id) => place_of_chat(id),
                 None => "assistant-first-words".into(),
             },
             Shown::Start(Some(project)) => format!("assistant-project-{project}").into(),
@@ -996,6 +1027,9 @@ impl Page {
                 composer.give_back(content, window, cx);
                 composer.focus(window, cx);
             });
+        }
+        if let Some(content) = self.not_sent.take() {
+            composer.update(cx, |composer, cx| composer.give_back(content, window, cx));
         }
         composer
     }

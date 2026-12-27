@@ -11,6 +11,8 @@ Release notes that the app shows for a new version, newest first. Every version 
 - You can edit a message that you sent to the assistant, and everything after it is replaced. “Try again” under an answer gives you another one. What the assistant changed since that message can be undone in the same step.
 - During longer jobs, the assistant shows its plan above the message field and marks each step that is done. It keeps going until the plan is finished.
 - When a program that the assistant started prints something it waits for, such as an error of a server, the assistant reacts to it right away.
+- When a letter, post or note names several dates and only some of them are in the calendar, the assistant now notices more often which ones are missing.
+- If a message to the assistant can't be sent, such as without a connection, it's back in the text field. Before, it was lost in chats that had already begun.
 - Calendar: choose the time zone of an event with the globe next to its start, such as for a call with someone in Jaipur or a flight that lands in Lisbon. The event shows your own time and the time there.
 - Memories from chats and posts: the assistant now remembers short answers, such as “On the hook behind the boiler” after “Where is the spare key?”. The question is shown as a source, and memories stay in the language that you write in.
 - Animations are smoother. Chats glide to a new message, photos zoom in and out smoothly, and when you delete something from a list, the rest closes the gap.

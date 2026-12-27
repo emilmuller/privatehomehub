@@ -1,7 +1,7 @@
 //! Looking at the calendar the way people see it. The database only knows the rules of what repeats, not the days that come
 //! out of them. Changing it is work for [`super::event`].
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use hub_attachments::thing;
 use hub_calendar::{Overview, Own, Viewer, overview, special_days};
@@ -69,16 +69,38 @@ impl Job for LookAtAgenda {
     }
 }
 
-/// What is on for somebody, with their own calendars: everything until `soon`, and then only what does not happen again and
-/// again until `later`. With what somebody has noted about it, because that often says what has to be done.
-pub async fn coming_up(account: &Account, from: Date, soon: Date, later: Date) -> Result<[String; 2], Failure> {
+/// What is in the calendars in the next weeks and months.
+#[derive(Default)]
+pub struct ComingUp {
+    /// Everything in the first weeks.
+    pub soon: String,
+    /// After that, only what doesn't repeat.
+    pub later: String,
+    /// What people have entered for each day. None if the calendars could not be read.
+    pub on: Option<BTreeMap<Date, Vec<String>>>,
+    /// The notes of these events, with their titles.
+    pub notes: Vec<(Uuid, String, String)>,
+}
+
+/// What is on in the first weeks, and what is on once in the months after that, for an account that looks ahead.
+pub async fn coming_up(account: &Account, from: Date, soon: Date, later: Date) -> Result<ComingUp, Failure> {
     let (found, zone) = look_into(account, Audience::Private, (from, later), vec![]).await?;
     let day = |occurrence: &Occurrence| zone.to_datetime(occurrence.starts_at).date();
     let is_single = |one: &Occurrence| one.event.is_some() && one.original.is_none();
     let (near, far): (Vec<_>, Vec<_>) = found.agenda.occurrences.iter().partition(|one| day(one) <= soon);
     let far: Vec<_> = far.into_iter().filter(|one| is_single(one)).collect();
 
-    let ids: Vec<Uuid> = near.iter().chain(&far).filter_map(|one| one.event).collect();
+    let mut on = BTreeMap::<Date, Vec<String>>::new();
+    for one in found.agenda.occurrences.iter().filter(|one| one.event.is_some()) {
+        // It ends just before this moment.
+        let last = zone.to_datetime(one.ends_at.saturating_sub(1.nanosecond()).unwrap_or(one.ends_at)).date();
+        let days = from.max(day(one)).series(1.day()).take_while(|on| *on <= last.max(day(one)).min(later));
+        days.for_each(|day| on.entry(day).or_default().push(one.title.clone()));
+    }
+
+    let titles: HashMap<Uuid, &str> =
+        near.iter().chain(&far).filter_map(|one| Some((one.event?, one.title.as_str()))).collect();
+    let ids: Vec<Uuid> = titles.keys().copied().collect();
     let mut notes = HashMap::new();
     let own = in_reach(account, Audience::Private).await?.into_iter().map(|(_, home)| home);
     for home in own.chain([account.home.home.clone()]) {
@@ -93,7 +115,11 @@ pub async fn coming_up(account: &Account, from: Date, soon: Date, later: Date) -
         let note = one.event.and_then(|id| notes.get(&id)).map(|note| format!(" · {}", shortened(note, 200)));
         format!("{}{}", line(one, &found, &zone), note.unwrap_or_default())
     };
-    Ok([near, far].map(|some| days(&some, from, &zone, line)))
+    let [soon, later] = [near, far].map(|some| days(&some, from, &zone, line));
+    let title = |id: &Uuid| titles.get(id).copied().unwrap_or_default().to_owned();
+    let mut notes: Vec<_> = notes.into_iter().map(|(id, note)| (id, title(&id), note)).collect();
+    notes.sort();
+    Ok(ComingUp { soon, later, on: Some(on), notes })
 }
 
 /// What has the calendars that show up besides those of the family.
