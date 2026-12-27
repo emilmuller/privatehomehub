@@ -147,6 +147,11 @@ pub fn helps(task: &str) -> String {
     format!("{HELPS}{task}")
 }
 
+/// Whether this is what a helper should do.
+pub fn is_for_a_helper(text: &str) -> bool {
+    text.starts_with(HELPS)
+}
+
 const MESSAGE: &str = "Message from “";
 
 /// Who writes a [`message`], for whoever gets it.

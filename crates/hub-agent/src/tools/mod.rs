@@ -1088,6 +1088,17 @@ pub fn title(name: &str, input: &Value) -> String {
     if title.is_empty() { name.replace('_', " ") } else { title }
 }
 
+/// Why this can't be used here.
+pub fn missing(name: &str, talk: &Talk) -> String {
+    // One that knows everything from the beginning also sees the tools of the one that it helps.
+    match is_helper(talk) && own(name).is_some_and(|tool| !tool.is_offered(talk)) {
+        true => {
+            format!("Helpers can't use {name}. Say in your answer what is needed, and the one that you help does it")
+        }
+        false => format!("There is no tool called {name}"),
+    }
+}
+
 /// Helpers do their one job and report back. They do not plan ahead or hand on work.
 fn is_helper(talk: &Talk) -> bool {
     talk.shown.kind == ConversationKind::Helper
