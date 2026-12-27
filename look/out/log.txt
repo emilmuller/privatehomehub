@@ -3,3 +3,4 @@
 05:18:38 the desktop
 05:27:08 did 0-build.sh: 0 after 507 s
 05:30:36 did 1-start.ps1: 0 after 206 s
+05:31:02 did 2-app.ps1: 0 after 24 s
