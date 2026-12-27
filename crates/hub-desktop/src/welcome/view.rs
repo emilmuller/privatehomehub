@@ -20,11 +20,12 @@ use hub_ui::{
 
 use hub_app::words::{and, explain};
 
-use super::{Ask, Step, Strength, Welcome};
+use super::{Ask, Step, Welcome};
 use crate::{
     NAME,
     code::ChooseCode,
     remember::{Known, Person, WayIn, about_way_in, choose_way_in},
+    strength::meter,
 };
 
 impl Render for Welcome {
@@ -729,24 +730,4 @@ pub(super) fn heading(title: impl Into<SharedString>, text: impl Into<SharedStri
         .pb(px(6.))
         .child(div().heading(&style, pt(34.)).font_weight(FontWeight::SEMIBOLD).child(title.into()))
         .child(div().text_note(&style).child(text.into()))
-}
-
-/// Four bars that fill up as the password gets better.
-fn meter(strength: Strength, cx: &Context<Welcome>) -> impl IntoElement {
-    let style = cx.style();
-    let c = &style.colors;
-    let color = match strength {
-        Strength::Weak => c.critical,
-        Strength::Fair => c.waiting_text,
-        Strength::Good | Strength::Strong => c.text_secondary,
-    };
-    let filled = strength as usize + 1;
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .child(div().flex().gap(px(4.)).children(
-            (0..4).map(|i| div().flex_1().h(px(3.)).rounded_full().bg(if i < filled { color } else { c.divider })),
-        ))
-        .child(div().text_caption(&style).child(strength.words()))
 }

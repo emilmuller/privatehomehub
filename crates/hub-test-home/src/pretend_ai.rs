@@ -61,8 +61,8 @@ pub struct Say {
     pub calls: Vec<(&'static str, Value)>,
 }
 
-/// Runs for as long as the test home does.
-pub async fn start(hub: SocketAddr) -> anyhow::Result<()> {
+/// Runs for as long as the test home does. Returns the port, where the made-up websites are, too.
+pub async fn start(hub: SocketAddr) -> anyhow::Result<u16> {
     let listener = tokio::net::TcpListener::bind(address(hub)).await.context("another test home runs already")?;
     let app = Router::new()
         .route("/v1/chat/completions", post(answer))
@@ -70,7 +70,7 @@ pub async fn start(hub: SocketAddr) -> anyhow::Result<()> {
         .merge(pretend_web::router(address(hub)))
         .merge(clinic::router(address(hub)));
     tokio::spawn(async move { axum::serve(listener, app).await });
-    Ok(())
+    Ok(address(hub).port())
 }
 
 async fn models() -> Json<Value> {

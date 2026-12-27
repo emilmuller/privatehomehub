@@ -47,8 +47,10 @@ use crate::{
     standins::{self, Candidate, Turn},
     tasks, tidy,
     tools::{
-        self, AnswerFor, AskWhoSees, BrowserTakeOver, Done, Failure, VisitSite, Work, consent::SAID_NO,
-        other_folder::other_folder, served::is_served,
+        self, AnswerFor, AskWhoSees, BrowserTakeOver, Done, Failure, VisitSite, Work,
+        consent::SAID_NO,
+        other_folder::{self, other_folder},
+        served::is_served,
     },
     workspace,
 };
@@ -272,11 +274,17 @@ impl Thread {
         let in_use = context::in_use(self.path());
         bodies.extend(context::news(&account, talk, &secrecy, &scene, self.path(), &in_use).await?);
         self.told = Some((secrecy.clone(), in_use));
-        let note = context::note(Timestamp::now(), &account.time_zone().await?);
-        bodies.extend(letters.iter().map(|letter| match letter.notice {
-            true => Body::Notice { text: text_of(&letter.content), note: note.clone(), effects: letter.effects() },
-            false => {
-                Body::Person { content: letter.content.clone(), note: note.clone(), pressed: letter.pressed.clone() }
+        let (now, zone) = (Timestamp::now(), account.time_zone().await?);
+        let devices = match letters.iter().any(|letter| letter.written_on.is_some()) {
+            true => account.names_of_devices().await?,
+            false => Default::default(),
+        };
+        bodies.extend(letters.iter().map(|letter| {
+            let written_on = letter.written_on.and_then(|device| devices.get(&device));
+            let (note, content) = (context::note(now, &zone, written_on), &letter.content);
+            match letter.notice {
+                true => Body::Notice { text: text_of(content), note, effects: letter.effects() },
+                false => Body::Person { content: content.clone(), note, pressed: letter.pressed.clone() },
             }
         }));
         // From here on somebody is waiting for the answer.
@@ -350,6 +358,9 @@ impl Thread {
         let line = account.line(&talk.shown).await?;
         let Some(chosen) = line.first() else {
             let problem = match account.chosen_for_websites(id).await? {
+                None if let Some(name) = account.gone_from_home(&talk.shown).await? => format!(
+                    "{name} is no longer available, and no other AI model runs at home. Choose another model above the chat"
+                ),
                 Some(name) => format!(
                     "{name}, the AI that you chose for a website, isn't available any more. Choose another one in Settings \
                      > Assistant > Websites"
@@ -1093,12 +1104,14 @@ impl Thread {
         let (account, books) = (&self.account, &self.account.books);
         let waiting = calls.iter().filter_map(|call| call.waits_for.as_ref());
         let mut problem = None;
+        let mut away = None;
         let mut question = None;
         let mut sign_in = None;
         for waits_for in waiting {
             match waits_for {
                 WaitsFor::Computer { device_id, .. } if !account.is_connected(*device_id) => {
                     problem = Some(account.why_away(*device_id).await?);
+                    away = Some(*device_id);
                 }
                 waits_for => {
                     question = question.or(waits_for.asks());
@@ -1134,6 +1147,9 @@ impl Thread {
         if let Some(call) = calls.iter().find(|call| call.call.name == tools::SUGGEST) {
             return ideas::suggested(account, talk.shown.id, &call.call.input).await;
         }
+        if let Some(computer) = away {
+            account.waits_long_for(talk.shown.id, computer);
+        }
         let for_another = calls.iter().any(|call| call.call.name == tools::ANSWER_FOR);
         let is_seen = account.is_in_view(talk.shown.id) && !for_another;
         // One sign-in is enough for everything that waits for it, so they hear of it once.
@@ -1159,6 +1175,7 @@ impl Thread {
     async fn handle_call(&self, work: &Work, call: &StoredCall, speaks_up: bool) -> Result<()> {
         let books = &self.account.books;
         let (mut pictures, mut changes, mut rules, mut deed, mut allowed) = (vec![], vec![], vec![], None, None);
+        let mut changed_in = None;
         let mut record = Record::default();
         let result = match (call.state, &call.waits_for, &call.answer) {
             (CallState::Waiting, Some(waits_for), answer) => {
@@ -1177,6 +1194,7 @@ impl Thread {
                                 work.mark(Secrecy::Own).await?;
                             }
                             (pictures, changes, rules) = (result.pictures, result.changes, result.rules);
+                            changed_in = result.changed_in;
                             let took = call.began_at.map(|began| Timestamp::now().duration_since(began).as_millis());
                             record.milliseconds = took.and_then(|took| took.try_into().ok());
                             if result.failed { Err(Failure(result.output)) } else { Ok(result.output) }
@@ -1284,24 +1302,18 @@ impl Thread {
                 None => return Ok(()),
             },
         };
-        let extras = work.extras_of(&call.call.id);
-        let pictures = [pictures, extras.pictures].concat();
-        let changed_on = place_of(call, &work.talk.shown).filter(|_| !changes.is_empty()).map(|place| {
-            let other = other_folder(place, &call.call.name, &call.call.input);
-            Computer { folder: other.map_or(place.folder.clone(), |other| other.folder), ..place.clone() }
-        });
+        let mut extras = work.extras_of(&call.call.id);
+        let pictures = [pictures, std::mem::take(&mut extras.pictures)].concat();
+        if !changes.is_empty() {
+            extras.changed_on = place_of(call, &work.talk.shown).map(|place| {
+                let other = || other_folder(place, &call.call.name, &call.call.input).map(|other| other.folder);
+                let folder = changed_in.or_else(other).unwrap_or_else(|| place.folder.clone());
+                Computer { folder, ..place.clone() }
+            });
+            extras.changes = changes;
+        }
         let ran_on = runs_on(&work.talk.shown, call, call.waits_for.as_ref());
-        let mut extras = Extras {
-            pictures,
-            changes,
-            rules,
-            changed_on,
-            ran_on,
-            deed: extras.deed.or(deed),
-            allowed,
-            record,
-            ..extras
-        };
+        let mut extras = Extras { pictures, rules, ran_on, deed: extras.deed.or(deed), allowed, record, ..extras };
         let (output, failed) = match result {
             Ok(output) => (output, false),
             Err(failure) => (failure.0, true),
@@ -1579,7 +1591,7 @@ impl Thread {
         if let WaitsFor::Computer { device_id, in_sandbox } = waits_for
             && let Some(place) = work.talk.shown.place_on(device_id)
         {
-            let call = computer_call(call, work.talk.head, place, in_sandbox);
+            let call = computer_call(&self.account.books, call, work.talk.head, place, in_sandbox).await?;
             self.account.tell_computer(device_id, &ComputerEvent::Call { call });
         }
         Ok(())
@@ -1694,16 +1706,25 @@ pub fn runs_on(talk: &Conversation, call: &StoredCall, waits_for: Option<&WaitsF
 /// after it sees the change, also if somebody has to allow it first. Different computers don't wait for each other. Each
 /// keeps the order of what it has been given by itself, but it does not know of a change that still needs a yes.
 fn held(calls: &[StoredCall], talk: &Conversation, changes: impl Fn(&StoredCall) -> bool) -> Vec<bool> {
-    let on = |call: &StoredCall| tools::place_of(talk, &call.call.input).map(|place| place.device_id);
+    let on = |call: &StoredCall| {
+        tools::places_of(talk, &call.call.name, &call.call.input).map(|place| place.device_id).collect::<Vec<_>>()
+    };
     let is_same_place =
         |one: &StoredCall, other: &StoredCall| match (is_on_the_computer(one), is_on_the_computer(other)) {
-            (true, true) => on(one) == on(other),
+            (true, true) => {
+                let (one, other) = (on(one), on(other));
+                one.iter().any(|place| other.contains(place)) || one == other
+            }
             _ => is_about_the_computer(one) == is_about_the_computer(other),
         };
     let is_ahead = |earlier: &StoredCall, call: &StoredCall| {
         // An answer in words can take days, and changes nothing that others look at. Who can see something has to be clear
         // before it is saved.
-        let is_given = matches!(earlier.waits_for, Some(WaitsFor::Computer { .. } | WaitsFor::Question { .. }));
+        let is_given = match earlier.waits_for {
+            Some(WaitsFor::Computer { .. }) => !tools::own(&call.call.name).is_some_and(|tool| tool.is_with_the_hub()),
+            Some(WaitsFor::Question { .. }) => true,
+            _ => false,
+        };
         let is_open = earlier.state != CallState::Done && !is_given;
         is_open && is_same_place(earlier, call) && (changes(earlier) || changes(call))
     };
@@ -1712,13 +1733,26 @@ fn held(calls: &[StoredCall], talk: &Conversation, changes: impl Fn(&StoredCall)
 }
 
 /// `head` is the end of the conversation, which is the answer with the calls until all of them are done.
-pub fn computer_call(call: &StoredCall, head: Option<Uuid>, place: &Computer, in_sandbox: bool) -> ComputerCall {
+pub async fn computer_call(
+    books: &Books,
+    call: &StoredCall,
+    head: Option<Uuid>,
+    place: &Computer,
+    in_sandbox: bool,
+) -> sqlx::Result<ComputerCall> {
     let mut input = call.call.input.clone();
+    let others = match in_sandbox && place.device_id != THE_HUB {
+        true => other_folder::for_sandbox(books, call.conversation, place, &input).await?,
+        false => vec![],
+    };
     let elsewhere = other_folder(place, &call.call.name, &input).map(|there| {
         input["path"] = there.path.into();
         there.folder
     });
-    ComputerCall {
+    // What goes on in the background, such as a server, has to be there at once.
+    let is_awaited = call.call.name == "run_command" && input["background"] != true;
+    let heavy = input["command"].as_str().filter(|_| is_awaited).and_then(tools::heavy);
+    Ok(ComputerCall {
         id: call.id,
         conversation: call.conversation,
         call: call.call.id.clone(),
@@ -1726,9 +1760,11 @@ pub fn computer_call(call: &StoredCall, head: Option<Uuid>, place: &Computer, in
         folder: place.folder.clone(),
         in_sandbox,
         elsewhere,
+        others,
+        heavy,
         name: call.call.name.clone(),
         input,
-    }
+    })
 }
 
 /// How people hear that something the owner allows is used up.
