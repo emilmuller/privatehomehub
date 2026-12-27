@@ -89,7 +89,8 @@ pub use stranger::came_in;
 pub use suggest::{ReportInput, SuggestInput};
 pub use tell::has_told;
 pub use toolbox::{
-    BROWSER, DATA, DESIGN, FEATURES, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by,
+    BROWSER, DATA, DESIGN, FEATURES, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, once_wanted,
+    opened_by,
 };
 pub use visit::VisitSite;
 pub use words::Words;
@@ -1086,6 +1087,17 @@ pub fn title(name: &str, input: &Value) -> String {
         None => input["what"].as_str().unwrap_or_default().to_owned(),
     };
     if title.is_empty() { name.replace('_', " ") } else { title }
+}
+
+/// Why this can't be used here.
+pub fn missing(name: &str, talk: &Talk) -> String {
+    // One that knows everything from the beginning also sees the tools of the one that it helps.
+    match is_helper(talk) && own(name).is_some_and(|tool| !tool.is_offered(talk)) {
+        true => {
+            format!("Helpers can't use {name}. Say in your answer what is needed, and the one that you help does it")
+        }
+        false => format!("There is no tool called {name}"),
+    }
 }
 
 /// Helpers do their one job and report back. They do not plan ahead or hand on work.

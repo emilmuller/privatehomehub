@@ -552,6 +552,42 @@ async fn it_works_with_what_runs_in_the_background() {
 }
 
 #[tokio::test]
+async fn it_hears_about_the_lines_it_listens_for() {
+    if !in_bash() {
+        return;
+    }
+    let mut here = computer();
+    let news = async |here: &mut Computer| loop {
+        if let Happened::News(_, news) =
+            tokio::time::timeout(Duration::from_secs(8), here.told.recv()).await.unwrap().unwrap()
+        {
+            break news;
+        }
+    };
+    let command = "echo an old error; for n in 1 2 3; do sleep 2.5; echo Error $n; echo tea $n; done; sleep 30";
+    let run = |listen_for: &str| json!({ "command": command, "background": true, "listen_for": listen_for });
+    let wrong = here.does("run_command", run("(")).await.unwrap_err();
+    assert!(wrong.contains("`listen_for` can't be read"), "{wrong}");
+    let started = here.does("run_command", run("(?i)error|ready")).await.unwrap();
+    assert!(started.contains("as command 1") && started.contains("about new lines that fit"), "{started}");
+    let heard = news(&mut here).await;
+    assert!(heard.now, "it does not wait for the next time");
+    assert_eq!(heard.text, format!("New output of command 1 (`{command}`):\nError 1"));
+
+    // It can also begin with that later, or listen for something else.
+    let now = here.does("look_at_command", json!({ "number": 1, "listen_for": "^tea" })).await.unwrap();
+    assert!(now.starts_with("Error 1\ntea 1\n") && now.contains("You will be told about new lines that fit"), "{now}");
+    assert_eq!(news(&mut here).await.text, format!("New output of command 1 (`{command}`):\ntea 2"));
+    let now = here.does("look_at_command", json!({ "number": 1, "listen_for": "" })).await.unwrap();
+    assert!(now.contains("You won't be told"), "{now}");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    here.does("stop_command", json!({ "number": 1 })).await.unwrap();
+    while let Ok(happened) = here.told.try_recv() {
+        assert!(!matches!(happened, Happened::News(..)), "nobody listens any more");
+    }
+}
+
+#[tokio::test]
 async fn it_looks_around() {
     let here = computer();
     here.put("AGENTS.md", "Be kind");

@@ -278,6 +278,7 @@ impl Scene {
 
 /// The instructions and tools for this conversation.
 pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Result<Body> {
+    let talk = &account.books.made_like(talk).await?;
     let tools = tools::definitions(account, talk);
     if talk.shown.kind == ConversationKind::Tidying {
         return Ok(Body::Setup { system: tidy::instructions(account, !talk.secrecy.is_open()).await?, tools });
@@ -340,7 +341,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
         ));
     }
     if talk.shown.kind == ConversationKind::Idea {
-        system.push_str(&format!("\n\n{}", initiative::instructions(account, &person)));
+        system.push_str(&format!("\n\n{}", initiative::instructions(account, talk, &person)));
     }
     if talk.shown.task.is_some() {
         system.push_str(&format!("\n\n{}", tasks::instructions(talk, &person)));
@@ -404,6 +405,7 @@ pub async fn news(
     path: &[Entry],
     in_use: &HashSet<String>,
 ) -> anyhow::Result<Option<Body>> {
+    let talk = &account.books.made_like(talk).await?;
     let private = *secrecy == Secrecy::Own;
     if talk.shown.kind == ConversationKind::Tidying {
         // Its first message has all that it needs.

@@ -8,6 +8,7 @@ use hub_protocol::{
         record::{Act, Did, Record, WebPage},
     },
     changes::How,
+    plan::PLAN,
 };
 use hub_views::conversation::{Doing, Effect, Row, StepState, Talk, computers_of, is_result, listening};
 use jiff::Timestamp;
@@ -65,6 +66,23 @@ fn writes(at: usize, text: &str) -> AiEvent {
 
 fn call(id: &str) -> AiPart {
     AiPart::Call { id: id.into(), name: "change_data".into(), title: "Add milk".into(), input: json!({ "a": 1 }) }
+}
+
+fn result(call: &str, output: &str, deed: Option<Uuid>) -> EntryBody {
+    EntryBody::Result {
+        call: call.into(),
+        output: output.into(),
+        failed: false,
+        pictures: vec![],
+        changes: vec![],
+        changed_on: None,
+        ran_on: None,
+        paper: None,
+        record: Record::default(),
+        sent: vec![],
+        deed,
+        saved: vec![],
+    }
 }
 
 fn answers(talk: &Talk) -> Vec<(usize, String, bool)> {
@@ -578,20 +596,7 @@ fn a_message_that_is_written_again_takes_the_rest_with_it() {
     let mut talk = talk(None);
     let text = |text: &str| AiPart::Text { text: text.into() };
     let answer = |parts| entry(EntryBody::Ai { parts, interrupted: false, made: None });
-    let result = |call: &str, deed: Option<Uuid>| EntryBody::Result {
-        call: call.into(),
-        output: "Added".into(),
-        failed: false,
-        pictures: vec![],
-        changes: vec![],
-        changed_on: None,
-        ran_on: None,
-        paper: None,
-        record: Record::default(),
-        sent: vec![],
-        deed,
-        saved: vec![],
-    };
+    let result = |call: &str, deed: Option<Uuid>| result(call, "Added", deed);
     talk.apply(entry(EntryBody::Person { content: words("Is there milk?") }));
     talk.apply(answer(vec![text("There is.")]));
     talk.apply(entry(EntryBody::Person { content: words("Add bread") }));
@@ -632,4 +637,25 @@ fn a_message_that_is_written_again_takes_the_rest_with_it() {
     talk.replacing(third, &[]);
     assert_eq!(said(&talk), ["Is there milk?", "There is.", "Add butter"]);
     assert!(talk.is_replacing());
+}
+
+/// A plan stands there until something else begins, also while the assistant waits for its helpers.
+#[test]
+fn a_plan_is_there_for_as_long_as_its_job() {
+    let mut talk = talk(None);
+    let says = |talk: &mut Talk, id: &str, plan: &str| {
+        let part = AiPart::Call { id: id.into(), name: PLAN.into(), title: "Plan".into(), input: json!({}) };
+        talk.apply(entry(EntryBody::Ai { parts: vec![part], interrupted: false, made: None }));
+        talk.apply(entry(result(id, plan, None)));
+    };
+    let asks = |talk: &mut Talk, text: &str| talk.apply(entry(EntryBody::Person { content: words(text) }));
+    let done = |talk: &Talk| talk.plan().map(|plan| plan.done());
+    asks(&mut talk, "Train or ferry?");
+    says(&mut talk, "a", "1. [x] Find both\n2. [ ] Compare them");
+    asks(&mut talk, "By the way, we are four");
+    assert_eq!(done(&talk), Some(1));
+    says(&mut talk, "b", "1. [x] Find both\n2. [x] Compare them");
+    assert_eq!(done(&talk), Some(2));
+    asks(&mut talk, "Thank you. Is there milk?");
+    assert_eq!(done(&talk), None);
 }
