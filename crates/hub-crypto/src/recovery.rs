@@ -59,10 +59,7 @@ impl Recovery {
 
     /// Takes a good part of a second, unless there is a typing mistake in the code.
     pub fn of(code: &str, hub: &HubKey) -> Result<Self, NotACode> {
-        let code = tidy_password(code);
-        let (letters, check) = code.split_at_checked(code.len().saturating_sub(1)).ok_or(NotACode)?;
-        let is_right = [KEPT, TOLD].contains(&code.len()) && check == String::from(check_of(letters));
-        if is_right { Ok(Self::stretch(&code, hub)) } else { Err(NotACode) }
+        if is_code(code) { Ok(Self::stretch(&tidy_password(code), hub)) } else { Err(NotACode) }
     }
 
     fn stretch(code: &str, hub: &HubKey) -> Self {
@@ -138,12 +135,20 @@ impl fmt::Debug for Share {
     }
 }
 
+/// Whether this can be a recovery code. It may still be one for something else.
+pub fn is_code(typed: &str) -> bool {
+    let code = tidy_password(typed);
+    let parts = code.split_at_checked(code.len().saturating_sub(1));
+    [KEPT, TOLD].contains(&code.len()) && parts.is_some_and(|(letters, check)| check == String::from(check_of(letters)))
+}
+
 /// Groups of four letters. The last letter follows from the others.
 fn new_code<const N: usize>() -> String {
     let random = random_bytes::<N>();
     let mut letters: String = random[1..].iter().map(|byte| letter(*byte)).collect();
     letters.push(check_of(&letters));
-    letters.as_bytes().chunks(4).map(String::from_utf8_lossy).collect::<Vec<_>>().join("-")
+    // Capital letters are easier to tell apart in handwriting.
+    letters.to_uppercase().as_bytes().chunks(4).map(String::from_utf8_lossy).collect::<Vec<_>>().join("-")
 }
 
 fn letter(number: u8) -> char {
@@ -165,7 +170,7 @@ mod tests {
     fn whoever_has_the_code_gets_the_key_back() {
         let key = AccountKey::generate();
         for (code, made) in [Recovery::new(&HUB), Recovery::new_to_tell(&HUB)] {
-            let typed = Recovery::of(&format!(" {} ", code.to_uppercase().replace('-', " ")), &HUB).unwrap();
+            let typed = Recovery::of(&format!(" {} ", code.to_lowercase().replace('-', " ")), &HUB).unwrap();
             assert_eq!(typed.proof(), made.proof());
             assert_eq!(typed.unlock(&made.lock(&key)).as_ref(), Ok(&key));
             assert_ne!(Recovery::of(&code, &HubKey([8; 32])).unwrap().proof(), made.proof());

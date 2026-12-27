@@ -442,7 +442,8 @@ impl Session {
             sign_out_others,
             is_strong: is_strong(new, &[self.username()]),
         };
-        self.send(Method::POST, "/auth/password/finish", |request| request.json(&finish)).await.map(drop)
+        let sent = self.send(Method::POST, "/auth/password/finish", |request| request.json(&finish)).await;
+        sent.map(drop).map_err(Error::about_code)
     }
 
     pub async fn devices(&self) -> Result<Vec<Device>, Error> {

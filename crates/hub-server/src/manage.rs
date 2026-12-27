@@ -378,13 +378,18 @@ async fn remove_account(
     Path(person): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     let user = app.vault.remove_account(&me, person).await?;
+    rest(&app, user);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The hub does nothing more for an account that was removed.
+fn rest(app: &App, user: Uuid) {
     // Ends what their devices still listen to.
     app.live.tell(To::User(user), DEVICES);
     app.agents.let_go(user);
     app.mail.let_go(user);
     app.sources.set_resting(user, true);
     app.connectors.set_resting(user, true);
-    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn restore_account(
@@ -392,7 +397,10 @@ async fn restore_account(
     me: Administrator,
     Path(person): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    let user = app.vault.restore_account(&me, person).await?;
+    let (user, replaced) = app.vault.restore_account(&me, person).await?;
+    if let Some(replaced) = replaced {
+        rest(&app, replaced);
+    }
     app.mail.take_up(user).await;
     app.sources.set_resting(user, false);
     app.connectors.set_resting(user, false);

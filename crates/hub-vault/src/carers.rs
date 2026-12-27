@@ -94,7 +94,7 @@ impl Vault {
     pub async fn hand_over(&self, by: &SignedInDevice, person: Uuid) -> Result<Uuid> {
         let mut tx = self.pool.begin().await?;
         let user: Uuid =
-            sqlx::query_scalar("update users set role = $2 where person_id = $1 and role = $3 returning id")
+            sqlx::query_scalar("update users set role = $2 where person_id = $1 and role = $3 and removed_at is null returning id")
                 .bind(person)
                 .bind(role_text(Role::Member))
                 .bind(role_text(Role::Child))

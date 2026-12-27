@@ -387,7 +387,8 @@ impl Vault {
     pub async fn has_no_way_back(&self, user: Uuid) -> Result<bool> {
         let has_none = "select role <> 'child' and created_at < now() - interval '1 day'
                  and not exists (select from recovery_codes where user_id = $1 and wait_hours = 0)
-                 and not exists (select from recovery_contacts where user_id = $1)
+                 and not exists (select from recovery_contacts c join accounts on accounts.id = c.contact
+                                 where c.user_id = $1)
                  and (select count(*) from passkeys where user_id = $1) < 2
              from accounts where id = $1";
         Ok(sqlx::query_scalar(has_none).bind(user).fetch_optional(&self.pool).await?.unwrap_or(false))

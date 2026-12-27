@@ -200,8 +200,9 @@ impl Vault {
             .map(|(secret, _)| secret)
     }
 
-    /// Creates a link for a person to get an account, and makes earlier ones for that person useless. The account of a
-    /// child stays with those who look after them, or with whoever invites them if nobody does.
+    /// Creates a link for a person to get an account, and makes earlier ones for that person useless. If an account of
+    /// theirs was removed, it stays that way. The account of a child stays with those who look after them, or with whoever
+    /// invites them if nobody does.
     pub async fn join_link(&self, person_id: Uuid, is_child: bool, invited_by: Uuid) -> Result<(String, Timestamp)> {
         if self.account_of(person_id).await?.is_some() {
             return Err(VaultError::UsernameTaken);
@@ -357,6 +358,11 @@ impl Vault {
             recovery::forget_all(&mut tx, link.user_id).await?;
             sqlx::query("delete from apps where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
         } else {
+            // Theirs are the only removed accounts that may have this name too.
+            let taken = "select exists (select from users where username = $1 and person_id <> $2)";
+            if sqlx::query_scalar(taken).bind(account.username).bind(link.person_id).fetch_one(&mut *tx).await? {
+                return Err(VaultError::UsernameTaken);
+            }
             sqlx::query(
                 "insert into users (id, person_id, username, role, password_record, wrapped_account_key,
                                     password_is_strong)
@@ -372,8 +378,8 @@ impl Vault {
             .execute(&mut *tx)
             .await
             .map_err(|error| match error.as_database_error().and_then(|e| e.constraint()) {
-                Some("users_username_key") => VaultError::UsernameTaken,
-                Some("users_person_id_key") => VaultError::LinkNotValid,
+                Some("accounts_username") => VaultError::UsernameTaken,
+                Some("accounts_person") => VaultError::LinkNotValid,
                 _ => error.into(),
             })?;
             if link.role != Role::Child {
@@ -400,11 +406,13 @@ impl Vault {
     /// What proves that somebody knows the password. Also for accounts that were removed: whoever knows it hears what
     /// happened when they sign in.
     pub async fn credentials(&self, username: &str) -> Result<Option<Credentials>> {
-        let row: Option<(Uuid, Vec<u8>, Option<bool>)> =
-            sqlx::query_as("select id, password_record, password_is_strong from users where username = $1")
-                .bind(username)
-                .fetch_optional(&self.pool)
-                .await?;
+        let row: Option<(Uuid, Vec<u8>, Option<bool>)> = sqlx::query_as(
+            "select id, password_record, password_is_strong from users where username = $1
+             order by removed_at desc nulls first limit 1",
+        )
+        .bind(username)
+        .fetch_optional(&self.pool)
+        .await?;
         Ok(row.map(|(user_id, password_record, is_strong)| Credentials { user_id, password_record, is_strong }))
     }
 

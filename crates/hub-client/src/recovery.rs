@@ -9,7 +9,7 @@ use hub_crypto::{
 };
 use hub_messenger::{open_as, seal_for};
 use hub_protocol::{
-    HubKey, HubLink, Proof,
+    HubKey, HubLink, LinkDetails, Proof,
     chats::{Address, Contact},
     recovery::{
         ChooseRecoveryContact, Confirm, Confirmed, GiveRecoveryCode, NewRecoveryCode, Recovery, RecoveryCodeMade, RecoveryContact,
@@ -121,7 +121,8 @@ impl Session {
     /// Shows the hub that it is still them. That counts for some minutes, on this device.
     pub async fn confirm(&self, by: ItIsMe) -> Result<(), Error> {
         let confirm = Confirm { proof: self.proof(by).await? };
-        self.send(Method::POST, "/auth/confirm", |request| request.json(&confirm)).await.map(drop)
+        let sent = self.send(Method::POST, "/auth/confirm", |request| request.json(&confirm)).await;
+        sent.map(drop).map_err(Error::about_code)
     }
 
     pub(crate) async fn proof(&self, by: ItIsMe) -> Result<Proof, Error> {
@@ -150,6 +151,13 @@ impl Hub {
             place: None,
             recovery_code: Some(code.trim().into()),
         })
+    }
+
+    /// The same with what the hub says about it.
+    pub async fn open_code(&self, code: &str) -> Result<(HubLink, LinkDetails), Error> {
+        let link = self.link_of_code(code).await?;
+        let details = self.inspect(&link).await.map_err(Error::about_code)?;
+        Ok((link, details))
     }
 
     /// Chooses a new password with a recovery code that works. Everything else that opens the account goes on, unless

@@ -113,6 +113,7 @@ pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};
 pub use on_map::EventsThere;
 pub use passkeys::passkey_for_website;
 pub use password::Strength;
+pub use hub_crypto::recovery::is_code as is_recovery_code;
 pub use recovery::NewCode;
 pub use phone::{Phone, now, people_write_like, time_zone};
 pub use session::{ItIsMe, SavedSession, Session};

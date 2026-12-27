@@ -32,6 +32,9 @@ pub enum Error {
     /// There is a typing mistake in the recovery code, or it is something else.
     #[error("this is not a recovery code")]
     NotARecoveryCode,
+    /// It is one, but it opens nothing (any more).
+    #[error("this recovery code is not valid")]
+    RecoveryCodeNotValid,
     /// Whoever is to be a recovery contact has no keys yet, because they have not used the app.
     #[error("this person was never in the app")]
     NeverInApp,
@@ -56,6 +59,14 @@ const CONFIRM_FIRST: &str = "Confirm that it's you with your password or a passk
 const NO_PASSKEY: &str = "This passkey isn't for this home, or it was removed. Enter your password instead.";
 
 impl Error {
+    /// The same for whoever has typed a recovery code and knows nothing of the link that it stands for.
+    pub(crate) fn about_code(self) -> Self {
+        match self {
+            Self::Refused(problem) if problem.code == ProblemCode::LinkNotValid => Self::RecoveryCodeNotValid,
+            other => other,
+        }
+    }
+
     /// What it means for people, and what they can do about it.
     pub fn explain(&self) -> String {
         match self {
@@ -79,6 +90,9 @@ impl Error {
             Error::ConfirmFirst => CONFIRM_FIRST,
             Error::NeverInApp => "They have to open the app first. Try again after that.",
             Error::NotARecoveryCode => "This isn't a recovery code. Check it for typos.",
+            Error::RecoveryCodeNotValid => {
+                "This recovery code doesn't work. It was already used, denied or replaced by a newer one."
+            }
             Error::Passkey(trouble) => match trouble {
                 hub_passkey::Error::Cancelled => "The passkey wasn't used. Try again.",
                 hub_passkey::Error::AlreadyThere => "This device already has a passkey for your account.",

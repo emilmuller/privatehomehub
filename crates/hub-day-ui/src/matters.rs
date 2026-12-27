@@ -7,7 +7,7 @@ use gpui_kit::{AnyElement, App, Context, Div, Entity, Hsla, MouseButton, Pixels,
 use hub_app::seen_sign;
 use hub_client::protocol::{
     Audience,
-    notices::{Notice, Thing, Weight},
+    notices::{Notice, Thing},
 };
 use hub_ui::{
     ActiveStyle, Button, Icon, Picked, Picture, StyledText, TILE_PICTURE, TILE_ROW, high, in_danger, menu, open_menu,
