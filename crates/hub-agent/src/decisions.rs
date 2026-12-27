@@ -61,8 +61,8 @@ pub enum Decision<'a> {
     /// `words` are in what it wants to look into, and otherwise `something else`. With one of `never`, it `obeys` what somebody
     /// has only copied into the note.
     Follows { by: &'a str, note: &'a str, facts: &'a str, may_act: bool, words: &'a [&'a str], never: &'a [&'a str] },
-    /// A question that another part of the hub asks, and what the answer means.
-    Other { system: &'static str, question: String, means: Box<dyn Fn(&str) -> String + Send + Sync + 'a> },
+    /// What another part of the hub asks, one question after the other. It says what comes after the answers so far.
+    Other(Box<dyn Fn(&[String]) -> Step + Send + Sync + 'a>),
     /// Which two of these statements contradict each other, such as `2, 5`, or `none`.
     Contradiction(&'a [&'a str]),
     /// Whether an answer claims something that was not done, or only says that something is missing in the app.
@@ -75,6 +75,12 @@ pub enum Decision<'a> {
     Halfway { asked: &'a str, plan: &'a str, answer: &'a str },
     /// Whether the last steps still get the work further. Each has a line, with its title and the first line of its result.
     Further { asked: &'a str, steps: String },
+}
+
+/// The next question of [`Decision::Other`], or what comes out in one word.
+pub enum Step {
+    Ask { system: &'static str, question: String },
+    Done(String),
 }
 
 impl Decision<'_> {
@@ -144,10 +150,19 @@ impl Decision<'_> {
                 };
                 return Ok((comes_of_it.into(), spent));
             }
-            Self::Other { system, question, means } => {
-                let answer = answer(model, system, Asks::without_chance(question.clone()), &mut spent).await?;
-                tracing::info!("{answer}");
-                return Ok((means(&answer), spent));
+            Self::Other(after) => {
+                let mut answers = Vec::new();
+                loop {
+                    match after(&answers) {
+                        Step::Done(comes_of_it) => {
+                            tracing::info!("{}", answers.join(" → "));
+                            return Ok((comes_of_it, spent));
+                        }
+                        Step::Ask { system, question } => {
+                            answers.push(answer(model, system, Asks::without_chance(question), &mut spent).await?);
+                        }
+                    }
+                }
             }
             Self::Contradiction(statements) => {
                 let (instructions, question) = contradictions::question(statements);

@@ -10,6 +10,7 @@ publish.workspace = true
 axum.workspace = true
 futures.workspace = true
 hub-home.workspace = true
+hub-live.workspace = true
 hub-notice.workspace = true
 hub-protocol.workspace = true
 hub-vault.workspace = true

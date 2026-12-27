@@ -2,15 +2,15 @@
 //!
 //! Without this, cards would vanish from somebody's day whenever a part of the hub has trouble for a moment, and come back
 //! soon after, with everything around them moving up and down.
+//!
+//! It is only good for as long as nothing has changed that they can see. Otherwise it could still show the name of
+//! something that is private by now. Nobody knows what a part looks at, so everything counts.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::collections::HashMap;
 
-use hub_protocol::notices::Notice;
+use hub_live::{Live, Moment};
 use jiff::{SignedDuration, Timestamp};
-use parking_lot::{Mutex, MutexGuard};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::Asked;
@@ -18,54 +18,53 @@ use crate::Asked;
 /// Older than this, it is more likely to be wrong than of use.
 const KEPT: SignedDuration = SignedDuration::from_mins(5);
 
-/// Cheap to clone, and gone when the hub stops.
-#[derive(Clone, Default)]
-pub struct Memory(Arc<Mutex<Everybody>>);
+/// Tables that the hub writes to because somebody looks at Home. What a part says never comes from there.
+const LOOKS: &[&str] = &["home_pages", "home_looks", "home_opened"];
 
-#[derive(Default)]
-struct Everybody {
+/// Gone when the hub stops.
+pub struct Memory<T> {
+    live: Live,
     /// Under the account that asked, because everybody sees something else.
-    said: HashMap<(Uuid, &'static str), Said>,
-    /// The accounts whose apps are about to be told to look again.
-    waiting: HashSet<Uuid>,
+    said: Mutex<HashMap<(Uuid, &'static str), Said<T>>>,
 }
 
-struct Said {
-    notices: Vec<Notice>,
+struct Said<T> {
+    what: Vec<T>,
     at: Timestamp,
+    during: Moment,
 }
 
-impl Memory {
-    fn everybody(&self) -> MutexGuard<'_, Everybody> {
-        self.0.lock()
+impl<T: Clone> Memory<T> {
+    pub fn new(live: Live) -> Self {
+        Self { live, said: Mutex::default() }
     }
 
-    pub fn keep(&self, asked: &Asked, part: &'static str, notices: &[Notice]) {
-        let said = Said { notices: notices.to_vec(), at: asked.now };
-        self.everybody().said.insert((asked.user, part), said);
+    /// Has to be taken before the parts are asked. What changes while they look may not be in their answers.
+    pub fn moment(&self, asked: &Asked) -> Moment {
+        self.live.moment(asked.user, Some(asked.person), LOOKS)
     }
 
-    /// What this part said last to the same person. There is nothing once it has had trouble for too long.
-    pub fn last(&self, asked: &Asked, part: &'static str) -> Option<Vec<Notice>> {
-        let mut everybody = self.everybody();
+    pub fn keep(&self, asked: &Asked, part: &'static str, during: Moment, what: &[T]) {
+        self.said.lock().insert((asked.user, part), Said { what: what.to_vec(), at: asked.now, during });
+    }
+
+    /// What this part said last to the same person, or nothing if that may not be true any more. `None` once it has had
+    /// trouble for too long.
+    pub fn last(&self, asked: &Asked, part: &'static str) -> Option<Vec<T>> {
+        let now = self.moment(asked);
+        let mut said = self.said.lock();
         // If it has never answered, the time counts from its first trouble.
-        let said = everybody.said.entry((asked.user, part)).or_insert(Said { notices: vec![], at: asked.now });
-        (asked.now.duration_since(said.at) < KEPT).then(|| said.notices.clone())
-    }
-
-    /// This one is no longer the matter, so it must not come back.
-    pub fn settled(&self, asked: &Asked, part: &'static str, id: &str) {
-        if let Some(said) = self.everybody().said.get_mut(&(asked.user, part)) {
-            said.notices.retain(|notice| notice.id != id);
+        let said = said.entry((asked.user, part)).or_insert(Said { what: vec![], at: asked.now, during: now });
+        if said.during != now {
+            said.what.clear();
         }
+        (asked.now.duration_since(said.at) < KEPT).then(|| said.what.clone())
     }
 
-    /// Whether nobody has begun to wait for this account. Whoever does ends it with [`waited`](Self::waited).
-    pub fn begin_to_wait(&self, user: Uuid) -> bool {
-        self.everybody().waiting.insert(user)
-    }
-
-    pub fn waited(&self, user: Uuid) {
-        self.everybody().waiting.remove(&user);
+    /// Only these are still the matter, so the others must not come back.
+    pub fn retain(&self, asked: &Asked, part: &'static str, is_open: impl FnMut(&T) -> bool) {
+        if let Some(said) = self.said.lock().get_mut(&(asked.user, part)) {
+            said.what.retain(is_open);
+        }
     }
 }

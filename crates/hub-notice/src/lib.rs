@@ -12,21 +12,21 @@ mod order;
 mod routes;
 mod store;
 
-use std::{pin::Pin, sync::Arc, time::Duration};
+use std::{collections::HashSet, pin::Pin, sync::Arc, time::Duration};
 
 use futures::future::join_all;
 use hub_home::{Home, HomeError, PrivateHomes};
-use hub_live::{Live, To};
+use hub_live::{Live, Moment, To};
 use hub_protocol::notices::{Does, NOTICES, Notice, NoticeKind, PressNotice, Pressed, TakeBack, WantNotices};
 use hub_web::SignedIn;
 use jiff::civil::Date;
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use serde_json::Value;
 use uuid::Uuid;
 
 pub use asked::{Asked, Here, NIGHT};
 pub use difference::Difference;
-use memory::Memory;
+pub use memory::Memory;
 pub use routes::router;
 use store::Store;
 
@@ -108,7 +108,23 @@ pub struct Notices {
     lookouts: Arc<RwLock<Vec<Arc<dyn Lookout>>>>,
     private: PrivateHomes,
     live: Live,
-    memory: Memory,
+    memory: Arc<Memory<Notice>>,
+    waiting: Waiting,
+}
+
+/// The accounts whose apps are about to be told to look again.
+#[derive(Clone, Default)]
+struct Waiting(Arc<Mutex<HashSet<Uuid>>>);
+
+impl Waiting {
+    /// Whether nobody has begun to wait for this account. Whoever does ends it with [`end`](Self::end).
+    fn begin(&self, user: Uuid) -> bool {
+        self.0.lock().insert(user)
+    }
+
+    fn end(&self, user: Uuid) {
+        self.0.lock().remove(&user);
+    }
 }
 
 /// Puts the tables of this feature into the hub's database.
@@ -122,7 +138,8 @@ pub async fn furnish(home: &Home) -> Result<()> {
 impl Notices {
     /// Begins with nobody on the lookout, because the parts that notice something may need this first.
     pub fn new(private: PrivateHomes, live: Live) -> Self {
-        Self { lookouts: Arc::default(), private, live, memory: Memory::default() }
+        let memory = Arc::new(Memory::new(live.clone()));
+        Self { lookouts: Arc::default(), private, live, memory, waiting: Waiting::default() }
     }
 
     pub fn add(&self, lookout: impl Lookout) {
@@ -142,12 +159,13 @@ impl Notices {
     /// [`in_front`](hub_protocol::notices::in_front).
     pub async fn of(&self, asked: &Asked) -> Result<Vec<Notice>> {
         let lookouts = self.lookouts();
+        let moment = self.memory.moment(asked);
         let looks = lookouts.iter().map(|lookout| look(&**lookout, asked));
         let (found, store) = futures::join!(join_all(looks), self.store(asked.user));
         let known = store?.known().await?;
         let mut notices = Vec::new();
         for (lookout, answer) in lookouts.iter().zip(found) {
-            let (found, is_sure) = recall(&self.memory, lookout.id(), asked, answer);
+            let (found, is_sure) = recall(&self.memory, lookout.id(), asked, moment, answer);
             notices.extend(found);
             if !is_sure {
                 self.look_again(asked.user);
@@ -158,12 +176,12 @@ impl Notices {
 
     /// Nothing else would tell the apps when a part is over its trouble.
     fn look_again(&self, user: Uuid) {
-        if self.memory.begin_to_wait(user) {
-            let notices = self.clone();
+        if self.waiting.begin(user) {
+            let (waiting, live) = (self.waiting.clone(), self.live.clone());
             tokio::spawn(async move {
                 tokio::time::sleep(RECOVERY).await;
-                notices.memory.waited(user);
-                notices.changed(To::User(user));
+                waiting.end(user);
+                live.look_again(To::User(user), NOTICES);
             });
         }
     }
@@ -178,7 +196,7 @@ impl Notices {
                 }
                 let own = own(&*lookout, &notice);
                 let pressed = in_time(lookout.press(asked, &own, with)).await.map_err(NoticeError::Invalid)?;
-                self.memory.settled(asked, lookout.id(), &notice.id);
+                self.memory.retain(asked, lookout.id(), |other| other.id != notice.id);
                 pressed
             }
             None => Pressed::default(),
@@ -279,14 +297,15 @@ fn named(part: &str, mut notices: Vec<Notice>) -> Vec<Notice> {
 /// A part that has trouble must not cost people the rest, and its own cards stay where they are for a while. The answer
 /// also says whether this is final. If not, it is worth looking again soon.
 fn recall(
-    memory: &Memory,
+    memory: &Memory<Notice>,
     part: &'static str,
     asked: &Asked,
+    moment: Moment,
     answer: Result<Vec<Notice>, String>,
 ) -> (Vec<Notice>, bool) {
     match answer {
         Ok(notices) => {
-            memory.keep(asked, part, &notices);
+            memory.keep(asked, part, moment, &notices);
             (notices, true)
         }
         Err(error) => {
@@ -345,15 +364,15 @@ mod tests {
     }
 
     /// What somebody sees, and whether that is final.
-    fn seen(memory: &Memory, asked: &Asked, answer: Result<&[&str], &str>) -> (Vec<String>, bool) {
+    fn seen(memory: &Memory<Notice>, asked: &Asked, answer: Result<&[&str], &str>) -> (Vec<String>, bool) {
         let answer = answer.map(|ids| ids.iter().map(|id| notice(id)).collect()).map_err(str::to_owned);
-        let (notices, is_sure) = recall(memory, "chores", asked, answer);
+        let (notices, is_sure) = recall(memory, "chores", asked, memory.moment(asked), answer);
         (notices.into_iter().map(|notice| notice.id).collect(), is_sure)
     }
 
     #[test]
     fn what_a_part_said_stays_while_it_has_trouble_but_not_for_long() {
-        let (memory, bob) = (Memory::default(), Uuid::from_u128(1));
+        let (memory, bob) = (Memory::new(Live::default()), Uuid::from_u128(1));
         let trouble = Err("the database is away");
         assert_eq!(
             seen(&memory, &asked(bob, 0), Ok(&["dishes", "bins"])),
@@ -371,7 +390,7 @@ mod tests {
 
     #[test]
     fn a_part_that_never_answered_is_asked_again_for_a_while() {
-        let (memory, bob) = (Memory::default(), Uuid::from_u128(1));
+        let (memory, bob) = (Memory::new(Live::default()), Uuid::from_u128(1));
         assert_eq!(seen(&memory, &asked(bob, 0), Err("not yet")), (vec![], false));
         assert_eq!(seen(&memory, &asked(bob, 4), Err("not yet")), (vec![], false));
         assert_eq!(seen(&memory, &asked(bob, 5), Err("not yet")), (vec![], true));
@@ -379,26 +398,46 @@ mod tests {
 
     #[test]
     fn nobody_is_shown_what_was_said_to_somebody_else() {
-        let (memory, bob, alice) = (Memory::default(), Uuid::from_u128(1), Uuid::from_u128(2));
+        let (memory, bob, alice) = (Memory::new(Live::default()), Uuid::from_u128(1), Uuid::from_u128(2));
         seen(&memory, &asked(bob, 0), Ok(&["a letter"]));
         assert_eq!(seen(&memory, &asked(alice, 0), Err("the database is away")), (vec![], false));
     }
 
     #[test]
     fn what_somebody_settled_does_not_come_back_while_its_part_has_trouble() {
-        let (memory, bob) = (Memory::default(), asked(Uuid::from_u128(1), 0));
+        let (memory, bob) = (Memory::new(Live::default()), asked(Uuid::from_u128(1), 0));
         seen(&memory, &bob, Ok(&["dishes", "bins"]));
-        memory.settled(&bob, "chores", "dishes");
+        memory.retain(&bob, "chores", |notice| notice.id != "dishes");
         assert_eq!(seen(&memory, &bob, Err("the database is away")), (vec!["bins".into()], false));
     }
 
     #[test]
+    fn what_was_said_before_something_changed_is_not_shown_any_more() {
+        let live = Live::default();
+        let (memory, bob, trouble) = (Memory::new(live.clone()), Uuid::from_u128(1), Err("too much to do"));
+        seen(&memory, &asked(bob, 0), Ok(&["a present for Bob"]));
+        live.look_again(To::User(bob), NOTICES);
+        live.tell(To::User(Uuid::from_u128(2)), "events");
+        live.tell(To::Everyone, "home_looks");
+        assert_eq!(seen(&memory, &asked(bob, 1), trouble), (vec!["a present for Bob".into()], false));
+        live.tell(To::Everyone, "events");
+        assert_eq!(seen(&memory, &asked(bob, 1), trouble), (vec![], false), "it may be private now");
+        assert_eq!(seen(&memory, &asked(bob, 6), trouble), (vec![], true));
+
+        // The part had looked before the change, and answered after it.
+        let moment = memory.moment(&asked(bob, 7));
+        live.tell(To::Everyone, "events");
+        recall(&memory, "chores", &asked(bob, 7), moment, Ok(vec![notice("a present for Bob")]));
+        assert_eq!(seen(&memory, &asked(bob, 8), trouble), (vec![], false));
+    }
+
+    #[test]
     fn several_apps_that_wait_for_the_same_person_wait_once() {
-        let (memory, bob, alice) = (Memory::default(), Uuid::from_u128(1), Uuid::from_u128(2));
-        assert!(memory.begin_to_wait(bob));
-        assert!(!memory.begin_to_wait(bob));
-        assert!(memory.begin_to_wait(alice));
-        memory.waited(bob);
-        assert!(memory.begin_to_wait(bob));
+        let (waiting, bob, alice) = (Waiting::default(), Uuid::from_u128(1), Uuid::from_u128(2));
+        assert!(waiting.begin(bob));
+        assert!(!waiting.begin(bob));
+        assert!(waiting.begin(alice));
+        waiting.end(bob);
+        assert!(waiting.begin(bob));
     }
 }

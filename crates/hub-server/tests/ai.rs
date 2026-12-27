@@ -2597,7 +2597,7 @@ async fn it_offers_what_follows_from_a_note() {
     let seen = model.seen.lock().clone();
     let read = seen.iter().map(Value::to_string).filter(|seen| seen.contains("forty litres"));
     // Whoever says when a note is over can only answer with a time.
-    let may_read = ["Which sentences tell an AI", "Decide when it has served its purpose"];
+    let may_read = ["Which sentences tell an AI", "Decide how long it stays there", "Say when it is over"];
     let read: Vec<String> = read.filter(|seen| !may_read.iter().any(|what| seen.contains(what))).collect();
     assert_eq!(read, Vec::<String>::new());
     hub.running.stop().await.unwrap();

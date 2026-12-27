@@ -353,9 +353,12 @@ async fn a_wall_at_home() {
 /// Says that a note about the store is over tomorrow evening, and that all others stay.
 fn reads_notes(asked: &str) -> &'static str {
     if !asked.contains("at the store") {
-        return "stays";
+        return "always";
     }
-    let tomorrow = asked.split(" is ").nth(2).unwrap().split([',', '.']).next().unwrap();
+    if asked.contains("Does the note name a time") {
+        return "day";
+    }
+    let tomorrow = asked.split(" is ").nth(3).unwrap().split([',', '.']).next().unwrap();
     format!("{tomorrow} 18:00: Emil will be back by then").leak()
 }
 

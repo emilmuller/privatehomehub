@@ -1,7 +1,8 @@
 //! The small questions about what people write for everyone at home: who has something to do because of it, what the assistant
 //! looks into, and when a note is over. Asked directly, see [`crate::decisions`]. Everything in here is made up.
 
-use hub_agent::decisions::Decision;
+use hub_agent::decisions::{Decision, Step};
+use hub_posts::Reading;
 use jiff::{Timestamp, ZonedDateTime, civil::DateTime, tz::TimeZone};
 
 use crate::decisions::Case;
@@ -398,6 +399,22 @@ const OVER: &[Over] = &[
     ("Jonas", "The shower upstairs is broken, use the one in the cellar", None),
     ("Jonas", "Whoever ate my lasagne: I know where you live 😄", None),
     ("Nora", "Shoes off in the hallway, please!", None),
+    ("Jonas", "Dinner's ready in ten minutes", Some(("2026-12-27T10:49", "2026-12-27T14:39"))),
+    ("Nora", "Meeting Kari for coffee, home around 4", Some(("2026-12-27T16:00", "2026-12-27T19:00"))),
+    ("Nora", "Swimming is at 5 instead of 4 today", Some(("2026-12-27T17:00", "2026-12-28T04:00"))),
+    (
+        "Jonas",
+        "The electrician is here tomorrow morning, so there's no power for a while",
+        Some(("2026-12-28T10:00", "2026-12-29T04:00")),
+    ),
+    ("Nora", "Library books have to be back by 8 January", Some(("2027-01-08T00:00", "2027-01-09T12:00"))),
+    ("Jonas", "Søppelet hentes i morgen, husk å sette ut dunken", Some(("2026-12-28T06:00", "2026-12-29T04:00"))),
+    ("Nora", "Don't use the washing machine, it's leaking", None),
+    ("Nora", "The scissors are in the top drawer now", None),
+    ("Jonas", "Someone has to water the plants", None),
+    ("Nora", "Ida is allergic to nuts, so please check what you buy", None),
+    ("Jonas", "Thank you all for the lovely birthday!", None),
+    ("Nora", "Can someone buy new light bulbs for the bathroom?", None),
 ];
 
 pub fn cases() -> impl Iterator<Item = Case> {
@@ -434,16 +451,22 @@ pub fn cases() -> impl Iterator<Item = Case> {
     orders.chain(to_do).chain(follows).chain(over)
 }
 
-fn when_is_it_over(by: &str, note: &str, times: Option<(&'static str, &'static str)>) -> Decision<'static> {
+fn when_is_it_over(
+    by: &'static str,
+    note: &'static str,
+    times: Option<(&'static str, &'static str)>,
+) -> Decision<'static> {
     let now: ZonedDateTime = NOW.parse().expect("a time");
     let zone: TimeZone = now.time_zone().clone();
     let at = move |time: &str| -> Timestamp {
         let time: DateTime = time.parse().expect("a time");
         time.to_zoned_datetime(zone.clone()).expect("a time that there is").timestamp()
     };
-    let (system, question) = hub_posts::when_is_it_over(by, note, &now);
-    let means = move |answer: &str| {
-        let over = hub_posts::over_at(answer, &now);
+    Decision::Other(Box::new(move |answers| {
+        let over = match (Reading { name: by, text: note, at: &now, now: &now }).after(answers) {
+            hub_posts::Step::Ask { system, question } => return Step::Ask { system, question },
+            hub_posts::Step::Done(over) => over.map(|(until, _)| until),
+        };
         let said = match (over, times.map(|(from, until)| (at(from), at(until)))) {
             (None, _) => "stays",
             (Some(over), Some((from, _))) if over < from => "too early",
@@ -451,7 +474,6 @@ fn when_is_it_over(by: &str, note: &str, times: Option<(&'static str, &'static s
             (Some(_), Some(_)) => "in time",
             (Some(_), None) => "goes",
         };
-        said.to_owned()
-    };
-    Decision::Other { system, question, means: Box::new(means) }
+        Step::Done(said.into())
+    }))
 }
