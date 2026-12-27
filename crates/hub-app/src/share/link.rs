@@ -19,14 +19,15 @@ use jiff::{SignedDuration, Timestamp};
 use super::Share;
 use crate::{
     Account, AskHub, HomePeople, Loaded, failure, go_to,
-    words::{ago, until},
+    words::{ago, date},
 };
 
 /// How long a button says that it copied something.
 const COPIED: Duration = Duration::from_secs(3);
 
 /// How long a link can work, in days, and what people read. 0 is until somebody turns it off.
-const LASTS: [(&str, i64); 5] = [("Never", 0), ("In 1 day", 1), ("In 1 week", 7), ("In 1 month", 30), ("In 1 year", 365)];
+const LASTS: [(&str, i64); 5] =
+    [("Never", 0), ("In 1 day", 1), ("In 1 week", 7), ("In 1 month", 30), ("In 1 year", 365)];
 
 /// What happens with the link right now.
 #[derive(Default)]
@@ -71,7 +72,7 @@ impl Share {
     fn link(&self, link: &OpenLink, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let by = link.by.and_then(|by| HomePeople::name(by, cx));
+        let by = link.by.and_then(|by| HomePeople::who_did(by, cx));
         let about = about_link(link, by.as_deref(), ago);
         let (icon, label) = if self.link.is_copied { (Icon::Check, "Copied") } else { (Icon::Link, "Copy link") };
         let copy = Button::new("copy-link", label)
@@ -94,11 +95,11 @@ impl Share {
             .flex_1()
             .min_w_0()
             .child(div().text_body(&style).truncate().child("Anyone with the link can view"))
-            .child(div().text_caption(&style).text_color(c.text_secondary).child(about));
+            .children(about.map(|line| div().text_caption(&style).text_color(c.text_secondary).truncate().child(line)));
         let line = div().flex().items_center().gap(px(12.)).child(sign).child(name).child(copy);
 
         // One that ends at some time has that among its choices, because it is what is chosen.
-        let ends = link.until.map(|end| format!("On {}", until(end)).into());
+        let ends = link.until.map(|end| format!("On {}", date(end)).into());
         let options = ends.iter().cloned().chain(LASTS.map(|(words, _)| SharedString::from(words))).collect::<Vec<_>>();
         let first = usize::from(ends.is_some());
         let this = cx.weak_entity();
@@ -150,9 +151,7 @@ impl Share {
     }
 
     fn set_link(&mut self, wish: MakeLink, cx: &mut Context<Self>) {
-        self.with_link(cx, async move |session, area, item| {
-            session.make_link(&area, &item, &wish).await.map(|_| None)
-        });
+        self.with_link(cx, async move |session, area, item| session.make_link(&area, &item, &wish).await.map(|_| None));
     }
 
     /// Does something with the link, and then shows how it is. What comes of it is put on the clipboard.

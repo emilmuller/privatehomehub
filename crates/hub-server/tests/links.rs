@@ -11,7 +11,7 @@ use common::{
 };
 use data_encoding::BASE64URL_NOPAD;
 use hub_client::{
-    FoundHub, Session,
+    Hub as FoundHub, Session,
     protocol::{
         Audience, ChangeFile, Destination, File, HubLink, NewAlbum, NewFolder, ProblemCode,
         homes::{ALBUMS, FILES, LinkState, MakeLink},
@@ -103,6 +103,8 @@ async fn an_album_for_everybody_with_the_link() {
     assert_eq!(state(&emil, ALBUMS, &item).await, LinkState::Off);
     assert_eq!(refusal(emil.link_address(ALBUMS, &item).await.unwrap_err()), ProblemCode::NotFound);
 
+    emil.choose_cover(album, photo.id).await.unwrap();
+
     // Everybody at home who sees the album gets the same link.
     let address = emil.make_link(ALBUMS, &item, &FOREVER).await.unwrap();
     assert_eq!(emil.link_address(ALBUMS, &item).await.unwrap(), address);
@@ -118,6 +120,8 @@ async fn an_album_for_everybody_with_the_link() {
     let names: Vec<&str> = inside["items"].as_array().unwrap().iter().map(|it| it["name"].as_str().unwrap()).collect();
     assert_eq!(names.len(), 2);
     assert!(names.contains(&"beach.jpg") && names.contains(&"waves.mov"), "{names:?}");
+    let covers = inside["items"].as_array().unwrap().iter().filter(|it| it["is_cover"] == true);
+    assert_eq!(covers.map(|it| it["name"].as_str().unwrap()).collect::<Vec<_>>(), ["beach.jpg"]);
     let (status, small) = browser.get(&format!("lent/{item}/files/{}/preview/small", photo.id)).await;
     assert_eq!(status, 200);
     assert!(small.starts_with(&[0xff, 0xd8]));

@@ -312,7 +312,7 @@ impl Files {
         Ok(sqlx::query_as(
             "select a.id, a.name, md5(coalesce(string_agg(
                         concat_ws(' ', i.id, i.blob, i.name, i.kind, i.taken_at, i.motion, p.source is not null),
-                        ',' order by i.id) filter (where i.id is not null), '')) as version
+                        ',' order by i.id) filter (where i.id is not null), '') || coalesce(' ' || a.cover, '')) as version
              from albums a left join album_items ai on ai.album = a.id
              left join items i on i.id = ai.item and i.trashed_at is null and (i.stack is null or i.stack = i.id
                  or not exists (select from album_items best where best.album = a.id and best.item = i.stack))
@@ -365,8 +365,18 @@ impl Files {
     pub(crate) async fn lent_photos(&self, who: Outsider, album: Uuid, after: i64) -> Result<List<LentPhoto>> {
         let guest = self.guest(who, album).await?;
         let items = self.items_of_album(&guest.viewer, album, after).await?;
+        let cover: Option<Uuid> = sqlx::query_scalar(
+            "select coalesce(i.stack, i.id) from albums a join items i on i.id = a.cover where a.id = $1",
+        )
+        .bind(album)
+        .fetch_optional(&self.0.pool)
+        .await?;
         self.gave(who, &guest, Gave::ItsState);
-        Ok(page(items, after, &guest.viewer))
+        let mut page = page(items, after, &guest.viewer);
+        for photo in &mut page.items {
+            photo.is_cover = Some(photo.id) == cover;
+        }
+        Ok(page)
     }
 
     fn gave(&self, who: Outsider, guest: &Guest, what: Gave) {

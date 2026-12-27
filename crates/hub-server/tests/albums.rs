@@ -66,6 +66,11 @@ async fn an_album_for_friends() {
         kari.preview(beach.id, PreviewSize::Small).await.unwrap(),
         emil.preview(photo.id, PreviewSize::Small).await.unwrap()
     );
+    // The cover is the same in both homes.
+    for (ours, theirs) in [(photo.id, beach.id), (video.id, waves.id)] {
+        emil.choose_cover(album.id, ours).await.unwrap();
+        sees(&kari, "the cover", |albums| albums[0].cover == Some(theirs)).await;
+    }
 
     // But not where it was, and neither in any part of it.
     let whole = kari.content(waves.id, 0..waves.size).await.unwrap();

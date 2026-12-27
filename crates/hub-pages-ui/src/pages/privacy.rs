@@ -4,8 +4,8 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, SharedString, Window, div, px};
 use hub_app::{
-    Account, AiSeesRows, HomePeople, Loaded, Part, Section, Seen, ToShare, audiences, every_minute, seen_by, seen_by_means,
-    seen_by_picture, share, words::ago,
+    Account, AiSeesRows, HomePeople, Loaded, Part, Section, Seen, ToShare, audiences, every_minute, seen_by,
+    seen_by_means, seen_by_picture, share, words::ago,
 };
 use hub_client::protocol::{
     Audience, PersonSummary, Role,
@@ -110,12 +110,12 @@ impl Privacy {
         }
         let rows = homes.links.iter().enumerate().map(|(at, Linked { area: of, item, label, link })| {
             let icon = area(of).map_or(Icon::Link, |(icon, _)| Icon::Named(icon));
-            let by = link.by.and_then(|by| HomePeople::name(by, cx));
+            let by = link.by.and_then(|by| HomePeople::who_did(by, cx));
             let thing = ToShare::new(of.clone(), item, label.clone());
             let change = Button::new(("link", at), "Change")
                 .kind(Kind::Subtle)
                 .on_click(move |_, window, cx| share(thing.clone(), window, cx));
-            let about = about_link(link, by.as_deref(), ago);
+            let about = about_link(link, by.as_deref(), ago).join(". ");
             row(sign(icon), label.clone(), about, vec![change.into_any_element()], at == 0, cx)
         });
         part(LINKS, words, Card::new().flush().children(rows.collect::<Vec<_>>()), cx)
