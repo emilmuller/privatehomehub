@@ -6,13 +6,15 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, WeakEntity, Window, div, px};
-use hub_app::names;
 use hub_client::protocol::{
     Audience,
     calendar::{Meaning, ReadText, TaskRepeat, When},
-    screens::{Act, Doing, Field, FieldKind, Form},
+    screens::{self, Act, Doing, Field, FieldKind, Form, Turns},
 };
-use hub_dates::read::read_task;
+use hub_dates::{
+    read::read_task,
+    who::{Doer, read_who},
+};
 use hub_repeat_ui::{RepeatChoice, RepeatEvent};
 use hub_ui::{
     ActiveStyle, Button, Card, Choice, DateField, FormGroup, Icon, LongField, Notice, Picked, StyledText, Tone,
@@ -27,6 +29,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::{
+    doers::{doers, option_for},
     items::{LINE, LINE_TICK},
     live::{Live, OnWidget},
 };
@@ -41,9 +44,9 @@ pub enum Place {
 }
 
 pub struct FormView {
-    form: Form,
+    pub(crate) form: Form,
     place: Place,
-    fields: Vec<Entry>,
+    pub(crate) fields: Vec<Entry>,
     page: WeakEntity<Live>,
     trouble: Option<SharedString>,
     /// The hub has not answered yet.
@@ -53,20 +56,37 @@ pub struct FormView {
     /// What the hub knows already. Only for a form that is saved without a button.
     saved: Option<Map<String, Value>>,
     /// What the text of a field that [reads](Field::reads) says besides its title.
-    understood: Option<Understood>,
+    pub(crate) understood: Option<Understood>,
+    /// Which option would say where it goes, if it were not for what it is or who does it.
+    pub(crate) moved_from: Option<String>,
+    /// Somebody has chosen themselves where it goes.
+    pub(crate) is_list_chosen: bool,
 }
 
-/// Such as "Water the plants every Saturday".
-#[derive(PartialEq)]
-struct Understood {
+/// Such as "Water the plants every Saturday, me and Alice take turns".
+#[derive(Default, PartialEq)]
+pub(crate) struct Understood {
     /// What is left of it.
     title: String,
-    day: Date,
+    day: Option<Date>,
     repeat: Option<TaskRepeat>,
+    /// The places of those who do it among the options.
+    who: Vec<usize>,
+    turns: Option<Turns>,
+    /// The option for where it goes, because of what it is.
+    pub(crate) list: Option<String>,
+}
+
+/// What was in a form, until the hub has it.
+struct Filled {
+    fields: Vec<Entry>,
+    understood: Option<Understood>,
+    moved_from: Option<String>,
+    is_list_chosen: bool,
 }
 
 /// What somebody has put into a field.
-enum Entry {
+pub(crate) enum Entry {
     Line(Entity<InputState>),
     Long(Entity<TextareaState>),
     Date(Entity<DatePickerState>),
@@ -75,9 +95,25 @@ enum Entry {
     /// The places of those who are picked, in this order.
     People(Vec<usize>),
     Repeat(Entity<RepeatChoice>),
+    Turns(Turns),
 }
 
 impl Entry {
+    /// What is picked stays so when there is something else to choose from, as long as it is still there.
+    fn among(self, old: &Field, new: &Field) -> Option<Self> {
+        let place = |at: &usize| {
+            let value = &old.options.get(*at)?.value;
+            new.options.iter().position(|option| option.value == *value)
+        };
+        let is_same = old.name == new.name && old.kind == new.kind && old.value == new.value;
+        match self {
+            _ if !is_same => None,
+            Self::Choice(Some(picked)) => place(&picked).map(|picked| Self::Choice(Some(picked))),
+            Self::People(picked) => Some(Self::People(picked.iter().filter_map(place).collect())),
+            _ => None,
+        }
+    }
+
     /// Whether somebody is still typing here, or has just typed what the hub says now. Then the caret stays where it is.
     fn is_busy(&self, old: &Field, new: &Field, window: &Window, cx: &App) -> bool {
         let (text, focus) = match self {
@@ -109,6 +145,8 @@ impl FormView {
             is_told: false,
             saved: None,
             understood: None,
+            moved_from: None,
+            is_list_chosen: false,
         };
         this.start(window, cx);
         this.saved = this.values(cx).ok();
@@ -119,7 +157,9 @@ impl FormView {
     pub fn fits_in_a_line(form: &Form) -> bool {
         let is_line = |field: &Field| matches!(field.kind, FieldKind::Text | FieldKind::Number | FieldKind::Time);
         let can_wait = |field: &Field| {
-            field.optional || !field.value.is_null() || matches!(field.kind, FieldKind::Switch | FieldKind::People)
+            field.optional
+                || !field.value.is_null()
+                || matches!(field.kind, FieldKind::Switch | FieldKind::People | FieldKind::Turns)
         };
         matches!(form.fields.as_slice(), [first, rest @ ..] if is_line(first) && rest.iter().all(can_wait))
     }
@@ -157,44 +197,66 @@ impl FormView {
         }
     }
 
-    /// Puts what the text says about when into the fields for that. They are there to be seen, and to be changed.
+    /// Puts what the text says about who and when into the fields for that. They are there to be seen, and to be changed.
     fn understand(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let has_day = self.fields.iter().any(|entry| matches!(entry, Entry::Date(_)));
-        let Some(Entry::Line(input)) = self.fields.get(index).filter(|_| has_day) else { return };
-        let understood = understand(&input.read(cx).value(), ZonedDateTime::now().date());
+        let Some(Entry::Line(input)) = self.fields.get(index) else { return };
+        let of_kind = |kind: FieldKind| self.form.fields.iter().find(move |field| field.kind == kind);
+        let people = of_kind(FieldKind::People).map(|field| doers(&field.options, cx)).unwrap_or_default();
+        let today = of_kind(FieldKind::Date).map(|_| ZonedDateTime::now().date());
+        let lists = self.list().map(|list| self.form.fields[list].options.as_slice()).unwrap_or_default();
+        let understood = understand(&input.read(cx).value(), today, &people, lists);
         if understood == self.understood {
             return;
         }
-        self.understood = understood;
-        let (day, repeat) = match &self.understood {
-            Some(known) => (Some(known.day), known.repeat.clone()),
-            None => (None, None),
-        };
-        for entry in &self.fields {
-            if let Entry::Repeat(choice) = entry {
-                choice.update(cx, |choice, cx| choice.say(repeat.clone(), day, window, cx));
+        let before = std::mem::replace(&mut self.understood, understood).unwrap_or_default();
+        let nothing = Understood::default();
+        let known = self.understood.as_ref().unwrap_or(&nothing);
+        // What it does not say, somebody may have chosen themselves.
+        if (known.day, &known.repeat) != (before.day, &before.repeat) {
+            let (day, repeat) = (known.day, known.repeat.clone());
+            for entry in &self.fields {
+                if let Entry::Repeat(choice) = entry {
+                    choice.update(cx, |choice, cx| choice.say(repeat.clone(), day, window, cx));
+                }
+            }
+            self.set_day(day, window, cx);
+        }
+        for (field, entry) in self.form.fields.iter().zip(&mut self.fields) {
+            match entry {
+                Entry::People(picked) if known.who != before.who => *picked = known.who.clone(),
+                Entry::Turns(turns) if known.turns != before.turns => {
+                    *turns = known.turns.unwrap_or_else(|| turns_in(field));
+                }
+                _ => {}
             }
         }
-        self.set_day(day, window, cx);
+        self.belong();
         cx.notify();
     }
 
     /// Ready for the next one. In a quick form, what was picked is often the same again, such as whom things are for.
     ///
     /// Gives back what was filled in.
-    fn start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Entry> {
+    fn start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Filled {
         let is_quick = self.is_quick();
-        let next = self.form.fields.iter().zip(&self.fields).map(|(field, old)| match old {
+        // Only this one belonged somewhere else.
+        let moved = self.moved_from.as_ref().and_then(|_| self.list());
+        let next = self.form.fields.iter().zip(&self.fields).enumerate().map(|(index, (field, old))| match old {
+            Entry::Choice(_) if moved == Some(index) => Entry::Choice(option_of(field, self.moved_from.as_deref())),
             Entry::Choice(picked) if is_quick => Entry::Choice(*picked),
             _ => entry(field, day_in(&self.form), window, cx),
         });
         let next = next.collect();
         // The hands are still on the keyboard.
-        let filled = std::mem::replace(&mut self.fields, next);
+        let filled = Filled {
+            fields: std::mem::replace(&mut self.fields, next),
+            understood: self.understood.take(),
+            moved_from: self.moved_from.take(),
+            is_list_chosen: std::mem::take(&mut self.is_list_chosen),
+        };
         if let Some(focus) = self.focus(cx) {
             window.focus(&focus, cx);
         }
-        self.understood = None;
         filled
     }
 
@@ -225,7 +287,12 @@ impl FormView {
                         old == field || form.live && old.name == field.name && entry.is_busy(old, field, window, cx)
                     })
                 });
-                same.and_then(Option::take).map_or_else(|| entry(field, day_in(form), window, cx), |(_, entry)| entry)
+                if let Some((_, entry)) = same.and_then(Option::take) {
+                    return entry;
+                }
+                let same = before.iter_mut().find(|old| old.as_ref().is_some_and(|(old, _)| old.name == field.name));
+                let kept = same.and_then(Option::take).and_then(|(old, entry)| entry.among(&old, field));
+                kept.unwrap_or_else(|| entry(field, day_in(form), window, cx))
             })
             .collect();
         self.saved = self.values(cx).ok();
@@ -291,6 +358,7 @@ impl FormView {
                     let repeat = repeat.read(cx).value();
                     repeat.and_then(|repeat| serde_json::to_value(repeat).ok()).unwrap_or_default()
                 }
+                Entry::Turns(turns) => serde_json::to_value(turns).unwrap_or_default(),
             };
             if value.is_null() && !field.optional {
                 return Err(if field.label.is_empty() {
@@ -352,7 +420,7 @@ impl FormView {
     }
 
     /// Saves what somebody has changed in a form without a button.
-    fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.form.live && self.values(cx).ok() != self.saved {
             self.send(window, cx);
         }
@@ -452,8 +520,10 @@ impl FormView {
                         if let Some(words) = trouble.is_news() {
                             this.say_trouble(words, cx);
                         }
-                        if this.fields.len() == filled.len() && this.is_untouched(cx) {
-                            this.fields = filled;
+                        if this.fields.len() == filled.fields.len() && this.is_untouched(cx) {
+                            this.fields = filled.fields;
+                            this.understood = filled.understood;
+                            (this.moved_from, this.is_list_chosen) = (filled.moved_from, filled.is_list_chosen);
                             if let Some(focus) = this.focus(cx) {
                                 window.focus(&focus, cx);
                             }
@@ -487,21 +557,9 @@ impl FormView {
                 let shown = if field.optional { shown.optional(without) } else { shown };
                 div().flex().w_full().child(shown).into_any_element()
             }
-            Entry::People(picked) => {
-                let options = field.options.iter().enumerate();
-                let options =
-                    options.map(|(at, one)| (one.value.parse().ok(), one.label.as_str(), picked.contains(&at)));
-                let pick = cx.listener(move |this, at: &usize, window, cx| {
-                    if let Entry::People(picked) = &mut this.fields[index] {
-                        match picked.iter().position(|known| known == at) {
-                            Some(place) => _ = picked.remove(place),
-                            None => picked.push(*at),
-                        }
-                    }
-                    this.changed(window, cx);
-                    cx.notify();
-                });
-                let people = names(label, options, move |at, window, cx| pick(&at, window, cx), cx);
+            Entry::People(_) if self.is_quick() => self.people_in_a_line(index, cx),
+            Entry::People(_) => {
+                let people = self.chips(index, label, cx);
                 let Some(hint) = field.placeholder.clone() else { return people.into_any_element() };
                 if self.has_rows() {
                     return div().w_full().child(people).child(form_words(hint, cx)).into_any_element();
@@ -509,6 +567,7 @@ impl FormView {
                 let hint = div().text_caption(&style).child(hint);
                 div().flex().flex_col().gap(px(6.)).child(people).child(hint).into_any_element()
             }
+            Entry::Turns(_) => self.turns_row(index, cx),
             Entry::Repeat(repeat) => repeat.clone().into_any_element(),
             Entry::Choice(picked) => {
                 // Without a button, nobody could go back to having chosen nothing.
@@ -517,6 +576,7 @@ impl FormView {
                 let options = none.into_iter().chain(field.options.iter().map(|option| option.label.clone().into()));
                 let pick = cx.listener(move |this, picked: &usize, window, cx| {
                     this.fields[index] = Entry::Choice(picked.checked_sub(usize::from(can_clear)));
+                    this.chose_list(index);
                     this.changed(window, cx);
                     cx.notify();
                 });
@@ -551,7 +611,7 @@ impl FormView {
     /// Just one line to add something, the way most lists begin, perhaps with something to pick beside it.
     fn is_quick(&self) -> bool {
         let is_plain = self.form.fields.iter().skip(1).all(|field| field.label.is_empty());
-        let is_small = |entry: &Entry| matches!(entry, Entry::Choice(_) | Entry::Date(_) | Entry::Repeat(_));
+        let is_small = |entry: &Entry| !matches!(entry, Entry::Line(_) | Entry::Long(_) | Entry::Switch(_));
         let kinds = matches!(self.fields.as_slice(), [Entry::Line(_), rest @ ..] if rest.iter().all(is_small));
         self.place != Place::Dialog && self.form.title.is_none() && is_plain && kinds
     }
@@ -657,15 +717,13 @@ fn entry(field: &Field, day: Option<Date>, window: &mut Window, cx: &mut Context
             .detach();
             Entry::Date(state)
         }
-        FieldKind::Choice => {
-            let value = text_of(&field.value);
-            Entry::Choice(field.options.iter().position(|option| option.value == value))
-        }
+        FieldKind::Choice => Entry::Choice(option_of(field, Some(&text_of(&field.value)))),
         FieldKind::Switch => Entry::Switch(field.value == Value::Bool(true)),
         FieldKind::People => {
             let known = |id: &Value| field.options.iter().position(|option| Some(&*option.value) == id.as_str());
             Entry::People(field.value.as_array().into_iter().flatten().filter_map(known).collect())
         }
+        FieldKind::Turns => Entry::Turns(turns_in(field)),
         FieldKind::Repeat => {
             let value = TaskRepeat::deserialize(&field.value).ok();
             let is_slim = field.label.is_empty();
@@ -694,10 +752,35 @@ fn entry(field: &Field, day: Option<Date>, window: &mut Window, cx: &mut Context
     }
 }
 
+/// The place of the option with this value.
+fn option_of(field: &Field, value: Option<&str>) -> Option<usize> {
+    field.options.iter().position(|option| Some(&*option.value) == value)
+}
+
+fn turns_in(field: &Field) -> Turns {
+    Turns::deserialize(&field.value).unwrap_or_default()
+}
+
+/// What a sentence says about who and when, and on which of the `lists` it belongs, as far as there are fields for that.
+fn understand(text: &str, today: Option<Date>, people: &[Doer], lists: &[screens::Choice]) -> Option<Understood> {
+    let text = text.trim();
+    let said = read_who(text, people);
+    let rest = said.as_ref().map_or(text, |said| &said.rest);
+    let when = today.and_then(|today| understand_when(rest, today));
+    let list = option_for(when.as_ref().map_or(rest, |when| &when.title), lists);
+    if said.is_none() && when.is_none() && list.is_none() {
+        return None;
+    }
+    let when = when.unwrap_or_else(|| Understood { title: rest.to_owned(), ..Understood::default() });
+    let turns =
+        said.as_ref().and_then(|said| said.in_turn).map(|in_turn| if in_turn { Turns::Fair } else { Turns::Together });
+    Some(Understood { who: said.map(|said| said.who).unwrap_or_default(), turns, list, ..when })
+}
+
 /// What a sentence says about when, if it does. A task has no time, so that stays part of what it is called.
-fn understand(text: &str, today: Date) -> Option<Understood> {
+fn understand_when(text: &str, today: Date) -> Option<Understood> {
     let typed = ReadText {
-        text: text.trim().to_owned(),
+        text: text.to_owned(),
         now: today.at(0, 0, 0, 0),
         time_zone: hub_client::time_zone(),
         clock_24: region().clock_24,
@@ -716,7 +799,7 @@ fn understand(text: &str, today: Date) -> Option<Understood> {
         When::Days { .. } => draft.title,
         When::Times { start, .. } => format!("{}, {}", draft.title, region().time(start.time())),
     };
-    Some(Understood { title, day: draft.when.start().date(), repeat })
+    Some(Understood { title, day: Some(draft.when.start().date()), repeat, ..Understood::default() })
 }
 
 fn read_time(text: &str) -> Option<Time> {
@@ -746,9 +829,10 @@ impl FormView {
             .letters(style.metrics.body);
         let page = self.page.upgrade();
         let is_narrow = page.is_some_and(|page| page.read(cx).widget().is_some_and(OnWidget::is_narrow));
-        let when = self.understood.as_ref().map(|known| {
+        let said = self.said_in_a_line(is_narrow, cx);
+        let when = self.understood.as_ref().and_then(|known| Some((known, known.day?))).map(|(known, day)| {
             let repeats = known.repeat.as_ref().map(|_| Icon::Repeat.size(px(12.)).text_color(c.accent_text));
-            let day = near(known.day, ZonedDateTime::now().date());
+            let day = near(day, ZonedDateTime::now().date());
             // Next to a word, there would be no room left for what somebody types.
             let words = match is_narrow {
                 true => {
@@ -774,6 +858,7 @@ impl FormView {
                     .child(Icon::Add.size(px(15.)).text_color(c.text_tertiary)),
             )
             .child(div().flex_1().min_w_0().child(input))
+            .children(said)
             .children(when)
             .into_any_element()
     }
@@ -814,11 +899,20 @@ impl Render for FormView {
                 _ => true,
             };
             let repeats = self.fields.iter().find_map(|entry| match entry {
-                Entry::Repeat(repeat) => repeat.read(cx).in_a_line(&style),
+                Entry::Repeat(repeat) => repeat.read(cx).in_a_line(!self.says_days(cx), &style),
                 _ => None,
             });
-            let mut fields = fields.into_iter();
-            let name = fields.next();
+            let doing = self.doing_in_a_line(cx);
+            // How they share it is chosen together with who they are.
+            let fields = fields.into_iter().zip(&self.fields).filter(|(_, entry)| !matches!(entry, Entry::Turns(_)));
+            // A day and where it goes take more room than a word or two.
+            let share = |entry: &Entry| match entry {
+                Entry::Date(_) => 1.4,
+                Entry::Choice(_) => 1.3,
+                _ => 1.,
+            };
+            let mut fields = fields.map(|(field, entry)| (field, share(entry))).collect::<Vec<_>>().into_iter();
+            let name = fields.next().map(|(name, _)| name);
             // Where there is no room for all of it in one line, the name gets one of its own.
             let count = fields.len() as f32;
             let others = div()
@@ -826,7 +920,7 @@ impl Render for FormView {
                 .when(count > 0., |this| this.flex_1().flex_basis(px(160. * count + 80.)).min_w_0())
                 .items_center()
                 .gap(px(10.))
-                .children(fields.map(|field| div().flex_1().min_w_0().child(field)))
+                .children(fields.map(|(field, share)| div().flex_1().flex_grow(share).min_w_0().child(field)))
                 .child(self.button(cx).large().needs(is_empty.then_some("Enter what you want to add")));
             return div()
                 .flex()
@@ -843,6 +937,7 @@ impl Render for FormView {
                         .child(others),
                 )
                 .children(repeats)
+                .children(doing)
                 .children(shares)
                 .children(trouble)
                 .into_any_element();
@@ -899,7 +994,10 @@ mod tests {
     #[test]
     fn a_task_can_say_when_it_is() {
         let friday = jiff::civil::date(2026, 12, 25);
-        let read = |text| understand(text, friday).map(|known| (known.title, known.day.to_string(), known.repeat));
+        let read = |text| {
+            let known = understand(text, Some(friday), &[], &[])?;
+            Some((known.title, known.day?.to_string(), known.repeat))
+        };
         let weekly = TaskRepeat {
             repeat: hub_client::protocol::calendar::Repeat::Rule { rule: "FREQ=WEEKLY;BYDAY=SA".into() },
             after_done: false,
@@ -920,6 +1018,20 @@ mod tests {
         for plain in ["", "Fix the bike", "Buy Easter eggs", "every Saturday", "5 light bulbs"] {
             assert_eq!(read(plain), None, "{plain}");
         }
+    }
+
+    #[test]
+    fn it_can_say_who_does_it_as_well() {
+        let family = [Doer { name: "Bob Berg", is_me: true }, Doer { name: "Alice Berg", is_me: false }];
+        let friday = jiff::civil::date(2026, 12, 25);
+        let read = |text| understand(text, Some(friday), &family, &[]).unwrap();
+        let known = read("Clean the bathroom every Sunday, me and Alice take turns");
+        assert_eq!((&*known.title, &*known.who, known.turns), ("Clean the bathroom", &[0, 1][..], Some(Turns::Fair)));
+        assert_eq!(known.day, Some(jiff::civil::date(2026, 12, 27)));
+        assert!(known.repeat.is_some_and(|repeat| !repeat.after_done));
+        let known = read("Alice has to empty the dishwasher");
+        assert_eq!((&*known.title, &*known.who, known.day), ("Empty the dishwasher", &[1][..], None));
+        assert!(understand("Buy a present for Alice", Some(friday), &family, &[]).is_none());
     }
 
     #[test]
