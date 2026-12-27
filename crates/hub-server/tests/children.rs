@@ -338,8 +338,11 @@ async fn a_parent_decides_what_the_assistant_does_for_a_child() {
     }
     let request = asks(&anna, leo).await;
     assert_eq!((request.area, request.lasts), (ChildArea::Devices, Lasts::Once));
-    assert_eq!(request.details, "Unlocking the door?\nDoor: unlock");
-    assert_eq!(titles(&permission_notices(&anna).await), ["Leo wants to let the assistant do this"]);
+    assert_eq!(request.details, "Door: unlock");
+    assert_eq!(
+        titles(&permission_notices(&anna).await),
+        ["Leo wants to let the assistant do this: Unlocking the door"]
+    );
     press(&anna, "Allow once").await;
     last(chat, "It's open").await;
     assert_eq!(state().await.state.as_deref(), Some("unlocked"));
