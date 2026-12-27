@@ -260,7 +260,10 @@ async fn choose(here: &mut PgConnection, what: &Moving<'_>, ties: &[Tie]) -> Res
         );
         sqlx::query(AssertSqlSafe(some)).bind(table).bind(value).execute(&mut *here).await.map_err(in_words)?;
     }
-    while !what.alone {
+    loop {
+        if what.alone {
+            break;
+        }
         let mut found = 0;
         for tie in ties {
             let (child, parent, on) = (quoted(&tie.child), quoted(&tie.parent), tie.on());

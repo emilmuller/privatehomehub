@@ -13253,7 +13253,7 @@ async fn no_mail_gets_lost_because_the_assistant_is_not_there() {
     model(&emil, 100_000, |seen| {
         let last = seen.last();
         let works = seen.0["tools"].as_array().is_some_and(|tools| tools.len() > 3);
-        if last.contains("Nobody decides") || works && last.contains("Nobody works") {
+        if last.contains("Nobody decides") || works && seen.all().contains("Nobody works") {
             return Say { error: Some((400, "This model has a bad day")), ..Say::default() };
         }
         if let Some(sorted) = sorts(&last) {
