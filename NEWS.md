@@ -20,6 +20,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Animations are smoother. Chats glide to a new message, photos zoom in and out smoothly, and when you delete something from a list, the rest closes the gap. Pages also scroll more smoothly, above all Photos.
 - Restore tests: once a week, your hub restores the latest backup on a disk next to itself and checks that all databases can be read. For backups in the cloud, it does this once a month. Settings > Storage and backup shows when the last test was and what it found.
 - The countdown to your next event and the progress of uploads no longer cover the message field. While you use the app, they're in a line at the bottom of the window. The small pill is only there while you use other apps.
+- When a child writes about something that could be a serious danger and the assistant doesn't alert the parents, it's now told to check again. The chat then says “Checking that you're safe”.
 - On Windows, long dialogs such as the settings of a mailbox open at their full height the first time.
 
 ## 0.4.0
