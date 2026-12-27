@@ -40,7 +40,6 @@ use on my phone | Browser access, Remote access, Your devices
 phone app | Browser access, Your devices
 ipad | Browser access, Your devices
 from outside | Remote access
-on vacation | Remote access
 use away from home | Remote access
 add family member | Invite
 invite someone | Invite
@@ -158,4 +157,3 @@ default mail app | Default apps
 weather in fahrenheit | Weather
 time zone | World clock
 recipe | New page, Wiki
-wifi password | New page, Wiki
