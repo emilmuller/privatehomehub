@@ -7,7 +7,7 @@ use hub_app::go_to;
 use hub_ui::{
     ActiveStyle, HomeTile, StyledText, TILE_ROW, high, large_number, tile_more, tile_name, tile_number, wide,
 };
-use hub_views::calendar::ahead::{Day, Known, ahead, by_day, coming, date};
+use hub_views::calendar::ahead::{Day, Found, Known, ahead, by_day, coming, date};
 use jiff::{ZonedDateTime, civil::Date};
 
 use crate::{CALENDAR, layout, page::show_day, person::Everybody, rows::event, words};
@@ -23,8 +23,12 @@ const MOST_DAYS: usize = 3;
 const DATE: f32 = 84.;
 /// How high the date is above the events of several days, for [`high`].
 const HEAD: f32 = 46.;
-/// How high the name of a day is, with what is below it, for [`high`].
-const NAME: f32 = 26.;
+/// How high the name of a day is, for [`high`], and how far it is from the events of the day before and its own.
+const NAME: f32 = 18.;
+const ABOVE_NAME: Pixels = px(10.);
+const BELOW_NAME: Pixels = px(4.);
+/// So much more is above it at most, if there is room left.
+const MORE_ABOVE: Pixels = px(6.);
 
 /// What day it is and what comes next, in as much room as there is.
 pub fn events_widget(everybody: &Entity<Everybody>, room: Size<Pixels>, cx: &App) -> AnyElement {
@@ -77,7 +81,7 @@ fn next(known: &Known, now: &ZonedDateTime, inside: Pixels, cx: &App) -> Div {
             .flatten()
             .collect();
     // Below the name of the event, and not below its color.
-    let said = div().pl(px(16.)).text_caption(&cx.style()).truncate().child(said.join("  ·  "));
+    let said = div().pl(px(16.)).text_caption(&cx.style()).truncate().child(said.join(" · "));
     bottom.child(event(0, first, inside, None, now, cx)).child(said)
 }
 
@@ -143,29 +147,36 @@ fn days(known: &Known, now: &ZonedDateTime, high_left: Pixels, inside: Pixels, c
     if all.is_empty() {
         return vec![nothing(cx).pt(px(8.)).into_any_element()];
     }
-    let (mut left, mut drawn) = (high_left, Vec::new());
-    for Day { date, found } in all {
+    let (mut left, mut fits) = (high_left, Vec::new());
+    for Day { date, mut found } in all {
         // What day it is today is right above it.
-        let name_is = if date == now.date() { px(6.) } else { high(NAME) };
-        let rows = ((left - name_is + px(1.)) / high(TILE_ROW)).floor();
+        let head = if date == now.date() { px(6.) } else { ABOVE_NAME + high(NAME) + BELOW_NAME };
+        let rows = ((left - head + px(1.)) / high(TILE_ROW)).floor();
         if rows < 1. {
             break;
         }
-        let shown = found.len().min(rows as usize);
-        left -= name_is + high(TILE_ROW) * shown as f32;
-        let more = tile_more(found.len() - shown);
-        let name = (date != now.date()).then(|| {
-            let name = tile_name(words::day(date, now.date()), more, cx).id(SharedString::from(format!("{date}")));
-            name.hover(|this| this.opacity(0.8)).on_click(move |_, _, cx| {
+        let more = found.len().saturating_sub(rows as usize);
+        found.truncate(rows as usize);
+        left -= head + high(TILE_ROW) * found.len() as f32;
+        fits.push((date, found, more));
+    }
+    // What is left goes between the days.
+    let names = fits.iter().filter(|(date, ..)| *date != now.date()).count().max(1);
+    let above = ABOVE_NAME + (left / names as f32).clamp(px(0.), MORE_ABOVE).floor();
+    let day = |(date, found, more): (Date, Vec<Found>, usize)| {
+        let is_today = date == now.date();
+        let name = (!is_today).then(|| {
+            let name = tile_name(words::day(date, now.date()), tile_more(more), cx).mt(above).mb(BELOW_NAME);
+            name.id(SharedString::from(format!("{date}"))).hover(|this| this.opacity(0.8)).on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 show_day(date, cx);
             })
         });
-        let rows = found.into_iter().take(shown).enumerate();
+        let rows = found.into_iter().enumerate();
         let rows = rows.map(|(index, found)| event(index, found, inside, None, now, cx));
         let rows = div().id(SharedString::from(format!("of-{date}"))).children(rows.collect::<Vec<_>>());
         let day = div().flex().flex_col().flex_none().children(name).child(rows);
-        drawn.push(day.when(date == now.date(), |this| this.pt(name_is)).into_any_element());
-    }
-    drawn
+        day.when(is_today, |this| this.pt(px(6.))).into_any_element()
+    };
+    fits.into_iter().map(day).collect()
 }

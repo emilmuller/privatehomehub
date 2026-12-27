@@ -356,20 +356,6 @@ impl Vault {
         Ok(())
     }
 
-    /// Somebody who knows their password has chosen another one. Browsers are signed out, because one of them may be
-    /// the reason.
-    pub async fn change_password(&self, by: &SignedInDevice, password: NewPassword<'_>) -> Result<()> {
-        let mut tx = self.pool.begin().await?;
-        new_password(&mut tx, by.user_id, password).await?;
-        sqlx::query("delete from devices where user_id = $1 and kind = 'browser'")
-            .bind(by.user_id)
-            .execute(&mut *tx)
-            .await?;
-        event(&mut tx, by.user_id, "password", "").await?;
-        tx.commit().await?;
-        Ok(())
-    }
-
     /// Signs a device in after the password was checked. Returns the session token.
     pub async fn sign_in(&self, user_id: Uuid, device: NewDevice<'_>) -> Result<String> {
         let mut tx = self.pool.begin().await?;
@@ -377,6 +363,41 @@ impl Vault {
         event(&mut tx, user_id, "sign-in", device.name).await?;
         tx.commit().await?;
         Ok(token)
+    }
+
+    /// Another password for whoever uses `by`. The account key stays the same one, and with it everything else that opens
+    /// it. Browsers are signed out, because one of them may be the reason. With `sign_out_others`, only this device stays
+    /// signed in, as if each of the others was [signed out](Self::sign_out).
+    pub async fn change_password(
+        &self,
+        by: &SignedInDevice,
+        password: NewPassword<'_>,
+        sign_out_others: bool,
+    ) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        new_password(&mut tx, by.user_id, password).await?;
+        sqlx::query("delete from devices where user_id = $1 and kind = 'browser'")
+            .bind(by.user_id)
+            .execute(&mut *tx)
+            .await?;
+        // One to choose another password is of no use any more, except to somebody else.
+        sqlx::query("delete from links where user_id = $1").bind(by.user_id).execute(&mut *tx).await?;
+        if sign_out_others {
+            sqlx::query("delete from devices where user_id = $1 and id <> $2")
+                .bind(by.user_id)
+                .bind(by.device_id)
+                .execute(&mut *tx)
+                .await?;
+            for others in [
+                "delete from codes where user_id = $1 and key_thumbprint <> $2",
+                "delete from known_devices where user_id = $1 and key_thumbprint <> $2",
+            ] {
+                sqlx::query(others).bind(by.user_id).bind(by.key_thumbprint.as_slice()).execute(&mut *tx).await?;
+            }
+        }
+        event(&mut tx, by.user_id, "password", if sign_out_others { "signed out others" } else { "" }).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     pub async fn wrapped_account_key(&self, user_id: Uuid) -> Result<Vec<u8>> {

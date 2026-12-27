@@ -113,7 +113,7 @@ pub use on_map::EventsThere;
 pub use passkeys::passkey_for_website;
 pub use password::Strength;
 pub use phone::{Phone, now, time_zone};
-pub use session::{SavedSession, Session};
+pub use session::{ItIsMe, SavedSession, Session};
 pub use sign_in::PageSignIn;
 pub use talk::{Topic, Topics};
 #[cfg(not(target_family = "wasm"))]

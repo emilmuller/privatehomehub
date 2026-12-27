@@ -7,7 +7,7 @@ use std::{io, sync::Arc};
 use common::{TestHub, connect, family, refusal, role};
 use futures::{FutureExt, future::BoxFuture};
 use hub_client::{
-    Error, Session,
+    Error, ItIsMe, Session,
     passkey::pretend::Pretend,
     protocol::{
         Device, DeviceKind, FromAnywhere, HubKey, LoginFinish, LoginStart, LoginStarted, NewDevice, Problem,
@@ -179,7 +179,8 @@ async fn a_password_that_is_easy_to_guess_only_works_in_the_app() {
     emil.set_from_anywhere(BROWSERS).await.unwrap();
     assert_eq!(anna.password_state().await.unwrap().is_strong, Some(true));
     // An app would not take such a password. Somebody may have one all the same.
-    anna.change_password("battery staple", "123").await.unwrap();
+    let change = async |old: &str, new: &str| anna.change_password(ItIsMe::Password(old.into()), new, false).await;
+    change("battery staple", "123").await.unwrap();
     assert_eq!(anna.password_state().await.unwrap().is_strong, Some(false));
     let hears = async || {
         let notices = anna.notices().await.unwrap();
@@ -191,16 +192,14 @@ async fn a_password_that_is_easy_to_guess_only_works_in_the_app() {
     let found = hub_client::Hub::find(&hub.running.address.to_string()).await.unwrap();
     assert!(found.sign_in("anna", "123").await.is_ok());
 
-    assert!(matches!(anna.change_password("1234", "nine quiet harbours").await, Err(Error::WrongPassword)));
-    anna.change_password("123", "nine quiet harbours").await.unwrap();
+    assert!(matches!(change("1234", "nine quiet harbours").await, Err(Error::WrongPassword)));
+    change("123", "nine quiet harbours").await.unwrap();
     assert!(!hears().await);
     let inside = page.sign_in("anna", "nine quiet harbours").await;
     assert_eq!(inside.session.account_key().as_bytes(), anna.account_key().as_bytes());
     assert!(found.sign_in("anna", "123").await.is_err());
     // A browser may be why somebody chooses another one.
-    let changed = inside.session.change_password("nine quiet harbours", "ten quiet harbours").await;
-    assert_eq!(refusal(changed.unwrap_err()), ProblemCode::NotAllowed);
-    anna.change_password("nine quiet harbours", "ten quiet harbours").await.unwrap();
+    change("nine quiet harbours", "ten quiet harbours").await.unwrap();
     assert!(inside.session.me().await.unwrap_err().is_signed_out());
     assert!(anna.me().await.is_ok());
     hub.running.stop().await.unwrap();
@@ -272,6 +271,8 @@ async fn a_browser_gets_in_with_approval_on_another_device_and_not_for_long() {
     assert_eq!(refusal(passkey.unwrap_err()), ProblemCode::NotAllowed);
     let code = page.choose_code("1234").await;
     assert_eq!(refusal(code.unwrap_err()), ProblemCode::NotAllowed);
+    let password = page.change_password(ItIsMe::Password("battery staple".into()), "violin gravel sunday", false).await;
+    assert_eq!(refusal(password.unwrap_err()), ProblemCode::NotAllowed);
     let connector = page.look_for_connectors("https://example.com/mcp").await;
     assert_eq!(refusal(connector.unwrap_err()), ProblemCode::NotAllowed);
 

@@ -19,6 +19,7 @@ pub const SECURITY: Section = Section {
     ..EVERYWHERE
 }
 .parts(&[
+    Part::of("Change password", Icon::Lock).titled("Password"),
     Part::of("PIN", Icon::Lock),
     Part::of("Sign-in on this computer", Icon::Lock),
     Part::of("Auto-lock", Icon::Lock),

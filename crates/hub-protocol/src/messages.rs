@@ -2,7 +2,7 @@ use jiff::{SignedDuration, Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::Bytes;
+use crate::{Bytes, passkeys::PasskeyLoginFinish};
 
 /// What a hub tells anyone who asks, before they sign in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,31 +170,37 @@ pub struct PasswordState {
     pub is_strong: Option<bool>,
 }
 
-/// Somebody who is signed in chooses another password. They have to know the one they have, because somebody else may be
-/// sitting at their device.
+/// How somebody who is signed in begins to choose another password.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PasswordChange {
-    /// The public key of this device.
-    pub device: Bytes,
-    /// As in [`LoginStart`], for the password they have.
-    pub login: Bytes,
-    /// As in [`RegisterStart`], for the one they want.
-    pub registration: Bytes,
+pub struct NewPasswordStart {
+    pub request: Bytes,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PasswordChangeStarted {
-    pub login: LoginStarted,
-    pub registration: Bytes,
+pub struct NewPasswordStarted {
+    pub response: Bytes,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PasswordChangeFinish {
-    pub login_id: Uuid,
-    pub finalization: Bytes,
+pub struct NewPasswordFinish {
+    pub proof: Proof,
     pub upload: Bytes,
+    /// The same account key as before, locked with the new password.
     pub wrapped_account_key: Bytes,
+    /// For somebody whose old password others may know.
+    pub sign_out_others: bool,
+    /// Whether the new one is hard to guess, see [`LoginFinish::is_strong`].
+    #[serde(default)]
     pub is_strong: bool,
+}
+
+/// Shows that it is still the person who signed in, and not somebody who found their computer open. Each one begins like
+/// signing in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "with", rename_all = "snake_case")]
+pub enum Proof {
+    Password(LoginFinish),
+    Passkey(PasskeyLoginFinish),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

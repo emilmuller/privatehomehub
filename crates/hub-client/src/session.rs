@@ -8,14 +8,14 @@ use futures::{
     Stream,
     future::{Either, select},
 };
-use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::{Login, Registration}};
+use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::Registration};
+use hub_passkey::Authenticator;
 use hub_protocol::{
     AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, ChooseRelay, CodeFinish, CodeStart, CodeStarted, Device,
     FindPlaces, FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewDeviceName, NewHubName,
-    NewInvite, NewPerson, NewRelay, NewRestorePoint, Outside, PasswordChange,
-    PasswordChangeFinish, PasswordChangeStarted, PasswordState, Person, PersonPicture, PersonSummary, PhotosThere, Place,
-    PlaceShown, ProblemCode, RemoteAccess, RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn,
-    StartByItself, WallPhoto,
+    NewInvite, NewPasswordFinish, NewPasswordStart, NewPasswordStarted, NewPerson, NewRelay, NewRestorePoint, Outside,
+    PasswordState, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown, ProblemCode, Proof,
+    RemoteAccess, RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
     emergency::EMERGENCY_HEADER,
     weather::Forecast,
     web_address::{AddressFrom, ChooseAddress, WebAddressSetup},
@@ -164,6 +164,13 @@ fn copies(account_key: &AccountKey, folder: PathBuf) -> Copies {
 fn small(mut place: Place) -> Place {
     place.addresses.truncate(6);
     place
+}
+
+/// How somebody who is signed in shows that it is them, before something about signing in changes.
+pub enum ItIsMe {
+    Password(String),
+    /// Whatever asks them for one of their passkeys.
+    Passkey(Arc<dyn Authenticator>),
 }
 
 impl Session {
@@ -410,34 +417,36 @@ impl Session {
         self.get("/auth/password").await
     }
 
-    /// Everything that is encrypted for this person stays as it is, and other devices stay signed in. Browsers do not.
-    pub async fn change_password(&self, current: &str, new: &str) -> Result<(), Error> {
-        let malformed = |_| Error::Protocol;
-        let is_strong = is_strong(new, &[self.username()]);
-        let (login, request) = Login::start(current).map_err(malformed)?;
-        let (registration, wanted) = Registration::start(new).map_err(malformed)?;
-        let device = self.line().device_key().public_key();
-        let start =
-            PasswordChange { device: device.as_bytes().to_vec().into(), login: request.into(), registration: wanted.into() };
-        let started: PasswordChangeStarted = self.post("/auth/password/start", &start).await?;
-        let (response, hub) = (started.login.response, self.hub().key());
-        let known = slow(move || login.finish(&response.0, &hub, &device)).await?;
-        let result = slow(move || registration.finish(&started.registration.0)).await?;
-        let finish = PasswordChangeFinish {
-            login_id: started.login.login_id,
-            finalization: known.finalization.into(),
-            upload: result.upload.into(),
-            wrapped_account_key: self.account_key().wrap(&result.export_key).into(),
-            is_strong,
-        };
-        self.send(Method::PUT, "/auth/password", |request| request.json(&finish)).await.map(drop)
-    }
-
     /// Only the password gets in again from now on.
     pub async fn forget_code(&self) -> Result<(), Error> {
         self.send(Method::DELETE, "/auth/code", |request| request).await?;
         *self.code() = None;
         Ok(())
+    }
+
+    /// Chooses another password. Everything else that gets in stays, unless the others are to be signed out: then only
+    /// this device does. Browsers are signed out in any case.
+    pub async fn change_password(&self, by: ItIsMe, new: &str, sign_out_others: bool) -> Result<(), Error> {
+        // First, so that nobody waits for the rest if it is wrong.
+        let proof = match by {
+            ItIsMe::Password(old) => {
+                let line = &self.0.line;
+                Proof::Password(line.hub().prove_password(&self.0.username, &old, line.device_key()).await?)
+            }
+            ItIsMe::Passkey(keeper) => Proof::Passkey(self.show_passkey(keeper).await?),
+        };
+        let (registration, request) = Registration::start(new).map_err(|_| Error::Protocol)?;
+        let request = NewPasswordStart { request: request.into() };
+        let started: NewPasswordStarted = self.post("/auth/password/start", &request).await?;
+        let result = slow(move || registration.finish(&started.response.0)).await?;
+        let finish = NewPasswordFinish {
+            proof,
+            upload: result.upload.into(),
+            wrapped_account_key: self.account_key().wrap(&result.export_key).into(),
+            sign_out_others,
+            is_strong: is_strong(new, &[self.username()]),
+        };
+        self.send(Method::POST, "/auth/password/finish", |request| request.json(&finish)).await.map(drop)
     }
 
     pub async fn devices(&self) -> Result<Vec<Device>, Error> {

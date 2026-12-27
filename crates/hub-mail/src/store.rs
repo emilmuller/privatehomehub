@@ -506,6 +506,7 @@ pub struct Store {
 impl Store {
     pub async fn open(pool: PgPool) -> Result<Self> {
         sqlx::migrate!().run(&pool).await.map_err(sqlx::Error::from)?;
+        sqlx::raw_sql(hub_postgres::trash::TABLES).execute(&pool).await?;
         Ok(Self { pool, only: None })
     }
 

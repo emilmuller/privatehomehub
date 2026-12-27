@@ -20,7 +20,7 @@ pub const SECURITY: Section =
     Section::new("security", "Sign-in and security", Icon::Shield, |_, cx| cx.new(|cx| Security::new([], cx)).into())
         .setting()
         .parts(&[
-            Part::of("Password", Icon::Lock),
+            Part::of("Change password", Icon::Lock).titled("Password"),
             Part::of("Your devices", Icon::Devices),
             Part::of("Sign in on a browser", Icon::Globe),
             Part::of("Emergency access", Icon::Key),

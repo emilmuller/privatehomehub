@@ -6,15 +6,13 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, Focusable, SharedString, Task, Window, div, px};
 use hub_app::{
-    Account, AskHub, HomeAssistant, Loaded, Standing, StandingKind, StandingState, ThereFor, did_not_work, failure,
-    gone, on_change, online,
+    Account, AskHub, HomeAssistant, Loaded, Standing, StandingKind, StandingState, ThereFor, can_restore, did_not_work,
+    failure, on_change, online,
     words::{ago, capital, many},
 };
-use hub_client::{
-    Session,
-    protocol::mail::{
-        Change, Fits, FolderRole, Kind, Label, MAIL, Mailbox, NewRule, Party, Rule, RuleDetails, TriedRule,
-    },
+use hub_client::protocol::{
+    changes::DeletedBy,
+    mail::{Change, Fits, FolderRole, Kind, Label, MAIL, Mailbox, NewRule, Party, Rule, RuleDetails, TriedRule},
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Choice, Field, FormGroup, Icon, Link, Notice, Picked, StyledText, Tone,
@@ -109,11 +107,7 @@ impl Rules {
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |_, cx| match answer {
-                Ok(()) => {
-                    let again = NewRule { details: rule.details, also_old: false, task: None };
-                    let back = async move |session: Session| session.add_mail_rule(&again).await.map(drop);
-                    gone(words, back, cx);
-                }
+                Ok(DeletedBy { change }) => can_restore(words, change, cx),
                 Err(error) => {
                     did_not_work("The rule couldn't be deleted.", &error, cx);
                     Self::load(cx);

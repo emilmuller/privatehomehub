@@ -195,6 +195,14 @@ async fn login_finish(
     come_in(&app, owner, device.as_new()).await
 }
 
+/// Whether somebody who is signed in has a passkey of theirs at hand.
+pub(crate) async fn is_theirs(app: &App, me: &SignedIn, shown: PasskeyLoginFinish) -> Result<(), ApiError> {
+    let state = app.passkeys.logins.take(shown.login_id).ok_or_else(too_late)?;
+    let owner = check(app, state, shown.answer).await?;
+    app.live.tell(To::User(owner.user_id), PASSKEYS);
+    if owner.user_id == me.user_id { Ok(()) } else { Err(no_passkey()) }
+}
+
 /// Who has proven to have one of their passkeys here.
 struct Owner {
     user_id: Uuid,
