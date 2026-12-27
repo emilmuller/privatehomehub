@@ -13,10 +13,14 @@ use super::{
 };
 use crate::pick;
 
-/// With less room than this, the menus have what is not needed all the time.
-const ROOM_FOR_ALL: f32 = 740.;
+/// With less room than this, the menus have what is not needed all the time. The name of the folder needs the room.
+const ROOM_FOR_ALL: f32 = 800.;
 /// With less than this, the last one has the views as well.
-const ROOM_FOR_VIEWS: f32 = 520.;
+const ROOM_FOR_VIEWS: f32 = 650.;
+/// And with less than this, it is the only way to a new folder.
+const ROOM_FOR_NEW: f32 = 610.;
+/// Then the button to upload something opens its menu.
+const ROOM_FOR_CHOICES: f32 = 570.;
 
 const VIEWS: [(&str, &str, Icon); 4] = [
     ("Extra large icons", "Ctrl+Shift+1", Icon::Named("large-icons")),
@@ -30,7 +34,6 @@ const SORTS: [(&str, Column); 4] =
 impl Explorer {
     pub fn with_tools(&self, toolbar: Toolbar, room: f32, cx: &mut Context<Self>) -> Toolbar {
         let has_room = room >= wide(ROOM_FOR_ALL).as_f32();
-        // Otherwise the name of the folder needs the room.
         let shows_views = self.here == Where::Trash || room >= wide(ROOM_FOR_VIEWS).as_f32();
         let views = shows_views.then(|| Tools::new().tool(self.view_menu(cx)));
         let views = views.map(|views| if has_room { views.tool(self.sort_menu(cx)) } else { views });
@@ -56,8 +59,14 @@ impl Explorer {
         }
         // Nobody uploads anything into what was found, but the assistant has a place for it.
         let target = self.folders.read(cx).target(&self.here);
-        let toolbar = toolbar.right(pick::upload_files(self.uploads.clone(), target, cx));
-        let tools = Tools::new().tool(self.new_menu(cx));
+        let toolbar = toolbar.right(pick::upload_files(
+            self.uploads.clone(),
+            target,
+            room >= wide(ROOM_FOR_CHOICES).as_f32(),
+            cx,
+        ));
+        let has_new = room >= wide(ROOM_FOR_NEW).as_f32();
+        let tools = if has_new { Tools::new().tool(self.new_menu(cx)) } else { Tools::new() };
         let tools = if has_room { tools.tool(button(Deed::Share, cx)).tool(button(Deed::Trash, cx)) } else { tools };
         toolbar.right(tools.tool(self.more_menu(!shows_views, cx)))
     }

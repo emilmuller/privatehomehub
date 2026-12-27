@@ -5,15 +5,18 @@ use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use gpui_kit::{App, Context, Task};
 use hub_app::{
-    About, Account, Deed, Front, Live, LiveAbout, Nudge, Or, all_live, end_live, keep, nudge, nudges, on_change,
-    online, show_live, take_back,
+    About, Account, Deed, Front, Live, LiveAbout, Nudge, Or, all_live, end_live, keep, nudge, nudges, on_any_change,
+    on_change, online, show_live, take_back,
 };
 use hub_client::protocol::{
     calendar::*,
     notices::{Thing, ThingKind},
 };
 use hub_ui::{Icon, region};
-use hub_views::calendar::reminders::{Due, REMINDER, due, says, starts_in, when};
+use hub_views::calendar::{
+    ahead::{done, is_made_by_ai},
+    reminders::{Due, REMINDER, due, says, starts_in, when},
+};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -31,6 +34,8 @@ const LOOK: Duration = Duration::from_secs(10);
 /// Whoever opens the app late still hears about what is about to begin.
 const MISSED: SignedDuration = SignedDuration::from_mins(60);
 const AGAIN: SignedDuration = SignedDuration::from_mins(10);
+/// Many changes in a row are one.
+const SOON: Duration = Duration::from_secs(3);
 /// How long the pill says all of it, before it only says how long it takes.
 const LARGE: Duration = Duration::from_secs(8);
 
@@ -77,19 +82,51 @@ impl Reminders {
         };
         reminders.load(cx);
         on_change(cx, TOPICS, |this, cx| this.load(cx));
+        on_any_change(cx, |this, cx| {
+            let made = this.calendars.iter().flat_map(HashMap::values).filter(|calendar| is_made_by_ai(calendar));
+            let made: Vec<Uuid> = made.map(|calendar| calendar.id).collect();
+            if made.is_empty() {
+                return Task::ready(());
+            }
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SOON).await;
+                if let Ok(loading) = this.update(cx, |this, cx| this.load_made(made, cx)) {
+                    loading.await;
+                }
+            })
+        });
         reminders
+    }
+
+    /// Without any calendars, of all of them.
+    fn days(&self, calendars: Vec<Uuid>) -> AgendaRequest {
+        let to = words::days_after(self.today, DAYS);
+        AgendaRequest { from: self.today, to, time_zone: hub_client::time_zone(), calendars }
+    }
+
+    /// Only what these calendars have, such as the tasks. They can change with anything on the hub.
+    fn load_made(&self, calendars: Vec<Uuid>, cx: &mut Context<Self>) -> Task<()> {
+        let (asked, request, session) = (self.asked, self.days(calendars.clone()), Account::session(cx));
+        let call = online(cx, async move { session.agenda(&request).await });
+        cx.spawn(async move |this, cx| {
+            let Ok(agenda) = call.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                if this.asked != asked {
+                    return;
+                }
+                this.occurrences.retain(|one| !calendars.contains(&one.calendar));
+                this.occurrences.extend(agenda.occurrences);
+                this.forget_what_is_gone(cx);
+                this.look(cx);
+            });
+        })
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
         self.today = ZonedDateTime::now().date();
         self.asked += 1;
         let asked = self.asked;
-        let request = AgendaRequest {
-            from: self.today,
-            to: words::days_after(self.today, DAYS),
-            time_zone: hub_client::time_zone(),
-            calendars: vec![],
-        };
+        let request = self.days(vec![]);
         let session = Account::session(cx);
         let call = online(cx, async move { tokio::try_join!(session.agenda(&request), session.calendars()) });
         cx.spawn(async move |this, cx| {
@@ -108,11 +145,12 @@ impl Reminders {
         .detach();
     }
 
-    /// Somebody deleted or moved an event while its reminder is on the screen.
+    /// Somebody deleted or moved an event while its reminder is on the screen, or did what it is about.
     fn forget_what_is_gone(&mut self, cx: &mut Context<Self>) {
         let there: Vec<String> = self
             .occurrences
             .iter()
+            .filter(|occurrence| done(occurrence) != Some(true))
             .map(|occurrence| Due { at: occurrence.starts_at, occurrence: occurrence.clone() }.id())
             .collect();
         self.again.retain(|due| there.contains(&due.id()));

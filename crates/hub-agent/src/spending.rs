@@ -185,6 +185,7 @@ pub fn what_for(job: &str) -> AiUse {
         | "what to do about it" => AiUse::Reading,
         "photos" => AiUse::Photos,
         "title"
+        | "what a page needs to know"
         | "whether it was done"
         | "whether it was requested before"
         | "whether they want to share it"

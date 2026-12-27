@@ -414,6 +414,7 @@ async fn main() -> anyhow::Result<()> {
             base_url: None,
             api_key: Some(key.trim_start_matches('\u{feff}').into()),
             plan: false,
+            passes_on: false,
         },
         name: model,
         context_window: 100_000,

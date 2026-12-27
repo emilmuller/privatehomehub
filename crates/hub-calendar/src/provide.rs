@@ -93,6 +93,8 @@ pub struct Provided {
     pub opens: Option<Uuid>,
     /// Who it is for.
     pub people: Vec<Uuid>,
+    /// So many minutes before it begins, they want to hear of it.
+    pub reminders: Vec<i32>,
     /// Whatever the part needs to know when somebody ticks it off. None if nobody can.
     pub check: Option<Value>,
     /// The same for moving it to another day.
@@ -112,6 +114,7 @@ impl Provided {
             moment: None,
             opens: None,
             people: vec![],
+            reminders: vec![],
             check: None,
             to_move: None,
         }

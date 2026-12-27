@@ -11,11 +11,14 @@ use calcard::{
     icalendar::{
         ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarEntry, ICalendarParameter,
         ICalendarParameterName, ICalendarProperty, ICalendarStatus, ICalendarTransparency, ICalendarValue,
-        ICalendarValueType,
+        ICalendarValueType, Uri,
     },
 };
 use hub_dates::{rule_days, tidy_rule, time_zone};
-use hub_protocol::calendar::{EventDetails, EventStatus, Repeat, When};
+use hub_protocol::{
+    attachments::Attachable,
+    calendar::{EventDetails, EventStatus, Repeat, When},
+};
 use jiff::{
     Timestamp, ToSpan,
     civil::{Date, DateTime, Time},
@@ -43,6 +46,8 @@ pub struct File {
     pub parts: Vec<usize>,
     /// The parts that only say that an occurrence does not take place, and which one.
     pub cancelled: Vec<(usize, DateTime)>,
+    /// What is attached to the rows that have something, by their ids.
+    pub attached: HashMap<Uuid, Vec<Attachable>>,
     pub skipped: Vec<String>,
 }
 
@@ -72,7 +77,14 @@ pub fn read_again(text: &str, calendar: Uuid, person: Uuid, home_zone: &str, rep
         return invalid("This calendar file is too large");
     }
     let reader = Reader { file: &file, zones: zones(&file), home_zone, calendar, person, repeat };
-    let mut result = File { name: name(&file), rows: vec![], parts: vec![], cancelled: vec![], skipped: vec![] };
+    let mut result = File {
+        name: name(&file),
+        rows: vec![],
+        parts: vec![],
+        cancelled: vec![],
+        attached: HashMap::new(),
+        skipped: vec![],
+    };
     let is_exception =
         |(_, event): &&(usize, &ICalendarComponent)| event.has_property(&ICalendarProperty::RecurrenceId);
 
@@ -108,6 +120,12 @@ pub fn read_again(text: &str, calendar: Uuid, person: Uuid, home_zone: &str, rep
             Err(error) => result.skipped.push(format!("{}: {error}", title(event))),
         }
     }
+    for (row, part) in result.rows.iter().zip(&result.parts) {
+        let attached = attached(&file.components[*part]);
+        if !attached.is_empty() {
+            result.attached.insert(row.id, attached);
+        }
+    }
     Ok(result)
 }
 
@@ -131,6 +149,24 @@ fn title(event: &ICalendarComponent) -> String {
 fn text_of(event: &ICalendarComponent, name: &ICalendarProperty) -> String {
     let value = event.property(name).and_then(|entry| entry.values.first()).and_then(ICalendarValue::as_text);
     value.unwrap_or_default().trim().to_owned()
+}
+
+/// What an event has attached that a browser can open. Files within the file are left out, and so are those that a service
+/// keeps for calendar programs (RFC 8607), because a browser is not signed in there.
+fn attached(event: &ICalendarComponent) -> Vec<Attachable> {
+    let web = event.properties(&ICalendarProperty::Attach).filter_map(|entry| {
+        let address = match entry.values.first()? {
+            ICalendarValue::Uri(Uri::Location(address)) | ICalendarValue::Text(address) => address,
+            _ => return None,
+        };
+        let is_web = address
+            .split_once("://")
+            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"));
+        let is_open = is_web && entry.parameter(&ICalendarParameterName::ManagedId).is_none();
+        let title = entry.parameter(&ICalendarParameterName::Filename).and_then(|name| name.as_text());
+        is_open.then(|| Attachable::Web { address: address.clone(), title: title.unwrap_or_default().into() })
+    });
+    web.collect()
 }
 
 /// What the file calls its time zones, by the names everyone else uses. Outlook has names of its own.

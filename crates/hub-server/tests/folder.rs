@@ -429,7 +429,7 @@ async fn like_any_other_folder_in_windows() {
 
     use hub_client::{
         fingerprint,
-        protocol::{NewUpload, Replaces},
+        protocol::{NewUpload, Replaces, SameName},
     };
 
     /// Set for as long as the content is not here.
@@ -497,6 +497,7 @@ async fn like_any_other_folder_in_windows() {
         replaces: Some(Replaces { file: old.id, content: old.content.clone().unwrap() }),
         history: None,
         unsorted: false,
+        same_name: SameName::Both,
     };
     emil.send_file(&mut file, &new, |_| {}).await.unwrap();
     let other = root.join("other name.bin");

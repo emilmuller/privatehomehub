@@ -167,7 +167,7 @@ impl Explorer {
                 self.habits.update(cx, |habits, cx| habits.pin(id, deed == Deed::Pin, cx));
             }
             (Deed::Paste, [file, ..]) => {
-                self.paste(Destination { space: file.space, parent: Some(file.id) }, cx);
+                self.paste(Destination { space: file.space, parent: Some(file.id) }, window, cx);
             }
             (Deed::About, _) => self.set_aside(true, cx),
             (Deed::Save, _) => self.save(files.to_vec(), window, cx),
@@ -319,8 +319,8 @@ impl Explorer {
     }
 
     /// Brings files from the computer.
-    pub fn bring(&mut self, paths: Vec<PathBuf>, to: Destination, cx: &mut Context<Self>) {
-        self.uploads.update(cx, |uploads, cx| uploads.add(paths, to, false, cx));
+    pub fn bring(&mut self, paths: Vec<PathBuf>, to: Destination, window: &Window, cx: &mut Context<Self>) {
+        self.uploads.update(cx, |uploads, cx| uploads.add(paths, to, false, window.window_handle(), cx));
     }
 
     fn trash(&mut self, files: &[File], cx: &mut Context<Self>) {
@@ -462,7 +462,7 @@ impl Explorer {
     }
 
     /// Puts what was cut or copied into a folder, here or in another program: files, and also a picture.
-    pub fn paste(&mut self, to: Destination, cx: &mut Context<Self>) {
+    pub fn paste(&mut self, to: Destination, window: &Window, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else { return };
         for entry in item.into_entries() {
             match entry {
@@ -476,7 +476,7 @@ impl Explorer {
                     }
                     self.put(&files, to, !cut, cx);
                 }
-                ClipboardEntry::ExternalPaths(paths) => self.bring(paths.paths().to_vec(), to, cx),
+                ClipboardEntry::ExternalPaths(paths) => self.bring(paths.paths().to_vec(), to, window, cx),
                 ClipboardEntry::Image(image) => {
                     let ending = match image.format {
                         ImageFormat::Jpeg => "jpg",

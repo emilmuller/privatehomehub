@@ -307,10 +307,9 @@ async fn uploads_only_leave_the_home_once_somebody_allows_it() {
     let (emil, _) = family(&hub).await;
     let device = tempfile::tempdir().unwrap();
     let seen = model(&emil, |_| "Everything stayed where it was.").await;
-    // This address leads here as well, but no home would have it. So it counts as one outside.
     let mut settings = emil.ai().settings().await.unwrap();
     for provider in &mut settings.providers {
-        provider.address = provider.address.take().map(|address| address.replace("127.0.0.1", "0.0.0.0"));
+        provider.passes_on = true;
     }
     emil.ai().change_settings(&settings).await.unwrap();
     let may = async || {

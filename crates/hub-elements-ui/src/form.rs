@@ -15,14 +15,14 @@ use hub_client::{
     protocol::{
         Audience,
         attachments::ChangeAttachments,
-        calendar::{Meaning, ReadText, TaskRepeat, When},
+        calendar::{ReadText, TaskRepeat, When},
         screens::{self, Act, Doing, Field, FieldKind, Form, Turns},
         search::Named,
     },
 };
 use hub_dates::{
-    read::read_task,
-    who::{Doer, read_who},
+    task::{self, ListWords},
+    who::Doer,
 };
 use hub_repeat_ui::{RepeatChoice, RepeatEvent};
 use hub_ui::{
@@ -32,14 +32,14 @@ use hub_ui::{
 use hub_views::calendar::ahead::near;
 use jiff::{
     ZonedDateTime,
-    civil::{Date, Time},
+    civil::{Date, DateTime, Time},
 };
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::{
-    doers::{doers, option_for},
+    doers::doers,
     items::{LINE, LINE_TICK},
     live::{Live, OnWidget, Outcome, Trouble},
     own::{Attached, attached_to},
@@ -82,6 +82,7 @@ pub(crate) struct Understood {
     /// What is left of it.
     title: String,
     day: Option<Date>,
+    time: Option<Time>,
     repeat: Option<TaskRepeat>,
     /// The places of those who do it among the options.
     who: Vec<usize>,
@@ -225,9 +226,9 @@ impl FormView {
         let Some(Entry::Line(input)) = self.fields.get(index) else { return };
         let of_kind = |kind: FieldKind| self.form.fields.iter().find(move |field| field.kind == kind);
         let people = of_kind(FieldKind::People).map(|field| doers(&field.options, cx)).unwrap_or_default();
-        let today = of_kind(FieldKind::Date).map(|_| ZonedDateTime::now().date());
         let lists = self.list().map(|list| self.form.fields[list].options.as_slice()).unwrap_or_default();
-        let understood = understand(&input.read(cx).value(), today, &people, lists);
+        let fields = Asks { day: of_kind(FieldKind::Date).is_some(), time: of_kind(FieldKind::Time).is_some() };
+        let understood = understand(&input.read(cx).value(), ZonedDateTime::now().datetime(), fields, &people, lists);
         if understood == self.understood {
             return;
         }
@@ -246,6 +247,10 @@ impl FormView {
         }
         for (field, entry) in self.form.fields.iter().zip(&mut self.fields) {
             match entry {
+                Entry::Line(input) if field.kind == FieldKind::Time && known.time != before.time => {
+                    let words = known.time.map(|time| region().time(time)).unwrap_or_default();
+                    input.update(cx, |input, cx| input.set_value(words, window, cx));
+                }
                 Entry::People(picked) if known.who != before.who => *picked = known.who.clone(),
                 Entry::Turns(turns) if known.turns != before.turns => {
                     *turns = known.turns.unwrap_or_else(|| turns_in(field));
@@ -351,8 +356,8 @@ impl FormView {
                             }
                         }
                         FieldKind::Time => {
-                            let time =
-                                read_time(&text).ok_or_else(|| format!("{name}: enter a time, such as 18:30"))?;
+                            let time = read_time(&text)
+                                .ok_or_else(|| format!("{name}: enter a time, such as {}", region().time(EVENING)))?;
                             time.strftime("%H:%M").to_string().into()
                         }
                         _ => match &self.understood {
@@ -632,10 +637,31 @@ impl FormView {
 
     /// Just one line to add something, the way most lists begin, perhaps with something to pick beside it.
     fn is_quick(&self) -> bool {
-        let is_plain = self.form.fields.iter().skip(1).all(|field| field.label.is_empty());
-        let is_small = |entry: &Entry| !matches!(entry, Entry::Line(_) | Entry::Long(_) | Entry::Switch(_));
-        let kinds = matches!(self.fields.as_slice(), [Entry::Line(_), rest @ ..] if rest.iter().all(is_small));
-        self.place != Place::Dialog && self.form.title.is_none() && is_plain && kinds
+        let is_small = |field: &Field| {
+            let is_large =
+                matches!(field.kind, FieldKind::Text | FieldKind::Number | FieldKind::Long | FieldKind::Switch);
+            field.label.is_empty() && !is_large
+        };
+        let fields = match self.form.fields.as_slice() {
+            [first, rest @ ..] => {
+                matches!(first.kind, FieldKind::Text | FieldKind::Number | FieldKind::Time) && rest.iter().all(is_small)
+            }
+            [] => false,
+        };
+        self.place != Place::Dialog && self.form.title.is_none() && fields
+    }
+
+    /// Whether a quick form has room for this. How several people share something is chosen together with who they are,
+    /// and a time is always on some day.
+    fn is_in_a_line(&self, index: usize, window: &Window, cx: &App) -> bool {
+        match &self.fields[index] {
+            Entry::Turns(_) => false,
+            Entry::Line(input) if index > 0 => {
+                let input = input.read(cx);
+                self.day(cx).is_some() || !input.value().is_empty() || input.focus_handle(cx).is_focused(window)
+            }
+            _ => true,
+        }
     }
 
     /// Whether the fields are rows below each other, as in the settings. A few beside each other are for adding something.
@@ -725,11 +751,13 @@ fn entry(field: &Field, day: Option<Date>, window: &mut Window, cx: &mut Context
     });
     match field.kind {
         FieldKind::Text | FieldKind::Number | FieldKind::Time => {
-            let hint = if field.placeholder.is_none() && field.kind == FieldKind::Time { "18:30".into() } else { hint };
             let mut value = text_of(&field.value);
+            let mut hint = hint;
             if field.kind == FieldKind::Time {
-                // The database adds seconds, which nobody wants to see.
-                value = read_time(&value).map(|time| time.strftime("%H:%M").to_string()).unwrap_or_default();
+                value = read_time(&value).map(|time| region().time(time)).unwrap_or_default();
+                if field.placeholder.is_none() {
+                    hint = if field.label.is_empty() { "Time".into() } else { region().time(EVENING) };
+                }
             }
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(value));
             cx.subscribe_in(&input, window, |this: &mut FormView, input, event, window, cx| match event {
@@ -815,52 +843,63 @@ fn turns_in(field: &Field) -> Turns {
     Turns::deserialize(&field.value).unwrap_or_default()
 }
 
+/// Which fields a form has for what a sentence can say.
+#[derive(Clone, Copy)]
+struct Asks {
+    day: bool,
+    time: bool,
+}
+
 /// What a sentence says about who and when, and on which of the `lists` it belongs, as far as there are fields for that.
-fn understand(text: &str, today: Option<Date>, people: &[Doer], lists: &[screens::Choice]) -> Option<Understood> {
-    let text = text.trim();
-    let said = read_who(text, people);
-    let rest = said.as_ref().map_or(text, |said| &said.rest);
-    let when = today.and_then(|today| understand_when(rest, today));
-    let list = option_for(when.as_ref().map_or(rest, |when| &when.title), lists);
-    if said.is_none() && when.is_none() && list.is_none() {
+fn understand(
+    text: &str,
+    now: DateTime,
+    fields: Asks,
+    people: &[Doer],
+    lists: &[screens::Choice],
+) -> Option<Understood> {
+    let typed =
+        ReadText { text: text.to_owned(), now, time_zone: hub_client::time_zone(), clock_24: region().clock_24 };
+    let words: Vec<_> = lists.iter().map(|list| ListWords { name: &list.label, words: &list.words }).collect();
+    let known = task::read(&typed, people, &words);
+    // Without a field for the day it stays part of what it is called.
+    let is_whole = known.title.is_empty() || known.day.is_some() && !fields.day;
+    let says_nothing = known.title == text.trim() && known.list.is_none();
+    if is_whole || says_nothing {
         return None;
     }
-    let when = when.unwrap_or_else(|| Understood { title: rest.to_owned(), ..Understood::default() });
-    let turns =
-        said.as_ref().and_then(|said| said.in_turn).map(|in_turn| if in_turn { Turns::Fair } else { Turns::Together });
-    Some(Understood { who: said.map(|said| said.who).unwrap_or_default(), turns, list, ..when })
+    let title = match known.time.filter(|_| !fields.time) {
+        Some(time) => format!("{}, {}", known.title, region().time(time)),
+        None => known.title,
+    };
+    Some(Understood {
+        title,
+        day: known.day,
+        time: known.time,
+        repeat: known.repeat,
+        who: known.who,
+        turns: known.turns,
+        list: known.list.map(|at| lists[at].value.clone()),
+    })
 }
 
-/// What a sentence says about when, if it does. A task has no time, so that stays part of what it is called.
-fn understand_when(text: &str, today: Date) -> Option<Understood> {
-    let typed = ReadText {
-        text: text.to_owned(),
-        now: today.at(0, 0, 0, 0),
-        time_zone: hub_client::time_zone(),
-        clock_24: region().clock_24,
-    };
-    let (draft, repeat) = read_task(&typed, &[]).ok()?;
-    let says_when = |part: &hub_client::protocol::calendar::TextPart| {
-        let words = typed.text.get(part.start..part.end).unwrap_or_default();
-        matches!(part.meaning, Meaning::When | Meaning::Repeat)
-            // The day can also be what it is about, such as the Christmas presents.
-            && !draft.title.split_whitespace().any(|word| word == words)
-    };
-    if draft.title.is_empty() || !draft.words.iter().any(says_when) {
-        return None;
-    }
-    let title = match &draft.when {
-        When::Days { .. } => draft.title,
-        When::Times { start, .. } => format!("{}, {}", draft.title, region().time(start.time())),
-    };
-    Some(Understood { title, day: Some(draft.when.start().date()), repeat, ..Understood::default() })
-}
+/// A time that shows how to write one.
+const EVENING: Time = Time::constant(18, 30, 0, 0);
 
+/// Such as `18:30`, `7.05`, `8` and `6:30 pm`.
 fn read_time(text: &str) -> Option<Time> {
-    let text = text.trim().replace('.', ":");
-    let (hours, rest) = text.split_once(':').unwrap_or((&text, "0"));
+    let text = text.trim().to_lowercase().replace('.', ":").replace("a:m:", "am").replace("p:m:", "pm");
+    let half = [("am", 0), ("pm", 12)];
+    let half = half.into_iter().find_map(|(name, hours)| Some((text.strip_suffix(name)?.trim_end(), hours)));
+    let (clock, later) = half.map_or((text.as_str(), None), |(clock, hours)| (clock, Some(hours)));
+    let (hour, rest) = clock.split_once(':').unwrap_or((clock, "0"));
+    let hour: i8 = hour.trim().parse().ok()?;
+    let hour = match later {
+        None => hour,
+        Some(later) => (1..=12).contains(&hour).then_some(hour % 12 + later)?,
+    };
     let minutes = rest.split(':').next()?;
-    Time::new(hours.trim().parse().ok()?, minutes.trim().parse().ok()?, 0, 0).ok()
+    Time::new(hour, minutes.trim().parse().ok()?, 0, 0).ok()
 }
 
 impl FormView {
@@ -887,6 +926,7 @@ impl FormView {
         let when = self.understood.as_ref().and_then(|known| Some((known, known.day?))).map(|(known, day)| {
             let repeats = known.repeat.as_ref().map(|_| Icon::Repeat.size(px(12.)).text_color(c.accent_text));
             let day = near(day, ZonedDateTime::now().date());
+            let day = known.time.map_or(day.clone(), |time| format!("{day} at {}", region().time(time)));
             // Next to a word, there would be no room left for what somebody types.
             let words = match is_narrow {
                 true => {
@@ -958,25 +998,30 @@ impl Render for FormView {
                 _ => None,
             });
             let doing = self.doing_in_a_line(cx);
-            // How they share it is chosen together with who they are.
-            let fields = fields.into_iter().zip(&self.fields).filter(|(_, entry)| !matches!(entry, Entry::Turns(_)));
-            // A day and where it goes take more room than a word or two.
+            let fields = fields.into_iter().zip(&self.fields).enumerate();
+            let fields = fields.filter(|(index, _)| self.is_in_a_line(*index, window, cx));
+            // A day and where it goes take more room than a word or two, and a time takes the least. So all of them can be
+            // read in a narrow window as well.
             let share = |entry: &Entry| match entry {
-                Entry::Date(_) => 1.4,
-                Entry::Choice(_) => 1.3,
-                _ => 1.,
+                Entry::Date(_) => 136.,
+                Entry::Choice(_) => 142.,
+                Entry::Line(_) => 84.,
+                _ => 102.,
             };
-            let mut fields = fields.map(|(field, entry)| (field, share(entry))).collect::<Vec<_>>().into_iter();
+            let mut fields = fields.map(|(_, (field, entry))| (field, share(entry))).collect::<Vec<_>>().into_iter();
             let name = fields.next().map(|(name, _)| name);
             // Where there is no room for all of it in one line, the name gets one of its own.
             let count = fields.len() as f32;
-            let others = div()
-                .flex()
-                .when(count > 0., |this| this.flex_1().flex_basis(px(160. * count + 80.)).min_w_0())
-                .items_center()
-                .gap(px(10.))
-                .children(fields.map(|(field, share)| div().flex_1().flex_grow(share).min_w_0().child(field)))
-                .child(self.button(cx).large().needs(is_empty.then_some("Enter what you want to add")));
+            let others =
+                div()
+                    .flex()
+                    .when(count > 0., |this| this.flex_1().flex_basis(px(160. * count + 80.)).min_w_0())
+                    .items_center()
+                    .gap(px(10.))
+                    .children(fields.map(|(field, share)| {
+                        div().flex_1().flex_grow(share).flex_basis(px(share)).min_w_0().child(field)
+                    }))
+                    .child(self.button(cx).large().needs(is_empty.then_some("Enter what you want to add")));
             return div()
                 .flex()
                 .flex_col()
@@ -1046,55 +1091,62 @@ impl Render for FormView {
 mod tests {
     use super::*;
 
+    const NOW: DateTime = DateTime::constant(2026, 12, 25, 10, 0, 0, 0);
+    const ALL: Asks = Asks { day: true, time: true };
+
     #[test]
     fn a_task_can_say_when_it_is() {
-        let friday = jiff::civil::date(2026, 12, 25);
-        let read = |text| {
-            let known = understand(text, Some(friday), &[], &[])?;
-            Some((known.title, known.day?.to_string(), known.repeat))
+        let read = |text, fields| {
+            let known = understand(text, NOW, fields, &[], &[])?;
+            Some((known.title, known.day.map(|day| day.to_string()), known.time.map(|time| time.to_string())))
         };
-        let weekly = TaskRepeat {
-            repeat: hub_client::protocol::calendar::Repeat::Rule { rule: "FREQ=WEEKLY;BYDAY=SA".into() },
-            after_done: false,
+        let words = |title: &str, day: &str, time: Option<&str>| {
+            Some((title.to_owned(), Some(day.to_owned()), time.map(ToOwned::to_owned)))
         };
-        assert_eq!(
-            read("Water the plants every Saturday"),
-            Some(("Water the plants".into(), "2026-12-26".into(), Some(weekly)))
-        );
-        let after = TaskRepeat {
-            repeat: hub_client::protocol::calendar::Repeat::Rule { rule: "FREQ=MONTHLY;INTERVAL=3".into() },
-            after_done: true,
-        };
-        assert_eq!(
-            read("Clean the filter 3 months after it was last done"),
-            Some(("Clean the filter".into(), "2026-12-25".into(), Some(after)))
-        );
-        assert_eq!(read("Call grandma tomorrow"), Some(("Call grandma".into(), "2026-12-26".into(), None)));
+        assert_eq!(read("Water the plants every Saturday", ALL), words("Water the plants", "2026-12-26", None));
+        let call = "Remind me tomorrow at 9 to call grandma";
+        assert_eq!(read(call, ALL), words("Call grandma", "2026-12-26", Some("09:00:00")));
+        // What has no field stays part of what it is called.
+        let known = read(call, Asks { time: false, ..ALL }).map(|(title, ..)| title);
+        assert_eq!(known, Some(format!("Call grandma, {}", region().time(Time::constant(9, 0, 0, 0)))));
+        assert_eq!(read(call, Asks { day: false, time: false }), None);
         for plain in ["", "Fix the bike", "Buy Easter eggs", "every Saturday", "5 light bulbs"] {
-            assert_eq!(read(plain), None, "{plain}");
+            assert_eq!(read(plain, ALL), None, "{plain}");
         }
     }
 
     #[test]
-    fn it_can_say_who_does_it_as_well() {
+    fn it_can_say_who_does_it_and_where_it_goes() {
         let family = [Doer { name: "Bob Berg", is_me: true }, Doer { name: "Alice Berg", is_me: false }];
-        let friday = jiff::civil::date(2026, 12, 25);
-        let read = |text| understand(text, Some(friday), &family, &[]).unwrap();
-        let known = read("Clean the bathroom every Sunday, me and Alice take turns");
+        let lists =
+            serde_json::json!(["tasks", { "value": "shopping", "label": "Shopping", "words": ["buy ", "milk"] }]);
+        let lists: Vec<screens::Choice> = serde_json::from_value(lists).unwrap();
+        let read = |text| understand(text, NOW, ALL, &family, &lists);
+        let known = read("Clean the bathroom every Sunday, me and Alice take turns").unwrap();
         assert_eq!((&*known.title, &*known.who, known.turns), ("Clean the bathroom", &[0, 1][..], Some(Turns::Fair)));
         assert_eq!(known.day, Some(jiff::civil::date(2026, 12, 27)));
         assert!(known.repeat.is_some_and(|repeat| !repeat.after_done));
-        let known = read("Alice has to empty the dishwasher");
+        let known = read("Alice has to empty the dishwasher").unwrap();
         assert_eq!((&*known.title, &*known.who, known.day), ("Empty the dishwasher", &[1][..], None));
-        assert!(understand("Buy a present for Alice", Some(friday), &family, &[]).is_none());
+        assert_eq!(read("buy milk").and_then(|known| known.list).as_deref(), Some("shopping"));
+        assert!(read("Buy a present for Alice").is_none());
     }
 
     #[test]
     fn times_are_read_the_way_people_write_them() {
-        for (text, hour, minute) in [("18:30", 18, 30), ("8", 8, 0), ("7.05", 7, 5), ("18:30:00", 18, 30)] {
+        for (text, hour, minute) in [
+            ("18:30", 18, 30),
+            ("8", 8, 0),
+            ("7.05", 7, 5),
+            ("18:30:00", 18, 30),
+            ("6:30 PM", 18, 30),
+            ("12 a.m.", 0, 0),
+            ("12pm", 12, 0),
+        ] {
             assert_eq!(read_time(text), Some(Time::constant(hour, minute, 0, 0)), "{text}");
         }
         assert_eq!(read_time("soon"), None);
         assert_eq!(read_time("25:00"), None);
+        assert_eq!(read_time("18 pm"), None);
     }
 }

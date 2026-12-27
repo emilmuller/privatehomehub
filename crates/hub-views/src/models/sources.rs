@@ -29,7 +29,9 @@ impl Source {
         match self {
             Self::Claude => "Made by Anthropic. Great at complex tasks. Pay as you go.",
             Self::OpenAi => "Made by OpenAI, the company behind ChatGPT. Pay as you go.",
-            Self::Home => "Runs on your own computer. Free, and nothing is sent to the cloud.",
+            Self::Home => {
+                "Runs on your own computer. Free, and nothing is sent to the cloud, except by Ollama's cloud models."
+            }
             Self::Other => "Gemini, OpenRouter, Mistral, DeepSeek or any compatible API.",
         }
     }
@@ -95,9 +97,14 @@ pub const LANGUAGES: [(AiProtocol, &str, &str); 3] = [
     (AiProtocol::Claude, "Messages", "Anthropic's API"),
 ];
 
-/// Nothing outside of the home can be reached without encryption.
-pub fn runs_at_home(provider: &AiProvider) -> bool {
+/// Whether it is a program on a computer at home, which can still pass everything on. Nothing outside of the home can be
+/// reached without encryption.
+pub fn is_at_home(provider: &AiProvider) -> bool {
     provider.address.as_ref().is_some_and(|address| address.starts_with("http://"))
+}
+
+pub fn runs_at_home(provider: &AiProvider) -> bool {
+    is_at_home(provider) && !provider.passes_on
 }
 
 /// Where this one is from.
@@ -158,7 +165,7 @@ pub fn connect(
         _ => (source.name().to_owned(), source.protocol(), None),
     };
     let has_key = typed.key.is_some();
-    let provider = AiProvider { name, protocol, address, key: typed.key, has_key, account: None };
+    let provider = AiProvider { name, protocol, address, key: typed.key, has_key, account: None, passes_on: false };
     Some(provider).filter(|_| has_key || needs_address(source, service))
 }
 

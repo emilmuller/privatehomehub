@@ -12,7 +12,7 @@ use hub_blobs::ByteStream;
 use hub_homes::{Content, FromHome, Gave, HomesError, Outsider, Result as HomesResult, Shareable, Sharer};
 use hub_media::{Blot, Ink};
 use hub_protocol::{
-    Audience, ChangeFile, Destination, FileKind, List, NewFolder, NewUpload, Replaces,
+    Audience, ChangeFile, Destination, FileKind, List, NewFolder, NewUpload, Replaces, SameName,
     homes::{ALBUMS, Access, FILES},
 };
 use hub_talk::Subject;
@@ -251,6 +251,9 @@ pub(crate) struct LentUpload {
     /// What that one held when the person began to change it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<hub_protocol::Bytes>,
+    /// What happens if there is one of this name in the folder. An older home adds it beside that one.
+    #[serde(default, skip_serializing_if = "SameName::is_usual")]
+    pub same_name: SameName,
 }
 
 impl Files {
@@ -520,6 +523,7 @@ impl Files {
             replaces,
             history: None,
             unsorted: false,
+            same_name: new.same_name,
         };
         let file = self.take_in(&viewer, upload, content).await?;
         if guest.area != FILES {
@@ -546,10 +550,11 @@ impl Files {
     pub(crate) async fn take_in<E: std::fmt::Display>(
         &self,
         viewer: &Viewer,
-        new: NewUpload,
+        mut new: NewUpload,
         content: impl Stream<Item = Result<Bytes, E>>,
     ) -> Result<Uuid> {
         let size = new.size;
+        self.settle_name(viewer, &mut new).await?;
         let (upload, _) = self.open_upload(viewer, new).await?;
         let kept = match self.receive(viewer, upload, 0, content).await {
             Ok(arrived) if arrived == size => self.keep_upload(viewer, upload, None).await,

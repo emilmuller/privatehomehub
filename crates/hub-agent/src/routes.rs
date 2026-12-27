@@ -52,7 +52,7 @@ use crate::{
     Agents, Shared,
     account::{self, Account, Listener, WorksFor},
     answer,
-    books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of, word},
+    books::{Body, Books, CallState, Letter, NewLetter, Origin, StoredCall, Talk, text_of, word},
     computers::NotDone,
     context,
     documents::AddError,
@@ -524,6 +524,7 @@ async fn at_home(State(agents): State<Agents>, _: Administrator) -> Json<Vec<AiP
             key: None,
             has_key: false,
             account: None,
+            passes_on: false,
         };
         let ai = agents.0.shared.spending.client();
         async move {
@@ -845,15 +846,17 @@ async fn touch_piece(
 async fn stop(mine: Mine, Path(id): Path<Uuid>) -> Reply<Vec<Queued>> {
     mine.talk(id).await?;
     let account = &mine.account;
-    let queued = account.queued(id).await?;
-    sqlx::query("delete from inbox where conversation_id = $1 and not notice")
-        .bind(id)
-        .execute(&account.books.pool)
-        .await?;
+    // In one step, so that a message is either here or in the conversation.
+    let mut back: Vec<Letter> =
+        sqlx::query_as("delete from inbox where conversation_id = $1 and not notice returning *")
+            .bind(id)
+            .fetch_all(&account.books.pool)
+            .await?;
+    back.sort_by_key(|letter| letter.id);
     account.books.ask_to_stop(id).await?;
     account.show_queue(id).await?;
     account.nudge(id);
-    Ok(Json(queued))
+    Ok(Json(account::queued(back)))
 }
 
 /// Goes on after a problem or after it was stopped.

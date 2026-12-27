@@ -169,7 +169,13 @@ async fn main() -> anyhow::Result<()> {
     let key = text.split_whitespace().rfind(|word| word.len() > 20).context("there is no key in that file")?;
     let key = key.trim_start_matches('\u{feff}').to_owned();
     let model = Model {
-        endpoint: Endpoint { protocol: Protocol::Claude, base_url: None, api_key: Some(key), plan: false },
+        endpoint: Endpoint {
+            protocol: Protocol::Claude,
+            base_url: None,
+            api_key: Some(key),
+            plan: false,
+            passes_on: false,
+        },
         name: args.model,
         context_window: 100_000,
         max_output: 16_000,

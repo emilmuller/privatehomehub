@@ -77,6 +77,7 @@ static TABLES: Tables = Tables::new(
         ("connected_events", "events", "ARRAY"),
         ("connected_events", "mark", "text"),
         ("connected_events", "problem", "text"),
+        ("connected_events", "attached", "boolean"),
         ("imported_events", "calendar_id", "uuid"),
         ("imported_events", "uid", "text"),
         ("imported_events", "mark", "text"),
