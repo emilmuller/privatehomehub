@@ -15,8 +15,8 @@ use hub_protocol::{ai::ConversationKind, wiki::Topic};
 
 use super::{
     ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, browser, computer, copy, data, delegate, element,
-    event, feature, house, is_offered, kits, letter, library, loose, map, memory, message, offered, own, page, places,
-    plugin, project, schedule, screen, script, served, visit, whereabouts,
+    event, feature, field, house, is_offered, kits, letter, library, loose, map, memory, message, offered, own, page,
+    places, plugin, project, schedule, screen, script, served, visit, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
@@ -111,7 +111,12 @@ const GROUPS: &[Group] = &[
     Group {
         name: DATA,
         about: "everything else that they keep track of, in databases: read, add and change it with SQL",
-        tools: &[<data::DescribeData as Job>::NAME, <data::Query as Job>::NAME, <data::ChangeData as Job>::NAME],
+        tools: &[
+            <data::DescribeData as Job>::NAME,
+            <data::Query as Job>::NAME,
+            <data::ChangeData as Job>::NAME,
+            <field::SaveField as Job>::NAME,
+        ],
         guides: &[Guide::Data, Guide::Audience],
         kinds: &[],
     },
@@ -138,8 +143,8 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "people",
-        about: "birthdays, sizes and what else to know about people, whoever they know, organizations, and groups",
-        tools: &[of(deeds::PEOPLE)],
+        about: "whoever people know, at home and elsewhere, organizations and groups, with any detail about them",
+        tools: &[of(deeds::PEOPLE), <field::SaveField as Job>::NAME],
         guides: &[Guide::Audience],
         kinds: &["person", "organization"],
     },

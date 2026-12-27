@@ -22,14 +22,13 @@ impl Found {
 impl Data {
     /// How many there are of what people know, and how many other things.
     pub fn in_words(&self) -> String {
-        const KNOWN: [(&str, &str, &str); 8] = [
+        const KNOWN: [(&str, &str, &str); 7] = [
             ("person", "person", "people"),
             ("organization", "organization", "organizations"),
             ("event", "event", "events"),
             ("calendar", "calendar", "calendars"),
             ("list", "list", "lists"),
             ("project", "project", "projects"),
-            ("fact", "detail about someone", "details about people"),
             ("place", "place", "places"),
         ];
         let known = KNOWN.map(|(kind, one, more)| (self.kinds.get(kind).copied().unwrap_or_default(), one, more));

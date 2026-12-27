@@ -291,7 +291,7 @@ impl Form {
                 words: cx.new(|cx| {
                     let example = match contact.is {
                         Is::Person => "Such as “Leo's coach” or “lives next door”",
-                        Is::Organization => "Such as “Leo's dentist” or a customer number",
+                        Is::Organization => "Such as Leo's dentist",
                     };
                     TextareaState::new(window, cx).placeholder(example).default_value(contact.about.clone())
                 }),

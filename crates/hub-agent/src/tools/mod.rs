@@ -14,12 +14,12 @@ pub mod consent;
 mod copy;
 mod data;
 mod delegate;
-mod detail;
 mod edits;
 mod element;
 mod elsewhere;
 mod event;
 mod feature;
+mod field;
 mod find;
 mod given;
 mod house;
@@ -672,7 +672,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<memory::Remember>(),
         hidden::<memory::Forget>(),
         hidden::<page::WritePage>(),
-        hidden::<detail::SaveDetail>(),
+        hidden::<field::SaveField>(),
         hidden::<left_out::LeaveOut>(),
         hidden::<feature::RequestFeature>(),
         hidden::<piece::Show>(),
@@ -754,7 +754,7 @@ const FOR_TIDYING: &[&str] = &[
     <open::Open as Job>::NAME,
     <memory::Remember as Job>::NAME,
     <page::WritePage as Job>::NAME,
-    <detail::SaveDetail as Job>::NAME,
+    <field::SaveField as Job>::NAME,
     <left_out::LeaveOut as Job>::NAME,
 ];
 
@@ -918,7 +918,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_reading = OF_THE_FILES.contains(&tool.name());
     let is_notice = tool.name() == <ask::Notify as Job>::NAME;
     let is_piece = [<piece::Show as Job>::NAME, <element::PreviewDesign as Job>::NAME].contains(&tool.name());
-    let is_detail = tool.name() == <detail::SaveDetail as Job>::NAME;
+    let is_field = tool.name() == <field::SaveField as Job>::NAME;
     let is_deed = deeds::is_part(tool.name());
     let is_for_one = [
         <letter::ReadLetter as Job>::NAME,
@@ -958,7 +958,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         // What it says there is the notification.
         && (!is_notice || account.chat().is_none() || talk.shown.kind != ConversationKind::Chat)
         // People have one page for everyone at home, and it does not say what is only known in one chat.
-        && (!is_detail || account.chat().is_none())
+        && (!is_field || account.chat().is_none())
         && (!is_piece || account.chat().is_none() || talk.shown.kind == ConversationKind::Chat)
         && (!is_house || !account.hub.plugins.is_empty())
         && (!(is_question || is_for_one || is_deed || is_plugin || is_project) || account.chat().is_none())
@@ -1250,6 +1250,7 @@ mod tests {
         "write_page",
         "show",
         "save_element",
+        "save_field",
         "save_screen",
         "use_devices",
         "save_plugin",
@@ -1326,7 +1327,6 @@ mod tests {
         "remove_screen",
         "report",
         "run_python",
-        "save_detail",
         "save_mail_rule",
         "save_to_hub",
         "run_script",

@@ -51,8 +51,8 @@ impl Job for Remember {
     type Input = RememberInput;
     const NAME: &'static str = "remember";
     const ABOUT: &'static str = "Keeps a fact, wish, habit, plan or decision that a person told you and that will matter again, one \
-        for each call. Not for appointments, lists and other data, not for details of someone at home such as a \
-        personal number or a shoe size (facts.add in the group people), and not for what you found out or think yourself.";
+        for each call. Not for appointments, lists and other data, not for a detail of someone or something that \
+        people look up (save_field), and not for what you found out or think yourself.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {

@@ -6,12 +6,13 @@
 //! Something can be about somebody who is in another database, such as a private note about a teacher whom everyone at
 //! home knows. Then this database has a row with only their name, which stands in for them.
 
+use hub_postgres::quote_text;
 use hub_protocol::{Person, contacts::Is};
 use sqlx::{AssertSqlSafe, Connection, FromRow, PgConnection};
 use uuid::Uuid;
 
 use crate::{
-    Home, HomeError, Result,
+    Home, HomeError, Result, columns,
     moving::{quoted, run, ties},
 };
 
@@ -58,61 +59,66 @@ pub(crate) async fn known_in(connection: &mut PgConnection, only: Option<&[Uuid]
     Ok(rows.into_iter().map(Into::into).collect())
 }
 
-/// Makes sure that something in a database can refer to these, and leaves those alone who are there. This is the only way
-/// to do that, so that everybody can tell who only stands in for somebody.
-pub async fn stand_in(connection: &mut PgConnection, for_whom: &[Someone]) -> Result<()> {
-    for Someone { id, name, is, at_home } in for_whom {
-        sqlx::query("insert into entities (id, kind, name) values ($1, $2, $3) on conflict (id) do nothing")
-            .bind(id)
-            .bind(is.kind())
-            .bind(name)
-            .execute(&mut *connection)
-            .await?;
-        // Only if the row there is about the same.
-        let row = match is {
-            Is::Person => {
-                "insert into people (id, at_home, stands_in) select id, $2, not $2 from entities
-                 where id = $1 and kind = 'person' on conflict (id) do nothing"
-            }
-            Is::Organization => {
-                "insert into organizations (id, stands_in) select id, not $2 from entities
-                 where id = $1 and kind = 'organization' on conflict (id) do nothing"
-            }
-        };
-        sqlx::query(row).bind(id).bind(at_home).execute(&mut *connection).await?;
-    }
-    Ok(())
-}
+/// The tables of people and organizations, whose rows can stand in for somebody who is in another database.
+pub const SOMEONE: [&str; 2] = [table(Is::Person), table(Is::Organization)];
 
-fn table(is: Is) -> &'static str {
+const fn table(is: Is) -> &'static str {
     match is {
         Is::Person => "people",
         Is::Organization => "organizations",
     }
 }
 
-/// The columns that two tables have in common, as a list.
-async fn in_common(connection: &mut PgConnection, one: &str, other: &str) -> Result<Vec<String>> {
+/// The statements that make sure that something in a database can refer to somebody. They leave whoever is there alone. This
+/// is the only way to do that, so that everybody can tell who only stands in for somebody.
+pub fn standing_in(for_whom: &Someone) -> [String; 2] {
+    let Someone { id, name, is, at_home } = for_whom;
+    let (kind, name, table) = (is.kind(), quote_text(name), table(*is));
+    // An organization is never at home.
+    let (columns, row) = match is {
+        Is::Person => ("id, at_home, stands_in", format!("id, {at_home}, {}", !at_home)),
+        Is::Organization => ("id, stands_in", "id, true".into()),
+    };
+    [
+        format!(
+            "insert into public.entities (id, kind, name) values ('{id}', '{kind}', {name}) on conflict (id) do nothing"
+        ),
+        // Only if the row there is about the same.
+        format!(
+            "insert into public.{table} ({columns}) select {row} from public.entities
+             where id = '{id}' and kind = '{kind}' on conflict (id) do nothing"
+        ),
+    ]
+}
+
+/// Makes sure that something in a database can refer to these, see [`standing_in`].
+pub async fn stand_in(connection: &mut PgConnection, for_whom: &[Someone]) -> Result<()> {
+    for statement in for_whom.iter().flat_map(standing_in) {
+        sqlx::raw_sql(AssertSqlSafe(statement)).execute(&mut *connection).await?;
+    }
+    Ok(())
+}
+
+/// Copies the row about somebody to a table that says the same about others, as far as both have the same columns.
+pub(crate) async fn copy(connection: &mut PgConnection, from: &str, to: &str, id: Uuid) -> Result<()> {
     let names = "select a.attname::text from pg_attribute a join pg_attribute b using (attname)
         where a.attrelid = to_regclass(format('public.%I', $1::text)) and b.attrelid = to_regclass(format('public.%I', $2::text))
           and a.attnum > 0 and b.attnum > 0 and not a.attisdropped and not b.attisdropped
           and b.attgenerated = '' and b.attidentity = '' order by b.attnum";
-    Ok(sqlx::query_scalar(names).bind(one).bind(other).fetch_all(connection).await?)
-}
-
-/// Copies the rows about somebody to a table that says the same about others.
-async fn copy(connection: &mut PgConnection, from: &str, to: &str, column: &str, id: Uuid) -> Result<()> {
-    let columns: Vec<String> = in_common(connection, from, to).await?.iter().map(|column| quoted(column)).collect();
-    let (columns, from, to, column) = (columns.join(", "), quoted(from), quoted(to), quoted(column));
-    let rows =
-        format!("insert into public.{to} ({columns}) select {columns} from public.{from} where {column} = '{id}'");
-    run(connection, rows).await?;
+    let columns: Vec<String> = sqlx::query_scalar(names).bind(from).bind(to).fetch_all(&mut *connection).await?;
+    let columns = columns.iter().map(|column| quoted(column)).collect::<Vec<_>>().join(", ");
+    let (from, to) = (quoted(from), quoted(to));
+    run(
+        connection,
+        format!("insert into public.{to} ({columns}) select {columns} from public.{from} where id = '{id}'"),
+    )
+    .await?;
     Ok(())
 }
 
 /// Somebody turns out to be an organization, or the other way round, and keeps the same id and whatever both can have.
-/// That includes the rows of tables that both have one of, such as `people_details` and `organizations_details`. Whatever
-/// else is about them only makes sense for what they were, so it keeps them that way.
+/// That includes what was added about them, see [`columns`]. Whatever else is about them only makes sense for what they were,
+/// so it keeps them that way.
 pub async fn turn_into(connection: &mut PgConnection, id: Uuid, is: Is) -> Result<()> {
     let (before, after) = match is {
         Is::Person => (table(Is::Organization), table(Is::Person)),
@@ -122,24 +128,16 @@ pub async fn turn_into(connection: &mut PgConnection, id: Uuid, is: Is) -> Resul
     if !sqlx::query_scalar::<_, bool>(AssertSqlSafe(there)).bind(id).fetch_one(&mut *connection).await? {
         return Ok(());
     }
-    copy(connection, before, after, "id", id).await?;
     for tie in ties(connection).await?.into_iter().filter(|tie| tie.parent == before) {
         let [column] = tie.columns.as_slice() else { continue };
-        let same = tie.child.strip_prefix(before).map(|rest| format!("{after}{rest}"));
-        match same {
-            Some(same) if !in_common(connection, &tie.child, &same).await?.is_empty() => {
-                copy(connection, &tie.child, &same, column, id).await?;
-            }
-            _ => {
-                let refers =
-                    format!("select exists (select from public.{} where {} = $1)", quoted(&tie.child), quoted(column));
-                if sqlx::query_scalar(AssertSqlSafe(refers)).bind(id).fetch_one(&mut *connection).await? {
-                    let why = "Something else uses this as what it is now, so it has to stay that way";
-                    return Err(HomeError::Stays(why.into()));
-                }
-            }
+        let refers = format!("select exists (select from public.{} where {} = $1)", quoted(&tie.child), quoted(column));
+        if sqlx::query_scalar(AssertSqlSafe(refers)).bind(id).fetch_one(&mut *connection).await? {
+            let why = "Something else uses this as what it is now, so it has to stay that way";
+            return Err(HomeError::Stays(why.into()));
         }
     }
+    copy(connection, before, after, id).await?;
+    columns::take_along(connection, before, after, id).await?;
     run(connection, format!("delete from public.{before} where id = '{id}'")).await?;
     sqlx::query("update entities set kind = $2, updated_at = now() where id = $1")
         .bind(id)

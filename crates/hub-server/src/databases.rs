@@ -45,7 +45,7 @@ fn features(family: &Home) -> Vec<Furnish> {
             let family = family.clone();
             Box::pin(async move { Ok(home.follow(&family.known(None).await?).await?) })
         }),
-        Arc::new(|home, _| Box::pin(async move { Ok(hub_facts::furnish(&home).await?) })),
+        Arc::new(|home, _| Box::pin(async move { Ok(hub_tables::take_over_facts(&home).await?) })),
         Arc::new(|home, _| Box::pin(async move { Ok(hub_features::furnish(&home).await?) })),
         // The page To-do shows where a task came from, so this is there before it.
         Arc::new(|home, _| Box::pin(async { Ok(hub_to_dos::furnish(home).await?) })),
@@ -63,7 +63,7 @@ async fn furnish_family(home: Home) -> anyhow::Result<()> {
     home.ensure_assistant().await?;
     hub_calendar::furnish(home.clone(), Audience::Home).await?;
     hub_contacts::furnish(home.clone()).await?;
-    hub_facts::furnish(&home).await?;
+    hub_tables::take_over_facts(&home).await?;
     hub_features::furnish(&home).await?;
     hub_to_dos::furnish(home.clone()).await?;
     if let Err(error) = hub_screens::move_in(&home, Audience::Home).await {

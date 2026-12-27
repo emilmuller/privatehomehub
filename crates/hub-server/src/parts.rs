@@ -18,7 +18,6 @@ use hub_chat_ai::ChatAi;
 use hub_connectors::Connectors;
 use hub_contacts::{Contacts, Ties};
 use hub_day::Days;
-use hub_facts::Facts;
 use hub_features::Features;
 use hub_files::{Files, SharedAlbums, SharedFiles};
 use hub_front::Fronts;
@@ -391,7 +390,7 @@ impl App {
                 ],
                 homes.clone(),
             ),
-            facts: Facts::new(databases.home.clone(), databases.private_homes.clone()),
+            things: hub_tables::Things::new(databases.home.clone(), databases.private_homes.clone()),
             skills: Skills::new(internet, connectors.clone())?,
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), only_public)?,
             map: place::Map::new(journal.clone())?,

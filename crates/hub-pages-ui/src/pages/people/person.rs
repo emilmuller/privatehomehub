@@ -14,11 +14,11 @@ use hub_calendar_ui::{With, next_with};
 use hub_client::Birthday;
 use hub_client::protocol::{
     Audience, InviteCreated, PersonSummary, Role,
-    about::Fact,
     contacts::{Contacts, Is},
     wiki::WikiCard,
 };
 use hub_elements_ui::{Additions, additions};
+use hub_fields_ui::Details;
 use hub_files_ui::{Shown, choose_picture, photos_of};
 use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
 use hub_ui::{
@@ -34,7 +34,7 @@ use super::{
     belonging::Belonging,
     care::{self, Care, Change},
     child::{self, Child},
-    facts, first_name,
+    first_name,
     one_line::{OneLine, Saved},
     ways::{self, Whose},
     wiki,
@@ -58,13 +58,13 @@ pub struct Person {
     people: Loaded<Vec<PersonSummary>>,
     birthdays: Loaded<Vec<Birthday>>,
     contacts: Loaded<Contacts>,
-    /// What whoever looks may know about them.
-    facts: Loaded<Vec<Fact>>,
     /// The pages of the wiki, of which some are about them.
     wiki: Loaded<Vec<WikiCard>>,
     next: Entity<With>,
     photos: Entity<Shown>,
     where_is: Entity<WhereIs>,
+    /// What whoever looks may know about them.
+    details: Entity<Details>,
     /// What programs of this home add to every person.
     additions: Entity<Additions>,
     share: Entity<ShareWith>,
@@ -94,7 +94,6 @@ impl Person {
             async |session| session.birthdays().await,
         );
         ways::follow(cx, |this: &mut Self| &mut this.contacts);
-        facts::follow(id, cx, |this: &mut Self| &mut this.facts);
         Loaded::follow(cx, &["wiki"], |this: &mut Self| &mut this.wiki, |session| async move { session.wiki().await });
         if !is_inner {
             // Windows come back before the hub has said who is at home, and names change.
@@ -122,11 +121,11 @@ impl Person {
             people: Loaded::Loading,
             birthdays: Loaded::Loading,
             contacts: Loaded::Loading,
-            facts: Loaded::Loading,
             wiki: Loaded::Loading,
             next: next_with(id, cx),
             photos: photos_of(id, cx),
             where_is: cx.new(|cx| WhereIs::new(id, cx)),
+            details: cx.new(|cx| Details::new(id, "", cx)),
             additions,
             share: cx.new(|cx| ShareWith::new(id, cx)),
             belonging: cx.new(|cx| Belonging::new(id, Is::Person, window, cx)),
@@ -461,7 +460,11 @@ impl Render for Person {
         let ways = there.and_then(|person| self.ways(person, cx));
         let belonging = there.zip(self.contacts.ready().cloned());
         let belonging = belonging.map(|(_, contacts)| Belonging::draw(&self.belonging, &contacts, cx));
-        let facts = there.zip(self.facts.ready()).map(|(person, facts)| facts::list(person, facts, cx));
+        if let Some(PersonSummary { person, carers, .. }) = there {
+            // Nobody looks after themselves.
+            let carers = if person.id == cx.global::<Account>().me.person.id { &[][..] } else { carers };
+            self.details.update(cx, |details, _| details.tell(first_name(&person.name).to_owned(), carers));
+        }
         let wiki = there.and_then(|person| wiki::pages(&person.person.name, self.wiki.ready(), cx));
         let body = match person {
             None => self.people.show(cx, |_| div().into_any_element()),
@@ -474,7 +477,7 @@ impl Render for Person {
                 .child(smooth("where").in_gap(px(28.)).child(self.where_is.clone()))
                 .child(smooth("ways").in_gap(px(28.)).children(ways))
                 .child(smooth("belonging").in_gap(px(28.)).children(belonging))
-                .child(smooth("facts").in_gap(px(28.)).children(facts))
+                .child(smooth("details").in_gap(px(28.)).child(self.details.clone()))
                 .child(smooth("wiki").in_gap(px(28.)).children(wiki))
                 .child(smooth("additions").in_gap(px(28.)).children(additions))
                 .child(smooth("child").in_gap(px(28.)).children(child))

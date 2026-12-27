@@ -15,7 +15,6 @@ use hub_client::{
     Ai, Session,
     protocol::{
         Audience, Chosen, NewAlbum, NewFolder, NewPlace, NewPost, ProblemCode, SavePlace,
-        about::Fact,
         access::{AboutToShare, AfterDoubt, Better, KeptIn, Reach, Saved, Unasked},
         accounts::NewAccount,
         ai::{
@@ -230,15 +229,6 @@ async fn everything_says_who_can_see_it() {
     let leo = emil.add_person("Leo").await.unwrap().id;
     let contact = Contact { name: "Kari Lund".into(), audience: private, ..Contact::new() };
     emil.save_contact(&contact).await.unwrap();
-    let fact = Fact {
-        id: Uuid::nil(),
-        audience: private,
-        about: leo,
-        name: "Shoe size".into(),
-        value: "33".into(),
-        category: String::new(),
-    };
-    let fact = emil.save_fact(&fact).await.unwrap().id;
     let place = NewPlace {
         name: "School".into(),
         address: String::new(),
@@ -251,7 +241,6 @@ async fn everything_says_who_can_see_it() {
     all.extend([
         ("person", Named::thing(leo), home),
         ("person", Named::thing(contact.id), private),
-        ("fact", Named::thing(fact), private),
         ("place", Named::thing(place), home),
     ]);
 

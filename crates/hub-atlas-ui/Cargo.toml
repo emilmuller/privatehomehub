@@ -12,6 +12,7 @@ hub-app.workspace = true
 hub-calendar-ui.workspace = true
 hub-client.workspace = true
 hub-colors.workspace = true
+hub-fields-ui.workspace = true
 hub-files-ui.workspace = true
 hub-map = { workspace = true, features = ["draw"] }
 hub-map-ui.workspace = true

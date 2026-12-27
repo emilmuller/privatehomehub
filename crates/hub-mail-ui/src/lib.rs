@@ -42,7 +42,7 @@ use std::rc::Rc;
 use gpui_kit::{App, prelude::*};
 use hub_accounts_ui::offer_part;
 use hub_app::{
-    Account, Handed, HandedKind, Handles, Section, Seen, Taker, Whose, did_not_work, go_to_and, offer_access,
+    Account, Create, Handed, HandedKind, Handles, Section, Seen, Taker, Whose, did_not_work, go_to_and, offer_access,
     offer_standing, online,
 };
 use hub_client::protocol::{
@@ -68,6 +68,7 @@ pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| pa
         ],
     ))
     .about("All your email in one place")
+    .also("email, inbox, gmail, outlook, epost, e-post")
     .things(attachments::thing)
     .size(1320., 840.)
     .starts(|cx| {
@@ -88,9 +89,12 @@ pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| pa
         vec![Taker::new(ENVELOPE, "New email", "As attachments", write)]
     })
     .handles(HANDLES)
-    .creates("New email", |window, cx| {
-        page::MailPage::of(window, cx).update(cx, |page, cx| page.write_new(window, cx));
-    });
+    .creates(
+        Create::of("New email", |window, cx| {
+            page::MailPage::of(window, cx).update(cx, |page, cx| page.write_new(window, cx));
+        })
+        .also("write mail, send email, compose, skriv epost, ny epost"),
+    );
 
 /// Shows a conversation, wherever somebody is in the app.
 pub fn show_thread(thread: Uuid, cx: &mut App) {

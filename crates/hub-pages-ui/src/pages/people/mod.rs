@@ -6,7 +6,6 @@ mod care;
 mod child;
 mod contacts;
 mod everyone;
-mod facts;
 mod file;
 mod group;
 mod groups;
@@ -26,8 +25,8 @@ use gpui_kit::{
     div, px,
 };
 use hub_app::{
-    Account, AskHub, Circles, GroupPictures, HomePeople, INVITE, Loaded, Part, Section, Seen, add_group, did_not_work,
-    failure, go_to_and, group_deeds, group_face, keep_in, online, show,
+    Account, AskHub, Circles, GroupPictures, HomePeople, INVITE, Loaded, Part, Section, Seen, add_group, failure,
+    go_to_and, group_deeds, group_face, keep_in, show,
 };
 use hub_calendar_ui::{Everybody, next_for_everybody};
 use hub_client::Birthday;
@@ -55,19 +54,34 @@ pub const PEOPLE: Section =
     Section::new(hub_app::PEOPLE, "People", Icon::People, |window, cx| People::of(window, cx).into())
         .seen(Seen::Each)
         .about("Your family, everyone else you know, organizations and other homes")
+        .also("family members, users, contacts, address book, phone numbers, birthdays, who lives here, shoe size, familie, brukere, kontakter, bursdager")
         .parts(&[
-            Part::of(INVITE, Icon::PersonAdd).entered(|window, cx| {
-                People::of(window, cx).update(cx, |this, cx| this.ask(window, cx));
-            }),
-            Part::of(contacts::OTHERS, contacts::icon(Is::Person)).entered(|window, cx| {
-                People::of(window, cx).update(cx, |this, cx| this.go_outside(Is::Person, window, cx));
-            }),
-            Part::of(contacts::ORGANIZATIONS, contacts::icon(Is::Organization)).entered(|window, cx| {
-                People::of(window, cx).update(cx, |this, cx| this.go_outside(Is::Organization, window, cx));
-            }),
-            Part::of("Groups", Icon::Named("group")).entered(|window, cx| {
-                People::of(window, cx).update(cx, |this, cx| this.go(Here::Everybody, cx));
-            }),
+            Part::of(INVITE, Icon::PersonAdd)
+                .also(
+                    "add family member, add user, add person, invite someone, new account, child account, new baby, \
+                     add my brother, grandma, partner, legg til person, inviter",
+                )
+                .entered(|window, cx| {
+                    People::of(window, cx).update(cx, |this, cx| this.ask(window, cx));
+                }),
+            Part::of(contacts::OTHERS, contacts::icon(Is::Person))
+                .also("contacts, friends, neighbors, relatives, address book, phone numbers, addresses, kontakter, venner")
+                .entered(|window, cx| {
+                    People::of(window, cx).update(cx, |this, cx| this.go_outside(Is::Person, window, cx));
+                }),
+            Part::of(contacts::ORGANIZATIONS, contacts::icon(Is::Organization))
+                .also(
+                    "companies, businesses, dentist, doctor, school, plumber, club, authorities, opening hours, customer \
+                     number, bedrifter, tannlege, skole",
+                )
+                .entered(|window, cx| {
+                    People::of(window, cx).update(cx, |this, cx| this.go_outside(Is::Organization, window, cx));
+                }),
+            Part::of("Groups", Icon::Named("group")).also("who sees what together, parents only").entered(
+                |window, cx| {
+                    People::of(window, cx).update(cx, |this, cx| this.go(Here::Everybody, cx));
+                },
+            ),
         ])
         .size(1080., 780.)
         .handles(file::HANDLES)
@@ -83,9 +97,6 @@ pub const PEOPLE: Section =
                 return Some(Rc::new(move |_, cx| {
                     go_to_and(PEOPLE.id, move |window, cx| show_group(group, window, cx), cx)
                 }));
-            }
-            if let Some(fact) = thing.is("home", "fact") {
-                return Some(Rc::new(move |_, cx| show_whose(fact, cx)));
             }
             let person = thing.is("home", "person")?;
             Some(Rc::new(move |_, cx| show_person(person, cx)))
@@ -109,20 +120,6 @@ fn show_outside(id: Uuid, cx: &mut App) {
 
 fn show_group(group: Uuid, window: &mut Window, cx: &mut App) {
     People::of(window, cx).update(cx, |this, cx| this.go(Here::Group(group), cx));
-}
-
-/// Opens the person that a fact is about.
-fn show_whose(fact: Uuid, cx: &mut App) {
-    let session = Account::session(cx);
-    let found = online(cx, async move { session.fact(fact).await });
-    cx.spawn(async move |cx| {
-        let found = found.await;
-        cx.update(|cx| match found {
-            Ok(fact) => show_person(fact.about, cx),
-            Err(error) => did_not_work("Couldn't open it.", &error, cx),
-        });
-    })
-    .detach();
 }
 
 /// What the hub says when this has to be fetched again.

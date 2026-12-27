@@ -33,6 +33,7 @@ pub const WIDGETS: Section =
     Section::new("widgets", "Widgets", Icon::Named("large-icons"), |window, cx| Gallery::of(window, cx).into())
         .seen(Seen::App)
         .about("Your calendar, the weather and more at a glance")
+        .also("desktop, gadgets, clock on the desktop, skrivebord")
         .unlisted()
         .size(860., 760.)
         .starts(|cx| {

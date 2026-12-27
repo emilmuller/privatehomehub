@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     Result, Sight, Wiki,
     page::{LINE, Line, short},
-    text::{heading, plain},
+    text::{heading, plain, with_queries},
 };
 
 /// As many as somebody takes in at a glance.
@@ -159,15 +159,20 @@ impl Wiki {
         let by_id: HashMap<Uuid, &Line> = seen.iter().map(|line| (line.id, line)).collect();
         let way = |line: &Line| ways.get(&line.id).copied().unwrap_or_default();
         let replaced: HashMap<Uuid, i32> = seen.iter().filter_map(|line| Some((way(line).1?, line.made_in))).collect();
-        let words = |line: &Line| Some(short(&plain(&line.text))).filter(|words| !words.is_empty());
+        let some = |words: String| Some(short(&words)).filter(|words| !words.is_empty());
+        let words = |line: &Line| some(plain(&line.text));
 
         let mut all: HashMap<(Uuid, i32), Vec<WikiChange>> = HashMap::new();
         for line in seen.iter().filter(|line| heading(&line.text).is_none()) {
             let (gone_in, instead_of) = way(line);
-            let before = instead_of.and_then(|before| by_id.get(&before)).and_then(|before| words(before));
+            let before = instead_of.and_then(|before| by_id.get(&before));
             let after = words(line);
-            if before != after {
-                all.entry((line.page, line.made_in)).or_default().push(WikiChange { before, after: after.clone() });
+            let mut change = WikiChange { before: before.and_then(|before| words(before)), after: after.clone() };
+            if let Some(before) = before.filter(|_| change.before == change.after) {
+                (change.before, change.after) = (some(with_queries(&before.text)), some(with_queries(&line.text)));
+            }
+            if change.before != change.after {
+                all.entry((line.page, line.made_in)).or_default().push(change);
             }
             // What took its place says so already.
             if let Some(gone_in) = gone_in
