@@ -280,7 +280,12 @@ fn on_both(other: &str, turn: usize) -> Say {
             ],
             ..Say::default()
         },
-        3 => Say { calls: vec![("read_file", json!({ "path": "/etc/hosts" }))], ..Say::default() },
+        3 => Say {
+            text: "The app has the prices as well, so I'll keep a copy of them here.",
+            calls: vec![("copy_files", json!({ "from": other, "paths": ["Prices.swift"] }))],
+            ..Say::default()
+        },
+        4 => Say { calls: vec![("read_file", json!({ "path": "/etc/hosts" }))], ..Say::default() },
         _ => Say {
             text: "The discount of 10% is in the shop and in the app. The app was built without errors.",
             ..Say::default()

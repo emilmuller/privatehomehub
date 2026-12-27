@@ -10,7 +10,7 @@ use futures::future::BoxFuture;
 use hub_client::{
     Error, Session,
     protocol::{
-        Audience, Destination, ProblemCode,
+        Audience, Destination, Keep, ProblemCode,
         accounts::{NewAccount, Part, Places},
         activity::{Area, By, Filter, Item, State},
         calendar::{
@@ -468,8 +468,8 @@ async fn answers_go_out_after_a_moment_and_can_be_stopped() {
     assert_eq!(emil.mail_people("kar").await.unwrap()[0].address, "kari@friends.example");
     // Its files come from the service again.
     assert_eq!(emil.mail_file(whole.mails[1].id, whole.mails[1].files[0].index).await.unwrap(), b"left, then right");
-    let to = Destination { space: Audience::Private, parent: None };
-    assert_eq!(emil.keep_mail_file(whole.mails[1].id, 0, &to).await.unwrap().name, "way.txt");
+    let keep = Keep { to: Destination { space: Audience::Private, parent: None }, unsorted: false };
+    assert_eq!(emil.keep_mail_file(whole.mails[1].id, 0, &keep).await.unwrap().file.name, "way.txt");
 
     // What the service refuses waits for the person.
     service.refuse_to_send(Some("SmtpClientAuthentication is disabled for the Mailbox"));

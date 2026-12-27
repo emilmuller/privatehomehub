@@ -18,7 +18,7 @@ use uuid::Uuid;
 use super::{
     Failure, Job, Output, Request, Work,
     commands::{Judged, Reach, judge},
-    other_folder::{self, other_folder},
+    other_folder::{self, OtherFolder, other_folder},
 };
 use crate::{books::Talk, secrecy::Secrecy, workspace};
 
@@ -67,7 +67,7 @@ const ONLY_THIS_FOLDER: &str = "On the hub you only reach the folder of this con
     bring_files, or open them with open";
 
 /// The place with this name, or the main one.
-fn place_called<'a>(talk: &'a Conversation, name: Option<&str>) -> Option<&'a Computer> {
+pub(super) fn place_called<'a>(talk: &'a Conversation, name: Option<&str>) -> Option<&'a Computer> {
     match name.map(plain).filter(|name| !name.is_empty()) {
         Some(name) => talk.places().find(|place| plain(&place.name) == name),
         None => talk.computer.as_ref(),
@@ -155,7 +155,7 @@ fn is_this_computer(url: &Url) -> bool {
 }
 
 /// Other programs start what stands in these files without asking anybody.
-pub(super) fn runs_by_itself(path: &str) -> bool {
+pub fn runs_by_itself(path: &str) -> bool {
     let path = path.replace('\\', "/").to_lowercase();
     let mut steps = path.split('/');
     steps.any(|step| [".vscode", ".idea", ".husky", ".githooks", ".envrc", ".devcontainer"].contains(&step))
@@ -300,20 +300,28 @@ struct Wish<'a> {
     outside: bool,
     /// What it wants to reach from the sandbox, see [`Program::reaches`].
     hosts: Vec<String>,
+    /// Where else it wants to change files from the sandbox, as far as nobody has allowed it yet.
+    folders: Vec<OtherFolder>,
 }
 
 fn may_run(place: &Computer, wish: Wish<'_>, sandbox: Sandbox) -> Asked {
-    let Wish { judged, purpose, text, outside, hosts } = wish;
+    let Wish { judged, purpose, text, outside, hosts, folders } = wish;
     if sandbox == Sandbox::Missing {
         return Err(Failure(NO_SANDBOX.into()));
     }
     if sandbox == Sandbox::Only && outside {
         return Err(Failure(ONLY_IN_SANDBOX.into()));
     }
+    if sandbox == Sandbox::Only && !folders.is_empty() {
+        return Err(Failure(ONLY_ITS_FOLDER.into()));
+    }
     let Plan { in_sandbox, is_free } = plan(place.freedom, sandbox, &judged, outside);
     let has_sandbox = sandbox != Sandbox::None;
     let hosts = if in_sandbox { hosts } else { vec![] };
-    if is_free && hosts.is_empty() {
+    if place.freedom == Freedom::Look && !folders.is_empty() {
+        return Err(Failure(ONLY_LOOKING.into()));
+    }
+    if is_free && hosts.is_empty() && folders.is_empty() {
         return Ok(None);
     }
     if !is_free && place.freedom == Freedom::Look {
@@ -323,15 +331,24 @@ fn may_run(place: &Computer, wish: Wish<'_>, sandbox: Sandbox) -> Asked {
         "" => String::new(),
         purpose => format!("{purpose}. "),
     };
-    let to_reach: Vec<_> = hosts.iter().map(|host| format!("web:{host}")).collect();
-    let reaches = if hosts.is_empty() { String::new() } else { format!(" to connect to {}", hosts.join(" and ")) };
+    let to_reach = hosts.iter().map(|host| format!("web:{host}"));
+    let to_reach: Vec<_> = to_reach.chain(folders.iter().map(|there| there.key(place))).collect();
+    let (paths, names): (Vec<_>, Vec<_>) =
+        folders.iter().map(|there| (there.folder.as_str(), format!("“{}”", there.name()))).unzip();
+    let wants = [
+        (!hosts.is_empty()).then(|| format!("connect to {}", hosts.join(" and "))),
+        (!paths.is_empty()).then(|| format!("change files in {}", paths.join(" and "))),
+    ];
+    let wants = wants.into_iter().flatten().collect::<Vec<_>>().join(" and ");
+    let reaches = if wants.is_empty() { wants } else { format!(" to {wants}") };
     if is_free {
+        let changes = (!names.is_empty()).then(|| format!("changes in {}", names.join(" and ")));
         return Ok(Some(Request {
             keys: to_reach,
             question: format!("{purpose}Allow this command{reaches}?"),
             details: text.into(),
-            can_always: true,
-            always: Some(hosts.join(" and ")),
+            can_always: folders.iter().all(|there| there.can_always()),
+            always: Some(hosts.into_iter().chain(changes).collect::<Vec<_>>().join(" and ")),
             ..Request::default()
         }));
     }
@@ -502,11 +519,15 @@ impl Job for RunCommand {
 
     async fn permission(work: &Work, input: &Self::Input) -> Asked {
         let (place, input) = (input.computer(work)?, &input.what);
-        let Program { command, purpose, outside, .. } = input;
-        let hosts = input.reaches();
-        let wish = Wish { judged: judge(command), purpose, text: command, outside: *outside, hosts };
-        let asked = may_run(place, wish, sandbox(work, place, false).await?)?;
-        on_lent(work, place, asked, Secrecy::Open).await
+        let Program { command, purpose, outside, folders, .. } = input;
+        let (judged, hosts) = (judge(command), input.reaches());
+        let sandbox = sandbox(work, place, false).await?;
+        let folders = match plan(place.freedom, sandbox, &judged, *outside).in_sandbox {
+            true => other_folder::not_allowed_yet(work, place, folders).await?,
+            false => vec![],
+        };
+        let wish = Wish { judged, purpose, text: command, outside: *outside, hosts, folders };
+        on_lent(work, place, may_run(place, wish, sandbox)?, Secrecy::Open).await
     }
 
     async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
@@ -552,7 +573,7 @@ impl Job for RunPython {
     async fn permission(work: &Work, input: &Self::Input) -> Asked {
         let place = input.place(work)?;
         let PythonScript { purpose, code, .. } = &input.what;
-        let wish = Wish { judged: a_script(), purpose, text: code, outside: false, hosts: vec![] };
+        let wish = Wish { judged: a_script(), purpose, text: code, outside: false, hosts: vec![], folders: vec![] };
         let asked = may_run(place, wish, sandbox(work, place, true).await?)?;
         on_lent(work, place, asked, Secrecy::Open).await
     }
@@ -701,9 +722,13 @@ on_the_computer!(
 
 #[cfg(test)]
 mod tests {
-    use hub_protocol::ai::Freedom;
+    use hub_protocol::ai::{Computer, Freedom};
+    use serde_json::json;
+    use uuid::Uuid;
 
-    use super::{Plan, Sandbox, is_this_computer, judge, named_kinds, plan, runs_by_itself};
+    use super::{
+        Plan, Sandbox, Wish, is_this_computer, judge, may_run, named_kinds, other_folder, plan, runs_by_itself,
+    };
 
     #[test]
     fn what_a_sandbox_can_hold_needs_no_question() {
@@ -760,6 +785,23 @@ mod tests {
         }
         let is_free = |command: &str| plan(Freedom::Everything, Sandbox::Only, &judge(command), false).is_free;
         assert!(is_free("cargo test") && !is_free("rm -rf .git") && !is_free("git push"));
+
+        let place = Computer {
+            device_id: Uuid::nil(),
+            name: "Their PC".into(),
+            folder: "/people/anna/shop".into(),
+            platform: "macos".into(),
+            freedom: Freedom::Files,
+            is_own: false,
+        };
+        let asks_for = |folder: &str| {
+            let folders = other_folder(&place, "list_files", &json!({ "path": folder })).into_iter().collect();
+            let judged = judge("cargo test");
+            Wish { judged, purpose: "", text: "cargo test", outside: false, hosts: vec![], folders }
+        };
+        assert!(may_run(&place, asks_for("/people/emil"), Sandbox::Only).is_err());
+        assert!(may_run(&place, asks_for("src"), Sandbox::Only).is_ok_and(|asked| asked.is_none()));
+        assert!(may_run(&place, asks_for("/people/emil"), Sandbox::There).is_ok_and(|asked| asked.is_some()));
     }
 
     #[test]

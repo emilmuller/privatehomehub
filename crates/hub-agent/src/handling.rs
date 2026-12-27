@@ -218,7 +218,7 @@ impl Agents {
     /// How much the AI does there by itself.
     pub async fn autonomy(&self, user: Uuid, person: Uuid, topic: &Topic) -> anyhow::Result<Autonomy> {
         if !self.0.books.is_there(user).await? {
-            let chosen = AutonomySettings::default().at_most(self.0.shared.settings.household().most);
+            let chosen = AutonomySettings::at_first().at_most(self.0.shared.settings.household().most);
             return Ok(chosen.of(topic));
         }
         Ok(self.account(user, person).await?.autonomy_in(topic))
