@@ -1508,6 +1508,16 @@ impl Transcript {
             [step] => Some(step.call.clone()),
             _ => None,
         };
+        let text = div()
+            .text_body(&style)
+            .text_color(if running.is_some() { c.text } else { c.text_secondary })
+            .min_w_0()
+            // Open, it is there with all of its words.
+            .when(!is_open, |this| this.truncate())
+            .when(is_open, |this| this.py(px(6.)))
+            .child(SharedString::from(words.clone()));
+        let facts = facts.map(|facts| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(facts));
+        let texts = div().min_w_0().flex().items_baseline().gap(px(10.)).child(text).children(facts);
         let line = div()
             .id(("work-line", number))
             .flex()
@@ -1520,7 +1530,7 @@ impl Transcript {
             .rounded(px(10.))
             .hover(|this| this.bg(c.subtle_hover))
             .text_color(c.text_secondary)
-            .as_button(words.clone(), cx)
+            .as_button(words, cx)
             .aria_expanded(is_open)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(call) = alone.clone() {
@@ -1529,19 +1539,7 @@ impl Transcript {
                 this.toggle(fold, index, cx);
             }))
             .child(front)
-            .child(
-                div()
-                    .text_body(&style)
-                    .text_color(if running.is_some() { c.text } else { c.text_secondary })
-                    .min_w_0()
-                    // Open, it is there with all of its words.
-                    .when(!is_open, |this| this.truncate())
-                    .when(is_open, |this| this.py(px(6.)))
-                    .child(SharedString::from(words)),
-            )
-            .children(
-                facts.map(|facts| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(facts)),
-            )
+            .child(texts)
             .children(self.where_it_ran(steps, cx))
             .children(changes::counts(added, removed, cx))
             .children(failed)

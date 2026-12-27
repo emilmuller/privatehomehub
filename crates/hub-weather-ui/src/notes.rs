@@ -53,8 +53,14 @@ pub fn warnings(warnings: &[&Warning], now: Timestamp, zone: &TimeZone, cx: &App
             .as_button(warning.title.clone(), cx)
             .on_click(move |_, window, cx| open(&opened, &zone_there, window, cx))
             .child(Icon::Warning.size(px(16.)).text_color(colour(warning.level, &style)))
-            .child(div().text_strong(&style).child(warning.title.clone()))
-            .child(div().text_caption(&style).text_color(c.text).child(when))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(8.))
+                    .child(div().text_strong(&style).child(warning.title.clone()))
+                    .child(div().text_caption(&style).text_color(c.text).child(when)),
+            )
     });
     div().flex().flex_wrap().gap(px(8.)).children(pills.collect::<Vec<_>>())
 }
