@@ -36,7 +36,7 @@ use crate::{
         self, Body, Books, CallState, Entry, Extras, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk,
         text_of,
     },
-    children::key_of_call,
+    children::{self, key_of_call},
     claims,
     context::{self, Notes, Scene, Seen},
     finds::CONVERSATIONS,
@@ -882,7 +882,11 @@ impl Thread {
         }
         let answers = self.path().iter().filter(|entry| matches!(entry.body, Body::Person { .. })).count();
         if is_chat && answers == 1 && !self.is_about_danger() {
-            account.beside(find_title(account.clone(), talk.shown.id, self.shortened()));
+            let said = self.path().iter().find_map(|entry| match &entry.body {
+                Body::Person { content, .. } => Some(text_of(content)),
+                _ => None,
+            });
+            account.beside(find_title(account.clone(), talk.shown.id, said.unwrap_or_default(), self.shortened()));
         }
         Ok(Next::Again)
     }
@@ -2038,21 +2042,22 @@ You name conversations. Answer with a title of two to six words that says plainl
 appointment for Leo”, without quotes, a colon or a full stop. Write it in the language they wrote in: an English message \
 gets an English title, whatever the names in it.";
 
-/// For a child, who may not know who reads it.
-const NAMES_IT_FOR_A_CHILD: &str = "\
-A child wrote this, and anyone who walks past the screen can read the title. If it is about a worry, a secret, a feeling, \
-the body, a quarrel or something that the child has done or that was done to it, the title says nothing about that. Then \
-it is only something general that fits many chats, such as “A question”. Schoolwork, games and hobbies get a plain title.";
-
-async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
+/// `said` is what the person began with, and `beginning` the same with the answer.
+async fn find_title(account: Arc<Account>, id: Uuid, said: String, beginning: String) {
     let Ok(Some(talk)) = account.books.talk(id).await else { return };
     let Ok(line) = account.small_line(&talk.shown).await else { return };
     let question = format!("<conversation>\n{beginning}\n</conversation>\n\nWrite its title.");
     let occasion = account.part_of(&talk.shown, "Named a chat");
-    // Better no title than one that tells too much.
+    // Better no title than one that tells others what a child has only told the AI.
     let Ok(is_for_a_child) = account.is_for_a_child().await else { return };
-    let asked = if is_for_a_child { &format!("{NAMES_IT}\n{NAMES_IT_FOR_A_CHILD}") } else { NAMES_IT };
-    let title = match account.hub.few_words(&line, "title", &occasion, asked, Message::user(question)).await {
+    if is_for_a_child {
+        let (system, asks) = children::is_it_private(&said);
+        let answer = account.hub.few_words(&line, "whether a title is private", &occasion, system, asks).await;
+        if !matches!(answer.as_deref(), Ok("open")) {
+            return;
+        }
+    }
+    let title = match account.hub.few_words(&line, "title", &occasion, NAMES_IT, Message::user(question)).await {
         Ok(title) => title,
         Err(error) => return tracing::debug!("No title for a conversation: {error}"),
     };

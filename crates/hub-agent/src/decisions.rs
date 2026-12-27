@@ -4,7 +4,7 @@
 use hub_ai::{Client, Message, Model, Request, Usage};
 
 use crate::{
-    chat, claims,
+    chat, children, claims,
     few_words::Asks,
     halfway, impersonal,
     minutes::Written,
@@ -42,6 +42,8 @@ pub enum Decision<'a> {
     Keeping { before: &'a [(&'a str, &'a str)], new: &'a [(&'a str, &'a str)], words: &'a [&'a str] },
     /// Whether an answer claims something that was not done, or only says that something is missing in the app.
     Claim { asked: &'a str, answer: &'a str },
+    /// Whether the title of a chat would give away what a child has only told the assistant.
+    ChildsChat(&'a str),
     /// Why the assistant has ended although its plan has open steps.
     Halfway { asked: &'a str, plan: &'a str, answer: &'a str },
 }
@@ -72,6 +74,7 @@ impl Decision<'_> {
                 let kept = what_it_keeps(model, &Written::new(before, new), words, &mut spent).await?;
                 return Ok((kept.into(), spent));
             }
+            Self::ChildsChat(said) => children::is_it_private(said),
             Self::Claim { asked, answer } => claims::what_it_says(asked, "", answer),
             Self::Halfway { asked, plan, answer } => halfway::why_it_ended(asked, plan, answer),
         };
@@ -113,7 +116,12 @@ pub async fn trials(model: &Model, spent: &mut Usage) -> anyhow::Result<Vec<(&'s
         Next::Ask { system, asks, .. } => Some((system, asks)),
         Next::Done(_) => None,
     });
-    let others = [impersonal::question(""), needs_yes::does_it_count("", "", ""), chat::is_it_a_yes("", "")];
+    let others = [
+        impersonal::question(""),
+        needs_yes::does_it_count("", "", ""),
+        chat::is_it_a_yes("", ""),
+        children::is_it_private(""),
+    ];
     let mut results = Vec::new();
     for (system, asks) in both.chain(others) {
         let Some(trial) = asks.trial else { continue };
