@@ -1528,6 +1528,8 @@ impl HubWindow {
         // As programs do it: what is open, and then in what.
         let Tab { key, title, .. } = self.shown();
         let title = match thing(section_of(key), cx).filter(|whole| whole.title != *title) {
+            // What it is called may not be known yet.
+            Some(whole) if title.is_empty() => whole.title.to_string(),
             Some(whole) => format!("{title} - {}", whole.title),
             None => title.to_string(),
         };
