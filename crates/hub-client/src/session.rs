@@ -14,9 +14,11 @@ use hub_protocol::{
     AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, ChooseRelay, CodeFinish, CodeStart, CodeStarted, Device,
     FindPlaces, FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewDeviceName, NewHubName,
     NewInvite, NewPasswordFinish, NewPasswordStart, NewPasswordStarted, NewPerson, NewRelay, NewRestorePoint, Outside,
-    Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown, ProblemCode, Proof, RemoteAccess,
-    RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
-    emergency::EMERGENCY_HEADER, weather::Forecast,
+    PasswordState, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown, ProblemCode, Proof,
+    RemoteAccess, RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
+    emergency::EMERGENCY_HEADER,
+    weather::Forecast,
+    web_address::{AddressFrom, ChooseAddress, WebAddressSetup},
 };
 use jiff::Timestamp;
 use reqwest::{Method, RequestBuilder, Response};
@@ -29,6 +31,7 @@ use crate::{
     copies::{Copies, Question},
     hub::{read, slow, url},
     line::Line,
+    password::is_strong,
     road::Whereabouts,
 };
 
@@ -348,6 +351,17 @@ impl Session {
         self.send(Method::PUT, "/hub/relay", |request| request.json(&choice)).await.map(drop)
     }
 
+    /// The address that leads to the hub from the internet, and how far it is. Only for administrators.
+    pub async fn web_address(&self) -> Result<WebAddressSetup, Error> {
+        self.get("/hub/web-address").await
+    }
+
+    /// Has the hub use another address, or none. Only for administrators.
+    pub async fn choose_web_address(&self, from: Option<AddressFrom>) -> Result<(), Error> {
+        let choice = ChooseAddress { from };
+        self.send(Method::PUT, "/hub/web-address", |request| request.json(&choice)).await.map(drop)
+    }
+
     pub fn hub(&self) -> &Hub {
         self.0.line.hub()
     }
@@ -399,6 +413,10 @@ impl Session {
         Ok(())
     }
 
+    pub async fn password_state(&self) -> Result<PasswordState, Error> {
+        self.get("/auth/password").await
+    }
+
     /// Only the password gets in again from now on.
     pub async fn forget_code(&self) -> Result<(), Error> {
         self.send(Method::DELETE, "/auth/code", |request| request).await?;
@@ -407,7 +425,7 @@ impl Session {
     }
 
     /// Chooses another password. Everything else that gets in stays, unless the others are to be signed out: then only
-    /// this device does.
+    /// this device does. Browsers are signed out in any case.
     pub async fn change_password(&self, by: ItIsMe, new: &str, sign_out_others: bool) -> Result<(), Error> {
         // First, so that nobody waits for the rest if it is wrong.
         let proof = match by {
@@ -426,6 +444,7 @@ impl Session {
             upload: result.upload.into(),
             wrapped_account_key: self.account_key().wrap(&result.export_key).into(),
             sign_out_others,
+            is_strong: is_strong(new, &[self.username()]),
         };
         self.send(Method::POST, "/auth/password/finish", |request| request.json(&finish)).await.map(drop)
     }

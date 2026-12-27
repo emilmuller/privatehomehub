@@ -69,6 +69,7 @@ mod in_use;
 mod kept;
 mod live;
 mod loaded;
+mod meant;
 mod model_picker;
 pub mod moments;
 mod news;
@@ -77,6 +78,7 @@ mod on_desktop;
 mod online;
 pub mod open;
 mod own;
+mod password_meter;
 pub mod passkeys;
 mod people_and_groups;
 mod place_search;
@@ -135,6 +137,7 @@ pub use live::{
     shows_live, when_live,
 };
 pub use loaded::{Loaded, TryAgain, could_not_load};
+pub use meant::{all_names, meant};
 pub use model_picker::{ModelPicker, icon_of_model, model_of_home};
 pub use news::{
     HubIs, Turns, every_minute, fetch_again, last_heard, on_any_change, on_change, on_change_of, on_fetch_again,
@@ -149,6 +152,7 @@ pub use online::{
     AskHub, Online, Step, ask_hub, follow, follow_work, online, online_aside, online_at_quit, run_with, runtime, soon,
 };
 pub use own::{copies_of, folder_of, forget_account, own_folder};
+pub use password_meter::password_meter;
 pub use people_and_groups::choose_people_and_groups;
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Opens, Reference, Spot, Ways, icon_of_kind, open_thing, open_thing_from_afar};

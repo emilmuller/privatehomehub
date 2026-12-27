@@ -1,6 +1,6 @@
 //! Who is at the door, and what they were told. Knows nothing about networks, and gets the time from outside.
 //!
-//! See [`hub_meet::talk`] for how both sides keep up with each other although a relay loses things.
+//! See [`hub_meet::talk`] for how both sides keep up with each other although connections break.
 
 use std::{
     collections::HashMap,
@@ -30,6 +30,8 @@ const EARLY: i64 = 15 * 60;
 const LATE: i64 = 2 * 60 * 60;
 /// How many guests one link lets ask at the same time.
 const MOST: usize = 50;
+/// What somebody hears whose link is not there. Everything else begins with a one.
+const NO_SUCH_LINK: &[u8] = &[0];
 
 /// A link that leads to a meeting, or did so until a while ago.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,8 +41,6 @@ pub struct Link {
     pub key: Key,
     /// A `hub_meet::talk::Card`, which the hub cannot open.
     pub card: Bytes,
-    /// Where guests knock.
-    pub relay: String,
     pub works: Works,
 }
 
@@ -74,7 +74,6 @@ impl Link {
 #[derive(Debug, PartialEq)]
 pub enum Act {
     Send {
-        relay: String,
         to: [u8; 32],
         packet: Vec<u8>,
     },
@@ -103,7 +102,7 @@ pub struct Now {
 
 struct Session {
     link: Uuid,
-    /// The browser, as the relay knows it.
+    /// The key by which the hub knows the browser.
     browser: [u8; 32],
     /// The newest thing the guest said.
     heard: u32,
@@ -147,14 +146,6 @@ impl Sessions {
         acts
     }
 
-    /// Where guests may knock at the moment.
-    pub fn relays(&self) -> Vec<String> {
-        let mut relays: Vec<String> = self.links.values().map(|link| link.relay.clone()).collect();
-        relays.sort_unstable();
-        relays.dedup();
-        relays
-    }
-
     pub fn is_empty(&self) -> bool {
         self.guests.is_empty()
     }
@@ -192,10 +183,13 @@ impl Sessions {
         chats
     }
 
-    pub fn arrived(&mut self, now: Now, relay: &str, browser: [u8; 32], packet: &[u8]) -> Vec<Act> {
+    pub fn arrived(&mut self, now: Now, browser: [u8; 32], packet: &[u8]) -> Vec<Act> {
         let mut acts = Vec::new();
         let Some((id, sealed)) = read_packet(packet) else { return acts };
-        let Some(link) = self.links.get(&id).filter(|link| link.relay == relay) else { return acts };
+        let Some(link) = self.links.get(&id) else {
+            acts.push(Act::Send { to: browser, packet: NO_SUCH_LINK.to_vec() });
+            return acts;
+        };
         // Only somebody with the link gets any further.
         let Ok(says) = ToHub::open(&link.key, &browser, sealed) else { return acts };
         let (guest, chat) = (guest_id(id, &browser), link.chat);
@@ -321,7 +315,7 @@ impl Sessions {
         let packet = session.says.seal(session.link, &link.key, &session.browser);
         // Whatever else is to be said about them is in the last one.
         acts.retain(|act| !matches!(act, Act::Send { to, .. } if *to == session.browser));
-        acts.push(Act::Send { relay: link.relay.clone(), to: session.browser, packet });
+        acts.push(Act::Send { to: session.browser, packet });
     }
 
     fn forget(&mut self, guest: Uuid, acts: &mut Vec<Act>) {
@@ -442,7 +436,6 @@ mod tests {
 
     use super::*;
 
-    const RELAY: &str = "http://relay.example/";
     const BROWSER: [u8; 32] = [7; 32];
 
     struct Door {
@@ -461,7 +454,7 @@ mod tests {
             let now = Now { instant: Instant::now(), clock: 1000 };
             let mut sessions = Sessions::default();
             let link =
-                Link { id: keys.id, chat, key: keys.door.clone(), card: vec![1].into(), relay: RELAY.into(), works };
+                Link { id: keys.id, chat, key: keys.door.clone(), card: vec![1].into(), works };
             sessions.keep(now, vec![link]);
             Self { sessions, keys, chat, now, says: ToHub::default(), knows: ToGuest::default() }
         }
@@ -485,7 +478,7 @@ mod tests {
         fn repeat(&mut self) -> Vec<Act> {
             self.says.heard = self.knows.number;
             let packet = self.says.seal(self.keys.id, &self.keys.door, &BROWSER);
-            self.sessions.arrived(self.now, RELAY, BROWSER, &packet)
+            self.sessions.arrived(self.now, BROWSER, &packet)
         }
 
         /// What the hub said arrives. Returns everything else that it wants to happen.
@@ -560,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn everything_arrives_although_the_relay_loses_things() {
+    fn everything_arrives_although_connections_break() {
         let mut door = Door::new(Works::Until(2000));
         door.say(|_| {});
         // The answer was lost, and there is another one after a moment.
@@ -579,7 +572,7 @@ mod tests {
         let acts = door.ask();
         door.hear(acts);
         let packet = old.seal(door.keys.id, &door.keys.door, &BROWSER);
-        door.sessions.arrived(door.now, RELAY, BROWSER, &packet);
+        door.sessions.arrived(door.now, BROWSER, &packet);
         assert_eq!(door.sessions.of(door.chat).len(), 1);
         // Whoever closes the page without a word is forgotten.
         door.wait(SILENCE);
@@ -644,7 +637,7 @@ mod tests {
         let close = |door: &mut Door| {
             let says = ToHub { number: door.says.number + 1, closes: true, ..ToHub::default() };
             let packet = says.seal(door.keys.id, &door.keys.door, &BROWSER);
-            let acts = door.sessions.arrived(door.now, RELAY, BROWSER, &packet);
+            let acts = door.sessions.arrived(door.now, BROWSER, &packet);
             let acts = door.hear(acts);
             (door.says, door.knows) = (ToHub::default(), ToGuest::default());
             acts

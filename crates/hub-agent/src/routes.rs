@@ -135,6 +135,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/computers/{id}/keep", post(keep_file))
         .route("/computers/{id}/open-to", put(open_computer))
         .route("/schedules", get(schedules).post(add_task))
+        .route("/schedules/bring", post(bring_schedule))
         .route("/schedules/{id}", patch(change_schedule).delete(remove_schedule))
         .route("/conversations/{id}/undo", post(undo_run))
         .route("/handling", get(handling_of))
@@ -856,6 +857,10 @@ async fn go_on(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
 async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply<()> {
     let answer = answer?.0;
     let call = mine.account.books.call(id).await?.ok_or_else(ApiError::not_found)?;
+    if !matches!(answer, Answer::Deny { .. } | Answer::Text { .. }) {
+        let tool = tools::find(&mine.account, &call.call.name);
+        mine.who.may_allow(tool.is_some_and(|tool| tool.is_lasting(&call.call.input)))?;
+    }
     match (&call.waits_for, &answer) {
         (Some(WaitsFor::Approval { can_always: false, .. }), Answer::AllowAlways) => {
             return Err(ApiError::bad_request("This needs approval each time"));
@@ -1215,6 +1220,12 @@ async fn add_task(mine: Mine, task: Sent<NewTask>) -> Reply<Schedule> {
     }
     let added = tasks::add(&mine.account, task?.0).await;
     added.map(Json).map_err(|error| ApiError::bad_request(error.to_string()))
+}
+
+/// A task from another hub. Says whether it is new here.
+async fn bring_schedule(mine: Mine, task: Sent<Schedule>) -> Reply<bool> {
+    let is_new = timer::bring(&mine.account, task?.0).await;
+    is_new.map(Json).map_err(|error| ApiError::bad_request(error.to_string()))
 }
 
 /// Undoes what a task did in one of its times.

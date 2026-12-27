@@ -9,6 +9,7 @@ use axum::{
 use hub_protocol::{
     Keep, Kept, ProblemCode,
     changes::DeletedBy,
+    data::{BroughtMail, MailCopy},
     mail::{
         AboutAddress, AnswerInvitation, Away, ChangeThreads, Counts, Deed, Draft, DraftContent, Erase, Erased,
         FileLook, FindNews, FindThreads, GuestList, Invitation, LARGEST_MAIL, Label, MailFile, MailNews, MailPage,
@@ -68,6 +69,7 @@ pub fn router(gate: Gate, mail: Mail) -> Router {
         .route("/mail/subscriptions/stop", post(stop_subscription))
         .route("/mail/templates", get(templates).post(add_template))
         .route("/mail/templates/{id}", put(change_template).delete(remove_template))
+        .route("/mail/bring", post(bring))
         .route("/mail/logos/{id}", get(logo))
         .route("/mail/people", get(people))
         .route("/mail/about-address", get(about_address))
@@ -380,6 +382,11 @@ async fn attach_from_hub(State(mail): State<Mail>, me: SignedIn, Path((id, file)
 
 async fn detach(State(mail): State<Mail>, me: SignedIn, Path((id, index)): Path<(Uuid, u32)>) -> Reply<Draft> {
     Ok(Json(mail.detach(reader(&me), id, index).await?))
+}
+
+/// What somebody had set up in another hub.
+async fn bring(State(mail): State<Mail>, me: SignedIn, Body(copy): Body<MailCopy>) -> Reply<BroughtMail> {
+    Ok(Json(mail.bring(reader(&me), copy).await?))
 }
 
 async fn labels(State(mail): State<Mail>, me: SignedIn) -> Reply<Vec<Label>> {

@@ -13,7 +13,10 @@
 
 use std::collections::BTreeSet;
 
-use hub_protocol::wiki::{AppliesTo, SaveWikiPage, WikiFile, WikiOrigin};
+use hub_protocol::{
+    Bytes,
+    wiki::{AppliesTo, BringWikiPage, SaveWikiPage, SavedWikiPage, WikiFile, WikiFileCopy, WikiOrigin},
+};
 use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
 
@@ -107,6 +110,16 @@ impl Wiki {
         let from = origin.as_ref().map(|origin| format!(" from {}", origin.from)).unwrap_or_default();
         let why = format!("{}{from}", if page.is_some() { "Updated" } else { "Added" });
         Ok(self.save_with(who, &change, Some(Besides { files: &files, origin, why })).await?.page.card.id)
+    }
+
+    /// Brings in a page from another hub, with everything that belongs to it.
+    pub async fn bring_along(&self, who: &Person, what: BringWikiPage) -> Result<SavedWikiPage> {
+        let BringWikiPage { page, files, origin } = what;
+        let files: Vec<PageFile> =
+            files.into_iter().map(|WikiFileCopy { path, content: Bytes(bytes) }| PageFile { path, bytes }).collect();
+        check(&files)?;
+        let page = SaveWikiPage { id: None, version: 0, shown: Vec::new(), sources: Vec::new(), ..page };
+        self.save_with(who, &page, Some(Besides { files: &files, origin, why: "Imported".into() })).await
     }
 
     /// The text of a page as it was when it was brought in the last time, to compare it with a newer one.
