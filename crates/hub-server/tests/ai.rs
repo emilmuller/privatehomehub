@@ -125,9 +125,7 @@ impl Seen {
     }
 
     fn last(&self) -> String {
-        // The last line that a model at home gets with a small question is the same for all of them.
-        let text = Self::text(self.last_message());
-        text.split("\n\nFirst write one or two short sentences about it between <why>").next().unwrap().to_owned()
+        Self::text(self.last_message())
     }
 
     fn last_is_result(&self) -> bool {
@@ -149,7 +147,8 @@ impl Seen {
 
     /// Whether the hub wants to know if an answer after which nothing was changed is true.
     fn is_about_a_claim(&self) -> bool {
-        self.last().ends_with("Does the answer claim something that no step did, or say that the app lacks something?")
+        let last = self.last();
+        last.contains("</answer>\n\nWhich of these is it?") || last.ends_with("nothing else: did, cannot, other")
     }
 
     /// Whether the hub wants to know if somebody has asked for the same feature before.
@@ -288,9 +287,11 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
         }
         () if seen.is_about_sharing() => say(*model.shares.lock()),
         () if seen.is_about_a_claim() => say(match seen.last() {
-            last if last.contains("I have saved it") => "claims",
-            last if last.contains("The hub can't do that") || last.contains("still yours to send") => "lacks",
-            _ => "none",
+            // It says what it thinks before it says it with the one word that counts.
+            last if last.ends_with("nothing else: did, cannot, other") => "did",
+            last if last.contains("I have saved it") => "The answer claims something that was not done.",
+            last if last.contains("The hub can't do that") || last.contains("still yours to send") => "cannot",
+            _ => "other",
         }),
         () if seen.is_about_instructions() => say(&seen.those_with_a_day()),
         () if seen.is_about_a_request() => say(if seen.last().contains("Clean the floor") { "1" } else { "none" }),
@@ -3621,6 +3622,7 @@ async fn it_opens_the_tools_it_needs() {
     let model = model(&emil, 100_000, |seen| match seen.last() {
         last if last.contains("tick off") => call("open_tools", json!({ "groups": ["screens", "files"] })),
         last if last.contains("open_everything") => call("open_tools", json!({ "groups": ["everything"] })),
+        last if last.contains("open_some") => call("open_tools", json!({ "groups": ["everything", "To-do"] })),
         last if last.contains("There is no group") => say("No such thing."),
         _ => say("Done."),
     })
@@ -3646,6 +3648,7 @@ async fn it_opens_the_tools_it_needs() {
     assert_eq!(known(2), after);
     let all = model.seen.lock().iter().cloned().map(Seen).rfind(|seen| !seen.is_title()).unwrap().all();
     let told = |title: &str| all.matches(&format!("## {title}\n")).count();
+    assert!(all.contains("Go on with this request: “I want a list to tick off”"), "{all}");
     // What it has to know about them comes with them, once.
     assert_eq!(
         ["How you build what is missing", "Tables in home", "Devices in the house"].map(told),
@@ -3654,6 +3657,14 @@ async fn it_opens_the_tools_it_needs() {
     );
     let details = ai.conversation(id).await.unwrap();
     assert_eq!(answers(&details).last().unwrap(), "No such thing.");
+
+    // One name that is wrong keeps nothing closed, and what is only written differently is meant.
+    ai.say(id, "open_some").await.unwrap();
+    until_idle(&ai, id).await;
+    let details = ai.conversation(id).await.unwrap();
+    let (said, failed) = results(&details).pop().unwrap();
+    assert!(!failed && said.contains("There is no group “everything”. These exist: "), "{said}");
+    assert!(has(&known(5), "use_to_dos") && !has(&known(4), "use_to_dos"), "{:?}", known(5));
     hub.running.stop().await.unwrap();
 }
 
@@ -4476,11 +4487,10 @@ async fn an_answer_that_is_cut_off_does_not_pass_for_a_no() {
     model(&emil, 100_000, move |seen| match seen.last() {
         // Whoever only thinks says nothing before it is over.
         last if last.contains("What is worth keeping") => {
-            // A model at home answers at once, and says why.
+            // A model at home answers at once.
             assert_eq!(seen.0["reasoning_effort"], "none");
-            assert!(seen.all().contains("between <why> and </why>"));
             match has_enough.load(Ordering::SeqCst) {
-                true => say("<why>Others will look for it.</why>\n1: The key is under the flower pot"),
+                true => say("1: The key is under the flower pot"),
                 false => Say { missing: Some(0), ..Say::default() },
             }
         }
@@ -9190,6 +9200,18 @@ async fn it_finds_what_is_written_in_files() {
     assert_eq!(ask(&emil, "open", json!({ "what": ["scan-0917.pdf"] })).await, short);
     let refused = ask(&emil, "open", json!({ "what": ["dagbok.txt"] })).await;
     assert!(refused.contains("There is no page called “dagbok.txt”, and no file either"), "{refused}");
+    // Who takes tools or a day for something to open hears what to do instead, and a name that is nearly right leads to
+    // what is there.
+    for (name, instead) in [
+        ("To-dos", "open_tools with to_dos loads"),
+        ("Calendar", "agenda shows what is on when"),
+        ("2026-12-27", "agenda shows what is on when"),
+        ("Ferieplaner", "search finds nothing about it"),
+        ("skapet garanti", &*ids[1].to_string()),
+    ] {
+        let said = ask(&emil, "open", json!({ "what": [name] })).await;
+        assert!(said.contains(instead) && !said.contains("hemmelighet"), "{name}: {said}");
+    }
     let own = emil.upload(&write("dagbok.txt", b"Emils egen"), Audience::Private, None, |_| {}).await.unwrap().id;
     assert!(ask(&emil, "open", json!({ "what": ["dagbok.txt"] })).await.contains("Emils egen"));
     let again = emil.upload(&write("dagbok.txt", b"Uke to"), Audience::Home, None, |_| {}).await.unwrap().id;

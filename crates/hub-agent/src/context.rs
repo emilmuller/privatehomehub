@@ -482,7 +482,23 @@ pub async fn news(
     topics.extend(left.into_iter().map(|name| (name.clone(), "You don't work there any more.".into())));
     // That there is nothing is only news where there was something.
     topics.retain(|(name, text)| known(name).map_or(text != NONE, |known| known != text));
+    if !topics.is_empty() && matches!(last_said(path), Some(Body::Result { .. })) {
+        topics.extend(
+            asked_for(path).map(|asked| ("What to do now".into(), format!("Go on with this request: “{asked}”"))),
+        );
+    }
     Ok((!topics.is_empty()).then_some(Body::Background { topics }))
+}
+
+/// What the steps at the end are for. Small models lose sight of that when they get a long guide in between.
+fn asked_for(path: &[Entry]) -> Option<String> {
+    const LONGEST: usize = 400;
+    let asked = path.iter().rev().find_map(|entry| match &entry.body {
+        Body::Person { content, .. } => Some(text_of(content)),
+        Body::Notice { text, .. } => Some(text.clone()),
+        _ => None,
+    })?;
+    Some(shortened(&asked, LONGEST)).filter(|asked| !asked.is_empty())
 }
 
 /// What the AI has to know about the tools that are open by now.

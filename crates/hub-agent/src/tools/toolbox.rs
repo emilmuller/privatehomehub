@@ -83,7 +83,8 @@ pub const WIKI: &str = "wiki";
 pub const BROWSER: &str = "browser";
 pub const HELPERS: &str = "helpers";
 pub const FEATURES: &str = "feature_requests";
-const EVENTS: &str = "events";
+pub const EVENTS: &str = "events";
+pub const CALENDARS: &str = "calendars";
 const TO_DOS: &str = "to_dos";
 const PEOPLE: &str = "people";
 const FILES: &str = "files";
@@ -146,13 +147,13 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: TO_DOS,
-        about: "any list, such as chores, shopping or packing, on the page To-do: add, assign, change, tick off",
+        about: "any list, such as chores, shopping or packing, on the page To-do: make, add, assign, change, tick off",
         tools: &[of(deeds::TO_DOS)],
         guides: &[],
         kinds: &["to_dos"],
     },
     Group {
-        name: "calendars",
+        name: CALENDARS,
         about: "whole calendars: add, follow, combine, holidays. Also adds guests to events that are there",
         tools: &[of(deeds::CALENDARS)],
         guides: &[Guide::Audience],
@@ -217,7 +218,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: TASKS,
-        about: "do something later, regularly or when something happens, reminders, and change what you do already",
+        about: "reminders, and whatever you do later, regularly or when something happens. Also changes what you do already",
         tools: &[<schedule::CreateSchedule as Job>::NAME, <schedule::ChangeSchedule as Job>::NAME],
         guides: &[Guide::LaterWork],
         kinds: &[],
@@ -453,6 +454,20 @@ pub fn opened_by(output: &str) -> Vec<String> {
     words.filter(is_tool).map(str::to_owned).collect()
 }
 
+/// Whether both are the same name, as in “To-do” and “to_dos”.
+fn is_same(name: &str, wanted: &str) -> bool {
+    let plain = |text: &str| -> String {
+        let text: String = text.to_lowercase().chars().filter(|sign| sign.is_alphanumeric()).collect();
+        text.trim_end_matches('s').into()
+    };
+    plain(name) == plain(wanted)
+}
+
+/// The group that somebody means who takes it for a page or a file.
+pub fn group_called(name: &str) -> Option<&'static str> {
+    GROUPS.iter().map(|group| group.name).find(|group| is_same(group, name))
+}
+
 pub struct OpenTools;
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -473,9 +488,10 @@ impl Job for OpenTools {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let mut names: Vec<String> = vec![];
         let mut lists = vec![];
+        let mut unknown = vec![];
         let kits = kits(&work.account, &work.talk);
         for wanted in &input.groups {
-            if let Some(kit) = kits.iter().find(|kit| kit.name().eq_ignore_ascii_case(wanted)) {
+            if let Some(kit) = kits.iter().find(|kit| is_same(kit.name(), wanted)) {
                 if let Some(waits) = kit.sign_in(work) {
                     return Ok(waits);
                 }
@@ -490,16 +506,23 @@ impl Job for OpenTools {
                 continue;
             }
             // A tool instead of its group is just as clear.
-            let is_wanted = |group: &&Group| group.name == wanted || group.tools.contains(&wanted.as_str());
+            let is_wanted =
+                |group: &&Group| is_same(group.name, wanted) || group.tools.iter().any(|tool| is_same(tool, wanted));
             let group = GROUPS.iter().find(is_wanted);
             let there = group.map(|group| in_group(group, &work.account, &work.talk)).unwrap_or_default();
             if there.is_empty() {
-                let closed = closed(&work.account, &work.talk);
-                let names: Vec<_> =
-                    closed.iter().map(|group| group.name).chain(kits.iter().map(|kit| kit.name())).collect();
-                return Err(Failure(format!("There is no group “{wanted}”. These exist: {}", names.join(", "))));
+                unknown.push(format!("“{wanted}”"));
             }
             names.extend(there.into_iter().map(str::to_owned));
+        }
+        if !unknown.is_empty() {
+            let closed = closed(&work.account, &work.talk);
+            let all: Vec<_> = closed.iter().map(|group| group.name).chain(kits.iter().map(|kit| kit.name())).collect();
+            let why = format!("There is no group {}. These exist: {}", unknown.join(" or "), all.join(", "));
+            if names.is_empty() && lists.is_empty() {
+                return Err(Failure(why));
+            }
+            lists.push(why);
         }
         if names.is_empty() {
             return Ok(lists.join("\n\n").into());

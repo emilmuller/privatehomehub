@@ -128,7 +128,10 @@ impl Job for Search {
         if finds.finds.is_empty() {
             text += match input.after {
                 0 if work.is_tidying() => "No results.",
-                0 => "No results. For how something is done in this app, open source_code with find.",
+                0 => {
+                    "No results. Nothing at home is about that. What everybody can know, you know yourself or find on the \
+                     web. Only how this app works is in source_code, which you open with find."
+                }
                 _ => "No more results.",
             };
         } else if is_elsewhere && finds.total > seen {
@@ -179,6 +182,18 @@ pub(super) async fn reader(work: &Work) -> Result<Reader, Failure> {
     // What was said openly is put in order apart from the rest, and must not get anything private onto the pages.
     let is_of_a_person = matches!(account.works_for, WorksFor::Person { .. });
     Ok(if is_of_a_person && work.is_tidying() && !work.is_private() { reader.only_open() } else { reader })
+}
+
+/// What comes closest to a name that somebody got a little wrong. Empty if nothing does.
+pub(super) async fn closest(work: &Work, name: &str) -> Result<(String, Secrecy), Failure> {
+    const FEW: u32 = 3;
+    let account = &work.account;
+    let zone = account.zone().await?;
+    let find = Find { text: name.into(), most: FEW, ..Find::default() };
+    let finds = account.hub.index.search(&reader(work).await?, &find).await?.finds;
+    let names = account.groups.names().await?;
+    let lines: Vec<_> = finds.iter().map(|found| format!("- {}", line(found, &names, &zone))).collect();
+    Ok((lines.join("\n"), finds.iter().filter(|found| found.private).map(|found| found.audience).collect()))
 }
 
 fn line(found: &Found, names: &Names, zone: &TimeZone) -> String {

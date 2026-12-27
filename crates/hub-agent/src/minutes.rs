@@ -26,7 +26,7 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::{
-    Agents,
+    Agents, Asks,
     account::{Account, WorksFor},
     chat::{self, Chat, Member, Room},
     clock, to_dos, tools, written,
@@ -406,7 +406,7 @@ async fn check(account: &Account, talking: &Talking, lines: &[Line], fact: Fact)
         "<messages>\n{written}\n</messages>\n\n<sentence>\n{}\n</sentence>\n\nDo the messages say that?",
         fact.text
     );
-    let answer = ask(account, talking, "whether it was said", IS_IT_SO, question).await?;
+    let answer = ask(account, talking, "whether it was said", IS_IT_SO, Asks::yes_or_no(question)).await?;
     if !is_yes(&answer) {
         tracing::info!("Something that was said is not kept, because a second look found that nobody said so");
         return Ok(None);
@@ -438,7 +438,7 @@ async fn ask(
     talking: &Talking,
     job: &'static str,
     instructions: &str,
-    question: String,
+    question: impl Into<Asks>,
 ) -> anyhow::Result<String> {
     let work = Work { of: AiUse::Wiki, key: "minutes", title: "Looked for things to remember in" };
     ask_for(account, talking, work, job, instructions, question).await
@@ -458,7 +458,7 @@ pub(crate) async fn ask_for(
     work: Work,
     job: &'static str,
     instructions: &str,
-    question: String,
+    question: impl Into<Asks>,
 ) -> anyhow::Result<String> {
     let line = account.line_for(work.of).await?;
     let why = match talking.said_in {

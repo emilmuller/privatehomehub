@@ -16,6 +16,7 @@ use sqlx::FromRow;
 use uuid::Uuid;
 
 use crate::{
+    Asks,
     account::Account,
     chat::Member,
     minutes::{self, Line, Talking, Work},
@@ -286,7 +287,7 @@ async fn has_to(account: &Account, talking: &Talking, lines: &[Line], one: &Aske
          that?",
         one.who, one.name, one.who
     );
-    let answer = ask(account, talking, "whether someone has to do it", DO_THEY, question).await?;
+    let answer = ask(account, talking, "whether someone has to do it", DO_THEY, Asks::yes_or_no(question)).await?;
     let is_yes = minutes::is_yes(&answer);
     if !is_yes {
         tracing::info!("Something that was said is on no list, because a second look found that nobody has to do it");
@@ -299,7 +300,7 @@ async fn ask(
     talking: &Talking,
     job: &'static str,
     instructions: &str,
-    question: String,
+    question: impl Into<Asks>,
 ) -> anyhow::Result<String> {
     let work = Work { of: AiUse::Reading, key: "to_dos", title: "Looked for things to do in" };
     minutes::ask_for(account, talking, work, job, instructions, question).await

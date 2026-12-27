@@ -14,7 +14,7 @@ use hub_words::shortened;
 use hub_protocol::ai::WebsiteRight;
 
 use super::{Work, consent::plain};
-use crate::chat;
+use crate::{Asks, chat};
 
 const DOES_IT_COUNT: &str = "\
 An assistant uses websites for a person. Before it does something there that counts, the person has to say yes. It is \
@@ -85,7 +85,8 @@ async fn judged(work: &Work, question: String) -> Counts {
         return *counts;
     }
     let (job, title) = ("whether a step needs a yes", "Checked whether a step needs approval");
-    let answer = chat::ask_beside(&work.account, &work.talk.shown, job, title, DOES_IT_COUNT, question.clone());
+    let asks = Asks::among(question.clone(), &["book", "send", "yes", "no", "unsure"]);
+    let answer = chat::ask_beside(&work.account, &work.talk.shown, job, title, DOES_IT_COUNT, asks);
     let counts = match answer.await {
         Ok(answer) => match answer.trim_matches(|c: char| !c.is_alphabetic()) {
             "no" => Counts::Not,

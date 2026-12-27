@@ -326,7 +326,8 @@ pub const PARTS: [Part; 15] = [
     },
     Part {
         tool: "use_to_dos",
-        about: "to-dos that lead back to an email, a letter, an event, a file, a message or anything else in the app",
+        about: "to-dos and lists of people, such as for packing or shopping. A to-do can lead back to an email, a letter, \
+                an event, a file, a message or anything else in the app",
         names: &["to_dos"],
     },
     Part { tool: "use_groups", about: "groups of people at home", names: &["groups"] },
