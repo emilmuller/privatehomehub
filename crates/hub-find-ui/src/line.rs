@@ -112,6 +112,9 @@ pub fn about_picture(hit: &Hit, cx: &App) -> Div {
 /// Something that the hub found, with where it is and the words around it.
 pub fn hit(found: &Found, cx: &App) -> Hit {
     let thing = Reference::from(found);
+    if let Some(shown) = thing.shown(cx) {
+        return Hit { seen_by: Some(thing.audience), ..shown };
+    }
     let found = Line::of(found, &ZonedDateTime::now(), region());
     let way = thing.way(cx);
     let mut hit = Hit::new(thing.icon(), found.title, found.note, move |window, cx| {

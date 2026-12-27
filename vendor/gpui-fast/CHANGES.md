@@ -66,7 +66,7 @@ gpui builds the whole window for each change of the focus. Whatever opens takes 
 
 `Entity::draw` lends an entity to a view that draws a part of it, and doesn't count as a change of it. `Context::processor` does the same for the rows of a list, which had every reader of the page built again.
 
-`Entity::aside` lends an entity to a view that only takes a little out of it, and the view doesn't depend on the entity for it. The photos of the app share one store of pictures, and without this, each picture that arrived had every photo on the screen built again. Whoever takes something out that way has to be notified when just that changes. Both are in `src/app/entity_map.rs`, `src/app/context.rs` and `src/fast/dependencies.rs`.
+`Entity::aside` lends an entity to a view that only takes a little out of it, and the view doesn't depend on the entity for it. The photos of the app share one store of pictures, and without this, each picture that arrived had every photo on the screen built again. Whoever takes something out that way has to be notified when just that changes. Home also uses it to tell the Dock and its widgets how much room they have, and is no longer built again when one of them changes. Both are in `src/app/entity_map.rs`, `src/app/context.rs` and `src/fast/dependencies.rs`.
 
 ## A view with a fixed place is built on its own wherever it is
 

@@ -164,13 +164,16 @@ impl Page<'_> {
         div().relative().flex_1().min_w_0().children(self.lines(taken, &words, cx)).children(all)
     }
 
-    /// From the hours up through the row, so that one can see when something is. None goes through `words`, each with its
-    /// lane and from where to where it is.
+    /// From the hours up through the row, so that one can see when something is, and where it is now, as in the calendar.
+    /// None goes through `words`, each with its lane and from where to where it is.
     fn lines(&self, lanes: usize, words: &[(usize, RangeInclusive<f32>)], cx: &App) -> Vec<Div> {
-        let (color, lane) = (cx.style().colors.text.opacity(0.12), self.row / lanes as f32);
-        let all = (0..lanes).flat_map(|its| written(self.scale).map(move |(_, at)| (its, at)));
-        let free = all.filter(|(its, at)| !words.iter().any(|(lane, words)| lane == its && words.contains(at)));
-        let line = |(its, at)| div().absolute().top(lane * its as f32).h(lane).left(px(at)).w(px(1.)).bg(color);
+        let (c, lane) = (&cx.style().colors, self.row / lanes as f32);
+        let hours = written(self.scale).map(|(_, at)| (at, c.text.opacity(0.12)));
+        let across: Vec<_> = hours.chain(self.now_at().map(|at| (at, c.today))).collect();
+        let all = (0..lanes).flat_map(|its| across.iter().map(move |(at, color)| (its, *at, *color)));
+        let free = all.filter(|(its, at, _)| !words.iter().any(|(lane, words)| lane == its && words.contains(at)));
+        let line =
+            |(its, at, color)| div().absolute().top(lane * its as f32).h(lane).left(px(at - 0.5)).w(px(1.)).bg(color);
         free.map(line).collect()
     }
 
@@ -266,17 +269,17 @@ impl Page<'_> {
         }
     }
 
-    /// Where it is now, as in the calendar. What is on lies over it.
+    fn now_at(&self) -> Option<f32> {
+        let at = hour_on(self.date, self.now.timestamp(), self.now.time_zone());
+        let is_there = (f32::from(self.scale.first)..=f32::from(self.scale.last)).contains(&at);
+        (is_there && self.date == self.now.date()).then(|| self.scale.x(at))
+    }
+
+    /// The dot at the end of the line where it is now. It is at the hours, because words can be in the way of the line.
     fn mark(&self, cx: &App) -> Option<Div> {
         const DOT: Pixels = px(8.);
-        let at = hour_on(self.date, self.now.timestamp(), self.now.time_zone());
-        let is_there = self.date == self.now.date();
-        let is_there = is_there && (f32::from(self.scale.first)..=f32::from(self.scale.last)).contains(&at);
-        let color = cx.style().colors.today;
-        let dot = div().absolute().top_0().left_0().size(DOT).rounded_full().bg(color);
-        let line = div().absolute().top_0().bottom_0().left((DOT - px(1.)) / 2.).w(px(1.)).bg(color);
-        let mark = div().absolute().left(px(self.scale.x(at)) - DOT / 2.).top(-DOT / 2.).bottom_0().w(DOT);
-        is_there.then(|| mark.child(line).child(dot))
+        let dot = div().absolute().bottom(-DOT / 2.).size(DOT).rounded_full().bg(cx.style().colors.today);
+        Some(dot.left(px(self.now_at()?) - DOT / 2.))
     }
 }
 

@@ -698,13 +698,14 @@ impl App {
         inside_notified: bool,
     ) -> Option<String> {
         let log = &self.entities.access_log;
-        let entities = dependencies.entities.iter();
-        let mut one_by_one = entities.map(std::slice::from_ref);
-        if let Some([entity]) = one_by_one.find(|entity| {
-            log.changed_since(entity, dependencies.updates, inside_notified)
-                || log.written_since(entity, &dependencies.writes)
-        }) {
-            return Some(crate::fast::why::notified_from(*entity));
+        for entity in dependencies.entities.iter() {
+            let it = std::slice::from_ref(entity);
+            if log.changed_since(it, dependencies.updates, inside_notified) {
+                return Some(crate::fast::why::notified_from(*entity));
+            }
+            if log.written_since(it, &dependencies.writes) {
+                return Some(crate::fast::why::written_from(*entity));
+            }
         }
         let changed_at = &self.dependencies.global_changed_at;
         let mut globals = dependencies.globals.iter();

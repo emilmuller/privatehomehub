@@ -2025,9 +2025,10 @@ fn drags_go_on() -> impl IntoElement {
     canvas(
         |_, _, _| {},
         |_, (), window, _| {
-            // What was dragged before is over.
+            // What was dragged before is over. Whatever shows what is open is drawn again when that is written, so here and
+            // below it only is when something changes.
             window.on_mouse_event(|_: &MouseDownEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture {
+                if phase == DispatchPhase::Capture && cx.global::<Open>().dragged.is_some() {
                     cx.global_mut::<Open>().dragged = None;
                 }
             });
@@ -2038,10 +2039,12 @@ fn drags_go_on() -> impl IntoElement {
                 let at = window.bounds().origin + event.position;
                 let under = is_outside(event.position, window).then(|| window_under(at, window, cx)).flatten();
                 let over = under.map(|(other, _)| other);
-                let before = std::mem::replace(&mut cx.global_mut::<Open>().over, over);
-                if let Some(before) = before.filter(|before| Some(*before) != over && *before != window.window_handle())
-                {
-                    leave(before, cx);
+                let before = cx.global::<Open>().over;
+                if before != over {
+                    cx.global_mut::<Open>().over = over;
+                    if let Some(before) = before.filter(|before| *before != window.window_handle()) {
+                        leave(before, cx);
+                    }
                 }
                 if let Some((other, position)) = under {
                     let event = MouseMoveEvent { position, ..event.clone() };

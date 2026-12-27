@@ -636,6 +636,9 @@ impl Finder {
             best = best.max(good);
         }
         results.extend(mine);
+        // The hub can have found the same as a page.
+        let is_there = |hit: &Hit| results.iter().any(|one| (&one.title, &one.note) == (&hit.title, &hit.note));
+        others.iter_mut().for_each(|group| group.hits.retain(|hit| !is_there(hit)));
         // "Fill in the form for school" is a sentence, and somebody can have a task with that name.
         let is_named = results.first().is_some_and(|hit| typed.names(&hit.title));
         // People know a photo when they see it. The photos come first if the best result is one, or if somebody says so.
