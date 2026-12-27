@@ -202,6 +202,45 @@ pub fn keep_on_top(on_top: bool, window: &Window) {
     let _ = (on_top, window);
 }
 
+/// Gives a window another size, and leaves it where it is among the others. `Window::resize` brings it to the front on
+/// Windows, and so takes the keyboard from what somebody has just opened.
+pub fn set_size(size: Size<Pixels>, window: &mut Window, cx: &App) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::{
+            Foundation::RECT,
+            UI::WindowsAndMessaging::{
+                GetClientRect, GetWindowRect, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos,
+            },
+        };
+        let Some(handle) = native(window) else { return };
+        let inside = size.to_device_pixels(window.scale_factor());
+        // It tells the app about its new size at once, which is busy with this window until then.
+        cx.spawn(async move |_| {
+            let (mut around, mut within) = (RECT::default(), RECT::default());
+            // SAFETY: it reads and changes only the size of a window. If that has closed by now, Windows says so.
+            #[allow(unsafe_code)]
+            let done = unsafe {
+                GetWindowRect(handle, &mut around).and_then(|()| GetClientRect(handle, &mut within)).and_then(|()| {
+                    let width = inside.width.0 + (around.right - around.left) - (within.right - within.left);
+                    let height = inside.height.0 + (around.bottom - around.top) - (within.bottom - within.top);
+                    let keep = SWP_NOMOVE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
+                    SetWindowPos(handle, None, 0, 0, width, height, keep)
+                })
+            };
+            if let Err(error) = done {
+                tracing::debug!(%error, "a window keeps its size");
+            }
+        })
+        .detach();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = cx;
+        window.resize(size);
+    }
+}
+
 #[cfg(target_os = "windows")]
 pub(crate) fn native(window: &Window) -> Option<windows::Win32::Foundation::HWND> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
