@@ -247,7 +247,7 @@ impl Finder {
             Hit::Other(one) => (one.sign)(px(SIGN), cx),
             Hit::Found(Found::Server(offer)) => letter_tile(&offer.name, px(SIGN), cx).into_any_element(),
             Hit::Found(Found::Package(_) | Found::Lead(_)) => {
-                plate(Icon::Idea.size(px(20.)).text_color(c.accent_text), c.subtle_hover).into_any_element()
+                plate(Icon::Idea.size(px(20.)).text_color(c.text), c.subtle_hover).into_any_element()
             }
         }
     }
@@ -276,7 +276,9 @@ impl Finder {
                 self.tile(index, hit, cx)
             });
             let tiles: Vec<_> = tiles.collect();
-            let tiles = div().grid().grid_cols(2).gap(px(2.)).p(px(6.)).children(tiles);
+            // The only one has all of the room for what it says.
+            let columns = tiles.len().min(2) as u16;
+            let tiles = div().grid().grid_cols(columns).gap(px(2.)).p(px(6.)).children(tiles);
             div().flex().flex_col().gap(px(8.)).children(heading).child(Card::new().flush().child(tiles))
         });
         let groups: Vec<_> = groups.collect();

@@ -298,8 +298,13 @@ impl SignInForm {
                 this.errand.trouble = None;
                 cx.notify();
             });
-            form_item(row_icon(about.icon, cx), about.name, about.does, cx)
-                .child(on_off(("use", index), about.name, is_on, cx, move |on, window, cx| turn(&on, window, cx)))
+            form_item(row_icon(about.icon, cx), about.name, about.does, cx).child(on_off(
+                ("use", index),
+                about.name,
+                is_on,
+                cx,
+                move |on, window, cx| turn(&on, window, cx),
+            ))
         });
         let rows: Vec<_> = rows.collect();
         let label = if self.asks.choices.len() > 1 { "Use this account for" } else { "Also use this account for" };

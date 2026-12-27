@@ -33,7 +33,7 @@ use hub_fields_ui::{
 use hub_instructions_ui::Instructions;
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_EDGE, Picked, Scrolls, Segmented, StyledText, Tone,
-    Toolbar, open_menu, page_column, paper, screen, smooth,
+    Toolbar, intro, open_menu, page_column, paper, screen, smooth,
 };
 
 use uuid::Uuid;
@@ -760,13 +760,12 @@ impl TablePage {
         });
         let about = "Your assistant reads these descriptions before it uses the table.";
         let lines = div().flex().flex_col().gap(px(10.)).child(Card::new().flush().children(lines)).children(new);
-        self.in_the_middle(about, lines, cx)
+        self.from_top_to_bottom(about, lines, cx)
     }
 
-    /// What is read from the top to the bottom, unlike the rows.
-    fn in_the_middle(&self, about: &'static str, content: impl IntoElement, cx: &App) -> AnyElement {
-        let style = cx.style();
-        let column = page_column().gap(px(14.)).child(div().text_note(&style).child(about)).child(content);
+    /// What is read from the top to the bottom, unlike the rows. It begins where everything above it does.
+    fn from_top_to_bottom(&self, about: &'static str, content: impl IntoElement, cx: &App) -> AnyElement {
+        let column = page_column().mx_0().gap(px(14.)).child(intro(about, cx)).child(content);
         div()
             .id("about-the-table")
             .flex_1()
@@ -788,7 +787,7 @@ impl TablePage {
         });
         let instructions = instructions.clone();
         let about = "How your assistant uses this table. It adds what it learns, and you can change it.";
-        self.in_the_middle(about, instructions, cx)
+        self.from_top_to_bottom(about, instructions, cx)
     }
 
     fn tools(&self, card: &TableCard, cx: &mut Context<Self>) -> Toolbar {

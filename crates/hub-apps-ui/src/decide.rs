@@ -13,8 +13,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Copyable, Field, FormGroup, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog,
-    dialog_buttons, form_item, letter_tile, on_off, open_dialog, row_icon, smooth,
+    ActiveStyle, Asked, Button, Copyable, Field, FormGroup, Icon, Kind, Notice, Segmented, StyledText, Sure, Tone,
+    close_dialog, dialog_buttons, form_item, letter_tile, on_off, open_dialog, row_icon, smooth,
 };
 
 use crate::{list::CODE, look::icon_of};
@@ -148,6 +148,19 @@ impl Decide {
         let About::Asking { code, .. } = &self.about else { return close_dialog(window, cx) };
         let (session, code) = (Account::session(cx), code.clone());
         self.run(window, cx, async move { session.answer_app(&code, None).await.map(|()| None) });
+    }
+
+    fn ask_to_disconnect(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let About::Known(app) = &self.about else { return };
+        let words = "It loses access immediately. Data it already downloaded isn't deleted.";
+        let then = Sure::then(|this: &mut Self, window, cx| this.disconnect(window, cx), window, cx);
+        Sure::lose(format!("Disconnect {}?", app.name), words, "Disconnect", then, window, cx);
+    }
+
+    fn disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let About::Known(app) = &self.about else { return };
+        let (session, id) = (Account::session(cx), app.id);
+        self.run(window, cx, async move { session.disconnect_app(id).await.map(|()| None) });
     }
 
     /// Closes the dialog when it is done, unless there is a password to show.
@@ -297,6 +310,13 @@ impl Decide {
             .kind(if asks { Kind::Danger } else { Kind::Standard })
             .disabled(self.busy)
             .on_click(cx.listener(|this, _, window, cx| this.turn_away(window, cx)));
+        let disconnect = matches!(self.about, About::Known(_)).then(|| {
+            Button::new("disconnect", "Disconnect")
+                .kind(Kind::Danger)
+                .disabled(self.busy)
+                .on_click(cx.listener(|this, _, window, cx| this.ask_to_disconnect(window, cx)))
+                .into_any_element()
+        });
         if matches!(self.about, About::Code(_)) {
             let code = Field::new(&self.name, "Code")
                 .hint("The app shows it when you connect it with your hub.")
@@ -326,7 +346,7 @@ impl Decide {
                     "If someone else sent you this code, choose Deny. Otherwise they get access to your account.",
                 ))
             })
-            .child(dialog_buttons(main, other, None, cx))
+            .child(dialog_buttons(main, other, disconnect, cx))
             .into_any_element()
     }
 
