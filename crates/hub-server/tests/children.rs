@@ -19,6 +19,7 @@ use hub_client::{
     protocol::{
         HubLink, ProblemCode,
         accounts::{NewAccount, Part, Places},
+        activity::Filter,
         ai::{Answer, Call, NewConversation, WaitsFor},
         children::{ChildArea, ChildRequest, ChildRule, Lasts},
         house::{Command, Device},
@@ -451,6 +452,8 @@ async fn the_assistant_gets_help_for_a_child_and_keeps_what_it_said_to_itself() 
     for chat in [in_danger, not_safe] {
         assert_eq!(title(&leos, chat).await, "");
     }
+    let activity = serde_json::to_string(&leos.activity(None, Filter::Everything).await.unwrap()).unwrap();
+    assert!(activity.contains("Answered in a chat") && !activity.contains("Papa hits me"), "{activity}");
 
     // Nobody can alert the parents of a grown-up.
     assert!(asked.lock().iter().any(|request| request.contains("alert_parents")));
