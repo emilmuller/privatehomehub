@@ -192,10 +192,17 @@ impl RepeatChoice {
         cx.notify();
     }
 
-    /// What it does, in one line under a form.
-    pub fn in_a_line(&self, style: &Style) -> Option<AnyElement> {
+    /// The next few days, or none if nobody knows them yet. Nothing if it does not repeat.
+    pub fn coming(&self) -> Option<&[Date]> {
+        self.repeats.repeat()?;
+        Some(self.repeats.preview().map_or(&[], |preview| &preview.days))
+    }
+
+    /// What it does, in one line under a form. The days can be left out if something else says them.
+    pub fn in_a_line(&self, with_days: bool, style: &Style) -> Option<AnyElement> {
         let preview = self.repeats.preview()?;
-        let days = (!self.repeats.is_after_done()).then(|| format!("   ·   Next: {}", preview.next_days(today())));
+        let days = (with_days && !self.repeats.is_after_done())
+            .then(|| format!("   ·   Next: {}", preview.next_days(today())));
         let line = div()
             .flex()
             .items_center()
