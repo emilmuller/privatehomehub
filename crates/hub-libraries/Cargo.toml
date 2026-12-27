@@ -13,6 +13,7 @@ blake3.workspace = true
 data-encoding.workspace = true
 flate2.workspace = true
 futures.workspace = true
+hub-migrations.workspace = true
 hub-sealed.workspace = true
 nodejs-semver.workspace = true
 reqwest = { workspace = true, features = ["rustls", "gzip", "system-proxy"] }

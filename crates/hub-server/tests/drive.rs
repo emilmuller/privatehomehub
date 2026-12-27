@@ -74,8 +74,8 @@ async fn files_as_a_drive() {
     let rent = &in_app(Audience::Home, Some(house.id)).await[0];
     assert_eq!((rent.name.as_str(), rent.size), ("rent.txt", 11));
     // The empty file was nothing, but 900 may still be of interest to somebody.
-    let versions = emil.trash().await.unwrap();
-    assert_eq!(versions.iter().map(|file| file.size).collect::<Vec<_>>(), [3]);
+    let versions = emil.details(rent.id).await.unwrap().versions;
+    assert_eq!(versions.iter().map(|version| version.size).collect::<Vec<_>>(), [3]);
 
     // Parts can be read, and files written by programs that move the new one over the old one stay the same file.
     let part = looking.send("GET", "Everyone%20at%20home/House/rent.txt", &[("range", "bytes=4-6")], b"").await;

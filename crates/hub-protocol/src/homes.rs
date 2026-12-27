@@ -220,6 +220,10 @@ pub struct Sharing {
     pub audience: Audience,
     /// Whether whoever asks can change that, see [`ShowTo`].
     pub can_move: bool,
+    /// Why whoever asks can't hide it from anyone who sees it now, if that is so. With `can_move`, they can show it to more
+    /// people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why_stays: Option<String>,
     /// What another home can be allowed to do with it, from the least to the most.
     pub ways: Vec<Access>,
     /// If that is nothing, why.

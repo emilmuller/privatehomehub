@@ -41,6 +41,7 @@ use hub_safe::Safe;
 use hub_screens::{Screens, Things};
 use hub_search_models::Models;
 use hub_skills::Skills;
+use hub_source_code::Source;
 use hub_sources::Sources;
 use hub_tls::HubIdentity;
 use hub_to_dos::ToDos;
@@ -236,6 +237,7 @@ impl App {
             libraries: libraries.clone(),
             workroom: workroom::OnTheHub::open(data.join("workroom")),
             index: index.clone(),
+            source_code: source_code(),
             wikis: wikis.clone(),
             to_dos: to_dos.clone(),
             notices: notices.clone(),
@@ -634,6 +636,16 @@ impl Ground<'_> {
             }),
             ask: with_ai::request_reader(agents.clone()),
         }))
+    }
+}
+
+/// How the hub and the app work, in exactly this version.
+fn source_code() -> Source {
+    static PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/source-code.zst"));
+    match PACKED {
+        // See `build.rs`.
+        [] => Source::Folder(concat!(env!("CARGO_MANIFEST_DIR"), "/../..").into()),
+        packed => Source::Packed(packed),
     }
 }
 

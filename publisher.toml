@@ -1,0 +1,8 @@
+# Who publishes this version of Private Home Hub. Its hubs and apps get new versions from this repository, and accept only
+# those that are signed with this key. To publish a version of your own, change this file. See docs/your-own-version.md.
+
+repository = "https://github.com/emilmuller/privatehomehub"
+# The fingerprint of the key, which isn't secret.
+key = "1a9c3626f2686449bf6e265e0bc22aa5dc3cc1c7a10a066ca2d43ea754764b3a"
+# What is new in each version.
+news = "NEWS.md"

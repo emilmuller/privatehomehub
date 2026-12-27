@@ -100,7 +100,7 @@ const LONGEST: Duration = Duration::from_secs(90);
 
 impl Libraries {
     pub async fn open(pool: PgPool, folder: PathBuf) -> anyhow::Result<Self> {
-        sqlx::migrate!().run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!(), &pool).await?;
         Ok(Self::without_tables(pool, folder))
     }
 

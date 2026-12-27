@@ -1,6 +1,8 @@
 //! Collects the licenses of everything that others made and that gets into our programs. Cargo knows the packages, and a
 //! file `LICENSES.md` beside our own code tells about everything else.
 
+#[path = "../hub-release/publisher.rs"]
+mod publisher;
 #[path = "src/shape.rs"]
 mod shape;
 
@@ -69,7 +71,8 @@ fn main() {
             version: None,
             by: None,
             license: "AGPL-3.0-only".into(),
-            source: Some("https://github.com/emilmuller/privatehomehub".into()),
+            // The license asks that people get the source of the very version that they use.
+            source: Some(publisher::publisher(&root, "repository")),
             texts,
         },
     );

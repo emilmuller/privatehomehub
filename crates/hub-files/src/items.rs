@@ -6,7 +6,7 @@ use hub_changes::who_deletes;
 use hub_index::Touch;
 use hub_postgres::trash::{self, Unwanted};
 use hub_protocol::{
-    Audience, ChangeFile, Destination, File, FileKind, FolderPlace, NewFolder, PreviewSize, Seen, free_name,
+    Audience, Became, ChangeFile, Destination, File, FileKind, FolderPlace, NewFolder, PreviewSize, Seen, free_name,
 };
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -72,6 +72,9 @@ pub(crate) struct Item {
     pub uploaded_by: Uuid,
     pub added_at: SqlTimestamp,
     pub trashed_at: Option<SqlTimestamp>,
+    /// See [`File::became`].
+    pub became: Option<Uuid>,
+    pub was_same: bool,
 }
 
 /// `select` for [`Item`], to be continued with a condition on `i`.
@@ -82,7 +85,7 @@ macro_rules! items {
                     coalesce(i.height, p.height) as height, i.seconds,
                     i.taken_at, i.edited_at, i.latitude, i.longitude, i.location, i.uploaded_by, i.added_at, i.trashed_at,
                     i.out_of_photos, i.motion_at, i.motion_len, i.motion, i.stack,
-                    i.edit is not null as edited, i.about, i.unsorted_at is not null as unsorted,
+                    i.edit is not null as edited, i.about, i.unsorted_at is not null as unsorted, i.became, i.was_same,
                     p.source is not null as has_preview, p.glimpse,
                     case when i.kind = 'folder' then
                         (select count(*) from items c where c.parent = i.id and c.trashed_at is not distinct from i.trashed_at)
@@ -163,6 +166,7 @@ impl Item {
             uploaded_by: self.uploaded_by,
             added_at: self.added_at.to_jiff(),
             trashed_at: self.trashed_at.map(SqlTimestamp::to_jiff),
+            became: self.became.map(|file| Became { file, was_same: self.was_same }),
         }
     }
 }
@@ -176,6 +180,14 @@ enum Lands {
     WithAlbum(Uuid),
 }
 
+/// Why somebody can't hide something that others have added, of `count` things that belong together.
+fn only_theirs(count: usize) -> &'static str {
+    match count {
+        1 => "Only the person who added this can hide it from others",
+        _ => "Someone else added some of this. Only they can hide it from others",
+    }
+}
+
 impl Files {
     pub(crate) async fn item(&self, viewer: &Viewer, id: Uuid) -> Result<Item> {
         sqlx::query_as(items!("where i.id = $1 and i.audience = any($2)"))
@@ -186,9 +198,14 @@ impl Files {
             .ok_or(FilesError::NotFound)
     }
 
+    /// The file with this id, or the one that it became.
     pub async fn file(&self, viewer: &Viewer, id: Uuid) -> Result<File> {
         match self.item(viewer, id).await {
             Err(FilesError::NotFound) => self.file_elsewhere(id).await,
+            Ok(item) if item.became.is_some() => match self.became(viewer, id).await? {
+                Some(other) => Ok(self.item(viewer, other).await?.show(viewer)),
+                None => Ok(item.show(viewer)),
+            },
             item => Ok(item?.show(viewer)),
         }
     }
@@ -490,6 +507,20 @@ impl Files {
         Ok(())
     }
 
+    /// Why this person can't hide these from anyone who sees them now, with everything that is in them.
+    pub(crate) async fn why_they_stay(&self, viewer: &Viewer, ids: &[Uuid]) -> Result<Option<&'static str>> {
+        let (all, theirs): (i64, i64) = sqlx::query_as(
+            "with recursive tree as (
+                 select unnest($1::uuid[]) as id union select c.id from items c join tree on c.parent = tree.id
+             ) select count(*), count(*) filter (where i.uploaded_by <> $2) from items i join tree using (id)",
+        )
+        .bind(ids)
+        .bind(viewer.user)
+        .fetch_one(&self.0.pool)
+        .await?;
+        Ok((theirs > 0).then(|| only_theirs(all as usize)))
+    }
+
     /// `all` is what moves, and `inside` that together with everything in it. All of it belongs to one audience.
     async fn show_all_to(
         &self,
@@ -501,13 +532,13 @@ impl Files {
     ) -> Result<()> {
         let audience = viewer.audience(space)?;
         if inside.iter().any(|i| viewer.takes_away(i.audience, space) && i.uploaded_by != viewer.user) {
-            return Err(FilesError::NotAllowed(match inside {
-                [_] => "Only the person who added this can hide it from others",
-                _ => "Someone else added some of this. Only they can hide it from others",
-            }));
+            return Err(FilesError::NotAllowed(only_theirs(inside.len())));
         }
+        // What a file held before was not meant for the others. It stays with those who could see it.
+        let versions = self.versions_in(all).await?;
+        let inside: Vec<&Item> = inside.iter().filter(|i| !versions.contains(&i.id)).collect();
         // The other audience has another key, so everything is sealed again first.
-        for i in inside {
+        for i in &inside {
             if let Some(blob) = &i.blob {
                 self.copy_to_audience(blob, i.audience, audience).await?;
             }
@@ -519,6 +550,13 @@ impl Files {
             Lands::WithAlbum(album) => (false, None, Some(album)),
         };
         let mut tx = self.0.pool.begin().await?;
+        sqlx::query(
+            "update items v set kind = i.kind, parent = null, trashed_at = now(), replaced_at = null, stays = false
+             from items i where i.id = v.parent and v.id = any($1)",
+        )
+        .bind(&versions)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query(
             "update items set audience = $2,
                 parent = case when id <> all($3) then parent when $4 then $5 else
@@ -586,16 +624,17 @@ impl Files {
         let item = self.item(viewer, id).await?;
         let audience = viewer.audience(to.space)?;
         self.check_folder(audience, to.parent).await?;
-        let inside: Vec<Item> =
-            self.with_contents(&[id]).await?.into_iter().filter(|i| i.trashed_at.is_none() || i.id == id).collect();
+        let versions = self.versions_in(&[id]).await?;
+        let is_copied = |i: &Item| i.id == id || i.trashed_at.is_none() && !versions.contains(&i.id);
+        let inside: Vec<Item> = self.with_contents(&[id]).await?.into_iter().filter(is_copied).collect();
         for blob in inside.iter().filter_map(|i| i.blob.as_deref()) {
             self.copy_to_audience(blob, item.audience, audience).await?;
         }
         let old: Vec<Uuid> = inside.iter().map(|i| i.id).collect();
         let new: Vec<Uuid> = inside.iter().map(|_| Uuid::now_v7()).collect();
-        // Outside of its document, a picture is a photo like any other.
+        // Outside of its document, a picture is a photo like any other. So is what a file held before.
         let kind = match item.kind.as_str() {
-            "enclosed" => kind_name(hub_media::kind(&item.mime, &item.name).0),
+            "enclosed" | "part" => kind_name(hub_media::kind(&item.mime, &item.name).0),
             kind => kind,
         };
         let mut tx = self.0.pool.begin().await?;
@@ -806,7 +845,8 @@ impl Files {
         let restored: Vec<Uuid> = sqlx::query_scalar(
             "with recursive tree as (
                  select unnest($1::uuid[]) as id union select c.id from items c join tree on c.parent = tree.id
-             ) update items set trashed_at = null, parent = case when id = any($1) then $3 else parent end
+             ) update items set trashed_at = null, became = null, was_same = false,
+                 parent = case when id = any($1) then $3 else parent end
                where id in (select id from tree) and trashed_at = $2 returning id",
         )
         .bind(all)

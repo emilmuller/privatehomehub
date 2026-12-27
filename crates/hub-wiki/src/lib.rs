@@ -101,7 +101,7 @@ pub enum WikiError {
     #[error("the wiki's database cannot be used: {0}")]
     Database(#[from] sqlx::Error),
     #[error("the wiki's database cannot be set up: {0}")]
-    Migration(#[from] sqlx::migrate::MigrateError),
+    Migration(#[from] hub_migrations::Error),
     #[error("the database of the home cannot be used: {0}")]
     Home(#[from] hub_home::HomeError),
     #[error("a source cannot be read: {0:#}")]
@@ -168,7 +168,7 @@ struct Own {
 impl Own {
     async fn open(whose: Uuid, database: &AccountDatabase<'_>) -> Result<Self> {
         let pool = database.pool();
-        sqlx::migrate!().run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!(), &pool).await?;
         let query = "select sees_home, person from this_wiki";
         let (sees_home, person): (bool, Option<Uuid>) = sqlx::query_as(query).fetch_one(&pool).await?;
         Ok(Self { whose, pool, sees_home: Arc::new(sees_home.into()), person: Arc::new(person.into()) })
@@ -197,7 +197,7 @@ impl Wikis {
         internet: Internet,
         live: Live,
     ) -> Result<Self> {
-        sqlx::migrate!().run(&home).await?;
+        hub_migrations::update(sqlx::migrate!(), &home).await?;
         let (own, kept, changed_pages) = (databases.each("wiki"), broadcast::channel(256).0, broadcast::channel(256).0);
         let topics = RwLock::default();
         let data = OnceLock::new();

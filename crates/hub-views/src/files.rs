@@ -75,6 +75,7 @@ pub(crate) mod tests {
             uploaded_by: Uuid::nil(),
             added_at: Timestamp::UNIX_EPOCH,
             trashed_at: None,
+            became: None,
         }
     }
 
