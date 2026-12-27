@@ -64,7 +64,7 @@ impl HousePage {
         keep_in(window, cx, |window, cx| {
             let house = House::of(cx);
             cx.observe(&house, |_, _, cx| cx.notify()).detach();
-            let keys = ListKeys::new(cx);
+            let keys = ListKeys::new("Rooms", cx);
             keys.focus(window, cx);
             Self { house, room: None, with_hidden: false, unfolded: HashSet::new(), keys }
         })

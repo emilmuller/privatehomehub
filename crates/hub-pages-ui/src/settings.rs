@@ -95,7 +95,7 @@ fn found(sections: &[&'static Section], words: &str, is_in_charge: bool) -> Vec<
 impl Settings {
     pub fn new(section: Option<&'static Section>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let section = section.or_else(|| mine(cx).first().copied()).expect("everybody has something to set");
-        let keys = ListKeys::new(cx);
+        let keys = ListKeys::new("Settings", cx);
         keys.focus(window, cx);
         keys.reveal();
         let find = if cfg!(target_os = "macos") { "cmd-f" } else { "ctrl-f" };

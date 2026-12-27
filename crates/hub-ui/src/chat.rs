@@ -74,11 +74,17 @@ pub struct Messages {
     shown: Option<AnyElement>,
 }
 
-/// How much of the messages is behind something.
-#[derive(Clone, Copy, PartialEq)]
+/// How much of the messages is behind something. It is said to them, see [`in_front_of`].
+#[derive(Clone, Copy, PartialEq, Default)]
 pub struct Behind {
     above: Pixels,
     below: Pixels,
+}
+
+/// How much is in front of the messages that this is one of: above, and below.
+pub(crate) fn in_front_of(window: &Window) -> (Pixels, Pixels) {
+    let behind = window.surroundings::<Behind>().copied().unwrap_or_default();
+    (behind.above, behind.below)
 }
 
 impl Element for Floats {
@@ -247,8 +253,10 @@ impl Element for Messages {
             let room = StyleRefinement::default().pt(above + AROUND).pb(behind.below + AROUND);
             let jump = self.jump.clone().mb(behind.below);
             let mut shown = messages.with_list_style(room).with_jump_button_style(jump).size_full().into_any_element();
-            shown.layout_as_root(definite(whole.size), window, cx);
-            shown.prepaint_at(whole.origin, window, cx);
+            window.with_surroundings(behind, |window| {
+                shown.layout_as_root(definite(whole.size), window, cx);
+                shown.prepaint_at(whole.origin, window, cx);
+            });
             shown
         });
         behind
@@ -265,7 +273,7 @@ impl Element for Messages {
         cx: &mut App,
     ) {
         if let Some(shown) = &mut self.shown {
-            shown.paint(window, cx);
+            window.with_surroundings(Behind { above: *above, below: *below }, |window| shown.paint(window, cx));
         }
         if *above > px(0.) {
             let top = self.scroller.read(cx).logical_scroll_top();

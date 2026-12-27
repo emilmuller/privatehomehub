@@ -11,7 +11,7 @@ use gpui_kit::{
 use hub_app::{
     AccessChip, BRING, Fact, Go, Hit, HubIs, InTab, Reference, Sign, Taker, Thing, go_to, go_to_and, keep_in, kept,
     model_of_home, own_window, show, show_and,
-    words::{capital, listed, short_time},
+    words::{capital, listed, many, short_time},
 };
 use hub_client::{
     Source,
@@ -21,8 +21,8 @@ use hub_client::{
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Edge, Faces, Field, Icon, Kind, LEAST_FACE, ListKey, ListKeys, Portrait,
     Reachable, RightClickMenu, Scrolls, StyledText, Toolbar, Tools, Turn, badge, fold_arrow, high, in_order, list_room,
-    main_row, menu, motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, region, screen, side,
-    side_title, smooth, wide, with_list,
+    main_row, menu, motion::Appears, name_and_time, only_said, page_width, progress_ring, quiet_badge, region, screen,
+    side, side_title, smooth, wide, with_list,
 };
 use hub_views::{
     called::Typed,
@@ -169,7 +169,7 @@ impl Messages {
             only,
             search,
             is_narrow: page_width(window, cx) < wide(NARROW),
-            keys: ListKeys::new(cx),
+            keys: ListKeys::new("Chats", cx),
             picked: None,
             back_to: None,
             told: None,
@@ -862,9 +862,13 @@ impl Entry {
                 _ => c.text_secondary,
             })
             .child(self.words);
-        let number = is_new.then(|| match calls {
-            true => badge(self.unread, &style).into_any_element(),
-            false => quiet_badge(self.unread, &style).into_any_element(),
+        let number = is_new.then(|| {
+            let number = match calls {
+                true => badge(self.unread, &style).into_any_element(),
+                false => quiet_badge(self.unread, &style).into_any_element(),
+            };
+            let words = only_said(many(self.unread, "unread message", "unread messages"));
+            div().relative().flex_none().child(words).child(div().aria_hidden().child(number))
         });
         let sign = |icon: &'static str, label: &'static str| {
             div()

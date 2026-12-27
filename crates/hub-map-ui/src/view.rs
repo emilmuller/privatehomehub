@@ -811,7 +811,8 @@ impl MapView {
             .text_fine(&style)
             .text_color(style.colors.text_secondary)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .role(Role::Link)
+            // A link would be read with the message that the map is in, before what the message says.
+            .role(Role::Button)
             .aria_label("OpenStreetMap and Overture Maps")
             .reachable(cx)
             .on_click(|_, _, cx| {

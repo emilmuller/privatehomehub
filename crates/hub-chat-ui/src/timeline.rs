@@ -1,7 +1,13 @@
 //! A chat from top to bottom: what was said in one conversation, what the AI told somebody about it by itself, and the
 //! days in between.
 
-use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher as _},
+    ops::Range,
+    rc::Rc,
+};
 
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::{TextView, TextViewState};
@@ -15,9 +21,9 @@ use hub_client::protocol::ai::Notification;
 use hub_elements_ui::{ready, with_figures};
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, AssistantLight, Notice, StyledText, Tone, floats_below, high, messages,
+    ActiveStyle, AssistantLight, MessageKeys, Notice, StyledText, Tone, floats_below, high, messages,
     motion::{Appears as _, USUAL},
-    smooth,
+    only_said, smooth,
 };
 use hub_views::conversation::{Row, listening};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
@@ -43,6 +49,11 @@ pub struct Timeline {
     notes: Vec<Note>,
     items: Vec<Item>,
     scroller: Entity<MessageScrollerState>,
+    keys: MessageKeys,
+    /// What was read aloud already, or was there before.
+    heard: HashSet<u64>,
+    /// What came just now, for those who can't see it.
+    unread_aloud: Vec<String>,
     held: Held,
     /// When something came that isn't a row, which know that themselves.
     born: HashMap<Item, Instant>,
@@ -95,12 +106,16 @@ impl Timeline {
             notes: Vec::new(),
             items: Vec::new(),
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
+            keys: MessageKeys::new(cx),
+            heard: HashSet::new(),
+            unread_aloud: Vec::new(),
             held: Held::default(),
             born: HashMap::new(),
             heights: Rc::default(),
             _moves: moves,
         };
         this.set_notes(notes, cx);
+        this.know_rows(cx);
         this
     }
 
@@ -119,6 +134,11 @@ impl Timeline {
         }
     }
 
+    /// The keyboard goes to the messages, and begins with the newest.
+    pub fn focus_messages(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keys.begin(window, cx);
+    }
+
     pub fn set_notes(&mut self, notes: Vec<Notification>, cx: &mut Context<Self>) {
         let mut known = std::mem::take(&mut self.notes);
         self.notes = notes
@@ -134,8 +154,12 @@ impl Timeline {
 
     fn follow(&mut self, moved: &Moved, cx: &mut Context<Self>) {
         match moved {
-            Moved::Loaded => self.arrange(cx),
+            Moved::Loaded => {
+                self.arrange(cx);
+                self.know_rows(cx);
+            }
             Moved::Rows(changed) => {
+                self.hear_rows(changed.clone(), cx);
                 self.arrange(cx);
                 self.measure_rows(changed.clone(), cx);
             }
@@ -152,6 +176,40 @@ impl Timeline {
             Moved::Ticked => {}
         }
         cx.notify();
+    }
+
+    /// All that is there when somebody opens it is nothing new, except that the AI is at work.
+    fn know_rows(&mut self, cx: &mut Context<Self>) {
+        self.hear_rows(0..usize::MAX, cx);
+        self.unread_aloud.clear();
+        let last = self.transcript.read(cx).rows().last();
+        self.unread_aloud.extend(last.filter(|row| **row == Row::Beginning).and_then(Row::read_aloud));
+    }
+
+    /// Finds out what in these rows is new to somebody who can't see them.
+    fn hear_rows(&mut self, rows: Range<usize>, cx: &mut Context<Self>) {
+        let transcript = self.transcript.read(cx);
+        for (place, row) in transcript.rows().iter().enumerate().take(rows.end).skip(rows.start) {
+            let Some(words) = row.read_aloud() else { continue };
+            // An answer and a question can move when the steps above them fold up.
+            let which = match row {
+                Row::Answer { .. } => hash_of(&(row.is_like(), &words)),
+                Row::Wait(call) => hash_of(&call.id),
+                _ => hash_of(&(row.is_like(), place)),
+            };
+            if self.heard.insert(which) {
+                self.unread_aloud.push(words);
+            }
+        }
+    }
+
+    /// Has a screen reader say what came. In the background, the notifications of the system do that.
+    fn read_aloud(&mut self, window: &mut Window) {
+        for words in std::mem::take(&mut self.unread_aloud) {
+            if window.is_window_active() {
+                window.announce(words);
+            }
+        }
     }
 
     /// The list measures an item once, so it has to hear when one has another height.
@@ -223,6 +281,12 @@ impl Timeline {
         }
     }
 
+    /// Stands for an item on the keyboard. The icon only says something while there is nothing else.
+    fn number_of(&self, item: &Item, cx: &Context<Self>) -> Option<u64> {
+        let says_something = *item != Item::Icon || self.transcript.read(cx).rows().contains(&Row::Beginning);
+        says_something.then(|| hash_of(item))
+    }
+
     fn item(&mut self, place: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(item) = self.items.get(place).copied() else { return div().into_any_element() };
         let from = self.from(&item, cx);
@@ -243,6 +307,8 @@ impl Timeline {
             _ => 14.,
         };
         let is_last = place + 1 == self.items.len();
+        let rows = self.transcript.read(cx).rows();
+        let waits = matches!(item, Item::Row(row) if matches!(rows.get(row), Some(Row::Wait(_))));
         let content = match item {
             Item::Row(row) => {
                 self.transcript.update(cx, |transcript, cx| transcript.row(row, shape, window, cx)).into_any_element()
@@ -250,6 +316,17 @@ impl Timeline {
             Item::Day(day) => between(day_name(day, ZonedDateTime::now().date()).into(), cx),
             Item::Note(id) => self.note(id, shape, cx),
             Item::Icon => self.icon(cx),
+        };
+        let writer = match from {
+            From::Person => Some("You:"),
+            From::Ai => Some("Assistant:"),
+            From::Work | From::Foot | From::Nobody => None,
+        };
+        let content = div().w_full().children(writer.map(only_said)).child(content);
+        let content = match self.number_of(&item, cx) {
+            Some(number) if waits => self.keys.row_to_answer(number, content).into_any_element(),
+            Some(number) => self.keys.row(number, content).into_any_element(),
+            None => content.into_any_element(),
         };
         let row = div()
             .w_full()
@@ -340,6 +417,12 @@ impl Timeline {
     }
 }
 
+fn hash_of(it: &impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    it.hash(&mut hasher);
+    hasher.finish()
+}
+
 impl Render for Timeline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
@@ -353,6 +436,7 @@ impl Render for Timeline {
             window.request_animation_frame();
         }
         self.held.keep(&self.scroller, window, cx);
+        self.read_aloud(window);
         let trouble = self.transcript.read(cx).trouble();
         let this = cx.entity();
         let shown = MessageScroller::new("talk", self.scroller.clone(), move |place, window, cx| {
@@ -370,6 +454,8 @@ impl Render for Timeline {
             )
         });
         let shown = messages("all", &self.scroller, shown, look::jump(&style));
+        let rows = self.items.iter().map(|item| self.number_of(item, cx));
+        let shown = self.keys.around(rows, &self.scroller, shown, |_, _, _, _| false, window, cx);
         div().size_full().child(floats_below(shown, div().w_full().children(trouble)))
     }
 }

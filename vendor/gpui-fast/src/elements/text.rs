@@ -277,7 +277,8 @@ impl Element for &'static str {
         _window: &mut Window,
         _cx: &mut App,
     ) {
-        crate::fast::text::prepaint_text(text_layout, bounds, self, _window, _cx)
+        let text = SharedString::new_static(self);
+        crate::fast::text::prepaint_text(text_layout, bounds, &text, _window, _cx)
     }
 
     fn paint(
@@ -343,7 +344,7 @@ impl Element for SharedString {
         _window: &mut Window,
         _cx: &mut App,
     ) {
-        crate::fast::text::prepaint_text(text_layout, bounds, self.as_ref(), _window, _cx)
+        crate::fast::text::prepaint_text(text_layout, bounds, self, _window, _cx)
     }
 
     fn paint(

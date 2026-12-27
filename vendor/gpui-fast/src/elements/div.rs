@@ -816,6 +816,14 @@ pub trait InteractiveElement: Sized {
     /// Retrieve the interactivity state associated with this element
     fn interactivity(&mut self) -> &mut Interactivity;
 
+    /// Hides this element and what is in it from assistive technology, as
+    /// `aria-hidden` does on the web. It is for what only decorates, or what is
+    /// said in another way, such as the initials of somebody beside their name.
+    fn aria_hidden(mut self) -> Self {
+        self.interactivity().aria.hidden = true;
+        self
+    }
+
     /// Assign this element to a group of elements that can be styled together
     fn group(mut self, group: impl Into<SharedString>) -> Self {
         self.interactivity().group = Some(group.into());
@@ -848,6 +856,14 @@ pub trait InteractiveElement: Sized {
     /// For an element using [`Self::track_focus`], use [`FocusHandle::tab_stop`].
     fn tab_stop(mut self, tab_stop: bool) -> Self {
         self.interactivity().tab_stop = tab_stop;
+        self
+    }
+
+    /// The Tab key passes over everything in here, such as the buttons in a row
+    /// of a list that the arrow keys aren't at. After a click on one of them, it
+    /// goes on from there as always.
+    fn passes_tab(mut self, passes_tab: bool) -> Self {
+        self.interactivity().passes_tab = passes_tab;
         self
     }
 
@@ -1465,6 +1481,22 @@ pub trait StatefulInteractiveElement: InteractiveElement {
     /// focused, the claim is ignored.
     fn aria_active_descendant(mut self) -> Self {
         self.interactivity().report_active_descendant_focus = true;
+        self
+    }
+
+    /// The same for a list whose rows are drawn without knowing whether another
+    /// list is around them or how many of them are selected: the first of them
+    /// is the one that counts, and only while `list` itself has the focus.
+    fn aria_active_descendant_of(mut self, list: &FocusHandle) -> Self {
+        self.interactivity().aria.active_descendant_of = Some(list.id);
+        self
+    }
+
+    /// Tells assistive technology that this is focused, wherever the focus of
+    /// the window is. It is for what takes the keys before they get there, such
+    /// as the entry of an open menu. Of several, the last one is meant.
+    fn aria_focused(mut self) -> Self {
+        self.interactivity().aria.focused = true;
         self
     }
 
@@ -2281,6 +2313,7 @@ pub(crate) struct AriaProperties {
     pub(crate) keyshortcuts: Option<SharedString>,
     pub(crate) selected: Option<bool>,
     pub(crate) disabled: bool,
+    pub(crate) hidden: bool,
     pub(crate) expanded: Option<bool>,
     pub(crate) toggled: Option<accesskit::Toggled>,
     pub(crate) numeric_value: Option<f64>,
@@ -2297,6 +2330,8 @@ pub(crate) struct AriaProperties {
     pub(crate) column_index: Option<usize>,
     pub(crate) row_count: Option<usize>,
     pub(crate) column_count: Option<usize>,
+    pub(crate) active_descendant_of: Option<crate::FocusId>,
+    pub(crate) focused: bool,
 }
 
 /// The interactivity struct. Powers all of the general-purpose
@@ -2375,6 +2410,8 @@ pub struct Interactivity {
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
     pub(crate) tab_stop: bool,
+    /// See [`InteractiveElement::passes_tab`].
+    pub(crate) passes_tab: bool,
 
     pub(crate) a11y_action_listeners: crate::fast::interactivity::LazyVec<(
         accesskit::Action,
@@ -2555,6 +2592,14 @@ impl Interactivity {
                     .set_active_descendant(global_id.accesskit_node_id());
             }
         }
+        let list = self.aria.active_descendant_of;
+        if (self.aria.focused || list.is_some())
+            && let Some(global_id) = global_id
+            && window.a11y.is_active()
+        {
+            let list = list.filter(|_| !self.aria.focused);
+            crate::fast::a11y::stand_for(&mut window.a11y, global_id.accesskit_node_id(), list);
+        }
         window.with_optional_element_state::<InteractiveElementState, _>(
             global_id,
             |element_state, window| {
@@ -2631,15 +2676,35 @@ impl Interactivity {
                                 window,
                                 cx,
                             );
+                            let hidden =
+                                self.aria.hidden || style.visibility == Visibility::Hidden;
+                            crate::fast::said::begin_hidden(window, hidden);
                             let result = window.with_element_opacity(opacity, |window| {
                                 f(&style, scroll_offset, hitbox, window, cx)
                             });
+                            crate::fast::said::end_hidden(window, hidden);
                             (result, element_state)
                         },
                     )
                 })
             },
         )
+    }
+
+    /// What this is for assistive technology, if it was said.
+    pub fn a11y_role(&self) -> Option<accesskit::Role> {
+        self.override_role
+    }
+
+    /// Says what this is for assistive technology, as
+    /// [`StatefulInteractiveElement::role`]. It needs an element id as well.
+    pub fn set_a11y_role(&mut self, role: accesskit::Role) {
+        self.override_role = Some(role);
+    }
+
+    /// What it is called, as [`StatefulInteractiveElement::aria_label`].
+    pub fn set_a11y_label(&mut self, label: impl Into<SharedString>) {
+        self.aria.label = Some(label.into());
     }
 
     /// Whether this is something to use, going by its role. It keeps presses to itself also while
@@ -2837,6 +2902,9 @@ impl Interactivity {
                     tab_group = self.tab_index;
                 }
 
+                if self.passes_tab {
+                    window.next_frame.tab_stops.begin_passed();
+                }
                 crate::fast::hover_look::paint_all(window, |window| {
                     window.with_element_opacity(style.opacity, |window| {
                         style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
@@ -2937,6 +3005,9 @@ impl Interactivity {
                         });
                     });
                 });
+                if self.passes_tab {
+                    window.next_frame.tab_stops.end_passed();
+                }
 
                 ((), element_state)
             },
@@ -3948,6 +4019,12 @@ impl Interactivity {
         }
         if self.aria.disabled {
             node.set_disabled();
+        }
+        if self.aria.hidden {
+            node.set_hidden();
+        }
+        if let Some(live) = crate::fast::said::live(node.role()) {
+            node.set_live(live);
         }
         if let Some(expanded) = self.aria.expanded {
             node.set_expanded(expanded);

@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationElement, AnimationExt as _, App, Bounds, BoxShadow, Context, Div, ElementId, FocusHandle, Hsla, Pixels,
-    PlatformInput, Role, ScrollDelta, ScrollEvent, SharedString, Stateful, Window, canvas, div, point, px,
+    PlatformInput, Point, Role, ScrollDelta, ScrollEvent, SharedString, Stateful, Window, canvas, div, point, px,
 };
 
 use crate::{
@@ -70,16 +70,18 @@ fn come_into_view() -> impl IntoElement {
         } else {
             return;
         };
-        let event = ScrollEvent {
-            position: seen.center(),
-            delta: ScrollDelta::Pixels(point(px(0.), distance)),
-            ..Default::default()
-        };
-        window.defer(cx, move |window, cx| {
-            window.dispatch_event(PlatformInput::Scroll(event), cx);
-        });
+        scroll_by(distance, seen.center(), window, cx);
     };
     canvas(look, |_, (), _, _| {}).absolute().inset_0()
+}
+
+/// Moves what is at `position` down by `distance`, or up, as the wheel of a mouse does.
+pub(crate) fn scroll_by(distance: Pixels, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let delta = ScrollDelta::Pixels(point(px(0.), distance));
+    let event = ScrollEvent { position, delta, ..Default::default() };
+    window.defer(cx, move |window, cx| {
+        window.dispatch_event(PlatformInput::Scroll(event), cx);
+    });
 }
 
 /// The ring around something with corners of `radius`. Once, when it's new, it closes in from further away, so that people
