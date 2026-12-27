@@ -36,6 +36,24 @@ final class DockTiles: @unchecked Sendable {
 
     func bar() -> CGRect { list.map(Self.frame) ?? .zero }
 
+    /// Opens the menu that a click with the right button on one of them does.
+    func openMenu(of name: String) {
+        guard let one = one(name) else { return }
+        AXUIElementPerformAction(one, kAXShowMenuAction as CFString)
+    }
+
+    /// The menu that is open there, and what is in it.
+    func menu(of name: String) -> [(name: String, frame: CGRect)] {
+        guard let one = one(name), let menu = (Self.read(one, kAXChildrenAttribute) as? [AXUIElement])?.first else { return [] }
+        let rows = Self.read(menu, kAXChildrenAttribute) as? [AXUIElement] ?? []
+        return ([menu] + rows).map { (Self.read($0, kAXTitleAttribute) as? String ?? "-", Self.frame($0)) }
+    }
+
+    private func one(_ name: String) -> AXUIElement? {
+        guard let list, let tiles = Self.read(list, kAXChildrenAttribute) as? [AXUIElement] else { return nil }
+        return tiles.first { (Self.read($0, kAXTitleAttribute) as? String ?? "-") == name }
+    }
+
     /// Every place that is new, for a while.
     func follow(for seconds: Double, since began: @escaping @Sendable () -> Double) -> Task<[String], Never> {
         Task.detached(priority: .high) {
@@ -246,12 +264,45 @@ let toldIn = "/private/tmp/told"
         say("  tiles \(name): \(await all.value.joined(separator: "|"))")
     }
 
+    // The menu of an icon, and the one of the line between the apps and the trash, which is that of the whole bar.
+    func menusOfIcons() async {
+        for (size, larger) in [(64, nil), (64, 96)] as [(Int, Int?)] {
+            say("\n--- Menus of the Dock with icons of \(size) that grow to \(larger ?? size)")
+            tiles = await fill(size, larger: larger, names)
+            for isDark in larger == nil ? [true, false] : [true] {
+                await dark(isDark)
+                for name in tiles.all().map(\.name).filter({ ["Calendar", "Mail"].contains($0) || $0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+                    guard let one = tiles.all().first(where: { $0.name == name }) else { continue }
+                    move(to: center(one.frame))
+                    await pause(0.8)
+                    let grown = tiles.all().first { $0.name == name }!.frame
+                    // It only comes back once the menu is gone.
+                    let dock = tiles
+                    Task.detached { dock.openMenu(of: name) }
+                    await pause(1.5)
+                    say("  icon \(name) \(grown), then \(tiles.all().first { $0.name == name }!.frame), menu \(tiles.menu(of: name).map { "\($0.name) \($0.frame)" })")
+                    await photo("menu \(size) \(larger ?? size) \(isDark ? "dark" : "light") \(name.trimmingCharacters(in: .whitespaces).isEmpty ? "line" : name)", NSRect(x: up(grown).midX - 260, y: 0, width: 520, height: 420))
+                    press(53)
+                    await pause(0.6)
+                    move(to: away)
+                    await pause(0.6)
+                }
+            }
+        }
+    }
+
+    var tiles = DockTiles()
+    if wanted.contains("menus") {
+        await menusOfIcons()
+        return back.close()
+    }
+
     say("\n--- Dock as it is on a new Mac")
     await run(["defaults", "delete", "com.apple.dock"])
     await run(["killall", "cfprefsd", "Dock"])
     await pause(6)
     await run(["defaults", "read", "com.apple.dock"])
-    var tiles = DockTiles()
+    tiles = DockTiles()
     say("  bar \(tiles.bar()), icons \(tiles.all().map { "\($0.name) \($0.frame)" })")
     move(to: away)
     if let one = tiles.all().dropFirst(4).first {
@@ -407,13 +458,6 @@ let toldIn = "/private/tmp/told"
         await step("Dock icon: asks until somebody comes", at: column(one.frame), for: 6, times: every(6), wide: 200) { tell("ask") }
         await run(["killall", "Other"])
     }
-    if let line = all.first(where: { $0.name.trimmingCharacters(in: .whitespaces).isEmpty }) {
-        for type in [CGEventType.rightMouseDown, .rightMouseUp] {
-            let at = center(line.frame)
-            CGEvent(mouseEventSource: hand, mouseType: type, mouseCursorPosition: CGPoint(x: at.x, y: screen.height - at.y), mouseButton: .right)?.post(tap: .cghidEventTap)
-        }
-        await pause(1)
-        await photo("menu of the bar", NSRect(x: up(line.frame).midX - 260, y: 0, width: 520, height: 330))
-    }
+    await menusOfIcons()
     back.close()
 }
