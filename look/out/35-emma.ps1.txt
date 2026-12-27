@@ -1,0 +1,18 @@
+nothing is called Unlock the front door
+--- log
+[2m2026-12-27T12:46:28.740810Z[0m [32m INFO[0m [2mgpui_platform_windows::direct_write[0m[2m:[0m Use Segoe UI as UI font.
+[2m2026-12-27T12:46:28.753053Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Using GPU: Microsoft Basic Render Driver
+[2m2026-12-27T12:46:28.756743Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Created device with Direct3D 11.1 feature level.
+[2m2026-12-27T12:46:28.758684Z[0m [33m WARN[0m [2mgpui::fast::text[0m[2m:[0m failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: Failed to select font: Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }
+[2m2026-12-27T12:46:29.095962Z[0m [33m WARN[0m [2mhub_client::session[0m[2m:[0m old copies could not be removed [3merror[0m[2m=[0mThe system cannot find the file specified. (os error 2)
+[2m2026-12-27T12:46:29.725599Z[0m [33m WARN[0m [2mhub_video::windows::gpu[0m[2m:[0m The graphics card cannot work with video, the processor has to: No such interface supported (0x80004002)
+[2m2026-12-27T12:46:29.730762Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
+[2m2026-12-27T12:46:59.903365Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:46:59.907362Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:46:59.908313Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:46:59.909239Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:46:59.910107Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:46:59.910999Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:46:59.911925Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:46:59.912886Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+--- errors
