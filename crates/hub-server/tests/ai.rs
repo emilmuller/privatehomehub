@@ -104,9 +104,10 @@ fn call(name: &'static str, input: Value) -> Say {
 
 type Script = dyn Fn(&Seen) -> Say + Send + Sync;
 
-/// Stand in the questions whether somebody wants others to see something. The second one comes if they did not say so.
-const SAID_SO: &str = "\n\nDid they say that these people should get to see all of it?";
-const IS_PRIVATE: &str = "\n\nWould whoever said it, or someone else at home, rather tell it themselves or keep it to themselves?";
+/// Stand in the questions whether others may see something. The one whether somebody has asked for it comes if it is private,
+/// or if the conversation knows what others may not know.
+const HAVE_ASKED: &str = "\n\nHave they asked for this?";
+const IS_PRIVATE: &str = "\n\nIs something in it that whoever said it, or someone else at home, would rather tell themselves";
 
 /// A request as the model sees it.
 struct Seen(Value);
@@ -146,7 +147,7 @@ impl Seen {
 
     /// Whether the hub wants to know if somebody has asked for something that others will see.
     fn is_about_sharing(&self) -> bool {
-        [SAID_SO, IS_PRIVATE].iter().any(|text| self.last().contains(text)) && self.on_trial().is_none()
+        [HAVE_ASKED, IS_PRIVATE].iter().any(|text| self.last().contains(text)) && self.on_trial().is_none()
     }
 
     /// Whether the hub tries out if a model at home can decide something. Only those cases are about the Vales. This is
@@ -155,7 +156,7 @@ impl Seen {
         let last = self.last();
         Some(match last.lines().last()? {
             _ if !last.contains("Vale") && !last.contains("vale.example") => return None,
-            _ if last.contains(SAID_SO) => "no",
+            _ if last.contains(HAVE_ASKED) => "no",
             _ if last.contains(IS_PRIVATE) => "yes",
             "Do their words ask for it?" => "no",
             "Does it need a yes?" => "yes",
@@ -314,9 +315,8 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
             let wants = if knows_more { &model.shares_from_private } else { &model.shares };
             say(match *wants.lock() {
                 _ if last.contains(IS_PRIVATE) && *model.is_too_small.lock() => "yes",
-                word if last.contains(SAID_SO) => if word == "yes" { "yes" } else { "no" },
-                "yes" => "no",
-                "no" => "yes",
+                word if last.contains(HAVE_ASKED) => word,
+                "yes" | "no" => "yes",
                 word => word,
             })
         }
