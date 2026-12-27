@@ -549,7 +549,8 @@ impl ToAdd {
         let has_title = !title.is_empty();
         let title = if has_title { title } else { "Add a title.".to_owned() };
         let icon = match target {
-            Some(Goes::List(_)) => fitting_icon(&title, &[], None),
+            // Of several things, the first one, and not what all their words together look like.
+            Some(Goes::List(_)) => title.split(',').find_map(|one| fitting_icon(one, &[], None)),
             _ => self.details().and_then(|details| details.icon),
         };
         let icon = icon.or_else(|| self.calendar()?.details.icon.clone());
