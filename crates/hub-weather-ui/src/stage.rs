@@ -5,19 +5,23 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, Bounds, Context, DispatchPhase, Entity, EventEmitter, FocusHandle,
-    Focusable, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
-    ScrollEvent, ScrollStrategy, Task, UniformListScrollHandle, Window, canvas, div, px,
+    AnyElement, App, Bounds, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Pose, ScrollDelta, ScrollEvent,
+    ScrollStrategy, Task, UniformListScrollHandle, Window, canvas, div, px,
 };
 use hub_client::protocol::weather::{Forecast, More, Warning, WeatherHour};
-use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, high, over_photo, region, takes_steps, tools_height};
+use hub_ui::{
+    ActiveStyle, Button, Icon, Link, StyledText, high,
+    motion::{Appears, USUAL},
+    over_photo, region, takes_steps, tools_height,
+};
 use hub_views::weather::{self, Track, seconds, timestamp};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use crate::{
     every_minute, front,
     living::LivingSky,
-    look::{ASIDE_GLASS, Look, UNFOLDS},
+    look::{ASIDE_GLASS, Look},
     notes, strip, table,
     time::Time,
     week, weeks, words,
@@ -583,21 +587,26 @@ impl Render for Stage {
         );
         let front = over_photo(cx, |cx| {
             let is_laid_out = width >= 1.;
-            if has_table && is_laid_out {
+            if !is_laid_out {
+                return div();
+            }
+            // One fades into the other while the glass behind them grows or shrinks.
+            let (id, front) = if has_table {
                 let inside = width - ASIDE_GLASS.as_f32() * 2.;
-                let (id, table) = match page {
-                    Page::Weeks => ("weeks", Some(self.weeks(inside, cx))),
-                    _ => ("table", self.table(inside, cx)),
+                let table = match page {
+                    Page::Weeks => Some(self.weeks(inside, cx)),
+                    _ => self.table(inside, cx),
                 };
                 let radius = cx.style().metrics.card_radius;
                 let table = div().size_full().rounded(radius).overflow_hidden().children(table);
-                let table = table.with_animation(id, Animation::new(UNFOLDS), |this, t| this.opacity(t));
-                return div().size_full().pt(below_title).px(ASIDE_GLASS).pb(ASIDE_GLASS).child(table);
-            }
-            let front = is_laid_out.then(|| self.front(width, high, cx).unwrap_or_else(|| self.without(cx)));
-            let glass = is_laid_out.then(|| self.glass(width, has_days, cx)).flatten();
-            let top = tools_height(window, cx) + px(AROUND.0);
-            div().size_full().flex().flex_col().pt(top).children(front).children(glass)
+                ("table", div().pt(below_title).px(ASIDE_GLASS).pb(ASIDE_GLASS).child(table))
+            } else {
+                let front = self.front(width, high, cx).unwrap_or_else(|| self.without(cx));
+                let glass = self.glass(width, has_days, cx);
+                let top = tools_height(window, cx) + px(AROUND.0);
+                ("days", div().flex().flex_col().pt(top).child(front).children(glass))
+            };
+            div().size_full().child(front.size_full().appears(id).goes(Pose::AWAY, USUAL))
         });
         div()
             .id("weather-sky")

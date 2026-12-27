@@ -7,10 +7,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, Context, Entity, Subscription, Window, div};
 use hub_sky::{Glass, Shot, Sky, Weather};
 use hub_tasks::Instant;
-use hub_ui::live::{Beat, Began, DRIFTING, Good, Live};
+use hub_ui::{
+    live::{Beat, Began, DRIFTING, Good, Live},
+    motion::{Moves, USUAL},
+};
 use hub_views::weather::timestamp;
 
-use crate::look::{Look, UNFOLDS};
+use crate::look::Look;
 
 /// While it stands still, for the sun.
 const STILL: Duration = Duration::from_secs(60);
@@ -39,8 +42,8 @@ struct Shown {
     moment: f64,
     drift: [f32; 2],
     to_settle: u32,
-    /// How high the glass was when the table came or went, and for how many seconds it has been on its way since then.
-    folds: Option<(f32, f32)>,
+    /// How high the glass was when the table came or went, and for how long it has been on its way since then.
+    folds: Option<(f32, Duration)>,
 }
 
 impl LivingSky {
@@ -75,7 +78,7 @@ impl Shown {
             (self.weather, self.moment) = (look.weather, look.moment);
         }
         if self.look.has_table != look.has_table && self.look.place == look.place {
-            self.folds = self.look.glass.map(|(high, ..)| (high.as_f32(), 0.));
+            self.folds = self.look.glass.map(|(high, ..)| (high.as_f32(), Duration::ZERO));
         }
         // The weather is a little different at every moment. That may not count, or a still sky would never be done.
         let is_only_later = look.weather.looks_like(&self.look.weather)
@@ -121,10 +124,10 @@ impl Shown {
         if let Some((high, aside, round)) = self.look.glass {
             let (mut high, aside) = (high.as_f32(), aside.as_f32());
             self.folds = self.folds.filter(|_| moves).and_then(|(before, since)| {
-                let since = since + passed;
-                let far = (since / UNFOLDS.as_secs_f32()).min(1.);
-                high = before + (high - before) * (1. - (1. - far).powi(3));
-                (far < 1.).then_some((before, since))
+                let since = since + Duration::from_secs_f32(passed);
+                let share = USUAL.share(since);
+                high = before + (high - before) * share;
+                (share < 1.).then_some((before, since))
             });
             shot.glass = Glass {
                 left: aside * scale,

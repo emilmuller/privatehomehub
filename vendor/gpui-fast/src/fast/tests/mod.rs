@@ -37,6 +37,7 @@ mod press_look;
 mod retained;
 mod retained_bench;
 mod scene_order;
+mod scroll_reads;
 mod scroll_to_bottom;
 mod splice;
 mod splice_late_layout;

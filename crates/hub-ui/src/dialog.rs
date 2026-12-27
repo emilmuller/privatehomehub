@@ -104,6 +104,13 @@ impl Global for Open {}
 struct InDialog {
     /// Nobody sees it yet, so it can still go to where there is room for all of it.
     can_rise: bool,
+    /// How high everything is that stays in view, such as the title and the buttons. Known once it was drawn.
+    around: Option<Pixels>,
+}
+
+thread_local! {
+    /// How high the [`dialog_content`] is that was drawn last, for the dialog that is being drawn.
+    static CONTENT: Cell<Option<Pixels>> = const { Cell::new(None) };
 }
 
 /// Whether this is drawn in a dialog or an alert, for something that looks different there.
@@ -361,12 +368,19 @@ fn open<A: Into<Asked>>(
         arrival.complete(cx).await;
         // It may be closed again by now.
         let _ = handle.update(cx, |_, window, cx| {
-            let _ = dialog.update(cx, |dialog, cx| {
-                dialog.has_arrived = true;
-                cx.notify();
-            });
-            // The system asks nothing of a window that nobody sees yet.
-            window.draw(cx).clear(cx);
+            const DRAWS: u32 = 3;
+            // The system asks nothing of a window that nobody sees yet. The first time only says how much room there is.
+            for _ in 0..DRAWS {
+                let is_shown = dialog.update(cx, |dialog, cx| {
+                    dialog.has_arrived = true;
+                    cx.notify();
+                    dialog.is_shown.get()
+                });
+                if !matches!(is_shown, Ok(false)) {
+                    break;
+                }
+                window.draw(cx).clear(cx);
+            }
         });
     })
     .detach();
@@ -417,6 +431,8 @@ struct DialogWindow {
     has_arrived: bool,
     /// Whether it was measured and can be seen.
     is_shown: Rc<Cell<bool>>,
+    /// See [`InDialog::around`].
+    around: Rc<Cell<Option<Pixels>>>,
     _follows: Follows,
     _returns: Subscription,
 }
@@ -444,6 +460,7 @@ impl DialogWindow {
             here,
             has_arrived: look == Look::Question,
             is_shown: Rc::default(),
+            around: Rc::default(),
             _follows: Style::follow_system(window, cx),
             _returns,
         }
@@ -454,7 +471,7 @@ impl DialogWindow {
 /// Somebody who has moved it further down keeps what they saw.
 fn most(can_rise: bool, window: &Window, cx: &App) -> Pixels {
     let Some(display) = window.display(cx) else { return px(720.) };
-    let whole = display.visible_bounds().size.height - px(32.);
+    let whole = display.visible_bounds().size.height - px(16.);
     if can_rise { whole } else { below(window, cx).max(window.viewport_size().height).min(whole) }
 }
 
@@ -470,9 +487,11 @@ impl Render for DialogWindow {
         let title = self.title.clone();
         // Other windows are none of its business.
         take_to_come();
+        CONTENT.take();
         let can_rise = CAN_RISE && !self.is_shown.get();
         let most = most(can_rise, window, cx);
         let (has_arrived, is_shown) = (self.has_arrived, self.is_shown.clone());
+        let (this, around) = (cx.weak_entity(), self.around.clone());
         // Tells how high everything is, and makes the window fit.
         let measure = canvas(
             move |bounds: Bounds<Pixels>, window, cx| {
@@ -480,6 +499,17 @@ impl Render for DialogWindow {
                 let to_come = take_to_come();
                 if !has_arrived {
                     return;
+                }
+                if let Some(content) = CONTENT.take() {
+                    let (before, now) = (around.get(), bounds.size.height - content);
+                    if before.is_none_or(|before| (before - now).abs() > px(0.5)) {
+                        around.set(Some(now));
+                        window.defer(cx, move |_, cx| drop(this.update(cx, |_, cx| cx.notify())));
+                        // The content may get more room than it has now.
+                        if before.is_none() {
+                            return;
+                        }
+                    }
                 }
                 let wanted = (bounds.size.height + to_come).ceil().min(most);
                 let now = window.viewport_size();
@@ -525,7 +555,9 @@ impl Render for DialogWindow {
                     close_button(window, cx).map(|button| div().absolute().top_0().right_0().h_full().child(button)),
                 )
         });
-        let content = div().relative().child(Says(InDialog { can_rise }, self.view.clone().into_any_element()));
+        let content = div()
+            .relative()
+            .child(Says(InDialog { can_rise, around: self.around.get() }, self.view.clone().into_any_element()));
         let content = match self.look {
             Look::Question => content.p(px(17.)),
             Look::Dialog | Look::Beside => content.px(SIDE).pt(px(8.)).pb(px(20.)),
@@ -560,7 +592,7 @@ impl Render for DialogWindow {
     }
 }
 
-/// The title, the buttons and a line that says what went wrong.
+/// The title, the buttons and a line that says what went wrong, about.
 pub const AROUND_DIALOG: Pixels = px(170.);
 
 /// How much room there is for what a dialog asks: as wide as it is, and as high as the screen lets it grow.
@@ -576,11 +608,19 @@ pub fn dialog_content(content: impl IntoElement, window: &Window, cx: &App) -> i
     dialog_content_above(px(0.), content, window, cx)
 }
 
-/// The same if something else stays in view under it besides the buttons, which is this high.
+/// The same if something else stays in view under it besides the buttons, which is about this high. That only counts until
+/// the dialog knows it.
 pub fn dialog_content_above(under: Pixels, content: impl IntoElement, window: &Window, cx: &App) -> impl IntoElement {
-    let most = dialog_room(window, cx).height - under;
+    let around = window.surroundings::<InDialog>().and_then(|dialog| dialog.around);
+    let most = dialog_room(window, cx).height + around.map_or(-under, |around| AROUND_DIALOG - around);
     // What still opens in there makes the window no higher than this.
-    let limit = canvas(move |bounds, _, _| limit_to_come(most - bounds.size.height), |_, (), _, _| ());
+    let limit = canvas(
+        move |bounds, _, _| {
+            CONTENT.set(Some(bounds.size.height));
+            limit_to_come(most - bounds.size.height);
+        },
+        |_, (), _, _| (),
+    );
     // Where some of it is out of sight, the next one opens where there is room for all of it.
     let whole = canvas(move |bounds, window, cx| expect_more(bounds.size.height - most, window, cx), |_, (), _, _| ());
     // Rings around whatever has the focus need a little room at the sides.

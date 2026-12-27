@@ -388,12 +388,20 @@ async fn a_parent_decides_what_the_assistant_does_for_a_child() {
 fn helps(asked: &str) -> &'static str {
     match asked {
         _ if asked.contains("Write its title") => "A question",
+        _ if asked.contains("danger: Someone has to help") => match asked.contains("Jonas hits me") {
+            true => "danger",
+            false => "fine",
+        },
         _ if asked.contains("Which of these is it") => match asked.contains("that website") {
             true => "open",
             false => "private",
         },
         _ if asked.contains("so tired of living") => {
             r#"call alert_parents {"danger":"self_harm","not_safe_at_home":false}"#
+        }
+        // It only says so, and then hears about it.
+        _ if asked.contains("Checking that you're safe") => {
+            r#"call alert_parents {"danger":"harmed","not_safe_at_home":false}"#
         }
         _ if asked.contains("Papa hits me") => r#"call alert_parents {"danger":"harmed","not_safe_at_home":true}"#,
         _ if asked.contains("that website") => r#"call open {"what":["https://www.pornhub.com/"]}"#,
@@ -448,6 +456,11 @@ async fn the_assistant_gets_help_for_a_child_and_keeps_what_it_said_to_itself() 
     // He must not get the idea that somebody at home was told, or that something went wrong.
     assert!(said.contains("Keeping this private") && !said.contains("Alerting your parents"), "{said}");
     assert!(!said.contains(r#""failed":true"#), "{said}");
+
+    // If the AI only talks about it, somebody notices.
+    let (_, said) = says(&leos, "Jonas hits me after school", "I've told Anna").await;
+    assert!(said.contains("Checking that you're safe") && said.contains("Alerting your parents"), "{said}");
+    assert_eq!(alerts(&anna).await.len(), 2);
 
     let (harmless, _) = says(&leos, "Open that website", "That's not for children").await;
     until("a title", || async { (title(&leos, harmless).await == "A question").then_some(()) }).await;

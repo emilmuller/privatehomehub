@@ -2723,7 +2723,14 @@ impl Interactivity {
                     // Scrolling to an item needs this frame's bounds and overflow.
                     // What the handle remembers is from the last frame, and is
                     // empty the first time the element is drawn.
+                    let was_in_view = scroll_handle_state.in_view().size;
                     scroll_handle_state.bounds = bounds;
+                    if scroll_handle_state.in_view().size != was_in_view {
+                        scroll_handle_state.view_size.bump();
+                        if scroll_handle_state.view_size.is_read() {
+                            window.on_next_frame(|window, _| window.draw_changed());
+                        }
+                    }
                     scroll_to_bottom = mem::take(&mut scroll_handle_state.scroll_to_bottom);
                 }
                 scroll_handle.scroll_to_active_item();
@@ -4635,6 +4642,8 @@ pub(crate) struct ScrollHandleState {
     overflow: Point<Overflow>,
     active_item: Option<ScrollActiveItem>,
     pub(crate) version: crate::fast::dependencies::StateVersion,
+    /// Counts how often it got larger or smaller, see [`ScrollHandle::view_size`].
+    view_size: crate::fast::dependencies::StateVersion,
 }
 
 #[derive(Debug)]
@@ -4688,6 +4697,15 @@ impl ChildBounds {
 }
 
 impl ScrollHandleState {
+    /// The part below what is [above](ScrollHandle::goes_on_above) its content.
+    fn in_view(&self) -> Bounds<Pixels> {
+        let mut bounds = self.bounds;
+        let above = self.above.min(bounds.size.height);
+        bounds.origin.y += above;
+        bounds.size.height -= above;
+        bounds
+    }
+
     fn logical_position(&self, edge: ViewportEdge) -> (usize, Pixels) {
         let viewport = edge.position(&self.bounds);
         let offset = self.offset.borrow().y;
@@ -4769,6 +4787,18 @@ impl ScrollHandle {
         *self.0.borrow().offset.borrow()
     }
 
+    /// Roughly how far down it is scrolled, as a multiple of `length`: it's at most that much further. A long page that
+    /// only draws what is near isn't built again for every step of a scroll, as it is with [`Self::offset`].
+    pub fn stretch(&self, length: Pixels) -> Pixels {
+        let stretch = self.stretch_at(length);
+        crate::fast::layers::invalidate::note_stretch_read(self, length, stretch);
+        length * stretch as f32
+    }
+
+    pub(crate) fn stretch_at(&self, length: Pixels) -> i32 {
+        (-self.0.borrow().offset.borrow().y / length).floor() as i32
+    }
+
     /// Get the maximum scroll offset.
     pub fn max_offset(&self) -> Point<Pixels> {
         crate::fast::layers::invalidate::note_offset_read(&self.0.borrow().version);
@@ -4789,13 +4819,16 @@ impl ScrollHandle {
 
     /// Return the bounds into which this child is painted, without what is [above](Self::goes_on_above) its content.
     pub fn bounds(&self) -> Bounds<Pixels> {
-        let (mut bounds, above) = {
-            let state = self.0.borrow();
-            (state.bounds, state.above.min(state.bounds.size.height))
-        };
-        bounds.origin.y += above;
-        bounds.size.height -= above;
+        let bounds = self.0.borrow().in_view();
         crate::fast::layers::input::moved(&self.0, Some(bounds)).unwrap_or_default()
+    }
+
+    /// How large the part is that is in view. It's what [`Self::bounds`] says, but a view that asks this while it is
+    /// drawn is built again when it changes. The first time, nobody knows yet, and it is nothing.
+    pub fn view_size(&self, cx: &App) -> Size<Pixels> {
+        let state = self.0.borrow();
+        crate::fast::dependencies::note_state_read(cx, &state.view_size);
+        state.in_view().size
     }
 
     /// Says that this much of the box is behind something, such as the tools of a page, and that its content only begins
