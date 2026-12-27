@@ -80,6 +80,7 @@ mod online;
 pub mod open;
 mod own;
 pub mod passkeys;
+mod password_meter;
 mod people_and_groups;
 mod place_search;
 mod reference;
@@ -152,6 +153,7 @@ pub use online::{
     AskHub, Online, Step, ask_hub, follow, follow_work, online, online_aside, online_at_quit, run_with, runtime, soon,
 };
 pub use own::{copies_of, folder_of, forget_account, own_folder};
+pub use password_meter::password_meter;
 pub use people_and_groups::choose_people_and_groups;
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Opens, Reference, Spot, Ways, icon_of_kind, open_thing, open_thing_from_afar};

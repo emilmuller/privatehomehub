@@ -40,8 +40,14 @@ impl From<NoticeError> for ApiError {
 
 type Reply<T> = Result<Json<T>, ApiError>;
 
+fn is_for(notices: &Notices, me: &SignedIn, id: &str) -> Result<(), NoticeError> {
+    if notices.is_for(me, id) { Ok(()) } else { Err(NoticeError::Gone) }
+}
+
 async fn all_notices(State(notices): State<Notices>, me: SignedIn, Query(here): Query<Here>) -> Reply<Vec<Notice>> {
-    Ok(Json(notices.of(&here.asked(&me)?).await?))
+    let mut all = notices.of(&here.asked(&me)?).await?;
+    notices.keep_for(&me, &mut all);
+    Ok(Json(all))
 }
 
 async fn press(
@@ -50,6 +56,7 @@ async fn press(
     Query(here): Query<Here>,
     Body(pressed): Body<PressNotice>,
 ) -> Reply<Pressed> {
+    is_for(&notices, &me, &pressed.id)?;
     Ok(Json(notices.press(&here.asked(&me)?, &pressed).await?))
 }
 
@@ -59,6 +66,7 @@ async fn take_back(
     Query(here): Query<Here>,
     Body(back): Body<TakeBack>,
 ) -> Result<StatusCode, ApiError> {
+    is_for(&notices, &me, &back.id)?;
     notices.take_back(&here.asked(&me)?, &back).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -69,6 +77,7 @@ async fn wave_off(
     Query(here): Query<Here>,
     Body(which): Body<WaveOff>,
 ) -> Result<StatusCode, ApiError> {
+    is_for(&notices, &me, &which.id)?;
     notices.wave_off(&here.asked(&me)?, &which.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -79,6 +88,7 @@ async fn bring_back(
     Query(here): Query<Here>,
     Body(which): Body<WaveOff>,
 ) -> Result<StatusCode, ApiError> {
+    is_for(&notices, &me, &which.id)?;
     notices.bring_back(&here.asked(&me)?, &which.id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

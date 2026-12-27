@@ -16,15 +16,12 @@ bytes.workspace = true
 eventsource-stream.workspace = true
 futures.workspace = true
 jiff.workspace = true
-hub-approval.workspace = true
-hub-away.workspace = true
 hub-crypto.workspace = true
 hub-map = { workspace = true, features = ["read"] }
 hub-media.workspace = true
 hub-messenger.workspace = true
 hub-passkey.workspace = true
 hub-protocol.workspace = true
-hub-reach.workspace = true
 hub-tasks.workspace = true
 hub-tls.workspace = true
 hub-words.workspace = true
@@ -36,10 +33,12 @@ thiserror.workspace = true
 thumbhash.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+zxcvbn.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 dirs.workspace = true
 gethostname.workspace = true
+hub-away.workspace = true
 hub-release.workspace = true
 hub-service.workspace = true
 reqwest = { workspace = true, features = ["query", "rustls-no-provider", "stream"] }
@@ -48,7 +47,10 @@ tokio = { workspace = true, features = ["io-util", "rt", "sync"] }
 [target.'cfg(target_family = "wasm")'.dependencies]
 hub-disk.workspace = true
 hub-http.workspace = true
+hub-web-way.workspace = true
 tokio = { version = "1.55.0", features = ["io-util", "macros", "sync"] }
+wasm-bindgen.workspace = true
+web-sys = { workspace = true, features = ["Window"] }
 
 [dev-dependencies]
 data-encoding.workspace = true

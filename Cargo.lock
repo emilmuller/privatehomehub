@@ -1200,6 +1200,7 @@ checksum = "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
 dependencies = [
  "axum-core",
  "axum-macros",
+ "base64 0.22.1",
  "bytes",
  "form_urlencoded",
  "futures-util",
@@ -1218,8 +1219,10 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "serde_urlencoded",
+ "sha1 0.10.7",
  "sync_wrapper",
  "tokio",
+ "tokio-tungstenite 0.29.0",
  "tower",
  "tower-layer",
  "tower-service",
@@ -6879,12 +6882,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "http-range-header"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9171a2ea8a68358193d15dd5d70c1c10a2afc3e7e4c5bc92bc9f025cebd7359c"
-
-[[package]]
 name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7086,26 +7083,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hub-approval"
-version = "0.1.0"
-dependencies = [
- "argon2 0.5.3",
- "data-encoding",
- "hub-crypto",
- "hub-primitives",
- "hub-protocol",
- "hub-reach",
- "hub-tasks",
- "iroh",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "zeroize",
-]
-
-[[package]]
 name = "hub-apps"
 version = "0.1.0"
 dependencies = [
@@ -7119,6 +7096,7 @@ dependencies = [
  "hub-protocol",
  "hub-vault",
  "hub-web",
+ "hub-web-address",
  "jiff 1.1.1",
  "parking_lot 0.13.0",
  "reqwest",
@@ -7287,7 +7265,6 @@ dependencies = [
  "hub-protocol",
  "hub-reach",
  "iroh",
- "n0-future",
  "n0-watcher",
  "netwatch",
  "parking_lot 0.13.0",
@@ -7295,8 +7272,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]
@@ -7663,7 +7638,6 @@ dependencies = [
  "futures",
  "gethostname",
  "http",
- "hub-approval",
  "hub-away",
  "hub-crypto",
  "hub-disk",
@@ -7673,11 +7647,11 @@ dependencies = [
  "hub-messenger",
  "hub-passkey",
  "hub-protocol",
- "hub-reach",
  "hub-release",
  "hub-service",
  "hub-tasks",
  "hub-tls",
+ "hub-web-way",
  "hub-words",
  "image",
  "jiff 1.1.1",
@@ -7691,8 +7665,11 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "wasm-bindgen",
+ "web-sys",
  "windows 0.62.2",
  "windows-collections 0.3.2",
+ "zxcvbn",
 ]
 
 [[package]]
@@ -7958,12 +7935,10 @@ dependencies = [
  "hub-client",
  "hub-colors",
  "hub-day-ui",
- "hub-elements-ui",
  "hub-export-ui",
  "hub-extras",
  "hub-files-ui",
  "hub-find-ui",
- "hub-house-ui",
  "hub-import-ui",
  "hub-keeper",
  "hub-messages-ui",
@@ -7988,7 +7963,6 @@ dependencies = [
  "tracing-subscriber",
  "tray-icon",
  "uuid",
- "zxcvbn",
 ]
 
 [[package]]
@@ -8381,25 +8355,26 @@ name = "hub-guests"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bytes",
  "futures",
  "hub-call",
  "hub-icons",
  "hub-line",
  "hub-meet",
+ "hub-primitives",
  "hub-protocol",
- "hub-reach",
  "hub-relay",
  "hub-sockets",
  "hub-sound",
  "hub-video",
- "iroh",
- "iroh-relay",
+ "hub-web",
+ "hub-web-pages",
  "jiff 1.1.1",
  "parking_lot 0.13.0",
  "serde",
  "serde_json",
  "tokio",
- "tower-http 0.7.1",
+ "tokio-tungstenite 0.30.0",
  "tracing",
  "tracing-subscriber",
  "uuid",
@@ -8546,18 +8521,13 @@ dependencies = [
  "http-body",
  "http-body-util",
  "hub-tasks",
- "hub-tls",
  "hyper",
  "hyper-util",
- "parking_lot 0.13.0",
- "rustls",
- "rustls-pki-types",
  "serde",
  "serde_json",
  "serde_urlencoded",
  "thiserror 2.0.21",
  "tokio",
- "tokio-rustls",
  "tracing",
  "url",
 ]
@@ -9050,6 +9020,7 @@ dependencies = [
  "hub-relay",
  "hub-vault",
  "hub-web",
+ "hub-web-address",
  "jiff 1.1.1",
  "jiff-sqlx",
  "parking_lot 0.13.0",
@@ -9392,7 +9363,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
- "tokio-tungstenite",
+ "tokio-tungstenite 0.30.0",
  "tokio-util",
  "tracing",
  "url",
@@ -9589,6 +9560,7 @@ dependencies = [
  "hub-figures",
  "hub-keeper",
  "hub-release",
+ "hub-web-pages",
  "jiff 1.1.1",
  "serde_json",
  "tempfile",
@@ -9620,12 +9592,10 @@ dependencies = [
  "hub-protocol",
  "iroh",
  "iroh-relay",
- "n0-future",
  "noq-proto",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
- "web-time",
 ]
 
 [[package]]
@@ -9977,6 +9947,9 @@ dependencies = [
  "hub-vault",
  "hub-weather",
  "hub-web",
+ "hub-web-address",
+ "hub-web-pages",
+ "hub-web-way",
  "hub-wiki",
  "hyper",
  "hyper-util",
@@ -9995,6 +9968,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
+ "tokio-util",
  "tower",
  "tower-http 0.7.1",
  "tracing",
@@ -10601,6 +10575,57 @@ dependencies = [
  "sqlx",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "hub-web-address"
+version = "0.1.0"
+dependencies = [
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "hub-web-pages"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "brotli 9.1.6",
+ "bytes",
+ "data-encoding",
+ "http-body-util",
+ "hub-primitives",
+ "tar",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "hub-web-way"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "bytes",
+ "futures",
+ "hub-crypto",
+ "hub-tasks",
+ "hub-tls",
+ "js-sys",
+ "rustls",
+ "rustls-pki-types",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite 0.30.0",
+ "tokio-util",
+ "tracing",
+ "wasm-bindgen",
+ "web-sys",
+ "yamux",
 ]
 
 [[package]]
@@ -20388,6 +20413,18 @@ dependencies = [
 
 [[package]]
 name = "tokio-tungstenite"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
+dependencies = [
+ "futures-util",
+ "log",
+ "tokio",
+ "tungstenite 0.29.0",
+]
+
+[[package]]
+name = "tokio-tungstenite"
 version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "17a073bfed563fa236697a068031408a93cd9522e08abf9933ead3e73411bd71"
@@ -20395,7 +20432,7 @@ dependencies = [
  "futures-util",
  "log",
  "tokio",
- "tungstenite",
+ "tungstenite 0.30.0",
 ]
 
 [[package]]
@@ -20406,6 +20443,7 @@ checksum = "e464cf451ba96ebfc6f9b6542f17ee8b8956e33f1e40d9690624e59d7a7f8a4b"
 dependencies = [
  "bytes",
  "futures-core",
+ "futures-io",
  "futures-sink",
  "futures-util",
  "libc",
@@ -20600,19 +20638,11 @@ checksum = "08a05a66a4fdd61cbbe0a1d755ffe0ca6aba159dd4820936a0ff8a8278245b9c"
 dependencies = [
  "bitflags 2.13.2",
  "bytes",
- "futures-core",
- "futures-util",
  "http",
  "http-body",
- "http-body-util",
- "http-range-header",
- "httpdate",
- "mime",
- "mime_guess",
  "percent-encoding",
  "pin-project-lite",
  "tokio",
- "tokio-util",
  "tower-layer",
  "tower-service",
  "tracing",
@@ -20771,6 +20801,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 dependencies = [
  "core_maths",
+]
+
+[[package]]
+name = "tungstenite"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c01152af293afb9c7c2a57e4b559c5620b421f6d133261c60dd2d0cdb38e6b8"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.9.5",
+ "sha1 0.10.7",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -22893,6 +22939,21 @@ name = "y4m"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a5a4b21e1a62b67a2970e6831bc091d7b87e119e7f9791aef9702e3bef04448"
+
+[[package]]
+name = "yamux"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f4e661d6ba6f09a768e31c6f3d88f9fac596ad5d376515d598a37b62d220b34"
+dependencies = [
+ "futures",
+ "log",
+ "nohash-hasher",
+ "parking_lot 0.12.5",
+ "pin-project",
+ "static_assertions",
+ "web-time",
+]
 
 [[package]]
 name = "yasna"

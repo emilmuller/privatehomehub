@@ -8,6 +8,7 @@ mod body;
 mod error;
 mod gate;
 mod outside;
+pub mod visitors;
 
 pub use body::Body;
 pub use error::{ApiError, Result};

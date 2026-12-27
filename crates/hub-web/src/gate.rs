@@ -173,12 +173,12 @@ fn is_lasting(method: &Method, path: &str) -> bool {
         && matches!(
             parts[..],
             ["apps" | "connectors" | "packages" | "passkeys" | "plugins", ..]
-                | ["auth", "browser"]
-                | ["auth", "code" | "password", ..]
+                | ["auth", "browsers" | "code" | "password", ..]
                 | ["computers", "arriving", _, "allow"]
                 | ["emergency-access", "contacts", _]
                 | ["homes", "invitations" | "received", ..]
-                | ["hub", "away"]
+                | ["hub", "away" | "relay" | "web-address"]
+                | ["notices", "kinds"]
                 | ["people", _, "invite" | "password-link"]
         )
 }

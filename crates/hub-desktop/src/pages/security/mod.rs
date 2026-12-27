@@ -2,19 +2,18 @@
 
 mod here;
 mod passkeys;
-mod password;
 
 use gpui_kit::prelude::*;
 use hub_app::{Part, Section};
 use hub_pages_ui::pages::{SECURITY as EVERYWHERE, Security};
 use hub_ui::Icon;
 
-use self::{here::Here, passkeys::Passkeys, password::Password};
+use self::{here::Here, passkeys::Passkeys};
 
 /// The page that every device has, with what there is on a computer above it.
 pub const SECURITY: Section = Section {
     open: |_, cx| {
-        let ways_in = [cx.new(Here::new).into(), cx.new(|_| Password).into(), cx.new(Passkeys::new).into()];
+        let ways_in = [cx.new(Here::new).into(), cx.new(Passkeys::new).into()];
         cx.new(|cx| Security::new(ways_in, cx)).into()
     },
     ..EVERYWHERE

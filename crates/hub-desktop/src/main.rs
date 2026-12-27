@@ -27,7 +27,6 @@ mod shortcuts;
 mod sign_in_photo;
 mod single;
 mod start_by_itself;
-mod strength;
 mod tray;
 mod updates;
 mod welcome;
@@ -105,14 +104,6 @@ fn main() {
     app.run(move |cx| {
         hub_ui::init(cx);
         hub_app::init(cx);
-        hub_find_ui::init(cx);
-        hub_elements_ui::asks(hub_chat_ui::ask, hub_chat_ui::press, cx);
-        hub_elements_ui::draws(hub_calendar_ui::element, cx);
-        hub_elements_ui::draws(hub_files_ui::element, cx);
-        hub_elements_ui::draws(hub_house_ui::element, cx);
-        hub_elements_ui::draws(hub_attachments_ui::element, cx);
-        hub_elements_ui::attaches(hub_attachments_ui::in_form, cx);
-        hub_elements_ui::shows_photos(hub_files_ui::designed_photo, cx);
         look::init(cx);
         hub_pages_ui::init(device::this(), cx);
         sign_in_photo::init(cx);

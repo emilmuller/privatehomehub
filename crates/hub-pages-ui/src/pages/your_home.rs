@@ -4,11 +4,16 @@ use gpui_kit::{ClipboardItem, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, AskHub, HomeLocation, HomeWeather, Loaded, Part, Section, Seen, failure};
 use hub_client::{
     Error,
-    protocol::{AWAY, Audience, FromAnywhere, HubKey, RemoteAccess, StartByItself, clean_name},
+    protocol::{
+        AWAY, Audience, FromAnywhere, HubKey, RemoteAccess, StartByItself, clean_name, web_address::WebAddressSetup,
+    },
 };
 use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, on_off, page, row, smooth, wide};
 
-use super::relay::relay;
+use super::{
+    relay::relay,
+    web_address::{set_up, web_address},
+};
 use crate::device::device;
 
 pub const YOUR_HOME: Section =
@@ -42,6 +47,8 @@ pub struct YourHome {
     starts_here: Option<bool>,
     /// Who gets to the hub when they are not at home. Administrators decide that.
     from_anywhere: Loaded<RemoteAccess>,
+    /// Where browsers get to it. The same.
+    web_address: Loaded<WebAddressSetup>,
     trouble: Option<SharedString>,
 }
 
@@ -71,6 +78,12 @@ impl YourHome {
                 |this: &mut Self| &mut this.from_anywhere,
                 |session| async move { session.from_anywhere().await },
             );
+            Loaded::follow(
+                cx,
+                &[AWAY],
+                |this: &mut Self| &mut this.web_address,
+                |session| async move { session.web_address().await },
+            );
         }
         let starts_here = Self::look_here(Account::session(cx).hub().key());
         Self {
@@ -79,6 +92,7 @@ impl YourHome {
             starts: Loaded::Loading,
             starts_here,
             from_anywhere: Loaded::Loading,
+            web_address: Loaded::Loading,
             trouble: None,
         }
     }
@@ -139,7 +153,8 @@ impl YourHome {
             ))
             .when(is_in_charge && known, |this| this.child(self.weather(cx)))
             .children(self.from_anywhere.ready().map(|access| self.away_from_home(access.who, cx)))
-            .children(self.from_anywhere.ready().filter(|it| it.who.on).map(|access| self.in_browsers(access, cx)))
+            .children(self.web_address.ready().map(|setup| web_address(setup, cx)))
+            .children(self.from_anywhere.ready().map(|access| self.in_browsers(access, cx)))
             // Connected homes and guests of meetings need it as well, whether or not devices do.
             .children(self.from_anywhere.ready().map(|access| relay(&access.relay, cx)))
             .children(self.starts_automatically().map(|starts| self.starts_by_itself(starts, cx)))
@@ -160,7 +175,7 @@ impl YourHome {
         };
         let pick = on_off("from-anywhere", "Remote access", on, cx, move |on, window, cx| turn(&on, window, cx));
         row(
-            Icon::Globe.size(px(24.)).text_color(cx.style().colors.text_secondary),
+            Icon::Devices.size(px(24.)).text_color(cx.style().colors.text_secondary),
             "Remote access",
             words,
             vec![pick.into_any_element()],
@@ -171,29 +186,42 @@ impl YourHome {
 
     /// Whether people get in with a browser on any computer.
     fn in_browsers(&self, access: &RemoteAccess, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (who, page) = (access.who, access.page.clone());
+        let who = access.who;
         let turn = cx.listener(move |this, browsers: &bool, _, cx| {
             let (session, who) = (Account::session(cx), FromAnywhere { browsers: *browsers, ..who });
             this.change(async move { session.set_from_anywhere(who).await }, cx);
         });
         // Both take as much room, so that nothing moves when it is switched.
-        let at = if who.browsers { access.page_to_type() } else { "a web page from any computer" };
-        let words = format!(
-            "People in your home can sign in at {at} with a passkey, or by approving the sign-in on another device."
-        );
-        let copy = who.browsers.then(|| {
+        let at = access.page_to_type().unwrap_or("your web address");
+        let words = if access.has_page {
+            format!(
+                "People in your home can use the app in a browser at {at}. They sign in with their password, or approve \
+                 the sign-in on another device."
+            )
+        } else {
+            "This hub was built without the web app.".into()
+        };
+        let copy = access.page.clone().filter(|_| access.has_page && who.browsers).map(|page| {
             let copy = Button::new("copy-page", "Copy link").on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(page.clone()));
             });
             copy.into_any_element()
         });
-        let pick =
-            on_off("in-browsers", "Browser access", who.browsers, cx, move |on, window, cx| turn(&on, window, cx));
+        let has_address = access.page.is_some();
+        let pick = access.has_page.then(|| {
+            on_off("in-browsers", "Browser access", who.browsers, cx, move |on, window, cx| {
+                turn(&on, window, cx);
+                // Nobody gets to the page without one.
+                if on && !has_address {
+                    set_up(window, cx);
+                }
+            })
+        });
         row(
-            Icon::Globe.size(px(24.)).text_color(cx.style().colors.text_secondary),
+            Icon::Window.size(px(24.)).text_color(cx.style().colors.text_secondary),
             "Browser access",
             words,
-            copy.into_iter().chain([pick.into_any_element()]).collect(),
+            copy.into_iter().chain(pick.map(IntoElement::into_any_element)).collect(),
             false,
             cx,
         )
