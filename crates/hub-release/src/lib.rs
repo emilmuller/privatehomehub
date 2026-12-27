@@ -45,21 +45,22 @@ pub const FROM: Option<&str> = None;
 /// The system this program is built for, such as `aarch64-unknown-linux-gnu`.
 pub const TARGET: &str = env!("HUB_TARGET");
 
-/// Where new versions are, unless the hub is told otherwise.
+/// Where new versions are, unless the hub is told otherwise. `publisher.toml` names the project, and a test can name
+/// another place while it builds.
 pub const RELEASES: &str = match option_env!("HOMEHUB_RELEASES") {
     Some(place) => place,
-    None => "https://github.com/emilmuller/privatehomehub",
+    None => env!("HUB_REPOSITORY"),
 };
 
 /// Fingerprints of the keys that may sign a release. There can be two for a while, so that one can follow the other.
-/// Anyone who signs releases of their own sets `HOMEHUB_RELEASE_KEY`.
+/// Anyone who signs releases of their own writes theirs into `publisher.toml`, and a test sets `HOMEHUB_RELEASE_KEY`.
 ///
 /// A program without a version of its own was built from source. It can't tell whether a release is older than itself, so
 /// it accepts none.
 const TRUSTED: &[&str] = match (option_env!("HOMEHUB_VERSION"), option_env!("HOMEHUB_RELEASE_KEY")) {
     (None, _) => &[],
     (_, Some(key)) => &[key],
-    (_, None) => &["1a9c3626f2686449bf6e265e0bc22aa5dc3cc1c7a10a066ca2d43ea754764b3a"],
+    (_, None) => &[env!("HUB_RELEASE_KEY")],
 };
 
 /// Whether this program accepts releases at all.

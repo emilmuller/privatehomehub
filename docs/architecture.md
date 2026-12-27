@@ -250,6 +250,7 @@ flowchart LR
 | `hub-in-browser` | The app as a page, for a computer without the app |
 | `hub-homes` | Homes that are connected with this one: invitations, who can be found, and what each may see |
 | `hub-postgres` | Installs, starts and stops PostgreSQL, creates databases |
+| `hub-migrations` | Brings the tables of every feature to what this version needs, also in a home that comes from a fork |
 | `hub-vault` | Accounts, devices, passkeys, links to set up, join or recover, and the pictures people chose for themselves |
 | `hub-home` | People, entities, links between them, groups of people at home, restore points, and who changed which row |
 | `hub-blobs` | Where files are kept: main storage, second copies, archives, and what they cost |
@@ -1007,7 +1008,7 @@ The app belongs to the user who installs it, so it asks for no administrator and
 
 A new version must never cost a family anything: not their data, not their evening, and not a call to whoever set it up. So the hub gets new versions by itself, and goes back by itself when one does not work.
 
-**What a version is.** A folder with one package for each part and system, and `release.json`. That file says what is new and holds the fingerprint of every package. It is signed twice, with Ed25519 and with ML-DSA-65, so a quantum computer cannot forge it. Both keys come from one secret of 32 bytes, which only the person who publishes has, in a file. Programs know the fingerprint of the public keys (`TRUSTED` in `hub-release`) and take nothing that is not signed with them, wherever it comes from: GitHub, a website (`--updates-from`) or a memory stick. There can be two fingerprints for a while, so that one key can follow another.
+**What a version is.** A folder with one package for each part and system, and `release.json`. That file says what is new and holds the fingerprint of every package. It is signed twice, with Ed25519 and with ML-DSA-65, so a quantum computer cannot forge it. Both keys come from one secret of 32 bytes, which only the person who publishes has, in a file. Programs know the fingerprint of the public keys (`publisher.toml`, and `TRUSTED` in `hub-release`) and take nothing that is not signed with them, wherever it comes from: GitHub, a website (`--updates-from`) or a memory stick. There can be two fingerprints for a while, so that one key can follow another.
 
 **The hub.** It looks for a new version once a day, checks and unpacks it, and installs it between three and five at night, unless somebody is in a call. The owner can do it at once, or switch the nights off, under Settings, Updates.
 
@@ -1034,7 +1035,9 @@ The keeper is the one that watches, so it is never the one that is new. Its file
 
 **Publishing one.** Write what is new into `NEWS.md` and start the workflow Release on GitHub with the version, such as `0.2.0`. It builds the programs for all systems into a draft. At the same time it runs all tests (`tests.yml`, which can also be started alone), and installs and starts a hub on every system. Without a version, the same workflow only builds and tests. `scripts/release.ps1` checks that GitHub has built every file from that very commit, signs them with the release key on the computer of whoever has it, and makes the version public when told to with `-Publish`. Only then does GitHub add the tag, such as `v0.2.0`. Only a small description of the version is signed (`homehub-release describe`, then `sign`), so the key and the packages never have to be on the same computer. Versions start at 0.2.0: whatever somebody builds from source is 0.1.0, accepts no releases, and is replaced by the installer of any of them. `cargo run --bin homehub-release -- new-key <file>` makes a key. Whoever loses it cannot publish anything that the hubs out there accept, and whoever finds it can put programs on all of them.
 
-To make packages of your own, set `HOMEHUB_VERSION`, `HOMEHUB_RELEASE_KEY` (the fingerprint of your key) and, if they come from somewhere else, `HOMEHUB_RELEASES` for the build.
+**Forks.** `publisher.toml` says whose version this is: the repository that hubs get new versions from, the fingerprint of the key that has to have signed them, and the file with the release notes. A fork changes that file and nothing else, and the official version leaves it alone, so the two merge without conflicts. The workflow *Release* stops if it still names another repository, because the hubs of a fork would otherwise take the next official version. [Your own version](your-own-version.md) explains it for whoever makes one. Tests set `HOMEHUB_RELEASE_KEY` and `HOMEHUB_RELEASES` for a build instead.
+
+A home can go from one to the other and back. The installer of the other version doesn't replace a hub that has a home already. It puts the new programs next to the old ones, and the keeper tries them like any update, with a copy of the data and a way back (`install.rs` in `hub-server`). `--force` replaces them at once, for a hub that no longer starts. A database can have had migrations then that this version doesn't know. If a fork made them (`fork_` in front of the name), they only added something and are left alone. Otherwise the home was used with a newer version, and the hub says so instead of starting (`hub-migrations`).
 
 ## Files
 
