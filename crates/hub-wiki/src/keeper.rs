@@ -741,7 +741,12 @@ impl Pen<'_> {
     /// One that something can contradict.
     fn other<'d>(&self, draft: &'d Draft, other: &Other) -> Result<&'d Line> {
         let line = match other {
-            Other::Number(number) => self.line(draft, *number)?,
+            Other::Number(number) => self.line(draft, *number).map_err(|_| {
+                refused(format!(
+                    "There is no line {number} that against could mean. Name the line that says something else by all of its \
+                     words"
+                ))
+            })?,
             Other::Words(words) => self.same(draft, words).ok_or_else(|| {
                 refused(format!(
                     "No line says “{}”. In against, name the line that says something else by its number, or by all of its \
