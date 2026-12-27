@@ -128,7 +128,8 @@ impl Recoveries {
             }));
         }
         let mut waiting: Vec<Uuid> = self.circles.of(asked.person).into_iter().flat_map(|one| one.waiting).collect();
-        if !waiting.is_empty() {
+        // A child cannot confirm it.
+        if !waiting.is_empty() && !self.vault.is_child(asked.user).await? {
             waiting.sort();
             waiting.dedup();
             let (accounts, people) = (self.vault.owners().await?, self.home.people().await?);

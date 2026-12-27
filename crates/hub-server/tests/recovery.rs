@@ -345,3 +345,42 @@ async fn a_new_account_gets_into_groups_once_somebody_there_confirms_it() {
     assert_eq!(ids(&new).await, [club]);
     hub.running.stop().await.unwrap();
 }
+
+/// Somebody can be in groups before they have an account, and an administrator can make the first one for them too.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_adults_confirm_that_an_account_is_really_somebodys() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let annas = person(&anna).await;
+    let found = found(&hub).await;
+    let mias = emil.add_person("Mia").await.unwrap().id;
+    let link: HubLink = emil.invite(mias, true).await.unwrap().link.parse().unwrap();
+    let mia = found.sign_up(&link, common::form("mia", "Mia", "a unicorn")).await.unwrap();
+    let leos = emil.add_person("Leo").await.unwrap().id;
+    let surprise = anna.choose_people(Some("Surprise".into()), vec![mias, leos]).await.unwrap().id;
+    let boat = emil.choose_people(Some("Boat".into()), vec![annas, leos]).await.unwrap().id;
+
+    // Emil sees what is in his own groups anyway.
+    let link: HubLink = emil.invite(leos, false).await.unwrap().link.parse().unwrap();
+    let leo = found.sign_up(&link, common::form("leo", "Leo", "paper clips")).await.unwrap();
+    let ids = async |session: &Session| -> Vec<Uuid> {
+        session.circles().await.unwrap().into_iter().map(|circle| circle.id).collect()
+    };
+    assert_eq!(ids(&leo).await, [boat]);
+    assert_eq!(told(&anna).await, ["Leo has a new account"]);
+    assert_eq!((told(&mia).await, told(&emil).await), (vec![], vec![]));
+
+    // A child is easier to fool, and adding him again would say the same.
+    let everybody = vec![annas, mias, leos];
+    assert_eq!(refusal(mia.vouch_for(leos).await.unwrap_err()), ProblemCode::NotAllowed);
+    let adds = mia.change_circle(surprise, "Surprise".into(), everybody.clone()).await;
+    assert_eq!(refusal(adds.unwrap_err()), ProblemCode::NotAllowed);
+    // She can change the rest.
+    let changed = mia.change_circle(surprise, "Big surprise".into(), vec![annas, mias]).await.unwrap();
+    assert_eq!(changed.waiting, [leos]);
+    assert_eq!(ids(&leo).await, [boat]);
+
+    anna.change_circle(surprise, "Big surprise".into(), everybody).await.unwrap();
+    assert!(ids(&leo).await.contains(&surprise) && told(&anna).await.is_empty());
+    hub.running.stop().await.unwrap();
+}
