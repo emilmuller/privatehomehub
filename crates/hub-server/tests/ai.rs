@@ -86,6 +86,8 @@ struct Say {
     slowly: Option<Duration>,
     /// Answers with this error instead.
     error: Option<(u16, &'static str)>,
+    /// The connection breaks in the middle of the answer.
+    breaks_off: bool,
     /// The answer becomes too long when this many signs of the last call are still missing, or after the text without one.
     missing: Option<usize>,
 }
@@ -287,11 +289,15 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
     chunks.push(json!({ "choices": [{ "delta": {}, "finish_reason": reason }] }));
     chunks.push(json!({ "choices": [], "usage": { "prompt_tokens": 100, "completion_tokens": 10 } }));
     let pause = say.slowly;
+    let breaks_at = if say.breaks_off { chunks.len() / 2 } else { usize::MAX };
     let events = futures::stream::iter(chunks.into_iter().enumerate()).then(move |(number, chunk)| async move {
         if let Some(pause) = pause.filter(|_| number == 1) {
             tokio::time::sleep(pause).await;
         }
-        Ok::<_, std::convert::Infallible>(axum::response::sse::Event::default().data(chunk.to_string()))
+        match number < breaks_at {
+            true => Ok(axum::response::sse::Event::default().data(chunk.to_string())),
+            false => Err(std::io::Error::other("the connection broke")),
+        }
     });
     axum::response::sse::Sse::new(events).into_response()
 }
@@ -649,6 +655,57 @@ async fn another_model_steps_in_when_one_has_no_credit() {
     ai.say(id, "Hello once more").await.unwrap();
     let details = until(&ai, id, "a third answer", |details| who(details).len() == 3).await;
     assert_eq!(who(&details)[2], ("Away".to_owned(), None));
+    hub.running.stop().await.unwrap();
+}
+
+/// Every provider has bad days. What was asked for still happens, all of it, and nothing of it twice.
+#[tokio::test]
+async fn it_gets_a_job_done_however_often_an_answer_fails() {
+    const JOBS: usize = 5;
+    const STEPS: usize = 3;
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let requests = std::sync::atomic::AtomicUsize::new(0);
+    let model = model(&emil, 100_000, move |seen| {
+        let Some(job) =
+            seen.all().split("Do job ").nth(1).and_then(|rest| rest.split('.').next()?.parse::<usize>().ok())
+        else {
+            return say("none");
+        };
+        let done = seen.messages().iter().filter(|message| message["role"] == "tool");
+        let done = done.filter(|message| Seen::text(message).contains("row")).count();
+        let sql = format!("insert into entities (kind, name) values ('thing', 'Step {done} of job {job}')");
+        let step = json!({ "database": "home", "summary": "Doing a step", "statements": sql });
+        let right = if done < STEPS { call("change_data", step) } else { say(&format!("Job {job} is done.")) };
+        // One of them in two fails, each time in another way.
+        match requests.fetch_add(1, Ordering::SeqCst) % 11 {
+            1 => Say { error: Some((529, "Overloaded")), ..Say::default() },
+            3 | 9 => Say { breaks_off: true, ..right },
+            5 => Say { missing: Some(9), text: "I begin".into(), ..right },
+            7 => call("change_data", json!({ "database": "nowhere", "statements": 5 })),
+            10 => Say { error: Some((500, "Internal server error")), ..Say::default() },
+            _ => right,
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let mut jobs = Vec::new();
+    for job in 0..JOBS {
+        let id = new_chat(&ai).await;
+        ai.say(id, &format!("Do job {job}. It has {STEPS} steps.")).await.unwrap();
+        jobs.push(id);
+    }
+    for (job, id) in jobs.into_iter().enumerate() {
+        let details = until_idle(&ai, id).await;
+        let last = answers(&details).last().cloned().unwrap_or_default();
+        assert_eq!(last, format!("Job {job} is done."), "{details:#?}");
+    }
+    let done: Vec<String> = sqlx::query_scalar("select name from entities where kind = 'thing' order by name")
+        .fetch_all(&mut hub.home().await)
+        .await
+        .unwrap();
+    let all = (0..STEPS).flat_map(|step| (0..JOBS).map(move |job| format!("Step {step} of job {job}")));
+    assert_eq!(done, all.collect::<Vec<_>>(), "{} requests", model.seen.lock().len());
     hub.running.stop().await.unwrap();
 }
 
