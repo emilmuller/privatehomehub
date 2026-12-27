@@ -52,7 +52,7 @@ pub const WIKI: Section = Section::new("wiki", "Wiki", Icon::Book, |window, cx| 
         Create::of("New page", |window, cx| {
             WikiPages::of(window, cx).update(cx, |page, cx| page.new_page(window, cx));
         })
-        .also("write something down, save recipe, wifi password, note to remember, ny side"),
+        .also("write something down, save recipe, note to remember, ny side"),
     );
 
 const INSTRUCTIONS: Icon = Icon::Named("checklist");

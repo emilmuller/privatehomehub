@@ -19,10 +19,24 @@ pub enum Fit {
     Called,
     /// The name and what people call it have every word that matters: "how do i make the text bigger".
     Means,
+    /// Something that people call it begins with that. A single word often is about something else: "school" begins the
+    /// school calendar, and is a lot more.
+    Begun,
     /// Every word that matters is somewhere in what people call it, but not in one of the phrases.
     Touches,
     /// The same as in `Means`, but one of the words is spelled wrong.
     Misspelled,
+}
+
+impl Fit {
+    /// How good it is next to what somebody has in their hub, from 0 to 1. What the hub finds by a word gets about 0.8.
+    pub fn good(self) -> f32 {
+        match self {
+            Self::Begins | Self::Has | Self::HasWords | Self::Called => 1.0,
+            Self::Means => 0.75,
+            Self::Begun | Self::Touches | Self::Misspelled => 0.5,
+        }
+    }
 }
 
 /// Words that say nothing about what somebody looks for.
@@ -140,7 +154,9 @@ impl Typed {
             return None;
         }
         let name = search_key(name);
-        match name.find(&self.whole) {
+        // Where a word begins: "keys" are not the passkeys.
+        let mut places = name.match_indices(&self.whole).map(|(at, _)| at);
+        match places.find(|at| !name[..*at].ends_with(char::is_alphanumeric)) {
             Some(0) => return Some(Fit::Begins),
             Some(_) => return Some(Fit::Has),
             None => {}
@@ -157,23 +173,22 @@ impl Typed {
         }
         let also = search_key(also);
         let phrases: Vec<&str> = also.split(',').map(str::trim).filter(|phrase| !phrase.is_empty()).collect();
-        // One or two letters begin far too much.
-        let is_called =
-            |phrase: &&str| **phrase == *self.whole || self.whole.len() > 2 && phrase.starts_with(&self.whole);
-        if phrases.iter().any(is_called) {
+        if phrases.contains(&&*self.whole) {
             return Some(Fit::Called);
         }
+        // One or two letters begin far too much.
+        let begins = self.whole.len() > 2 && phrases.iter().any(|phrase| phrase.starts_with(&self.whole));
         let phrases: Vec<Vec<String>> = phrases.iter().map(|phrase| words(phrase).collect()).collect();
         let means = |is_same: fn(&str, &str) -> bool| match self.that_matter.as_slice() {
             [] => false,
             [word] if word.len() < 3 => false,
             // A single word has to be what it is all about. "Photo" is not for the photo of a person.
             [word] => {
-                let begins = |phrase: &Vec<String>| {
-                    let first = phrase.iter().find(|word| *word != NEW[0] && !SMALL.contains(&word.as_str()));
-                    first.is_some_and(|known| is_same(word, known))
+                let is_it = |phrase: &Vec<String>| {
+                    let mut words = phrase.iter().filter(|word| *word != NEW[0] && !SMALL.contains(&word.as_str()));
+                    words.next().is_some_and(|known| is_same(word, known)) && words.next().is_none()
                 };
-                name.iter().any(|known| is_same(word, known)) || phrases.iter().any(begins)
+                name.iter().any(|known| is_same(word, known)) || phrases.iter().any(is_it)
             }
             all => {
                 let has_all = |phrase: &[String]| {
@@ -186,6 +201,7 @@ impl Typed {
         let touches = self.that_matter.iter().all(|word| known.clone().any(|known| is_same(word, known)));
         match () {
             () if means(is_same) => Some(Fit::Means),
+            () if begins => Some(Fit::Begun),
             () if self.that_matter.len() > 1 && touches => Some(Fit::Touches),
             () if means(is_nearly_same) => Some(Fit::Misspelled),
             () => None,
@@ -245,6 +261,7 @@ mod tests {
         assert_eq!(fits("meeting new"), [Some(Fit::HasWords), None, Some(Fit::HasWords)]);
         assert_eq!(fits("me"), [Some(Fit::Has), Some(Fit::Begins), Some(Fit::Has)]);
         assert_eq!(fits("new meetings of today"), [None; 3]);
+        assert_eq!(fits("erge"), [None; 3]);
         assert_eq!(fits(""), [None; 3]);
     }
 
@@ -252,7 +269,8 @@ mod tests {
     fn people_find_it_by_what_they_call_it() {
         let text_size =
             |typed| fits(typed, "Text size", "font size, bigger text, letters too small, zoom, skriftstørrelse");
-        assert_eq!(text_size("font"), Some(Fit::Called));
+        assert_eq!(text_size("font size"), Some(Fit::Called));
+        assert_eq!(text_size("font"), Some(Fit::Begun));
         assert_eq!(text_size("Skriftstørrelse"), Some(Fit::Called));
         assert_eq!(text_size("how do i make the text bigger?"), Some(Fit::Means));
         assert_eq!(text_size("small letters"), Some(Fit::Means));
