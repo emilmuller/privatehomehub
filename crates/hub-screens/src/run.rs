@@ -906,10 +906,11 @@ async fn used(
     Ok(sqlx::query_scalar(USED).bind(looked).fetch_all(connection).await?.into_iter().collect())
 }
 
-/// How many rows were written since the beginning of the transaction.
+/// How many rows were written since the beginning of the transaction. A question to the assistant puts nothing right yet.
 async fn changed_rows(connection: &mut PgConnection) -> std::result::Result<String, Trouble> {
     const COUNT: &str =
-        "select coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)::bigint from pg_stat_xact_user_tables";
+        "select coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)::bigint from pg_stat_xact_user_tables
+         where (schemaname, relname) <> ('public', 'judgments')";
     let count: i64 = sqlx::query_scalar(COUNT).fetch_one(connection).await?;
     Ok(count.to_string())
 }

@@ -219,6 +219,7 @@ impl Account {
             tokio::spawn(tidy::run(account.clone())),
             tokio::spawn(documents::run(account.clone())),
             tokio::spawn(filing::run(account.clone())),
+            tokio::spawn(judging::run(account.clone())),
             tokio::spawn(minutes::run(account.clone())),
             tokio::spawn(served::run(account.clone(), news_of_connectors)),
         ]);
@@ -404,6 +405,15 @@ impl Account {
 
     pub fn listen(&self) -> broadcast::Receiver<AiEvent> {
         self.events.subscribe()
+    }
+
+    /// Waits as long as there is no model. Looks again now and then, because not everything that brings one says so.
+    pub async fn until_there_is_a_model(&self, every: std::time::Duration) {
+        let mut events = self.listen();
+        while self.models().is_empty() {
+            // Everybody hears when somebody has chosen one.
+            let _ = tokio::time::timeout(every, events.recv()).await;
+        }
     }
 
     /// Whether the app is open on this device.
