@@ -86,7 +86,7 @@ pub fn waits(style: &Style) -> impl IntoElement + use<> {
 impl List {
     pub fn new(cx: &mut App) -> Self {
         Self {
-            keys: ListKeys::new(cx),
+            keys: ListKeys::new("Chats", cx),
             rows: RefCell::default(),
             field: None,
             found: Vec::new(),
@@ -531,6 +531,10 @@ impl Page {
             }
             ConversationState::Working | ConversationState::Idle => None,
         };
+        let said = needs.clone().or(match chat.state {
+            ConversationState::Working => Some("Working".into()),
+            _ => is_new.then(|| "Unread".into()),
+        });
         let time = mark.is_none().then(|| {
             let at = short_time(chat.updated_at, &ZonedDateTime::now());
             div().text_caption(&style).text_color(c.text_tertiary).child(at).into_any_element()
@@ -560,6 +564,7 @@ impl Page {
             .h(high(30.))
             .px(px(10.))
             .map(|this| self.list.keys.row(this, is_here, cx))
+            .when_some(said, |this, said| this.aria_description(said))
             .when_some(needs, |this, needs| {
                 this.tooltip(move |window, cx| Tooltip::new(needs.clone()).build(window, cx))
             })

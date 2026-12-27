@@ -15,6 +15,7 @@ use jiff::tz::TimeZone;
 use crate::{
     ActiveStyle, Button, Field, Icon, Kind, StyledText,
     icon::{SizedIcon, painted},
+    only_said,
 };
 
 /// From this size on, the drawings of our own have colors.
@@ -69,8 +70,9 @@ impl Picture {
 
 /// What somebody wrote with nothing but emoji, large.
 pub fn emoji_row<'a>(all: impl IntoIterator<Item = &'a str>, size: Pixels) -> Div {
-    let all = all.into_iter().map(|emoji| Picture::as_sent(emoji).size(size));
-    div().flex().items_center().gap(size * 0.1).children(all.collect::<Vec<_>>())
+    let (all, words): (Vec<_>, Vec<_>) =
+        all.into_iter().map(|emoji| (Picture::as_sent(emoji).size(size), emoji)).unzip();
+    div().relative().flex().items_center().gap(size * 0.1).children(all).child(only_said(words.join(" ")))
 }
 
 impl Styled for Picture {
