@@ -1765,6 +1765,39 @@ mod tests {
     }
 
     #[test]
+    fn a_message_goes_out_the_way_people_changed_it() {
+        let card = |text: &str, more: &str, state: Value| {
+            let about = json!({ "state": state }).to_string();
+            let seen = alone(&format!("message_to('Kari', {text:?}, {{ {more} }})"), &about, &Task::Look).unwrap();
+            seen.looks[0]["parts"][0].clone()
+        };
+        let ways = |card: &Value| {
+            let buttons = card["parts"][1]["parts"].as_array().unwrap();
+            buttons.iter().map(|button| (button["label"].clone(), button["press"].clone())).collect::<Vec<_>>()
+        };
+        let first = card("Can you come? 😀", "", json!({}));
+        assert_eq!(first["title"], "To Kari");
+        let link = json!({ "link": "sms:?body=Can%20you%20come%3F%20%F0%9F%98%80" });
+        assert_eq!(
+            ways(&first),
+            [("Text message".into(), link), ("Copy".into(), json!({ "copy": "Can you come? 😀" }))]
+        );
+
+        let field = &first["parts"][0]["fields"][0];
+        assert_eq!(field["value"], "Can you come? 😀");
+        let changed = json!({ field["name"].as_str().unwrap(): "Come at six" });
+        let phone = "phone: '+47 00 00 02 31'";
+        let link = json!({ "link": "sms:+4700000231?body=Come%20at%20six" });
+        assert_eq!(ways(&card("Can you come? 😀", phone, changed.clone()))[0].1, link);
+        // Something else was picked since then, so the message says something else.
+        let other = ways(&card("Can Tom come?", "email: 'kari@friends.example', subject: 'Friday'", changed));
+        let link = json!({ "link": "mailto:kari@friends.example?subject=Friday&body=Can%20Tom%20come%3F" });
+        assert_eq!((other.len(), &other[0]), (2, &("Email".into(), link)));
+        let own = ways(&card("Hi", "send: text => act('tell', { text })", json!({})));
+        assert_eq!((&own[0].0, &own[0].1["run"]["with"]["text"], own.len()), (&json!("Send"), &json!("Hi"), 2));
+    }
+
+    #[test]
     fn a_program_makes_parts_and_runs_actions() {
         let looks = look(
             "const view = state => [`Hi ${me.name}`, null, [list(sql`select`.map(r => ({ title: r.name, press: 'say' })))],

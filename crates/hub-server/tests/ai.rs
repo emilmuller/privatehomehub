@@ -7908,6 +7908,47 @@ async fn an_answer_that_claims_what_was_not_done_is_noticed() {
     assert_eq!(remembered("I like cake").await, (vec!["I have saved it.".into(), "I have saved it.".into()], 1));
 }
 
+/// Something else can run together with the last piece. The AI sees what came of it, and may have nothing to add.
+#[tokio::test]
+async fn an_answer_that_is_complete_stays_as_it_is() {
+    let hub = TestHub::start().await;
+    let owner = owner(&hub).await;
+    let show = |answer: &str| {
+        ("show", json!({ "answer": answer, "title": "Tea", "code": "[text('Four minutes')]", "last": true }))
+    };
+    let model = model(&owner, 100_000, move |seen| match seen.last().as_str() {
+        // It does not repeat itself, and it cannot say that this is wrong without a word.
+        _ if seen.last_is_result() => say(""),
+        last if last.contains("nothing was changed") => say("I haven't saved it."),
+        last if last.contains("only") => Say { calls: vec![show("I have saved it.")], ..Say::default() },
+        _ => {
+            let tea = json!({ "text": "Emil likes tea", "quote": "I like tea" });
+            Say {
+                calls: vec![("remember", tea), show("I have saved it, and here is how long it takes.")],
+                ..Say::default()
+            }
+        }
+    })
+    .await;
+    let ai = owner.ai();
+    let ask = async |words: &str| {
+        let id = new_chat(&ai).await;
+        ai.say(id, words).await.unwrap();
+        let details = until_idle(&ai, id).await;
+        let is_notice = |entry: &&hub_client::protocol::ai::Entry| matches!(entry.body, EntryBody::Notice { .. });
+        (details.entries.iter().filter(is_notice).count(), answers(&details), results(&details))
+    };
+    let (notices, _, results) = ask("I like tea").await;
+    assert_eq!(notices, 0, "the hub does not ask for more");
+    assert!(results.len() == 2 && results.iter().all(|(_, failed)| !failed), "{results:?}");
+    // What stands above a piece has to be true like everything else.
+    let (notices, answers, _) = ask("I like tea, only show it").await;
+    assert_eq!((notices, answers.last().unwrap().as_str()), (1, "I haven't saved it."));
+    let asked = model.seen.lock().iter().filter(|seen| seen.to_string().contains("Your last answer was empty")).count();
+    assert_eq!(asked, 0);
+    hub.running.stop().await.unwrap();
+}
+
 /// People get an answer in the words of the app, for the way it is for them, and not one that a model made up.
 #[tokio::test]
 async fn it_looks_up_how_the_app_works() {

@@ -385,10 +385,14 @@ impl Draw<'_, '_, '_> {
         let mut drawn = Vec::new();
         for (number, button) in item.buttons.iter().enumerate() {
             let id = SharedString::from(format!("{key} button {number}"));
-            let pressed = button.clone();
+            if self.page.is_held(&id) {
+                let button = button.clone();
+                self.cx.defer_in(self.window, move |page, window, cx| page.press_now(&button, window, cx));
+            }
+            let (place, pressed) = (id.clone(), button.clone());
             let go = self.cx.listener(move |page, _, window, cx| {
                 cx.stop_propagation();
-                page.press_button(&pressed, window, cx);
+                page.press_button(&place, &pressed, window, cx);
             });
             drawn.push(match &button.icon {
                 Some(name) => Button::icon_only(id, icon(name), button.label.clone()).on_click(go),

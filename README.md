@@ -137,13 +137,19 @@ Select **New meeting** in **Messages**, or turn on **Video meeting** in a calend
 
 Meeting links open a page on your hub, so your home needs a [web address](#web-address) first.
 
+### Links to albums and files
+
+Someone without an account can open an album, a folder or a file in a browser. Select **Share**, then **Create link**, and send them the link. They can view and download everything in it, also what you add later, but not where photos were taken. Everything is encrypted on its way from your hub to their browser. The link works until you turn it off in the same place, or until a date that you choose. **Settings** > **Privacy** lists all links and how often they were opened.
+
+These links open a page on your hub, so your home needs a [web address](#web-address) first.
+
 ### Remote access
 
 To use the app away from home, open **Settings**, then **Your home**, and turn on **Remote access**. It works without changes to the router and without another account. Devices that are signed in can then connect from anywhere, and people in other places can join with an invitation. Remote access is off by default.
 
 ### Web address
 
-A web address lets people reach your hub with a browser, without the app. It's needed for browser access, meeting links and connected apps on other devices. To set one up, open **Settings**, then **Your home**, and select **Set up** next to **Web address**. There are two ways:
+A web address lets people reach your hub with a browser, without the app. It's needed for browser access, meeting links, links to albums and files, and connected apps on other devices. To set one up, open **Settings**, then **Your home**, and select **Set up** next to **Web address**. There are two ways:
 
 - **Tailscale** gives your home a free address such as `https://home.tail1234.ts.net`. You need a Tailscale account. Nothing has to be installed, and your router stays as it is.
 - **Your own**: use a domain that you own with a reverse proxy or a tunnel, such as Cloudflare Tunnel. Send visitors to port 7480 on the computer with your hub.

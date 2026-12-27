@@ -19,7 +19,7 @@ use axum::{
     routing::any,
 };
 use futures::future::BoxFuture;
-use hub_homes::{FromHome, Gave, HomeNews, Homes, HomesError, Shareable, Sharer, Thing};
+use hub_homes::{FromHome, Gave, HomeNews, Homes, HomesError, Outsider, Shareable, Sharer, Thing};
 use hub_protocol::{
     Audience,
     calendar::{Calendar, CalendarContent, CalendarDetails, EventStatus},
@@ -196,9 +196,13 @@ async fn lent(
     body: Bytes,
 ) -> std::result::Result<Response, ApiError> {
     let (id, place) = dav::one_calendar(uri.path()).ok_or_else(ApiError::not_found)?;
-    let given = calendars.homes.given(home.id, CALENDARS, &id.to_string()).await?.ok_or_else(ApiError::not_found)?;
+    let given = calendars
+        .homes
+        .given(Outsider::Home(home.id), CALENDARS, &id.to_string())
+        .await?
+        .ok_or_else(ApiError::not_found)?;
     let shelf = calendars.lent(given.by.into(), id, given.access).await?;
-    calendars.homes.gave(home.id, CALENDARS, &id.to_string(), Gave::ItsState);
+    calendars.homes.gave(Outsider::Home(home.id), CALENDARS, &id.to_string(), Gave::ItsState);
     dav::lent(shelf, given.access == Access::Edit, place, &method, &headers, &body).await
 }
 

@@ -137,7 +137,7 @@ pub fn look(
 
 /// Whom posts are for unless somebody says something else, and notes always.
 pub fn only_home() -> Reach {
-    Reach { audience: Audience::Home, homes: Vec::new() }
+    Reach::at_home(Audience::Home)
 }
 
 #[derive(Clone)]
@@ -359,7 +359,7 @@ impl Outbox {
                 online(cx, async move { session.write_note(&new).await })
             }
             None => {
-                let Reach { audience, homes } = reach;
+                let Reach { audience, homes, .. } = reach;
                 let new = NewPost { id, text, audience, photos, homes, at: None };
                 online(cx, async move { session.write_post(&new).await })
             }

@@ -77,6 +77,9 @@ pub struct LentPhoto {
     /// Another one whenever the picture is another one.
     #[serde(default)]
     picture: String,
+    /// Whether it stands for the album. If no photo does, it is the newest one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) is_cover: bool,
 }
 
 /// What kind of file something is that this version does not know.
@@ -104,6 +107,7 @@ impl LentPhoto {
             moves: file.moves,
             inside: file.inside,
             picture,
+            is_cover: false,
         }
     }
 
@@ -386,7 +390,8 @@ impl Files {
         let rows: Vec<Row> = sqlx::query_as(
             "select a.id, a.home, a.can_edit, a.name, (select count(*) from items_elsewhere where album = a.id), i.id, i.about
              from albums_elsewhere a left join lateral (
-                 select id, about from items_elsewhere where album = a.id order by place desc limit 1
+                 select id, about from items_elsewhere where album = a.id
+                 order by about -> 'is_cover' = 'true' desc nulls last, place desc limit 1
              ) i on true where a.area = $1 order by i.about ->> 'taken_at' desc nulls first, a.id",
         )
         .bind(ALBUMS)

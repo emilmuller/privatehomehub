@@ -3,6 +3,8 @@
 //! [`share`] asks who can see something, at home and in other homes. A new kind of thing needs nothing here: what the hub
 //! offers for it is what people can choose, see `hub_homes::Shareable`.
 
+mod link;
+
 use std::{collections::HashMap, time::Duration};
 
 use futures::channel::oneshot;
@@ -31,8 +33,9 @@ use crate::{
     words::ago,
 };
 
-/// What the other homes and the headings take in the dialog, below and above the list of who sees something at home.
-const BELOW: Pixels = px(210.);
+/// What the link, the other homes and the headings take in the dialog, below and above the list of who sees something at
+/// home.
+const BELOW: Pixels = px(380.);
 
 /// Something that people can share, or several things of one kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +133,7 @@ struct Share {
     says_slow: bool,
     /// What somebody has just chosen for a home, until the hub says the same.
     chosen: HashMap<Uuid, Option<Access>>,
+    link: link::Doing,
     trouble: Option<SharedString>,
 }
 
@@ -161,6 +165,7 @@ impl Share {
             is_slow: None,
             says_slow: false,
             chosen: HashMap::new(),
+            link: link::Doing::default(),
             trouble: None,
         }
     }
@@ -187,7 +192,7 @@ impl Share {
             return self.show_to(audience, cx);
         }
         (self.checked, self.trouble) = (Some(audience), None);
-        let what = self.thing.about_to(Reach { audience, homes: Vec::new() });
+        let what = self.thing.about_to(Reach::at_home(audience));
         self.look_first(what, window, cx, move |this, settled, cx| {
             // They can choose somebody else in the meantime.
             if this.checked != Some(audience) {
@@ -295,7 +300,7 @@ impl Share {
         }
         homes.push(home);
         self.chosen.insert(home, access);
-        let what = self.thing.about_to(Reach { audience, homes });
+        let what = self.thing.about_to(Reach { homes, ..Reach::at_home(audience) });
         self.look_first(what, window, cx, move |this, settled, cx| {
             // They can choose something else in the meantime.
             if this.chosen.get(&home) != Some(&access) {
@@ -346,7 +351,7 @@ impl Share {
         let more = with.filter(|with| with.shows_more && access == Some(with.access)).map(|with| with.access);
         let state = match with.filter(|_| access.is_some()) {
             Some(with) => {
-                let by = with.by.and_then(|by| HomePeople::name(by, cx));
+                let by = with.by.and_then(|by| HomePeople::who_did(by, cx));
                 Some(shared_since(by, &ago(with.since)))
             }
             None => why_not_yet(home, sharing).map(str::to_owned),
@@ -522,6 +527,7 @@ impl Render for Share {
             .flex_col()
             .gap(px(20.))
             .child(self.at_home(window, cx))
+            .children(self.by_link(cx))
             .children(self.elsewhere(cx))
             .child(
                 smooth("trouble")

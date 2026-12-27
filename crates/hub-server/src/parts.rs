@@ -106,7 +106,7 @@ impl App {
         let door = Door::new(address.clone(), &config.apps_addresses, ground.apps_address)?;
         let era = hub_backup::era(data)?;
         let relay = Relay::open(config, databases.vault.clone(), live.clone(), secrets.relay()?).await?;
-        let homes = ground.homes(about.listen.port(), &relay).await?;
+        let homes = ground.homes(about.listen.port(), &relay, address.clone()).await?;
         // What earlier versions kept outside of PostgreSQL to search in.
         let _ = tokio::fs::remove_dir_all(data.join("index")).await;
         let index = Index::new();
@@ -539,7 +539,7 @@ impl App {
 }
 
 impl Ground<'_> {
-    async fn homes(&self, port: u16, relay: &Relay) -> anyhow::Result<Homes> {
+    async fn homes(&self, port: u16, relay: &Relay, address: WebAddress) -> anyhow::Result<Homes> {
         let databases = self.databases;
         let homes = Homes::open(
             databases.homes.clone(),
@@ -549,6 +549,7 @@ impl Ground<'_> {
             self.secrets.identity()?,
             self.secrets.bridge()?,
             self.config.how_far(port, relay.chosen()),
+            address,
         );
         Ok(homes.await?)
     }
