@@ -2,14 +2,20 @@
 //! here, and are smaller than events, so that they do not crowd them.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Window, px};
+use gpui_kit::{AnyElement, App, Context, Div, Window, div, px};
 use hub_app::{Account, AskHub, can_undo, failure};
 use hub_client::{
     Session,
-    protocol::calendar::{Look, Occurrence, TouchProvided, When},
+    protocol::{
+        Person,
+        calendar::{Look, Occurrence, TouchProvided, When},
+    },
 };
-use hub_ui::{ActiveStyle, Avatar, Tick};
-use hub_views::calendar::{ahead::done, changes::place};
+use hub_ui::{ActiveStyle, Avatar, LEAST_FACE, StyledText, Tick};
+use hub_views::{
+    calendar::{ahead::done, changes::place},
+    chat::first_name,
+};
 use uuid::Uuid;
 
 use crate::{page::CalendarPage, tint::Tint};
@@ -37,11 +43,26 @@ pub fn circle(task: &Occurrence, size: f32, tint: Tint, cx: &mut Context<Calenda
     Some(circle.on_change(tick).into_any_element())
 }
 
-/// The faces of those who do it.
-pub fn faces(page: &CalendarPage, task: &Occurrence, size: f32) -> Vec<AnyElement> {
+/// Those who do it.
+fn doers<'a>(page: &'a CalendarPage, task: &'a Occurrence) -> impl Iterator<Item = &'a Person> {
     let known = |id: Uuid| page.people.iter().find(|person| person.id == id);
-    let people = task.people.iter().filter_map(|who| known(who.person));
-    people.map(|who| Avatar::new(who.name.clone()).of(who.id).size(px(size)).into_any_element()).collect()
+    task.people.iter().filter_map(move |who| known(who.person))
+}
+
+pub fn faces(page: &CalendarPage, task: &Occurrence) -> Vec<Avatar> {
+    doers(page, task).map(|who| Avatar::new(who.name.clone()).of(who.id).size(LEAST_FACE)).collect()
+}
+
+/// The same in words, for a line that is too low for a face.
+pub fn names(page: &CalendarPage, task: &Occurrence, cx: &App) -> Option<Div> {
+    let style = cx.style();
+    let names: Vec<_> = doers(page, task).map(|who| first_name(&who.name)).collect();
+    let words = match names[..] {
+        [] => return None,
+        [one] => one.to_owned(),
+        [first, ref others @ ..] => format!("{first} +{}", others.len()),
+    };
+    Some(div().flex_none().text_fine(&style).text_color(style.colors.text_secondary).child(words))
 }
 
 impl CalendarPage {

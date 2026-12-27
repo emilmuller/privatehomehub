@@ -213,9 +213,9 @@ function overview(all, planned, state) {
     return [
         plain.length > 0 && form(add_anywhere(plain), act_on(plain[0], "add", plain.length > 1 ? {} : { list: plain[0].id }), { button: "Add" }),
         busy.length > 1 && by_person(busy, today_of()),
-        now.length > 0 && list(now.map(i => row_for(i, all, { with_list: several })), { title: "Today" }),
-        next.length > 0 && list(next.map(i => row_for(i, all, { with_list: several })), { title: "Next 7 days" }),
-        after.length > 0 && list(after.map(i => row_for(i, all, { with_list: later_lists })), { title: "Later" }),
+        now.length > 0 && list(now.map(i => row_for(i, all, { with_list: several, is_overview: true })), { title: "Today" }),
+        next.length > 0 && list(next.map(i => row_for(i, all, { with_list: several, is_overview: true })), { title: "Next 7 days" }),
+        after.length > 0 && list(after.map(i => row_for(i, all, { with_list: later_lists, is_overview: true })), { title: "Later" }),
         every.length > after.length && button(`Show all ${every.length}`, set({ every_later: true })),
         who_added([...due, ...after]),
         plain.length > 0 && list(plain.map(line), { title: "Lists" }),
@@ -332,17 +332,19 @@ const DAYS = [
     field("repeat", "", { kind: "repeat", optional: true, after_done: true }),
 ];
 
-function row_for(i, all, { with_list = false, with_last = false } = {}) {
+function row_for(i, all, { with_list = false, with_last = false, is_overview = false } = {}) {
     const on = all.find(l => l.id === i.list), others = all.filter(l => is_plain(l) && l.place === i.place);
     const family = people(i.place), doer = doer_at(i.place);
     const mine = [i.who, ...(i.who ? [] : for_whom(i))].includes(doer), several = !i.done && for_whom(i).length > 1;
-    // Among those of the family, what is only on a private list is for whoever sees it.
-    const alone = with_list && is_everything && i.place === own ? me?.name : undefined;
+    // Everything among your own tasks is yours, so your portrait in front of each would say nothing. It says who else.
+    const is_yours = is_overview && is_everything, others_too = is_yours && !i.repeat && for_whom(i).filter(id => id !== doer);
     return {
-        title: i.name, person: i.person || alone, people: several && !i.person ? named(i) : [],
+        title: i.name, person: is_yours ? undefined : i.person, people: several && !i.person && !is_yours ? named(i) : [],
         text: [
             with_list && on.name, with_list && is_everything && i.place.name, i.repeat && repeat_text(i.repeat, i.first_due || i.due || today),
             several && i.repeat && how_shared(i),
+            several && others_too?.length > 0 && `With ${first_names({ ...i, people: others_too })}`,
+            is_yours && i.place !== own && !i.done && !whose(i).length && "Not assigned to anyone",
             with_last && i.last && `Last done ${in_a_sentence(day(i.last))}`,
             i.notes.split("\n")[0],
         ].filter(Boolean).join(" · "),

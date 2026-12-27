@@ -38,7 +38,7 @@ pub(crate) fn told(error: HomeError) -> ScreenError {
 
 /// Why nobody can choose who sees a page.
 pub(crate) fn fixed(origin: &Origin) -> Option<&'static str> {
-    origin.is_included.then_some("This page is included for everyone, so you can't change who sees it")
+    origin.is_included.then_some("This page is included for everyone at home, so you can't change who sees it")
 }
 
 impl Screens {

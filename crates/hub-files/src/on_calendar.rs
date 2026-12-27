@@ -100,7 +100,7 @@ impl Files {
             about: String::new(),
             kind: OptionKind::Choice { any: any.into(), choices },
         };
-        Ok(vec![option(ALBUM, "Album", "All photos", albums), option(PERSON, "With", "Everyone", people)])
+        Ok(vec![option(ALBUM, "Album", "All photos", albums), option(PERSON, "With", "Anyone", people)])
     }
 
     async fn photo_days(&self, viewer: &Viewer, asked: &Asked) -> Result<Vec<Provided>> {

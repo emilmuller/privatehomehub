@@ -220,7 +220,12 @@ impl CallWindow {
         if let Some((call, other, people, invited, waiting)) = active {
             if other != self.other {
                 set_title(other.title(), window);
-                set_corner(Sign::Face { name: other.title().to_owned().into(), person: other.face() }, window, cx);
+                let name = other.title().to_owned().into();
+                let sign = match &other.group {
+                    Some((chat, _)) => Sign::Photo { name, of: *chat },
+                    None => Sign::Face { name, person: other.person },
+                };
+                set_corner(sign, window, cx);
                 self.other = other;
             }
             (self.people, self.invited, self.waiting) = (people, invited, waiting);

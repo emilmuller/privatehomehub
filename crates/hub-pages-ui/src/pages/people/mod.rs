@@ -37,9 +37,9 @@ use hub_client::{
 use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish};
 use hub_messages_ui::{InShort, NewMeeting, Steady, can_write_to, message_group, where_people_are, write_to};
 use hub_ui::{
-    ActiveStyle, AfterClick, Avatar, Button, Edge, Field, FormGroup, Icon, Link, ListKey, ListKeys, Notice, Picked,
-    RightClickMenu, Scrolls, Side, StyledText, Tone, Tools, Turn, flyout, home_sign, open_menu, options, side,
-    side_heading, side_icon, side_title, smooth, switch, with_list,
+    ActiveStyle, AfterClick, Avatar, Button, Edge, Field, FormGroup, Icon, LEAST_FACE, Link, ListKey, ListKeys, Notice,
+    Picked, RightClickMenu, Scrolls, Side, StyledText, Tone, Tools, Turn, flyout, high, home_sign, open_menu, options,
+    side, side_heading, side_icon, side_title, smooth, switch, with_list,
 };
 use hub_views::{
     chat::first_name,
@@ -325,7 +325,9 @@ impl People {
         let mut item =
             |row: Row, id: ElementId, front: AnyElement, name: SharedString, count, cx: &mut Context<Self>| {
                 rows.push((row.clone(), name.clone()));
-                let item = self.keys.item_with(id, front, name, count, row == here, cx);
+                // Icons take as much room as faces, so that all names begin at the same place.
+                let front = div().flex().justify_center().w(LEAST_FACE).child(front);
+                let item = self.keys.item_with(id, front, name, count, row == here, cx).h(high(36.));
                 item.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     match (event.click_count(), &row) {
                         (2, Row::To(Here::Person(id))) => show(person::thing(*id, cx), cx),
@@ -343,7 +345,7 @@ impl People {
         let people: Vec<_> = people.map(|one| (one.person.clone(), one.account.is_some())).collect();
         let people = people.into_iter().map(|(Person { id, name, .. }, has_account)| {
             let name = SharedString::from(name);
-            let face = Avatar::new(name.clone()).of(id).size(px(20.)).into_any_element();
+            let face = Avatar::new(name.clone()).of(id).size(LEAST_FACE).into_any_element();
             let about = (!has_account).then(|| NO_ACCOUNT.into());
             item(Row::To(Here::Person(id)), id.into(), face, name.clone(), about, cx)
                 .on_mouse_down(MouseButton::Right, person_menu(id, name))
@@ -358,7 +360,7 @@ impl People {
         let groups: Vec<Circle> = Circles::groups(cx).cloned().collect();
         let groups = groups.into_iter().map(|group| {
             let name = SharedString::from(group.name.clone().unwrap_or_default());
-            let face = group_face(&group, px(20.), cx);
+            let face = group_face(&group, LEAST_FACE, cx);
             item(Row::To(Here::Group(group.id)), group.id.into(), face, name, None, cx)
                 .right_click_menu(move |_, _| group_menu(&group))
         });
@@ -375,7 +377,7 @@ impl People {
         let front = icon(sign, cx);
         let all_homes = item(Row::Home(None), "homes".into(), front, words.into(), None, cx);
         let named = named.into_iter().map(|(id, name)| {
-            let front = home_sign(&name, px(18.)).into_any_element();
+            let front = home_sign(&name, LEAST_FACE).into_any_element();
             item(Row::Home(Some(id)), id.into(), front, name, None, cx)
         });
         let named: Vec<_> = named.collect();

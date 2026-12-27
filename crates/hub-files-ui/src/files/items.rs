@@ -629,7 +629,9 @@ impl Explorer {
             _ => None,
         };
         let faces = match &self.here {
-            Where::Top(space) if group.is_none() => faces(*space, 40., c.pane, cx).map(IntoElement::into_any_element),
+            Where::Top(space) if group.is_none() => {
+                faces(*space, px(40.), c.pane, cx).map(IntoElement::into_any_element)
+            }
             _ => None,
         };
         let (group, picture) = group.unzip();

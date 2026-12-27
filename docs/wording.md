@@ -71,6 +71,7 @@ One thing has one name, everywhere.
 | Child account, Emergency contact, Passkey | (as they are) |
 | Managed by | Looked after by |
 | Visible to; Private; Everyone at home | Who sees it; Only you can see this, Only me; Everybody |
+| Everyone at home, Everyone in this chat, Everyone who can see it: always say who, because other homes are connected, too | Everyone, everybody |
 | Members, Contact info | Who is in it, About this person |
 | Share location | Where you are |
 | Auto-organize | What it does by itself with photos |

@@ -20,11 +20,11 @@ use crate::{
     drag::{self, Dragged, grab_in_days},
     layout::{self, Block},
     marks::marks,
-    month::{event, room_for_faces},
+    month::{event, room_for_doers},
     page::{CalendarPage, Tints},
     photos::{row, share, strip},
     pull,
-    tasks::{circle, faces},
+    tasks::{circle, names},
     words,
     world::WorldPlaces,
 };
@@ -127,7 +127,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
                             .text_color(if done { c.text_tertiary } else { c.text })
                             .children(circle(occurrence, 14., tints.of(occurrence, cx), cx))
                             .child(title.child(occurrence.title.clone()))
-                            .when(width > room_for_faces(), |this| this.children(faces(page, occurrence, 17.)))
+                            .when(width > room_for_doers(), |this| this.children(names(page, occurrence, cx)))
                     } else {
                         event("whole", page, occurrence, tint, grab, cx)
                             .flex()

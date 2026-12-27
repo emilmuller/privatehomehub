@@ -98,6 +98,7 @@ mod taskbar;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code, reason = "only Windows has such a taskbar"))]
 mod taskbar_field;
 mod tick;
+mod tools;
 mod travel;
 mod turn;
 #[cfg_attr(target_family = "wasm", path = "watch/none.rs")]
@@ -152,7 +153,7 @@ pub use form::{
     form_words, is_in_group,
 };
 pub use frame::{
-    Edge, KnownSides, Side, Toolbar, Tools, WindowMenu, drag_area, forget_window, list_title, on_page, page_bounds,
+    Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, list_title, on_page, page_bounds,
     page_width, screen, screen_behind, set_corner, set_rail, set_tabs, show_window_menu, side, side_heading, side_icon,
     side_item, side_item_with, side_title, side_width, side_widths, status_bar, to_go_to, tools_height, up_and_down,
     window_menu_button, with_title_sign,
@@ -199,7 +200,8 @@ pub use parts::{
 pub use passing::passing;
 pub use peek::{Close, Peek};
 pub use people::{
-    Avatar, Changeable, GROUP, LEAST_FACE, ORGANIZATION, Portrait, Profile, colors_of, emoji_face, home_sign, together,
+    Avatar, Changeable, GROUP, LEAST_FACE, ORGANIZATION, Portrait, Profile, colors_of, emoji_face, group_tile,
+    has_room_for_two, home_sign, together,
 };
 pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
@@ -225,6 +227,7 @@ pub use taskbar::{
 };
 pub use taskbar_field::{FieldDeed, FieldLook, TaskbarField};
 pub use tick::Tick;
+pub use tools::Tools;
 pub use travel::{Travels, travels};
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;

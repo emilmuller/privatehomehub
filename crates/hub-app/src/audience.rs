@@ -93,7 +93,7 @@ pub fn name_of_chosen(chosen: &Chosen, cx: &App) -> SharedString {
 
 /// Who is in a group, as faces next to its name. Each lies a little over the one before, with a line around it in the
 /// color of what is `behind`. There are none for everyone, or for only one person.
-pub fn faces(audience: Audience, size: f32, behind: Hsla, cx: &App) -> Option<impl IntoElement + use<>> {
+pub fn faces(audience: Audience, size: Pixels, behind: Hsla, cx: &App) -> Option<impl IntoElement + use<>> {
     let Audience::Circle(id) = audience else { return None };
     let circle = Circles::get(id, cx)?;
     let who = SharedString::from(everyone(cx).members(circle));
@@ -106,22 +106,21 @@ pub fn faces(audience: Audience, size: f32, behind: Hsla, cx: &App) -> Option<im
 pub(crate) fn faces_of(
     is_one: &dyn Fn(Uuid) -> bool,
     count: usize,
-    size: f32,
+    size: Pixels,
     behind: Hsla,
     cx: &App,
 ) -> Vec<AnyElement> {
     const MOST: usize = 4;
     let style = cx.style();
     let all = HomePeople::with_account(cx).iter().filter(|(id, _)| is_one(*id));
-    let line = (size / 14.).clamp(1., 2.);
     let faces = all.take(MOST).enumerate().map(|(index, (id, name))| {
         div()
             .flex_none()
-            .when(index > 0, |this| this.ml(px(-size * 0.3)))
-            .p(px(line))
+            .when(index > 0, |this| this.ml(size * -0.3))
+            .p(px(2.))
             .rounded_full()
             .bg(behind)
-            .child(Avatar::new(name.clone()).of(*id).size(px(size)))
+            .child(Avatar::new(name.clone()).of(*id).size(size))
             .into_any_element()
     });
     let more = count.checked_sub(MOST).filter(|count| *count > 0).map(|count| {
@@ -135,7 +134,7 @@ pub fn seen_by_icon(audience: Audience) -> Icon {
     Icon::Named(icon(audience))
 }
 
-/// The same in a list, where people look for a group by its picture.
+/// The same in a list, where people look for a group by its picture. In a small one that is its emoji, or an icon.
 pub fn seen_by_picture(audience: Audience, size: Pixels, cx: &App) -> AnyElement {
     match audience {
         Audience::Circle(id) if let Some(circle) = Circles::get(id, cx) => group_face(circle, size, cx),
