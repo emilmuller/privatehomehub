@@ -23,7 +23,7 @@ use hub_client::{
 use hub_files_ui::{Attach, AttachFrom, attach_menu_with, choose_to_attach};
 use hub_ui::{
     ActiveStyle, Button, EmojiPicker, Icon, Picked, PickedEmoji, Reachable, SendButton, Sends, StyledText, flyout,
-    for_screen, go_on_with, writing_bar, writing_field, writing_height, writing_line, writing_tool,
+    for_screen, go_on_with, smooth, writing_bar, writing_field, writing_height, writing_line, writing_tool,
 };
 use speaking::{Speaking, Voice};
 use uuid::Uuid;
@@ -628,10 +628,10 @@ impl Render for Composer {
                     cx.stop_propagation();
                 }
             }))
-            .children(self.about(cx))
-            .when(!files.is_empty(), |this| {
-                this.child(div().flex().flex_wrap().gap(px(8.)).pt(px(8.)).px(px(8.)).children(files))
-            })
+            .child(smooth("about").children(self.about(cx)))
+            .child(smooth("files").children(
+                (!files.is_empty()).then(|| div().flex().flex_wrap().gap(px(8.)).pt(px(8.)).px(px(8.)).children(files)),
+            ))
             .child(line);
         writing_bar(before, field, self.send_button(cx))
     }

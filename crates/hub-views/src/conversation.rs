@@ -377,6 +377,8 @@ pub enum StepKind {
     ToDos,
     /// The steps of a long job.
     Plan,
+    /// What became of earlier changes.
+    Undo,
     #[default]
     Other,
 }
@@ -802,9 +804,14 @@ impl Talk {
         all
     }
 
-    /// The steps of the job that it is at, as they are now.
+    /// The steps of the job that it is at, as they are now. Once all of them are done, the next message begins something else,
+    /// also while it is still on its way.
     pub fn plan(&self) -> Option<&Arc<WorkPlan>> {
-        self.plan.as_ref()
+        let is_step = |piece: &&Piece| matches!(piece, Piece::Call { kind: StepKind::Plan, .. });
+        let since = || self.pieces.iter().rev().take_while(move |piece| !is_step(piece));
+        let is_on_its_way = !self.sending.is_empty() || !self.queued.is_empty();
+        let is_over = || is_on_its_way || since().any(|piece| matches!(piece, Piece::Person(_)));
+        self.plan.as_ref().filter(|plan| !plan.is_done() || !is_over())
     }
 
     /// Everything that the AI did to files so far.
@@ -1152,6 +1159,9 @@ impl Talk {
                         () if text.starts_with("Task “") => StepKind::Time,
                         () if text.starts_with("Helper “") => StepKind::Helper,
                         () if text.starts_with("New email from ") => StepKind::Mail,
+                        () if text.starts_with("Message from “") => StepKind::Chats,
+                        () if text.starts_with("The plan ") => StepKind::Plan,
+                        () if text.ends_with("changes undone") || text.starts_with("Changes ") => StepKind::Undo,
                         () => StepKind::Computer,
                     };
                     // What a helper did belongs to the answer that is based on its report.
@@ -1489,8 +1499,13 @@ fn readable(input: &Value) -> String {
 
 impl StepKind {
     fn of(tool: &str, input: &Value) -> Self {
+        Self::named(tool, input["what"][0].as_str().unwrap_or_default())
+    }
+
+    /// Of a step with this tool, which opened `place` if it opens something.
+    pub fn named(tool: &str, place: &str) -> Self {
         match tool {
-            "open" => Self::of_place(input["what"][0].as_str().unwrap_or_default()),
+            "open" => Self::of_place(place),
             "agenda" | "save_event" | "delete_event" | "use_calendars" => Self::Calendar,
             "describe_data" | "query" | "change_data" | "run_script" => Self::Data,
             "search_web" => Self::Web,

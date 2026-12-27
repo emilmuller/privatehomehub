@@ -18,8 +18,10 @@ use windows::{
                 ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW,
                 SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
             },
-            DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, LookupAccountNameW,
-            OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SID_NAME_USE,
+            DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, GetTokenInformation,
+            LookupAccountNameW, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+            PSID, SID_NAME_USE, SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER,
+            TokenOwner, TokenUser,
         },
         System::{
             Com::CoTaskMemFree,
@@ -27,7 +29,7 @@ use windows::{
                 ChangeServiceConfigW, ENUM_SERVICE_TYPE, SC_HANDLE, SERVICE_AUTO_START, SERVICE_DEMAND_START,
                 SERVICE_ERROR, SERVICE_NO_CHANGE, SetServiceObjectSecurity,
             },
-            Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject},
+            Threading::{GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcessToken, WaitForSingleObject},
         },
         UI::{
             Shell::{
@@ -37,7 +39,7 @@ use windows::{
             WindowsAndMessaging::SW_HIDE,
         },
     },
-    core::{GUID, HSTRING, PCWSTR, PWSTR, w},
+    core::{GUID, HSTRING, Owned, PCWSTR, PWSTR, w},
 };
 use windows_registry::LOCAL_MACHINE;
 use windows_service::{
@@ -102,6 +104,26 @@ pub fn is_administrator() -> bool {
     unsafe {
         IsUserAnAdmin().as_bool()
     }
+}
+
+/// From now on, what this program creates belongs to the account that it runs in. If an administrator started it, Windows
+/// would otherwise give it to all administrators together. So whoever does the work of the installed hub must not do this:
+/// a person would then own a part of what only the hub may read.
+pub fn own_what_it_creates() -> io::Result<()> {
+    // Who it is, and after that their number, which has up to 68 bytes. Windows wants it to be aligned.
+    let mut who = [0u64; 12];
+    let mut token = HANDLE::default();
+    // SAFETY: Windows writes no more into `who` than its size, and the number is in there until the end of this function.
+    #[allow(unsafe_code)]
+    unsafe {
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_DEFAULT, &mut token)?;
+        let token = Owned::new(token);
+        let room = size_of_val(&who) as u32;
+        GetTokenInformation(*token, TokenUser, Some(who.as_mut_ptr().cast()), room, &mut 0)?;
+        let owner = TOKEN_OWNER { Owner: (*who.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+        SetTokenInformation(*token, TokenOwner, (&raw const owner).cast(), size_of_val(&owner) as u32)?;
+    }
+    Ok(())
 }
 
 /// Everybody may ask this.
@@ -501,5 +523,20 @@ impl Drop for Elevated {
         // SAFETY: nobody else has it.
         #[allow(unsafe_code)]
         let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_an_administrator_creates_belongs_to_them_alone() {
+        own_what_it_creates().unwrap();
+        let folder = std::env::temp_dir().join(format!("homehub-owner-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let (found, me) = (owner(&folder), sid(&std::env::var("USERNAME").unwrap()));
+        fs::remove_dir(&folder).unwrap();
+        assert_eq!(found.unwrap(), me.unwrap());
     }
 }

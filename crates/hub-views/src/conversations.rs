@@ -92,6 +92,18 @@ impl<'a> Conversations<'a> {
         first(ConversationState::Waiting).or_else(|| first(ConversationState::Working))
     }
 
+    /// In how many of them something goes on. A chat and its helpers are one.
+    pub fn at_work(self) -> usize {
+        let is_busy = |one: &&Conversation| {
+            matches!(one.state, ConversationState::Working | ConversationState::Waiting) && !one.archived
+        };
+        let whole = |one: &Conversation| match one.kind {
+            ConversationKind::Helper => one.parent.unwrap_or(one.id),
+            _ => one.id,
+        };
+        self.all.iter().filter(is_busy).map(whole).collect::<HashSet<_>>().len()
+    }
+
     /// The chats with a question or an answer that nobody has seen, newest first.
     pub fn waiting(self) -> impl Iterator<Item = &'a Conversation> {
         self.all.iter().filter(move |chat| {

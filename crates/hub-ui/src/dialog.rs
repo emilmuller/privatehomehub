@@ -29,7 +29,7 @@ use crate::{
     style::wide,
     taskbar::share_taskbar_group,
     turn::Arrival,
-    window::{close_button, number_of, set_size},
+    window::{CAN_RISE, close_button, number_of, set_size_and_rise},
     window_icon::share_icon,
     window_options,
 };
@@ -88,6 +88,12 @@ struct Titles(HashMap<WindowId, SharedString>);
 
 impl Global for Titles {}
 
+/// The window that each dialog belongs to.
+#[derive(Default)]
+struct Behind(HashMap<WindowId, AnyWindowHandle>);
+
+impl Global for Behind {}
+
 /// The dialogs that are open, and by its key each of which there is one.
 #[derive(Default)]
 struct Open(Vec<AnyWindowHandle>, HashMap<SharedString, AnyWindowHandle>);
@@ -95,7 +101,17 @@ struct Open(Vec<AnyWindowHandle>, HashMap<SharedString, AnyWindowHandle>);
 impl Global for Open {}
 
 #[derive(Clone, PartialEq)]
-struct InDialog;
+struct InDialog {
+    /// Nobody sees it yet, so it can still go to where there is room for all of it.
+    can_rise: bool,
+    /// How high everything is that stays in view, such as the title and the buttons. Known once it was drawn.
+    around: Option<Pixels>,
+}
+
+thread_local! {
+    /// How high the [`dialog_content`] is that was drawn last, for the dialog that is being drawn.
+    static CONTENT: Cell<Option<Pixels>> = const { Cell::new(None) };
+}
 
 /// Whether this is drawn in a dialog or an alert, for something that looks different there.
 pub(crate) fn is_in_dialog(window: &Window) -> bool {
@@ -299,8 +315,9 @@ fn open<A: Into<Asked>>(
         origin.x = origin.x.min(screen.right() - width).max(screen.left());
         origin.y = origin.y.min(screen.bottom() - height).max(screen.top());
     }
-    let behind = (look != Look::Beside).then(|| window.window_handle());
-    let (from, number) = (window.window_handle().window_id(), number_of(window));
+    let belongs_to = window.window_handle();
+    let behind = (look != Look::Beside).then_some(belongs_to);
+    let (from, number) = (belongs_to.window_id(), number_of(window));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
         titlebar: Some(TitlebarOptions {
@@ -332,6 +349,12 @@ fn open<A: Into<Asked>>(
             if let Some(behind) = behind {
                 holds_up(behind, cx);
             }
+            let id = window.window_handle().window_id();
+            cx.default_global::<Behind>().0.insert(id, belongs_to);
+            cx.on_release(move |_, cx| {
+                cx.default_global::<Behind>().0.remove(&id);
+            })
+            .detach();
             DialogWindow::new(title, look, view, focus, window, cx)
         })
     });
@@ -345,12 +368,19 @@ fn open<A: Into<Asked>>(
         arrival.complete(cx).await;
         // It may be closed again by now.
         let _ = handle.update(cx, |_, window, cx| {
-            let _ = dialog.update(cx, |dialog, cx| {
-                dialog.has_arrived = true;
-                cx.notify();
-            });
-            // The system asks nothing of a window that nobody sees yet.
-            window.draw(cx).clear(cx);
+            const DRAWS: u32 = 3;
+            // The system asks nothing of a window that nobody sees yet. The first time only says how much room there is.
+            for _ in 0..DRAWS {
+                let is_shown = dialog.update(cx, |dialog, cx| {
+                    dialog.has_arrived = true;
+                    cx.notify();
+                    dialog.is_shown.get()
+                });
+                if !matches!(is_shown, Ok(false)) {
+                    break;
+                }
+                window.draw(cx).clear(cx);
+            }
         });
     })
     .detach();
@@ -359,6 +389,29 @@ fn open<A: Into<Asked>>(
 /// Closes the dialog that this is the window of.
 pub fn close_dialog(window: &mut Window, _: &mut App) {
     window.remove_window();
+}
+
+/// Closes the dialog that this is the window of, and goes on in the window that it belongs to, such as with the next dialog.
+///
+/// The next one can't belong to this one, because on Windows both would close then.
+pub fn close_dialog_then(window: &mut Window, cx: &mut App, next: impl FnOnce(&mut Window, &mut App) + 'static) {
+    /// How often it looks, for a second at most. By then, somebody has gone to another app.
+    const LOOKS: u32 = 50;
+    let behind = cx.default_global::<Behind>().0.get(&window.window_handle().window_id()).copied();
+    window.remove_window();
+    let Some(behind) = behind else { return };
+    cx.spawn(async move |cx| {
+        // A dialog belongs to whatever is in front when it opens, and the system takes a moment to change that.
+        for _ in 0..LOOKS {
+            if !matches!(behind.update(cx, |_, window, _| window.is_window_active()), Ok(false)) {
+                break;
+            }
+            cx.background_executor().timer(Duration::from_millis(20)).await;
+        }
+        // It may be closed by now.
+        let _ = behind.update(cx, |_, window, cx| next(window, cx));
+    })
+    .detach();
 }
 
 /// Closes all of them, because whoever they are for has left.
@@ -378,6 +431,8 @@ struct DialogWindow {
     has_arrived: bool,
     /// Whether it was measured and can be seen.
     is_shown: Rc<Cell<bool>>,
+    /// See [`InDialog::around`].
+    around: Rc<Cell<Option<Pixels>>>,
     _follows: Follows,
     _returns: Subscription,
 }
@@ -405,19 +460,25 @@ impl DialogWindow {
             here,
             has_arrived: look == Look::Question,
             is_shown: Rc::default(),
+            around: Rc::default(),
             _follows: Style::follow_system(window, cx),
             _returns,
         }
     }
 }
 
-/// How high it can get. It stays where it is, so it only grows as far as the screen goes below it. Somebody who has moved it
-/// further down keeps what they saw.
-fn most(window: &Window, cx: &App) -> Pixels {
+/// How high it can get. It stays where it is once somebody sees it, so it only grows as far as the screen goes below it.
+/// Somebody who has moved it further down keeps what they saw.
+fn most(can_rise: bool, window: &Window, cx: &App) -> Pixels {
     let Some(display) = window.display(cx) else { return px(720.) };
-    let screen = display.visible_bounds();
-    let below = screen.bottom() - px(8.) - window.bounds().top();
-    below.max(window.viewport_size().height).min(screen.size.height - px(32.))
+    let whole = display.visible_bounds().size.height - px(16.);
+    if can_rise { whole } else { below(window, cx).max(window.viewport_size().height).min(whole) }
+}
+
+/// How high it can get where it is.
+fn below(window: &Window, cx: &App) -> Pixels {
+    let bottom = window.display(cx).map(|display| display.visible_bounds().bottom());
+    bottom.map_or(px(720.), |bottom| bottom - px(8.) - window.bounds().top())
 }
 
 impl Render for DialogWindow {
@@ -426,8 +487,11 @@ impl Render for DialogWindow {
         let title = self.title.clone();
         // Other windows are none of its business.
         take_to_come();
-        let most = most(window, cx);
+        CONTENT.take();
+        let can_rise = CAN_RISE && !self.is_shown.get();
+        let most = most(can_rise, window, cx);
         let (has_arrived, is_shown) = (self.has_arrived, self.is_shown.clone());
+        let (this, around) = (cx.weak_entity(), self.around.clone());
         // Tells how high everything is, and makes the window fit.
         let measure = canvas(
             move |bounds: Bounds<Pixels>, window, cx| {
@@ -435,6 +499,17 @@ impl Render for DialogWindow {
                 let to_come = take_to_come();
                 if !has_arrived {
                     return;
+                }
+                if let Some(content) = CONTENT.take() {
+                    let (before, now) = (around.get(), bounds.size.height - content);
+                    if before.is_none_or(|before| (before - now).abs() > px(0.5)) {
+                        around.set(Some(now));
+                        window.defer(cx, move |_, cx| drop(this.update(cx, |_, cx| cx.notify())));
+                        // The content may get more room than it has now.
+                        if before.is_none() {
+                            return;
+                        }
+                    }
                 }
                 let wanted = (bounds.size.height + to_come).ceil().min(most);
                 let now = window.viewport_size();
@@ -444,7 +519,10 @@ impl Render for DialogWindow {
                     let heights = &mut cx.default_global::<Heights>().0;
                     let height = heights.entry(title).or_insert(Height { now: wanted, most: wanted });
                     *height = Height { now: wanted, most: height.most.max(wanted) };
-                    window.defer(cx, move |window, cx| set_size(size(now.width, wanted), window, cx));
+                    window.defer(cx, move |window, cx| {
+                        let up = if can_rise { wanted - below(window, cx) } else { px(0.) };
+                        set_size_and_rise(size(now.width, wanted), up.max(px(0.)), window, cx);
+                    });
                 }
                 if !is_shown.replace(true) {
                     window.defer(cx, |window, _| window.activate_window());
@@ -477,7 +555,9 @@ impl Render for DialogWindow {
                     close_button(window, cx).map(|button| div().absolute().top_0().right_0().h_full().child(button)),
                 )
         });
-        let content = div().relative().child(Says(InDialog, self.view.clone().into_any_element()));
+        let content = div()
+            .relative()
+            .child(Says(InDialog { can_rise, around: self.around.get() }, self.view.clone().into_any_element()));
         let content = match self.look {
             Look::Question => content.p(px(17.)),
             Look::Dialog | Look::Beside => content.px(SIDE).pt(px(8.)).pb(px(20.)),
@@ -512,12 +592,13 @@ impl Render for DialogWindow {
     }
 }
 
-/// The title, the buttons and a line that says what went wrong.
+/// The title, the buttons and a line that says what went wrong, about.
 pub const AROUND_DIALOG: Pixels = px(170.);
 
 /// How much room there is for what a dialog asks: as wide as it is, and as high as the screen lets it grow.
 pub fn dialog_room(window: &Window, cx: &App) -> Size<Pixels> {
-    let height = most(window, cx) - AROUND_DIALOG;
+    let can_rise = window.surroundings::<InDialog>().is_some_and(|dialog| dialog.can_rise);
+    let height = most(can_rise, window, cx) - AROUND_DIALOG;
     let line = if HAS_LINE { px(1.) } else { px(0.) };
     size(window.viewport_size().width - (SIDE + line) * 2., height)
 }
@@ -527,11 +608,19 @@ pub fn dialog_content(content: impl IntoElement, window: &Window, cx: &App) -> i
     dialog_content_above(px(0.), content, window, cx)
 }
 
-/// The same if something else stays in view under it besides the buttons, which is this high.
+/// The same if something else stays in view under it besides the buttons, which is about this high. That only counts until
+/// the dialog knows it.
 pub fn dialog_content_above(under: Pixels, content: impl IntoElement, window: &Window, cx: &App) -> impl IntoElement {
-    let most = dialog_room(window, cx).height - under;
+    let around = window.surroundings::<InDialog>().and_then(|dialog| dialog.around);
+    let most = dialog_room(window, cx).height + around.map_or(-under, |around| AROUND_DIALOG - around);
     // What still opens in there makes the window no higher than this.
-    let limit = canvas(move |bounds, _, _| limit_to_come(most - bounds.size.height), |_, (), _, _| ());
+    let limit = canvas(
+        move |bounds, _, _| {
+            CONTENT.set(Some(bounds.size.height));
+            limit_to_come(most - bounds.size.height);
+        },
+        |_, (), _, _| (),
+    );
     // Where some of it is out of sight, the next one opens where there is room for all of it.
     let whole = canvas(move |bounds, window, cx| expect_more(bounds.size.height - most, window, cx), |_, (), _, _| ());
     // Rings around whatever has the focus need a little room at the sides.

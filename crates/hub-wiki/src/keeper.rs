@@ -52,6 +52,14 @@ pub enum Place {
     Under(String),
 }
 
+/// Another line of the page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Other {
+    Number(u32),
+    /// What it says. A line that is new in the same go has no number yet that anyone could know.
+    Words(String),
+}
+
 /// One change to one line.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
@@ -63,7 +71,7 @@ pub enum Step {
         gap: bool,
         cites: Vec<Cite>,
         /// The line that says something else. A person decides then.
-        against: Option<u32>,
+        against: Option<Other>,
         check_on: Option<Date>,
     },
     Replace {
@@ -569,7 +577,7 @@ impl Pen<'_> {
                     return Ok(None);
                 }
                 self.behind.insert(at.clone(), place.clone());
-                let against = against.map(|number| self.line(draft, number)).transpose()?.map(|line| line.id);
+                let against = against.as_ref().map(|other| self.other(draft, other)).transpose()?.map(|line| line.id);
                 let line = self.new_line(draft, text, cites, None)?;
                 let line = NewLine { gap: *gap, against, check_on: *check_on, ..line };
                 Ok(Some(draft.add(place, line).await?))
@@ -579,7 +587,7 @@ impl Pen<'_> {
                 if heading(text).is_none() && self.is_theirs(self.line(draft, *number)?, cites) =>
             {
                 let by = self.line(draft, *number)?.by_name.clone();
-                let (at, against) = (Place::Behind(*number), Some(*number));
+                let (at, against) = (Place::Behind(*number), Some(Other::Number(*number)));
                 let (text, cites, check_on) = (text.clone(), cites.clone(), *check_on);
                 let add = Step::Add { at, text, gap: false, cites, against, check_on };
                 let added = Box::pin(self.step(draft, &add)).await?;
@@ -728,6 +736,28 @@ impl Pen<'_> {
         let line = draft.lines.iter().find(|line| line.number == number as i32 && !line.about);
         let line = line.filter(|line| self.is_visible(line) || draft.is_new(line));
         line.ok_or_else(|| refused(format!("There is no line {number} any more. Read the page again")))
+    }
+
+    /// One that something can contradict.
+    fn other<'d>(&self, draft: &'d Draft, other: &Other) -> Result<&'d Line> {
+        let line = match other {
+            Other::Number(number) => self.line(draft, *number)?,
+            Other::Words(words) => self.same(draft, words).ok_or_else(|| {
+                refused(format!(
+                    "No line says “{}”. In against, name the line that says something else by its number, or by all of its \
+                     words",
+                    begin(words)
+                ))
+            })?,
+        };
+        match heading(&line.text) {
+            None => Ok(line),
+            Some(_) => Err(refused(format!(
+                "Line {} is only the heading “{}”. In against, name the line under it that says something else",
+                line.number,
+                begin(&line.text)
+            ))),
+        }
     }
 
     /// One that the keeper may change.
@@ -1048,7 +1078,7 @@ fn line_by_line(steps: Vec<Step>) -> Vec<Step> {
                         text: line.text,
                         gap: if n == 0 { gap } else { line.gap },
                         cites: cites.clone(),
-                        against,
+                        against: against.clone(),
                         check_on,
                     });
                 }

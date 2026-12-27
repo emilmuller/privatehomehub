@@ -115,7 +115,7 @@ impl Mention {
             .rounded(px(12.))
             .on_glass(glass(px(12.)).thick(0.6))
             .children(rows.collect::<Vec<_>>())
-            .appears("offers");
+            .fades_out("offers");
         let place = div().absolute().left(px(12.)).max_w_full().child(list);
         let place = match top > px(80.) + high(ROW) * MOST as f32 {
             true => place.bottom(relative(1.)).pb(px(6.)),

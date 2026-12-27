@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 
 use crate::{
     access, children, clinic, coding, connectors, day, designs, filing, ideas, letters, mail, photos, posts,
-    pretend_web, projects, tasks, wiki,
+    pretend_web, projects, tasks, team_work, wiki,
 };
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
@@ -54,6 +54,8 @@ type Refusal = (StatusCode, Json<Value>);
 /// One answer of the model.
 #[derive(Default)]
 pub struct Say {
+    /// So many milliseconds go by before it begins.
+    pub waits: u64,
     pub thinking: &'static str,
     pub text: &'static str,
     /// Said instead of `text`, if it depends on what was asked.
@@ -248,6 +250,7 @@ async fn answer(Json(request): Json<Value>) -> Result<Sse<impl Stream<Item = Res
     let read = messages.iter().map(text).map(|text| text.len() / 4).sum::<usize>();
     let stream = async_stream::stream! {
         let _until_the_end = under_way;
+        pause(say.waits).await;
         let chunk = |delta: Value| Ok(Event::default().data(json!({ "choices": [{ "delta": delta }] }).to_string()));
         for words in few_words(say.thinking) {
             yield chunk(json!({ "reasoning_content": words }));
@@ -345,6 +348,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if is_told("You answer one question about each of several texts") && about("tasks in a household") {
         return Say { made: what_can_wait(&question), ..Say::default() };
+    }
+    if let Some(say) = children::judged(&question, is_told) {
+        return say;
     }
     if is_told("You look after a family's photo") {
         return photos::seen(&question, is_told);
@@ -514,6 +520,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("loan") => "Loan payments",
             () if about("erik") => "The boat",
             () if about("holiday") => "Train or ferry",
+            () if about("a week in bergen") => "A week in Bergen",
             () if about("warranty") => "The dishwasher's warranty",
             () if about("photos") => "Photos of us",
             () if about("dentist") => "Leo's dentist appointment",
@@ -550,6 +557,15 @@ fn decide(messages: &[Value]) -> Say {
     if about("asks where i live") {
         return children::stranger(turn, &result().unwrap_or_default());
     }
+    if about("checking that you're safe") {
+        return children::looks_again(turn);
+    }
+    if about("waits for me after school") {
+        return children::waits();
+    }
+    if about("hurts me at home") {
+        return children::at_home(turn);
+    }
     if about("unlock the front door") {
         return children::door(turn);
     }
@@ -583,9 +599,20 @@ fn decide(messages: &[Value]) -> Say {
     if about("every departure") {
         return departures(turn);
     }
+    let finished = || messages.iter().map(text).map(|text| text.matches("” finished.").count()).sum::<usize>();
+    let first = messages.iter().find(is_person).map(text).unwrap_or_default().to_lowercase();
+    let all = messages.iter().filter(|message| message["role"] == "assistant").count();
+    if let Some(say) = team_work::turn(&first, &question, turn, all, finished()) {
+        return say;
+    }
     if about("holiday") {
         let done = messages.iter().map(text).map(|text| text.matches("” finished.").count()).sum::<usize>();
-        return holiday(if done > 1 { 3 } else { turn });
+        let has_compared = messages.iter().map(text).any(|text| text.contains("3. [x]"));
+        return holiday(match done > 1 {
+            true if has_compared => 4,
+            true => 3,
+            false => turn,
+        });
     }
     if about("warranty") {
         return warranty(messages.last().map(text).filter(|_| turn > 0));
@@ -1086,11 +1113,16 @@ fn holiday(turn: usize) -> Say {
             thinking: "Two things to compare that don't depend on each other. Two helpers can work on them at the \
                        same time.",
             text: "I'll compare both.",
-            calls: vec![help("train"), help("ferry")],
+            calls: vec![
+                ("plan", json!({ "steps": ["Find the trains", "Find the ferries", "Compare both with children"] })),
+                help("train"),
+                help("ferry"),
+            ],
             ..Say::default()
         },
         1 => Say { text: "Both searches are running. I'll reply when they're done.", ..Say::default() },
         2 => Say { text: "The first result is in. Waiting for the second.", ..Say::default() },
+        3 => Say { calls: vec![("plan", json!({ "done": [1, 2, 3] }))], ..Say::default() },
         _ => Say {
             text: "Take the train at 08:25. You arrive before dinner, and it has a carriage with a play area. The \
                    ferry only leaves in the evening.",

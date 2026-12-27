@@ -96,6 +96,19 @@ impl Printed {
         out
     }
 
+    /// The whole lines after so many bytes that fit, and how many bytes there are with the last one of them.
+    pub fn new_lines(&self, from: usize, find: &Regex) -> (Vec<String>, usize) {
+        let last = |bytes: &[u8]| bytes.iter().rposition(|byte| *byte == b'\n').map(|at| at + 1);
+        let in_end = last(&self.end).map(|at| self.start.len() + self.left_out + at);
+        let until = in_end.or_else(|| last(&self.start)).unwrap_or(0);
+        if until <= from {
+            return (Vec::new(), from);
+        }
+        let text = self.text(from);
+        let whole = &text[..text.rfind('\n').map_or(0, |at| at + 1)];
+        (whole.lines().filter(|line| find.is_match(line)).map(short).collect(), until)
+    }
+
     /// Only the end, for people who watch.
     pub fn end(&self, longest: usize) -> String {
         // Enough for every sign, and for some colors that go away.
@@ -246,6 +259,24 @@ mod tests {
         assert!(first.starts_with(&format!("{line}\t{next}\n")), "{next}: {}", &first[..40]);
         assert_eq!(printed.lines(1, Some(&Regex::new("^line 4711$").unwrap())), "4712\tline 4711\n");
         assert_eq!(printed.end(20), "line 4999\nline 5000\n");
+    }
+
+    #[test]
+    fn only_whole_new_lines_are_heard_once() {
+        let find = Regex::new("(?i)error").unwrap();
+        let mut printed = Printed::default();
+        printed.add(b"an old error\n");
+        let heard = printed.count();
+        printed.add(b"all is fine\n\x1b[31mError: no");
+        assert_eq!(printed.new_lines(heard, &find), (vec![], heard + 12));
+        printed.add(b" such file\x1b[0m\r\nand");
+        let (lines, heard) = printed.new_lines(heard + 12, &find);
+        assert_eq!(lines, ["Error: no such file"]);
+        assert_eq!(printed.new_lines(heard, &find), (vec![], heard));
+        // Also in what is no longer all there.
+        printed.add(&vec![b'x'; START]);
+        printed.add(b"\none more error\n");
+        assert_eq!(printed.new_lines(heard, &Regex::new("^one more").unwrap()).0, ["one more error"]);
     }
 
     #[test]

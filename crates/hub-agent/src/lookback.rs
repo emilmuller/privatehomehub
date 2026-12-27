@@ -19,6 +19,7 @@ use uuid::Uuid;
 use crate::{
     account::{Account, WorksFor},
     books::{Body, Books, NewLetter, Origin},
+    children::NOT_ABOUT_DANGER,
     lessons,
     tidy::{self, TALKS},
 };
@@ -70,10 +71,12 @@ pub async fn look_back(account: &Arc<Account>) -> anyhow::Result<Duration> {
     if is_busy.fetch_one(pool).await? {
         return Ok(BUSY);
     }
+    // What went wrong for a helper is in its report, and so in the chat that it works for.
     let next = format!(
         "select c.id, c.title, c.model, c.private, c.head_id as head, c.seen_back_to, e.created_at as ended_at
          from conversations c join entries e on e.id = c.head_id
-         where c.kind in {TALKS} and c.state = 'idle' and not c.from_outside and c.seen_back_to is distinct from c.head_id
+         where c.kind in {TALKS} and c.kind <> 'helper' and c.state = 'idle' and not c.from_outside
+             and c.seen_back_to is distinct from c.head_id and {NOT_ABOUT_DANGER}
          order by e.created_at limit 1"
     );
     loop {
@@ -119,7 +122,8 @@ async fn start(account: &Arc<Account>, over: &Over) -> anyhow::Result<bool> {
         "insert into conversations (kind, title, private, model, looks_back_at)
          values ('tidying', $1, $2, $3, $4) returning id",
     )
-    .bind(format!("Learned from “{title}”"))
+    // The chat of a child can be without one.
+    .bind(if title.is_empty() { "Learned from a chat".into() } else { format!("Learned from “{title}”") })
     .bind(over.private)
     .bind(tidy::at_home(account, over.id, over.model.clone()).await?)
     .bind(over.id)

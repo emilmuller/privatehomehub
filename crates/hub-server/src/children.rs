@@ -283,7 +283,7 @@ fn alarm(child: Uuid, alert: &SentAlert, people: &[Person]) -> Notice {
         kind: "alert".into(),
         icon: "🆘".into(),
         title: format!("{name} needs your help now"),
-        text: format!("The assistant sent this alert. You can read why on the page of {name}."),
+        text: format!("The assistant sent this alert. You can read why on {name}'s page."),
         weight: Weight::Danger,
         ..of(child)
     }

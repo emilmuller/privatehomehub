@@ -919,7 +919,15 @@ pub(crate) fn begin_uniform_list(
     }
     let viewport = window.content_mask().bounds;
     let content_size = size(padded_bounds.size.width, item_height * item_count);
-    let decision = policy::decide(window, cx, id, padded_bounds, content_size, scroll_offset);
+    let decision = policy::decide(
+        window,
+        cx,
+        id,
+        padded_bounds,
+        padded_bounds.origin,
+        content_size,
+        scroll_offset,
+    );
     let decision = input::decide(window, id, decision);
     if decision == Decision::Bypass {
         let frame = window.fast_layers.frame;
@@ -1962,7 +1970,7 @@ fn list_id_tail(version: &StateVersion) -> ElementId {
 
 /// The id a `list` whose state `version` counts changes of has: the id of
 /// the elements around it, and its state.
-fn list_id(window: &Window, version: &StateVersion) -> GlobalElementId {
+pub(crate) fn list_id(window: &Window, version: &StateVersion) -> GlobalElementId {
     let mut path: Vec<ElementId> = window.element_id_stack.to_vec();
     path.push(list_id_tail(version));
     GlobalElementId::new(&path)
@@ -2064,7 +2072,15 @@ pub(crate) fn begin_list(
     // A list lays out its rows itself, and is not taken for changed when a
     // row is measured for the first time: its rows are checked where they
     // are placed.
-    let decision = policy::decide(window, cx, &id, bounds, bounds.size, scroll_offset);
+    let decision = policy::decide(
+        window,
+        cx,
+        &id,
+        bounds,
+        bounds.origin,
+        bounds.size,
+        scroll_offset,
+    );
     let decision = input::decide(window, &id, decision);
     // Remembered as painted, for its scrolls to be told apart.
     invalidate::painted_list(window, &id, &version);

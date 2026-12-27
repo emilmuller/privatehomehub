@@ -17,8 +17,8 @@ use hub_client::protocol::{
 use hub_elements_ui::{links::safe_links, look::markdown};
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, DetailRows, Details, FormGroup, Icon, Kind, Notice, Reachable, StyledText,
-    Tone, close_dialog, dialog_buttons, dialog_content_above, edges, form_words, letter_tile, motion::Appears, on_off,
-    open_dialog, row, section, short_row, smooth,
+    Tone, close_dialog, dialog_buttons, dialog_content_above, edges, form_words, letter_tile, on_off, open_dialog, row,
+    section, short_row, smooth,
 };
 
 use crate::{add::add, look::where_it_goes, sign_in::head};
@@ -501,7 +501,7 @@ impl Render for Review {
             .gap(px(14.))
             .child(dialog_content_above(
                 if audience.is_some() { AUDIENCE } else { px(0.) },
-                div().child(content).appears(("package", self.turns)),
+                div().id(("package", self.turns)).child(content),
                 window,
                 cx,
             ))

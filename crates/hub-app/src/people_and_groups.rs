@@ -101,7 +101,7 @@ impl PeopleAndGroups {
     fn groups(&self, cx: &Context<Self>) -> FormGroup {
         let rows = Circles::groups(cx).map(|group| {
             let id = group.id;
-            FormOption::new(ElementId::Uuid(id), group.name.clone().unwrap_or_default())
+            let row = FormOption::new(ElementId::Uuid(id), group.name.clone().unwrap_or_default())
                 .picture(group_face(group, FORM_PICTURE, cx))
                 .text(everyone(cx).members(group))
                 .ticked(self.chosen.groups.contains(&id))
@@ -109,14 +109,15 @@ impl PeopleAndGroups {
                     toggle(&mut this.chosen.groups, id);
                     this.trouble = None;
                     cx.notify();
-                }))
+                }));
+            (id, row)
         });
         let rows: Vec<_> = rows.collect();
         let new = Link::new("new-group", "New group", cx.listener(|this, _, window, cx| this.add_group(window, cx)));
         let groups = FormGroup::new().title("Groups");
         match rows.is_empty() {
             true => groups.child(form_row("You're not in a group yet.", new, cx)),
-            false => groups.aside(new).children(rows),
+            false => groups.aside(new).in_order("groups", rows),
         }
     }
 

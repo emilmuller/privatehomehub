@@ -171,7 +171,9 @@ impl Render for PollDialog {
             Choice::new("chat", titles, chosen).label("Chat").on_pick(move |index, window, cx| pick(&index, window, cx))
         });
         let options = self.options.iter().enumerate();
-        let options = options.map(|(at, option)| Field::new(option, format!("Option {}", at + 1)).bare());
+        let options = options.map(|(at, option)| {
+            (("option", option.entity_id()), Field::new(option, format!("Option {}", at + 1)).bare())
+        });
         let this = cx.weak_entity();
         let several = on_off("several", "Multiple answers", self.several, cx, move |several, _, cx| {
             let _ = this.update(cx, |this, cx| {
@@ -184,7 +186,7 @@ impl Render for PollDialog {
             .flex_col()
             .gap(px(18.))
             .child(FormGroup::new().children(chat).child(Field::new(&self.question, "Question").bare()))
-            .child(FormGroup::new().title("Options").children(options.collect::<Vec<_>>()))
+            .child(FormGroup::new().title("Options").in_order("options", options))
             .child(
                 FormGroup::new()
                     .child(form_row("Multiple answers", several, cx))

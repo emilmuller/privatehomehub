@@ -8,7 +8,7 @@ use gpui_kit::{
     Point, SharedString, Size, TimedTransformation, Transformation, WeakEntity, Window, WindowBounds, canvas, div,
     fill, hsla, linear_color_stop, linear_gradient, point, px, rgb, size, svg,
 };
-use hub_app::{For, app_id, awaited, go_to, on_awaited, plain_frame};
+use hub_app::{For, app_id, awaited, go_to, live_line, on_awaited, plain_frame};
 use hub_call_in::Waiting;
 use hub_calls::{CallView, Caller, Devices, Ending, Person, Place, Stage};
 use hub_colors::Hue;
@@ -867,7 +867,7 @@ impl Render for CallWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         by_night(cx, |cx| {
             let content = self.content(window, cx);
-            plain_frame(content, window, cx)
+            plain_frame(content, window, cx).child(live_line(window, cx))
         })
     }
 }

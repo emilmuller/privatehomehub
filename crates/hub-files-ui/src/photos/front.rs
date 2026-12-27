@@ -157,24 +157,34 @@ impl Photos {
         self.memories.iter().find(|card| card.opens == self.showing)
     }
 
-    /// The top of the place that is shown, and how high it is.
-    pub(super) fn front(&self, width: f32, view: Pixels, cx: &mut Context<Self>) -> Option<(f32, AnyElement)> {
+    /// How high the top of the place that is shown is, and the photo on it, if there is one.
+    pub(super) fn front_of(&self, width: f32, cx: &App) -> Option<(f32, Option<WallPhoto>)> {
         if !self.has_front() {
             return None;
         }
-        let (title, text) = self.heading(cx);
-        if let Showing::Person(id) = self.showing {
-            return Some((HEAD, self.head(id, title, text, cx)));
-        }
         let card = match &self.showing {
+            Showing::Person(_) => return Some((HEAD, None)),
             Showing::Album(id) => album_card(self.album(*id)?, cx),
             _ => self.opened()?.clone(),
         };
-        let mut cover = card.front.or_else(|| self.photo(card.cover?).cloned())?;
+        let cover = card.front.or_else(|| self.photo(card.cover?).cloned())?;
         let (low, high) = COVER;
-        let height = (view.as_f32() * OF_VIEW).min(width * 0.56).clamp(low * 0.8, high);
-        // The photo stays behind a little when somebody scrolls, as far as there is more of it than its frame shows.
-        let gone = -self.scroll.offset().y.as_f32();
+        Some(((self.view * OF_VIEW).min(width * 0.56).clamp(low * 0.8, high) + 24., Some(cover)))
+    }
+
+    pub(super) fn front(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (height, cover) = self.front_of(width, cx)?;
+        let (title, text) = self.heading(cx);
+        if let Showing::Person(id) = self.showing {
+            return Some(self.head(id, title, text, cx));
+        }
+        let (mut cover, height) = (cover?, height - 24.);
+        // The photo stays behind a little when somebody scrolls, as far as there is more of it than its frame shows. Once
+        // it is out of view, nothing has to be drawn for that.
+        let gone = match self.scroll.stretch(px(height)) {
+            gone if gone > Pixels::ZERO => height,
+            _ => -self.scroll.offset().y.as_f32(),
+        };
         if let (Some(across), Some(down)) = (cover.width, cover.height)
             && across > 0
         {
@@ -185,7 +195,7 @@ impl Photos {
         let poster = Poster { title, text, cover: Some(cover), pictures: self.pictures.clone() };
         let poster = div().size_full().child(poster.whole(self.showing.key()));
         let place = div().h(px(height + 24.)).px(px(EDGE)).py(px(12.)).child(poster);
-        Some((height + 24., place.into_any_element()))
+        Some(place.into_any_element())
     }
 
     /// The same for somebody in the photos: their face, their name, and whether they're recognized.

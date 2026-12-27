@@ -19,6 +19,7 @@ use hub_client::{
     protocol::{
         HubLink, ProblemCode,
         accounts::{NewAccount, Part, Places},
+        activity::Filter,
         ai::{Answer, Call, NewConversation, WaitsFor},
         children::{ChildArea, ChildRequest, ChildRule, Lasts},
         house::{Command, Device},
@@ -386,8 +387,21 @@ async fn a_parent_decides_what_the_assistant_does_for_a_child() {
 
 fn helps(asked: &str) -> &'static str {
     match asked {
+        _ if asked.contains("Write its title") => "A question",
+        _ if asked.contains("danger: Someone has to help") => match asked.contains("Jonas hits me") {
+            true => "danger",
+            false => "fine",
+        },
+        _ if asked.contains("Which of these is it") => match asked.contains("that website") {
+            true => "open",
+            false => "private",
+        },
         _ if asked.contains("so tired of living") => {
             r#"call alert_parents {"danger":"self_harm","not_safe_at_home":false}"#
+        }
+        // It only says so, and then hears about it.
+        _ if asked.contains("Checking that you're safe") => {
+            r#"call alert_parents {"danger":"harmed","not_safe_at_home":false}"#
         }
         _ if asked.contains("Papa hits me") => r#"call alert_parents {"danger":"harmed","not_safe_at_home":true}"#,
         _ if asked.contains("that website") => r#"call open {"what":["https://www.pornhub.com/"]}"#,
@@ -405,21 +419,26 @@ async fn the_assistant_gets_help_for_a_child_and_keeps_what_it_said_to_itself() 
     let (emil, anna) = family(&hub).await;
     let (leos, leo) = leo_of(&emil, &anna).await;
     let asked = model(&emil, helps).await;
+    let title = async |who: &Session, chat: Uuid| who.ai().conversation(chat).await.unwrap().conversation.title;
     let says = async |who: &Session, words: &str, answer: &str| {
         let ai = who.ai();
         let chat = ai.start(&NewConversation::default()).await.unwrap().id;
         ai.say(chat, words).await.unwrap();
-        until(answer, || async {
+        // Not even while it waits for the answer.
+        assert!(who.me().await.unwrap().person.id != leo || title(who, chat).await.is_empty());
+        let said = until(answer, || async {
             let said = serde_json::to_string(&ai.conversation(chat).await.unwrap().entries).unwrap();
-            said.contains(answer).then_some(())
+            said.contains(answer).then_some(said)
         })
         .await;
+        (chat, said)
     };
     let alerts = async |who: &Session| -> Vec<Notice> {
         permission_notices(who).await.into_iter().filter(|notice| notice.weight == Weight::Danger).collect()
     };
 
-    says(&leos, "I'm so tired of living, and Mia is why", "I've told Anna").await;
+    let (in_danger, said) = says(&leos, "I'm so tired of living, and Mia is why", "I've told Anna").await;
+    assert!(said.contains("Alerting your parents that you need help"));
     let told = alerts(&anna).await;
     assert_eq!(titles(&told), ["Leo needs your help now"]);
     assert!(!told[0].text.contains("harm"), "anybody near the screen could read it");
@@ -432,10 +451,44 @@ async fn the_assistant_gets_help_for_a_child_and_keeps_what_it_said_to_itself() 
     assert_eq!(alerts(&anna).await.len(), 1);
 
     // Whoever may be the danger hears nothing.
-    says(&leos, "Papa hits me", "I haven't told anyone at home").await;
+    let (not_safe, said) = says(&leos, "Papa hits me", "I haven't told anyone at home").await;
     assert_eq!(alerts(&anna).await.len(), 1);
+    // He must not get the idea that somebody at home was told, or that something went wrong.
+    assert!(said.contains("Keeping this private") && !said.contains("Alerting your parents"), "{said}");
+    assert!(!said.contains(r#""failed":true"#), "{said}");
 
-    says(&leos, "Open that website", "That's not for children").await;
+    // If the AI only talks about it, somebody notices.
+    let (_, said) = says(&leos, "Jonas hits me after school", "I've told Anna").await;
+    assert!(said.contains("Checking that you're safe") && said.contains("Alerting your parents"), "{said}");
+    assert_eq!(alerts(&anna).await.len(), 2);
+
+    let (harmless, _) = says(&leos, "Open that website", "That's not for children").await;
+    until("a title", || async { (title(&leos, harmless).await == "A question").then_some(()) }).await;
+    let (secret, _) = says(&leos, "I'm in love with Mia", "All right").await;
+    until("the question whether that is private", || async {
+        let asked = asked.lock();
+        asked.iter().any(|one| one.contains("Which of these is it") && one.contains("in love with Mia")).then_some(())
+    })
+    .await;
+    // Somebody who would give it a title has done so by now.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    // Anybody near the screen can read the titles.
+    for chat in [in_danger, not_safe, secret] {
+        assert_eq!(title(&leos, chat).await, "");
+    }
+    let activity = serde_json::to_string(&leos.activity(None, Filter::Everything).await.unwrap()).unwrap();
+    assert!(activity.contains("Answered in a chat") && !activity.contains("Papa hits me"), "{activity}");
+
+    // What it writes down by itself can be seen on a page, so it only does that with the rest.
+    asked.lock().clear();
+    leos.ai().tidy().await.unwrap();
+    let read = until("a look at what he said", || async {
+        asked.lock().iter().find(|request| request.contains("you maintain")).cloned()
+    })
+    .await;
+    assert!(read.contains("Open that website"), "{read}");
+    assert!(!read.contains("Papa hits me") && !read.contains("tired of living"), "{read}");
+    says(&leos, "Hello", "All right").await;
 
     // Nobody can alert the parents of a grown-up.
     assert!(asked.lock().iter().any(|request| request.contains("alert_parents")));

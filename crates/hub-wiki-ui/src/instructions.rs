@@ -12,8 +12,8 @@ use hub_client::protocol::{
 };
 use hub_instructions_ui::{Instructions, on_their_own};
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, Icon, PAGE_EDGE, Scrolls, StyledText, Toolbar, intro, page_column, screen,
-    section, section_with, short_row, signed_section,
+    ActiveStyle, Button, CARD_EDGE, Card, Icon, PAGE_EDGE, Scrolls, StyledText, Toolbar, in_order, intro, page_column,
+    screen, section, section_with, short_row, signed_section,
 };
 
 use crate::{pages::Pages, reading::Leads, sign::sign};
@@ -78,7 +78,7 @@ impl AllInstructions {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let wanted = cards.iter().filter(|card| card.applies_to.as_ref().is_some_and(&is_wanted));
-        let rows: Vec<AnyElement> = wanted
+        let rows: Vec<_> = wanted
             .enumerate()
             .map(|(at, card)| {
                 let (of, page) = (card.of, card.id);
@@ -86,11 +86,11 @@ impl AllInstructions {
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::To(of, page))));
                 let seen = AccessChip::new((id, page.as_u64_pair().1), Named::wiki_page(page), of).plain();
                 let actions = vec![seen.into_any_element(), open.into_any_element()];
-                short_row(sign(card, px(20.), cx), card.name.clone(), card.about.clone(), actions, at == 0, cx)
-                    .into_any_element()
+                let sign = sign(card, px(20.), cx);
+                (page, short_row(sign, card.name.clone(), card.about.clone(), actions, at == 0, cx))
             })
             .collect();
-        (!rows.is_empty()).then(|| Card::new().flush().children(rows).into_any_element())
+        (!rows.is_empty()).then(|| Card::new().flush().child(in_order(id, px(0.), rows)).into_any_element())
     }
 }
 

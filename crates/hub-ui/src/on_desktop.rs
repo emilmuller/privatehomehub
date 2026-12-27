@@ -13,19 +13,25 @@ use std::{collections::HashSet, rc::Rc, sync::Arc, time::Duration};
 
 use futures::{
     StreamExt,
-    channel::mpsc::{UnboundedSender, unbounded},
+    channel::{
+        mpsc::{UnboundedSender, unbounded},
+        oneshot,
+    },
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyView, AnyWindowHandle, App, Bounds, Context, Corners, Entity, Global, MouseButton, Pixels, PlatformDisplay,
-    RenderImage, Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind, WindowOptions,
-    canvas, div, point, px, size,
+    Pose, RenderImage, Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowId, WindowKind,
+    WindowOptions, canvas, div, point, posed, px, size,
 };
 use uuid::Uuid;
 use web_time::Instant;
 
 use crate::{
-    ActiveStyle, OnGlass, Style, clear_glass, on_photo::beside_night, remove_system_shadow, see_through, window_options,
+    ActiveStyle, OnGlass, Style, clear_glass,
+    motion::{ALERT_GOES, Glide, MOVES, Moves as _, USUAL},
+    on_photo::beside_night,
+    remove_system_shadow, see_through, window_options,
 };
 
 #[cfg(windows)]
@@ -71,13 +77,6 @@ mod native {
         Ok(())
     }
 }
-
-/// How long it takes to get to its place.
-const GLIDE: Duration = Duration::from_millis(220);
-
-/// How long it takes to come up, and to go when somebody removes it.
-const COMES: Duration = Duration::from_millis(260);
-const GOES: Duration = Duration::from_millis(160);
 
 /// How thick the glass is while the app is light.
 const LIGHT: f32 = 0.14;
@@ -229,8 +228,8 @@ struct Pane {
     /// Nothing until it has opened, which takes a moment.
     window: Option<(AnyWindowHandle, isize)>,
     is_closed: bool,
-    /// Since when it goes.
-    goes: Option<Instant>,
+    /// Whether it is on its way out.
+    goes: bool,
     /// Where it should be with the next picture.
     next: Option<Next>,
     on_drag: Option<OnDrag>,
@@ -264,7 +263,7 @@ impl OnDesktop {
             window_background: WindowBackgroundAppearance::Transparent,
             ..window_options()
         };
-        let pane = Pane { spot, radius, window: None, is_closed: false, goes: None, next: None, on_drag: None };
+        let pane = Pane { spot, radius, window: None, is_closed: false, goes: false, next: None, on_drag: None };
         let pane = cx.new(|_| pane);
         let (tell, mut told) = unbounded();
         let opening = gpui_kit::open_window(options, cx, {
@@ -326,19 +325,20 @@ impl OnDesktop {
     /// Glides to another spot, and gets as large as that. Does nothing if the screen is not there.
     pub fn move_to(&self, spot: Spot, cx: &mut App) {
         let Some(to) = place_of(spot, cx) else { return };
-        let number = self.0.read(cx).window.map(|(_, number)| number);
-        let from = number.and_then(native::seen_place);
+        let window = self.0.read(cx).window;
+        let from = window.and_then(|(_, number)| native::seen_place(number));
         let since = Instant::now();
         self.0.update(cx, |pane, cx| {
             pane.spot = spot;
             pane.next = from.map(|from| Next::Glides { from, to, since });
             cx.notify();
         });
-        let (Some(from), Some(number)) = (from, number) else { return };
+        let (Some(from), Some((window, number))) = (from, window) else { return };
         if (from.width, from.height) == (to.width, to.height) {
             return;
         }
-        // A window can't change its size while it is drawn, so this happens in between.
+        // A window can't change its size while it is drawn, so this happens right after each picture. The next one is
+        // drawn in the new size.
         self.0.update(cx, |pane, _| pane.next = None);
         let pane = self.0.clone();
         cx.spawn(async move |cx| {
@@ -350,12 +350,17 @@ impl OnDesktop {
                 if !is_current {
                     return;
                 }
-                let (place, is_there) = between(from, to, since.elapsed());
+                let (tell, told) = oneshot::channel();
+                let gone = window.update(cx, |_, window, cx| {
+                    window.on_next_frame(|_, _| _ = tell.send(()));
+                    window.glided(since.elapsed(), cx)
+                });
+                let Ok(gone) = gone else { return };
+                let (place, is_there) = between(from, to, gone);
                 native::put(number, place);
-                if is_there {
+                if is_there || told.await.is_err() {
                     return;
                 }
-                cx.background_executor().timer(Duration::from_millis(7)).await;
             }
         })
         .detach();
@@ -364,12 +369,12 @@ impl OnDesktop {
     /// Closes it as well, and lets somebody see that it goes.
     pub fn fade(&self, cx: &mut App) {
         self.0.update(cx, |pane, cx| {
-            pane.goes = Some(Instant::now());
+            pane.goes = true;
             cx.notify();
         });
         let this = self.clone();
         cx.spawn(async move |cx| {
-            cx.background_executor().timer(GOES).await;
+            cx.background_executor().timer(ALERT_GOES.takes()).await;
             cx.update(|cx| this.close(cx));
         })
         .detach();
@@ -428,16 +433,15 @@ impl OnDesktop {
 
 /// Where something is on its way after this long, and whether it has arrived.
 fn between(from: Place, to: Place, after: Duration) -> (Place, bool) {
-    let t = (after.as_secs_f64() / GLIDE.as_secs_f64()).min(1.);
-    let share = 1. - (1. - t).powi(3);
-    let along = |from: i32, to: i32| from + (f64::from(to - from) * share).round() as i32;
+    let share = MOVES.share(after);
+    let along = |from: i32, to: i32| from + ((to - from) as f32 * share).round() as i32;
     let place = Place {
         left: along(from.left, to.left),
         top: along(from.top, to.top),
         width: along(from.width, to.width),
         height: along(from.height, to.height),
     };
-    (place, t >= 1.)
+    (place, after >= MOVES.takes())
 }
 
 /// All of such a window.
@@ -446,8 +450,6 @@ struct Surface {
     inside: AnyView,
     /// The parts of the wallpaper that the renderer keeps for this window.
     kept: Vec<Arc<RenderImage>>,
-    /// Since when somebody can see it, which begins with the wallpaper that is behind it.
-    comes: Option<Instant>,
 }
 
 impl Surface {
@@ -458,7 +460,7 @@ impl Surface {
             watch(window.scale_factor(), cx);
         }
         cx.observe_global::<Wallpapers>(|_, cx| cx.notify()).detach();
-        Self { pane, inside, kept: Vec::new(), comes: None }
+        Self { pane, inside, kept: Vec::new() }
     }
 
     /// Moves the window along with the picture that is about to be drawn, so that the wallpaper in it stays where it is.
@@ -470,7 +472,7 @@ impl Surface {
         let (place, is_there) = match self.pane.read(cx).next {
             None => return Some(now),
             Some(Next::Held(left, top)) => (Place { left, top, ..now }, true),
-            Some(Next::Glides { from, to, since }) => between(from, to, since.elapsed()),
+            Some(Next::Glides { from, to, since }) => between(from, to, window.glided(since.elapsed(), cx)),
         };
         native::put(number, place);
         if is_there {
@@ -481,19 +483,14 @@ impl Surface {
         Some(place)
     }
 
-    /// How much of it somebody sees while it comes or goes.
-    fn light(&mut self, window: &Window, cx: &App) -> f32 {
-        if self.comes.is_none() && cx.try_global::<Wallpapers>().is_none_or(|all| all.is_known) {
-            self.comes = Some(Instant::now());
+    /// Whether somebody sees it. That begins with the wallpaper that is behind it.
+    fn light(&self, cx: &App) -> (Pose, Glide) {
+        let is_ready = cx.try_global::<Wallpapers>().is_none_or(|all| all.is_known);
+        match self.pane.read(cx).goes {
+            true => (Pose::AWAY, ALERT_GOES),
+            false if is_ready => (Pose::REST, USUAL),
+            false => (Pose::AWAY, USUAL),
         }
-        let share = |since: Option<Instant>, long: Duration| {
-            since.map_or(0., |since| (since.elapsed().as_secs_f32() / long.as_secs_f32()).min(1.))
-        };
-        let (came, gone) = (share(self.comes, COMES), share(self.pane.read(cx).goes, GOES));
-        if self.comes.is_some() && came < 1. || gone > 0. {
-            window.request_animation_frame();
-        }
-        (1. - (1. - came).powi(2)) * (1. - gone)
     }
 
     /// The parts of the wallpaper behind the window, and where they are in it.
@@ -539,7 +536,7 @@ impl Surface {
     fn view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let place = self.go_on(window, cx);
         let behind = place.map(|place| self.behind(place, window, cx)).unwrap_or_default();
-        let light = self.light(window, cx);
+        let (light, glide) = self.light(cx);
         let radius = self.pane.read(cx).radius;
         // Dark words need more light behind them than white ones need shade.
         let glass = clear_glass(radius).thick(if cx.style().dark { 0. } else { LIGHT });
@@ -556,10 +553,9 @@ impl Surface {
         let behind = div().absolute().inset_0().rounded(radius).overflow_hidden().child(behind);
         let inside = div().relative().size_full().rounded(radius).overflow_hidden().child(self.inside.clone());
         let number = self.pane.read(cx).window.map(|(_, number)| number);
-        div()
+        let whole = div()
             .size_full()
             .relative()
-            .opacity(light)
             // Whatever needs the mouse for itself keeps this from getting here, such as a field or the bar of a list.
             .on_mouse_down(MouseButton::Left, move |_, _, _| {
                 if let Some(number) = number {
@@ -567,7 +563,8 @@ impl Surface {
                 }
             })
             .child(behind)
-            .child(div().size_full().on_glass(glass).child(inside))
+            .child(div().size_full().on_glass(glass).child(inside));
+        posed("light", whole).at(light, glide)
     }
 }
 
@@ -665,8 +662,8 @@ mod tests {
         let from = Place { left: 0, top: 0, width: 100, height: 100 };
         let to = Place { left: 200, top: -100, width: 300, height: 100 };
         assert_eq!(between(from, to, Duration::ZERO), (from, false));
-        assert_eq!(between(from, to, GLIDE), (to, true));
-        let (half, is_there) = between(from, to, GLIDE / 2);
+        assert_eq!(between(from, to, MOVES.takes()), (to, true));
+        let (half, is_there) = between(from, to, MOVES.takes() / 2);
         assert!(!is_there && half.left > 100 && half.left < 200 && half.top < -50, "{half:?}");
     }
 }

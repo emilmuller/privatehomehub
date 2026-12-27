@@ -208,7 +208,20 @@ fn begin_scrolling_children(
         return bypass;
     }
     let viewport = window.content_mask().bounds;
-    let decision = policy::decide(window, cx, id, bounds, content_size, scroll_offset);
+    let content_origin = if child_min.x == Pixels::MAX {
+        bounds.origin
+    } else {
+        child_min
+    };
+    let decision = policy::decide(
+        window,
+        cx,
+        id,
+        bounds,
+        content_origin,
+        content_size,
+        scroll_offset,
+    );
     let mut decision = crate::fast::layers::input::decide(window, id, decision);
     if decision == Decision::Composite
         && window.fast_layers.layers.get(id).is_none_or(|layer| {
@@ -234,11 +247,6 @@ fn begin_scrolling_children(
             crate::fast::layers::reuse::carry_prepaint(window, id, viewport, scroll_offset);
         }
         Decision::Repaint => {
-            let content_origin = if child_min.x == Pixels::MAX {
-                bounds.origin
-            } else {
-                child_min
-            };
             let content = Bounds {
                 origin: content_origin + scroll_offset,
                 size: content_size,
@@ -901,6 +909,11 @@ fn repaint(
             rendered_work += 1;
             visible_work += usize::from(visible_bounds(primitive).intersects(&visible));
         }
+    }
+    // A page that draws only what is near builds all of that without a layer
+    // too, for each step of a scroll.
+    if crate::fast::layers::invalidate::draws_what_is_near(&painting.dependencies) {
+        visible_work = rendered_work;
     }
     policy::note_work(
         window,

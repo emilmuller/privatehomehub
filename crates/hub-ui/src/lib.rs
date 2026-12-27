@@ -130,8 +130,9 @@ pub use colors::{Colors, contrast, hue, legible};
 pub use copyable::{CopyButton, Copyable};
 pub use details::{DetailRows, Details};
 pub use dialog::{
-    AROUND_DIALOG, Asked, Sure, close_dialog, close_dialogs, closes_by_itself, dialog_buttons, dialog_content,
-    dialog_content_above, dialog_room, expect_height, open_beside, open_dialog, open_one_beside, waits_for_a_dialog,
+    AROUND_DIALOG, Asked, Sure, close_dialog, close_dialog_then, close_dialogs, closes_by_itself, dialog_buttons,
+    dialog_content, dialog_content_above, dialog_room, expect_height, open_beside, open_dialog, open_one_beside,
+    waits_for_a_dialog,
 };
 pub use drag_picture::drag_picture;
 pub use drawer::{
@@ -231,7 +232,7 @@ pub use taskbar_field::{FieldDeed, FieldLook, TaskbarField};
 pub use tick::{CheckBox, Tick};
 pub use tools::Tools;
 pub use travel::{Travels, travels};
-pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
+pub use turn::{Arrival, Coming, PATIENCE, Turn, came_with_page, turns};
 pub use watch::mark;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, WindowMenuArea, app_window_options, before_closing, buttons_without_maximize,

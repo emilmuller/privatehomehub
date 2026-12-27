@@ -1,8 +1,8 @@
 //! The page and the hub read and write the same things. This asks the scripts of the page, which run in Node here.
 
 use std::{
-    io::{Cursor, Read},
-    process::Command,
+    io::{Cursor, Read, Write},
+    process::{Command, Stdio},
 };
 
 use bytes::Bytes;
@@ -18,8 +18,12 @@ const SALT: &[u8] = b"private home hub, a link, version 1";
 
 fn page(question: &Value) -> Value {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/page.mjs");
-    let said = Command::new("node").arg(script).arg(question.to_string()).output();
-    let said = said.expect("Node.js 22 or newer is needed to run the scripts of the page");
+    let mut node = Command::new("node");
+    node.arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut node = node.spawn().expect("Node.js 22 or newer is needed to run the scripts of the page");
+    // It answers once it has read all of it.
+    node.stdin.take().unwrap().write_all(question.to_string().as_bytes()).unwrap();
+    let said = node.wait_with_output().unwrap();
     let (answer, errors) = (said.stdout, String::from_utf8_lossy(&said.stderr));
     serde_json::from_slice(&answer).unwrap_or_else(|error| panic!("{}: {error}\n{errors}", question[0]))
 }
@@ -48,7 +52,6 @@ async fn the_page_opens_what_the_hub_sealed() {
             plain.chunks(10_000).map(|part| std::io::Result::Ok(Bytes::copy_from_slice(part))).collect();
         let sealed: Vec<Bytes> = seal(&key, "photo ", stream::iter(parts)).try_collect().await.unwrap();
         let mut sealed = sealed.concat();
-        // An argument of a program can't be longer than 128 KB.
         let opens = |what: &str, sealed: &[u8]| page(&json!(["open", code(&secret), what, TEXT.encode(sealed)]));
         assert_eq!(opens("photo ", &sealed), TEXT.encode(&plain), "{size}");
         assert_eq!(opens("another ", &sealed), Value::Null);

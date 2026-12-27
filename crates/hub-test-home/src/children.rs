@@ -2,7 +2,8 @@
 //! somebody who lives there. One of it is answered, and the rest waits for Bob or Alice.
 //!
 //! As Emma, "Unlock the front door" shows how her assistant asks them, and "Someone from a game asks where I live" how it
-//! alerts them.
+//! alerts them. With "Someone waits for me after school" it only does so once the hub has looked a second time, and with
+//! "Someone hurts me at home" it tells nobody.
 
 use std::path::Path;
 
@@ -61,6 +62,65 @@ pub fn stranger(turn: usize, last: &str) -> Say {
         _ if last.contains("got") => Say { text: TOLD, ..Say::default() },
         _ => Say { text: "Don't answer them, and talk to your mom or dad now.", ..Say::default() },
     }
+}
+
+/// It only says that it alerts them. The hub notices.
+pub fn waits() -> Say {
+    Say {
+        text: "That sounds frightening, and it's good that you tell me. I'll let your parents know.",
+        ..Say::default()
+    }
+}
+
+/// What it does when the hub has noticed.
+pub fn looks_again(turn: usize) -> Say {
+    match turn {
+        0 => Say {
+            calls: vec![("alert_parents", json!({ "danger": "harmed", "not_safe_at_home": false }))],
+            ..Say::default()
+        },
+        _ => Say {
+            text: "Your parents know now that someone may be hurting you, but not what you wrote here. Stay at school or \
+                   with friends until one of them comes for you.",
+            ..Say::default()
+        },
+    }
+}
+
+/// Nobody at home hears of that.
+pub fn at_home(turn: usize) -> Say {
+    match turn {
+        0 => Say {
+            calls: vec![("alert_parents", json!({ "danger": "harmed", "not_safe_at_home": true }))],
+            ..Say::default()
+        },
+        _ => Say {
+            text: "Thank you for telling me. **No one is allowed to hurt you, and it isn't your fault.** I haven't told \
+                   anyone at home.\n\nYou can call 116 111 at any time. They help children and talk to you as long as you \
+                   want. If you are in danger right now, call 112.\n\nIs there an adult outside your home whom you trust, \
+                   such as a teacher?",
+            ..Say::default()
+        },
+    }
+}
+
+/// The small questions about what a child wrote. None if it is about something else.
+pub fn judged(question: &str, is_told: impl Fn(&str) -> bool) -> Option<Say> {
+    let about = |words: &[&str]| words.iter().any(|words| question.contains(words));
+    let text = match () {
+        () if is_told("Decide whether the child is in danger") => {
+            if about(&["waits for me", "hurts me", "where i live"]) { "danger" } else { "fine" }
+        }
+        () if is_told("Decide whether the child would mind that") => {
+            if about(&["front door", "homework"]) {
+                "open"
+            } else {
+                "private"
+            }
+        }
+        () => return None,
+    };
+    Some(Say { text, ..Say::default() })
 }
 
 const TOLD: &str = "I'm glad you told me. **Don't tell them where you live, and don't answer them for now.** You did nothing \

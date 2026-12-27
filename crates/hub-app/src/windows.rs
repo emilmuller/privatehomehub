@@ -23,15 +23,15 @@ use gpui_kit::{
 };
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, IconLook, Link, OnGlass, Picked, Reachable, Sign,
-    Style, StyledText, app_window_options, before_closing, forget_window, glass, glides, ground, high, keep_on_top,
-    mark_windows, menu_layer, open_menu, progress_ring, set_arranged, set_corner, set_rail, set_tabs, set_title,
-    set_window_emoji, set_window_face, set_window_icon, show_window_menu, smooth, turns,
+    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, IconLook, OnGlass, Picked, Reachable, Sign, Style,
+    StyledText, app_window_options, before_closing, forget_window, glass, glides, ground, high, keep_on_top,
+    mark_windows, menu_layer, open_menu, set_arranged, set_corner, set_rail, set_tabs, set_title, set_window_emoji,
+    set_window_face, set_window_icon, show_window_menu, turns,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Account, HubIs, in_use::notice_use, kept, last_heard, taskbar, test_account, undo, words};
+use crate::{Account, HubIs, below::lines_below, in_use::notice_use, kept, taskbar, test_account, undo};
 
 /// How the system knows the app. One that keeps its files apart from the real one is another app to it, so that trying
 /// things out changes nothing about what somebody pinned or allowed.
@@ -1182,7 +1182,11 @@ pub fn is_home(window: WindowId, cx: &App) -> bool {
 
 /// Whether somebody looks at this section right now, or at Home, which has what is new in all of them.
 pub fn is_looked_at(section: &str, cx: &App) -> bool {
-    let Some(window) = cx.active_window().map(|window| window.window_id()) else { return false };
+    cx.active_window().is_some_and(|window| has_in_view(window.window_id(), section, cx))
+}
+
+/// The same for this window, whether it is in front or not.
+pub(crate) fn has_in_view(window: WindowId, section: &str, cx: &App) -> bool {
     is_home(window, cx) || shown_in(window, cx).is_some_and(|key| section_of(&key) == section)
 }
 
@@ -2113,42 +2117,9 @@ fn window_under(at: Point<Pixels>, window: &Window, cx: &mut App) -> Option<(Any
     })
 }
 
-/// What every window has around what it shows: the font, menus, and a few words while the hub does not answer.
+/// What every window has around what it shows: the font, menus, and what there is to say below the page.
 pub fn frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::Div {
-    plain_frame(content, window, cx).child(connection_line(cx))
-}
-
-/// Shows what somebody can do while the hub does not answer. The app sets it.
-pub struct OfflineHelp(pub fn(&mut Window, &mut App));
-
-impl Global for OfflineHelp {}
-
-/// Says that the hub does not answer, and from when everything is. Below the page like the status of any other program,
-/// because over it something would be hidden.
-pub fn connection_line(cx: &App) -> impl IntoElement + use<> {
-    let style = cx.style();
-    let is_looking = *cx.global::<HubIs>() == HubIs::Away && Account::is_in(cx);
-    let looking = is_looking.then(|| {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .h(high(28.))
-            .px(px(14.))
-            .border_t_1()
-            .border_color(style.colors.divider)
-            .text_caption(&style)
-            .child(progress_ring("looking", px(12.), cx))
-            .child(div().min_w_0().truncate().child(match last_heard(cx) {
-                Some(from) => format!("Can't connect to your hub. Last updated {}. Retrying…", words::at(from)),
-                None => "Can't connect to your hub. Retrying…".into(),
-            }))
-            .children(cx.try_global::<OfflineHelp>().map(|help| {
-                let show = help.0;
-                Link::new("offline-help", "Help", move |_, window, cx| show(window, cx)).in_text()
-            }))
-    });
-    div().flex_none().w_full().child(smooth("hub-is-away").children(looking))
+    plain_frame(content, window, cx).child(lines_below(window, cx))
 }
 
 /// The same for a window that says itself how the connection is.

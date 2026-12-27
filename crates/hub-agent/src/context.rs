@@ -278,6 +278,7 @@ impl Scene {
 
 /// The instructions and tools for this conversation.
 pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Result<Body> {
+    let talk = &account.books.made_like(talk).await?;
     let tools = tools::definitions(account, talk);
     if talk.shown.kind == ConversationKind::Tidying {
         return Ok(Body::Setup { system: tidy::instructions(account, !talk.secrecy.is_open()).await?, tools });
@@ -340,7 +341,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
         ));
     }
     if talk.shown.kind == ConversationKind::Idea {
-        system.push_str(&format!("\n\n{}", initiative::instructions(account, &person)));
+        system.push_str(&format!("\n\n{}", initiative::instructions(account, talk, &person)));
     }
     if talk.shown.task.is_some() {
         system.push_str(&format!("\n\n{}", tasks::instructions(talk, &person)));
@@ -404,6 +405,7 @@ pub async fn news(
     path: &[Entry],
     in_use: &HashSet<String>,
 ) -> anyhow::Result<Option<Body>> {
+    let talk = &account.books.made_like(talk).await?;
     let private = *secrecy == Secrecy::Own;
     if talk.shown.kind == ConversationKind::Tidying {
         // Its first message has all that it needs.
@@ -1224,6 +1226,26 @@ pub fn report(path: &[Entry]) -> String {
     said.join("\n\n[The hub had a remark about that. This is what the helper said then:]\n\n")
 }
 
+/// What people have written in a conversation since then.
+pub fn said_since(path: &[Entry], since: Timestamp) -> Vec<String> {
+    let new = path.iter().rev().take_while(|entry| entry.created_at >= since);
+    let mut words: Vec<_> = new
+        .filter_map(|entry| match &entry.body {
+            Body::Person { content, .. } => Some(text_of(content)).filter(|text| !text.trim().is_empty()),
+            _ => None,
+        })
+        .collect();
+    words.reverse();
+    words
+}
+
+/// Whether all that came in since then is from people, and nothing from another conversation of the AI.
+pub fn is_from_people(path: &[Entry], since: Timestamp) -> bool {
+    let mut new = path.iter().rev().take_while(|entry| entry.created_at >= since);
+    !said_since(path, since).is_empty()
+        && !new.any(|entry| matches!(entry.body, Body::Notice { written_by: Some(_), .. }))
+}
+
 /// The step that decides whether it is the AI's turn. The others only add something for the AI.
 pub fn last_said(path: &[Entry]) -> Option<&Body> {
     path.iter().rev().map(|entry| &entry.body).find(|body| {
@@ -1491,7 +1513,7 @@ mod tests {
 
     #[test]
     fn a_report_keeps_what_the_helper_said_before_a_remark() {
-        let notice = |text: String| Body::Notice { text, note: String::new(), effects: Default::default() };
+        let notice = |text: String| Body::from_the_hub(text, String::new());
         let mut path = turn(0, "Letters 1 to 20: A01 is wet");
         assert_eq!(report(&path), "Letters 1 to 20: A01 is wet");
         path.push(entry(1, notice(show::nothing_changed())));

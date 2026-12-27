@@ -258,6 +258,6 @@ thread_local! {
 
 /// Whether something that is drawn for the first time came with a page. The page is there as a whole then, and nothing on
 /// it appears by itself. A page can be drawn again without what is around it, so this goes by the time.
-pub(crate) fn came_with_page() -> bool {
+pub fn came_with_page() -> bool {
     CAME.get().is_some_and(|until| Instant::now() < until)
 }

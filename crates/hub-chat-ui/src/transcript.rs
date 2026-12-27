@@ -19,9 +19,7 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, ObjectFit, SharedString, Subscription, Task,
     Transformation, Window, div, img, percentage, px, svg,
 };
-use hub_app::{
-    AI_MODELS, Account, AskHub, Loaded, failure, go_to_part, go_to_screen_called, online, show, words::many,
-};
+use hub_app::{AI_MODELS, Account, AskHub, Loaded, failure, go_to_part, go_to_screen_called, online, words::many};
 use hub_client::{
     Session,
     protocol::{
@@ -42,7 +40,7 @@ use hub_papers_ui::Suggestions;
 use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Reachable, Scrolls, StyledText, Tone, high, in_message,
-    motion::{Moves as _, ROOM},
+    motion::{Appears, Moves as _, ROOM, SHINES, again_after},
     paper, smooth,
 };
 use hub_views::conversation::{
@@ -66,8 +64,7 @@ use crate::{
     how::How,
     look,
     model_input::Of,
-    motion::{FOLDING, appear},
-    page::thing_of,
+    motion::{FOLDING, appear, is_new},
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
     saved::{self, SavedCard},
@@ -81,9 +78,6 @@ use crate::{
 
 /// As wide as lines can be and still be easy to read.
 pub const WIDTH: f32 = 744.;
-
-/// How long a place that was found is lit up.
-const SHINING: Duration = Duration::from_millis(1600);
 
 /// An answer of the AI in a chat between people. It is drawn like every other one, and only gets what is behind it from
 /// another place.
@@ -236,6 +230,20 @@ pub struct Edits {
 }
 
 impl EventEmitter<Edits> for Transcript {}
+
+/// What somebody wrote, which did not get to the hub. They get it back, so that they don't have to write it again.
+pub struct NotSent {
+    pub content: Vec<Content>,
+    /// The message whose place it should take.
+    pub replaces: Option<Uuid>,
+}
+
+impl EventEmitter<NotSent> for Transcript {}
+
+/// Somebody wants to see the chat of this helper.
+pub struct ShowsHelper(pub Uuid);
+
+impl EventEmitter<ShowsHelper> for Transcript {}
 
 impl Transcript {
     pub fn open(id: Uuid, cx: &mut Context<Self>) -> Self {
@@ -419,6 +427,7 @@ impl Transcript {
         self.shining = Some((row, Instant::now()));
         cx.emit(Moved::Found(row));
         cx.notify();
+        again_after(SHINES, cx);
     }
 
     pub fn show_trouble(&mut self, words: SharedString, cx: &mut Context<Self>) {
@@ -552,6 +561,9 @@ impl Transcript {
 
     fn post(&self, id: Uuid, words: NewMessage, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
+        // The words of a button are not theirs, and the button is still there.
+        let not_sent = NotSent { content: words.content.clone(), replaces: words.replaces };
+        let not_sent = Some(not_sent).filter(|it| words.pressed.is_none() && !it.content.is_empty());
         cx.ask(async move { ai.send(id, &words).await }, |this, answer, cx| match answer {
             Ok(queued) => {
                 if let Loaded::Ready(talk) = &mut this.talk {
@@ -559,7 +571,10 @@ impl Transcript {
                 }
                 this.arrange(true, cx);
             }
-            Err(error) => this.did_not_send(&error, cx),
+            Err(error) => {
+                not_sent.into_iter().for_each(|it| cx.emit(it));
+                this.did_not_send(&error, cx);
+            }
         })
         .detach();
     }
@@ -589,12 +604,30 @@ impl Transcript {
     }
 
     pub fn answer(&mut self, call: Uuid, answer: Answer, cx: &mut Context<Self>) {
+        self.give(call, answer, None, cx);
+    }
+
+    /// The same in words that somebody wrote themselves.
+    pub fn answer_in_words(&mut self, call: Uuid, text: String, cx: &mut Context<Self>) {
+        let theirs = NotSent { content: vec![Content::Text { text: text.clone() }], replaces: None };
+        self.give(call, Answer::Text { text }, Some(theirs), cx);
+    }
+
+    fn give(&mut self, call: Uuid, answer: Answer, theirs: Option<NotSent>, cx: &mut Context<Self>) {
         if let Loaded::Ready(talk) = &mut self.talk {
             talk.answered(call);
         }
         self.arrange(true, cx);
         let ai = Account::session(cx).ai();
-        self.ask(async move { ai.answer(call, &answer).await }, cx);
+        cx.ask(async move { ai.answer(call, &answer).await }, |this, given, cx| {
+            if let Err(error) = given {
+                theirs.into_iter().for_each(|it| cx.emit(it));
+                this.trouble = Some(failure(&error, cx));
+                this.load(cx);
+                cx.notify();
+            }
+        })
+        .detach();
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
@@ -884,7 +917,8 @@ impl Transcript {
             if is_foot(this) {
                 all.extend(reactions.take());
             }
-            all.push(div().w_full().pt(px(gap)).child(self.row(index, shape, window, cx)).into_any_element());
+            let line = div().w_full().pt(px(gap)).child(self.row(index, shape, window, cx));
+            all.push(smooth(("line", index)).as_list().opens(self.is_new(index)).child(line).into_any_element());
         }
         all.extend(reactions);
         if self.is_working() {
@@ -955,22 +989,20 @@ impl Transcript {
             Row::Shortened => shortened(cx).into_any_element(),
             Row::Problem(problem) => div().max_w(px(WIDTH)).child(self.problem(problem.into(), cx)).into_any_element(),
         };
-        let born = self.born.get(&index).copied();
-        let lit = match self.shining {
-            Some((row, since)) if row == index && since.elapsed() < SHINING => {
-                window.request_animation_frame();
-                1. - since.elapsed().as_secs_f32() / SHINING.as_secs_f32()
-            }
-            _ => 0.,
-        };
+        let is_shining = self.shining.is_some_and(|(row, since)| row == index && since.elapsed() < SHINES);
         let block = div().relative().w_full();
         let block = block
-            .when(lit > 0., |this| {
-                let glow = cx.style().colors.selected.opacity(lit);
-                this.child(div().absolute().inset(px(-10.)).rounded(px(18.)).bg(glow))
+            .when(is_shining, |this| {
+                let light = div().absolute().inset_0().rounded(px(18.)).bg(cx.style().colors.selected);
+                this.child(div().absolute().inset(px(-10.)).child(light.shines("light", cx)))
             })
             .child(content);
-        appear(block, born, window, cx).into_any_element()
+        appear(index as u64, block, self.born.get(&index).copied()).into_any_element()
+    }
+
+    /// Whether it has only just come.
+    pub fn is_new(&self, index: usize) -> bool {
+        is_new(self.born.get(&index).copied())
     }
 
     /// Something of an answer that people can use. It runs on the hub from when it comes into view for the first time.
@@ -1255,6 +1287,8 @@ impl Transcript {
         };
         let words =
             view.selectable(true).stream_fade(is_writing).style(look::markdown(&style, cx)).text_reading(&style);
+        // The bubble gets higher with each line.
+        let lines = smooth(("lines", number)).as_list().child(words);
         let copied = self.is_copied(&Copied::Answer(number));
         let copy = Button::icon_only(
             ("copy", number),
@@ -1283,8 +1317,8 @@ impl Transcript {
                             .relative()
                             .min_w_0()
                             .max_w(bubble::widest(&style))
-                            .child(bubble::background(Side::Ai, corners, 0., cx))
-                            .child(div().relative().px(bubble::BESIDE).py(px(11.)).child(words)),
+                            .child(bubble::background(Side::Ai, corners, cx))
+                            .child(div().relative().px(bubble::BESIDE).py(px(11.)).child(lines)),
                     )
                     // There from the start, so that the text does not get narrower when it is done.
                     .when(self.within.is_none(), |this| {
@@ -1552,13 +1586,13 @@ impl Transcript {
             .into_any_element()
     }
 
-    /// The chat of a helper, in a window of its own.
+    /// The chat of a helper, beside this one.
     fn show_helper(&mut self, call: &str, cx: &mut Context<Self>) {
         let is_it = |one: &&Conversation| one.parent == self.id && one.calls.iter().any(|one| one == call);
         let listening = Assistant::listening(cx);
         let found = listening.read(cx).conversations().iter().find(is_it);
-        match found.map(|helper| (helper.id, helper.title.clone())) {
-            Some((id, title)) => show(thing_of(id, title.into()), cx),
+        match found.map(|helper| helper.id) {
+            Some(id) => cx.emit(ShowsHelper(id)),
             None => self.show_trouble("This helper is no longer available.".into(), cx),
         }
     }
@@ -1917,7 +1951,7 @@ pub fn said_bubble(
         .min_w_0()
         .max_w(bubble::widest(&cx.style()))
         .when(is_faint, |this| this.opacity(0.7))
-        .child(bubble::background(Side::Mine, bubble::corners(Side::Mine, shape.opens, shape.closes), 0., cx))
+        .child(bubble::background(Side::Mine, bubble::corners(Side::Mine, shape.opens, shape.closes), cx))
         .child(div().relative().px(bubble::BESIDE).py(px(8.)).child(says))
 }
 

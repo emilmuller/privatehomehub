@@ -52,6 +52,7 @@ mod audience;
 mod awake;
 mod background;
 mod before_sharing;
+mod below;
 mod changed;
 mod connections;
 mod devices;
@@ -117,6 +118,7 @@ pub use audience::{
 };
 pub use background::HomeBackground;
 pub use before_sharing::{Settled, before_sharing};
+pub use below::{OfflineHelp, lines_below, live_line};
 pub use changed::{change_details, changed_things, turn_back};
 pub use connections::{AnyConnected, Connected, IsFor, Meant, Suits, ToConnect, icon_on_plate, sign_on_plate};
 pub use devices::{ask_device_name, ask_to_sign_out, rename_device_button};
@@ -141,8 +143,8 @@ pub use in_use::{StaysOn, begin_to_use, is_somebody_here, keep_screen_on, longes
 pub use kept::{keep, keep_in, kept, kept_in, let_go};
 pub use leaf::Leaf;
 pub use live::{
-    Deed, Front, Live, LiveAbout, Shown, all_live, choose_live, close_live, end_live, has_live, on_live, show_live,
-    shows_live, when_live,
+    Deed, Front, Live, LiveAbout, Shown, all_live, choose_live, close_live, end_live, front_of, has_live, live_in_pill,
+    on_live, show_live, shows_live, when_live,
 };
 pub use loaded::{Loaded, TryAgain, could_not_load};
 pub use meant::{all_names, meant};
@@ -190,13 +192,13 @@ pub use undo::{
 pub use visible::{ForOthers, ask_for_whom, for_whom, seen_by_button, seen_by_option, visible_to, visible_to_others};
 pub use who::{names, who};
 pub use windows::{
-    Asks, InTab, OfflineHelp, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab,
-    close_window, connection_line, count_window, desktop_frame, follow_start_window, follow_window, forget_window_set,
-    frame, frame_on, gather, had_start_window, is_home, is_looked_at, is_on_top, is_opening, is_test_copy,
-    keep_windows_for_later, known_place, new_tab, next_tab, on_windows_change, open_tab, open_window, open_window_set,
-    own_section, own_window, plain_frame, remember_window, reopen_windows, save_window_set, save_windows, show,
-    show_and, show_twice, show_window, shown_in, stay_on_top, tab_count, tab_to_window, thing, usual_place,
-    when_none_is_left, window_count, window_sets, window_used_last,
+    Asks, InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, close_window,
+    count_window, desktop_frame, follow_start_window, follow_window, forget_window_set, frame, frame_on, gather,
+    had_start_window, is_home, is_looked_at, is_on_top, is_opening, is_test_copy, keep_windows_for_later, known_place,
+    new_tab, next_tab, on_windows_change, open_tab, open_window, open_window_set, own_section, own_window, plain_frame,
+    remember_window, reopen_windows, save_window_set, save_windows, show, show_and, show_twice, show_window, shown_in,
+    stay_on_top, tab_count, tab_to_window, thing, usual_place, when_none_is_left, window_count, window_sets,
+    window_used_last,
 };
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString};
@@ -248,6 +250,7 @@ pub fn init(cx: &mut App) {
     news::init(cx);
     nudge::init(cx);
     windows::init(cx);
+    below::init(cx);
     live::init(cx);
     taskbar::init(cx);
     in_use::init(cx);

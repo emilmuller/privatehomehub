@@ -19,10 +19,8 @@ impl Photos {
     pub(super) fn all_albums(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let columns = ((width - 2. * EDGE + GAP) / (WIDTH + GAP)).floor().max(1.) as usize;
-        let view = self.scroll.bounds().size.height.max(px(400.)).as_f32();
-        let scrolled = -self.scroll.offset().y.as_f32();
-        // Half a window more on either side, so that pictures are there when they come into view.
-        let is_near = |top: f32, height: f32| top + height >= scrolled - view / 2. && top <= scrolled + view * 1.5;
+        let (from, to) = self.near();
+        let is_near = |top: f32, height: f32| top + height >= from && top <= to;
         let (mut elements, mut top, mut n) = (Vec::new(), 14., 0);
         let albums = self.albums.ready().map(Vec::as_slice).unwrap_or_default();
         for Shelf { heading, albums } in shelves(albums, |id| self.photo(id), &ZonedDateTime::now()) {

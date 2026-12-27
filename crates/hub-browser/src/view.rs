@@ -185,7 +185,11 @@ impl View {
         }
         let result = self.film_all().await;
         if let Err(error) = &result {
-            tracing::warn!("A page is not shown any more: {error}");
+            // It also ends this way each time somebody closes the page.
+            match error {
+                BrowserError::Gone => tracing::debug!("A page is not shown any more: {error}"),
+                _ => tracing::warn!("A page is not shown any more: {error}"),
+            }
             let _ = self.shown.sights.send(Sight::Gone);
         }
         result

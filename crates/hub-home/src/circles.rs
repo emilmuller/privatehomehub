@@ -27,7 +27,8 @@ use crate::{HomeError, Result};
 ///
 /// When the account of somebody is removed, they wait (`Circle::waiting`). They are in their circles again once that account
 /// is restored. With another account, somebody else in a circle has to say first that it is them, see
-/// [`Circles::vouch`]. An administrator can make a new account for anybody, and must not get into a circle that way.
+/// [`Circles::vouch`]. An administrator can make a new account for anybody, and must not get into a circle that way. The same
+/// goes for the first account of somebody.
 ///
 /// Somebody can delete one that has a name. Then it is as if it were not there, for everybody, until one of those who were
 /// in it brings it back. The hub deletes for good what nobody wanted back for [`KEEP_DELETED_CIRCLES`].
@@ -140,7 +141,7 @@ impl All {
 type Time = jiff_sqlx::Timestamp;
 type Row = (Uuid, Option<String>, Time, Option<Uuid>, Option<Uuid>, Option<Time>, Option<Uuid>, Vec<Uuid>);
 
-/// What stands in for an account that was deleted for good.
+/// What stands in for an account that was deleted for good, or that there never was.
 const GONE: Uuid = Uuid::nil();
 
 impl Circles {
@@ -358,16 +359,35 @@ impl Circles {
             all.there.retain(|one| one.id != id);
             all.there.push(circle);
         });
-        self.for_person(id, by).ok_or(HomeError::NoSuchCircle)
+        // Whoever left it still hears how it is now.
+        self.for_person(id, by).or_else(|| self.get(id)).ok_or(HomeError::NoSuchCircle)
     }
 
     /// This person cannot sign in to this account any more, and is in no circle until they can or somebody
     /// [vouches](Self::vouch) for another one. Those that they wait for already stay as they are.
     pub async fn account_removed(&self, person: Uuid, account: Uuid) -> Result<()> {
+        self.has_to_wait(person, account, None).await
+    }
+
+    /// This person gets an account, the first one or another. An administrator can invite anybody, and people without an
+    /// account can be in circles too. So this person waits in all of them, except for those of whoever invited them, who
+    /// sees what is in there anyway. Comes before the account is there.
+    pub async fn account_added(&self, person: Uuid, invited_by: Option<Uuid>) -> Result<()> {
+        self.has_to_wait(person, GONE, invited_by).await
+    }
+
+    async fn has_to_wait(&self, person: Uuid, account: Uuid, not_with: Option<Uuid>) -> Result<()> {
         let _turn = self.turn.lock().await;
-        let wait =
-            "update circle_people set waits_for = $2 where person_id = $1 and waits_for is null returning circle_id";
-        let out: Vec<Uuid> = sqlx::query_scalar(wait).bind(person).bind(account).fetch_all(&self.pool).await?;
+        let is_with = |circle: &Circle| not_with.is_some_and(|other| circle.people.contains(&other));
+        let stays: Vec<Uuid> = {
+            let all = self.all.read();
+            let every = all.there.iter().chain(all.deleted.iter().map(|gone| &gone.circle));
+            every.filter(|circle| is_with(circle)).map(|circle| circle.id).collect()
+        };
+        let wait = "update circle_people set waits_for = $2
+            where person_id = $1 and waits_for is null and circle_id <> all($3) returning circle_id";
+        let wait = sqlx::query_scalar(wait).bind(person).bind(account).bind(&stays);
+        let out: Vec<Uuid> = wait.fetch_all(&self.pool).await?;
         self.now_changed(&out, |all| {
             for id in &out {
                 all.waits.entry(*id).or_default().insert(person, account);

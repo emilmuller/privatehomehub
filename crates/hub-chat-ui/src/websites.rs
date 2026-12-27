@@ -15,7 +15,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Choice, FormGroup, Icon, Kind, Notice, Picked, Tone, close_dialog, dialog_buttons,
-    form_row, open_dialog, plate, row, section, smooth, switch,
+    form_row, in_order, open_dialog, plate, row, section, smooth, switch,
 };
 use hub_views::{models::where_it_runs, search::is_address};
 use uuid::Uuid;
@@ -94,10 +94,9 @@ impl Websites {
                     open.into_any_element(),
                     remove.into_any_element(),
                 ];
-                row(front, website.site.clone(), about, actions, index == 0, cx)
+                (id, row(front, website.site.clone(), about, actions, index == 0, cx))
             });
-            let rows: Vec<_> = rows.collect();
-            Card::new().flush().children(rows).into_any_element()
+            Card::new().flush().child(in_order("websites", px(0.), rows)).into_any_element()
         })
     }
 }

@@ -788,7 +788,6 @@ impl Reading {
                     )
                     .child(div().flex_none().flex().gap(px(6.)).child(cancel).child(done)),
             )
-            .appears("writing")
             .into_any_element()
     }
 

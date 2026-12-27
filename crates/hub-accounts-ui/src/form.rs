@@ -8,7 +8,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Field, FormGroup, Icon, Kind, StyledText, come_back_to_front, dialog_buttons, dialog_content,
-    form_item, motion::Appears, on_off, row_icon, smooth,
+    form_item, on_off, row_icon, smooth,
 };
 use uuid::Uuid;
 
@@ -441,7 +441,7 @@ impl PlaceFields {
 impl Render for SignInForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = if self.sets_up { self.setup_form(cx) } else { self.asks(cx) };
-        let content = div().child(content).appears(("sign-in", self.turn));
+        let content = div().id(("sign-in", self.turn)).child(content);
         div()
             .flex()
             .flex_col()

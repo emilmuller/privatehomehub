@@ -1,7 +1,0 @@
-35c581ac8 Look: the emergency alert in its widget
-   Compiling hub-day-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-day-ui)
-   Compiling hub-posts-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-posts-ui)
-   Compiling hub-widgets-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-widgets-ui)
-   Compiling hub-pages-ui v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-pages-ui)
-   Compiling hub-desktop v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-desktop)
-    Finished `dev` profile [unoptimized] target(s) in 56.67s
