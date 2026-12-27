@@ -102,10 +102,12 @@ impl Key {
     }
 }
 
-/// What the characters stand for. Those that somebody mistook for others count as what they look like.
+/// What the characters stand for. Those that somebody mistook for others count as what they look like. Whatever is no letter
+/// or digit only stands between them, such as the dashes that a word processor makes longer, or the mark that PowerShell
+/// may put in front of what it hands to a program.
 fn digits(typed: &str) -> Result<Zeroizing<Vec<u64>>> {
     let mut digits = Zeroizing::new(Vec::with_capacity(BYTES / 5 * 8));
-    for c in typed.chars().filter(|c| !c.is_whitespace() && *c != '-') {
+    for c in typed.chars().filter(|c| c.is_alphanumeric()) {
         let c = match c.to_ascii_uppercase() {
             'I' | 'L' => '1',
             'O' => '0',
@@ -167,6 +169,7 @@ mod tests {
         assert!(text.split('-').all(|g| g.len() == 4));
         assert_eq!(text.parse::<Key>().unwrap(), key);
         assert_eq!(text.to_lowercase().replace('-', " ").parse::<Key>().unwrap(), key);
+        assert_eq!(format!("\u{feff}“{}”\r\n", text.replace('-', "–")).parse::<Key>().unwrap(), key);
     }
 
     #[test]

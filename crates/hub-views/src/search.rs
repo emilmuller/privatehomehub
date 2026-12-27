@@ -9,7 +9,7 @@ use hub_protocol::{
 use hub_words::Region;
 use jiff::{
     Timestamp, ZonedDateTime,
-    civil::{Date, Time},
+    civil::{Date, DateTime, Time},
 };
 use uuid::Uuid;
 
@@ -46,7 +46,7 @@ const MESSAGES: Filter = Filter { page: Some("messages"), ..Filter::of("Messages
 const EMAIL: Filter = Filter::of("Email", &["mail"]);
 const EVENTS: Filter = Filter::of("Events", &["event"]);
 const PEOPLE: Filter = Filter::of("People", &["person", "organization"]);
-const WIKI: Filter = Filter::of("Wiki", &["wiki", "skill", "memo"]);
+const WIKI: Filter = Filter::of("Wiki", &["wiki", "memo"]);
 
 /// For a search of everything.
 pub const FILTERS: [Filter; 10] = [
@@ -59,7 +59,7 @@ pub const FILTERS: [Filter; 10] = [
     PEOPLE,
     WIKI,
     Filter::of("Posts", &["post", "note"]),
-    Filter::of("Assistant", &["conversation", "scheduled_task"]),
+    Filter::of("Assistant", &["conversation", "scheduled_task", "skill", "instructions"]),
 ];
 
 /// What a page of the wiki can be based on.
@@ -132,7 +132,7 @@ impl Line {
         let is_worth_it = !found.text.is_empty() && (found.source != "home" || says_more(found));
         if *title != found.text && is_worth_it {
             let (text, marks) = match found.source.as_str() {
-                "home" => noted(&found.text, &found.marks),
+                "home" => noted(&found.text, &found.marks, region),
                 _ => (found.text.clone(), found.marks.clone()),
             };
             (line.text, line.marks) = plain(&text, &marks);
@@ -156,7 +156,7 @@ fn says_more(found: &Found) -> bool {
 
 /// What the database says about something, for people: only what has a word that somebody looks for, and `Location: Oslo`
 /// for `location: Oslo`. What says itself what it is does without the name of its column.
-fn noted(text: &str, marks: &[(u32, u32)]) -> (String, Vec<(u32, u32)>) {
+fn noted(text: &str, marks: &[(u32, u32)], region: &Region) -> (String, Vec<(u32, u32)>) {
     const BETWEEN: &str = " · ";
     const CLEAR: [&str; 4] = ["kind", "what", "type", "state"];
     let (mut shown, mut moved) = (String::new(), Vec::new());
@@ -179,16 +179,35 @@ fn noted(text: &str, marks: &[(u32, u32)]) -> (String, Vec<(u32, u32)>) {
                 shown.extend([&*kind_in_words(name), ": "]);
             }
             let to = shown.len();
-            shown.push_str(&part[old..]);
+            let value = &part[old..];
+            let said = in_words(value, region);
             let values = marked.iter().filter(|(from, _)| *from as usize >= start + old);
-            moved.extend(values.map(|(from, end)| {
-                let place = |at: u32| (at as usize - start - old + to) as u32;
-                (place(*from), place(*end))
+            moved.extend(values.filter_map(|(from, end)| {
+                let place = *from as usize - start - old..*end as usize - start - old;
+                // In other words, such as the year of a day, it is somewhere else.
+                let from = if said == value { place.start } else { said.find(value.get(place.clone())?)? };
+                Some(((to + from) as u32, (to + from + place.len()) as u32))
             }));
+            shown.push_str(&said);
         }
         start += part.len() + BETWEEN.len();
     }
     (shown, moved)
+}
+
+/// A value of the database as its reader is used to it. The hub writes days and times the way computers read them, because it
+/// doesn't know who will read them.
+pub fn in_words(value: &str, region: &Region) -> String {
+    if let Ok(day) = Date::strptime("%Y-%m-%d", value) {
+        return day.strftime("%-d %B %Y").to_string();
+    }
+    match DateTime::strptime("%Y-%m-%d %H:%M", value) {
+        // Whole days begin at midnight.
+        Ok(time) if time.time() == Time::midnight() => in_words(&time.date().to_string(), region),
+        Ok(time) => region.exactly(time),
+        Err(_) if matches!(value, "yes" | "no") => kind_in_words(value),
+        Err(_) => value.to_owned(),
+    }
 }
 
 /// The text without the signs of Markdown, and where the marks are in it then.
@@ -327,7 +346,7 @@ mod tests {
             "kind: sensor · what: humidity · their name: Bath 2 · room: Bathroom · attends Leo Berg · 18:30: judo";
         let noted = |word: &str| {
             let from = text.find(word).unwrap() as u32;
-            let (shown, marks) = super::noted(text, &[(from, from + word.len() as u32)]);
+            let (shown, marks) = super::noted(text, &[(from, from + word.len() as u32)], &Region::from_locale("nb-NO"));
             let marked: Vec<_> = marks.iter().map(|(from, to)| &shown[*from as usize..*to as usize]).collect();
             assert!(marked == [word] || marked.is_empty(), "{marked:?}");
             shown
@@ -338,6 +357,26 @@ mod tests {
         assert_eq!(noted("judo"), "18:30: judo");
         // Somebody typed the name of the column.
         assert_eq!(noted("room"), "Room: Bathroom");
+    }
+
+    #[test]
+    fn days_and_times_of_the_database_are_written_for_whoever_reads_them() {
+        let text = "due: 2027-01-03 · starts: 2027-01-06 14:15 · ends: 2027-01-18 00:00 · paid: yes";
+        let noted = |word: &str, locale: &str| {
+            let all = text.match_indices(word).map(|(at, _)| (at as u32, (at + word.len()) as u32));
+            let (shown, marks) = super::noted(text, &all.collect::<Vec<_>>(), &Region::from_locale(locale));
+            let marked =
+                marks.iter().map(|(from, to)| shown[*from as usize..*to as usize].to_owned()).collect::<Vec<_>>();
+            (shown, marked.join(" "))
+        };
+        let (shown, marked) = noted("2027", "nb-NO");
+        assert_eq!(shown, "Due: 3 January 2027 · Starts: 6 January 2027, 14:15 · Ends: 18 January 2027");
+        assert_eq!(marked, "2027 2027 2027");
+        assert!(noted("2027", "en-US").0.contains("6 January 2027, 2:15"), "{}", noted("2027", "en-US").0);
+        assert_eq!(noted("yes", "nb-NO"), ("Paid: Yes".into(), String::new()));
+        for (value, words) in [("12", "12"), ("2026-12-25 and later", "2026-12-25 and later")] {
+            assert_eq!(in_words(value, &Region::from_locale("nb-NO")), words);
+        }
     }
 
     #[test]

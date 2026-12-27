@@ -133,6 +133,7 @@ pub fn icon_of_kind(kind: &str) -> Icon {
         "hand" => Icon::Edit,
         "shared" => Icon::Named("share"),
         "skill" => Icon::Idea,
+        "instructions" => Icon::Named("checklist"),
         "place" => Icon::Place,
         "to_dos" => Icon::Named("chores"),
         "task" => Icon::Named("check"),

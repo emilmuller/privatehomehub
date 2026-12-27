@@ -17,7 +17,7 @@ use crate::{
 const GAP: Pixels = px(16.);
 
 /// What is in the copy, and as what.
-const WHAT: [(Icon, &str, &str); 10] = [
+const WHAT: [(Icon, &str, &str); 11] = [
     (Icon::Photos, "Photos, videos and files", "In the same folders as here"),
     (Icon::Calendar, "Calendars", "Calendar files (.ics)"),
     (Icon::Phone, "Contacts", "vCard files (.vcf)"),
@@ -25,7 +25,8 @@ const WHAT: [(Icon, &str, &str); 10] = [
     (Icon::Named("messages"), "Messages", "Text files, with the photos and files that were sent"),
     (Icon::Assistant, "Chats with the assistant", "Text files (.md)"),
     (Icon::Clock, "Scheduled tasks", "A text file (.md)"),
-    (Icon::Named("book"), "Wiki and skills", "Text files (.md), with links and sources"),
+    (Icon::Named("book"), "Wiki", "Text files (.md), with links and sources"),
+    (Icon::Idea, "Instructions and skills", "Text files (.md), with a folder and a SKILL.md for each skill"),
     (Icon::Named("mail"), "Labels, rules and templates for email", "A text file (.md)"),
     (Icon::Named("posts"), "Posts and notes", "Text files (.md), with photos, hearts and comments"),
 ];

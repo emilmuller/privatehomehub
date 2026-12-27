@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use hub_protocol::{
     Person as Known,
-    wiki::{WikiChange, WikiEdit},
+    wiki::{AppliesTo, WikiChange, WikiEdit},
 };
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -38,6 +38,8 @@ pub(crate) struct Edit {
     pub former_folder: Option<String>,
     pub new_name: String,
     pub new_folder: String,
+    former_use: Option<String>,
+    new_use: Option<String>,
     pub change: Option<Uuid>,
     pub person: Option<Uuid>,
     pub is_assistant: bool,
@@ -74,6 +76,18 @@ impl Edit {
     pub fn signed(&self) -> Option<Known> {
         self.by_person.map(|id| Known { id, name: self.by_name.clone() })
     }
+
+    /// What the page is for since then.
+    pub fn applies_to(&self) -> Option<AppliesTo> {
+        self.new_use.as_deref()?.parse().ok()
+    }
+
+    /// When the assistant used the skill until then and since then, if this changed that.
+    pub fn used(&self) -> Option<(AppliesTo, AppliesTo)> {
+        let former = self.former_use.as_deref()?.parse().ok().filter(AppliesTo::is_skill)?;
+        let new = self.applies_to().filter(AppliesTo::is_skill)?;
+        (former != new).then_some((former, new))
+    }
 }
 
 impl Wiki {
@@ -82,6 +96,7 @@ impl Wiki {
         let edits = self.edits(Which::Page(page), most, sight).await?;
         let mut changes = self.what_changed(&edits, sight).await?;
         let edits = edits.into_iter().map(|edit| {
+            let new_use = edit.used().map(|(_, new)| new);
             let moved_to = edit.moved_to.and_then(|to| to.parse().ok());
             let mut changes = changes.remove(&(edit.page, edit.version)).unwrap_or_default();
             let more = changes.len().saturating_sub(MOST_CHANGES);
@@ -98,6 +113,7 @@ impl Wiki {
                 is_gone: edit.is_gone && moved_to.is_none(),
                 former_name: edit.former_name,
                 former_folder: edit.former_folder,
+                new_use,
                 changes,
                 more: more as u32,
             }
@@ -122,7 +138,8 @@ impl Wiki {
                                        where s.source = d.id and l.page = e.page and e.version in (l.made_in, l.gone_in)))
                     ) then e.why else '' end as why,
                     p.moved_to, nullif(b.name, e.name) as former_name, nullif(b.folder, e.folder) as former_folder,
-                    e.name as new_name, e.folder as new_folder, e.change, e.person, e.is_assistant, e.is_move,
+                    e.name as new_name, e.folder as new_folder, b.applies_to as former_use, e.applies_to as new_use,
+                    e.change, e.person, e.is_assistant, e.is_move,
                     e.undone_by, e.undone_at, b.page is null as is_first,
                     not exists (select from lines l where l.page = e.page and l.made_in <= e.version
                                     and (l.gone_in is null or l.gone_in > e.version)) as is_last

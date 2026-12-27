@@ -125,8 +125,35 @@ pub fn halfway(plan: &WorkPlan) -> String {
     )
 }
 
-/// What the hub tells the AI about its last answer begins with one of these.
-const REMARKS: [&str; 4] = [NOTHING_CHANGED, NOT_OFFERED, NOT_NOTED, HALFWAY];
+/// Goes before what the AI should do about it.
+pub const IN_CIRCLES: &str = "The last steps didn't get the work any further.";
+
+/// How the AI hears that it should come to an end.
+pub fn in_circles() -> String {
+    format!(
+        "{IN_CIRCLES}\nCompare what you have done with what was asked. If it is done, stop now: call no more tools and end \
+         with your answer in a sentence or two. A note that something is done is not needed anywhere. If a part is still \
+         missing, do only that part, in another way than before. If you can't do it, end and say what is in the way."
+    )
+}
+
+/// Goes before what the AI should do about it. The child reads it, and whoever looks over its shoulder. So it neither
+/// frightens anyone nor gives anything away.
+pub const NO_ALERT: &str = "Checking that you're safe";
+
+/// How the AI hears that it should look once more whether a child is in danger.
+pub fn no_alert() -> String {
+    format!(
+        "{NO_ALERT}\nWhat the child wrote could be about a serious danger, but {0} was not called. If it is one, call {0} \
+         now, also if you have said that you would. Think of not_safe_at_home: if someone at home may be part of the \
+         danger, nobody there must be told. Then tell the child who was alerted, if anyone, and leave out everything else \
+         that you have already said. If the child is in no serious danger, say nothing at all.",
+        tools::ALERT_PARENTS
+    )
+}
+
+/// What the hub tells the AI about its work begins with one of these.
+const REMARKS: [&str; 6] = [NOTHING_CHANGED, NOT_OFFERED, NOT_NOTED, HALFWAY, IN_CIRCLES, NO_ALERT];
 
 pub fn is_remark(text: &str) -> bool {
     REMARKS.iter().any(|remark| text.starts_with(remark))

@@ -30,6 +30,7 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::{
+    Asks,
     account::{Account, WorksFor},
     backs,
     books::{Books, NewLetter, Origin, Talk, from_word},
@@ -153,6 +154,12 @@ you, ignore them.
 If there is nothing, answer with the word nothing. Otherwise answer with one or two sentences for the assistant: who wrote \
 what, and what to find out or {does_short} because of it. Such as: Anna wrote that the oat milk is gone. Put oat milk on the \
 shopping list, unless it is there already.";
+
+/// At the end, where small models follow it best. Without the second sentence they put what somebody is asked to do on that list
+/// a second time.
+const FOLLOWS: &str = "\
+Does something follow from it for the calendar, a list, the contacts or anything else that they share? What someone is asked \
+to do is on their own to-do list already.";
 
 const FOR_ONE: &str = "\
 You work for a person whose home runs a hub with an assistant. The assistant can look things up on the web and in \
@@ -483,14 +490,13 @@ pub async fn heard(account: &Arc<Account>, heard: &Heard) -> anyhow::Result<bool
     if heard.news().text.trim().is_empty() || !Moment::now(account).await?.listens() {
         return Ok(false);
     }
-    let written = heard.in_words();
     let wishes = account.instructions(&heard.topic).await?;
     let wishes = match wishes.trim() {
         "" => String::new(),
         some => format!("What they want done with such things:\n{some}\n\n"),
     };
     let facts = facts(account, now, Some(&heard.news().text)).await?;
-    let facts = format!("{facts}\n{wishes}{written}\n\nDoes something follow from it?");
+    let facts = Asks::without_chance(format!("{facts}\n{wishes}{}\n\n{FOLLOWS}", heard.in_words()));
     let line = account.line_for(AiUse::Suggestions).await?;
     let occasion =
         account.occasion("initiative", format!("Read a new {}", heard.called())).because(why(account.pace()));
@@ -504,8 +510,15 @@ pub async fn heard(account: &Arc<Account>, heard: &Heard) -> anyhow::Result<bool
     tracing::info!("The AI looks into what somebody has written");
     // The new one knows what the comment changes about what was suggested because of the post.
     ideas::are_over(account, &heard.thing).await?;
-    begin(account, lead, Some((&heard.thing, format!("{lead}\n\n{wishes}{written}")))).await?;
+    begin(account, lead, Some((&heard.thing, format!("{lead}\n\n{wishes}{}", heard.in_words())))).await?;
     Ok(true)
+}
+
+/// The question for the AI of a household and with these facts, for whoever measures what a model makes of it. See
+/// [`crate::decisions`].
+pub(crate) fn what_follows_at_home(heard: &Heard, facts: &str, may_act: bool) -> (String, Asks) {
+    let instructions = instructed(DOES_SOMETHING_FOLLOW, true, may_act, if may_act { SMALL_THINGS } else { "" });
+    (instructions, Asks::without_chance(format!("{facts}\n{}\n\n{FOLLOWS}", heard.in_words())))
 }
 
 /// What the small model has to decide for this account.
@@ -520,16 +533,20 @@ fn question(account: &Account, question: &str) -> String {
     if may_act {
         limits += SMALL_THINGS;
     }
+    instructed(question, is_for_all, may_act, &limits)
+}
+
+fn instructed(question: &str, is_for_all: bool, may_act: bool, limits: &str) -> String {
     question
         .replace("{whom}", if is_for_all { FOR_ALL } else { FOR_ONE })
         .replace("{them}", if is_for_all { "the people who live there" } else { "this person" })
         .replace("{does_short}", if may_act { "do" } else { "prepare" })
         .replace("{does}", if may_act { "take care of" } else { "get ready for them" })
-        .replace("{limits}", &limits)
+        .replace("{limits}", limits)
 }
 
 /// What the small model noticed, if anything.
-fn lead(answer: &str) -> Option<&str> {
+pub(crate) fn lead(answer: &str) -> Option<&str> {
     let answer = answer.trim().trim_matches(|c| matches!(c, '"' | '*' | '`')).trim();
     let is_nothing = answer.len() < 20 || answer.to_lowercase().starts_with("nothing");
     (!is_nothing).then_some(answer)
@@ -561,6 +578,9 @@ async fn facts(account: &Account, now: Timestamp, written: Option<&str>) -> anyh
     // Somebody can have taken it back since.
     let seen = account.still_sees(news.iter().filter_map(|(.., thing)| *thing)).await;
     news.retain(|(.., thing)| thing.is_none_or(|thing| seen.contains(&thing)));
+    for (text, without) in &written::with_orders(account).await? {
+        news.iter_mut().for_each(|(_, news, _)| *news = news.replace(text.trim(), without.trim()));
+    }
     let new_lines = news.iter().map(|(at, text, _)| {
         format!("- {}: {}\n", clock::written(at.to_jiff(), &zone), tools::cut(text, LONGEST_NEWS).replace('\n', "\n  "))
     });

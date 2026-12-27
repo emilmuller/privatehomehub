@@ -75,6 +75,7 @@ impl Leads {
             about: skill.about,
             publisher: collection.publisher.clone(),
             is_collection: false,
+            is_added: false,
         };
         let leads: Vec<Lead> = fetched.contents.skills.into_iter().map(lead).collect();
         let mut all = self.0.lock();

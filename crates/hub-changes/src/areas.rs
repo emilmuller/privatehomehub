@@ -35,6 +35,7 @@ pub fn part_of(area: Area) -> PartOf {
         ),
         Area::Posts => part(&["post", "comment", "note"], &[], &["wall"]),
         Area::Wiki => part(&["wiki", "memo"], &[], &[]),
+        Area::Assistant => part(&["instructions", "skill"], &[], &[]),
         Area::App => part(&["app menu"], &["screens", "customizations", "elements"], &["home page"]),
     }
 }

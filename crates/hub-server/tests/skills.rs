@@ -8,7 +8,7 @@ use hub_client::{
     protocol::{
         Audience, ProblemCode,
         skills::{AddSkills, AddedSkill, Adding, INCLUDED, Package},
-        wiki::{AppliesTo, WikiPage},
+        wiki::{AppliesTo, SaveWikiPage, WikiPage},
     },
 };
 use uuid::Uuid;
@@ -56,7 +56,7 @@ async fn a_skill_becomes_a_page_and_stays_up_to_date() {
 
     // What comes with the hub is offered first, and becomes a page like the others.
     let lead = emil.look_for_skills("").await.unwrap().leads.remove(0);
-    assert_eq!((&*lead.name, lead.link.starts_with(INCLUDED)), ("Orchestrator", true));
+    assert_eq!((&*lead.name, lead.link.starts_with(INCLUDED), lead.is_added), ("Orchestrator", true, false));
     for how in [Adding::New, Adding::Same] {
         let package = emil.look_for_skills(&lead.link).await.unwrap().package.unwrap();
         let [added] = add(&emil, &package, Audience::Home).await.try_into().unwrap();
@@ -64,6 +64,7 @@ async fn a_skill_becomes_a_page_and_stays_up_to_date() {
         let page = anna.wiki_page(Audience::Home, added.page).await.unwrap();
         assert_eq!((&page.card.about, page.origin.unwrap().from), (&lead.about, lead.link.clone()));
     }
+    assert!(anna.look_for_skills("").await.unwrap().leads[0].is_added);
 
     // Something else with the same name gets a page of its own. A CLAUDE.md always applies.
     let other = open(&emil, "other.md", &LETTERS.replace("the date", "your name")).await;
@@ -85,5 +86,87 @@ async fn a_skill_becomes_a_page_and_stays_up_to_date() {
     assert_eq!(refusal(anna.add_skills(annas.id, &elsewhere).await.unwrap_err()), ProblemCode::NotFound);
     let [own] = add(&anna, &annas, Audience::Private).await.try_into().unwrap();
     assert_eq!((own.how, own.page == added.page), (Adding::New, false));
+    hub.running.stop().await.unwrap();
+}
+
+/// All that a `SKILL.md` can say, and what the hub has signs of its own for.
+const MENU: &str = r#"---
+name: weekly-menu
+description: "Plans the meals of a week. Use it when someone asks \"What's for dinner?\""
+disable-model-invocation: true
+license: "MIT"
+compatibility: "Needs Python 3"
+metadata:
+  author: "someone"
+  version: "1.10"
+allowed-tools: "Read Bash(git:*)"
+argument-hint: "[days]"
+---
+
+# Weekly menu
+
+Sum up with `=SUM(A1:A3)`, and [read more](references/more.md).
+
+1. Look at the calendar:
+   - who is at home
+   - what is planned
+
+   Then go on.
+2. Run it:
+
+   ```bash
+   python scripts/plan.py --days 7
+   ```
+
+| Day | Meal |
+| --- | --- |
+| Monday | Fish |
+
+> Ask before you buy something.
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_skill_leaves_as_it_came() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let menu = open(&emil, "menu.md", MENU).await;
+    let [added] = add(&emil, &menu, Audience::Private).await.try_into().unwrap();
+    let page = emil.wiki_page(Audience::Private, added.page).await.unwrap();
+    assert_eq!(page.card.applies_to, Some(AppliesTo::WhenAsked), "it says so itself");
+    assert_eq!(page.origin.as_ref().unwrap().needs(), Some("Needs Python 3"));
+
+    let folder = emil.skill_folder(Audience::Private, added.page).await.unwrap();
+    assert_eq!((&*folder.name, &*folder.files[0].path, folder.files.len()), ("weekly-menu", "SKILL.md", 1));
+    assert_eq!(std::str::from_utf8(&folder.files[0].content.0).unwrap(), MENU);
+
+    // The hub opens its own file again, and finds the same in there.
+    let zip = emil.skill_zip(Audience::Private, added.page).await.unwrap();
+    let again = emil.open_package("weekly-menu.zip", zip.clone()).await.unwrap();
+    let [skill] = &again.skills[..] else { panic!("{again:#?}") };
+    assert_eq!((&*skill.path, &skill.head), ("SKILL.md", &menu.skills[0].head));
+    let [second] = add(&emil, &again, Audience::Private).await.try_into().unwrap();
+    assert_eq!((&*second.name, second.how), ("Weekly menu 2", Adding::New));
+    let second = emil.skill_folder(Audience::Private, second.page).await.unwrap();
+    assert_eq!(second.name, "weekly-menu-2");
+
+    // Whoever turns it off has decided that, also for a newer one.
+    let off = SaveWikiPage { applies_to: Some(AppliesTo::Never), ..page.unchanged() };
+    emil.save_wiki_page(&off).await.unwrap();
+    let newer = open(&emil, "menu.md", &MENU.replace("disable-model-invocation: true\n", "")).await;
+    let [newer] = add(&emil, &newer, Audience::Private).await.try_into().unwrap();
+    assert_eq!((newer.page, newer.how), (added.page, Adding::Updated));
+    let page = emil.wiki_page(Audience::Private, added.page).await.unwrap();
+    assert_eq!(page.card.applies_to, Some(AppliesTo::Never));
+
+    // Only a skill is a folder, and only for whoever sees it.
+    let refused = [
+        anna.skill_folder(Audience::Private, added.page).await.unwrap_err(),
+        anna.skill_zip(Audience::Private, added.page).await.unwrap_err(),
+    ];
+    assert_eq!(refused.map(refusal), [ProblemCode::NotFound; 2]);
+    let known = SaveWikiPage { applies_to: None, ..page.unchanged() };
+    emil.save_wiki_page(&known).await.unwrap();
+    let nothing = emil.skill_folder(Audience::Private, added.page).await.unwrap_err();
+    assert_eq!(refusal(nothing), ProblemCode::NotFound);
     hub.running.stop().await.unwrap();
 }

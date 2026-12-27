@@ -234,7 +234,7 @@ impl Wiki {
     }
 
     /// The page for whoever only reads text. What its blocks show now is in their place.
-    pub(crate) async fn with_blocks_as_text(&self, mut page: WikiPage) -> WikiPage {
+    pub async fn with_blocks_as_text(&self, mut page: WikiPage) -> WikiPage {
         let now = self.lines_with_data(&page).await;
         for line in &mut page.lines {
             let Some(block) = LiveBlock::read(&line.text) else { continue };

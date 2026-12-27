@@ -65,7 +65,8 @@ const MOST_STARTS: i16 = 3;
 pub async fn furnish(home: &Home) -> Result<()> {
     store::TABLES.furnish(home).await?;
     // What it proposes is said on the paper as well.
-    home.leave_out_of_search(&[("papers", &["state", "problem"]), ("paper_proposals", &["*"])]).await?;
+    const NOTED_BY_THE_READER: &[&str] = &["state", "problem", "place", "starts"];
+    home.leave_out_of_search(&[("papers", NOTED_BY_THE_READER), ("paper_proposals", &["*"])]).await?;
     // What comes of a letter is a change of its own, such as the event it is about.
     Ok(home.leave_out_of_changes(&["papers", "paper_proposals"]).await?)
 }
