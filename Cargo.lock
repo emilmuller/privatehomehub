@@ -10223,6 +10223,7 @@ dependencies = [
  "data-encoding",
  "futures",
  "hub-client",
+ "hub-tasks",
  "image",
  "jiff 1.1.1",
  "parking_lot 0.13.0",

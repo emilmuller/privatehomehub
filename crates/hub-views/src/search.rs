@@ -1,6 +1,6 @@
 //! What the hub has found, and what somebody can look for alone.
 
-use std::{collections::HashSet, ops::Range};
+use std::{collections::HashSet, iter, ops::Range};
 
 use hub_protocol::{
     calendar::{EventDraft, Meaning},
@@ -65,16 +65,29 @@ pub const FILTERS: [Filter; 10] = [
 /// What a page of the wiki can be based on.
 pub const SOURCES: [Filter; 7] = [ALL, FILES, PHOTOS, EMAIL, EVENTS, PEOPLE, Filter::of("Memories", &["memo"])];
 
-/// What the hub found, in the order to show it, with how good each is. `people` are the best of them alone. Whoever types
+/// What the hub found, in the order to show it, with how good each is. `by_name` is the same for the words with the names of
+/// those who are only called “mum” in them, and `people` are the best of them alone. Whoever types
 /// the name of one looks for them first, and then for what else has that name in it. With more words, such as “rose phone
 /// number”, only what has all of them comes before the person.
-pub fn in_order<'a>(finds: &'a [Found], people: &'a [Found], typed: &Typed) -> Vec<(f32, &'a Found)> {
+pub fn in_order<'a>(
+    finds: &'a [Found],
+    by_name: &'a [Found],
+    people: &'a [Found],
+    typed: &Typed,
+) -> Vec<(f32, &'a Found)> {
     // What is written about somebody can be in several places, for whoever may see it, and each of them finds them.
     let mut known = HashSet::new();
     let mut is_new = |found: &&'a Found| known.insert((found.source.as_str(), found.id));
     let named = people.iter().filter(|person| typed.has_first_name(&person.title));
     let people: Vec<&Found> = named.filter(&mut is_new).collect();
-    let mut all: Vec<(f32, &Found)> = finds.iter().filter(is_new).map(|found| (found.score, found)).collect();
+    let mut by_name = by_name.iter().peekable();
+    let mut both = Vec::new();
+    for found in finds {
+        both.extend(iter::from_fn(|| by_name.next_if(|other| other.score >= found.score)));
+        both.push(found);
+    }
+    let mut all: Vec<(f32, &Found)> =
+        both.into_iter().chain(by_name).filter(is_new).map(|found| (found.score, found)).collect();
     let good = if people.iter().any(|person| typed.found_in(&person.title).is_some()) { 1. } else { NAMED };
     let at = all.iter().position(|(score, _)| *score <= good).unwrap_or(all.len());
     all.splice(at..at, people.into_iter().map(|person| (good, person)));
@@ -275,7 +288,7 @@ mod tests {
         let twice = [rose.clone(), rose.clone()];
         let finds = [found("event", "Dinner with Rose", 0.95), found("album", "Roses", 0.8), rose.clone(), rose];
         let order = |typed: &str| {
-            let all = in_order(&finds, &twice, &Typed::new(typed));
+            let all = in_order(&finds, &[], &twice, &Typed::new(typed));
             all.iter().map(|(_, found)| found.title.as_str()).collect::<Vec<_>>().join(", ")
         };
         for typed in ["rose", "Rose Hill"] {
@@ -283,6 +296,11 @@ mod tests {
         }
         assert_eq!(order("dinner with rose"), "Dinner with Rose, Rose Hill, Roses");
         assert_eq!(order("roses"), "Dinner with Rose, Roses, Rose Hill");
+        // Somebody typed “mum's birthday”.
+        let by_name = [found("event", "Rose's birthday", 0.9), finds[1].clone()];
+        let all = in_order(&finds, &by_name, &twice, &Typed::new("Rose birthday"));
+        let all: Vec<_> = all.iter().map(|(_, found)| found.title.as_str()).collect();
+        assert_eq!(all, ["Dinner with Rose", "Rose's birthday", "Rose Hill", "Roses"]);
     }
 
     #[test]

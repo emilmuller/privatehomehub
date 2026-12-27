@@ -15,6 +15,7 @@ use std::{
 
 use futures::StreamExt;
 use hub_client::Session;
+use hub_tasks::wait_here;
 use parking_lot::Mutex;
 use tokio::{
     runtime::Handle,
@@ -177,7 +178,7 @@ impl Drive {
         let work = {
             let (place, runtime) = (place.clone(), runtime.clone());
             move || {
-                runtime.block_on(async {
+                wait_here(&runtime, async {
                     turn.comes().await;
                     run(show, session, place, wanted, say).await;
                 });

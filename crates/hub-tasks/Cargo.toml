@@ -16,5 +16,8 @@ tokio = { workspace = true, features = ["rt", "time"] }
 n0-future.workspace = true
 send_wrapper.workspace = true
 
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+
 [lints]
 workspace = true

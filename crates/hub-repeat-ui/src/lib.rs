@@ -18,7 +18,7 @@ use hub_app::Loaded;
 use hub_client::protocol::calendar::{Repeat, SpecialDay, TaskRepeat, When};
 use hub_ui::{
     Icon, Shown, Style, StyledText, date_state, flyout, form_block, form_row, form_words, place, region,
-    scroll_to_place, smooth,
+    scroll_to_opened, smooth,
 };
 use hub_views::calendar::repeats::Repeats;
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
@@ -261,7 +261,7 @@ impl Render for RepeatChoice {
             this.turn(!this.is_open, window, cx);
             if this.is_open {
                 window.focus(&this.text.focus_handle(cx), cx);
-                scroll_to_place(this.place(cx), cx);
+                scroll_to_opened(this.place(cx), cx);
             }
             if *by_key {
                 cx.stop_propagation();
