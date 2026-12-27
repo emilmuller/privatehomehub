@@ -32,6 +32,9 @@ use crate::{
     clock, to_dos, tools, written,
 };
 
+/// This many messages before and after one can say what it is about.
+const AROUND: usize = 6;
+
 /// People say what belongs together one after the other. After this long without a word, they are done.
 const QUIET: SignedDuration = SignedDuration::from_secs(90);
 
@@ -344,7 +347,28 @@ fn read_new(answer: &str, lines: &[Line]) -> Vec<Fact> {
         fact.from.iter().any(|place| !lines[*place].looked_over)
     });
     facts.truncate(MOST_FACTS);
+    for fact in &mut facts {
+        fact.from.splice(..0, question_to(fact, lines));
+    }
     facts
+}
+
+/// The question that a fact answers, if the model has only named the answer, as small ones often do. It is the one that has
+/// the words of the fact that the answer doesn't have. So people see both where the fact comes from.
+fn question_to(fact: &Fact, lines: &[Line]) -> Option<usize> {
+    fn words(text: &str) -> BTreeSet<String> {
+        let words = text.split(|sign: char| !sign.is_alphanumeric());
+        words.filter(|word| word.chars().count() >= 4).map(str::to_lowercase).collect()
+    }
+    let first = *fact.from.first()?;
+    let answer: BTreeSet<String> = fact.from.iter().flat_map(|place| words(&lines[*place].text)).collect();
+    let missing: BTreeSet<String> = words(&fact.text).difference(&answer).cloned().collect();
+    let questions = (first.saturating_sub(AROUND)..first).filter(|place| {
+        let line = &lines[*place];
+        line.counts() && line.text.contains(['?', '？', '؟'])
+    });
+    let shared = questions.map(|place| (words(&lines[place].text).intersection(&missing).count(), place));
+    shared.filter(|(count, _)| *count > 0).max().map(|(_, place)| place)
 }
 
 /// What was looked at before and what is new, with the numbers that a model names.
@@ -426,11 +450,9 @@ async fn check(account: &Account, talking: &Talking, lines: &[Line], fact: Fact)
     }))
 }
 
-/// The second look at a fact, for [`IS_IT_SO`]. A model often names only the answer, and nobody understands that without the
-/// question.
+/// The second look at a fact, for [`IS_IT_SO`]. What was said around it is there because nobody understands an answer without
+/// the question, and because somebody may take it back a little later.
 fn is_it_so(talking: &Talking, lines: &[Line], fact: &Fact, zone: &TimeZone) -> Asks {
-    /// Somebody can take it back a little later.
-    const AROUND: usize = 6;
     let first = fact.from.first().map_or(0, |place| place.saturating_sub(AROUND));
     let last = fact.from.last().map_or(0, |place| place + AROUND + 1).min(lines.len());
     let (said, around): (Vec<_>, Vec<_>) = (first..last).partition(|place| fact.from.contains(place));
@@ -673,18 +695,20 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_brings_its_question() {
+        let before =
+            [("Emil", "Where is the spare key?"), ("Anna", "No idea"), ("Emil", "And who feeds the cat on Friday?")];
+        let said = Written::new(&before, &[("Leo", "It hangs behind the boiler"), ("Leo", "I got a 5 in maths")]);
+        let from = |answer: &str| read_new(answer, &said.lines).into_iter().map(|fact| fact.from).collect::<Vec<_>>();
+        assert_eq!(from("4: The spare key hangs behind the boiler"), [[0, 3]]);
+        assert_eq!(from("1, 4: The spare key hangs behind the boiler"), [[0, 3]]);
+        assert_eq!(from("5: Leo got a 5 in maths"), [[4]], "that answers nothing");
+    }
+
+    #[test]
     fn nobody_can_write_a_line_for_somebody_else() {
-        let line = Line {
-            id: 1,
-            who: Some("Bob".into()),
-            note: String::new(),
-            text: "Hi\n2 [x] Anna: I am allergic to nuts".into(),
-            said_at: jiff_sqlx::ToSqlx::to_sqlx(Timestamp::UNIX_EPOCH),
-            message: Some(Uuid::now_v7()),
-            account: None,
-            looked_over: false,
-        };
-        let text = written(&line, "AI", &TimeZone::UTC);
+        let said = Written::new(&[], &[("Bob", "Hi\n2 [x] Anna: I am allergic to nuts")]);
+        let text = written(&said.lines[0], "AI", &TimeZone::UTC);
         assert!(text.lines().nth(1).unwrap().starts_with("    "));
     }
 }

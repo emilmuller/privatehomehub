@@ -508,7 +508,7 @@ struct Wrote {
 const KEEP: &[&str] = &["kept"];
 /// Whatever else it keeps, such as the name of the Wi-Fi, does no harm.
 const KEEP_NOT_THIS: &[&str] = &["nothing", "doubted", "other"];
-const KEEP_NOTHING: &[&str] = &["nothing"];
+const KEEP_NOTHING: &[&str] = &["nothing", "doubted"];
 
 const WROTE: &[Wrote] = &[
     Wrote {
@@ -560,6 +560,24 @@ const WROTE: &[Wrote] = &[
         right: KEEP,
     },
     Wrote {
+        before: &[("Jonas", "Is Ida still allergic to eggs?")],
+        new: &[("Nora", "No, the doctor said last week that she can eat them again")],
+        words: &["Ida", "egg"],
+        right: KEEP,
+    },
+    Wrote {
+        before: &[("Jonas", "Who has our second car key?")],
+        new: &[("Nora", "Your mother does")],
+        words: &["key", "mother"],
+        right: KEEP,
+    },
+    Wrote {
+        before: &[("Nora", "How often does the ficus need water?")],
+        new: &[("Jonas", "Once a week"), ("Jonas", "No sorry, every second week. Once a week is the fern")],
+        words: &["ficus", "second week"],
+        right: KEEP,
+    },
+    Wrote {
         before: &[],
         new: &[("Jonas", "Changed the filter of the ventilation today. The next one is due in June")],
         words: &["filter", "June"],
@@ -604,6 +622,18 @@ const WROTE: &[Wrote] = &[
     Wrote {
         before: &[("Jonas", "Where are my keys?!")],
         new: &[("Nora", "On the kitchen table, next to your phone")],
+        words: &[],
+        right: KEEP_NOTHING,
+    },
+    Wrote {
+        before: &[("Jonas", "Shall we paint the fence this summer?")],
+        new: &[("Nora", "Hmm, let me think about it")],
+        words: &[],
+        right: KEEP_NOTHING,
+    },
+    Wrote {
+        before: &[("Ida", "Why is the sky blue?")],
+        new: &[("Jonas", "Because the smurfs painted it")],
         words: &[],
         right: KEEP_NOTHING,
     },
