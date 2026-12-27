@@ -310,16 +310,11 @@ fn body(model: &Model, request: &Request<'_>, wants: Wants) -> Value {
         });
         body["tools"] = tools.collect();
     }
-    match request.max_thinking.filter(|_| model.is_at_home()) {
-        None => {
-            if let Some(effort) = wants.effort(model) {
-                body["reasoning_effort"] = effort.into();
-            }
-        }
+    if request.without_thinking && model.is_at_home() {
         // llama.cpp, Ollama and vLLM all know this one.
-        Some(0) => body["reasoning_effort"] = "none".into(),
-        // The others do without it.
-        Some(most) => body["reasoning_budget_tokens"] = most.into(),
+        body["reasoning_effort"] = "none".into();
+    } else if let Some(effort) = wants.effort(model) {
+        body["reasoning_effort"] = effort.into();
     }
     body
 }
@@ -690,8 +685,8 @@ mod tests {
     }
 
     #[test]
-    fn only_models_at_home_are_told_how_long_to_think() {
-        let sent = |address: &str, max_thinking| {
+    fn only_models_at_home_are_told_not_to_think() {
+        let sent = |address: &str, without_thinking| {
             let base_url = Some(address.to_owned());
             let model = Model {
                 endpoint: Endpoint {
@@ -708,13 +703,12 @@ mod tests {
                 web_search: false,
                 price: None,
             };
-            let body = body(&model, &Request { max_thinking, ..Request::default() }, Wants::default());
-            [body["reasoning_effort"].clone(), body["reasoning_budget_tokens"].clone()]
+            body(&model, &Request { without_thinking, ..Request::default() }, Wants::default())["reasoning_effort"]
+                .clone()
         };
         let (home, outside) = ("http://127.0.0.1:8080/v1", "https://models.example/v1");
-        assert_eq!(sent(home, Some(0)), [json!("none"), json!(null)]);
-        assert_eq!(sent(home, Some(3000)), [json!(null), json!(3000)]);
-        assert_eq!(sent(home, None), [json!("low"), json!(null)]);
-        assert_eq!(sent(outside, Some(0)), [json!("low"), json!(null)]);
+        assert_eq!(sent(home, true), "none");
+        assert_eq!(sent(home, false), "low");
+        assert_eq!(sent(outside, true), "low");
     }
 }

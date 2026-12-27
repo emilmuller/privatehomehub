@@ -551,6 +551,7 @@ impl Thread {
         match answer {
             Some(Ok(mut reply)) => {
                 tell_apart(self.path(), &mut reply);
+                understand(&request, &mut reply);
                 let made = made(reply.usage);
                 self.take_answer(talk, run, reply, made).await?;
             }
@@ -1404,7 +1405,8 @@ impl Thread {
     }
 
     fn makes_sense(&self, work: &Work, call: &StoredCall) -> bool {
-        self.tool(work, call).is_some() && !call.call.input.is_string()
+        let input = &call.call.input;
+        !input.is_string() && self.tool(work, call).is_some_and(|tool| tool.not_known(input).is_none())
     }
 
     fn tool(&self, work: &Work, call: &StoredCall) -> Option<tools::Found> {
@@ -1522,8 +1524,11 @@ impl Thread {
         let Some(tool) = self.tool(work, call) else {
             return Ok(Some(Err(Failure(format!("There is no tool called {}", call.call.name)))));
         };
-        if input.is_string() {
-            return Ok(Some(Err(Failure("The input is not valid JSON".into()))));
+        if let Err(failure) = tools::not_json(input) {
+            return Ok(Some(Err(failure)));
+        }
+        if let Some(problem) = tool.not_known(input) {
+            return Ok(Some(Err(Failure(format!("Nothing was done. {problem}")))));
         }
         if work.is_unasked() {
             let calls = self.account.books.calls(call.conversation).await?;
@@ -1953,6 +1958,24 @@ fn tell_apart<'a>(path: impl IntoIterator<Item = &'a Entry>, reply: &mut Reply) 
         }
         taken.insert(id.clone());
         call.id = id;
+    }
+}
+
+/// Brings calls into the form that their tools ask for, where it is clear what they mean. The original stays the way the
+/// model wrote it.
+fn understand(request: &Request<'_>, reply: &mut Reply) {
+    for part in &mut reply.parts {
+        let Part::Call(call) = part else { continue };
+        let plain = |name: &str| name.rsplit('.').next().unwrap_or(name).trim().replace('-', "_").to_lowercase();
+        let is_named = |name: &str| request.tools.iter().any(|tool| tool.name == name);
+        if !is_named(&call.name)
+            && let Some(meant) = request.tools.iter().find(|tool| plain(&tool.name) == plain(&call.name))
+        {
+            call.name = meant.name.clone();
+        }
+        if let Some(tool) = request.tools.iter().find(|tool| tool.name == call.name) {
+            tools::fit(&mut call.input, &tool.input);
+        }
     }
 }
 

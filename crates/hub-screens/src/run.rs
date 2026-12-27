@@ -1743,6 +1743,10 @@ mod tests {
         // Nobody said what it returns.
         assert_eq!(title("const n = 2;\nconst many = () => { return n };\n[`${many()} of them`]"), ["2 of them"]);
         assert_eq!(title("const n = 2;\nif (n > 3) return ['many'];"), Vec::<String>::new());
+        // Data is no part, and whoever wrote it has to hear how to make one.
+        let wrong = alone(r#"{ "items": [{ "category": "Light", "items": ["Torch"] }] }"#, "{}", &Task::Look);
+        let wrong = wrong.map(|seen| seen.looks).unwrap_err();
+        assert!(wrong.contains("{ items } is data and not a part") && wrong.contains("list(["), "{wrong}");
     }
 
     #[test]

@@ -107,7 +107,7 @@ use std::{
 
 use futures::future::BoxFuture;
 use hub_accounts::Accounts;
-use hub_ai::{Effort, Message, Model, Piece, Price, Reply, Request, Stop, ToolDefinition};
+use hub_ai::{Content, Effort, Message, Model, Piece, Price, Reply, Request, Stop, ToolDefinition};
 use hub_atlas::Atlas;
 use hub_browser::{Browsers, Reach, ThisComputer};
 use hub_connectors::Connectors;
@@ -434,38 +434,36 @@ impl Shared {
         Ok((reply, id))
     }
 
-    /// One short answer. A model that thinks for so long that nothing comes of it has to answer without thinking. If it still
-    /// finds no end, it has not answered, and that must never pass for “no” or for “nothing”.
+    /// One short answer. A model at home says in a sentence why instead of thinking for minutes, and decides as well with
+    /// that. An answer that finds no end is none, and that must never pass for “no” or for “nothing”.
     async fn few_words(
         &self,
         line: &[Candidate],
         job: &'static str,
         occasion: &Occasion,
         system: &str,
-        question: Message,
+        mut question: Message,
     ) -> Result<String, AskError> {
         const MOST: u32 = 6000;
-        const MOST_THINKING: u32 = 3000;
-        let messages = [question];
-        let request = |max_thinking| Request {
+        if line.iter().any(|who| who.model.is_at_home())
+            && let Message::User { content } = &mut question
+        {
+            content.push(Content::Text { text: SAY_WHY.into() });
+        }
+        let request = Request {
             system,
-            messages: &messages,
+            messages: &[question],
             job,
             max_output: Some(MOST),
-            max_thinking: Some(max_thinking),
+            without_thinking: true,
             ..Request::default()
         };
-        let (who, mut reply, _) = self.reply_in_turn(line, occasion, &request(MOST_THINKING)).await?;
-        // The others stop by themselves, and asking them again would only cost the same once more.
-        if reply.stop == Stop::Length && who.model.is_at_home() {
-            tracing::info!(model = who.model.name, job, "The model thought for too long, so it answers without");
-            (reply, _) = self.reply_and_note(&who, occasion, &request(0)).await?;
-        }
+        let (who, reply, _) = self.reply_in_turn(line, occasion, &request).await?;
         if reply.stop == Stop::Length {
             tracing::warn!(model = who.model.name, job, "The answer was cut off, because the model wrote too much");
             return Err(AskError::CutOff);
         }
-        Ok(reply.text().trim().to_owned())
+        Ok(without_why(&reply.text()).to_owned())
     }
 
     /// None until the hub has started.
@@ -475,6 +473,20 @@ impl Shared {
 
     fn is_stopping(&self) -> bool {
         self.stopping.load(Ordering::SeqCst)
+    }
+}
+
+const SAY_WHY: &str = "
+First write one or two short sentences about it between <why> and </why>. After that comes only the answer itself.";
+
+/// Only the answer of a model that was asked to say why first.
+fn without_why(text: &str) -> &str {
+    let text = text.trim();
+    match text.rsplit_once("</why>") {
+        Some((_, answer)) => answer.trim(),
+        // It forgot to close it.
+        None if text.starts_with("<why>") => text.lines().last().unwrap_or_default().trim(),
+        None => text,
     }
 }
 

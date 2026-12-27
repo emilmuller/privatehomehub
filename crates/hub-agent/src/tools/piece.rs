@@ -43,6 +43,7 @@ pub struct ShowInput {
     /// The database that sql works with. Leave it out if it needs none. Every other one can also read home with family_sql.
     #[serde(default)]
     place: Option<Place>,
+    /// JavaScript that calls the functions above. Data alone shows nothing.
     code: String,
     /// True if your answer ends here, which it usually does. You are not asked again then, so everything you
     /// have to say is in `answer`.

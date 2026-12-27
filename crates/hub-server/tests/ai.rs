@@ -4260,15 +4260,15 @@ async fn an_answer_that_is_cut_off_does_not_pass_for_a_no() {
     let has_enough = has_room.clone();
     model(&emil, 100_000, move |seen| match seen.last() {
         // Whoever only thinks says nothing before it is over.
-        last if last.contains("What is worth keeping") => match has_enough.load(Ordering::SeqCst) {
-            // The hub takes away the thinking then.
-            true if seen.0["reasoning_effort"] != "none" => {
-                assert_eq!(seen.0["reasoning_budget_tokens"], 3000);
-                Say { missing: Some(0), ..Say::default() }
+        last if last.contains("What is worth keeping") => {
+            // A model at home answers at once, and says why.
+            assert_eq!(seen.0["reasoning_effort"], "none");
+            assert!(last.contains("<why>"));
+            match has_enough.load(Ordering::SeqCst) {
+                true => say("<why>Others will look for it.</why>\n1: The key is under the flower pot"),
+                false => Say { missing: Some(0), ..Say::default() },
             }
-            true => say("1: The key is under the flower pot"),
-            false => Say { missing: Some(0), ..Say::default() },
-        },
+        }
         last if last.contains("Do the messages say that?") => say("yes"),
         last if last.contains("Should the AI speak?") => Say { missing: Some(0), ..Say::default() },
         _ => say("Good to know."),
