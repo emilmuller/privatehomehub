@@ -351,7 +351,7 @@ async fn everything_comes_along_to_another_hub() {
     let attached = read("Data/Attachments.csv");
     let lake_is = attached.lines().find_map(|line| line.strip_prefix("Plumber,lake.jpg,")).unwrap();
     assert!(lake_is.starts_with("Photos (Private)/") && lake_is.ends_with("/lake.jpg"), "{lake_is}");
-    let wanted = [
+    let rows = [
         "\u{feff}Attached to,Attachment,Location",
         "Boiler,letter.txt,Private/Taxes/letter.txt",
         "Dentist,letter.txt,Private/Taxes/letter.txt",
@@ -359,7 +359,7 @@ async fn everything_comes_along_to_another_hub() {
         &format!("Plumber,lake.jpg,{lake_is}"),
         "Plumber,Boiler,",
     ];
-    assert_eq!(attached.lines().collect::<Vec<_>>(), wanted);
+    assert_eq!(attached.lines().collect::<Vec<_>>(), rows);
     let post = all.iter().find(|name| name.starts_with("Posts/") && name.ends_with("What a day.md")).unwrap();
     let post = read(post);
     assert!(post.contains("\nWhat a day\n") && post.contains("sea.jpg)") && post.contains("\nLovely\n"), "{post}");
@@ -417,14 +417,14 @@ async fn everything_comes_along_to_another_hub() {
     let attached = there.all_attachments().await.unwrap();
     let attached =
         attached.iter().flat_map(|with| with.attachments.iter().map(|it| (&*with.thing.title, it.what.name())));
-    let wanted = [
+    let pairs = [
         ("Boiler", "letter.txt"),
         ("Dentist", "letter.txt"),
         ("Dentist", "How to get there"),
         ("Plumber", "lake.jpg"),
         ("Plumber", "Boiler"),
     ];
-    assert_eq!(attached.collect::<Vec<_>>(), wanted);
+    assert_eq!(attached.collect::<Vec<_>>(), pairs);
     let posts = there.all_posts().await.unwrap();
     assert_eq!((posts.len(), posts[0].text.as_str(), posts[0].at), (1, "What a day", swim.at));
     assert_eq!(posts[0].photos[0].id, sea.id);
