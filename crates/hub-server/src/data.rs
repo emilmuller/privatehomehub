@@ -11,10 +11,10 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     routing::{get, post},
 };
-use hub_home::{Home, PrivateHomes, bring, rename, take};
+use hub_home::{Home, PrivateHomes, bring, columns::details_of, rename, take};
 use hub_protocol::{
     Audience,
-    data::{BroughtData, DATA_FORMAT, DataCopy},
+    data::{BroughtData, DATA_FORMAT, DataCopy, TableCopy},
 };
 use hub_web::{ApiError, SignedIn};
 use serde::Deserialize;
@@ -255,6 +255,7 @@ fn make_it_fit(copy: &mut DataCopy, here: &HashSet<Uuid>) -> HashMap<Uuid, Optio
     for table in copy.tables.iter_mut().filter(|table| table.name == "people") {
         table.rows.retain(|row| id(&read(row), "id").is_none_or(|id| !gone.contains_key(&id)));
     }
+    move_details(copy, &gone);
     change(copy, "entities", |row| {
         let is_gone = id(row, "id").is_some_and(|id| gone.contains_key(&id));
         if is_gone {
@@ -271,6 +272,30 @@ fn make_it_fit(copy: &mut DataCopy, here: &HashSet<Uuid>) -> HashMap<Uuid, Optio
         is_elsewhere
     });
     gone
+}
+
+/// What was added about somebody is beside the table that they are in, so it moves to the other one with them.
+fn move_details(copy: &mut DataCopy, gone: &HashMap<Uuid, Option<String>>) {
+    let (people, contacts) = (details_of("people"), details_of("contacts"));
+    let Some(beside) = copy.tables.iter_mut().find(|table| table.name == people) else { return };
+    let mut moved = beside.clone();
+    let is_gone = |row: &RawValue| id(&read(row), "id").is_some_and(|id| gone.contains_key(&id));
+    beside.rows.retain(|row| !is_gone(row));
+    moved.rows.retain(|row| is_gone(row));
+    if moved.rows.is_empty() {
+        return;
+    }
+    match copy.tables.iter_mut().find(|table| table.name == contacts) {
+        Some(there) => {
+            moved.columns.retain(|column| !there.columns.iter().any(|known| known.name == column.name));
+            there.columns.append(&mut moved.columns);
+            there.rows.append(&mut moved.rows);
+        }
+        None => {
+            let rules = moved.rules.iter().map(|rule| rule.replace(&people, &contacts)).collect();
+            copy.tables.push(TableCopy { name: contacts, rules, ..moved });
+        }
+    }
 }
 
 /// Everybody who can be reached has a row of their own.

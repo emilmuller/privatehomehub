@@ -12,7 +12,7 @@ use common::{
 };
 use hub_client::{
     Session,
-    messenger::{ChatKind, ChatView, GroupView, View, Wish},
+    messenger::{Body, ChatKind, ChatView, Content, GroupView, Poll, Text, View, Wish},
     protocol::{
         Audience, Circle,
         calendar::{AgendaRequest, CalendarContent, CalendarDetails, EventDetails, EventStatus, NewCalendar, When},
@@ -257,5 +257,57 @@ async fn the_ai_in_the_chat_of_a_group_knows_what_the_group_has() {
     anna.chats.say(other, "What is planned for the big day?").unwrap();
     emil.reads(other, "I have no idea.").await;
     drop((emil, anna, leo));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ai_in_a_chat_knows_how_everybody_has_voted() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let anna_id = person(&anna).await;
+    let seen = model(&emil, |last| match () {
+        () if last.contains("Should the AI speak?") && last.contains("What did we choose?") => "speak",
+        () if last.contains("Should the AI speak?") => "quiet",
+        () if last.contains("What did we choose?") => "Tacos.",
+        () => "[quiet]",
+    })
+    .await;
+    let group = emil.add_group("Friday".into(), vec![anna_id]).await.unwrap();
+    let emil = Person::open(&emil, folder.path()).await;
+    let anna = Person::open(&anna, folder.path()).await;
+    emil.knows(2).await;
+    emil.sees("the AI", |view| {
+        view.contacts.iter().any(|contact| contact.is_ai() && contact.identity.is_some()).then_some(())
+    })
+    .await;
+    let chat = emil.chats.start_group(&group, "", &[], true).unwrap();
+    anna.sees("the chat", |view| view.chat(chat).map(drop)).await;
+
+    let poll = Poll { options: vec!["Pizza".into(), "Tacos".into()], several: false };
+    emil.chats.say(chat, Content::Text(Text::poll("What do we eat?".into(), &poll))).unwrap();
+    // How many have chosen each option.
+    let votes = |view: &View| {
+        view.chat(chat)?.messages.iter().rev().find_map(|message| match &message.body {
+            Body::Text { poll: Some(poll), .. } => {
+                Some((message.id, poll.options.iter().map(|(_, people)| people.len()).collect::<Vec<_>>()))
+            }
+            _ => None,
+        })
+    };
+    let (message, _) = anna.sees("the poll", votes).await;
+    let vote = |place| Content::Vote { message, options: vec![place], text: String::new() };
+    anna.chats.say(chat, vote(0)).unwrap();
+    emil.chats.say(chat, vote(1)).unwrap();
+    anna.chats.say(chat, vote(1)).unwrap();
+    for person in [&emil, &anna] {
+        person.sees("both votes", |view| (votes(view)?.1 == [0, 2]).then_some(())).await;
+    }
+    anna.chats.say(chat, "What did we choose?").unwrap();
+    emil.reads(chat, "Tacos.").await;
+    let is_told =
+        |request: &String| request.contains("What did we choose?") && request.contains("Tacos: Emil Müller, Anna");
+    assert!(seen.lock().iter().any(is_told));
+    drop((emil, anna));
     hub.running.stop().await.unwrap();
 }

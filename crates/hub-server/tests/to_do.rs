@@ -7,9 +7,9 @@ use hub_client::{
     Error, Session,
     protocol::{
         Audience, ProblemCode,
-        calendar::{EventDetails, EventStatus, When},
+        calendar::{self, AgendaRequest, EventDetails, EventStatus, When},
         notices::{Does, Notice, PressNotice, TakeBack, Thing, ThingKind, Weight},
-        screens::{Act, Doing, Item, Look, Part, Screen, Touch, Widget},
+        screens::{Act, Doing, Form, Item, Look, Part, Screen, Touch, Widget},
         to_dos::{Listed, NewTask, Source},
     },
 };
@@ -223,10 +223,15 @@ async fn one_page_has_everything_that_somebody_has_to_do() {
     });
     let lists = &form.unwrap().fields.iter().find(|field| field.name == "list").unwrap().options;
     let lists: Vec<_> = lists.iter().map(|list| (list.label.as_str(), list.at, list.value.clone())).collect();
-    let [("Tasks (Private)", None, _), ("Chores (Everyone at home)", Some(Audience::Home), chores), _] = &lists[..]
+    let [("Tasks (Private)", None, mine), ("Chores (Everyone at home)", Some(Audience::Home), chores), _] = &lists[..]
     else {
         panic!("{lists:?}")
     };
+    // A new task can go there from the private list as well, and which list that is, is nothing for others.
+    let state = json!({ "list": mine }).as_object().unwrap().clone();
+    let on_list = emil.screen(own, &Touch { state, ..Touch::default() }).await.unwrap();
+    let adds = |part: &Part| matches!(part, Part::Form(Form { done: Act::Run { with, .. }, .. }) if with.is_empty());
+    assert!(on_list.parts.iter().any(adds), "{on_list:?}");
     let values = json!({ "name": "Call the plumber", "list": chores, "due": today });
     let add = Doing {
         action: "add".into(),
@@ -524,7 +529,7 @@ async fn people_take_turns() {
     let seen = act(&emil, screen, &nothing, "change", changed.clone()).await;
     let item = &below(&seen, "Today")[0];
     assert_eq!(item.person.as_ref(), Some(&his.name), "whose turn it is");
-    assert!(item.text.as_ref().unwrap().ends_with("take turns"), "{item:?}");
+    assert!(item.text.as_ref().unwrap().ends_with("Next time: Anna"), "{item:?}");
 
     // Whoever did it the longest ago is next, also after somebody has stepped in.
     let tick = async |session: &Session| {
@@ -569,6 +574,115 @@ async fn people_take_turns() {
         items(&past).iter().map(|item| item.person.clone().unwrap()).collect::<Vec<_>>(),
         [&*hers.name, &*his.name, &*his.name]
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn people_share_a_task_the_way_they_choose() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let page = to_do(&emil).await;
+    let (screen, own) = (page.id, page.mine().unwrap());
+    let nothing = Map::new();
+    let today = ZonedDateTime::now().date();
+    let on = |days: i32| today.saturating_add(days.days());
+    let (his, hers) = (emil.me().await.unwrap().person, anna.me().await.unwrap().person);
+    let now = async |name: &str| -> (String, Option<Uuid>, Uuid) {
+        let query = "select coalesce(due::text, ''), who, id from to_dos where name = $1 and repeat_of is null";
+        sqlx::query_as(query).bind(name).fetch_one(&mut hub.home().await).await.unwrap()
+    };
+
+    // From somebody's own page, everything about a task is said where it is added, and it goes where the others see it.
+    let form = |look: &Look| {
+        let form =
+            look.parts.iter().find_map(|part| if let Part::Form(form) = part { Some(form.clone()) } else { None });
+        form.unwrap()
+    };
+    let adding = form(&look(&emil, own).await);
+    let kinds: Vec<_> = adding.fields.iter().map(|field| field.name.as_str()).collect();
+    assert_eq!(kinds, ["name", "list", "people", "turns", "due", "repeat"]);
+    let people = &adding.fields[2].options;
+    assert_eq!((people[0].label.as_str(), people[0].at), (his.name.as_str(), None), "whoever adds it comes first");
+    assert_eq!((people[1].label.as_str(), people[1].at), (hers.name.as_str(), Some(Audience::Home)));
+    let shopping = adding.fields[1].options.iter().find(|list| list.label.starts_with("Shopping")).unwrap();
+    assert!(shopping.words.iter().any(|word| word == "milk"));
+    let chores = adding.fields[1].options.iter().find(|list| list.label.starts_with("Chores")).unwrap();
+    assert_eq!((chores.at, chores.words.len()), (Some(Audience::Home), 0));
+    let add = async |name: &str, turns: &str| {
+        let values = json!({
+            "name": name, "list": chores.value, "people": [his.id, hers.id], "turns": turns, "due": today, "repeat": every("WEEKLY"),
+        });
+        let values = serde_json::from_value(values).unwrap();
+        let doing = Doing { action: "add".into(), values, at: chores.at, ..Doing::default() };
+        emil.screen(own, &Touch { act: Some(doing), ..Touch::default() }).await.unwrap();
+        now(name).await.2
+    };
+
+    // Exactly every other week, whoever steps in.
+    let bins = add("Bins", "fixed").await;
+    assert_eq!(now("Bins").await.1, Some(his.id));
+    act(&anna, screen, &nothing, "take", json!({ "id": bins, "who": hers.id })).await;
+    act(&anna, screen, &nothing, "tick", json!({ "id": bins, "done": true })).await;
+    assert_eq!(now("Bins").await, (on(7).to_string(), Some(hers.id), bins), "it was his turn, so hers is next");
+    act(&anna, screen, &nothing, "skip", json!({ "id": bins })).await;
+    assert_eq!(now("Bins").await, (on(14).to_string(), Some(his.id), bins), "a skipped week is somebody's week, too");
+    // Two weeks that nobody did anything are two turns.
+    let late = "update to_dos set due = due - 28, first_due = first_due - 28 where name = 'Bins' and repeat_of is null";
+    sqlx::raw_sql(late).execute(&mut hub.home().await).await.unwrap();
+    is_in_activity(&hub, "Rescheduled a missed task: Bins").await;
+    assert_eq!(now("Bins").await, (today.to_string(), Some(his.id), bins));
+
+    // Fair is whoever did it the longest ago.
+    let floor = add("Floor", "fair").await;
+    act(&anna, screen, &nothing, "take", json!({ "id": floor, "who": hers.id })).await;
+    act(&anna, screen, &nothing, "tick", json!({ "id": floor, "done": true })).await;
+    assert_eq!(now("Floor").await.1, Some(his.id));
+
+    // Together it is everyone's each time, also for the rule that looks for what has nobody.
+    let garden = add("Garden", "together").await;
+    let seen = look(&emil, screen).await;
+    let item = below(&seen, "Today").into_iter().find(|item| item.title == "Garden").unwrap().clone();
+    assert_eq!((item.people.len(), item.person), (2, None));
+    assert!(item.text.unwrap().ends_with(" together"));
+    act(&anna, screen, &nothing, "tick", json!({ "id": garden, "done": true })).await;
+    assert_eq!(now("Garden").await, (on(7).to_string(), None, garden));
+
+    // Everybody can see in the calendar whose week it is.
+    let calendars = emil.calendars().await.unwrap();
+    let plans = calendars.iter().find(|one| one.details.name == "To-do" && one.audience == Audience::Home).unwrap();
+    let time_zone = hub_client::time_zone();
+    let request = AgendaRequest { from: today, to: on(21), time_zone, calendars: vec![plans.id] };
+    let agenda = emil.agenda(&request).await.unwrap().occurrences;
+    let whose = |name: &str| -> Vec<Vec<Uuid>> {
+        let times = agenda.iter().filter(|one| one.title == name && one.look != calendar::Look::Task { done: true });
+        times.map(|one| one.people.iter().map(|person| person.person).collect()).collect()
+    };
+    assert_eq!(whose("Bins"), [[his.id], [hers.id], [his.id]]);
+    assert_eq!(whose("Garden").last().map(Vec::len), Some(2));
+    let query = "select name, turns, turn_of from to_dos where repeat_of is null order by name";
+    let all: Vec<(String, String, Option<Uuid>)> =
+        sqlx::query_as(query).fetch_all(&mut hub.home().await).await.unwrap();
+    let all: Vec<_> = all.iter().map(|(name, turns, of)| (name.as_str(), turns.as_str(), *of)).collect();
+    assert_eq!(all, [("Bins", "fixed", None), ("Floor", "fair", None), ("Garden", "together", None)]);
+
+    // The first task for everyone makes a list for it.
+    let known = add("Hall", "fair").await;
+    act(&emil, screen, &nothing, "drop", json!({ "id": chores.value })).await;
+    let lists = form(&look(&emil, own).await).fields[1].options.clone();
+    let first = lists.iter().find(|list| list.label == "Tasks (Everyone at home)").unwrap();
+    let values = json!({ "name": "Windows", "list": first.value, "people": [known, hers.id] });
+    let values = serde_json::from_value(values).unwrap();
+    let doing = Doing { action: "add".into(), values, at: first.at, ..Doing::default() };
+    emil.screen(own, &Touch { act: Some(doing), ..Touch::default() }).await.unwrap();
+    assert_eq!(now("Windows").await.1, Some(hers.id), "only those who are known there");
+
+    // What is bought is cut into its parts.
+    let list = json!({ "list": shopping.value, "name": "Buy milk, eggs and bread, mac and cheese" });
+    act(&emil, screen, &nothing, "add", list).await;
+    let bought = "select name from to_dos where list = $1::uuid order by created_at, name";
+    let bought: Vec<String> =
+        sqlx::query_scalar(bought).bind(&shopping.value).fetch_all(&mut hub.home().await).await.unwrap();
+    assert_eq!(bought.len(), 4, "{bought:?}");
+    assert!(bought.iter().any(|name| name == "Mac and cheese") && bought.iter().any(|name| name == "Bread"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -756,6 +870,31 @@ async fn what_somebody_changed_stays_as_it_is() {
     let hub = hub.restart().await;
     assert!(format!("{:?}", look(&emil, id).await.parts).contains("ours"));
     drop(hub);
+}
+
+/// The search and the wiki know a task, and not its list.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_that_somebody_looks_for_is_on_its_list() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let screen = to_do(&emil).await.id;
+    let mut last = None;
+    for (list, name) in [("House", "Bins"), ("Garden", "Rake")] {
+        let made = act(&emil, screen, &Map::new(), "create", json!({ "name": list, "kind": "tasks" })).await;
+        last = Some(act(&emil, screen, &made.state, "add", json!({ "list": made.state["list"], "name": name })).await);
+    }
+    let last = last.unwrap();
+    let rake = with(items(&last)[0].check.as_ref())["id"].clone();
+    assert_eq!(emil.screen_showing(rake.as_str().unwrap().parse().unwrap()).await.unwrap(), Some(screen));
+
+    let at = async |state: Value| {
+        let state = state.as_object().unwrap().clone();
+        emil.screen(screen, &Touch { state, ..Touch::default() }).await.unwrap()
+    };
+    assert_eq!(at(json!({ "task": rake })).await.parts, last.parts);
+    // From there they can go back to all lists.
+    let all = at(json!({ "task": rake, "list": null })).await;
+    assert!(titles(&all).contains(&"House"), "{all:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

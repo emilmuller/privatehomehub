@@ -28,7 +28,7 @@ use hub_chat_ui::{
 };
 use hub_client::{
     Source,
-    messenger::{Body, ChatKind, ChatView, Content, Delivery, Kept, Message, Quote},
+    messenger::{Body, ChatKind, ChatView, Content, Delivery, Kept, Message, PollView, Quote},
     protocol::{
         Audience,
         ai::ChatAnswer,
@@ -61,6 +61,7 @@ use crate::{
     group::not_there,
     how_long::HowLong,
     places::Places,
+    poll,
     sent::{Files, number},
 };
 
@@ -353,6 +354,19 @@ impl Conversation {
         let emoji = (!has_it).then(|| emoji.to_owned());
         self.chats.read(cx).say(self.id, Content::React { message: message.id, emoji });
         self.close_popup(cx);
+    }
+
+    fn poll(&self, message: &Message, poll: &PollView, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let me = self.chats.read(cx).me();
+        let can_vote = message.number.is_some() && !self.is_gone();
+        let vote = me.filter(|_| can_vote).map(|me| {
+            let (chats, chat, message, poll) = (self.chats.clone(), self.id, message.id, poll.clone());
+            move |place: usize, _: &mut Window, cx: &mut App| {
+                let options = poll.after_click(me, place);
+                chats.read(cx).say(chat, Content::Vote { message, options, text: String::new() });
+            }
+        });
+        Some(poll::options(message, poll, self.chat.as_ref()?, me, vote, cx))
     }
 
     fn answer(&mut self, message: &Message, window: &mut Window, cx: &mut Context<Self>) {
@@ -745,7 +759,7 @@ impl Conversation {
         };
         let frame =
             div().id(("bubble", id)).max_w(bubble::widest(&style)).min_w_0().on_mouse_down(MouseButton::Right, open);
-        let (text, edited, answers, files, heard, unknown) = match &message.body {
+        let (text, edited, answers, files, heard, poll, unknown) = match &message.body {
             Body::Location { sharing, .. } => {
                 let card = in_message(is_mine, cx, |cx| self.location(message, sharing, cx));
                 let is_on_its_way = message.number.is_none();
@@ -756,8 +770,8 @@ impl Conversation {
                     .child(div().relative().child(card))
                     .into_any_element();
             }
-            Body::Text { text, edited, answers, files, heard, unknown, .. } => {
-                (text, *edited, answers, files, heard, unknown)
+            Body::Text { text, edited, answers, files, heard, poll, unknown, .. } => {
+                (text, *edited, answers, files, heard, poll, unknown)
             }
             Body::Call { .. } => {
                 let (video, words) = call_in_words(message).unwrap_or_default();
@@ -803,6 +817,7 @@ impl Conversation {
         };
         if files.is_empty()
             && answers.is_none()
+            && poll.is_none()
             && let Some(emoji) = only_emoji(text)
         {
             return frame.p(px(4.)).on_click(love).child(emoji_row(emoji, pt(LONE_EMOJI))).into_any_element();
@@ -820,6 +835,7 @@ impl Conversation {
                 let edited = edited.then(|| div().text_caption(&style).text_color(c.text_secondary).child("edited"));
                 div().px(bubble::BESIDE).py(px(8.)).child(self.writings.draw(id, text, cx)).children(edited)
             });
+            let poll = poll.as_ref().and_then(|poll| self.poll(message, poll, cx));
             // Somebody has an app that can do more. What it is stands there in words.
             let unknown = unknown.iter().map(|words| {
                 let why = "Not supported by this version of the app";
@@ -832,7 +848,15 @@ impl Conversation {
                     .child(div().text_body(&style).child(words.clone()))
                     .child(div().text_caption(&style).text_color(c.text_secondary).child(why))
             });
-            div().relative().flex().flex_col().children(quote).children(files).children(words).children(unknown)
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .children(quote)
+                .children(files)
+                .children(words)
+                .children(poll)
+                .children(unknown)
         });
         frame
             .relative()

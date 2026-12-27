@@ -135,6 +135,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/computers/{id}/keep", post(keep_file))
         .route("/computers/{id}/open-to", put(open_computer))
         .route("/schedules", get(schedules).post(add_task))
+        .route("/schedules/bring", post(bring_schedule))
         .route("/schedules/{id}", patch(change_schedule).delete(remove_schedule))
         .route("/conversations/{id}/undo", post(undo_run))
         .route("/handling", get(handling_of))
@@ -1215,6 +1216,12 @@ async fn add_task(mine: Mine, task: Sent<NewTask>) -> Reply<Schedule> {
     }
     let added = tasks::add(&mine.account, task?.0).await;
     added.map(Json).map_err(|error| ApiError::bad_request(error.to_string()))
+}
+
+/// A task from another hub. Says whether it is new here.
+async fn bring_schedule(mine: Mine, task: Sent<Schedule>) -> Reply<bool> {
+    let is_new = timer::bring(&mine.account, task?.0).await;
+    is_new.map(Json).map_err(|error| ApiError::bad_request(error.to_string()))
 }
 
 /// Undoes what a task did in one of its times.
