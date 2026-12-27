@@ -44,7 +44,6 @@ pub async fn invite(bob: &Session) -> anyhow::Result<Event> {
         reminders: vec![60],
         people: vec![],
         guests: Some(GUESTS.into_iter().map(guest).collect::<Result<_, _>>()?),
-        about: vec![],
         meeting: None,
     };
     let event = bob.add_event(&details).await?;

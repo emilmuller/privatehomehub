@@ -32,14 +32,16 @@ pub fn thing(file: Uuid) -> Thing {
     Thing::new(format!("{DOCUMENT}:{file}"), name, Icon::File, SIZE, make)
 }
 
-/// Whether [`show_at`] can show it.
+/// Whether [`open`] can show it.
 pub fn has_pages(file: &File) -> bool {
     file.mime == "application/pdf"
 }
 
-/// Opens a PDF there.
-pub fn show_at(file: &File, spot: Spot, cx: &mut App) {
-    cx.default_global::<Wanted>().0.insert(file.id, spot);
+/// Opens a PDF, at a place in it if there is one.
+pub fn open(file: &File, spot: Option<Spot>, cx: &mut App) {
+    if let Some(spot) = spot {
+        cx.default_global::<Wanted>().0.insert(file.id, spot);
+    }
     show(thing(file.id), cx);
 }
 

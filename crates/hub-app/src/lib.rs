@@ -32,6 +32,7 @@
 //! - [`stay_on`] keeps the screen on, and the app open, while people only look or talk.
 //! - [`Reference::way`] opens anything that the search found or the wiki names, and [`open_thing`] what a notice or a task
 //!   is about.
+//! - [`AttachmentsOf`] knows what is attached to something, and what it is attached to.
 //! - [`open`] shows a file in the program somebody likes to use for it.
 //! - [`PlaceSearch`] is a field for a place on the map, and [`SavedPlaces`] offers those that people saved there.
 //! - [`ModelPicker`] says which model the assistant uses at a place, and lets people choose another one. It belongs wherever
@@ -45,6 +46,7 @@ mod ai_sees;
 mod arranged;
 #[cfg_attr(target_family = "wasm", path = "ask_files_in_browser.rs")]
 mod ask_files;
+mod attachments;
 mod audience;
 #[cfg_attr(target_family = "wasm", path = "awake_in_browser.rs")]
 mod awake;
@@ -78,8 +80,8 @@ mod on_desktop;
 mod online;
 pub mod open;
 mod own;
-mod password_meter;
 pub mod passkeys;
+mod password_meter;
 mod people_and_groups;
 mod place_search;
 mod reference;
@@ -106,6 +108,7 @@ pub use ai_news::on_ai_news;
 pub use ai_sees::{AiSeesRows, AskAiSees};
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders, ask_where_to};
+pub use attachments::AttachmentsOf;
 pub use audience::{
     Circles, audiences, faces, name_of_chosen, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members,
     seen_by_picture, seen_by_whom, things_for, who_can_see, who_can_see_and_change,

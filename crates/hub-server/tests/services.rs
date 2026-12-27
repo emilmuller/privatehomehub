@@ -87,7 +87,6 @@ async fn a_service_cannot_read_what_it_keeps() {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     };
     emil.add_event(&appointment).await.unwrap();

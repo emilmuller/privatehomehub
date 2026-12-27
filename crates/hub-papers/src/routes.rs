@@ -48,6 +48,7 @@ impl From<PapersError> for ApiError {
             PapersError::ToDo(error) => error.into(),
             PapersError::Contacts(error) => error.into(),
             PapersError::Home(error) => error.into(),
+            PapersError::Attachments(error) => error.into(),
             PapersError::Database(error) => error.into(),
         }
     }

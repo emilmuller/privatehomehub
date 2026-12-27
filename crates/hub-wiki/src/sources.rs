@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::{
     MEMOS, PAGES, Person, Result, Wiki, Wikis,
     check::{Ground, proven, says},
-    finds::with_private_parts,
+    finds::with_private_lines,
     page::{SOURCE, Sight, Source},
     refused,
 };
@@ -268,7 +268,7 @@ impl Wiki {
         }
         tx.commit().await?;
         self.all.changed(self.audience, MEMOS, [source]);
-        self.all.changed(self.audience, PAGES, with_private_parts(&pages));
+        self.all.changed(self.audience, PAGES, with_private_lines(&pages));
         Ok(())
     }
 }

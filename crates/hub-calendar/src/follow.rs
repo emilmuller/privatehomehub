@@ -244,6 +244,8 @@ pub(crate) fn changes(calendar: Uuid, stored: Vec<Row>, read: Vec<Row>) -> Vec<C
 
 #[cfg(test)]
 mod tests {
+    use hub_protocol::calendar::{Participant, Reply};
+
     use super::*;
 
     fn file(events: &[&str]) -> Vec<Row> {
@@ -273,13 +275,13 @@ mod tests {
 
         // Somebody at home goes to the game.
         let game_id = stored.iter().find(|row| row.title == "Game").unwrap().id;
-        let about = vec![Uuid::now_v7()];
-        stored.iter_mut().find(|row| row.id == game_id).unwrap().about = about.clone();
+        let people = vec![Participant { person: Uuid::now_v7(), reply: Reply::Yes }];
+        stored.iter_mut().find(|row| row.id == game_id).unwrap().people = people.clone();
         let later = "UID:b\r\nSUMMARY:Final\r\nDTSTART;VALUE=DATE:20270509";
         let found = changes(home, stored.clone(), file(&[training, later]));
         let [Change::Delete(gone), Change::Update(game)] = &found[..] else { panic!("{} changes", found.len()) };
         assert_eq!(Some(*gone), stored.iter().find(|row| row.series_id.is_some()).map(|row| row.id));
-        assert_eq!((game.id, game.title.as_str(), &game.about), (game_id, "Final", &about));
+        assert_eq!((game.id, game.title.as_str(), &game.people), (game_id, "Final", &people));
     }
 
     #[test]

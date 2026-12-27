@@ -427,10 +427,13 @@ fn joined(mut changes: Vec<Change>, elsewhere: Vec<Change>, most: usize) -> Vec<
             known.audience = other.audience;
         }
         known.more += other.more;
-        // One part of something can be in the home and another one elsewhere.
-        let is_known = |thing: &ChangedThing| thing.id.is_some() && known.things.iter().any(|one| one.id == thing.id);
-        let others: Vec<ChangedThing> = other.things.into_iter().filter(|thing| !is_known(thing)).collect();
-        known.things.extend(others);
+        for thing in other.things {
+            // One part of something can be in the home and another one elsewhere.
+            match known.things.iter_mut().find(|one| one.id.is_some() && one.id == thing.id) {
+                Some(there) => there.fields.extend(thing.fields),
+                None => known.things.push(thing),
+            }
+        }
         known.more += known.things.len().saturating_sub(most);
         known.things.truncate(most);
     }

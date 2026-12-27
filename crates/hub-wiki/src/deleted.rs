@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::{
     Result, Wiki, WikiError, Wikis,
-    finds::{MEMOS, PAGES, with_private_parts},
+    finds::{MEMOS, PAGES, with_private_lines},
     page::{SOURCE, Source},
     share::from_most,
 };
@@ -204,7 +204,7 @@ impl Wiki {
             .fetch_all(&self.all.0.home)
             .await?;
         self.all.changed(self.audience, MEMOS, [memo]);
-        self.all.changed(self.audience, PAGES, with_private_parts(&pages));
+        self.all.changed(self.audience, PAGES, with_private_lines(&pages));
         self.all.tell_talks(talks);
         Ok(true)
     }

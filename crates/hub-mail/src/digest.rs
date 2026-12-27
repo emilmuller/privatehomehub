@@ -181,7 +181,6 @@ impl Agreed {
             reminders: if matches!(self.when, When::Times { .. }) { vec![REMIND] } else { vec![] },
             people: vec![],
             guests: None,
-            about: vec![],
             meeting: None,
         }
     }

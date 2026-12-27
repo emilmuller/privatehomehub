@@ -28,8 +28,8 @@ use gpui_kit::{
     NavigationDirection, Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
-    Account, Create, DraggedFiles, InTab, Loaded, Part, Section, Seen, Taker, TasksOf, Thing, Turns, failure,
-    go_to_part, keep_in, kept_in, on_change, online, open, open_tab, open_window, show, show_and, soon,
+    Account, AttachmentsOf, Create, DraggedFiles, InTab, Loaded, Part, Section, Seen, Taker, TasksOf, Thing, Turns,
+    failure, go_to_part, keep_in, kept_in, on_change, online, open, open_tab, open_window, show, show_and, soon,
 };
 use hub_client::{
     Error, Session,
@@ -56,6 +56,7 @@ use uuid::Uuid;
 
 use crate::{
     bring::{open_at, save},
+    document,
     organizer::Organizer,
     pick::ask_for_files,
     pictures::{Pictures, open_file},
@@ -205,6 +206,8 @@ pub struct Explorer {
     all_enclosed: bool,
     /// What people have to do because of the file that is shown at the side.
     tasks: Option<Entity<TasksOf>>,
+    /// What the chosen file is attached to.
+    attachments: Option<Entity<AttachmentsOf>>,
     /// What the window with one of these pictures goes through, once there is one.
     roll: Option<Entity<Roll>>,
     /// The file that is shown large above the others.
@@ -282,6 +285,7 @@ impl Explorer {
             versions: Vec::new(),
             all_enclosed: false,
             tasks: None,
+            attachments: None,
             roll: None,
             preview: None,
             search,
@@ -661,6 +665,9 @@ pub fn open_from_anywhere(file: &File, cx: &mut App) {
     }
     if file.kind == FileKind::Folder {
         return show_place(Where::Folder(file.id), cx);
+    }
+    if document::has_pages(file) {
+        return document::open(file, None, cx);
     }
     if is_text(&file.name) {
         return open_file(file, cx).detach();

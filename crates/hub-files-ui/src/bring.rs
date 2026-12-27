@@ -38,31 +38,63 @@ pub fn upload_into(
 ) -> Task<Result<Vec<Uuid>, Error>> {
     let session = Account::session(cx);
     online(cx, async move {
-        let mut within = None;
-        for name in folder {
-            within = Some(make(&session, name, space, within, false).await?);
-        }
-        let target = Destination { space, parent: within };
+        let target = make_all(&session, folder, space).await?;
         let mut arrived = Vec::new();
         for path in paths {
-            if !path.is_dir() {
-                arrived.push(session.upload(&path, space, within, |_| {}).await?.id);
-                continue;
-            }
-            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let mut found: Vec<(PathBuf, Destination)> = Vec::new();
-            all_in(&session, path, target, &mut found).await?;
-            if found.is_empty() {
-                continue;
-            }
-            for (path, target) in found {
-                session.upload(&path, target.space, target.parent, |_| {}).await?;
-            }
-            // The hub answers with the one that is there.
-            arrived.push(make(&session, name, space, within, false).await?);
+            arrived.extend(upload_to(&session, path, target, |_| {}).await?);
         }
         Ok(arrived)
     })
+}
+
+/// The same for a single file or folder. `share` hears how much of it is on the hub, from 0 to 1.
+pub fn upload_one_into(
+    folder: Vec<String>,
+    space: Audience,
+    path: PathBuf,
+    share: impl FnMut(f32) + Send + 'static,
+    cx: &App,
+) -> Task<Result<Option<Uuid>, Error>> {
+    let session = Account::session(cx);
+    online(cx, async move {
+        let target = make_all(&session, folder, space).await?;
+        upload_to(&session, path, target, share).await
+    })
+}
+
+async fn make_all(session: &Session, folder: Vec<String>, space: Audience) -> Result<Destination, Error> {
+    let mut within = None;
+    for name in folder {
+        within = Some(make(session, name, space, within, false).await?);
+    }
+    Ok(Destination { space, parent: within })
+}
+
+/// Uploads a file, or a folder with all that is in it. Nothing for a folder without any files.
+async fn upload_to(
+    session: &Session,
+    path: PathBuf,
+    target: Destination,
+    mut share: impl FnMut(f32),
+) -> Result<Option<Uuid>, Error> {
+    let Destination { space, parent } = target;
+    if !path.is_dir() {
+        let said = |now: hub_client::Progress| share(now.sent as f32 / now.total.max(1) as f32);
+        return Ok(Some(session.upload(&path, space, parent, said).await?.id));
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let mut found: Vec<(PathBuf, Destination)> = Vec::new();
+    all_in(session, path, target, &mut found).await?;
+    if found.is_empty() {
+        return Ok(None);
+    }
+    let count = found.len() as f32;
+    for (index, (path, target)) in found.into_iter().enumerate() {
+        session.upload(&path, target.space, target.parent, |_| {}).await?;
+        share((index + 1) as f32 / count);
+    }
+    // The hub answers with the one that is there.
+    Ok(Some(make(session, name, space, parent, false).await?))
 }
 
 async fn make(
@@ -250,10 +282,8 @@ pub fn open_at(id: Uuid, spot: Option<Spot>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let answer = answer.await;
         cx.update(|cx| match answer {
-            Ok(file) => match spot.filter(|_| document::has_pages(&file)) {
-                Some(spot) => document::show_at(&file, spot, cx),
-                None => files::open_from_anywhere(&file, cx),
-            },
+            Ok(file) if document::has_pages(&file) => document::open(&file, spot, cx),
+            Ok(file) => files::open_from_anywhere(&file, cx),
             Err(error) => did_not_work("Couldn't open the file.", &error, cx),
         });
     })

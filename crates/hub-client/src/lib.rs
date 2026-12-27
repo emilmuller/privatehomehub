@@ -22,6 +22,7 @@ mod ai;
 mod approve;
 mod apps;
 mod attach;
+mod attachments;
 mod backups;
 pub mod browser;
 mod calendar;

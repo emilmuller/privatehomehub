@@ -20,7 +20,11 @@ use futures::future::BoxFuture;
 use hub_home::Home;
 use hub_homes::{HomesError, Shareable, Sharer, Thing};
 use hub_index::{Audience, Key};
-use hub_protocol::{self as protocol, homes::WIKI, wiki::WikiMemo};
+use hub_protocol::{
+    self as protocol,
+    homes::WIKI,
+    wiki::{WikiMemo, private_lines},
+};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
 use uuid::Uuid;
@@ -28,7 +32,6 @@ use uuid::Uuid;
 use crate::{
     MEMOS, PAGES, Person, Result, Wiki, WikiError, Wikis,
     edit::{Draft, Kind, NewLine, Why, without_trace},
-    finds::private_part,
     page::{Cited, Line, PageRow, Seen, Sight, Source},
     person::again,
     refused, sources,
@@ -338,7 +341,7 @@ impl Wiki {
             true => here.leave_nothing().await?,
             false => here.leave_for(to.of()).await?,
         }
-        self.all.changed(self.audience, PAGES, [page, private_part(page)]);
+        self.all.changed(self.audience, PAGES, [page, private_lines(page)]);
         if hides {
             // What somebody said goes with the only page that rests on it.
             for memo in memos {

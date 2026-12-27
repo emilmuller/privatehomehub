@@ -28,6 +28,7 @@ use hub_app::{
     Account, AskHub, Circles, GroupPictures, HomePeople, INVITE, Loaded, Part, Section, Seen, add_group, failure,
     go_to_and, group_deeds, group_face, keep_in, show,
 };
+use hub_attachments_ui::AttachmentList;
 use hub_calendar_ui::{Everybody, next_for_everybody};
 use hub_client::Birthday;
 use hub_client::{
@@ -38,8 +39,8 @@ use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish};
 use hub_messages_ui::{InShort, NewMeeting, Steady, can_write_to, message_group, where_people_are, write_to};
 use hub_ui::{
     ActiveStyle, AfterClick, Avatar, Button, Edge, Field, FormGroup, Icon, LEAST_FACE, Link, ListKey, ListKeys, Notice,
-    Picked, RightClickMenu, Scrolls, Side, StyledText, Tone, Tools, Turn, flyout, high, home_sign, open_menu, options,
-    side, side_heading, side_icon, side_title, smooth, switch, with_list,
+    Picked, RightClickMenu, Scrolls, Side, StyledText, Tone, Tools, Turn, flyout, form_block, high, home_sign,
+    open_menu, options, side, side_heading, side_icon, side_title, smooth, switch, with_list,
 };
 use hub_views::{
     chat::first_name,
@@ -98,6 +99,12 @@ pub const PEOPLE: Section =
             let person = thing.is("home", "person")?;
             Some(Rc::new(move |_, cx| show_person(person, cx)))
         });
+
+/// Files and whatever else belongs to somebody, such as a passport or an insurance policy. More can be dropped on it.
+fn attached(attachments: &Entity<AttachmentList>, cx: &App) -> FormGroup {
+    let list = form_block().py(px(6.)).id("attachments").child(attachments.clone());
+    FormGroup::new().title("Attachments").child(AttachmentList::takes_drops(attachments, list, cx))
+}
 
 /// Opens the page about somebody, wherever they live.
 pub fn show_person(person: Uuid, cx: &mut App) {

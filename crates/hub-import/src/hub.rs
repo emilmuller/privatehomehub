@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use hub_client::protocol::{
     Audience, Post,
     ai::Schedule,
+    attachments::WithAttachments,
     data::{
-        ASSISTANT, DATA, DataCopy, FILES, FOR_ANOTHER_HUB, FilesCopy, MAIL, MESSAGES, MailCopy, MessagesCopy, POSTS,
-        TASKS, WIKI, WIKI_FILES,
+        ASSISTANT, ATTACHED, DATA, DataCopy, FILES, FOR_ANOTHER_HUB, FilesCopy, MAIL, MESSAGES, MailCopy, MessagesCopy,
+        POSTS, TASKS, WIKI, WIKI_FILES,
     },
     wiki::WikiPage,
 };
@@ -156,6 +157,12 @@ fn read(bundle: &Bundle, (container, top): &(String, String), taken: &mut Taken,
         if count > 0 {
             things.posts.push(Several { count, file: id });
         }
+    }
+    if let Some(id) = exact(ATTACHED)
+        && let Some(all) = parsed::<Vec<WithAttachments>>(bundle, id, things)
+    {
+        let count = all.iter().map(|with| with.attachments.len()).sum();
+        things.attachments.push(Several { count, file: id });
     }
     for (path, id) in &ids {
         if path.starts_with(FOR_ANOTHER_HUB) || TO_READ.iter().any(|folder| path.starts_with(folder)) {

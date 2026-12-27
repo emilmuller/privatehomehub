@@ -220,7 +220,6 @@ async fn everything_says_who_can_see_it() {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     };
     let event = emil.add_event(&event).await.unwrap().id;

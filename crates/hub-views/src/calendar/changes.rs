@@ -25,7 +25,6 @@ pub fn empty(calendar: Uuid, when: When) -> EventDetails {
         reminders,
         people: vec![],
         guests: Some(vec![]),
-        about: vec![],
         meeting: None,
     }
 }

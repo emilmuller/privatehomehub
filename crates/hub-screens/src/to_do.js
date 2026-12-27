@@ -523,6 +523,7 @@ function row_for(i, all, { with_list = false, with_last = false, is_overview = f
             i.away && !i.done && { text: i.away.title, icon: "calendar", press: open_thing("event", i.away.event) },
             is_due(i),
         ],
+        attachments: i.id,
         press: dialog([
             field("name", "Name", { value: i.name }),
             is_trip(on) && family.length > 1 && field("who", "For", {
@@ -538,7 +539,7 @@ function row_for(i, all, { with_list = false, with_last = false, is_overview = f
                 value: i.when_away || "", optional: true,
             }),
             field("notes", "Notes", { kind: "long", value: i.notes, optional: true }),
-        ], act_on(i, "change", { id: i.id }), { title: kind(on).edit, button: "Save" }),
+        ], act_on(i, "change", { id: i.id }), { title: kind(on).edit, button: "Save", attachments: i.id }),
         buttons: [
             doer && is_plain(on) && !i.done && !mine && take(i),
             is_in_between(i) && button("Pause until someone's back", act_on(i, "wait", { id: i.id }), { icon: "hourglass", undo: back(i) }),

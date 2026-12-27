@@ -127,7 +127,6 @@ async fn each_trip_has_a_list() {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     };
     emil.add_event(&trip).await.unwrap();
@@ -997,7 +996,6 @@ async fn being_away_pauses_tasks_and_passes_them_on() {
             .map(|person| calendar::Participant { person: *person, reply: calendar::Reply::Yes })
             .collect(),
         guests: None,
-        about: vec![],
         meeting: None,
     };
 
@@ -1069,6 +1067,7 @@ async fn being_away_pauses_tasks_and_passes_them_on() {
         original: None,
         undo: None,
         details: details.clone(),
+        attachments: Default::default(),
     };
     let trip = emil.change_event(trip.id, &edit(trip.version, &details)).await.unwrap();
     for _ in 0..100 {

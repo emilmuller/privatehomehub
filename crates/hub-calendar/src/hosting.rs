@@ -56,7 +56,6 @@ impl Part {
             reminders: vec![],
             people: vec![],
             guests: None,
-            about: vec![],
             meeting: None,
             ..row.details()
         };
@@ -202,7 +201,7 @@ impl Stores {
         let mut guests = self.guests(&ids).await?;
         let others = row.series_id.and_then(|series| guests.remove(&series)).unwrap_or_default();
         let mut guests = guests.remove(&row.id).unwrap_or_default();
-        let ties = self.ties.to(&[row.id]).await?.into_iter().map(|tie| tie.contact);
+        let ties = self.linked.ties.to(&[row.id]).await?.into_iter().map(|tie| tie.contact);
         let unseen = ties.filter(|contact| !guests.iter().any(|guest| guest.contact == *contact)).collect();
         guests.retain(|guest| !others.iter().any(|other| other.contact == guest.contact));
         let ids: Vec<Uuid> = guests.iter().map(|guest| guest.contact).collect();
