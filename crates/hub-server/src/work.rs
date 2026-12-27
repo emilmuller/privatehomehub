@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use hub_add_ons::AddOns;
 use hub_agent::Agents;
 use hub_backup::Backups;
 use hub_calendar::Calendars;
@@ -76,7 +75,6 @@ pub async fn begin(
     jobs.keep("Photos", app.sources.clone(), Sources::work);
     jobs.keep("Updates", app.updates.clone(), Updates::work);
     jobs.keep("Customize", app.features.clone(), Features::work);
-    jobs.keep("Customize", app.add_ons.clone(), AddOns::work);
     jobs.keep("Other homes", app.homes.clone(), Homes::work);
     jobs.keep("Search", (app.index.clone(), audiences, app.live.clone()), |(index, audiences, live)| {
         index.work(audiences, live)
