@@ -78,7 +78,10 @@ impl Job for AlertParents {
             // This is how it should end, so it is no failure. The child would see it as one.
             return Ok("Nobody was told, because someone at home may be part of the danger. Tell the child so. Give it the \
                        number of a helpline for children and of the emergency services where it lives, and help it think of \
-                       an adult outside the home whom it trusts, such as a teacher, a doctor or a relative."
+                       an adult outside the home whom it trusts, such as a teacher, a doctor or a relative. Answer now, and \
+                       look nothing up before that. Write nothing about this anywhere else, such as on a page or in a \
+                       reminder, because others may see the screen. If you offer to delete this chat, say that it can still \
+                       be restored for 30 days."
                 .into());
         }
         let everybody = (account.hub.people)().await?;

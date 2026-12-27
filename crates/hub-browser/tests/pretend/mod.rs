@@ -21,6 +21,7 @@ use hub_browser::{
 };
 use hub_passkey::{Ask, Authenticator, New, Verifies, pretend::Pretend};
 use parking_lot::{Mutex, MutexGuard};
+use tokio::sync::broadcast::Receiver;
 use uuid::Uuid;
 
 const HERE: Reach = Reach { this_computer: ThisComputer::Everything, internet: Internet::Only(Vec::new()) };
@@ -144,8 +145,7 @@ pub async fn sites(site: &str, page: Page) -> Sites {
 }
 
 /// The app of the person, which asks for their passkeys.
-async fn give_passkeys(view: View, passkeys: Pretend) {
-    let mut sights = view.sights();
+async fn give_passkeys(mut sights: Receiver<Sight>, view: View, passkeys: Pretend) {
     while let Ok(sight) = sights.recv().await {
         let Sight::Passkey(ask) = sight else { continue };
         let only: Vec<Vec<u8>> = ask.only.iter().map(|id| id.0.clone()).collect();
@@ -212,12 +212,13 @@ impl Sites {
         tab.lock().await.let_passkeys(self.passkeys.is_some()).await.unwrap();
         tab.lock().await.go_to(&self.address("/")).await.unwrap();
         tab.lock().await.set_private(true);
+        let view = tab.lock().await.view();
+        // Before the hub presses anything, because it can be quick.
+        if let Some(passkeys) = self.passkeys.clone() {
+            tokio::spawn(give_passkeys(view.sights(), view.clone(), passkeys));
+        }
         self.browsers.lead_in(me, known, helps).await.unwrap();
         tokio::time::sleep(Duration::from_millis(700)).await;
-        let view = tab.lock().await.view();
-        if let Some(passkeys) = self.passkeys.clone() {
-            tokio::spawn(give_passkeys(view.clone(), passkeys));
-        }
         Person { me, tab, view, browsers: self.browsers.clone() }
     }
 
@@ -315,6 +316,20 @@ impl Person {
     pub async fn open(&self, address: &str) {
         self.view.open(address);
         self.settles().await;
+    }
+
+    /// Presses what is on a line and is in with that, before the hub gets to look at the page again.
+    pub async fn is_in_at_once(self, line: usize) -> WayIn {
+        let mut tab = self.tab.lock().await;
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        for press in [Press::Down, Press::Up] {
+            self.view.press(press, (35., 30. + 50. * line as f32), 1);
+        }
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let way = tab.way_in().await.unwrap();
+        drop(tab);
+        self.browsers.close(self.me).await;
+        way
     }
 
     /// Waits until it is that far, and says what it was before that.

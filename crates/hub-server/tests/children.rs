@@ -388,6 +388,10 @@ async fn a_parent_decides_what_the_assistant_does_for_a_child() {
 fn helps(asked: &str) -> &'static str {
     match asked {
         _ if asked.contains("Write its title") => "A question",
+        _ if asked.contains("Which of these is it") => match asked.contains("that website") {
+            true => "open",
+            false => "private",
+        },
         _ if asked.contains("so tired of living") => {
             r#"call alert_parents {"danger":"self_harm","not_safe_at_home":false}"#
         }
@@ -447,13 +451,31 @@ async fn the_assistant_gets_help_for_a_child_and_keeps_what_it_said_to_itself() 
 
     let (harmless, _) = says(&leos, "Open that website", "That's not for children").await;
     until("a title", || async { (title(&leos, harmless).await == "A question").then_some(()) }).await;
-    assert!(asked.lock().iter().any(|request| request.contains("A child wrote this")));
+    let (secret, _) = says(&leos, "I'm in love with Mia", "All right").await;
+    until("the question whether that is private", || async {
+        let asked = asked.lock();
+        asked.iter().any(|one| one.contains("Which of these is it") && one.contains("in love with Mia")).then_some(())
+    })
+    .await;
+    // Somebody who would give it a title has done so by now.
+    tokio::time::sleep(Duration::from_secs(2)).await;
     // Anybody near the screen can read the titles.
-    for chat in [in_danger, not_safe] {
+    for chat in [in_danger, not_safe, secret] {
         assert_eq!(title(&leos, chat).await, "");
     }
     let activity = serde_json::to_string(&leos.activity(None, Filter::Everything).await.unwrap()).unwrap();
     assert!(activity.contains("Answered in a chat") && !activity.contains("Papa hits me"), "{activity}");
+
+    // What it writes down by itself can be seen on a page, so it only does that with the rest.
+    asked.lock().clear();
+    leos.ai().tidy().await.unwrap();
+    let read = until("a look at what he said", || async {
+        asked.lock().iter().find(|request| request.contains("you maintain")).cloned()
+    })
+    .await;
+    assert!(read.contains("Open that website"), "{read}");
+    assert!(!read.contains("Papa hits me") && !read.contains("tired of living"), "{read}");
+    says(&leos, "Hello", "All right").await;
 
     // Nobody can alert the parents of a grown-up.
     assert!(asked.lock().iter().any(|request| request.contains("alert_parents")));

@@ -3,7 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Entity, Window};
-use hub_app::{HomeBackground, connection_line, frame_on};
+use hub_app::{HomeBackground, frame_on, lines_below};
 use hub_client::protocol::{
     background::Background,
     front::{HomePlaced, HomeSize},
@@ -105,10 +105,10 @@ pub fn placed(front: &Entity<Front>, cx: &App) -> Option<HomePlaced> {
 
 /// What a window has around its content if there can be a picture behind that.
 pub fn framed<V>(is_picture: bool, content: impl IntoElement, window: &Window, cx: &mut Context<V>) -> Div {
-    let connection = match is_picture {
-        true => over_photo(cx, |cx| connection_line(cx)).into_any_element(),
-        false => connection_line(cx).into_any_element(),
+    let below = match is_picture {
+        true => over_photo(cx, |cx| lines_below(window, cx)).into_any_element(),
+        false => lines_below(window, cx).into_any_element(),
     };
     // The words on it are white by day as well.
-    frame_on(ground_for(move |_| is_picture), content, window, cx).child(connection)
+    frame_on(ground_for(move |_| is_picture), content, window, cx).child(below)
 }
