@@ -1,0 +1,38 @@
+--- started
+11820 464x260 at 728,784 [GpuiFast::Window] 
+7592 1920x48 at 0,1032 [Shell_TrayWnd] 
+7592 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+9472 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+11820 776x736 at 572,142 [GpuiFast::Window] Private Home Hub
+11820 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+11820 362x172 at 1548,200 [GpuiFast::Window] Weather
+11820 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+11820 362x172 at 1548,564 [GpuiFast::Window] For you
+7592 1920x1080 at 0,0 [Progman] Program Manager   <- in front
+nothing is called Ida's recital
+--- what the chat says
+[Messages]
+TitleBar "Messages" at 8,312 980x23
+MenuBar "System Menu Bar" at 8,312 22x22
+MenuItem "System" at 8,312 22x22
+Button "Menu" at 21,315 30x30
+Button "New meeting" at 175,312 36x36
+Button "New chat" at 214,312 36x36
+Button "Hide sidebar" at 256,312 36x36
+Edit "Search chats" at 53,357 226x28
+ListItem "Just you" at 14,394 280x60
+ListItem "Family" at 14,455 280x60
+ListItem "Rose's birthday" at 14,516 280x60
+ListItem "Bob Berg" at 14,577 280x60
+ListItem "Summer house" at 14,638 280x60
+Button "Alice Berg" at 354,632 108x130
+Button "Bob Berg" at 472,632 108x130
+Button "Rose Hill" at 590,632 108x130
+Button "Kari Hansen" at 708,632 108x146
+Button "Nils Hansen" at 826,632 108x146
+Button "New group" at 507,804 125x30
+Button "New meeting" at 640,804 140x30
+Button "Minimize" at 850,304 46x52
+Button "Maximize" at 896,304 46x52
+Button "Close" at 942,304 46x52
+
