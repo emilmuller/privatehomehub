@@ -16,3 +16,4 @@
 12:29:29 did 25-parent.ps1: 0 after 47 s
 12:36:22 did 29-close.ps1: 0 after 6 s
 12:40:23 did 30-build.sh: 0 after 239 s
+12:44:11 did 31-start.ps1: 0 after 225 s
