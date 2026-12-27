@@ -2,6 +2,8 @@ name: Practice restore
 
 # Loses a made-up home on one system and restores it on another, because a family rarely buys the same computer again.
 on:
+  # Of every release.
+  workflow_call:
   workflow_dispatch:
 
 permissions:
