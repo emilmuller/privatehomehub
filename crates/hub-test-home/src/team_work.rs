@@ -58,11 +58,14 @@ pub fn turn(first: &str, asked: &str, turn: usize, all: usize, finished: usize) 
         }
         return Some(part(first, all));
     }
-    if !asked.contains("a week in bergen") {
+    let is_about = |words: &str| words.contains("a week in bergen");
+    // What a helper writes to the chat while it works.
+    let is_told = is_about(first) && asked.contains("message from “");
+    if !is_about(asked) && !is_told {
         return None;
     }
     Some(match turn {
-        0 => Say {
+        0 if !is_told => Say {
             thinking: "Travel, a place to stay, things to do and the costs can be looked up separately.",
             text: "I'll split this up into four parts and put them together at the end.",
             calls: vec![
