@@ -13,7 +13,7 @@ use hub_fields_ui::{
     values::{choices, example, to_write},
 };
 use hub_ui::{
-    Asked, Button, Choice, Field, Kind, Notice, Picked, Tone, close_dialog, dialog_buttons, dialog_content,
+    Asked, Button, Choice, Field, FormGroup, Kind, Notice, Picked, Tone, close_dialog, dialog_buttons, dialog_content,
     open_dialog, smooth,
 };
 
@@ -78,8 +78,12 @@ impl RowForm {
             let choices = choices(column);
             let input = if choices.is_empty() {
                 let before = to_write(column, &cell);
-                let state =
-                    cx.new(|cx| InputState::new(window, cx).placeholder(example(column)).default_value(before.clone()));
+                let hint = match example(column) {
+                    "" if column.is_required => "Required",
+                    "" => "Optional",
+                    example => example,
+                };
+                let state = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(before.clone()));
                 In::Text { state, before }
             } else {
                 let is_there = row.is_some() || !column.has_default;
@@ -216,15 +220,17 @@ impl Render for RowForm {
         let cancel =
             Button::cancel("cancel-row").kind(Kind::Standard).on_click(|_, window, cx| close_dialog(window, cx));
         let from = self.origins.ready().and_then(|origins| origins::list(origins, self.whose()?, cx));
-        let from = smooth("origins").in_gap(px(14.)).children(from);
-        let fields = div().flex().flex_col().gap(px(14.)).pb(px(6.)).children(fields).children(seen_by).child(from);
+        let from = smooth("origins").in_gap(px(16.)).children(from);
+        let seen_by = seen_by.map(|seen_by| FormGroup::new().child(seen_by));
+        let fields = FormGroup::new().children(fields);
+        let fields = div().flex().flex_col().gap(px(16.)).child(fields).children(seen_by).child(from);
         div()
             .track_focus(&self.focus)
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(px(16.))
             .child(dialog_content(fields, window, cx))
-            .child(smooth("trouble").children(trouble))
+            .child(smooth("trouble").in_gap(px(16.)).children(trouble))
             .child(dialog_buttons(save, cancel, None, cx))
     }
 }

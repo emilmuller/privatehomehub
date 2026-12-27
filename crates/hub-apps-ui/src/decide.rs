@@ -13,8 +13,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, CARD_EDGE, Copyable, Field, Icon, Kind, LineAbove, Notice, Segmented, StyledText, Tone,
-    close_dialog, dialog_buttons, letter_tile, on_off, open_dialog, smooth,
+    ActiveStyle, Asked, Button, Copyable, Field, FormGroup, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog,
+    dialog_buttons, form_item, letter_tile, on_off, open_dialog, row_icon, smooth,
 };
 
 use crate::{list::CODE, look::icon_of};
@@ -218,11 +218,12 @@ impl Decide {
             })
             .into_any_element()
         };
-        choice(icon_of(&area.id), &area.name, &area.about, control, index == 0, cx).into_any_element()
+        form_item(row_icon(icon_of(&area.id), cx), area.name.clone(), area.about.clone(), cx)
+            .child(control)
+            .into_any_element()
     }
 
     fn questions(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let style = cx.style();
         let areas: Vec<_> = self.areas.iter().enumerate().map(|(index, area)| self.area(index, area, cx)).collect();
         let private = self.allowed.private;
         let turn = cx.listener(|this, on: &bool, _, cx| {
@@ -230,20 +231,9 @@ impl Decide {
             cx.notify();
         });
         let private = on_off("private", "Private items", private, cx, move |on, window, cx| turn(&on, window, cx));
-        let private = choice(
-            Icon::Lock,
-            "Private items",
-            "If this is off, the app only sees what everyone at home can see",
-            private.into_any_element(),
-            false,
-            cx,
-        );
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(div().text_strong(&style).child("Permissions"))
-            .child(frame(cx).children(areas).child(private))
+        let about_private = "If this is off, the app only sees what everyone at home can see";
+        let private = form_item(row_icon(Icon::Lock, cx), "Private items", about_private, cx).child(private);
+        FormGroup::new().title("Permissions").children(areas).child(private)
     }
 
     /// Who is asking. What an app calls itself could be a lie, but its website is certain.
@@ -361,10 +351,8 @@ impl Decide {
         }));
         fields.push(("Username".into(), made.username.clone()));
         fields.push(("Password".into(), made.password.clone()));
-        let rows = fields.into_iter().enumerate().map(|(index, (label, value))| {
-            div().when(index > 0, |this| this.line_above(&style)).child(Copyable::new(("copy", index), label, value))
-        });
-        let rows: Vec<_> = rows.collect();
+        let rows = fields.into_iter().enumerate();
+        let rows = rows.map(|(index, (label, value))| Copyable::new(("copy", index), label, value));
         let only_here = hub.starts_with("http://");
         let close = Button::new("close", "Done").primary().on_click(|_, window, cx| close_dialog(window, cx));
         div()
@@ -387,7 +375,7 @@ impl Decide {
                         ),
                 ),
             )
-            .child(frame(cx).children(rows))
+            .child(FormGroup::new().children(rows))
             .when(only_here, |this| {
                 this.child(
                     Notice::new(Tone::Info, "Only works on the hub's computer")
@@ -406,37 +394,4 @@ impl Render for Decide {
             None => self.ask(cx),
         }
     }
-}
-
-fn frame(cx: &App) -> gpui_kit::Div {
-    let style = cx.style();
-    div()
-        .flex()
-        .flex_col()
-        .rounded(style.metrics.card_radius)
-        .border_1()
-        .border_color(style.colors.divider)
-        .bg(style.colors.card)
-}
-
-fn choice(icon: Icon, name: &str, about: &str, control: AnyElement, first: bool, cx: &App) -> impl IntoElement + use<> {
-    let style = cx.style();
-    div()
-        .flex()
-        .items_center()
-        .gap(px(14.))
-        .px(CARD_EDGE)
-        .py(px(10.))
-        .when(!first, |this| this.line_above(&style))
-        .child(icon.size(px(16.)).text_color(style.colors.accent_text))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(div().text_body(&style).child(name.to_owned()))
-                .child(div().text_caption(&style).child(about.to_owned())),
-        )
-        .child(control)
 }

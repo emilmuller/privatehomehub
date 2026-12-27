@@ -123,6 +123,10 @@ gpui only shows a press on an element with an `active` style. With this change, 
 
 - `src/fast/press_look.rs` explains and does it. `src/elements/div.rs` calls it in `request_layout`, and where a press begins.
 
+## Short beginnings stay with their word
+
+A line may end after a hyphen, but not if that leaves one or two letters of the word behind, as in “To-do”, “e-mail” and “Wi-Fi”. `leaves_a_stub` in `src/text_system/line_wrapper.rs` decides it.
+
 ## Tests, and a new version
 
 `src/fast/tests/` has `drag.rs`, `focus_reads.rs`, `front_press.rs`, `hover_look.rs`, `page_parts.rs`, `pose.rs` and `press_look.rs`. `Cargo.toml` allows unused imports, because cargo shows the warnings of a crate in a folder.
