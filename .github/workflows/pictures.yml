@@ -1,0 +1,33 @@
+name: Bring the pictures from Windows
+
+# Only on this branch, not for main: puts the pictures of one earlier run in this branch, for looking at them once. This file
+# and the pictures are deleted right after.
+on:
+  push:
+    branches: ["claude/project-thread-bup4qb"]
+    paths: [.github/workflows/pictures.yml]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  bring:
+    # Not again when this file is deleted.
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: look
+          path: pictures
+          run-id: 52092139486
+          github-token: ${{ github.token }}
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f pictures
+          git commit -qm "Save the pictures from Windows in this branch, for looking at them once"
+          git push origin HEAD:claude/project-thread-bup4qb
