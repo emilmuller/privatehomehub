@@ -2032,8 +2032,8 @@ async fn another_home_sees_nothing_but_what_is_shared_with_it() {
     }
     tokio::time::sleep(Duration::from_secs(3)).await;
     let mut found: Vec<String> = look().await.into_iter().map(as_text).collect();
-    let copies = plain_in(other.folder(), lent);
-    found.extend(copies.into_iter().map(|file| format!("{file} of the other home still says {lent}")));
+    let copies = common::stands_in(other.folder(), lent).await;
+    found.extend(copies.into_iter().map(|place| format!("{place} of the other home still says {lent}")));
     nothing_was(found);
     hub.running.stop().await.unwrap();
     other.stop().await;
