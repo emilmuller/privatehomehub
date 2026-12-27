@@ -605,3 +605,8 @@ pub fn go_to_screen(screen: Uuid, cx: &mut App) {
 pub fn go_to_screen_called(name: SharedString, cx: &mut App) {
     go(Goal::ScreenCalled(name), None, cx);
 }
+
+/// The same, and does something there as soon as it is open.
+pub fn go_to_screen_called_and(name: SharedString, then: impl FnOnce(&mut Window, &mut App) + 'static, cx: &mut App) {
+    go(Goal::ScreenCalled(name), Some(Box::new(then)), cx);
+}

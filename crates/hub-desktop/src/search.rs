@@ -24,8 +24,9 @@ use gpui_kit::{
     SharedString, Stateful, Task, Window, actions, div, px, size,
 };
 use hub_app::{
-    Account, AskHub, Hit, HomePeople, OpenSearch, SEARCH_ADD_ASK, Section, all_names, bring_back, gather, go_to_and,
-    keep_half_written, meant, on_badges, online, open_window_set, show_twice, shown_in, window_count, window_sets,
+    Account, AskHub, Hit, HomePeople, OpenSearch, SEARCH_ADD_ASK, Section, TO_DO, all_names, bring_back, gather,
+    go_to_and, keep_half_written, meant, new_task, on_badges, online, open_window_set, show_twice, shown_in,
+    window_count, window_sets,
 };
 use hub_calendar_ui::ToAdd;
 use hub_client::protocol::{
@@ -947,18 +948,23 @@ fn places(cx: &mut App) -> Group {
 /// Everything new that somebody can make, in the order in which they have the apps.
 fn can_be_made(cx: &mut App) -> Group {
     let apps = apps::all(cx);
-    let mut mine = my_sections(cx);
-    mine.sort_by_key(|section| apps.iter().position(|app| app.key == section.id).unwrap_or(apps.len()));
-    let mut hits = Vec::new();
-    for section in mine {
+    let mut made = Vec::new();
+    for section in my_sections(cx) {
         let Some(first) = creates(section, cx) else { continue };
+        let place = apps.iter().position(|app| app.key == section.id).unwrap_or(apps.len());
         for one in std::iter::once(first).chain(section.more.iter().copied()) {
             let id = section.id;
             let make = move |cx: &mut App| go_to_and(id, move |window, cx| (one.make)(window, cx), cx);
-            hits.push(Hit::apart(section.icon, one.name, section.name_here(cx), make).place().also(one.also));
+            let hit = Hit::apart(section.icon, one.name, section.name_here(cx), make);
+            made.push((place, hit.place().also(one.also)));
         }
     }
-    Group::new("Create", hits)
+    if let Some(place) = apps.iter().position(|app| app.name == TO_DO) {
+        let also = "add a task, chore, reminder, something to do, errand, ny oppgave, huskelapp";
+        made.push((place, Hit::apart(apps[place].icon, "New task", TO_DO, new_task).place().also(also)));
+    }
+    made.sort_by_key(|(place, _)| *place);
+    Group::new("Create", made.into_iter().map(|(_, hit)| hit).collect())
 }
 
 /// What people call a page, and what it is for.
