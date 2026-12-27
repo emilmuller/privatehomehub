@@ -552,6 +552,7 @@ impl Messages {
             (_, Some(found)) => found,
             ([writer], _) => format!("{} is typing…", first_name(&writer.name)),
             ([_, ..], _) => "Several people are typing…".into(),
+            _ if chat.locked.is_some() => "Waiting for permission".into(),
             _ => last_words(chat).unwrap_or_else(|| "No messages yet".into()),
         };
         let entry = Entry {

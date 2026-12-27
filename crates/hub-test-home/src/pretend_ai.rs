@@ -585,7 +585,12 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("holiday") {
         let done = messages.iter().map(text).map(|text| text.matches("” finished.").count()).sum::<usize>();
-        return holiday(if done > 1 { 3 } else { turn });
+        let has_compared = messages.iter().map(text).any(|text| text.contains("3. [x]"));
+        return holiday(match done > 1 {
+            true if has_compared => 4,
+            true => 3,
+            false => turn,
+        });
     }
     if about("warranty") {
         return warranty(messages.last().map(text).filter(|_| turn > 0));
@@ -1086,11 +1091,16 @@ fn holiday(turn: usize) -> Say {
             thinking: "Two things to compare that don't depend on each other. Two helpers can work on them at the \
                        same time.",
             text: "I'll compare both.",
-            calls: vec![help("train"), help("ferry")],
+            calls: vec![
+                ("plan", json!({ "steps": ["Find the trains", "Find the ferries", "Compare both with children"] })),
+                help("train"),
+                help("ferry"),
+            ],
             ..Say::default()
         },
         1 => Say { text: "Both searches are running. I'll reply when they're done.", ..Say::default() },
         2 => Say { text: "The first result is in. Waiting for the second.", ..Say::default() },
+        3 => Say { calls: vec![("plan", json!({ "done": [1, 2, 3] }))], ..Say::default() },
         _ => Say {
             text: "Take the train at 08:25. You arrive before dinner, and it has a carriage with a play area. The \
                    ferry only leaves in the evening.",

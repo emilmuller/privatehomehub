@@ -650,8 +650,11 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
     let result = |call: &StoredCall| show::result(&call.call.id, &call.output, call.failed, &call.extras);
     // Whatever was answered goes on in a moment, and cannot be answered twice.
     let waits_for = |call: &StoredCall| call.waits_for.clone().filter(|_| call.answer.is_none());
+    // What a helper knows from the one that it helps stands there, and not in what it did itself.
+    let known = look.talk.knows_until.and_then(|last| look.path.iter().position(|entry| entry.id == last));
+    let own = &look.path[known.map_or(0, |last| last + 1)..];
     Ok(Json(ConversationDetails {
-        entries: look.path.iter().filter_map(show::entry).collect(),
+        entries: own.iter().filter_map(show::entry).collect(),
         calls: open
             .iter()
             .map(|call| show::call(&look.talk.shown, call, waits_for(call), account.running.record(call.id)))
