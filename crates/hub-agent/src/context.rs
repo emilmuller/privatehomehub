@@ -4,6 +4,7 @@
 //! for it, and some models only understand their own earlier thoughts if nothing before them changed.
 
 use std::{
+    cmp::Reverse,
     collections::{BTreeSet, HashSet},
     sync::Arc,
 };
@@ -530,7 +531,7 @@ async fn data(account: &Account, secrecy: &Secrecy, open: &Open) -> anyhow::Resu
     }
     if matches!(account.works_for, WorksFor::Home) {
         // It has no others.
-        shared.push(("Tables in home".to_owned(), map(tables(&account.home).await, IN_MIND)));
+        shared.push(("Tables in home".to_owned(), map(&account.home, tables(&account.home).await, IN_MIND)));
         shared.push(("Screens in everyone's app".to_owned(), screens(&account.home).await));
         return Ok((shared, of_the_person));
     }
@@ -538,10 +539,10 @@ async fn data(account: &Account, secrecy: &Secrecy, open: &Open) -> anyhow::Resu
     let (home, own) = tokio::join!(tables(&account.home), tables(&account.private));
     let of_groups = of_groups(account, secrecy, &home).await?;
     let (same, own) = beside(&home, own);
-    shared.push(("Tables in home".to_owned(), map(home, IN_MIND)));
+    shared.push(("Tables in home".to_owned(), map(&account.home, home, IN_MIND)));
     shared.push(("Screens in everyone's app".to_owned(), screens(&account.home).await));
     if private {
-        let tables = format!("The same as in home: {same}. Others:\n\n{}", map(own, IN_MIND));
+        let tables = format!("The same as in home: {same}. Others:\n\n{}", map(&account.private, own, IN_MIND));
         of_the_person.push((PRIVATE_TABLES.to_owned(), tables));
         of_the_person.push(("Screens only this person has".to_owned(), screens(&account.private).await));
     } else {
@@ -579,7 +580,7 @@ async fn of_groups(account: &Account, secrecy: &Secrecy, home: &[String]) -> any
         let (name, space) = (names.of(audience), account.space(audience).await?);
         let (tables, screens) = tokio::join!(tables(&space), screens(&space));
         let (same, own) = beside(home, tables);
-        let others = if own.is_empty() { String::new() } else { format!(" Others:\n\n{}", map(own, IN_MIND)) };
+        let others = if own.is_empty() { String::new() } else { format!(" Others:\n\n{}", map(&space, own, IN_MIND)) };
         topics.push((tables_in(&name), format!("The same as in home: {same}.{others}")));
         if screens != NONE {
             topics.push((format!("Screens in {name}"), screens));
@@ -605,10 +606,44 @@ pub async fn groups(account: &Account) -> anyhow::Result<String> {
 /// How much of a database the AI has in mind from the moment it can use it.
 const IN_MIND: usize = 4_300;
 
-/// The shape of a database, which saves the AI from looking first. When it gets longer than `most`, the longest tables are
-/// shortened first, so that what people had it make stays in full next to the big tables of the hub. Without the number of
-/// rows, because this is only sent again when it changes.
-pub fn map(mut tables: Vec<String>, most: usize) -> String {
+/// The shape of a database, which saves the AI from looking first. Without the number of rows, because this is only sent
+/// again when it changes.
+pub fn map(space: &Space, tables: Vec<String>, most: usize) -> String {
+    let kind = |table: &str| match table {
+        table if DAILY.contains(&table) => Use::Daily,
+        table if space.home.is_from_hub(table) => Use::Rare,
+        _ => Use::Made,
+    };
+    shorten(tables, most, kind)
+}
+
+/// How much a table matters to the AI. When all of them together get too long, those that matter least are shortened first.
+#[derive(Clone, Copy)]
+enum Use {
+    /// Every hub has it, and few conversations are about it.
+    Rare,
+    /// Every hub has it, and most of what people ask is in there.
+    Daily,
+    /// Somebody had it made for something.
+    Made,
+}
+
+impl Use {
+    /// When it is its turn to lose something more, if it has lost this much already.
+    fn turn(self, lost: usize) -> usize {
+        match (self, lost) {
+            (Self::Rare, 0) => 0,
+            (Self::Daily, 0) => 1,
+            (Self::Rare, _) => 2,
+            (Self::Made, 0) => 3,
+            (Self::Daily | Self::Made, _) => 4,
+        }
+    }
+}
+
+const DAILY: &[&str] = &["entities", "events", "people", "facts", "to_dos"];
+
+fn shorten(mut tables: Vec<String>, most: usize, kind: impl Fn(&str) -> Use) -> String {
     let own = tables.extract_if(.., |table| OWN_BOOKS.contains(&name_of(table))).collect::<Vec<_>>();
     let own = match own.is_empty() {
         true => String::new(),
@@ -625,12 +660,14 @@ pub fn map(mut tables: Vec<String>, most: usize) -> String {
         return tables.join("\n\n") + &own;
     }
     let full = tables.clone();
-    // What is the longest right now is shortened by one step, until it fits.
+    let kinds: Vec<_> = tables.iter().map(|table| kind(name_of(table))).collect();
+    // Of those whose turn it is, the longest loses something, until all of it fits.
     let steps: [fn(&str) -> String; 2] = [names_only, purpose_only];
     let mut taken = vec![0; tables.len()];
     while length > most {
         let left = (0..tables.len()).filter(|at| taken[*at] < steps.len());
-        let Some(at) = left.max_by_key(|at| tables[*at].len()) else { break };
+        let next = left.min_by_key(|at| (kinds[*at].turn(taken[*at]), Reverse(tables[*at].len())));
+        let Some(at) = next else { break };
         let brief = steps[taken[at]](&full[at]);
         taken[at] += 1;
         if brief.len() < tables[at].len() {
@@ -647,6 +684,7 @@ pub fn map(mut tables: Vec<String>, most: usize) -> String {
 const OWN_BOOKS: &[&str] = &[
     "connected_calendars",
     "connected_events",
+    "feature_request_reasons",
     "followed_calendars",
     "imported_events",
     "offered_calendars",
@@ -1190,10 +1228,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn big_tables_are_shortened_before_small_ones() {
+    fn tables_that_matter_less_are_shortened_first() {
         let table = |name: &str, columns: usize| {
             let columns: String = (0..columns).map(|at| format!("\n  c{at} text not null -- What it is for")).collect();
             format!("{name}: For {name}. With more to say.{columns}\n  PRIMARY KEY (c0)")
+        };
+        let map = |tables, most| {
+            shorten(tables, most, |table| match table {
+                "events" => Use::Daily,
+                "groceries" | "boats" => Use::Made,
+                _ => Use::Rare,
+            })
         };
         let few = map(vec![table("big", 20), table("groceries", 2)], 9000);
         assert!(few.contains("big: For big. With more to say.\n  c0 text"), "{few}");
@@ -1201,6 +1246,11 @@ mod tests {
         assert!(many.contains("huge: For huge. With more to say. [c0, c1, c2,"), "{many}");
         assert!(many.contains("groceries: For groceries. With more to say.\n  c0 text not null"), "{many}");
         assert!(many.len() <= 12_200 && !many.contains("PRIMARY KEY (c0)]"), "{many}");
+        // What people use most stays, however long it is.
+        let used = map(vec![table("boats", 40), table("events", 60), table("rare", 50), table("little", 9)], 2200);
+        assert!(used.contains("boats: For boats. With more to say.\n  c0 text not null"), "{used}");
+        assert!(used.contains("events: For events. With more to say. [c0, c1,"), "{used}");
+        assert!(used.contains("\nrare: For rare.\n") && used.contains("little: For little."), "{used}");
         assert_eq!(map(Vec::new(), 9000), "None yet.");
     }
 
