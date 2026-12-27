@@ -172,6 +172,9 @@ pub struct Request<'a> {
     /// To answer at once. Only models at home get to know it, because small ones may think for minutes about something
     /// small and find no end. The others go by the effort.
     pub without_thinking: bool,
+    /// To give the likeliest answer instead of rolling a die, for a decision between a few words. Only models at home get
+    /// to know this as well. Providers don't let anyone choose that any more.
+    pub without_chance: bool,
 }
 
 impl Request<'_> {

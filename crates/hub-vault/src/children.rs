@@ -448,7 +448,7 @@ impl Vault {
     }
 
     /// The account of somebody, if it is a child's.
-    async fn child(&self, person: Uuid) -> Result<Uuid> {
+    pub(crate) async fn child(&self, person: Uuid) -> Result<Uuid> {
         sqlx::query_scalar("select id from accounts where person_id = $1 and role = 'child'")
             .bind(person)
             .fetch_optional(&self.pool)
@@ -463,11 +463,15 @@ impl Vault {
     }
 
     async fn permissions_changed(&self, child: Uuid) -> Result<()> {
-        for user in self.deciders(child).await?.into_iter().chain([child]) {
+        self.tell_about_permissions(self.deciders(child).await?.into_iter().chain([child]));
+        Ok(())
+    }
+
+    pub(crate) fn tell_about_permissions(&self, users: impl Iterator<Item = Uuid>) {
+        for user in users {
             self.live.tell(To::User(user), PERMISSIONS);
             self.live.tell(To::User(user), NOTICES);
         }
-        Ok(())
     }
 }
 

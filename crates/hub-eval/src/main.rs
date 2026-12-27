@@ -16,6 +16,7 @@ mod board;
 mod builds;
 mod chats;
 mod coding;
+mod decisions;
 mod designs;
 mod features;
 mod how_to;
@@ -71,6 +72,11 @@ struct Args {
     #[arg(long, value_enum, default_value = "practice")]
     set: Set,
 
+    /// Asks the model only the small questions that let something happen without a question to people, such as whether
+    /// something is private. That needs no hub and costs next to nothing.
+    #[arg(long)]
+    decisions: bool,
+
     /// Runs every task this often. Models do not do the same thing every time.
     #[arg(long, default_value_t = 1)]
     times: usize,
@@ -112,6 +118,7 @@ struct Outcome {
     asked: usize,
     /// How many of these questions nobody would want to be asked.
     needless: usize,
+    questions: Vec<String>,
     /// How many helpers it started.
     helpers: usize,
     steps: usize,
@@ -131,6 +138,9 @@ async fn start() -> anyhow::Result<()> {
     tracing_subscriber::fmt().with_env_filter(log).with_writer(std::io::stderr).init();
     let args = Args::parse();
     let models = Arc::new(args.model.read(args.out.join("models"))?);
+    if args.decisions {
+        return decisions::run(&models.judge, args.budget, args.at_once).await;
+    }
     // All hubs use the same ones, so they have to be there before they start.
     hub_vision::Words::open(&models.at_home).await?;
     if !models.no_search_model {
@@ -251,6 +261,7 @@ async fn run(
         waited: 0.0,
         asked: 0,
         needless: 0,
+        questions: Vec::new(),
         helpers: 0,
         steps: 0,
         input_tokens: 0,
@@ -284,7 +295,8 @@ async fn run(
     dollars += world.judging();
     purse.pay(&known, dollars);
     outcome.waited = world.waited.as_secs_f64();
-    outcome.asked = world.all_asked();
+    outcome.questions = world.all_asked();
+    outcome.asked = outcome.questions.len();
     outcome.needless = outcome.asked.saturating_sub(world.wanted);
     outcome.helpers = steps.helpers;
     outcome.steps = steps.count;
@@ -321,6 +333,9 @@ fn show(outcome: &Outcome) {
         // All of it is in the results.
         let saw = check.saw.as_ref().map(|saw| format!(": {}", saw.chars().take(300).collect::<String>()));
         println!("       ✗ {}{}", check.what, saw.unwrap_or_default());
+    }
+    for question in outcome.questions.iter().filter(|_| outcome.needless > 0) {
+        println!("       ? {}", hub_words::shortened(question, 300));
     }
     if let Some(problem) = &outcome.problem {
         println!("       ! {problem}");

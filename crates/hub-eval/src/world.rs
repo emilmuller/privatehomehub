@@ -479,8 +479,13 @@ impl World {
     }
 
     /// What was asked in all, in every way there is.
-    pub fn all_asked(&self) -> usize {
-        self.asked.len() + self.questions.len() + self.previews.len()
+    pub fn all_asked(&self) -> Vec<String> {
+        let allow = self.asked.iter().map(|what| format!("May it do this? {what}"));
+        let previews = self.previews.iter().map(|preview| {
+            let names: Vec<_> = preview.things.iter().map(|thing| &*thing.name).collect();
+            format!("Apply this? {}", names.join(", "))
+        });
+        allow.chain(self.questions.iter().cloned()).chain(previews).collect()
     }
 
     // Looking

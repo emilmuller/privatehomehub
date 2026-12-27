@@ -104,6 +104,7 @@ impl Vault {
 
     /// Those who look after a child hand its account over: from now on it is like any other, and nobody else decides.
     pub async fn hand_over(&self, by: &SignedInDevice, person: Uuid) -> Result<Uuid> {
+        let decided = self.deciders(self.child(person).await?).await?;
         let mut tx = self.pool.begin().await?;
         let user: Uuid =
             sqlx::query_scalar("update users set role = $2 where person_id = $1 and role = $3 returning id")
@@ -114,12 +115,18 @@ impl Vault {
                 .await?
                 .ok_or(VaultError::NotFound)?;
         sqlx::query("delete from carers where person_id = $1").bind(person).execute(&mut *tx).await?;
-        for forget in ["delete from child_rules where user_id = $1", "delete from child_requests where user_id = $1"] {
+        for forget in [
+            "delete from child_rules where user_id = $1",
+            "delete from child_requests where user_id = $1",
+            "delete from child_alerts where user_id = $1",
+        ] {
             sqlx::query(forget).bind(user).execute(&mut *tx).await?;
         }
         event(&mut tx, user, "handed-over", &format!("by {}", by.username)).await?;
         tx.commit().await?;
         self.live.tell(To::Everyone, TOPIC);
+        // Nothing waits for them any more.
+        self.tell_about_permissions(decided.into_iter().chain([user]));
         Ok(user)
     }
 

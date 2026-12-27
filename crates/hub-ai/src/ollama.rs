@@ -22,6 +22,9 @@ pub fn request(mut asks: Value, model: &Model) -> Value {
         "truncate": false,
         "shift": false,
     });
+    if asks["temperature"].is_number() {
+        all["options"]["temperature"] = asks["temperature"].take();
+    }
     if asks["tools"].is_array() {
         all["tools"] = asks["tools"].take();
     }
@@ -139,6 +142,7 @@ mod tests {
             "stream_options": { "include_usage": true },
             "max_tokens": 4000,
             "reasoning_effort": "xhigh",
+            "temperature": 0,
             "tools": tools,
         });
         let call = json!({ "id": "a", "type": "function", "function": { "name": "search", "arguments": { "text": "cat" }, "index": 0 } });
@@ -153,7 +157,7 @@ mod tests {
                     { "role": "tool", "content": "A cat", "tool_call_id": "a", "tool_name": "search" },
                 ],
                 "stream": true,
-                "options": { "num_ctx": 32_000, "num_predict": 4000 },
+                "options": { "num_ctx": 32_000, "num_predict": 4000, "temperature": 0 },
                 "truncate": false,
                 "shift": false,
                 "think": "max",

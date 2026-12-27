@@ -33,6 +33,7 @@ use hub_client::{
         Audience, Folder, HubLink, NewBackup, PlaceConfig,
         accounts::NewAccount,
         apps::{Access, Allowed},
+        children::{ChildArea, ChildRule},
         tables::MOST_TABLE_ROWS,
     },
 };
@@ -649,6 +650,9 @@ async fn household(hub: &TestHub) -> [Somebody; 3] {
     }
     let [anna, leo] = others.try_into().ok().unwrap();
     let both = [emil.me().await.unwrap().person.id, anna.me().await.unwrap().person.id];
+    // Without that, Leo would have no mailbox and no app that anybody could get at.
+    let child = leo.me().await.unwrap().person.id;
+    emil.set_child_rule(child, ChildArea::Connections, ChildRule::Allow).await.unwrap();
     let parents = emil.add_group("Parents".into(), both.to_vec()).await.unwrap().id.to_string();
     let everyone = |more: &[&String]| {
         ["private", "home"].map(str::to_owned).into_iter().chain(more.iter().map(|it| it.to_string())).collect()
@@ -1572,6 +1576,7 @@ const WITHOUT_IDS: &[&str] = &[
     // Only devices understand what is in a chat, and they choose the ids of their own.
     "/chats",
     "/chats/archive",
+    "/chats/contacts/ask",
     "/chats/identity",
     // Other homes ask for these, see `another_hub_asks`.
     "/card",

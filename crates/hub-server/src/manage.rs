@@ -285,6 +285,7 @@ async fn look_after(
 async fn hand_over(State(app): State<App>, me: SignedIn, Path(person): Path<Uuid>) -> Result<StatusCode, ApiError> {
     may_look_after(&app, &me, person).await?;
     let user = app.vault.hand_over(&me, person).await?;
+    app.permissions().changed(user).await;
     let words = format!(
         "{} handed your account over to you. From now on, nobody else can change your profile, reset your password or \
          decide who can contact you.",
