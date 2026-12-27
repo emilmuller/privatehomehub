@@ -21,3 +21,4 @@
 12:46:24 did 34-parent.ps1: 0 after 51 s
 12:47:03 did 35-emma.ps1: 0 after 37 s
 12:49:05 did 39-close.ps1: 0 after 6 s
+12:50:05 did 40-build.sh: 0 after 58 s
