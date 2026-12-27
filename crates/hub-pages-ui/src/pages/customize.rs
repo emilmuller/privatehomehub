@@ -39,7 +39,7 @@ pub const CUSTOMIZE: Section = Section::new("customize", "Customize", Icon::Name
 
 const LINE: Pixels = px(46.);
 const ONLY_YOU: &str = "Only you see these changes.";
-const FOR_EVERYONE: &str = "Everyone sees these changes.";
+const FOR_EVERYONE: &str = "Everyone at home sees these changes.";
 
 /// The pages of the app and everything that was changed about it. What the AI can do here people can do as well.
 struct Customizing {

@@ -252,7 +252,7 @@ impl SignInForm {
                 let name = &service.name;
                 let words = format!(
                     "{name} requires your hub to be registered first. An administrator can do this here, once for \
-                     everyone."
+                     everyone at home."
                 );
                 form.child(service_head(service, title, self.who_sees_it(), cx)).child(help(words, vec![], None, cx))
             }

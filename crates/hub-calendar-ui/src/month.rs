@@ -16,7 +16,7 @@ use crate::{
     marks::{GAP, marks},
     page::{CalendarPage, Tints},
     photos::{LEAST, NUMBER, behind, beside, collage},
-    tasks::{circle, faces},
+    tasks::{circle, names},
     tint::Tint,
     words,
 };
@@ -57,7 +57,7 @@ fn room_for_names() -> f32 {
 }
 
 /// And from here on also who does something.
-pub fn room_for_faces() -> f32 {
+pub fn room_for_doers() -> f32 {
     pt(132.).into()
 }
 
@@ -396,7 +396,7 @@ fn chip(
                     .when(done, |this| this.line_through())
                     .child(occurrence.title.clone()),
             )
-            .when(page.room.get().0 / 7. > room_for_faces(), |this| this.children(faces(page, occurrence, 16.)))
+            .when(page.room.get().0 / 7. > room_for_doers(), |this| this.children(names(page, occurrence, cx)))
             .into_any_element();
     }
     let icon = page.icon(occurrence, 14.).map(|icon| icon.when(over, |this| this.opacity(0.6)));

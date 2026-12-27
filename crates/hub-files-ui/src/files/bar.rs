@@ -10,7 +10,7 @@ use hub_app::{AccessChip, DraggedFiles, go_to, seen_by_whom, words};
 use hub_client::protocol::{File, FileKind, search::Named};
 use hub_ui::{
     ActiveStyle, Button, Colors, Field, FileIcon, Icon, OnGlass, Picked, StyledText, Toolbar, Tools, foremost, glass,
-    high, is_searching, list_folds, open_menu, status_bar, wide,
+    high, list_folds, open_menu, status_bar, wide,
 };
 use hub_views::files::{places::Where, things};
 
@@ -25,9 +25,7 @@ pub struct Typing {
     _changes: Subscription,
 }
 
-/// With less room than this, the search is only a button.
-const ROOM_FOR_SEARCH: f32 = 640.;
-/// With less, the line at the bottom has only the path and how much there is.
+/// With less room than this, the line at the bottom has only the path and how much there is.
 const ROOM_FOR_ALL_BELOW: f32 = 620.;
 
 impl Explorer {
@@ -47,17 +45,8 @@ impl Explorer {
                 step("ahead", "forward", &format!("Forward ({})", keys("Alt+Right")), !self.ahead.is_empty())
                     .on_click(cx.listener(|this, _, window, cx| this.go_ahead(window, cx))),
             );
-        // With little room the search is a button, and takes the place of the rest while somebody uses it.
-        let (is_tight, is_searching) = (room < wide(ROOM_FOR_SEARCH).as_f32(), is_searching(&self.search, window, cx));
-        let search = Field::new(&self.search, "Search").in_toolbar().icon(Icon::Search);
-        let across = || div().flex_grow(1000.).flex_basis(px(0.)).min_w_0().occlude();
-        if is_tight && is_searching {
-            return Toolbar::new("").inner().places("Folders").lead(across().child(search));
-        }
         if let Some(typing) = &self.typing {
-            let path = across().child(self.typed(typing, cx));
-            let lead = div().flex().flex_grow(1000.).flex_basis(px(0.)).min_w_0().items_center().gap(px(8.));
-            return Toolbar::new("").inner().places("Folders").lead(lead.child(ways).child(path));
+            return Toolbar::new("").inner().places("Folders").lead(ways).across(self.typed(typing, cx));
         }
         // The name opens the list of folders where that has no room of its own.
         let toolbar = Toolbar::new(self.folders.read(cx).name(&self.here)).inner();
@@ -65,15 +54,8 @@ impl Explorer {
             true => toolbar,
             false => toolbar.lead(ways).on_title("Enclosing folders", cx.listener(Self::open_way)),
         };
-        let toolbar = self.with_tools(toolbar, room, cx);
-        if is_tight {
-            let find = cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.search.update(cx, |search, cx| search.focus(window, cx));
-            });
-            let find = Button::icon_only("search", Icon::Search, "Search all files").on_click(find);
-            return toolbar.right(Tools::new().tool(find));
-        }
-        toolbar.search(search, wide(240.))
+        let search = Field::new(&self.search, "Search all files").in_toolbar().icon(Icon::Search);
+        self.with_tools(toolbar, room, cx).search(search, wide(240.))
     }
 
     /// Lists the folders around this one, the nearest first.

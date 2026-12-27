@@ -10,7 +10,7 @@ use gpui_kit::{App, ClickEvent, Div, Pixels, Posed, Role, SharedString, Window, 
 
 use crate::{
     ActiveStyle, Icon, Style,
-    frame::bare_tool,
+    tools::bare_tool,
     glass::capsule,
     motion::{Appears, Moves as _, TINT},
     progress_ring_on,
