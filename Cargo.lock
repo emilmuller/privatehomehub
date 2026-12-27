@@ -6982,6 +6982,7 @@ dependencies = [
  "hub-libraries",
  "hub-live",
  "hub-map",
+ "hub-migrations",
  "hub-notice",
  "hub-plugins",
  "hub-postgres",
@@ -6992,6 +6993,7 @@ dependencies = [
  "hub-sealed",
  "hub-sites",
  "hub-snapshot",
+ "hub-source-code",
  "hub-to-dos",
  "hub-web",
  "hub-wiki",
@@ -7748,6 +7750,7 @@ dependencies = [
  "hub-live",
  "hub-logos",
  "hub-media",
+ "hub-migrations",
  "hub-notice",
  "hub-protocol",
  "hub-sites",
@@ -8188,6 +8191,7 @@ dependencies = [
  "hub-index",
  "hub-live",
  "hub-media",
+ "hub-migrations",
  "hub-notice",
  "hub-places",
  "hub-postgres",
@@ -8403,6 +8407,7 @@ dependencies = [
  "anyhow",
  "futures",
  "hub-live",
+ "hub-migrations",
  "hub-postgres",
  "hub-protocol",
  "jiff 1.1.1",
@@ -8432,6 +8437,7 @@ dependencies = [
  "hub-crypto",
  "hub-home",
  "hub-live",
+ "hub-migrations",
  "hub-protocol",
  "hub-tls",
  "hub-vault",
@@ -8665,6 +8671,7 @@ dependencies = [
  "data-encoding",
  "flate2",
  "futures",
+ "hub-migrations",
  "hub-sealed",
  "nodejs-semver",
  "reqwest",
@@ -8822,6 +8829,7 @@ dependencies = [
  "hub-live",
  "hub-logos",
  "hub-media",
+ "hub-migrations",
  "hub-notice",
  "hub-papers",
  "hub-postgres",
@@ -8985,6 +8993,7 @@ dependencies = [
  "hub-homes",
  "hub-live",
  "hub-meet",
+ "hub-migrations",
  "hub-protocol",
  "hub-reach",
  "hub-relay",
@@ -9056,6 +9065,17 @@ dependencies = [
  "tracing",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "hub-migrations"
+version = "0.1.0"
+dependencies = [
+ "hub-postgres",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -9298,6 +9318,7 @@ dependencies = [
  "hub-icons",
  "hub-internet",
  "hub-live",
+ "hub-migrations",
  "hub-notice",
  "hub-postgres",
  "hub-protocol",
@@ -9375,6 +9396,7 @@ dependencies = [
  "hub-homes",
  "hub-index",
  "hub-live",
+ "hub-migrations",
  "hub-notice",
  "hub-postgres",
  "hub-protocol",
@@ -9889,6 +9911,7 @@ dependencies = [
  "hub-service",
  "hub-setup",
  "hub-skills",
+ "hub-source-code",
  "hub-sources",
  "hub-stamp",
  "hub-sync",
@@ -10101,6 +10124,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-source-code"
+version = "0.1.0"
+dependencies = [
+ "aho-corasick",
+ "anyhow",
+ "tempfile",
+ "zstd",
+]
+
+[[package]]
 name = "hub-sources"
 version = "0.1.0"
 dependencies = [
@@ -10110,6 +10143,7 @@ dependencies = [
  "futures",
  "hub-files",
  "hub-live",
+ "hub-migrations",
  "hub-protocol",
  "hub-safe",
  "hub-web",
@@ -10365,6 +10399,7 @@ version = "0.1.0"
 dependencies = [
  "hub-crypto",
  "hub-live",
+ "hub-migrations",
  "hub-protocol",
  "jiff 1.1.1",
  "jiff-sqlx",
@@ -10547,6 +10582,7 @@ dependencies = [
  "hub-index",
  "hub-internet",
  "hub-live",
+ "hub-migrations",
  "hub-notice",
  "hub-postgres",
  "hub-protocol",

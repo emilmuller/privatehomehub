@@ -1,15 +1,16 @@
 use std::{sync::Arc, time::Duration};
 
+use futures::future::BoxFuture;
 use hub_live::{Live, To};
 use hub_postgres::{Database, quote_name};
 use hub_protocol::{RestorePoint, RestorePointReason};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
-use sqlx::{AssertSqlSafe, Connection, PgConnection, postgres::PgConnectOptions};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool, postgres::PgConnectOptions};
 use tokio::sync::{OwnedRwLockWriteGuard, RwLock};
 use uuid::Uuid;
 
-use crate::{HomeError, Result};
+use crate::{Home, HomeError, Result};
 
 /// Automatic restore points beyond this many are removed, oldest first. Ones made by people are never removed.
 const KEEP_AUTOMATIC: usize = 14;
@@ -54,6 +55,9 @@ const LIST: &str = "
 /// Everybody using the database holds this for reading, and whoever needs it for themselves holds it for writing.
 pub(crate) type Gate = Arc<RwLock<()>>;
 
+/// Gives a database the tables that the features of this version need.
+type Update = Arc<dyn Fn(Home) -> BoxFuture<'static, anyhow::Result<()>> + Send + Sync>;
+
 /// Restore points of the home database.
 ///
 /// Each one is a complete copy of the database inside the same PostgreSQL. What it is called and when it was made is in the
@@ -66,9 +70,11 @@ pub struct RestorePoints {
     admin: PgConnectOptions,
     database: String,
     role: String,
+    password: String,
     live: Live,
     /// Who hears of its restore points.
     to: To,
+    update: Update,
     pub(crate) in_use: Gate,
 }
 
@@ -83,8 +89,25 @@ struct Facts {
 
 impl RestorePoints {
     pub fn new(admin: PgConnectOptions, home: &Database<'_>, live: &Live, to: To) -> Self {
-        let (database, role) = (home.name.into(), home.role.into());
-        Self { admin, database, role, live: live.clone(), to, in_use: Arc::default() }
+        let (database, role, password) = (home.name.into(), home.role.into(), home.password.into());
+        let update: Update = Arc::new(|_| Box::pin(async { Ok(()) }));
+        Self { admin, database, role, password, live: live.clone(), to, update, in_use: Arc::default() }
+    }
+
+    /// `update` gives the database the tables of the features when it is opened, and a restore point before it is restored,
+    /// because it can be older than this version of the hub.
+    pub fn with_update(
+        self,
+        update: impl Fn(Home) -> BoxFuture<'static, anyhow::Result<()>> + Send + Sync + 'static,
+    ) -> Self {
+        Self { update: Arc::new(update), ..self }
+    }
+
+    /// Opens the database with everything that belongs into it.
+    pub async fn open(&self, pool: PgPool) -> Result<Home> {
+        let home = Home::open(pool, self, &self.live, self.to).await?;
+        (self.update)(home.clone()).await.map_err(HomeError::Feature)?;
+        Ok(home)
     }
 
     fn prefix(&self) -> String {
@@ -219,7 +242,18 @@ impl RestorePoints {
     }
 
     /// Brings back an earlier version. The version it replaces becomes a restore point itself, which is returned.
+    ///
+    /// Goes on when whoever asked for it does not wait, because nobody can use the database halfway through. That also makes
+    /// it the hub that updates the tables, and not the one who asked.
     pub async fn restore(&self, id: Uuid) -> Result<RestorePoint> {
+        let this = self.clone();
+        match tokio::spawn(async move { this.swap_in(id).await }).await {
+            Ok(replaced) => replaced,
+            Err(error) => std::panic::resume_unwind(error.into_panic()),
+        }
+    }
+
+    async fn swap_in(&self, id: Uuid) -> Result<RestorePoint> {
         let mut admin = self.connect().await?;
         let source = self.copy_name(id);
         let points = self.read(&mut admin).await?;
@@ -233,6 +267,11 @@ impl RestorePoints {
         let staging = self.staging_name();
         drop_database(&mut admin, &staging).await?;
         self.copy(&mut admin, &source, &staging).await?;
+        if let Err(error) = self.bring_up_to_date(&mut admin, &staging).await {
+            tracing::error!("A restore point cannot be updated: {error}");
+            drop_database(&mut admin, &staging).await?;
+            return Err(HomeError::OldRestorePoint);
+        }
 
         let facts = Facts {
             label,
@@ -249,6 +288,24 @@ impl RestorePoints {
         swapped?;
         let points = self.read(&mut admin).await?;
         points.into_iter().map(|(point, _)| point).find(|p| p.id == replaced).ok_or(HomeError::NoSuchRestorePoint)
+    }
+
+    /// Does with a copy what happens to the database itself when the hub starts. So nobody meets tables that this version
+    /// does not know, and an update that fails harms nothing.
+    async fn bring_up_to_date(&self, admin: &mut PgConnection, copy: &str) -> Result<()> {
+        run(admin, format!("alter database {} owner to {}", quote_name(copy), quote_name(&self.role))).await?;
+        allow_connections(admin, copy, true).await?;
+        // The database itself is still in use, with the same role. This is as many as that leaves free.
+        let database = Database { name: copy, role: &self.role, password: &self.password, max_connections: 8 };
+        let pool = database.pool(&self.admin);
+        // The apps look again once it is in its place.
+        let points = Self { in_use: Arc::default(), live: Live::default(), ..self.clone() };
+        let updated = points.open(pool.clone()).await.map(drop);
+        // Whatever still runs in there is of no use to anybody.
+        let _ = tokio::time::timeout(PATIENCE, pool.close()).await;
+        allow_connections(admin, copy, false).await?;
+        disconnect_everyone(admin, copy).await?;
+        updated
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<()> {

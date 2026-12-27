@@ -101,6 +101,15 @@ pub fn tidy_rule(when: &When, repeat: &Repeat, viewer: &TimeZone) -> Result<(Whe
     Ok((first.when, repeat))
 }
 
+/// The same for a repeat that somebody chooses now. Every other Friday begins on the next Friday, and not a week later
+/// because the one of this week is over.
+pub fn begin_rule(when: &When, repeat: &Repeat, viewer: &TimeZone) -> Result<(When, Repeat)> {
+    let Repeat::Rule { rule } = repeat else { return tidy_rule(when, repeat, viewer) };
+    let each_time = Repeat::Rule { rule: without_part(rule, "INTERVAL") };
+    let (first, _) = tidy_rule(when, &each_time, viewer)?;
+    tidy_rule(&first, repeat, viewer)
+}
+
 pub fn check_repeat(when: &When, repeat: &Repeat) -> Result<()> {
     check_when(when)?;
     match repeat {

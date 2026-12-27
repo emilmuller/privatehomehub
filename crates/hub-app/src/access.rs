@@ -30,8 +30,8 @@ use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    Account, Loaded, ToShare, ask_for_whom, audience::everyone, can_undo, did_not_work, faces, go_to, keep,
-    news::on_news, online, online_aside, seen_by, seen_by_icon, share,
+    Account, Loaded, ToShare, audience::everyone, can_undo, did_not_work, faces, go_to, keep, news::on_news, online,
+    online_aside, seen_by, seen_by_icon, share, visible::ask_who_else,
 };
 
 /// How wide the card is.
@@ -205,7 +205,7 @@ impl RenderOnce for AccessChip {
             About::Facts { people, facts, change } => {
                 let change = change.as_ref().map(|act| {
                     let act = act.clone();
-                    ask_button(audience, close, move |audience, window, cx| act(audience, window, cx))
+                    ask_button(audience, None, close, move |audience, window, cx| act(audience, window, cx))
                 });
                 let head = head(can, audience, words.clone(), people.clone(), change, cx);
                 let lines = facts.iter().map(|fact| line(fact.icon, fact.words.clone(), cx)).collect::<Vec<_>>();
@@ -286,12 +286,19 @@ fn thing_card(which: &Named, audience: Audience, close: &Close, window: &mut Win
 
 /// Lets other people at home see it, if that can be chosen.
 fn change_button(access: &Access, close: &Close) -> Option<Button> {
-    let SharedAs { area, item, .. } = access.shared_as.clone().filter(|shared| shared.can_move)?;
+    let SharedAs { area, item, why_stays, .. } = access.shared_as.clone().filter(|shared| shared.can_move)?;
     let now = access.audience;
-    Some(ask_button(now, close, move |audience, _, cx| show_to(area.clone(), item.clone(), now, audience, cx)))
+    Some(ask_button(now, why_stays, close, move |audience, _, cx| {
+        show_to(area.clone(), item.clone(), now, audience, cx)
+    }))
 }
 
-fn ask_button(now: Audience, close: &Close, act: impl Fn(Audience, &mut Window, &mut App) + 'static) -> Button {
+fn ask_button(
+    now: Audience,
+    why_stays: Option<String>,
+    close: &Close,
+    act: impl Fn(Audience, &mut Window, &mut App) + 'static,
+) -> Button {
     let (close, act) = (close.clone(), Rc::new(act));
     Button::new("access-change", "Change").small().opens_menu().on_click(move |event, window, cx| {
         let (close, act) = (close.clone(), act.clone());
@@ -299,7 +306,7 @@ fn ask_button(now: Audience, close: &Close, act: impl Fn(Audience, &mut Window, 
             close.now(cx);
             act(audience, window, cx);
         };
-        ask_for_whom(event.position(), Some(now), choose, window, cx);
+        ask_who_else(event.position(), now, why_stays.clone(), choose, window, cx);
     })
 }
 

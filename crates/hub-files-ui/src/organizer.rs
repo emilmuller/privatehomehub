@@ -272,6 +272,11 @@ impl Organizer {
         .detach();
     }
 
+    /// Whether there is a card to show.
+    pub fn has_card(&self) -> bool {
+        self.trouble.is_some() || !self.batches().is_empty()
+    }
+
     fn batches(&self) -> Vec<Batch> {
         let nothing = Handling::default();
         batches(self.handling.ready().unwrap_or(&nothing), &self.ids)
@@ -491,9 +496,9 @@ impl Organizer {
     fn file(&self, batch: &Batch, file: &File, with_words: bool, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let was = batch.was_called(file).map(|name| {
-            div().flex_1().min_w(px(40.)).truncate().text_color(c.text_tertiary).child(format!("was {name}"))
-        });
+        let aside = batch.aside(file);
+        let aside =
+            aside.map(|words| div().flex_1().min_w(px(40.)).truncate().text_color(c.text_tertiary).child(words));
         let about = Some(&file.about).filter(|about| with_words && !about.is_empty());
         let about = about.map(|about| div().text_color(c.text_secondary).line_clamp(3).child(about.clone()));
         let (shown, is_gone) = (file.clone(), file.trashed_at.is_some());
@@ -518,7 +523,7 @@ impl Organizer {
                     .items_baseline()
                     .gap(px(8.))
                     .child(div().min_w_0().max_w_full().truncate().child(file.name.clone()))
-                    .children(was),
+                    .children(aside),
             )
             .children(about)
             .into_any_element()

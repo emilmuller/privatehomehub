@@ -12,7 +12,7 @@ use hub_client::protocol::{
     calendar::{Meaning, ReadText, TaskRepeat, When},
     screens::{Act, Doing, Field, FieldKind, Form},
 };
-use hub_dates::read::read_event;
+use hub_dates::read::read_task;
 use hub_repeat_ui::{RepeatChoice, RepeatEvent};
 use hub_ui::{
     ActiveStyle, Button, Card, Choice, DateField, FormGroup, Icon, LongField, Notice, Picked, StyledText, Tone,
@@ -125,11 +125,10 @@ impl FormView {
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.fields = self.form.fields.iter().map(|field| entry(field, window, cx)).collect();
-        self.begin_repeats(cx);
+        self.fields = self.form.fields.iter().map(|field| entry(field, day_in(&self.form), window, cx)).collect();
     }
 
-    /// The day in the form, or today as long as there is none.
+    /// The day in the form, if there is one.
     fn day(&self, cx: &App) -> Option<Date> {
         self.fields.iter().find_map(|entry| match entry {
             Entry::Date(state) => state.read(cx).date().start(),
@@ -137,12 +136,12 @@ impl FormView {
         })
     }
 
-    /// What repeats begins on the day in the form.
-    fn begin_repeats(&self, cx: &mut Context<Self>) {
-        let day = self.day(cx).unwrap_or_else(|| ZonedDateTime::now().date());
+    /// Somebody chose another day, and what repeats goes along with it.
+    fn follow_day(&self, cx: &mut Context<Self>) {
+        let when = self.day(cx).map(|day| When::Days { first: day, last: day });
         for entry in &self.fields {
             if let Entry::Repeat(repeat) = entry {
-                repeat.update(cx, |repeat, cx| repeat.follow(When::Days { first: day, last: day }, cx));
+                repeat.update(cx, |repeat, cx| repeat.follow(when.clone(), cx));
             }
         }
     }
@@ -171,13 +170,12 @@ impl FormView {
             Some(known) => (Some(known.day), known.repeat.clone()),
             None => (None, None),
         };
-        self.set_day(day, window, cx);
-        self.begin_repeats(cx);
         for entry in &self.fields {
             if let Entry::Repeat(choice) = entry {
-                choice.update(cx, |choice, cx| choice.set(repeat.clone(), cx));
+                choice.update(cx, |choice, cx| choice.say(repeat.clone(), day, window, cx));
             }
         }
+        self.set_day(day, window, cx);
         cx.notify();
     }
 
@@ -188,7 +186,7 @@ impl FormView {
         let is_quick = self.is_quick();
         let next = self.form.fields.iter().zip(&self.fields).map(|(field, old)| match old {
             Entry::Choice(picked) if is_quick => Entry::Choice(*picked),
-            _ => entry(field, window, cx),
+            _ => entry(field, day_in(&self.form), window, cx),
         });
         let next = next.collect();
         // The hands are still on the keyboard.
@@ -197,7 +195,6 @@ impl FormView {
             window.focus(&focus, cx);
         }
         self.understood = None;
-        self.begin_repeats(cx);
         filled
     }
 
@@ -228,10 +225,9 @@ impl FormView {
                         old == field || form.live && old.name == field.name && entry.is_busy(old, field, window, cx)
                     })
                 });
-                same.and_then(Option::take).map_or_else(|| entry(field, window, cx), |(_, entry)| entry)
+                same.and_then(Option::take).map_or_else(|| entry(field, day_in(form), window, cx), |(_, entry)| entry)
             })
             .collect();
-        self.begin_repeats(cx);
         self.saved = self.values(cx).ok();
         cx.notify();
     }
@@ -592,7 +588,19 @@ impl FormView {
     }
 }
 
-fn entry(field: &Field, window: &mut Window, cx: &mut Context<FormView>) -> Entry {
+/// The day that a form begins with.
+fn day_in(form: &Form) -> Option<Date> {
+    let field = form.fields.iter().find(|field| field.kind == FieldKind::Date)?;
+    read_day(&field.value)
+}
+
+/// The database can add a time.
+fn read_day(value: &Value) -> Option<Date> {
+    text_of(value).get(..10)?.parse().ok()
+}
+
+/// `day` is the one in the same form, on which something begins that repeats.
+fn entry(field: &Field, day: Option<Date>, window: &mut Window, cx: &mut Context<FormView>) -> Entry {
     let hint = field.placeholder.clone().unwrap_or_else(|| {
         let words = match field.optional {
             _ if field.label.is_empty() => "",
@@ -639,12 +647,11 @@ fn entry(field: &Field, window: &mut Window, cx: &mut Context<FormView>) -> Entr
         }
         FieldKind::Date => {
             let state = date_state(false, window, cx);
-            let value = text_of(&field.value);
-            if let Ok(date) = value.chars().take(10).collect::<String>().parse::<Date>() {
+            if let Some(date) = read_day(&field.value) {
                 state.update(cx, |state, cx| state.set_date(date, window, cx));
             }
             cx.subscribe_in(&state, window, |this: &mut FormView, _, _: &DatePickerEvent, window, cx| {
-                this.begin_repeats(cx);
+                this.follow_day(cx);
                 this.changed(window, cx);
             })
             .detach();
@@ -661,28 +668,22 @@ fn entry(field: &Field, window: &mut Window, cx: &mut Context<FormView>) -> Entr
         }
         FieldKind::Repeat => {
             let value = TaskRepeat::deserialize(&field.value).ok();
-            let (today, is_slim) = (ZonedDateTime::now().date(), field.label.is_empty());
+            let is_slim = field.label.is_empty();
             let choice = cx.new(|cx| {
                 let choice = match field.after_done {
-                    true => RepeatChoice::for_task(value, today, window, cx),
-                    false => RepeatChoice::new(
-                        value.map(|value| value.repeat),
-                        When::Days { first: today, last: today },
-                        window,
-                        cx,
-                    ),
+                    true => RepeatChoice::for_task(value, day, window, cx),
+                    false => {
+                        let day = day.unwrap_or_else(|| ZonedDateTime::now().date());
+                        let when = When::Days { first: day, last: day };
+                        RepeatChoice::new(value.map(|value| value.repeat), when, window, cx)
+                    }
                 };
                 if is_slim { choice.slim() } else { choice }
             });
-            cx.subscribe_in(&choice, window, |this: &mut FormView, choice, event, window, cx| {
-                match event {
-                    RepeatEvent::StartsOn(day) => this.set_day(Some(*day), window, cx),
-                    // What repeats begins on some day, which is there to be seen.
-                    RepeatEvent::Changed if this.day(cx).is_none() && choice.read(cx).value().is_some() => {
-                        let day = choice.read(cx).starts();
-                        this.set_day(Some(day), window, cx);
-                    }
-                    RepeatEvent::Changed | RepeatEvent::Special(_) => {}
+            cx.subscribe_in(&choice, window, |this: &mut FormView, _, event, window, cx| {
+                // What repeats begins on some day, which is there to be seen.
+                if let RepeatEvent::StartsOn(day) = event {
+                    this.set_day(*day, window, cx);
                 }
                 this.changed(window, cx);
                 cx.notify();
@@ -701,7 +702,7 @@ fn understand(text: &str, today: Date) -> Option<Understood> {
         time_zone: hub_client::time_zone(),
         clock_24: region().clock_24,
     };
-    let draft = read_event(&typed, &[]).ok()?;
+    let (draft, repeat) = read_task(&typed, &[]).ok()?;
     let says_when = |part: &hub_client::protocol::calendar::TextPart| {
         let words = typed.text.get(part.start..part.end).unwrap_or_default();
         matches!(part.meaning, Meaning::When | Meaning::Repeat)
@@ -715,7 +716,6 @@ fn understand(text: &str, today: Date) -> Option<Understood> {
         When::Days { .. } => draft.title,
         When::Times { start, .. } => format!("{}, {}", draft.title, region().time(start.time())),
     };
-    let repeat = draft.repeat.map(|repeat| TaskRepeat { repeat, after_done: false });
     Some(Understood { title, day: draft.when.start().date(), repeat })
 }
 
@@ -907,6 +907,14 @@ mod tests {
         assert_eq!(
             read("Water the plants every Saturday"),
             Some(("Water the plants".into(), "2026-12-26".into(), Some(weekly)))
+        );
+        let after = TaskRepeat {
+            repeat: hub_client::protocol::calendar::Repeat::Rule { rule: "FREQ=MONTHLY;INTERVAL=3".into() },
+            after_done: true,
+        };
+        assert_eq!(
+            read("Clean the filter 3 months after it was last done"),
+            Some(("Clean the filter".into(), "2026-12-25".into(), Some(after)))
         );
         assert_eq!(read("Call grandma tomorrow"), Some(("Call grandma".into(), "2026-12-26".into(), None)));
         for plain in ["", "Fix the bike", "Buy Easter eggs", "every Saturday", "5 light bulbs"] {

@@ -1,7 +1,7 @@
 //! Shows a page to other people at home. It moves into their database, with all of its versions and everything that was
 //! made for it.
 
-use hub_home::{HomeError, Moving, may_move, move_between, own_tables};
+use hub_home::{HomeError, Moving, may_move, move_between, own_tables, why_stays};
 use hub_protocol::Audience;
 use serde_json::Map;
 use uuid::Uuid;
@@ -11,7 +11,7 @@ use crate::{Asking, Kept, ScreenError, Screens, Task, list, run::run};
 /// Where a page comes from.
 pub(crate) struct Origin {
     /// Every home has it, so there is nothing to show to anybody.
-    pub is_included: bool,
+    is_included: bool,
     /// Whoever wanted it first. Nobody if the hub did.
     made_by: Option<Uuid>,
 }
@@ -36,7 +36,19 @@ pub(crate) fn told(error: HomeError) -> ScreenError {
     }
 }
 
+/// Why nobody can choose who sees a page.
+pub(crate) fn fixed(origin: &Origin) -> Option<&'static str> {
+    origin.is_included.then_some("This page is included for everyone at home, so you can't change who sees it")
+}
+
 impl Screens {
+    /// Why whoever asks can't hide a page from anyone who sees it.
+    pub(crate) async fn why_stays(&self, asking: Asking, id: Uuid) -> Result<Option<&'static str>, ScreenError> {
+        let kept = self.find(asking, id).await?;
+        let origin = origin(&kept).await?;
+        Ok(fixed(&origin).or_else(|| why_stays(origin.made_by, asking.person)))
+    }
+
     pub(crate) async fn move_to(&self, asking: Asking, id: Uuid, audience: Audience) -> Result<(), ScreenError> {
         let kept = self.find(asking, id).await?;
         if kept.audience == audience {
@@ -46,10 +58,10 @@ impl Screens {
         let databases = self.databases(asking).await?;
         let (_, to) = databases.iter().find(|(of, _)| *of == audience).ok_or(ScreenError::NotFound)?;
         let origin = origin(&kept).await?;
-        if origin.is_included {
-            return refuse("This page is included for everyone at home, so you can't change who sees it");
+        if let Some(why) = fixed(&origin) {
+            return refuse(why);
         }
-        may_move(origin.made_by, asking.person, kept.audience, audience).map_err(told)?;
+        may_move(self.private.circles(), origin.made_by, asking.person, kept.audience, audience).map_err(told)?;
         if row.brings().replaces.is_some() {
             return refuse("This replaces a page of the app. Ask the assistant to change who sees it");
         }

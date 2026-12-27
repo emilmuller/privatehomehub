@@ -158,6 +158,7 @@ impl LentPhoto {
             uploaded_by: Uuid::nil(),
             added_at: self.added_at,
             trashed_at: None,
+            became: None,
         }
     }
 }

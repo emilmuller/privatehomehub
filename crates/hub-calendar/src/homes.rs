@@ -79,12 +79,20 @@ impl Shareable for Calendars {
             Ok(Some(Thing {
                 ways: ways(&calendar.details.content),
                 audience: calendar.audience,
-                can_move: !matches!(calendar.details.content, CalendarContent::Shared { .. }),
+                can_move: Calendars::why_stays(self, sharer.account, &calendar)?.is_none(),
                 name: calendar.details.name,
                 icon: calendar.details.icon,
                 state,
                 shows,
             }))
+        })
+    }
+
+    fn why_stays<'a>(&'a self, sharer: Sharer, item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+        Box::pin(async move {
+            let Ok(id) = item.parse() else { return Ok(None) };
+            let calendar = self.stores(sharer.into()).await?.calendar(id).await?;
+            Ok(Calendars::why_stays(self, sharer.account, &calendar)?)
         })
     }
 

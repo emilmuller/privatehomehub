@@ -132,8 +132,8 @@ pub use in_use::{StaysOn, begin_to_use, is_somebody_here, keep_screen_on, longes
 pub use kept::{keep, keep_in, kept, kept_in, let_go};
 pub use leaf::Leaf;
 pub use live::{
-    Deed, Front, Live, LiveAbout, Shown, all_live, choose_live, close_live, end_live, on_live, show_live, shows_live,
-    when_live,
+    Deed, Front, Live, LiveAbout, Shown, all_live, choose_live, close_live, end_live, has_live, on_live, show_live,
+    shows_live, when_live,
 };
 pub use loaded::{Loaded, TryAgain, could_not_load};
 pub use model_picker::{ModelPicker, icon_of_model, model_of_home};

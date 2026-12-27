@@ -19,7 +19,7 @@ use sqlx::{AssertSqlSafe, Connection, FromRow, PgConnection};
 use uuid::Uuid;
 
 use crate::{
-    Home, HomeError, Result,
+    Circles, Home, HomeError, Result,
     activity::forget_requests,
     announce,
     changes::CHANGES,
@@ -37,13 +37,17 @@ pub struct Moving<'a> {
     pub code: &'a str,
 }
 
-/// Whether `me` can let `to` see something instead of `now`. Everyone sees what somebody shows to all of them. Anything
-/// else takes it away from someone, and only whoever added it can do that.
-pub fn may_move(added_by: Option<Uuid>, me: Uuid, now: Audience, to: Audience) -> Result<()> {
-    if to == Audience::Home || now == Audience::Private || added_by == Some(me) {
-        return Ok(());
+/// Whether `me` can let `to` see something instead of `now`. Only whoever added it can take it away from someone.
+pub fn may_move(circles: &Circles, added_by: Option<Uuid>, me: Uuid, now: Audience, to: Audience) -> Result<()> {
+    match why_stays(added_by, me).filter(|_| circles.takes_away(me, now, to)) {
+        Some(why) => Err(stays(why)),
+        None => Ok(()),
     }
-    Err(stays("Only the person who added this can hide it from others"))
+}
+
+/// Why `me` can't hide something from anyone who sees it now.
+pub fn why_stays(added_by: Option<Uuid>, me: Uuid) -> Option<&'static str> {
+    (added_by != Some(me)).then_some("Only the person who added this can hide it from others")
 }
 
 /// The tables that a program works with and that only exist for that, because the AI made them. Those that they are

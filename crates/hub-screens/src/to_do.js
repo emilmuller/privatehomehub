@@ -15,7 +15,7 @@ const act_on = ({ place = own }, action, input, more) => act(action, input, { at
 // Where it came from is only for whoever looks here, so it never goes along to the others.
 const as_kept = ({ place, source_kind, source, source_title, is_found, ...row }) => row;
 const KINDS = {
-    tasks: { icon: "chores", left: "to do", open: "To do", add: "Add a task", edit: "Edit task", none: "No tasks", all: "All done", done: "Done" },
+    tasks: { icon: "chores", left: "to do", open: "To do", add: "Add a task, such as “Water the plants every Monday”", edit: "Edit task", none: "No tasks", all: "All done", done: "Done" },
     shopping: { icon: "cart", left: "to buy", open: "To buy", add: "Add items, separated by commas", edit: "Edit item", none: "No items", all: "Nothing left to buy", done: "Bought" },
     packing: { icon: "suitcase", left: "to pack", open: "To pack", add: "Add items, separated by commas", edit: "Edit item", none: "No items", all: "All packed", done: "Packed" },
 };
@@ -189,7 +189,7 @@ function overview(all, planned, state) {
     const later_lists = every.some(i => i.list !== every[0].list);
     return [
         plain.length > 0 && form([
-            field("name", "", { placeholder: "Add a task or an item", reads: true }),
+            field("name", "", { placeholder: "Add a task, such as “Water the plants every Monday”", reads: true }),
             plain.length > 1 && field("list", "", {
                 kind: "choice", value: plain[0].id,
                 options: plain.map(l => ({ value: l.id, label: is_everything ? `${l.name} (${l.place.name})` : l.name, at: l.place.at })),

@@ -96,6 +96,18 @@ pub struct File {
     pub uploaded_by: Uuid,
     pub added_at: Timestamp,
     pub trashed_at: Option<Timestamp>,
+    /// Set if it is in the trash because another file has its content now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub became: Option<Became>,
+}
+
+/// The file that something turned out to be a newer version of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Became {
+    pub file: Uuid,
+    /// That one held the same already.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub was_same: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -453,6 +465,9 @@ pub struct FileDetails {
     pub edited: Option<Edited>,
     #[serde(default)]
     pub parts: Vec<File>,
+    /// What it held before, the newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<FileVersion>,
     /// The pictures, charts and files in a document, in its order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inside: Vec<File>,
@@ -461,11 +476,20 @@ pub struct FileDetails {
     pub talk: Talk,
 }
 
+/// What a file held before it got new content. `GET /files/{id}/content` has it, like that of any other file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileVersion {
+    pub id: Uuid,
+    pub size: u64,
+    /// When something else took its place.
+    pub until: Timestamp,
+}
+
 impl FileDetails {
     /// For a file about which only this is known.
     pub fn only(file: File, talk: Talk) -> Self {
-        let (parts, inside, tags, albums) = Default::default();
-        Self { file, edited: None, parts, inside, tags, albums, talk }
+        let (parts, versions, inside, tags, albums) = Default::default();
+        Self { file, edited: None, parts, versions, inside, tags, albums, talk }
     }
 }
 
