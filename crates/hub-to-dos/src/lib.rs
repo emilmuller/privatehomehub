@@ -302,10 +302,12 @@ impl ToDos {
         let mut all = vec![];
         for (audience, store) in self.all(asking).await? {
             let lists = unless_missing(store.lists().await)?.unwrap_or_default().into_iter();
-            let list = |store::List { id, name, kind, page, bought }| {
-                let mut words = if kind == ListKind::Shopping { words_to_buy() } else { vec![] };
-                words.extend(bought);
-                TaskList { id, name, kind, audience, page, words }
+            let list = |store::List { id, name, kind, page, names, open }| {
+                let (words, tasks) = match kind {
+                    ListKind::Shopping => (words_to_buy().into_iter().chain(names).collect(), vec![]),
+                    ListKind::Tasks => (vec![], names),
+                };
+                TaskList { id, name, kind, audience, page, words, tasks, open }
             };
             all.extend(lists.map(list));
         }

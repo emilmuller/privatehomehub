@@ -2,7 +2,7 @@
 🏫 school|kindergarten|parents evening|parent teacher|open house
 🎒 back to school|school trip|field trip
 🧸 daycare|day care|nursery|preschool|playdate|play date|toys|kids|children
-👶 babysitter|babysitting|nanny
+👶 babysitter|babysitting|nanny|nappies|diapers
 🗑️ garbage|trash|rubbish|bins|bin day|waste
 ♻️ recycling|glass and metal
 🩺 doctor|doctors|checkup|check up|gp|appointment|physical|health
@@ -127,3 +127,36 @@
 🅿️ parking
 📄 documents|contracts|papers
 🐈 cat
+🥛 milk|cream|sour cream|yoghurt|yogurt
+🥚 eggs|egg
+🧀 cheese
+🥖 baguette
+🧃 juice|orange juice|apple juice
+☕ coffee
+🫖 tea
+🍚 rice
+🥣 cereal|oats|muesli|porridge|soup
+🍓 strawberries|strawberry|jam|raspberries|raspberry
+🍯 honey
+🫒 olive oil|olives
+🍅 ketchup|tomato sauce
+🍗 chicken
+🥩 minced meat|beef|pork|steak|meat
+🍖 ham|ribs
+🍣 salmon|tuna|sushi
+🍊 oranges|orange|clementines
+🥬 spinach|lettuce|cabbage
+🥗 salad
+🌽 corn
+🫛 peas
+🫘 lentils|beans
+🍫 chocolate
+🍨 ice cream
+🥔 crisps|potato chips
+🥜 nuts|peanuts|peanut butter
+💧 water
+🧻 toilet paper|paper towels|kitchen roll|tissues|napkins|wipes
+🪥 toothbrush|toothbrushes|toothpaste
+🧴 detergent|washing powder|shampoo|sunscreen
+🔋 batteries|battery
+🥫 canned food|tinned food

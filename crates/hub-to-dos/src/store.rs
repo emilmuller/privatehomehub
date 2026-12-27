@@ -77,8 +77,10 @@ pub struct List {
     pub kind: ListKind,
     /// The page that shows it.
     pub page: Option<Uuid>,
-    /// What has been on it, for a shopping list, because they will buy that again.
-    pub bought: Vec<String>,
+    /// The names of what is or was on it, in lower case and the newest first, because people do and buy the same again.
+    pub names: Vec<String>,
+    /// Those that are not done yet.
+    pub open: Vec<String>,
 }
 
 /// A task with its list, and with everyone who has to do it.
@@ -162,20 +164,25 @@ impl Store {
         )
         .fetch_optional(&mut *self.connection().await?)
         .await?;
-        let rows: Vec<(Uuid, String, bool, Vec<String>)> = sqlx::query_as(
+        let rows: Vec<(Uuid, String, bool, Vec<String>, Vec<String>)> = sqlx::query_as(
             "select l.id, e.name, l.kind = 'shopping', array(
-                 select distinct lower(i.name) from to_dos i where i.list = l.id and l.kind = 'shopping' order by 1 limit 500)
+                 select lower(i.name) from to_dos i where i.list = l.id group by 1 order by max(i.created_at) desc limit 500
+             ), array(
+                 select lower(i.name) from to_dos i where i.list = l.id and i.done_at is null
+                 group by 1 order by max(i.created_at) desc limit 500
+             )
              from to_do_lists l join entities e using (id)
              where l.kind in ('tasks', 'shopping') order by 3, e.created_at, l.id",
         )
         .fetch_all(&mut *self.connection().await?)
         .await?;
-        let list = |(id, name, is_shopping, bought)| List {
+        let list = |(id, name, is_shopping, names, open)| List {
             id,
             name,
             kind: if is_shopping { ListKind::Shopping } else { ListKind::Tasks },
             page,
-            bought,
+            names,
+            open,
         };
         Ok(rows.into_iter().map(list).collect())
     }

@@ -21,9 +21,9 @@ use hub_protocol::{
     access::{AboutToShare, AfterDoubt, Checked},
     activity::ModelRequest,
     ai::{
-        AiEvent, AiMaySee, AiOffer, AiPrice, AiProtocol, AiProvider, AiSees, AiSettings, AiSpending, AiStatus,
-        AiTrouble, AiUse, AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChooseEffort,
-        ChooseForUse, ChooseLevel, ChooseModel, Computer, Content, Conversation, ConversationChange,
+        AboutToWrite, AiEvent, AiMaySee, AiOffer, AiPrice, AiProtocol, AiProvider, AiSees, AiSettings, AiSpending,
+        AiStatus, AiTrouble, AiUse, AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite,
+        ChooseEffort, ChooseForUse, ChooseLevel, ChooseModel, Computer, Content, Conversation, ConversationChange,
         ConversationDetails, ConversationKind, Effects, FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee,
         LookedAround, MODELS, MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview,
         Queued, Schedule, ScheduleChange, Undone, Viewers, WaitsFor, Website,
@@ -62,6 +62,7 @@ use crate::{
     own::Own,
     programs,
     projects::ProjectError,
+    ready,
     secrecy::Secrecy,
     settings::{self, Wishes},
     show, tasks, tidy, timer, tools, watching,
@@ -154,6 +155,7 @@ pub fn router(gate: Gate, agents: Agents) -> Router {
         .route("/notifications", get(notifications))
         .route("/notifications/read", post(read_notifications))
         .route("/in-view", put(looks_at))
+        .route("/ready", put(get_ready))
         .route("/tidy", post(tidy_now))
         .route("/permissions", get(permissions))
         .route("/permissions/remove", post(take_permission))
@@ -624,6 +626,20 @@ async fn begin(mine: &Mine, new: NewConversation) -> Result<Conversation, ApiErr
     }
     mine.account.show(talk.shown.clone());
     Ok(talk.shown)
+}
+
+/// Does not wait for the model, and neither does whoever writes.
+async fn get_ready(mine: Mine, about: Sent<AboutToWrite>) -> Reply<()> {
+    let AboutToWrite { conversation, project } = about?.0;
+    if let Some(project) = project {
+        mine.account.project(project).await?;
+    }
+    let talk = match conversation {
+        Some(id) => mine.account.books.talk(id).await?.ok_or_else(ApiError::not_found)?,
+        None => mine.account.books.next_talk(project).await?,
+    };
+    ready::begin(&mine.account, talk);
+    Ok(Json(()))
 }
 
 async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDetails> {

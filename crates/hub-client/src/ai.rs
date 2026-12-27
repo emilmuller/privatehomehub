@@ -3,11 +3,12 @@ use hub_protocol::{
     RestorePoint,
     activity::ModelRequest,
     ai::{
-        AiEffort, AiEvent, AiInChat, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble,
-        AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChatStep, ChooseEffort,
-        ChooseForUse, ChooseLevel, ChooseModel, Content, Conversation, ConversationChange, ConversationDetails,
-        FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending, NewConversation,
-        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Undone, Website,
+        AboutToWrite, AiEffort, AiEvent, AiInChat, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus,
+        AiTrouble, AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChatStep,
+        ChooseEffort, ChooseForUse, ChooseLevel, ChooseModel, Content, Conversation, ConversationChange,
+        ConversationDetails, FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround,
+        MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule,
+        ScheduleChange, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
         handling::{Handled, Handling},
     },
@@ -274,6 +275,11 @@ impl Ai {
         let content = vec![Content::Text { text: text.into() }];
         let time_zone = Some(time_zone());
         self.send(conversation, &NewMessage { content, time_zone, ..Default::default() }).await
+    }
+
+    /// Lets a model that runs at home read what it needs for the next answer while someone is still writing.
+    pub async fn get_ready(&self, about: AboutToWrite) -> Result<(), Error> {
+        self.with(Method::PUT, "/ready", &about).await
     }
 
     /// Begins a new conversation with a message.

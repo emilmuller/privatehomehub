@@ -36,7 +36,13 @@
         .filter(part => part && part !== true)
         // Data can look like a design, but only html`…` makes one.
         .filter(part => part.part !== 'html' || __hub.is_design(part))
-        .map(part => isPlain(part) ? part : { part: 'text', text: part });
+        .map(part => isPlain(part) ? made(part) : { part: 'text', text: part });
+    // Whoever writes data instead of parts has to hear what a part is, and not only that this is none.
+    const made = part => {
+        if (part.part) return part;
+        const names = Object.keys(part).slice(0, 4).join(', ');
+        throw new TypeError(`{ ${names} } is data and not a part. Functions make parts from it, such as card("Clothes", [list([{ title: "Hat", text: "The warm one" }])])`);
+    };
     // What a small program ends with, when it does not return anything.
     const last = program => {
         if (!program) return [];

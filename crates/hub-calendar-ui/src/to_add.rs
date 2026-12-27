@@ -214,7 +214,7 @@ impl ToAdd {
     /// Whether they more likely want to add this than to find it.
     pub fn is_likely(&self) -> bool {
         let Some(draft) = &self.draft else { return false };
-        let is_to_do = self.to_do.as_ref().is_some_and(|to_do| to_do.is_likely(&self.typed));
+        let is_to_do = self.to_do.as_ref().is_some_and(|to_do| to_do.is_likely(&self.typed, &self.lists));
         is_to_do || is_to_add(&self.typed, draft, ZonedDateTime::now().date())
     }
 
@@ -488,6 +488,7 @@ impl ToAdd {
                     Fact::Reminder(_) => Icon::Bell,
                     Fact::Repeats(_) => Icon::Repeat,
                     Fact::Who(_) => Icon::Person,
+                    Fact::IsThere(_) => LIST,
                 };
                 part(icon, fact.words().to_owned()).into_any_element()
             }));
