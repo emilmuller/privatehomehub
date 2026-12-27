@@ -663,7 +663,7 @@ mod tests {
         let to = Place { left: 200, top: -100, width: 300, height: 100 };
         assert_eq!(between(from, to, Duration::ZERO), (from, false));
         assert_eq!(between(from, to, MOVES.takes()), (to, true));
-        let (half, is_there) = between(from, to, MOVES.takes() / 4);
+        let (half, is_there) = between(from, to, MOVES.takes() / 2);
         assert!(!is_there && half.left > 100 && half.left < 200 && half.top < -50, "{half:?}");
     }
 }
