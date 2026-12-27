@@ -128,10 +128,20 @@ function able(i, day) {
     const some = all.filter(id => !absent(place, id, day));
     return some.length ? some : null;
 }
-// What becomes of a task while they are away. People and their assistant can choose it. Until then its words tell, in
-// English, Norwegian, Swedish, Danish and German.
+// What becomes of a task while they are away. People can choose it, and otherwise the assistant knows what kind of task it is.
+// Until it has said so, and in a home without one, single words tell, in English, Norwegian, Swedish, Danish and German.
 const WAYS = { waits: "Pause until someone's back", before: "Due before leaving", someone: "Due before leaving, find someone for long trips", anywhere: "Don't change it" };
 const MY_WAYS = { ...WAYS, waits: "Pause until I'm back" };
+const KIND_OF_TASK = judgment({
+    title: "Checked which tasks can wait while someone is away",
+    question: "These are tasks in a household. What should happen with a task while everyone who does it is away from home or ill?",
+    answers: {
+        waits: "It can wait until they are back, such as cleaning, laundry, cooking or mowing the lawn.",
+        before: "It has to be done before they leave, because it would be too late afterwards, such as taking out the bins or emptying the fridge.",
+        someone: "It has to go on at home all the time, so on a long trip someone else has to do it, such as feeding animals or watering plants.",
+        anywhere: "They can do it wherever they are, or have to do it anyway, such as paying a bill, calling someone, homework or taking medicine.",
+    },
+});
 const WORDS = [
     ["anywhere", `pay bill bills invoice rent call phone email send order book renew sign medicine medication pills pill vitamins vitamin tablets insulin homework practice practise read study
         betal betale regning regninger husleie ring ringe send sende bestill bestille forny fornye medisin medisiner piller vitaminer lekser øve lese betala räkning ringa skicka beställ medicin läxor
@@ -147,6 +157,8 @@ const WORDS = [
 ].map(([way, words]) => [way, new Set(words.split(/\s+/))]);
 function said_when_away(i) {
     if (i.when_away in WAYS) return i.when_away;
+    const judged = KIND_OF_TASK.of(i.name, i.place);
+    if (judged) return judged;
     const words = i.name.toLowerCase().split(/[^\p{L}]+/u);
     return WORDS.find(([, all]) => words.some(word => all.has(word)))?.[0];
 }
@@ -710,7 +722,12 @@ const is_like = (a, b, names) => JSON.stringify(some_of(a, names)) === JSON.stri
 // Every task is as it should be after this, without anybody opening the page: what repeats has moved on if it was missed,
 // and what somebody can't do while they are away is paused or passed on. Gives back what it did, in words.
 function put_right() {
-    const is_somebody_away = absences(own).some(a => a.counts);
+    const away = absences(own).filter(a => a.counts), is_somebody_away = away.length > 0;
+    KIND_OF_TASK.ask(sql`
+        select distinct i.name from to_dos i join to_do_lists l on l.id = i.list
+        where i.done_at is null and i.when_away is null and l.kind <> 'packing'
+          and (i.repeat is not null or i.due < ${away.map(a => a.back_on).sort().at(-1) || null}::date)
+        order by i.name`.map(i => i.name));
     const all = sql`
         select i.*, (i.done_at at time zone ${zone})::date as done_on from to_dos i join to_do_lists l on l.id = i.list
         where i.repeat is not null and (i.done_at is not null or i.due is null or i.due < ${today}::date or i.away is not null
@@ -961,7 +978,7 @@ const actions = {
     },
 };
 
-const rules = { when: ["to_dos", "absences"], every: "day", run: put_right };
+const rules = { when: ["to_dos", "absences", "judgments"], every: "day", run: put_right };
 
 // What is overdue or has nobody, and what is not packed the day before. Whoever has something to do today sees it among
 // what is on.

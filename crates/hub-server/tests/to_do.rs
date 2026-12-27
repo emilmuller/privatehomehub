@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{TestHub, family, refusal};
+use common::{TestHub, family, model::model, refusal};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -1192,4 +1192,85 @@ async fn being_away_pauses_tasks_and_passes_them_on() {
     assert!(!sqlx::query_scalar::<_, bool>(known).fetch_one(&mut hub.home().await).await.unwrap());
     let hers = serde_json::to_string(&look(&anna, her_own).await).unwrap();
     assert!(!hers.contains("Surprise"), "{hers}");
+}
+
+/// Says what kind of tasks these are.
+fn knows_tasks(last: &str) -> &'static str {
+    match last {
+        _ if !last.contains("tasks in a household") => "none",
+        _ if last.contains("bonsai") => "1: that depends",
+        _ if last.contains("attic") && last.contains("Luna") => "1: waits\n2: Someone.",
+        _ if last.contains("attic") => "1: waits",
+        _ => "1: someone",
+    }
+}
+
+#[tokio::test]
+async fn the_assistant_knows_which_tasks_can_wait() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let asked = model(&emil, knows_tasks).await;
+    let page = to_do(&emil).await;
+    let (screen, own) = (page.id, page.mine().unwrap());
+    let on = |days: i32| ZonedDateTime::now().date().saturating_add(days.days());
+    let people = [&emil, &anna].map(async |one| one.me().await.unwrap().person.id);
+    let going = |person| calendar::Participant { person, reply: calendar::Reply::Yes };
+    let people = futures::future::join_all(people).await.into_iter().map(going).collect();
+    let calendars = emil.calendars().await.unwrap();
+    let trip = EventDetails {
+        calendar: calendars.iter().find(|one| one.details.name == "Family").unwrap().id,
+        title: "Holiday in Spain".into(),
+        when: When::Days { first: on(3), last: on(12) },
+        repeat: None,
+        location: String::new(),
+        notes: String::new(),
+        color: None,
+        icon: None,
+        busy: true,
+        status: EventStatus::Confirmed,
+        reminders: vec![],
+        people,
+        guests: None,
+        meeting: None,
+    };
+    emil.add_event(&trip).await.unwrap();
+    // No word in these says what kind of task it is.
+    for (screen, name, repeat) in [
+        (screen, "Clear out the attic", Value::Null),
+        (screen, "Say hello to Luna", every("WEEKLY")),
+        (own, "Talk to the bonsai", every("WEEKLY")),
+    ] {
+        act(&emil, screen, &Map::new(), "add", json!({ "name": name, "due": on(5), "repeat": repeat })).await;
+    }
+
+    let wanted = [("Clear out the attic", "waits", on(13)), ("Say hello to Luna", "before", on(2))]
+        .map(|(name, did, due)| (name.to_owned(), Some(did.to_owned()), Some(due.to_string())));
+    let mut now: Vec<(String, Option<String>, Option<String>)> = vec![];
+    for _ in 0..150 {
+        let tasks = "select name, away->>'did', due::text from to_dos where done_at is null and repeat_of is null
+                     and name in ('Clear out the attic', 'Say hello to Luna') order by name";
+        now = sqlx::query_as(tasks).fetch_all(&mut hub.home().await).await.unwrap();
+        if now == wanted && asked.lock().iter().any(|request| request.contains("bonsai")) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(now, wanted);
+    let known: Vec<(String, Option<String>)> = sqlx::query_as("select thing, answer from judgments order by thing")
+        .fetch_all(&mut hub.home().await)
+        .await
+        .unwrap();
+    let answer = |thing: &str, answer: &str| (thing.to_owned(), Some(answer.to_owned()));
+    // What is private is not in there, and nobody was asked about it together with the rest.
+    assert_eq!(known, [answer("Clear out the attic", "waits"), answer("Say hello to Luna", "someone")]);
+    is_in_activity(&hub, "Checked which tasks can wait while someone is away").await;
+    let about = |word: &str| -> Vec<String> {
+        let asked = asked.lock();
+        asked.iter().filter(|one| one.contains("tasks in a household") && one.contains(word)).cloned().collect()
+    };
+    assert!(about("bonsai").iter().all(|request| !request.contains("Luna") && !request.contains("attic")));
+    // The tasks have changed several times since, and one of the answers made no sense. Nobody is asked twice.
+    act(&anna, screen, &Map::new(), "add", json!({ "name": "Clear out the attic", "due": on(6) })).await;
+    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+    assert_eq!(["bonsai", "Luna", "attic"].map(|word| about(word).len()), [1, 1, 1]);
 }
