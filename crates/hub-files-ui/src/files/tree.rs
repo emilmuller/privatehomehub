@@ -291,8 +291,8 @@ impl Explorer {
             .on_drop(
                 cx.listener(move |this, dragged: &DraggedFiles, window, cx| this.drop_on(dragged, target, window, cx)),
             )
-            .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
-                this.bring(paths.paths().to_vec(), target, cx);
+            .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                this.bring(paths.paths().to_vec(), target, window, cx);
             }))
     }
 
@@ -356,7 +356,7 @@ impl Explorer {
                     page.go(place.clone(), window, cx);
                     page.make_folder(cx);
                 }
-                Act::Paste(target) => page.paste(target, cx),
+                Act::Paste(target) => page.paste(target, window, cx),
                 Act::Share(thing) => share(thing, window, cx),
                 Act::Rename => page.rename_place(&place, window, cx),
                 Act::Trash => page.trash_place(&place, window, cx),

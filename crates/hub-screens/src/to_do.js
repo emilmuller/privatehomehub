@@ -128,10 +128,20 @@ function able(i, day) {
     const some = all.filter(id => !absent(place, id, day));
     return some.length ? some : null;
 }
-// What becomes of a task while they are away. People and their assistant can choose it. Until then its words tell, in
-// English, Norwegian, Swedish, Danish and German.
+// What becomes of a task while they are away. People can choose it, and otherwise the assistant knows what kind of task it is.
+// Until it has said so, and in a home without one, single words tell, in English, Norwegian, Swedish, Danish and German.
 const WAYS = { waits: "Pause until someone's back", before: "Due before leaving", someone: "Due before leaving, find someone for long trips", anywhere: "Don't change it" };
 const MY_WAYS = { ...WAYS, waits: "Pause until I'm back" };
+const KIND_OF_TASK = judgment({
+    title: "Checked which tasks can wait while someone is away",
+    question: "These are tasks in a household. What should happen with a task while everyone who does it is away from home or ill?",
+    answers: {
+        waits: "It can wait until they are back, such as cleaning, laundry, cooking or mowing the lawn.",
+        before: "It has to be done before they leave, because it would be too late afterwards, such as taking out the bins or emptying the fridge.",
+        someone: "It has to go on at home all the time, so on a long trip someone else has to do it, such as feeding animals or watering plants.",
+        anywhere: "They can do it wherever they are, or have to do it anyway, such as paying a bill, calling someone, homework or taking medicine.",
+    },
+});
 const WORDS = [
     ["anywhere", `pay bill bills invoice rent call phone email send order book renew sign medicine medication pills pill vitamins vitamin tablets insulin homework practice practise read study
         betal betale regning regninger husleie ring ringe send sende bestill bestille forny fornye medisin medisiner piller vitaminer lekser øve lese betala räkning ringa skicka beställ medicin läxor
@@ -147,6 +157,8 @@ const WORDS = [
 ].map(([way, words]) => [way, new Set(words.split(/\s+/))]);
 function said_when_away(i) {
     if (i.when_away in WAYS) return i.when_away;
+    const judged = KIND_OF_TASK.of(i.name, i.place);
+    if (judged) return judged;
     const words = i.name.toLowerCase().split(/[^\p{L}]+/u);
     return WORDS.find(([, all]) => words.some(word => all.has(word)))?.[0];
 }
@@ -276,7 +288,7 @@ const things = ({ list = null, until = null, after = null }, place = own) => pla
        or (i.done_at is null or i.done_at > now() - interval '1 hour') and (i.due <= ${until}::date
            or ${after}::date is not null and l.kind <> 'packing' and (i.due > ${after}::date and ${is_everything}
                or (i.due is null or i.due > ${after}::date) and (s.id is not null or i.id = any(${from_somewhere}::uuid[]))))
-    order by case when l.kind = 'packing' then p.name end nulls first, i.due nulls last,
+    order by case when l.kind = 'packing' then p.name end nulls first, i.due nulls last, i.time nulls last,
         case when ${after}::date is null then i.created_at end, i.created_at desc, i.id limit 1000`.map(i => ({ ...i, place }));
 // The others on a list do not see where somebody got a task from, so that is only in their own database.
 function with_sources(all) {
@@ -285,7 +297,7 @@ function with_sources(all) {
         select id, kind as source_kind, source, title as source_title, name is not null as is_found from to_do_sources where id = any(${away}::uuid[])` : [];
     return known.length ? all.map(i => ({ ...i, ...known.find(one => one.id === i.id) })) : all;
 }
-const by_day = (a, b) => (a.due || "9999").localeCompare(b.due || "9999");
+const by_day = (a, b) => `${a.due || "9999"} ${a.time || "24"}`.localeCompare(`${b.due || "9999"} ${b.time || "24"}`);
 // The same from everywhere, for whoever has to do it.
 const my_things = things => with_sources(everywhere.flatMap(things).filter(i => !is_everything || is_mine(i))).sort(by_day);
 // What the page says about the tasks that nobody has written down.
@@ -476,7 +488,7 @@ const FIRST = "first", MY_FIRST = "my first";
 function choose_list(some) {
     const choices = some.map(l => ({
         value: l.id, label: is_everything ? `${l.name} (${l.place.name})` : l.name, at: l.place.at,
-        ...(l.kind === "shopping" && { words: [...TO_BUY, ...bought(l)] }),
+        ...(l.kind === "shopping" && { words: [...words_to_buy(), ...bought(l)] }),
     }));
     const has = place => some.some(l => l.place === place && l.kind === "tasks"), first = (value, place) => ({ value, label: `Tasks (${place.name})`, at: place.at });
     if (is_everything && !has(own)) choices.unshift(first(MY_FIRST, own));
@@ -484,19 +496,13 @@ function choose_list(some) {
     return choices.length > 1 && field("list", "", { kind: "choice", value: choices[0].value, options: choices });
 }
 const bought = l => l.place.sql`select distinct lower(name) as name from to_dos where list = ${l.id}::uuid order by 1 limit 500`.map(i => i.name);
-// What most families buy again and again, in English and Norwegian.
-const TO_BUY = `buy |get |kjøp |kjøpe |handle |milk|bread|eggs|butter|cheese|yoghurt|yogurt|cream|sour cream|juice|orange juice|coffee|tea|sugar|flour|salt|pepper
-rice|pasta|spaghetti|noodles|oats|cereal|muesli|jam|honey|oil|olive oil|vinegar|ketchup|mustard|mayonnaise|chicken|minced meat|beef|pork|bacon|ham|sausages|fish|salmon|tuna|shrimps
-apples|bananas|oranges|lemons|limes|grapes|strawberries|blueberries|raspberries|pears|avocado|avocados|tomatoes|cucumber|lettuce|salad|onions|onion|garlic|potatoes|carrots|broccoli|peppers|mushrooms|spinach|corn|beans|peas|lentils
-chocolate|ice cream|crisps|chips|cookies|biscuits|nuts|soda|water|beer|wine|pizza|tacos|toilet paper|paper towels|kitchen roll|tissues|napkins|soap|shampoo|toothpaste|toothbrushes|detergent|dishwasher tablets|washing powder|bin bags|nappies|diapers|wipes|batteries|light bulbs|cat food|dog food|candles
-melk|brød|egg|smør|ost|brunost|yoghurt|fløte|rømme|juice|appelsinjuice|kaffe|te|sukker|mel|salt|pepper|ris|nudler|havregryn|syltetøy|honning|olje|olivenolje|eddik|sennep|majones|kylling|kjøttdeig|skinke|pølser|fisk|laks|tunfisk|reker
-epler|bananer|appelsiner|sitroner|druer|jordbær|blåbær|bringebær|pærer|tomater|agurk|salat|løk|hvitløk|poteter|gulrøtter|brokkoli|paprika|sopp|spinat|mais|bønner|erter|linser|sjokolade|is|potetgull|kjeks|nøtter|brus|vann|øl|vin
-dopapir|toalettpapir|tørkerull|servietter|såpe|sjampo|tannkrem|tannbørster|vaskemiddel|oppvasktabletter|søppelposer|bleier|våtservietter|batterier|lyspærer|kattemat|hundemat|stearinlys`.split(/[|\n]/);
 // Everything that has to be done can be added here, wherever it goes then.
 const add_anywhere = some => [field("name", "", { placeholder: KINDS.tasks.add, reads: true }), choose_list(some), ...DOERS, ...DAYS];
 // When something is due, in the line where it is added.
 const DAYS = [
     field("due", "", { kind: "date", optional: true, placeholder: "Due date" }),
+    // Only there if somebody types a time.
+    field("time", "", { kind: "time", optional: true }),
     field("repeat", "", { kind: "repeat", optional: true, after_done: true }),
 ];
 
@@ -532,6 +538,7 @@ function row_for(i, all, { with_list = false, with_last = false, is_overview = f
             is_plain(on) && family.length > 1 && field("people", "Assigned to", { kind: "people", options: options(family), value: in_turn(i), optional: true }),
             is_plain(on) && family.length > 1 && field("turns", "Turns", { kind: "turns", value: i.turns }),
             is_plain(on) && field("due", "Due date", { kind: "date", value: i.due, optional: true }),
+            is_plain(on) && field("time", "Time", { kind: "time", value: i.time, optional: true, placeholder: "No reminder" }),
             is_plain(on) && field("repeat", "Repeat", { kind: "repeat", value: i.repeat, optional: true, after_done: true }),
             is_plain(on) && others.length > 1 && field("list", "List", { kind: "choice", options: options(others), value: i.list }),
             is_plain(on) && (i.repeat || i.away?.was || is_in_between(i)) && field("when_away", i.place.audience === "private" ? "While you're away" : "While everyone's away", {
@@ -550,7 +557,7 @@ function row_for(i, all, { with_list = false, with_last = false, is_overview = f
         ],
     };
 }
-const is_due = i => i.due && !i.done && { text: day(i.due), color: i.due < today ? "red" : i.due === today ? "orange" : "gray" };
+const is_due = i => i.due && !i.done && { text: day(i.due), time: i.time, color: i.due < today ? "red" : i.due === today ? "orange" : "gray" };
 const in_a_sentence = day => ["Today", "Tomorrow", "Yesterday"].includes(day) ? day.toLowerCase() : day;
 const back = i => act_on(i, "restore", as_kept(i));
 const take = i => button("I'll do it", act_on(i, "take", { id: i.id, who: doer_at(i.place || own) }), { icon: "hand", undo: back(i) });
@@ -671,16 +678,10 @@ const to_do_at = place => place.sql`
     from to_dos i join to_do_lists l on l.id = i.list left join entities p on p.id = i.who
     where l.kind <> 'packing' and i.done_at is null
       and (i.due is not null or i.id = any(${from_somewhere}::uuid[]) or l.kind = 'tasks' and ${place === own})
-    order by i.due nulls last, i.created_at, i.id limit 200`.map(i => ({ ...i, place }));
+    order by i.due nulls last, i.time nulls last, i.created_at, i.id limit 200`.map(i => ({ ...i, place }));
 
-// Such as "Buy milk, eggs and bread", which is only cut at "and" if that is not a single thing, such as mac and cheese.
-function split_up(text, kind) {
-    const to_buy = kind === "shopping" ? text.replace(/^\s*(buy|get|kjøpe?|handle)\s+/i, "") : text, is_known = thing => TO_BUY.includes(thing.toLowerCase());
-    return to_buy.split(/[;\n]|,\s+/).map(thing => thing.trim().replace(/^(and|og)\s+/i, "")).filter(Boolean).flatMap(thing => {
-        const parts = thing.split(/\s+(?:and|og|&)\s+/i);
-        return parts.every(is_known) ? parts : [thing];
-    });
-}
+// Such as "Buy milk, eggs and bread". What to pack has no words before it.
+const split_up = (text, kind) => things_in(text, words_to_buy().filter(word => kind === "shopping" || !word.endsWith(" ")));
 const find = id => sql`select * from to_dos where id = ${id}::uuid`[0];
 // The day it begins on. Something that repeats has to begin on one of its days.
 function first_day(repeat, due) {
@@ -698,8 +699,8 @@ function complete(i, by, day = today, at = now) {
     // Whoever does it before they leave, or while the others are away, did the one that was paused.
     const at_first = i.away?.did === "waits" ? planned(i) : i, next = i.repeat && i.due && following(at_first, day);
     if (!next) return false;
-    sql`insert into to_dos (list, name, notes, who, people, turns, turn_of, due, moved_from, away, by_hand, repeat_of, done_at, done_by) values
-        (${i.list}::uuid, ${i.name}, ${i.notes}, ${i.who}::uuid, ${i.people}::uuid[], ${i.turns}, ${i.turn_of}::uuid, ${at_first.due}::date, ${at_first.moved_from}::date,
+    sql`insert into to_dos (list, name, notes, who, people, turns, turn_of, due, time, moved_from, away, by_hand, repeat_of, done_at, done_by) values
+        (${i.list}::uuid, ${i.name}, ${i.notes}, ${i.who}::uuid, ${i.people}::uuid[], ${i.turns}, ${i.turn_of}::uuid, ${at_first.due}::date, ${i.time}::time, ${at_first.moved_from}::date,
          ${at_first.away}::jsonb, ${i.by_hand}, ${i.id}::uuid, ${at}::timestamptz, ${by}::uuid)`;
     go_on(i, next, next_turn(i));
     return true;
@@ -721,7 +722,12 @@ const is_like = (a, b, names) => JSON.stringify(some_of(a, names)) === JSON.stri
 // Every task is as it should be after this, without anybody opening the page: what repeats has moved on if it was missed,
 // and what somebody can't do while they are away is paused or passed on. Gives back what it did, in words.
 function put_right() {
-    const is_somebody_away = absences(own).some(a => a.counts);
+    const away = absences(own).filter(a => a.counts), is_somebody_away = away.length > 0;
+    KIND_OF_TASK.ask(sql`
+        select distinct i.name from to_dos i join to_do_lists l on l.id = i.list
+        where i.done_at is null and i.when_away is null and l.kind <> 'packing' and i.away->>'did' is distinct from 'ask'
+          and (i.repeat is not null or i.due < ${away.map(a => a.back_on).sort().at(-1) || null}::date)
+        order by i.name`.map(i => i.name));
     const all = sql`
         select i.*, (i.done_at at time zone ${zone})::date as done_on from to_dos i join to_do_lists l on l.id = i.list
         where i.repeat is not null and (i.done_at is not null or i.due is null or i.due < ${today}::date or i.away is not null
@@ -839,7 +845,7 @@ const actions = {
         state.list = state.past = null;
     },
     // Without a list it goes on the first one, so that something else can add what somebody has to do.
-    add({ list = null, name, who, people: chosen, turns, due, repeat }) {
+    add({ list = null, name, who, people: chosen, turns, due, time, repeat }) {
         if ([FIRST, MY_FIRST, ""].includes(list)) list = null;
         const [on] = sql`
             select l.id, l.kind from to_do_lists l join entities t using (id)
@@ -850,18 +856,18 @@ const actions = {
             select id, lower(name) as name, done_at is not null as done from to_dos where list = ${id}::uuid and who is not distinct from ${who || null}::uuid`;
         const missing = split.filter((thing, at) => !known.some(i => i.name === thing.toLowerCase() && (!i.done || kind === "packing")) && split.indexOf(thing) === at);
         if (!missing.length) throw new Error("This is already on the list");
-        due = first_day(repeat, due);
+        due = first_day(repeat, due || (time ? today : null));
         const to = chosen ? assign({ people: [] }, chosen.filter(id => person(id)), repeat, turns) : { who: who || null, people: null, turns: "fair" };
         for (const thing of missing) {
             // What was bought last week is needed again.
             const again = known.filter(i => i.name === thing.toLowerCase()).map(i => i.id);
             if (again.length) sql`delete from to_dos where id = any(${again})`;
-            sql`insert into to_dos (list, name, who, people, turns, due, repeat, by_hand) values
-                (${id}::uuid, ${thing}, ${to.who}::uuid, ${to.people}::uuid[], ${to.turns}, ${due}::date, ${repeat || null}::jsonb, ${is_chosen({ ...to, due, repeat })})`;
+            sql`insert into to_dos (list, name, who, people, turns, due, time, repeat, by_hand) values
+                (${id}::uuid, ${thing}, ${to.who}::uuid, ${to.people}::uuid[], ${to.turns}, ${due}::date, ${time || null}::time, ${repeat || null}::jsonb, ${is_chosen({ ...to, due, repeat })})`;
         }
         if (repeat) put_right();
     },
-    change({ id, name, who, people, turns, due, repeat, list, notes, when_away }) {
+    change({ id, name, who, people, turns, due, time, repeat, list, notes, when_away }) {
         const [was] = sql`
             select *, due is not distinct from ${due || null}::date and repeat is not distinct from ${repeat || null}::jsonb as is_same
             from to_dos where id = ${id}::uuid`;
@@ -872,16 +878,16 @@ const actions = {
         const next = is_same_who ? first : to, plan = was.is_same ? { ...first, by_hand: was.by_hand } : { due: first_day(repeat, due), by_hand: (due || null) !== was.due && (repeat ? Boolean(was.away) : is_chosen({ ...next, due })) };
         sql`update to_dos set name = ${name}, list = coalesce(${list || null}::uuid, list), notes = coalesce(${notes}, notes),
                 who = ${next.who}::uuid, people = ${next.people}::uuid[], turns = ${next.turns}, turn_of = ${next.turn_of || null}::uuid,
-                due = ${plan.due}::date, repeat = ${repeat || null}::jsonb, first_due = ${plan.first_due || null}::date, moved_from = ${plan.moved_from || null}::date,
+                due = ${plan.due}::date, time = ${plan.due ? time || null : null}::time, repeat = ${repeat || null}::jsonb, first_due = ${plan.first_due || null}::date, moved_from = ${plan.moved_from || null}::date,
                 by_hand = ${plan.by_hand}, away = case when away->>'did' = 'ask' then away end,
                 when_away = ${when_away === undefined ? was.when_away : when_away || null}
             where id = ${id}::uuid`;
         put_right();
     },
     // Only this time. What comes after it stays on its days.
-    move({ id, day }) {
+    move({ id, day, time = null }) {
         const is_kept = is_chosen({ ...find(id), due: day });
-        sql`update to_dos set due = ${day}::date, first_due = case when repeat is not null then coalesce(first_due, due) end,
+        sql`update to_dos set due = ${day}::date, time = ${time}::time, first_due = case when repeat is not null then coalesce(first_due, due) end,
             moved_from = case when repeat is not null then coalesce(moved_from, due) end, by_hand = repeat is not null or ${is_kept},
             away = case when away->>'did' = 'ask' then away end where id = ${id}::uuid`;
     },
@@ -903,9 +909,9 @@ const actions = {
         if (trip) return counts ? `Tasks wait during “${trip.title}”` : `Tasks go on as planned during “${trip.title}”`;
     },
     // Somebody adds it in the calendar.
-    plan({ title, day, repeat }) {
+    plan({ title, day, time, repeat }) {
         if (!title) throw new Error("Add a title");
-        actions.add({ name: title, due: day, repeat });
+        actions.add({ name: title, due: day, time, repeat });
     },
     // Of what repeats only this time, and then it is for the same people as before.
     take({ id, who }) {
@@ -963,16 +969,16 @@ const actions = {
     },
     // Undoes one of the buttons. If it is still there, only when it is and whose turn it is go back to what they were.
     restore(was) {
-        sql`insert into to_dos (id, list, name, notes, who, people, turns, turn_of, due, repeat, first_due, moved_from, away, by_hand, when_away, repeat_of, done_at, done_by, created_at)
-            select id, list, name, coalesce(notes, ''), who, people, coalesce(turns, 'fair'), turn_of, due, repeat, first_due, moved_from, away, coalesce(by_hand, false), when_away, repeat_of, done_at, done_by, created_at
+        sql`insert into to_dos (id, list, name, notes, who, people, turns, turn_of, due, time, repeat, first_due, moved_from, away, by_hand, when_away, repeat_of, done_at, done_by, created_at)
+            select id, list, name, coalesce(notes, ''), who, people, coalesce(turns, 'fair'), turn_of, due, time, repeat, first_due, moved_from, away, coalesce(by_hand, false), when_away, repeat_of, done_at, done_by, created_at
             from jsonb_populate_record(null::to_dos, ${was}::jsonb)
-            on conflict (id) do update set who = excluded.who, people = excluded.people, turns = excluded.turns, turn_of = excluded.turn_of, due = excluded.due,
+            on conflict (id) do update set who = excluded.who, people = excluded.people, turns = excluded.turns, turn_of = excluded.turn_of, due = excluded.due, time = excluded.time,
                 first_due = excluded.first_due, moved_from = excluded.moved_from, away = excluded.away, by_hand = excluded.by_hand, when_away = excluded.when_away`;
         sql`update to_do_sources set is_wrong = false where id = ${was.id}::uuid and is_wrong`;
     },
 };
 
-const rules = { when: ["to_dos", "absences"], every: "day", run: put_right };
+const rules = { when: ["to_dos", "absences", "judgments"], every: "day", run: put_right };
 
 // What is overdue or has nobody, and what is not packed the day before. Whoever has something to do today sees it among
 // what is on.
@@ -1055,6 +1061,8 @@ function calendar(from, to) {
         where i.due <= ${to}::date and (i.due >= ${from}::date or i.repeat is not null and i.done_at is null) order by i.name limit 500`;
     const shown = (i, day, person) => ({
         title: i.name, day, person, people: takes_turns(i) || i.who ? [] : named(i), icon: kind(i).icon, checked: i.done,
+        // A time is when somebody wants to hear of it.
+        ...(i.time && { time: i.time, minutes: 30, remind: 0 }),
     });
     // The times after the next one are only to be seen. When something is due again after completion, nobody knows yet.
     const ahead = i => {

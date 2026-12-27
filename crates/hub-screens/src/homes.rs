@@ -438,7 +438,7 @@ impl Harmless {
         let mut tags: Vec<Tag> = item.tags.into_iter().map(|tag| Tag { press: self.press(tag.press), ..tag }).collect();
         // Somebody here can have the same name, and this is not their portrait.
         let names = item.person.into_iter().chain(item.people);
-        tags.extend(names.map(|text| Tag { text, color: None, icon: None, press: None }));
+        tags.extend(names.map(|text| Tag { text, time: None, color: None, icon: None, press: None }));
         Item {
             tags,
             person: None,

@@ -95,12 +95,13 @@ impl Job for DescribeData {
         }
         let Spot::There(database) = input.database.find(account).await? else { return Ok(NOTHING_YET.into()) };
         let wanted = (!input.tables.is_empty()).then_some(input.tables.as_slice());
-        let tables = shape(&account.space(database).await?, wanted, true).await?;
+        let space = account.space(database).await?;
+        let tables = shape(&space, wanted, true).await?;
         let text = match wanted {
             _ if tables.is_empty() => "There are no such tables.".into(),
             Some(_) => tables.join("\n\n"),
             // All of it would be long, and mostly about something else.
-            None => context::map(tables, MOST_OF_A_SHAPE),
+            None => context::map(&space, tables, MOST_OF_A_SHAPE),
         };
         // Names and comments can say as much as the data itself.
         let output = Output::new(text, database);

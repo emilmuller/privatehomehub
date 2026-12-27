@@ -168,9 +168,12 @@ pub fn form(username: &str, name: &str, password: &str) -> SignUp {
 
 /// Sets up the hub with an owner called Emil.
 pub async fn owner(hub: &TestHub) -> Session {
-    let link = hub.setup_link();
+    owner_of(&hub.setup_link()).await
+}
+
+pub async fn owner_of(link: &HubLink) -> Session {
     let form = SignUp { hub_name: Some("The Müllers".into()), ..form("Emil", "Emil Müller", "correct horse") };
-    FoundHub::from_link(&link).await.unwrap().sign_up(&link, form).await.unwrap()
+    FoundHub::from_link(link).await.unwrap().sign_up(link, form).await.unwrap()
 }
 
 /// Copies the hub to `disk`, once more if it is there already. Returns the recovery key.

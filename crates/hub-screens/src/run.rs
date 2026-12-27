@@ -720,6 +720,18 @@ impl<'c> Links<'c> {
     }
 }
 
+/// Takes apart what somebody wants to buy or to pack. Without a text, it tells which words it knows.
+fn things(input: &str) -> std::result::Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Ask {
+        text: Option<String>,
+        words: Vec<String>,
+    }
+    let Ask { text, words } = serde_json::from_str(input).map_err(|error| error.to_string())?;
+    let found = text.map_or_else(hub_dates::task::words_to_buy, |text| hub_dates::task::things(&text, &words));
+    Ok(json!(found).to_string())
+}
+
 /// How a program on its thread asks for something, and waits for the answer.
 #[derive(Clone)]
 pub(crate) struct Ask {
@@ -730,8 +742,10 @@ pub(crate) struct Ask {
 impl Ask {
     pub fn for_program(&self, place: String, input: String) -> std::result::Result<String, String> {
         // Nobody has to be asked for these.
-        if place == "dates" {
-            return dates::answer(&input);
+        match &*place {
+            "dates" => return dates::answer(&input),
+            "things" => return things(&input),
+            _ => {}
         }
         let (reply, answer) = oneshot::channel();
         let sent = self.queries.send(Query { place, input, reply });
@@ -892,10 +906,11 @@ async fn used(
     Ok(sqlx::query_scalar(USED).bind(looked).fetch_all(connection).await?.into_iter().collect())
 }
 
-/// How many rows were written since the beginning of the transaction.
+/// How many rows were written since the beginning of the transaction. A question to the assistant puts nothing right yet.
 async fn changed_rows(connection: &mut PgConnection) -> std::result::Result<String, Trouble> {
     const COUNT: &str =
-        "select coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)::bigint from pg_stat_xact_user_tables";
+        "select coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)::bigint from pg_stat_xact_user_tables
+         where (schemaname, relname) <> ('public', 'judgments')";
     let count: i64 = sqlx::query_scalar(COUNT).fetch_one(connection).await?;
     Ok(count.to_string())
 }

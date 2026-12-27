@@ -194,6 +194,11 @@ impl Databases {
         self.engine.as_ref().map(Engine::snapshots)
     }
 
+    /// `None` in the same case.
+    pub fn engine(&self) -> Option<Engine> {
+        self.engine.clone()
+    }
+
     /// Stops PostgreSQL in the end even if it was running already, because the hub before this one ended suddenly.
     pub fn take_charge(&mut self) {
         if let Some(engine) = &mut self.engine {

@@ -110,7 +110,7 @@ pub fn turn(question: &str, turn: usize) -> Option<Say> {
             "A puzzle from the Alps",
             include_str!("programs/puzzle.js"),
         ),
-        () if about("Who needs to know") => (
+        () if about("who needs to know") => (
             "Rose, and Tom if they still get the cake. Both messages are ready.",
             "Messages about Saturday",
             include_str!("designs/cancel.js"),

@@ -12,7 +12,7 @@ use std::{
 };
 
 use hub_protocol::{
-    ai::{AiEvent, ConversationKind},
+    ai::{AiEvent, AiUse, ConversationKind},
     wiki::{WikiCard, WikiMemo},
 };
 use hub_wiki::{Alike, Changed, Overtaken, Sight};
@@ -27,7 +27,9 @@ use crate::{
     books::{Body, Books, NewLetter, Origin, Talk, text_of},
     clock,
     documents::{self, Notes},
-    knowledge, lessons, tools, writing,
+    knowledge, lessons,
+    standins::Candidate,
+    tools, writing,
 };
 
 const HOW_OFTEN: SignedDuration = SignedDuration::from_hours(20);
@@ -797,6 +799,16 @@ pub async fn at_home_for(account: &Account, people: &[Uuid]) -> anyhow::Result<O
         }
     }
     Ok(None)
+}
+
+/// The models that may read what these people have in common.
+pub async fn line_for_all(account: &Account, what: AiUse) -> anyhow::Result<Vec<Candidate>> {
+    if let WorksFor::Group(group) = &account.works_for
+        && let Some(model) = at_home_for(account, &group.people()).await?
+    {
+        return Ok(account.line_of(what, model));
+    }
+    Ok(account.line_for(what).await?)
 }
 
 /// The conversations in which people say something.

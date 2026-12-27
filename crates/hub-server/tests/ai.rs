@@ -19,7 +19,9 @@ use axum::{
 use common::{
     TestHub, family, family_with_leo, fields,
     friends::{self, Friends, friends},
-    owner, refusal, set_field,
+    owner, owner_of,
+    program::Program,
+    refusal, set_field,
 };
 use data_encoding::BASE64;
 use futures::{Stream, StreamExt};
@@ -179,12 +181,45 @@ struct FakeModel {
     shares: Arc<Mutex<&'static str>>,
     /// The same once the conversation knows something that the others may not know.
     shares_from_private: Arc<Mutex<&'static str>>,
+    service: Arc<Mutex<Service>>,
+}
+
+/// Services say that they speak the same protocol, and yet some refuse what the others take.
+#[derive(Clone, Copy, Default)]
+enum Service {
+    #[default]
+    Usual,
+    /// As Mistral and many templates.
+    InTurns,
+    /// As DeepSeek and Kimi, whose models get to read what they thought before.
+    Thinks,
+}
+
+impl Service {
+    fn refuses(self, seen: &Seen) -> Option<&'static str> {
+        let has_thoughts = |message: &Value| {
+            message["role"] != "assistant" || message["reasoning_content"].as_str().is_some_and(|text| !text.is_empty())
+        };
+        match self {
+            Self::InTurns if !is_in_turns(seen.messages()) => {
+                Some("Expected last role User or Tool, or unexpected role after role")
+            }
+            Self::Thinks if !seen.messages().iter().all(has_thoughts) => {
+                Some("The `reasoning_content` in the thinking mode must be passed back to the API.")
+            }
+            Self::Thinks if seen.0["reasoning_effort"] == "medium" => {
+                Some("Unknown value for reasoning_effort: medium")
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Starts a model server and makes the hub use it.
 async fn model(owner: &Session, window: u32, script: impl Fn(&Seen) -> Say + Send + Sync + 'static) -> FakeModel {
     let [shares, shares_from_private] = ["yes", "no"].map(|word| Arc::new(Mutex::new(word)));
-    let model = FakeModel { script: Arc::new(script), seen: Arc::default(), shares, shares_from_private };
+    let (script, seen, service) = (Arc::new(script), Arc::default(), Arc::default());
+    let model = FakeModel { script, seen, shares, shares_from_private, service };
     let app = Router::new().route("/v1/chat/completions", post(answer)).with_state(model.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -197,6 +232,7 @@ async fn model(owner: &Session, window: u32, script: impl Fn(&Seen) -> Say + Sen
             key: Some("secret key".into()),
             has_key: true,
             account: None,
+            passes_on: false,
         }],
         models: vec![AiModel {
             name: "Fake".into(),
@@ -217,17 +253,15 @@ async fn model(owner: &Session, window: u32, script: impl Fn(&Seen) -> Say + Sen
     model
 }
 
-/// Two models from two providers. The one called Away is outside for the hub, because its address, which leads to this
-/// computer as well, is none that a home would have.
+/// Two models from two providers. The one called Away is outside for the hub, because its provider passes everything on.
 async fn at_home_and_away(owner: &Session, script: impl Fn(&Seen) -> Say + Send + Sync + 'static) -> FakeModel {
     let model = model(owner, 100_000, script).await;
     let mut settings = owner.ai().settings().await.unwrap();
     let provider = settings.providers[0].clone();
-    let outside = provider.address.clone().unwrap().replace("127.0.0.1", "0.0.0.0");
     settings.providers.push(AiProvider {
         name: "Outside".into(),
-        address: Some(outside),
         key: Some("other key".into()),
+        passes_on: true,
         ..provider
     });
     settings.models[0].name = "Home".into();
@@ -242,7 +276,10 @@ async fn at_home_and_away(owner: &Session, script: impl Fn(&Seen) -> Say + Send 
 async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> axum::response::Response {
     use axum::response::IntoResponse;
     let seen = Seen(request);
+    let service = *model.service.lock();
+    let refused = service.refuses(&seen);
     let say = match () {
+        () if refused.is_some() => Say { error: refused.map(|why| (400, why)), ..Say::default() },
         () if seen.is_title() => say("A fitting title"),
         () if seen.is_about_sharing() && seen.last().contains("has also read private things") => {
             say(*model.shares_from_private.lock())
@@ -263,7 +300,7 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
         () => (model.script)(&seen),
     };
     // They come after most answers and instructions, and what the tests count is something else.
-    if !seen.is_about_a_claim() && !seen.is_about_instructions() {
+    if !seen.is_about_a_claim() && !seen.is_about_instructions() && refused.is_none() {
         model.seen.lock().push(seen.0);
     }
     if let Some((status, message)) = say.error {
@@ -272,6 +309,9 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
     }
     let (start, end) = say.text.split_at(say.text.len() / 2);
     let mut chunks = vec![json!({ "choices": [{ "delta": { "content": start } }] })];
+    if matches!(service, Service::Thinks) {
+        chunks.insert(0, json!({ "choices": [{ "delta": { "reasoning_content": "Let me see." } }] }));
+    }
     chunks.push(json!({ "choices": [{ "delta": { "content": end } }] }));
     for (index, (name, input)) in say.calls.iter().enumerate() {
         let id = format!("call_{}", Uuid::now_v7().simple());
@@ -412,6 +452,9 @@ async fn new_chat(ai: &Ai) -> Uuid {
     ai.start(&NewConversation::default()).await.unwrap().id
 }
 
+/// For what comes at once on most computers, and late on one that has a lot to do.
+const PATIENCE: Duration = Duration::from_secs(60);
+
 async fn next_event(events: &mut (impl Stream<Item = AiEvent> + Unpin), wanted: impl Fn(&AiEvent) -> bool) -> AiEvent {
     let search = async {
         loop {
@@ -421,7 +464,7 @@ async fn next_event(events: &mut (impl Stream<Item = AiEvent> + Unpin), wanted: 
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(15), search).await.expect("the event never came")
+    tokio::time::timeout(PATIENCE, search).await.expect("the event never came")
 }
 
 #[tokio::test]
@@ -649,7 +692,7 @@ async fn another_model_steps_in_when_one_has_no_credit() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };
-    tokio::time::timeout(Duration::from_secs(10), told).await.expect("the owner hears of it");
+    tokio::time::timeout(PATIENCE, told).await.expect("the owner hears of it");
 
     // Somebody has paid.
     is_empty.store(false, Ordering::SeqCst);
@@ -657,6 +700,28 @@ async fn another_model_steps_in_when_one_has_no_credit() {
     ai.say(id, "Hello once more").await.unwrap();
     let details = until(&ai, id, "a third answer", |details| who(details).len() == 3).await;
     assert_eq!(who(&details)[2], ("Away".to_owned(), None));
+    hub.running.stop().await.unwrap();
+}
+
+/// Nobody watches these, so nobody would ask again.
+#[tokio::test]
+async fn a_short_question_is_asked_again_if_the_model_was_busy() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let was_busy = AtomicBool::new(false);
+    let model = model(&emil, 100_000, move |seen| match seen.last() {
+        last if last.contains("Is there something to get ready") && !was_busy.swap(true, Ordering::SeqCst) => {
+            Say { error: Some((529, "Overloaded")), ..Say::default() }
+        }
+        _ => say("nothing"),
+    })
+    .await;
+    let looks =
+        || model.seen.lock().iter().filter(|seen| seen.to_string().contains("Is there something to get")).count();
+    let nobody = HouseholdAutonomy { shared: at(Autonomy::OnlyWhenAsked), ..HouseholdAutonomy::default() };
+    emil.ai().choose_household_autonomy(&nobody).await.unwrap();
+    assert!(!emil.ai().look_around().await.unwrap().found);
+    assert_eq!(looks(), 2);
     hub.running.stop().await.unwrap();
 }
 
@@ -708,6 +773,145 @@ async fn it_gets_a_job_done_however_often_an_answer_fails() {
         .unwrap();
     let all = (0..STEPS).flat_map(|step| (0..JOBS).map(move |job| format!("Step {step} of job {job}")));
     assert_eq!(done, all.collect::<Vec<_>>(), "{} requests", model.seen.lock().len());
+    // Providers charge a tenth for what they have read before, as long as nothing in it changes.
+    for job in 0..JOBS {
+        let about = format!("Do job {job}.");
+        let seen = model.seen.lock().iter().cloned().map(Seen).collect::<Vec<_>>();
+        let is_of_the_job = |seen: &&Seen| !seen.is_title() && !seen.is_about_sharing() && seen.all().contains(&about);
+        let requests = seen.iter().filter(is_of_the_job).collect::<Vec<_>>();
+        assert!(requests.len() > STEPS);
+        for pair in requests.windows(2) {
+            assert!(pair[1].messages().starts_with(pair[0].messages()), "{:#?}", pair[1].messages());
+        }
+    }
+    hub.running.stop().await.unwrap();
+}
+
+/// A small device at home has no battery, and nobody tells the hub that the power goes off.
+#[tokio::test]
+async fn no_step_is_lost_or_done_twice_when_the_power_goes_off() {
+    every_step_happens_once(async |hub, _| {
+        // Each time in another moment of their work, and once before the database has gone through what happened.
+        for moment in [700, 1100, 0, 1500] {
+            tokio::time::sleep(Duration::from_millis(moment)).await;
+            hub.power_goes_off().await;
+            hub.is_back().await;
+        }
+    })
+    .await;
+}
+
+/// When a small device has run out of memory, its system may end the database and nothing else.
+#[tokio::test]
+async fn no_step_is_lost_or_done_twice_when_the_database_goes_away() {
+    every_step_happens_once(async |hub, emil| {
+        for moment in [900, 1700] {
+            tokio::time::sleep(Duration::from_millis(moment)).await;
+            hub.database_goes_off();
+            let is_back = async {
+                while emil.ai().settings().await.is_err() || emil.ai().conversations().await.is_err() {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            };
+            tokio::time::timeout(PATIENCE, is_back).await.expect("the hub brings its database back");
+        }
+    })
+    .await;
+}
+
+/// Several jobs go on while something happens to the hub.
+async fn every_step_happens_once(trouble: impl AsyncFnOnce(&mut Program, &Session)) {
+    const JOBS: usize = 4;
+    const STEPS: usize = 8;
+    let (mut hub, link) = Program::start().await;
+    let emil = owner_of(&link).await;
+    let model = model(&emil, 100_000, |seen| {
+        let Some(job) =
+            seen.all().split("Do job ").nth(1).and_then(|rest| rest.split('.').next()?.parse::<usize>().ok())
+        else {
+            return say("none");
+        };
+        let results = seen.messages().iter().filter(|message| message["role"] == "tool").map(Seen::text);
+        let mut done = 0;
+        let mut is_sure = true;
+        for result in results {
+            let counted = result.split("Steps that are done: ").nth(1);
+            let counted = counted.map(|rest| rest.chars().take_while(char::is_ascii_digit).collect::<String>());
+            match counted.and_then(|number| number.parse().ok()) {
+                Some(number) => (done, is_sure) = (number, true),
+                None if result.contains("1 row") => done += 1,
+                None => is_sure = false,
+            }
+        }
+        let next = match () {
+            () if !is_sure => {
+                let sql = format!(
+                    "select 'Steps that are done: ' || count(*) from entities where kind = 'thing' and name like '% of job {job}'"
+                );
+                call("query", json!({ "database": "home", "summary": "Looking what is done", "sql": sql }))
+            }
+            () if done < STEPS => {
+                let sql = format!(
+                    "insert into entities (kind, name) select 'thing', 'Step {done} of job {job}' from pg_sleep(0.2)"
+                );
+                call("change_data", json!({ "database": "home", "summary": "Doing a step", "statements": sql }))
+            }
+            () => say(&format!("Job {job} is done.")),
+        };
+        Say { slowly: Some(Duration::from_millis(100)), ..next }
+    })
+    .await;
+    let ai = emil.ai();
+    let mut jobs = Vec::new();
+    for job in 0..JOBS {
+        let id = new_chat(&ai).await;
+        ai.say(id, &format!("Do job {job}. It has {STEPS} steps.")).await.unwrap();
+        jobs.push(id);
+    }
+    trouble(&mut hub, &emil).await;
+    for (job, id) in jobs.into_iter().enumerate() {
+        let details = until_idle(&ai, id).await;
+        let last = answers(&details).last().cloned().unwrap_or_default();
+        assert_eq!(last, format!("Job {job} is done."), "{details:#?}");
+    }
+    let mut home = common::connect(&common::ai_role(hub.data()).database("home")).await;
+    let done: Vec<String> = sqlx::query_scalar("select name from entities where kind = 'thing' order by name")
+        .fetch_all(&mut home)
+        .await
+        .unwrap();
+    let all = (0..STEPS).flat_map(|step| (0..JOBS).map(move |job| format!("Step {step} of job {job}")));
+    let unsure = model.seen.lock().iter().filter(|seen| seen.to_string().contains("was interrupted while")).count();
+    println!("{} requests, {unsure} after a step that was cut off", model.seen.lock().len());
+    assert_eq!(done, all.collect::<Vec<_>>());
+    hub.stop().await;
+}
+
+/// Nobody can take a step out of a conversation. If a service refuses one for some reason, it would refuse the conversation
+/// from then on.
+#[tokio::test]
+async fn a_conversation_goes_on_after_a_service_refused_it() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.messages().iter().any(|message| message["role"] == "tool") => {
+            Say { error: Some((400, "There is something wrong with message 3")), ..Say::default() }
+        }
+        last if last.contains("And how is that?") => say("Even better."),
+        last if last.contains("[The result of open_tools]") => say("That works."),
+        _ => call("open_tools", json!({ "groups": ["wiki"] })),
+    })
+    .await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    ai.say(id, "How is it going?").await.unwrap();
+    until_idle(&ai, id).await;
+    ai.say(id, "And how is that?").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(answers(&details), ["That works.", "Even better."]);
+    // It has the tools that it had opened.
+    let seen = model.seen.lock().last().unwrap().clone();
+    let tools: Vec<_> = seen["tools"].as_array().unwrap().iter().map(|tool| &tool["function"]["name"]).collect();
+    assert!(tools.iter().any(|name| **name == "write_page"), "{tools:?}");
     hub.running.stop().await.unwrap();
 }
 
@@ -1297,11 +1501,11 @@ async fn helpers_think_like_the_chat_unless_they_are_told_otherwise() {
     assert!(model.seen.lock().iter().any(told));
 
     ai.say(id, "Please start three").await.unwrap();
-    let told = until(&ai, id, "that both are done", |details| {
+    let has_heard = |details: &ConversationDetails, count: usize| {
         let reports = details.entries.iter().filter(|entry| matches!(&entry.body, EntryBody::Notice { .. }));
-        reports.count() == 2 && details.conversation.state == ConversationState::Idle
-    })
-    .await;
+        reports.count() == count && details.conversation.state == ConversationState::Idle
+    };
+    let told = until(&ai, id, "that both are done", |details| has_heard(details, 2)).await;
     let (why, failed) = results(&told).pop().unwrap();
     assert!(failed && why.contains("There is Home, Away"), "{why}");
     let helpers = ai.helpers(id).await.unwrap();
@@ -1317,8 +1521,8 @@ async fn helpers_think_like_the_chat_unless_they_are_told_otherwise() {
     let again = until(&ai, first, "the second answer", |details| answers(details).len() == 2).await;
     assert_eq!(answers(&again), ["ONE", "It was one."]);
     assert_eq!((again.conversation.calls.len(), again.conversation.model.as_deref()), (2, Some("Away")));
-    until_idle(&ai, id).await;
-    assert!(results(&ai.conversation(id).await.unwrap()).pop().unwrap().0.contains("It keeps its model, Away."));
+    let details = until(&ai, id, "the third report", |details| has_heard(details, 3)).await;
+    assert!(results(&details).pop().unwrap().0.contains("It keeps its model, Away."));
 
     // Whoever stops one of them wants the rest to go on.
     ai.say(id, "Please start a slow one").await.unwrap();
@@ -1436,7 +1640,7 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
     let asked = |model: &FakeModel, words: &str| {
         model.seen.lock().iter().filter(|seen| seen.to_string().contains(words)).count()
     };
-    tokio::time::timeout(Duration::from_secs(15), async {
+    tokio::time::timeout(PATIENCE, async {
         while asked(&model, "Which of them fits?") == 0 {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -4222,7 +4426,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
     // Reminders come by themselves.
     let mut spoken = agents.spoken();
     hear(&room, "Hubert, remind us").await;
-    let reminder = tokio::time::timeout(Duration::from_secs(30), spoken.recv()).await.unwrap().unwrap();
+    let reminder = tokio::time::timeout(PATIENCE, spoken.recv()).await.unwrap().unwrap();
     assert_eq!((reminder.memory, reminder.answer.text().as_str()), (room.memory, "Time for the bins!"));
 
     // Two of three: what they say is not for the third one without a yes.
@@ -4808,7 +5012,7 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(5), heard).await.unwrap();
+    tokio::time::timeout(PATIENCE, heard).await.unwrap();
     // The first one is there from the beginning.
     let mut screens = anna.screens().await.unwrap();
     assert_eq!(screens.remove(0).name, "To-do");
@@ -5336,7 +5540,7 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(20), look).await.expect("the page can be seen");
+    tokio::time::timeout(PATIENCE, look).await.expect("the page can be seen");
     assert!(address.starts_with("http://127.0.0.1"), "{address}");
     assert!(anna.ai().browser(chat).await.is_err());
 }
@@ -5797,7 +6001,7 @@ async fn work_on_a_website_waits_for_one_sign_in_and_goes_on_alone() {
             _ => None,
         })
     });
-    let news: Vec<_> = tokio::time::timeout(Duration::from_secs(20), news.collect()).await.expect("the page closes");
+    let news: Vec<_> = tokio::time::timeout(PATIENCE, news.collect()).await.expect("the page closes");
     assert!(matches!(&*news, [.., BrowserNews::SignIn { is: SignInState::Done }, BrowserNews::Gone]), "{news:?}");
     let end = until_idle(&ai, chat).await;
     assert_eq!(results(&end).len(), steps_at_first);
@@ -6503,7 +6707,7 @@ async fn nothing_on_a_computer_runs_twice_or_gets_lost() {
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(20), hears_it).await.expect("the news reaches the AI");
+    tokio::time::timeout(PATIENCE, hears_it).await.expect("the news reaches the AI");
     app.abort();
     assert!(app.await.unwrap_err().is_cancelled());
     until_idle(&ai, id).await;
@@ -7222,7 +7426,7 @@ async fn it_works_on_a_computer_that_somebody_chooses_from_another_one() {
 
     // Once it is signed out it stops, and it is not theirs any more.
     phone.sign_out_device(there.id).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(10), work).await.unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, work).await.unwrap().unwrap();
     assert_eq!(ai.computers().await.unwrap(), []);
 }
 
@@ -7467,7 +7671,10 @@ async fn it_makes_things_in_any_conversation() {
     assert!(!failed && output.contains("red.png is new"), "{output}");
     assert_eq!(details.conversation.computer.unwrap().device_id, THE_HUB);
     folders.share(true).unwrap();
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    let is_shared = async || phone.computers().await.unwrap().iter().any(|one| one.about.is_shared);
+    while !is_shared().await {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let id = new_chat(&phone).await;
     phone.say(id, "Draw it now").await.unwrap();
     let details = until_idle(&phone, id).await;
@@ -8107,7 +8314,7 @@ async fn it_passes_things_on_and_reads_only_the_chats_it_shares_with_somebody() 
     let is_known = |view: &hub_client::messenger::View| {
         view.contacts.iter().filter(|contact| contact.identity.is_some()).count() >= 3 && view.online
     };
-    tokio::time::timeout(Duration::from_secs(20), known.wait_for(is_known)).await.unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, known.wait_for(is_known)).await.unwrap().unwrap();
     let sealed = annas.start(ChatKind::Group, "A surprise", "", &[emils.me()], false).unwrap();
     annas.say(sealed, "Pizza for the surprise").unwrap();
     let alone = annas.start(ChatKind::Group, "Without Emil", "", &[], true).unwrap();
@@ -8142,7 +8349,7 @@ async fn it_passes_things_on_and_reads_only_the_chats_it_shares_with_somebody() 
     until_idle(&ai, id).await;
     let mut view = emils.view();
     let arrived = view.wait_for(|view| format!("{:?}", view.chat(chat)).contains("Emil will be home at six."));
-    tokio::time::timeout(Duration::from_secs(20), arrived).await.unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, arrived).await.unwrap().unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -8263,7 +8470,7 @@ async fn it_knows_where_people_are_who_share_it_and_nobody_else_can_ask() {
     let is_known = |view: &hub_client::messenger::View| {
         view.contacts.iter().filter(|contact| contact.identity.is_some()).count() >= 3 && view.online
     };
-    tokio::time::timeout(Duration::from_secs(20), known.wait_for(is_known)).await.unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, known.wait_for(is_known)).await.unwrap().unwrap();
     // The AI is not in this chat, and still hears of it, because Anna lets it.
     let chat = annas.start(ChatKind::Direct, "", "", &[emils.me()], false).unwrap();
     let at = |latitude: f64| {
@@ -9371,7 +9578,7 @@ async fn it_opens_photos_and_files_wherever_they_are() {
     let is_known = |view: &hub_client::messenger::View| {
         view.contacts.iter().filter(|contact| contact.identity.is_some()).count() >= 3 && view.online
     };
-    tokio::time::timeout(Duration::from_secs(20), annas.view().wait_for(is_known)).await.unwrap().unwrap();
+    tokio::time::timeout(PATIENCE, annas.view().wait_for(is_known)).await.unwrap().unwrap();
     let send = async |chat: Uuid, name: &str, media: &str, content: &'static [u8]| {
         // The hub hears of the chat a moment after it was started.
         let mut sent = anna.send_chat_bytes(chat, content.into()).await;
@@ -9580,7 +9787,7 @@ async fn works(session: &Session, mailbox: &Mailbox, level: Autonomy) {
 /// Puts the home on the open sea where it is noon right now, for what waits for the morning.
 async fn live_where_it_is_noon(session: &Session) {
     let hour = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::UTC).hour();
-    let longitude = f64::from(12 - hour) * 15.0;
+    let longitude = (f64::from(12 - hour) * 15.0).min(179.0);
     let sea = Location { address: "At sea".into(), latitude: -60.0, longitude, country: None };
     session.set_location(&sea).await.unwrap();
 }
@@ -11075,7 +11282,9 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
     emil.send_mail(draft.id, &SendDraft::default()).await.unwrap();
     assert_eq!(evenings(&emil).await, []);
     overview("that the reply is out", |found| found.to_do.is_empty()).await;
-    assert!(!emil.mail_thread(line.id).await.unwrap().line.to_remember);
+    while emil.mail_thread(line.id).await.unwrap().line.to_remember {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let kept = evenings(&emil).await;
     let agreed = EventDetails { guests: Some(vec![]), ..agreed };
     assert_eq!(kept.iter().map(|event| &event.details).collect::<Vec<_>>(), [&agreed]);
@@ -13084,7 +13293,8 @@ async fn no_mail_gets_lost_because_the_assistant_is_not_there() {
     let emil = owner(&hub).await;
     model(&emil, 100_000, |seen| {
         let last = seen.last();
-        if last.contains("Nobody decides") {
+        let works = seen.0["tools"].as_array().is_some_and(|tools| tools.len() > 3);
+        if last.contains("Nobody decides") || works && seen.all().contains("Nobody works") {
             return Say { error: Some((400, "This model has a bad day")), ..Say::default() };
         }
         if let Some(sorted) = sorts(&last) {
@@ -13094,10 +13304,7 @@ async fn no_mail_gets_lost_because_the_assistant_is_not_there() {
         if let Some(decided) = decides(&last, work) {
             return decided;
         }
-        match last.contains("Nobody works") {
-            true => Say { error: Some((400, "This model has a bad day")), ..Say::default() },
-            false => say("None."),
-        }
+        say("None.")
     })
     .await;
     let own = add_mailbox(&service, &emil, "emil@post.example").await;
@@ -13135,5 +13342,227 @@ async fn no_mail_gets_lost_because_the_assistant_is_not_there() {
     // With the mailbox, all of it goes.
     emil.turn_off(own.id, MailPart::Mail).await.unwrap();
     assert!(is_untouched(&ai.handling(&topic).await.unwrap()));
+    hub.running.stop().await.unwrap();
+}
+
+/// Numbers that look random, and are the same again for the same seed.
+#[derive(Clone)]
+struct Dice(Arc<Mutex<u64>>);
+
+impl Dice {
+    fn new(seed: u64) -> Self {
+        Self(Arc::new(Mutex::new(seed)))
+    }
+
+    fn roll(&self, sides: usize) -> usize {
+        let mut state = self.0.lock();
+        *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mixed = (*state ^ (*state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((mixed ^ (mixed >> 31)) % sides as u64) as usize
+    }
+}
+
+/// Whether the person and the model take turns, the model has the word after the results of its calls, and ids are as short
+/// as Mistral wants them.
+fn is_in_turns(messages: &[Value]) -> bool {
+    let is_fine = |pair: &[Value]| match [&pair[0], &pair[1]].map(|message| message["role"].as_str().unwrap()) {
+        ["user" | "tool", next] => next != "user" && (next != "tool" || pair[0]["role"] == "tool"),
+        ["assistant", next] => next == if pair[0]["tool_calls"].is_array() { "tool" } else { "user" },
+        _ => pair[1]["role"] == "user",
+    };
+    let mut ids = messages.iter().filter_map(|message| message["tool_call_id"].as_str());
+    messages.windows(2).all(is_fine) && ids.all(|id| id.len() == 9 && id.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+/// What providers refuse: a call without a result, a result without a call, a message with nothing in it, and an answer that
+/// begins with something from the assistant.
+fn is_wrong_with(messages: &[Value]) -> Option<String> {
+    let mut open: Vec<&str> = Vec::new();
+    for (number, message) in messages.iter().enumerate() {
+        let role = message["role"].as_str().unwrap();
+        if role == "tool" {
+            let id = message["tool_call_id"].as_str().unwrap();
+            let Some(at) = open.iter().position(|one| *one == id) else {
+                return Some(format!("message {number} is the result of no call"));
+            };
+            open.remove(at);
+            continue;
+        }
+        if !open.is_empty() {
+            return Some(format!("message {number} comes before the results of {open:?}"));
+        }
+        let calls = message["tool_calls"].as_array();
+        open = calls.into_iter().flatten().map(|call| call["id"].as_str().unwrap()).collect();
+        for call in calls.into_iter().flatten() {
+            let input = call["function"]["arguments"].as_str().unwrap();
+            if !serde_json::from_str::<Value>(input).is_ok_and(|input| input.is_object()) {
+                return Some(format!("message {number} has a call with this input: {input}"));
+            }
+        }
+        if open.is_empty() && Seen::text(message).trim().is_empty() {
+            return Some(format!("message {number} from {role} is empty"));
+        }
+    }
+    let is_ours = messages.last().is_some_and(|message| message["role"] != "assistant");
+    (!open.is_empty() || !is_ours).then(|| "it does not end with something to answer".into())
+}
+
+/// Models answer with nonsense, services fail, and people interrupt, change their minds and stop it, all at the same time.
+/// Whatever happens, each conversation comes to an end, every request is one that a provider accepts, nothing is done twice,
+/// and nothing that people say gets lost.
+#[tokio::test]
+async fn it_stays_in_order_whatever_models_and_people_do() {
+    const CHATS: usize = 6;
+    let seed = std::env::var("SEED").ok().and_then(|seed| seed.parse().ok()).unwrap_or(1_u64);
+    // Every second seed has a small model that has to shorten what was said.
+    let window = if seed.is_multiple_of(2) { 24_000 } else { 100_000 };
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let (dice, steps) = (Dice::new(seed), std::sync::atomic::AtomicUsize::new(0));
+    let model = model(&emil, window, move |seen| {
+        let all = seen.all();
+        if !all.contains("This is chat ") || seen.0["tools"].as_array().is_none_or(Vec::is_empty) {
+            return say("none");
+        }
+        let row = || {
+            let step = steps.fetch_add(1, Ordering::SeqCst);
+            let sql = format!("insert into entities (kind, name) values ('thing', 'Row {step}.')");
+            ("change_data", json!({ "database": "home", "summary": "Adding a row", "statements": sql }))
+        };
+        let look =
+            ("query", json!({ "database": "home", "summary": "Looking", "sql": "select name from entities limit 9" }));
+        let one = |call| Say { calls: vec![call], ..Say::default() };
+        let groups = ["files", "people", "wiki", "nothing"];
+        match dice.roll(100) {
+            0..30 => one(row()),
+            30..36 => Say { calls: vec![look, row(), row()], ..Say::default() },
+            36..40 => Say { text: "I look around first.".into(), ..one(look) },
+            40..44 => one(("make_coffee", json!({ "cups": 2 }))),
+            44..48 => one(("change_data", json!({ "database": 5, "statements": { "a": [] } }))),
+            48..52 => say(""),
+            52..57 => Say { error: Some((529, "Overloaded")), ..Say::default() },
+            57..60 => Say { error: Some((500, "Internal server error")), ..Say::default() },
+            60..66 => Say { breaks_off: true, text: "Now I add something.".into(), ..one(row()) },
+            66..70 => Say { missing: Some(9), text: "I begin.".into(), ..one(row()) },
+            70..73 => Say { missing: Some(0), ..say("This becomes far too long") },
+            73..77 => one(("open_tools", json!({ "groups": [groups[dice.roll(4)]] }))),
+            77..80 => one(("delegate", json!({ "title": "Help", "task": "This is chat 99. Add a few rows." }))),
+            80..83 => one(("ask_person", json!({ "question": "Red or blue?", "choices": ["Red", "Blue"] }))),
+            83..87 => Say { slowly: Some(Duration::from_millis(1500)), ..one(row()) },
+            87..90 => Say { slowly: Some(Duration::from_millis(1500)), ..say("Let me think about this for a while.") },
+            _ => say(&"That is all for now. ".repeat(1 + dice.roll(40))),
+        }
+    })
+    .await;
+    *model.service.lock() = [Service::InTurns, Service::Usual, Service::Thinks][seed as usize % 3];
+    let ai = emil.ai();
+    let text = |text: String| NewMessage { content: vec![Content::Text { text }], ..NewMessage::default() };
+    let chats = (0..CHATS).map(async |chat| {
+        let dice = Dice::new(seed * 1000 + chat as u64);
+        let id = new_chat(&ai).await;
+        let first = format!("This is chat {chat}. Add a few rows.");
+        let mut said = vec![first.clone()];
+        let mut is_changed = false;
+        ai.send(id, &text(first)).await.unwrap();
+        for number in 0..8 {
+            tokio::time::sleep(Duration::from_millis(50 + 100 * dice.roll(16) as u64)).await;
+            let words = format!("Something else, number {number} for this.");
+            match dice.roll(10) {
+                0..4 => {
+                    ai.send(id, &text(words.clone())).await.unwrap();
+                    said.push(words);
+                }
+                4..6 => {
+                    ai.send(id, &NewMessage { later: true, ..text(words.clone()) }).await.unwrap();
+                    said.push(words);
+                }
+                6 => {
+                    for back in ai.stop(id).await.unwrap() {
+                        said.retain(|said| back.content != [Content::Text { text: said.clone() }]);
+                    }
+                }
+                7 if chat % 2 == 0 => {
+                    let details = ai.conversation(id).await.unwrap();
+                    let own = details.entries.iter().filter(|entry| matches!(entry.body, EntryBody::Person { .. }));
+                    let own: Vec<Uuid> = own.map(|entry| entry.id).collect();
+                    if let Some(replaced) = own.get(dice.roll(own.len().max(1))) {
+                        let words = format!("This is chat {chat}, once more. {words}");
+                        // It can have been replaced a moment ago.
+                        is_changed |=
+                            ai.send(id, &NewMessage { replaces: Some(*replaced), ..text(words) }).await.is_ok();
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut answered = 0;
+        let is_over = async {
+            loop {
+                let details = ai.conversation(id).await.unwrap();
+                match details.conversation.state {
+                    ConversationState::Idle if details.queued.is_empty() => return details,
+                    // Too many bad answers in a row, which people can do something about.
+                    ConversationState::Failed => ai.go_on(id).await.unwrap(),
+                    ConversationState::Waiting => {
+                        for call in details.calls.iter().filter(|call| call.waits_for.is_some()) {
+                            answered += 1;
+                            let _ = ai.answer(call.id, &Answer::Text { text: "Blue".into() }).await;
+                        }
+                    }
+                    _ => {}
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        let Ok(details) = tokio::time::timeout(3 * PATIENCE, is_over).await else {
+            panic!("chat {chat} never ends: {:#?}", ai.conversation(id).await.unwrap());
+        };
+        if !is_changed {
+            let heard = details.entries.iter().filter_map(|entry| match &entry.body {
+                EntryBody::Person { content } => Some(content.clone()),
+                _ => None,
+            });
+            let mut heard: Vec<String> = heard
+                .flatten()
+                .filter_map(|content| if let Content::Text { text } = content { Some(text) } else { None })
+                .collect();
+            heard.sort();
+            said.sort();
+            assert_eq!(heard, said, "chat {chat}: {details:#?}");
+        }
+        (chat, is_changed, details.entries.len(), answered)
+    });
+    let chats = futures::future::join_all(chats).await;
+    println!("seed {seed}: {chats:?}");
+    let seen: Vec<Seen> = model.seen.lock().iter().cloned().map(Seen).collect();
+    for seen in &seen {
+        if let Some(wrong) = is_wrong_with(seen.messages()) {
+            panic!("a request that no provider accepts, {wrong}: {:#?}", seen.messages());
+        }
+    }
+    // What a step says that it did has happened, and only once.
+    let rows: Vec<String> = sqlx::query_scalar("select name from entities where kind = 'thing' order by name")
+        .fetch_all(&mut hub.home().await)
+        .await
+        .unwrap();
+    let mut once = rows.clone();
+    once.dedup();
+    assert_eq!(rows, once);
+    let mut done = HashSet::new();
+    for seen in &seen {
+        let results = seen.messages().iter().filter(|message| message["role"] == "tool");
+        let worked = results.filter(|result| Seen::text(result).contains("1 row"));
+        let worked: HashSet<&str> = worked.map(|result| result["tool_call_id"].as_str().unwrap()).collect();
+        for call in seen.messages().iter().filter_map(|message| message["tool_calls"].as_array()).flatten() {
+            if worked.contains(call["id"].as_str().unwrap()) {
+                let input = call["function"]["arguments"].as_str().unwrap();
+                done.insert(format!("Row {}.", input.split("'Row ").nth(1).unwrap().split('.').next().unwrap()));
+            }
+        }
+    }
+    let there: HashSet<String> = rows.into_iter().collect();
+    println!("{} requests, {} rows, of which {} were reported", seen.len(), there.len(), done.len());
+    assert!(done.is_subset(&there), "{:?}", done.difference(&there));
     hub.running.stop().await.unwrap();
 }

@@ -24,7 +24,7 @@ pub(crate) const GAP: Pixels = px(8.);
 /// Between those that share one ground.
 const IN_GROUP: Pixels = px(1.);
 /// A field to search in is no narrower than this, so that what it says can be read. With less room it is a button.
-const LEAST_TO_SEARCH: Pixels = px(196.);
+const LEAST_TO_SEARCH: Pixels = px(184.);
 /// The line between the parts of a group.
 const LINE: Pixels = px(1.);
 

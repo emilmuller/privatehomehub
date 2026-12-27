@@ -121,8 +121,8 @@ impl Explorer {
                         .on_drop(cx.listener(move |this, dragged: &DraggedFiles, window, cx| {
                             this.drop_on(dragged, target, window, cx);
                         }))
-                        .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
-                            this.bring(paths.paths().to_vec(), target, cx);
+                        .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                            this.bring(paths.paths().to_vec(), target, window, cx);
                         }))
                 })
                 .child(div().flex_none().child(icon))

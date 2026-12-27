@@ -208,7 +208,7 @@ pub fn names_photos(words: &str) -> bool {
 
 /// Whether somebody asks something, also without a question mark. The words are those of the languages that the hub reads
 /// dates in, because only there "What's on on Friday" could pass for something to add.
-fn is_question(words: &str) -> bool {
+pub(crate) fn is_question(words: &str) -> bool {
     const BEGIN: [&str; 27] = [
         "what", "when", "where", "who", "why", "how", "which", "is", "are", "do", "does", "did", "find", "search",
         "hva", "når", "hvor", "hvem", "hvorfor", "hvordan", "hvilken", "hvilke", "hvilket", "er", "har", "finn", "søk",

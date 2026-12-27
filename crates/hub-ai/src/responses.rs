@@ -9,6 +9,7 @@ use crate::{
     http::Http,
     lookup::text,
     types::{parse_input, plain_schema},
+    wants::{Wants, begin},
 };
 
 pub async fn reply(
@@ -17,7 +18,7 @@ pub async fn reply(
     request: &Request<'_>,
     mut on_piece: impl FnMut(Piece),
 ) -> Result<Reply> {
-    let mut events = http.events(&model.endpoint, "/responses", &body(model, request)).await?;
+    let mut events = begin(http, model, "/responses", &|wants| body(model, request, wants)).await?;
     // The finished message repeats all of them, but not every compatible server fills it in.
     let mut items = Vec::new();
     while let Some(event) = events.next().await {
@@ -156,7 +157,7 @@ fn texts(list: &Value) -> String {
     texts.collect::<Vec<_>>().join("\n\n").trim().into()
 }
 
-fn body(model: &Model, request: &Request<'_>) -> Value {
+fn body(model: &Model, request: &Request<'_>, wants: Wants) -> Value {
     let mut tools: Vec<_> = request
         .known_tools()
         .map(|tool| {
@@ -181,8 +182,10 @@ fn body(model: &Model, request: &Request<'_>) -> Value {
         "stream": true,
         // The hub keeps the conversation itself, OpenAI should not.
         "store": false,
-        "reasoning": { "effort": model.effort.name(), "summary": "auto" },
     });
+    if let Some(effort) = wants.effort(model) {
+        body["reasoning"] = json!({ "effort": effort, "summary": "auto" });
+    }
     if !model.endpoint.plan {
         // https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations
         body["max_output_tokens"] = json!(request.longest(model));
@@ -224,7 +227,7 @@ fn items(model: &Model, message: &Message) -> Vec<Value> {
                         "type": "function_call",
                         "call_id": call.id,
                         "name": call.name,
-                        "arguments": call.input.to_string(),
+                        "arguments": call.written_input().to_string(),
                     })
                 }));
                 items

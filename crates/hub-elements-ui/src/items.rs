@@ -13,7 +13,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, HomeTile, Icon, LEAST_FACE, LineAbove, Nearby, OnGlass, Reachable, Scrolls,
-    Style, StyledText, Tick, glass, high, in_order, page_width, up_and_down, wide,
+    Style, StyledText, Tick, glass, high, in_order, page_width, region, up_and_down, wide,
 };
 use serde_json::{Map, Value};
 
@@ -86,6 +86,12 @@ fn keys(items: &[Item], path: &str) -> Vec<String> {
     keys.collect()
 }
 
+/// Such as `Tomorrow at 09:00`.
+fn words_of(tag: &Tag) -> String {
+    let time = tag.time.map(|time| region().time(time));
+    time.map_or(tag.text.clone(), |time| format!("{} at {time}", tag.text))
+}
+
 impl Draw<'_, '_, '_> {
     /// The words that stand out in a line. Those that lead somewhere have a light of their own under the pointer. The
     /// others are only words in a list, as due dates on a Mac are, and labels on a board.
@@ -106,7 +112,8 @@ impl Draw<'_, '_, '_> {
             None => (c.subtle_hover, c.selected, c.text_secondary),
         };
         let sign = tag.icon.as_deref().map(|name| icon(name).size(px(13.)).text_color(text));
-        let words = div().min_w_0().truncate().child(tag.text.clone());
+        let said = words_of(tag);
+        let words = div().min_w_0().truncate().child(said.clone());
         let shape = div()
             .id(SharedString::from(id.to_owned()))
             .flex()
@@ -124,7 +131,7 @@ impl Draw<'_, '_, '_> {
         let Some(press) = tag.press.clone() else { return shape.into_any_element() };
         shape
             .role(Role::Link)
-            .aria_label(tag.text.clone())
+            .aria_label(said)
             .cursor_pointer()
             .hover(move |this| this.bg(lit))
             .reachable(self.cx)
@@ -185,7 +192,7 @@ impl Draw<'_, '_, '_> {
         let tags = item.tags.iter().filter(|_| !is_narrow && !done).map(|tag| {
             let color = tag.color.filter(|color| *color != Color::Gray);
             let color = color.map_or(c.text_secondary, |color| ink(color, &style));
-            div().flex_none().max_w(px(120.)).truncate().text_caption(&style).text_color(color).child(tag.text.clone())
+            div().flex_none().max_w(px(120.)).truncate().text_caption(&style).text_color(color).child(words_of(tag))
         });
         let end = item.end.clone().map(|end| {
             div().flex_none().max_w(px(120.)).truncate().text_caption(&style).text_color(c.text_secondary).child(end)

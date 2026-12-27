@@ -13,7 +13,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         Audience, ChangeFile, Destination, File, FileKind, NewAlbum, NewFolder, NewUpload, PreviewSize, ProblemCode,
-        Replaces, UploadState,
+        Replaces, SameName, UploadState,
         activity::{By, Filter, Item as ActivityItem},
         calendar::*,
         homes::{ALBUMS, Access, FILES, OtherHome, Received, SCREENS},
@@ -429,6 +429,7 @@ async fn a_folder_of_one_home_is_open_to_another() {
             replaces: Some(Replaces { file: file.id, content: was.into() }),
             history: None,
             unsorted: false,
+            same_name: SameName::Both,
         };
         let mut file = tempfile::tempfile().unwrap();
         std::io::Write::write_all(&mut file, content).unwrap();

@@ -215,7 +215,7 @@ fn model(arguments: &Arguments) -> anyhow::Result<Model> {
     };
     let protocol = if arguments.address.is_some() { Protocol::OpenAiChat } else { Protocol::Claude };
     Ok(Model {
-        endpoint: Endpoint { protocol, base_url: arguments.address.clone(), api_key, plan: false },
+        endpoint: Endpoint { protocol, base_url: arguments.address.clone(), api_key, plan: false, passes_on: false },
         name: arguments.model.clone(),
         context_window: 200_000,
         max_output: 16_000,
@@ -294,7 +294,14 @@ fn known() -> Known {
             calendar("Personal", "", Audience::Private),
         ],
         lists: [("Tasks", Audience::Private), ("Chores", Audience::Home)]
-            .map(|(name, audience)| TaskList { id: Uuid::now_v7(), name: name.into(), kind: ListKind::Tasks, audience })
+            .map(|(name, audience)| TaskList {
+                id: Uuid::now_v7(),
+                name: name.into(),
+                kind: ListKind::Tasks,
+                audience,
+                page: None,
+                words: vec![],
+            })
             .into(),
         organizations: vec![],
         is_email: false,

@@ -28,9 +28,8 @@ pub use device::{Device, HubHere, Leaves, Offers, Run, Update, UpdateIsHere, is 
 pub use hub_details::hub_details;
 pub use settings::{Settings, open_profile};
 
-/// Everything here works after this. `device` is where the program runs.
-pub fn init(device: Device, cx: &mut App) {
-    device::is(device);
+/// Everything here works after this. The program has said where it runs before, see [`is_on`].
+pub fn init(cx: &mut App) {
     cx.set_global(UpdateIsHere::default());
     leads::init(cx);
     hub_find_ui::init(cx);
