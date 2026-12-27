@@ -1000,28 +1000,39 @@ impl Render for FormView {
             let doing = self.doing_in_a_line(cx);
             let fields = fields.into_iter().zip(&self.fields).enumerate();
             let fields = fields.filter(|(index, _)| self.is_in_a_line(*index, window, cx));
-            // A day and where it goes take more room than a word or two, and a time takes the least. So all of them can be
-            // read in a narrow window as well.
+            // What each needs to be read. A day and where it goes take more room than a word or two, and a time takes the
+            // least.
             let share = |entry: &Entry| match entry {
                 Entry::Date(_) => 136.,
                 Entry::Choice(_) => 142.,
                 Entry::Line(_) => 84.,
-                _ => 102.,
+                _ => 112.,
             };
             let mut fields = fields.map(|(_, (field, entry))| (field, share(entry))).collect::<Vec<_>>().into_iter();
             let name = fields.next().map(|(name, _)| name);
             // Where there is no room for all of it in one line, the name gets one of its own.
             let count = fields.len() as f32;
-            let others =
-                div()
-                    .flex()
-                    .when(count > 0., |this| this.flex_1().flex_basis(px(160. * count + 80.)).min_w_0())
-                    .items_center()
-                    .gap(px(10.))
-                    .children(fields.map(|(field, share)| {
-                        div().flex_1().flex_grow(share).flex_basis(px(share)).min_w_0().child(field)
-                    }))
-                    .child(self.button(cx).large().needs(is_empty.then_some("Enter what you want to add")));
+            // The others share a line as long as they can be read. Then the last one goes below, with the button.
+            let part = |share: f32| div().flex_1().flex_grow(share).flex_basis(px(share)).min_w_0();
+            let button = self.button(cx).large().needs(is_empty.then_some("Enter what you want to add"));
+            let last = fields.next_back();
+            let others = div()
+                .flex()
+                .flex_wrap()
+                .when(count > 0., |this| this.flex_1().flex_basis(px(160. * count + 80.)).min_w_0())
+                .items_center()
+                .gap(px(10.))
+                .children(fields.map(|(field, share)| part(share).child(field)))
+                .child(match last {
+                    Some((field, share)) => part(share)
+                        .flex_basis(px(share + 80.))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(div().flex_1().min_w_0().child(field))
+                        .child(button),
+                    None => div().child(button),
+                });
             return div()
                 .flex()
                 .flex_col()
