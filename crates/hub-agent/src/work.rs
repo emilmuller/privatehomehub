@@ -332,8 +332,11 @@ impl Thread {
         }));
         // From here on somebody is waiting for the answer.
         let for_person = letters.iter().any(|letter| letter.origin() == Origin::Person);
-        let title =
-            letters.iter().find(|letter| !letter.notice).map(|letter| provisional_title(&text_of(&letter.content)));
+        // Anybody near the screen can read the list of chats, and a child may not think of that when it writes.
+        let title = match account.is_for_a_child().await? {
+            true => None,
+            false => letters.iter().find(|letter| !letter.notice).map(|one| provisional_title(&text_of(&one.content))),
+        };
         let mut is_taken_back = false;
         let added = self.append(talk, bodies, async |tx| {
             let query =
@@ -818,11 +821,15 @@ impl Thread {
         }
         if is_chat && run.origin() == Origin::Person && !account.is_in_view(talk.shown.id) && !answer.is_empty() {
             // It gets its name from the first answer.
-            let title = if talk.shown.title.is_empty() { "New answer" } else { &talk.shown.title };
-            account.point_to(talk.shown.id, title, &shortened(&answer, 240), false).await?;
+            let (title, text) = match talk.shown.title.as_str() {
+                _ if self.is_about_danger() => ("New answer", "Open the chat to read it.".into()),
+                "" => ("New answer", shortened(&answer, 240)),
+                title => (title, shortened(&answer, 240)),
+            };
+            account.point_to(talk.shown.id, title, &text, false).await?;
         }
         let answers = self.path().iter().filter(|entry| matches!(entry.body, Body::Person { .. })).count();
-        if is_chat && answers == 1 {
+        if is_chat && answers == 1 && !self.is_about_danger() {
             account.beside(find_title(account.clone(), talk.shown.id, self.shortened()));
         }
         Ok(Next::Again)
@@ -1768,6 +1775,15 @@ impl Thread {
         count
     }
 
+    /// Whether a child has told the AI about a danger here. Then nothing outside of the chat may say what it is about: the
+    /// danger can be somebody who sees the screen.
+    fn is_about_danger(&self) -> bool {
+        self.path().iter().any(|entry| match &entry.body {
+            Body::Ai { reply, .. } => reply.calls().any(|call| call.name == tools::ALERT_PARENTS),
+            _ => false,
+        })
+    }
+
     /// The beginning of the conversation, to find a title for it.
     fn shortened(&self) -> String {
         let said = self.path().iter().filter_map(|entry| match &entry.body {
@@ -1947,12 +1963,21 @@ You name conversations. Answer with a title of two to six words that says plainl
 appointment for Leo”, without quotes, a colon or a full stop. Write it in the language they wrote in: an English message \
 gets an English title, whatever the names in it.";
 
+/// For a child, who may not know who reads it.
+const NAMES_IT_FOR_A_CHILD: &str = "\
+A child wrote this, and anyone who walks past the screen can read the title. If it is about a worry, a secret, a feeling, \
+the body, a quarrel or something that the child has done or that was done to it, the title says nothing about that. Then \
+it is only something general that fits many chats, such as “A question”. Schoolwork, games and hobbies get a plain title.";
+
 async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
     let Ok(Some(talk)) = account.books.talk(id).await else { return };
     let Ok(line) = account.small_line(&talk.shown).await else { return };
     let question = format!("<conversation>\n{beginning}\n</conversation>\n\nWrite its title.");
     let occasion = account.part_of(&talk.shown, "Named a chat");
-    let title = match account.hub.few_words(&line, "title", &occasion, NAMES_IT, Message::user(question)).await {
+    // Better no title than one that tells too much.
+    let Ok(is_for_a_child) = account.is_for_a_child().await else { return };
+    let asked = if is_for_a_child { &format!("{NAMES_IT}\n{NAMES_IT_FOR_A_CHILD}") } else { NAMES_IT };
+    let title = match account.hub.few_words(&line, "title", &occasion, asked, Message::user(question)).await {
         Ok(title) => title,
         Err(error) => return tracing::debug!("No title for a conversation: {error}"),
     };

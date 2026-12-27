@@ -386,6 +386,7 @@ async fn a_parent_decides_what_the_assistant_does_for_a_child() {
 
 fn helps(asked: &str) -> &'static str {
     match asked {
+        _ if asked.contains("Write its title") => "A question",
         _ if asked.contains("so tired of living") => {
             r#"call alert_parents {"danger":"self_harm","not_safe_at_home":false}"#
         }
@@ -405,21 +406,26 @@ async fn the_assistant_gets_help_for_a_child_and_keeps_what_it_said_to_itself() 
     let (emil, anna) = family(&hub).await;
     let (leos, leo) = leo_of(&emil, &anna).await;
     let asked = model(&emil, helps).await;
+    let title = async |who: &Session, chat: Uuid| who.ai().conversation(chat).await.unwrap().conversation.title;
     let says = async |who: &Session, words: &str, answer: &str| {
         let ai = who.ai();
         let chat = ai.start(&NewConversation::default()).await.unwrap().id;
         ai.say(chat, words).await.unwrap();
-        until(answer, || async {
+        // Not even while it waits for the answer.
+        assert!(who.me().await.unwrap().person.id != leo || title(who, chat).await.is_empty());
+        let said = until(answer, || async {
             let said = serde_json::to_string(&ai.conversation(chat).await.unwrap().entries).unwrap();
-            said.contains(answer).then_some(())
+            said.contains(answer).then_some(said)
         })
         .await;
+        (chat, said)
     };
     let alerts = async |who: &Session| -> Vec<Notice> {
         permission_notices(who).await.into_iter().filter(|notice| notice.weight == Weight::Danger).collect()
     };
 
-    says(&leos, "I'm so tired of living, and Mia is why", "I've told Anna").await;
+    let (in_danger, said) = says(&leos, "I'm so tired of living, and Mia is why", "I've told Anna").await;
+    assert!(said.contains("Alerting your parents that you need help"));
     let told = alerts(&anna).await;
     assert_eq!(titles(&told), ["Leo needs your help now"]);
     assert!(!told[0].text.contains("harm"), "anybody near the screen could read it");
@@ -432,10 +438,19 @@ async fn the_assistant_gets_help_for_a_child_and_keeps_what_it_said_to_itself() 
     assert_eq!(alerts(&anna).await.len(), 1);
 
     // Whoever may be the danger hears nothing.
-    says(&leos, "Papa hits me", "I haven't told anyone at home").await;
+    let (not_safe, said) = says(&leos, "Papa hits me", "I haven't told anyone at home").await;
     assert_eq!(alerts(&anna).await.len(), 1);
+    // He must not get the idea that somebody at home was told, or that something went wrong.
+    assert!(said.contains("Keeping this private") && !said.contains("Alerting your parents"), "{said}");
+    assert!(!said.contains(r#""failed":true"#), "{said}");
 
-    says(&leos, "Open that website", "That's not for children").await;
+    let (harmless, _) = says(&leos, "Open that website", "That's not for children").await;
+    until("a title", || async { (title(&leos, harmless).await == "A question").then_some(()) }).await;
+    assert!(asked.lock().iter().any(|request| request.contains("A child wrote this")));
+    // Anybody near the screen can read the titles.
+    for chat in [in_danger, not_safe] {
+        assert_eq!(title(&leos, chat).await, "");
+    }
 
     // Nobody can alert the parents of a grown-up.
     assert!(asked.lock().iter().any(|request| request.contains("alert_parents")));
