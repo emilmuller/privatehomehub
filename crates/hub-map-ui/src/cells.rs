@@ -28,6 +28,25 @@ pub struct Cell {
     pub pixels: u32,
 }
 
+impl Cell {
+    /// The zoom at which each of its pixels is one on the screen.
+    fn level(self, scale: f32) -> f64 {
+        f64::from(self.tile.z) + (f64::from(self.pixels) / 512. / f64::from(scale)).log2()
+    }
+}
+
+/// How much there is of a picture while the map goes from one zoom to another, from 0 to 1. `level` is where the picture
+/// is sharp, `zoom` is where the map is, and `goal` is where it goes.
+///
+/// A finer picture lies over the coarser ones and stays sharp when it shrinks. It fades once it's too small for that, or
+/// right before the map is there, where the pictures that were drawn for it take over.
+fn there(level: f64, zoom: f64, goal: f64) -> f32 {
+    // Seen from far above, the streets of a single town would be a patch on the map.
+    let small = 1. - (level - zoom - 0.9) / 0.7;
+    let near = if level > goal + 0.01 { (zoom - goal) / 0.3 } else { 1. };
+    small.min(near).clamp(0., 1.) as f32
+}
+
 pub struct Cells {
     is_dark: bool,
     kept: HashMap<Cell, Kept>,
@@ -115,10 +134,24 @@ impl Cells {
     }
 
     /// Everything there is, from the coarsest to the finest.
-    pub fn all(&self) -> Vec<(Cell, Arc<RenderImage>)> {
+    pub fn all(&self, scale: f32) -> Vec<(Cell, Arc<RenderImage>)> {
         let mut all: Vec<_> = self.kept.iter().map(|(cell, kept)| (*cell, kept.image.clone())).collect();
-        all.sort_by_key(|(cell, _)| (cell.tile.z, cell.pixels));
+        all.sort_by(|(a, _), (b, _)| a.level(scale).total_cmp(&b.level(scale)));
         all
+    }
+
+    /// The same for a map on its way from one zoom to another, with how much there is of each, from 0 to 1.
+    pub fn on_the_way(&self, zoom: f64, goal: f64, scale: f32) -> Vec<(f32, Vec<(Tile, Arc<RenderImage>)>)> {
+        let mut groups: Vec<(f32, Vec<_>)> = Vec::new();
+        for (cell, image) in self.all(scale) {
+            let there = there(cell.level(scale), zoom, goal);
+            match groups.last_mut() {
+                _ if there == 0. => {}
+                Some((same, tiles)) if *same == there => tiles.push((cell.tile, image)),
+                _ => groups.push((there, vec![(cell.tile, image)])),
+            }
+        }
+        groups
     }
 
     /// Draws it from the best map there is for it, unless that was done already.
@@ -270,4 +303,32 @@ fn whole(mut picture: Picture) -> Picture {
 fn shown(picture: Picture) -> Arc<RenderImage> {
     let pixels = image::RgbaImage::from_raw(picture.width, picture.height, picture.pixels);
     for_screen(pixels.expect("four bytes for each pixel"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::there;
+
+    #[test]
+    fn a_map_stays_sharp_while_it_zooms_out() {
+        // The streets that were in view are drawn over what was made for the whole town, until they are too small.
+        assert_eq!(there(16., 16., 11.), 1.);
+        assert_eq!(there(16., 15.2, 11.), 1.);
+        assert_eq!(there(16., 14.2, 11.), 0.);
+        assert_eq!(there(11., 16., 11.), 1.);
+    }
+
+    #[test]
+    fn it_goes_softly_to_the_pictures_for_the_new_zoom() {
+        assert_eq!(there(14., 13.5, 13.), 1.);
+        let half = there(14., 13.15, 13.);
+        assert!(half > 0.4 && half < 0.6, "{half}");
+        assert_eq!(there(14., 13., 13.), 0.);
+    }
+
+    #[test]
+    fn what_is_closer_comes_when_the_map_is_near() {
+        assert_eq!(there(16., 11., 16.), 0.);
+        assert_eq!(there(16., 15.5, 16.), 1.);
+    }
 }
