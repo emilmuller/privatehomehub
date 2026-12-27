@@ -1,0 +1,118 @@
+--- started
+972 1920x48 at 0,1032 [Shell_TrayWnd] 
+1012 776x640 at 572,181 [GpuiFast::Window] Private Home Hub   <- in front
+972 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+1012 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+1012 362x172 at 1548,200 [GpuiFast::Window] Weather
+1012 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+1012 362x172 at 1548,564 [GpuiFast::Window] For you
+1724 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+972 1920x1080 at 0,0 [Progman] Program Manager
+--- people open
+972 1920x48 at 0,1032 [Shell_TrayWnd] 
+1012 1096x788 at 0,244 [GpuiFast::Window] People   <- in front
+1012 776x640 at 572,181 [GpuiFast::Window] Private Home Hub
+972 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+1724 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+1012 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+1012 362x172 at 1548,200 [GpuiFast::Window] Weather
+1012 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+1012 362x172 at 1548,564 [GpuiFast::Window] For you
+972 1920x1080 at 0,0 [Progman] Program Manager
+--- what the page says
+[People]
+TitleBar "People" at 8,252 1080x23
+MenuBar "System Menu Bar" at 8,252 22x22
+MenuItem "System" at 8,252 22x22
+Button "Menu" at 21,255 30x30
+Button "Hide sidebar" at 184,252 36x36
+ListItem "Everyone" at 16,296 204x32
+ListItem "Alice Berg" at 16,329 204x32
+ListItem "Bob Berg" at 16,362 204x32
+ListItem "Emma Berg" at 16,395 204x32
+ListItem "Leo Berg" at 16,428 204x32
+ListItem "Rose Hill" at 16,461 204x32
+ListItem "Other people" at 16,494 204x32
+ListItem "Organizations" at 16,527 204x32
+ListItem "Family" at 16,597 204x32
+ListItem "Parents" at 16,630 204x32
+ListItem "Rose's birthday" at 16,663 204x32
+ListItem "Summer house" at 16,696 204x32
+ListItem "New group" at 16,729 204x32
+ListItem "Connect a home" at 16,799 204x32
+Hyperlink "Alice Berg" at 250,322 358x64
+Button "Message Alice" at 614,339 30x30
+Hyperlink "Wrap the presents. Tomorrow" at 250,388 400x36
+Image "Visible to: Everyone at home" at 625,399 13x13
+Hyperlink "Team meeting. Tomorrow 9:30 am" at 250,424 400x36
+Image "Visible to: Everyone at home" at 625,435 13x13
+Hyperlink "Bob Berg" at 666,322 400x64
+Hyperlink "Get the sledges from the cellar. Today" at 666,388 400x36
+Image "Visible to: Private" at 1041,399 13x13
+Hyperlink "Run. Tomorrow 7 am" at 666,424 400x36
+Image "Visible to: Private" at 1041,435 13x13
+Hyperlink "Emma Berg" at 250,484 358x64
+Button "Message Emma" at 614,501 30x30
+Hyperlink "Piano lesson with Emma. Tomorrow 4 pm" at 250,550 400x36
+Image "Visible to: Everyone at home" at 625,561 13x13
+Hyperlink "Swimming with Emma. Tuesday 5 pm" at 250,586 400x36
+Image "Visible to: Everyone at home" at 625,597 13x13
+Hyperlink "Leo Berg" at 666,484 310x64
+Hyperlink "Take out the bins. Today" at 666,550 400x36
+Image "Visible to: Everyone at home" at 1041,561 13x13
+Hyperlink "Playdate with Leo. 2 pm" at 666,586 400x36
+Image "Visible to: Everyone at home" at 1041,597 13x13
+Hyperlink "Rose Hill" at 250,646 358x64
+Button "Message Rose" at 614,663 30x30
+Hyperlink "Coffee with Bob. Tuesday 3 pm" at 250,712 400x36
+Image "Visible to: Everyone at home" at 625,723 13x13
+Hyperlink "Lunch. 3 January" at 250,748 400x36
+Image "Visible to: Everyone at home" at 625,759 13x13
+Hyperlink "Dr. Ingrid Moe" at 252,846 238x54
+Image "Visible to: Everyone at home" at 490,866 13x13
+Hyperlink "Erik Lund" at 529,846 239x54
+Image "Visible to: Private" at 768,866 13x13
+Hyperlink "Hanne Dahl" at 807,846 238x54
+Image "Visible to: Everyone at home" at 1045,866 13x13
+Hyperlink "Maja Strand" at 252,920 238x54
+Image "Visible to: Private" at 490,940 13x13
+Hyperlink "Nora" at 529,920 239x54
+Image "Visible to: Everyone at home" at 768,940 13x13
+Hyperlink "Selma Vik" at 807,920 238x54
+Image "Visible to: Everyone at home" at 1045,940 13x13
+Hyperlink "Nordvang Medical Center" at 252,1034 238x54
+Image "Visible to: Everyone at home" at 490,1054 13x13
+Hyperlink "Nordvang School" at 529,1034 239x54
+Image "Visible to: Everyone at home" at 768,1054 13x13
+Hyperlink "Vestby Plumbing" at 807,1034 238x54
+Image "Visible to: Everyone at home" at 1045,1054 13x13
+Button "New group" at 943,1146 125x30
+Hyperlink "Open Family" at 248,1186 404x76
+Hyperlink "Open Parents" at 664,1186 404x76
+Hyperlink "Open Rose's birthday" at 248,1274 404x76
+Hyperlink "Open Summer house" at 664,1274 404x76
+Hyperlink "Emma turns 15 on Saturday 9 January" at 271,1457 42x61
+Hyperlink "Bob turns 41 on Sunday 14 March" at 404,1457 42x61
+Hyperlink "Leo turns 9 on Sunday 30 May" at 537,1457 42x61
+Hyperlink "Alice turns 39 on Monday 2 August" at 737,1457 42x61
+Hyperlink "Rose turns 70 on Tuesday 23 November" at 936,1457 42x61
+Button "Add" at 855,252 85x36
+Button "Minimize" at 950,244 46x52
+Button "Maximize" at 996,244 46x52
+Button "Close" at 1042,244 46x52
+
+--- log
+[2m2026-12-27T01:45:27.182425Z[0m [32m INFO[0m [2mgpui_platform_windows::direct_write[0m[2m:[0m Use Segoe UI as UI font.
+[2m2026-12-27T01:45:27.298684Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Using GPU: Microsoft Basic Render Driver
+[2m2026-12-27T01:45:27.400302Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Created device with Direct3D 11.1 feature level.
+[2m2026-12-27T01:45:27.423505Z[0m [33m WARN[0m [2mgpui::fast::text[0m[2m:[0m failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: Failed to select font: Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }
+[2m2026-12-27T01:45:29.426847Z[0m [33m WARN[0m [2mhub_video::windows::gpu[0m[2m:[0m The graphics card cannot work with video, the processor has to: No such interface supported (0x80004002)
+[2m2026-12-27T01:45:29.433291Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
+[2m2026-12-27T01:46:04.381791Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T01:46:04.389991Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(45v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-27T01:46:04.642728Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T01:46:04.655123Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T01:46:04.656365Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T01:46:04.657556Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T01:46:04.658864Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+--- errors
