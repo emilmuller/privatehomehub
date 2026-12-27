@@ -29,7 +29,7 @@ use crate::{
     style::wide,
     taskbar::share_taskbar_group,
     turn::Arrival,
-    window::{close_button, number_of, set_size},
+    window::{CAN_RISE, close_button, number_of, set_size_and_rise},
     window_icon::share_icon,
     window_options,
 };
@@ -101,7 +101,10 @@ struct Open(Vec<AnyWindowHandle>, HashMap<SharedString, AnyWindowHandle>);
 impl Global for Open {}
 
 #[derive(Clone, PartialEq)]
-struct InDialog;
+struct InDialog {
+    /// Nobody sees it yet, so it can still go to where there is room for all of it.
+    can_rise: bool,
+}
 
 /// Whether this is drawn in a dialog or an alert, for something that looks different there.
 pub(crate) fn is_in_dialog(window: &Window) -> bool {
@@ -447,13 +450,18 @@ impl DialogWindow {
     }
 }
 
-/// How high it can get. It stays where it is, so it only grows as far as the screen goes below it. Somebody who has moved it
-/// further down keeps what they saw.
-fn most(window: &Window, cx: &App) -> Pixels {
+/// How high it can get. It stays where it is once somebody sees it, so it only grows as far as the screen goes below it.
+/// Somebody who has moved it further down keeps what they saw.
+fn most(can_rise: bool, window: &Window, cx: &App) -> Pixels {
     let Some(display) = window.display(cx) else { return px(720.) };
-    let screen = display.visible_bounds();
-    let below = screen.bottom() - px(8.) - window.bounds().top();
-    below.max(window.viewport_size().height).min(screen.size.height - px(32.))
+    let whole = display.visible_bounds().size.height - px(32.);
+    if can_rise { whole } else { below(window, cx).max(window.viewport_size().height).min(whole) }
+}
+
+/// How high it can get where it is.
+fn below(window: &Window, cx: &App) -> Pixels {
+    let bottom = window.display(cx).map(|display| display.visible_bounds().bottom());
+    bottom.map_or(px(720.), |bottom| bottom - px(8.) - window.bounds().top())
 }
 
 impl Render for DialogWindow {
@@ -462,7 +470,8 @@ impl Render for DialogWindow {
         let title = self.title.clone();
         // Other windows are none of its business.
         take_to_come();
-        let most = most(window, cx);
+        let can_rise = CAN_RISE && !self.is_shown.get();
+        let most = most(can_rise, window, cx);
         let (has_arrived, is_shown) = (self.has_arrived, self.is_shown.clone());
         // Tells how high everything is, and makes the window fit.
         let measure = canvas(
@@ -480,7 +489,10 @@ impl Render for DialogWindow {
                     let heights = &mut cx.default_global::<Heights>().0;
                     let height = heights.entry(title).or_insert(Height { now: wanted, most: wanted });
                     *height = Height { now: wanted, most: height.most.max(wanted) };
-                    window.defer(cx, move |window, cx| set_size(size(now.width, wanted), window, cx));
+                    window.defer(cx, move |window, cx| {
+                        let up = if can_rise { wanted - below(window, cx) } else { px(0.) };
+                        set_size_and_rise(size(now.width, wanted), up.max(px(0.)), window, cx);
+                    });
                 }
                 if !is_shown.replace(true) {
                     window.defer(cx, |window, _| window.activate_window());
@@ -513,7 +525,7 @@ impl Render for DialogWindow {
                     close_button(window, cx).map(|button| div().absolute().top_0().right_0().h_full().child(button)),
                 )
         });
-        let content = div().relative().child(Says(InDialog, self.view.clone().into_any_element()));
+        let content = div().relative().child(Says(InDialog { can_rise }, self.view.clone().into_any_element()));
         let content = match self.look {
             Look::Question => content.p(px(17.)),
             Look::Dialog | Look::Beside => content.px(SIDE).pt(px(8.)).pb(px(20.)),
@@ -553,7 +565,8 @@ pub const AROUND_DIALOG: Pixels = px(170.);
 
 /// How much room there is for what a dialog asks: as wide as it is, and as high as the screen lets it grow.
 pub fn dialog_room(window: &Window, cx: &App) -> Size<Pixels> {
-    let height = most(window, cx) - AROUND_DIALOG;
+    let can_rise = window.surroundings::<InDialog>().is_some_and(|dialog| dialog.can_rise);
+    let height = most(can_rise, window, cx) - AROUND_DIALOG;
     let line = if HAS_LINE { px(1.) } else { px(0.) };
     size(window.viewport_size().width - (SIDE + line) * 2., height)
 }

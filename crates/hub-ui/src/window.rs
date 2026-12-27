@@ -206,27 +206,38 @@ pub fn keep_on_top(on_top: bool, window: &Window) {
 /// Gives a window another size, and leaves it where it is among the others. `Window::resize` brings it to the front on
 /// Windows, and so takes the keyboard from what somebody has just opened.
 pub fn set_size(size: Size<Pixels>, window: &mut Window, cx: &App) {
+    set_size_and_rise(size, px(0.), window, cx);
+}
+
+/// Whether the app can say where a window goes that is there already.
+pub(crate) const CAN_RISE: bool = cfg!(target_os = "windows");
+
+/// The same, and moves it up by so much, where the system lets it. See [`CAN_RISE`].
+pub(crate) fn set_size_and_rise(size: Size<Pixels>, up: Pixels, window: &mut Window, cx: &App) {
     #[cfg(target_os = "windows")]
     {
         use windows::Win32::{
             Foundation::RECT,
             UI::WindowsAndMessaging::{
-                GetClientRect, GetWindowRect, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowPos,
+                GetClientRect, GetWindowRect, SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+                SWP_NOZORDER, SetWindowPos,
             },
         };
         let Some(handle) = native(window) else { return };
         let inside = size.to_device_pixels(window.scale_factor());
+        let up = (f32::from(up) * window.scale_factor()).ceil() as i32;
         // It tells the app about its new size at once, which is busy with this window until then.
         cx.spawn(async move |_| {
             let (mut around, mut within) = (RECT::default(), RECT::default());
-            // SAFETY: it reads and changes only the size of a window. If that has closed by now, Windows says so.
+            // SAFETY: it reads and changes only the size and the place of a window. If that has closed by now, Windows says so.
             #[allow(unsafe_code)]
             let done = unsafe {
                 GetWindowRect(handle, &mut around).and_then(|()| GetClientRect(handle, &mut within)).and_then(|()| {
                     let width = inside.width.0 + (around.right - around.left) - (within.right - within.left);
                     let height = inside.height.0 + (around.bottom - around.top) - (within.bottom - within.top);
-                    let keep = SWP_NOMOVE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
-                    SetWindowPos(handle, None, 0, 0, width, height, keep)
+                    let stays = if up > 0 { SET_WINDOW_POS_FLAGS(0) } else { SWP_NOMOVE };
+                    let keep = stays | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
+                    SetWindowPos(handle, None, around.left, around.top - up, width, height, keep)
                 })
             };
             if let Err(error) = done {
@@ -237,7 +248,7 @@ pub fn set_size(size: Size<Pixels>, window: &mut Window, cx: &App) {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = cx;
+        let _ = (up, cx);
         window.resize(size);
     }
 }
