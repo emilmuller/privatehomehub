@@ -1,0 +1,23 @@
+press Christmas 2026 at 112 411
+press Share at 865 270
+press Set up at 780 483
+nothing is called Address
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\home.example.com' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\5-share.ps1:5 char:37
++ Press 'Address' 'Photos'; Wait 0.5; Type 'home.example.com'; Shot 5-t ...
++                                     ~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom...ome.example.com:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+--- ports
+127.0.0.1:51302
+127.0.0.1:51301
+127.0.0.1:51300
+127.0.0.1:51299
+127.0.0.1:47640
+127.0.0.1:7489
+127.0.0.1:7482
+127.0.0.1:7481
+127.0.0.1:7446
+127.0.0.1:7444
