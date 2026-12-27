@@ -714,11 +714,9 @@ struct Gallery: View {
     exit(0)
 }
 
-// This program is also the app that takes a while to open, see dock.swift.
-if Bundle.main.bundleIdentifier == "io.github.emilmuller.slow" {
-    sleep(5)
-    NSApplication.shared.setActivationPolicy(.regular)
-    NSApplication.shared.run()
+// This program is also two apps in the Dock, see dock.swift.
+if let name = Bundle.main.bundleIdentifier, name.hasPrefix(ours + ".") {
+    beOneOfOurs(String(name.dropFirst(ours.count + 1)))
 }
 letItMove()
 Given.listen()

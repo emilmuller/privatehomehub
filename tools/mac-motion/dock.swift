@@ -146,6 +146,31 @@ final class DockTiles: @unchecked Sendable {
     say("the main screen was \(old) and becomes \(id): \(CGCompleteDisplayConfiguration(change, .forSession).rawValue)")
 }
 
+/// What the names of our other apps begin with, and where the one finds what to do.
+let ours = "io.github.emilmuller"
+let toldIn = "/private/tmp/told"
+
+/// What this program is when it runs as one of the two apps in the Dock.
+@MainActor func beOneOfOurs(_ name: String) {
+    if name == "Slow" { sleep(5) }
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    var before = ""
+    Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in
+        let told = (try? String(contentsOfFile: toldIn, encoding: .utf8)) ?? ""
+        guard name == "Other", told != before else { return }
+        before = told
+        MainActor.assumeIsolated {
+            switch told {
+            case "ask once": app.requestUserAttention(.informationalRequest)
+            case "ask": app.requestUserAttention(.criticalRequest)
+            default: app.dockTile.badgeLabel = told
+            }
+        }
+    }
+    app.run()
+}
+
 @MainActor func dock() async {
     func run(_ words: [String]) async {
         let process = Process()
@@ -174,18 +199,24 @@ final class DockTiles: @unchecked Sendable {
     back.isReleasedWhenClosed = false
     back.orderFrontRegardless()
 
-    /// An app that takes a while until it is open, because the icon jumps for as long as that.
-    let slow = "/private/tmp/Slow.app"
-    try? FileManager.default.removeItem(atPath: slow)
-    try? FileManager.default.createDirectory(atPath: slow + "/Contents/MacOS", withIntermediateDirectories: true)
-    try? FileManager.default.copyItem(atPath: Bundle.main.executablePath!, toPath: slow + "/Contents/MacOS/Slow")
-    (["CFBundleExecutable": "Slow", "CFBundleIdentifier": "io.github.emilmuller.slow", "CFBundleName": "Slow", "CFBundlePackageType": "APPL"] as NSDictionary)
-        .write(toFile: slow + "/Contents/Info.plist", atomically: true)
-    await run(["codesign", "--force", "--sign", "-", slow])
+    // Two apps of ours, which are this program once more. One takes a while until it is open, because the icon jumps for as
+    // long as that. The other one does what it is told in a file.
+    func make(_ name: String) async -> String {
+        let place = "/private/tmp/\(name).app"
+        try? FileManager.default.removeItem(atPath: place)
+        try? FileManager.default.createDirectory(atPath: place + "/Contents/MacOS", withIntermediateDirectories: true)
+        try? FileManager.default.copyItem(atPath: Bundle.main.executablePath!, toPath: place + "/Contents/MacOS/\(name)")
+        let about = ["CFBundleExecutable": name, "CFBundleIdentifier": "\(ours).\(name)", "CFBundleName": name, "CFBundlePackageType": "APPL"]
+        (about as NSDictionary).write(toFile: place + "/Contents/Info.plist", atomically: true)
+        await run(["codesign", "--force", "--sign", "-", place])
+        return place
+    }
+    let (slow, other) = (await make("Slow"), await make("Other"))
+    func tell(_ words: String) { try? words.write(toFile: toldIn, atomically: true, encoding: .utf8) }
 
     let names = ["Messages", "Calendar", "Photos", "Mail", "Notes", "Reminders", "Maps", "Weather", "Music"]
     func fill(_ size: Int, larger: Int?, _ apps: [String]) async -> DockTiles {
-        let tiles = (apps.map { "/System/Applications/\($0).app" } + [slow]).map {
+        let tiles = (apps.map { "/System/Applications/\($0).app" } + [slow, other]).map {
             "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>\($0)</string><key>_CFURLStringType</key><integer>0</integer></dict></dict></dict>"
         }
         for words in [["persistent-apps", "-array"] + tiles, ["persistent-others", "-array"], ["show-recents", "-bool", "false"], ["tilesize", "-int", "\(size)"],
@@ -229,7 +260,6 @@ final class DockTiles: @unchecked Sendable {
         await follow("new Mac, pointer leaves", tiles) { move(to: away) }
     }
 
-    NSApp.dockTile.badgeLabel = "1"
     for size in [48, 64, 128] {
         say("\n--- Dock with icons of \(size)")
         tiles = await fill(size, larger: nil, size == 128 ? ["Mail", "Weather"] : names)
@@ -257,13 +287,16 @@ final class DockTiles: @unchecked Sendable {
             move(to: away)
         }
         await dark(true)
-        // Ours is the last one before the bin.
-        if let own = tiles.all().dropLast(1).last(where: { $0.name.contains("mac-motion") || $0.name.contains("exec") }) ?? tiles.all().dropLast(2).last {
+        if let own = tiles.all().first(where: { $0.name == "Other" }) {
+            await run(["open", "-g", other])
+            await pause(1.5)
             for badge in ["1", "9", "12", "99", "99+", "1234", "New"] {
-                NSApp.dockTile.badgeLabel = badge
-                await pause(0.6)
+                tell(badge)
+                await pause(0.7)
                 await photo("badge \(size) \(badge)", up(own.frame).insetBy(dx: CGFloat(-size) * 0.6, dy: -12))
             }
+            tell("")
+            await run(["killall", "Other"])
         }
     }
 
@@ -294,6 +327,13 @@ final class DockTiles: @unchecked Sendable {
             move(to: NSPoint(x: from.midX, y: y))
             await pause(0.35)
             say("  tiles \(size) \(larger) at height \(short(y)): \(DockTiles.inWords(tiles.all().map(\.frame)))")
+        }
+        for y in stride(from: 160.0, through: 40.0, by: -10) {
+            move(to: NSPoint(x: from.midX, y: 300))
+            await pause(0.4)
+            move(to: NSPoint(x: from.midX, y: y))
+            await pause(0.35)
+            say("  tiles \(size) \(larger) comes to height \(short(y)): \(DockTiles.inWords(tiles.all().map(\.frame)))")
         }
         move(to: away)
         await pause(0.8)
@@ -330,24 +370,50 @@ final class DockTiles: @unchecked Sendable {
     await step("Dock name: comes", at: narrow, for: 0.8, wide: 300) { move(to: center(all[3].frame)) }
     await step("Dock name: of the next icon", at: narrow, for: 0.8, wide: 300) { move(to: center(all[4].frame)) }
     await step("Dock name: goes", at: narrow, for: 0.8, wide: 300) { move(to: away) }
+    /// As people click: the button is only down for a moment. After half a second there would be a menu.
+    @MainActor func click(_ at: NSPoint) {
+        mouse(.leftMouseDown, at)
+        Task {
+            await pause(0.07)
+            mouse(.leftMouseUp, at)
+        }
+    }
+    func column(_ frame: CGRect) -> NSRect { up(frame).insetBy(dx: -4, dy: 0).union(up(frame).offsetBy(dx: 0, dy: 110)) }
+    func every(_ seconds: Double) -> [Double] { stride(from: -0.05, to: seconds, by: 1.0 / 60).map { $0 } }
     if let one = all.first(where: { $0.name == "Slow" }) {
-        let column = up(one.frame).insetBy(dx: -6, dy: 0).union(up(one.frame).offsetBy(dx: 0, dy: 110))
-        let every = stride(from: -0.05, to: 8.0, by: 1.0 / 60).map { $0 }
         move(to: center(one.frame))
         await pause(0.8)
-        await step("Dock icon: pressed", at: column, for: 0.3, wide: 200) { mouse(.leftMouseDown, center(one.frame)) }
-        await step("Dock icon: opens slowly", at: column, for: 8, times: every, wide: 200) { mouse(.leftMouseUp, center(one.frame)) }
-        await run(["killall", "Slow"])
-        await step("Dock icon: closes", at: column, for: 1, wide: 200) {}
-        await photo("dot", column)
-    }
-    if let own = tiles.all().dropLast(1).last {
-        let column = up(own.frame).insetBy(dx: -6, dy: 0).union(up(own.frame).offsetBy(dx: 0, dy: 110))
-        let every = stride(from: -0.05, to: 5.0, by: 1.0 / 60).map { $0 }
-        await run(["open", "-a", "Finder"])
+        await step("Dock icon: pressed", at: column(one.frame), for: 0.25, times: every(0.25), wide: 200) { mouse(.leftMouseDown, center(one.frame)) }
+        move(to: away)
+        mouse(.leftMouseUp, away)
         await pause(1)
-        await step("Dock icon: asks once", at: column, for: 3, times: every, wide: 200) { NSApp.requestUserAttention(.informationalRequest) }
-        await step("Dock icon: asks until somebody comes", at: column, for: 5, times: every, wide: 200) { NSApp.requestUserAttention(.criticalRequest) }
+        move(to: center(one.frame))
+        await pause(0.8)
+        await step("Dock icon: opens slowly", at: column(one.frame), for: 8, times: every(8), wide: 200) { click(center(one.frame)) }
+        await step("Dock icon: closes", at: column(one.frame), for: 1.5, times: every(1.5), wide: 200) {
+            _ = Process.launchedProcess(launchPath: "/usr/bin/killall", arguments: ["Slow"])
+        }
+    }
+    if let one = all.first(where: { $0.name == "Other" }) {
+        move(to: center(one.frame))
+        await pause(0.8)
+        await step("Dock icon: opens at once", at: column(one.frame), for: 3, times: every(3), wide: 200) { click(center(one.frame)) }
+        move(to: away)
+        await run(["open", "-a", "Finder"])
+        await pause(1.5)
+        await step("Dock icon: a badge comes", at: column(one.frame), for: 1, times: every(1), wide: 200) { tell("3") }
+        await step("Dock icon: a badge goes", at: column(one.frame), for: 1, times: every(1), wide: 200) { tell("") }
+        await step("Dock icon: asks once", at: column(one.frame), for: 3, times: every(3), wide: 200) { tell("ask once") }
+        await step("Dock icon: asks until somebody comes", at: column(one.frame), for: 6, times: every(6), wide: 200) { tell("ask") }
+        await run(["killall", "Other"])
+    }
+    if let line = all.first(where: { $0.name.trimmingCharacters(in: .whitespaces).isEmpty }) {
+        for type in [CGEventType.rightMouseDown, .rightMouseUp] {
+            let at = center(line.frame)
+            CGEvent(mouseEventSource: hand, mouseType: type, mouseCursorPosition: CGPoint(x: at.x, y: screen.height - at.y), mouseButton: .right)?.post(tap: .cghidEventTap)
+        }
+        await pause(1)
+        await photo("menu of the bar", NSRect(x: up(line.frame).midX - 260, y: 0, width: 520, height: 330))
     }
     back.close()
 }
