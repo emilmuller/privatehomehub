@@ -111,6 +111,8 @@ pub(crate) enum Op {
     /// The same of the node with this focus handle, or of whatever is focused.
     /// See [`stand_for`].
     StandFor(NodeId, Option<FocusId>),
+    /// A list whose rows aren't all drawn. See [`stay_at_row`].
+    StaysAtRow(NodeId),
     /// The node pushed before it speaks for the text in it, as the speaker at
     /// this index of the frame's (see [`crate::fast::said`]).
     Speaker(usize, accesskit::Role),
@@ -157,6 +159,19 @@ pub(crate) struct A11yLog {
     preserve_next_pop: bool,
     /// What the texts of the frame said.
     pub(crate) saying: Saying,
+    /// The list that is focused, if it said [`Op::StaysAtRow`] in this frame.
+    stays_at_row: Option<NodeId>,
+    /// The row of the focused list that is active in this frame.
+    active_row: Option<NodeId>,
+    /// The row that was active in a list when it was last drawn, without what
+    /// is in it.
+    last_row: Option<LastRow>,
+}
+
+struct LastRow {
+    list: NodeId,
+    id: NodeId,
+    node: accesskit::Node,
 }
 
 impl A11yLog {
@@ -244,7 +259,55 @@ pub(crate) fn stand_for(a11y: &mut A11y, node: NodeId, list: Option<FocusId>) {
         && nodes.focus_is_ancestor_of_current()
     {
         nodes.set_active_descendant(node);
+        nodes.fast.active_row = Some(node);
     }
+}
+
+/// Notes that `list` has an active row, whether it is drawn or not.
+pub(crate) fn stays_at_row(a11y: &mut A11y, list: NodeId) {
+    let nodes = &mut a11y.nodes;
+    A11yLog::log(&mut nodes.fast, Op::StaysAtRow(list));
+    if nodes.focus == Some(list) {
+        nodes.fast.stays_at_row = Some(list);
+    }
+}
+
+/// Once all nodes are there: if the focused list has an active row that isn't
+/// drawn, the last one that was takes its place, so that assistive technology
+/// doesn't go to the list in between.
+pub(crate) fn stay_at_row(nodes: &mut A11yNodeBuilder) {
+    let last = nodes.fast.last_row.take();
+    let list = nodes.fast.stays_at_row.take();
+    let Some(list) = list.filter(|_| nodes.focus == list) else {
+        return;
+    };
+    if let Some(id) = nodes.active_descendant {
+        // Not the entry of a menu that is open over the list.
+        if nodes.fast.active_row != Some(id) {
+            nodes.fast.last_row = last.filter(|last| last.list == list);
+            return;
+        }
+        let row = nodes.all_nodes.iter().find(|(node, _)| *node == id);
+        nodes.fast.last_row = row.map(|(_, node)| {
+            let mut node = node.clone();
+            node.clear_children();
+            LastRow { list, id, node }
+        });
+        return;
+    }
+    let Some(last) = last.filter(|last| last.list == list) else {
+        return;
+    };
+    if !nodes.has_node(last.id) {
+        let Some((_, list)) = nodes.all_nodes.iter_mut().find(|(node, _)| *node == list) else {
+            return;
+        };
+        list.push_child(last.id);
+        nodes.seen_ids.insert(last.id);
+        nodes.all_nodes.push((last.id, last.node.clone()));
+    }
+    nodes.active_descendant = Some(last.id);
+    nodes.fast.last_row = Some(last);
 }
 
 /// Starts logging a frame in which accessibility is active, keeping what
@@ -257,6 +320,8 @@ pub(crate) fn begin_frame(a11y: &mut A11y) {
     log.replay_open.clear();
     log.ops.clear();
     log.saying.begin_frame();
+    log.stays_at_row = None;
+    log.active_row = None;
     mem::swap(&mut log.previous_bounds, &mut a11y.node_bounds);
     let mut counts: FxHashMap<NodeId, usize> = FxHashMap::default();
     log.previous_actions.clear();
@@ -513,6 +578,7 @@ fn replay(window: &mut Window, source: &Source, delta: Point<Pixels>) {
             }
             Op::ActiveDescendant(node) => window.a11y.set_active_descendant(node),
             Op::StandFor(node, list) => stand_for(&mut window.a11y, node, list),
+            Op::StaysAtRow(list) => stays_at_row(&mut window.a11y, list),
             Op::Speaker(at, role) => {
                 // Not if its node wasn't pushed.
                 let nodes = &mut window.a11y.nodes;

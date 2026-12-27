@@ -289,6 +289,7 @@ impl A11y {
     pub(crate) fn end_frame(&mut self, frame: debug::FrameDebugInfo) -> TreeUpdate {
         crate::fast::a11y::A11yLog::end_frame(&mut self.nodes.fast);
         crate::fast::said::add_announced(&mut self.nodes);
+        crate::fast::a11y::stay_at_row(&mut self.nodes);
         let update = self.nodes.finalize();
         self.debug.capture(
             &update,

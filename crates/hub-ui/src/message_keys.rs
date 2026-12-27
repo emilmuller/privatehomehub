@@ -167,6 +167,7 @@ impl MessageKeys {
             .aria_label("Messages")
             .size_full()
             .track_focus(&self.focus)
+            .aria_stays_at_row(here.is_some())
             .on_key_down(on_key)
             .child(leaves_keys())
             .child(messages)
