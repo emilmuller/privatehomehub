@@ -85,9 +85,8 @@ impl Details {
         let copied = value.clone();
         let copy = Button::icon_only(id("copy"), Icon::Copy, "Copy")
             .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string())));
-        let open = leads_to(field, cx).map(|go| {
-            Button::icon_only(id("open"), Icon::Named("open"), "Open").on_click(move |_, window, cx| go(window, cx))
-        });
+        let open = leads_to(field, cx)
+            .map(|go| Button::icon_only(id("open"), Icon::Apart, "Open").on_click(move |_, window, cx| go(window, cx)));
         let row = div()
             .flex()
             .items_center()

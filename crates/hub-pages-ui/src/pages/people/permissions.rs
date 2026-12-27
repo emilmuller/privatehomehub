@@ -172,9 +172,7 @@ impl Permissions {
         let sites = about_adult_sites(&self.child, self.is_mine);
         let alerts = about_alerts(&self.child, &self.people, self.is_mine);
         rules.push(row(row_icon(Icon::Shield, cx), "Adult websites", sites, vec![never], false, cx).into_any_element());
-        rules.push(
-            row(row_icon(Icon::Named("alert"), cx), "Emergency alerts", alerts, vec![], false, cx).into_any_element(),
-        );
+        rules.push(row(row_icon(Icon::Warning, cx), "Emergency alerts", alerts, vec![], false, cx).into_any_element());
         let rules = titled("Permissions", None, Card::new().flush().children(rules).into_any_element(), cx)
             .child(note(about(&self.child, &self.people, self.is_mine), cx));
 

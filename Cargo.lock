@@ -10028,6 +10028,7 @@ dependencies = [
  "jiff 1.1.1",
  "mdns-sd",
  "parking_lot 0.13.0",
+ "regex",
  "reqwest",
  "rustix",
  "rustls",
@@ -10790,6 +10791,7 @@ dependencies = [
 name = "hub-wording"
 version = "0.1.0"
 dependencies = [
+ "hub-icons",
  "regex",
 ]
 
