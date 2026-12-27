@@ -1,3 +1,4 @@
 14:57:07 began on 10.0.26100.0
 14:57:13 the desktop
 15:35:49 built homehub: 0
+15:36:03 did 1-wait.sh: 0
