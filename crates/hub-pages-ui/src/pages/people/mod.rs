@@ -70,10 +70,7 @@ pub const PEOPLE: Section =
                     People::of(window, cx).update(cx, |this, cx| this.go_outside(Is::Person, window, cx));
                 }),
             Part::of(contacts::ORGANIZATIONS, contacts::icon(Is::Organization))
-                .also(
-                    "companies, businesses, dentist, doctor, school, plumber, club, authorities, opening hours, customer \
-                     number, bedrifter, tannlege, skole",
-                )
+                .also("companies, businesses, authorities, opening hours, customer number, bedrifter, åpningstider")
                 .entered(|window, cx| {
                     People::of(window, cx).update(cx, |this, cx| this.go_outside(Is::Organization, window, cx));
                 }),
