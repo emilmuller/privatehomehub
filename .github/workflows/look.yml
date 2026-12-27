@@ -1,0 +1,73 @@
+name: Listen to the app on Windows
+
+# Only on this branch, not for main: a Windows desktop to try the app on, with a screen reader.
+# It builds the app and a test home, does what is in look/do one after the other, and keeps the pictures for a few days.
+on:
+  push:
+    branches: ["claude/project-thread-h1brnn"]
+    paths: [look/**, .github/workflows/look.yml]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  look:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github/get-postgres.sh
+
+      - name: Take the programs that an earlier run has built from the same code
+        uses: actions/cache/restore@v5
+        with:
+          path: programs
+          # Another name builds them again.
+          key: screen-reader-1
+
+      - name: Build the app and the test home
+        id: build
+        if: hashFiles('programs/homehub.exe') == ''
+        run: |
+          cargo build --locked -p hub-desktop -p hub-test-home
+          mkdir -p programs
+          cp target/debug/homehub.exe target/debug/homehub-test-home.exe programs/
+          cp target/debug/*.dll programs/ || true
+
+      - name: Keep them, also if something goes wrong after this
+        if: steps.build.conclusion == 'success'
+        uses: actions/cache/save@v5
+        with:
+          path: programs
+          key: screen-reader-1
+
+      - name: Look
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $env:LOOK_OUT = "$env:RUNNER_TEMP\out"; New-Item -ItemType Directory -Force $env:LOOK_OUT | Out-Null
+          powershell -ExecutionPolicy Bypass -File look\first.ps1 *> "$env:LOOK_OUT\first.txt"
+          foreach ($script in Get-ChildItem look\do\*.ps1 | Sort-Object { [int]($_.Name -split '-')[0] }) {
+            $began = Get-Date
+            $job = Start-Process powershell -PassThru -NoNewWindow -ArgumentList '-ExecutionPolicy', 'Bypass', '-File', $script.FullName -RedirectStandardOutput "$env:LOOK_OUT\$($script.Name).txt" -RedirectStandardError "$env:LOOK_OUT\$($script.Name).errors.txt"
+            if (!$job.WaitForExit(600000)) { "$($script.Name) takes too long"; Stop-Process -Id $job.Id -Force }
+            "$($script.Name): $([int]((Get-Date) - $began).TotalSeconds) s"
+            Get-Content "$env:LOOK_OUT\$($script.Name).txt" | Select-Object -First 80
+          }
+          if (Test-Path "$env:LOOK_OUT\failed.txt") { exit 1 }
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: look
+          path: ${{ runner.temp }}/out
+          retention-days: 5
