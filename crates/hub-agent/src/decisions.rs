@@ -4,7 +4,7 @@
 use hub_ai::{Client, Message, Model, Request, Usage};
 
 use crate::{
-    chat,
+    chat, children,
     few_words::Asks,
     impersonal,
     tools::{
@@ -31,6 +31,8 @@ pub enum Decision<'a> {
     Step { website: &'a str, page: &'a str, name: &'a str },
     /// Whether what somebody wrote is a yes to what the assistant had asked.
     Approval { asked: &'a str, answers: &'a str },
+    /// Whether the title of a chat would give away what a child has only told the assistant.
+    ChildsChat(&'a str),
 }
 
 impl Decision<'_> {
@@ -53,6 +55,7 @@ impl Decision<'_> {
             Self::Note(note) => impersonal::question(note),
             Self::Step { website, page, name } => needs_yes::does_it_count(website, page, name),
             Self::Approval { asked, answers } => chat::is_it_a_yes(asked, answers),
+            Self::ChildsChat(said) => children::is_it_private(said),
         };
         Ok((answer(model, system, asks, &mut spent).await?, spent))
     }
@@ -66,7 +69,12 @@ pub async fn trials(model: &Model, spent: &mut Usage) -> anyhow::Result<Vec<(&'s
         Next::Ask { system, asks, .. } => Some((system, asks)),
         Next::Done(_) => None,
     });
-    let others = [impersonal::question(""), needs_yes::does_it_count("", "", ""), chat::is_it_a_yes("", "")];
+    let others = [
+        impersonal::question(""),
+        needs_yes::does_it_count("", "", ""),
+        chat::is_it_a_yes("", ""),
+        children::is_it_private(""),
+    ];
     let mut results = Vec::new();
     for (system, asks) in both.chain(others) {
         let Some(trial) = asks.trial else { continue };
