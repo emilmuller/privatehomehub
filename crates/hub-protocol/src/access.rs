@@ -4,7 +4,13 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Audience, Person, ai::AiChoice, changes::How, homes::{OpenLink, SharedWith}, search::Named};
+use crate::{
+    Audience, Person,
+    ai::AiChoice,
+    changes::How,
+    homes::{OpenLink, SharedWith},
+    search::Named,
+};
 
 /// Something that the assistant has saved, changed or deleted, wherever in the hub it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

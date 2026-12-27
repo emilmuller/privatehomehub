@@ -293,7 +293,11 @@ pub const PARTS: [Part; 15] = [
         about: "single photos, how photos are organized, reading documents for the wiki, and the trash",
         names: &["photos", "photo_sources", "files"],
     },
-    Part { tool: "use_sharing", about: "what others see, at home, in other homes and with a link", names: &["share", "homes"] },
+    Part {
+        tool: "use_sharing",
+        about: "what others see, at home, in other homes and with a link",
+        names: &["share", "homes"],
+    },
     Part { tool: "use_places", about: "the weather and addresses", names: &["weather", "places"] },
     Part {
         tool: "use_history",
@@ -2224,8 +2228,8 @@ mod ",
         let start = call.trim_start();
         let start = start.strip_prefix("&format!(").unwrap_or(start);
         let Some((path, rest)) = start.strip_prefix('"').and_then(|start| start.split_once('"')) else { return vec![] };
-        // The page for the guests of a meeting is no part of what people do in the app.
-        if path.starts_with("{PATH}") {
+        // The pages for the guests of a meeting and for links are no part of what people do in the app.
+        if path.starts_with("{PATH}") || path.starts_with("{PAGE}") {
             return vec![];
         }
         let mut open = 1;

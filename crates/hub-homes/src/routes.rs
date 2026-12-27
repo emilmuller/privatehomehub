@@ -12,7 +12,9 @@ use axum::{
 };
 use hub_protocol::{
     ProblemCode,
-    homes::{ConnectHome, HomeInvitation, InviteHome, LetFind, LinkAddress, MakeLink, OtherHome, ShareWith, Sharing, ShowTo},
+    homes::{
+        ConnectHome, HomeInvitation, InviteHome, LetFind, LinkAddress, MakeLink, OtherHome, ShareWith, Sharing, ShowTo,
+    },
 };
 use hub_vault::SignedInDevice;
 use hub_web::{Administrator, ApiError, Body, Gate, SignedIn};

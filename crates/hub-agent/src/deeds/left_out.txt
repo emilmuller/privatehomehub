@@ -469,6 +469,7 @@ GET /screens/showing/{thing}
 GET /screens/widgets
 POST /search/closest
 POST /uploads
+PUT /folders
 GET,PATCH,DELETE /uploads/{id}
 POST /uploads/{id}/finish
 POST /wiki/pages/bring

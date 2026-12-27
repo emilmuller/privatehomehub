@@ -177,7 +177,8 @@ impl Screens {
     /// Somebody from another home looks at a page of this one, or does something there.
     async fn visited(&self, from: &FromHome, id: Uuid, visit: Visit) -> Result<Look, ScreenError> {
         let Visit { touch: Touch { state, act, on, time_zone, .. }, name } = visit;
-        let given = self.homes.given(Outsider::Home(from.id), SCREENS, &id.to_string()).await?.ok_or(ScreenError::NotFound)?;
+        let given =
+            self.homes.given(Outsider::Home(from.id), SCREENS, &id.to_string()).await?.ok_or(ScreenError::NotFound)?;
         let can_edit = given.access == Access::Edit;
         if on.is_some() || (act.is_some() && !can_edit) {
             return Err(ScreenError::Forbidden("Only the home this page belongs to can do that".into()));

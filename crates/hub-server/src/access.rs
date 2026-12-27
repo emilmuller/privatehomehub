@@ -8,7 +8,10 @@ use hub_changes::Viewer;
 use hub_index::{HomeSource, Key, Reader, Thing};
 use hub_protocol::{
     Audience,
-    access::{Access, Added, AppMay, AssistantMay, Kept, KeptIn, SeenByLink, SeenElsewhere, SharedAs, Standing, Through, Unasked},
+    access::{
+        Access, Added, AppMay, AssistantMay, Kept, KeptIn, SeenByLink, SeenElsewhere, SharedAs, Standing, Through,
+        Unasked,
+    },
     apps::{self, ConnectedApp},
     homes::{FILES, Sharing},
     search::Named,

@@ -153,7 +153,11 @@ impl Lookout for Screens {
                 Pressing::Deed(deed) => deed,
                 Pressing::Share { share, with } => {
                     let item = share.to_string();
-                    let given = self.homes.given(Outsider::Home(with), SCREENS, &item).await.map_err(|error| error.to_string())?;
+                    let given = self
+                        .homes
+                        .given(Outsider::Home(with), SCREENS, &item)
+                        .await
+                        .map_err(|error| error.to_string())?;
                     let access = given.ok_or("This isn't shared anymore")?.access;
                     let shared = self.homes.share_thing(asked.user, with, SCREENS, &item, access).await;
                     shared.map_err(|error| error.to_string())?;
