@@ -633,7 +633,8 @@ impl Room {
             return Ok(false);
         }
         // If somebody was faster, it is done again with what is there then.
-        if let Ok(hub) = self.keep(&mut here, begun, false).await? {
+        if let Ok(mut hub) = self.keep(&mut here, begun, false).await? {
+            moving::forget_notes(&mut hub).await?;
             let _ = Kept::by(hub).await?;
         }
         here.rollback().await?;
@@ -989,37 +990,48 @@ async fn hand_over(
     new: &mut Vec<Change>,
 ) -> Result<bool> {
     let with_id = with_ids(tx).await?;
+    let named = |row: &Change| with_id.contains(&row.table).then(|| Some((row.table.clone(), row.id()?))).flatten();
     let mut left: BTreeMap<String, Vec<Uuid>> = BTreeMap::new();
-    for row in gone.iter().filter(|row| row.became.is_none() && with_id.contains(&row.table)) {
-        left.entry(row.table.clone()).or_default().extend(row.id());
+    for (table, id) in gone.iter().filter(|row| row.became.is_none()).filter_map(named) {
+        left.entry(table).or_default().push(id);
     }
+    let mut arrived: BTreeMap<(String, Uuid), Change> = BTreeMap::new();
     for (table, ids) in left {
         let name = quote_name(&table);
-        let arrived = format!("select id, to_jsonb(t)::text from public.{name} t where id = any($1)");
-        let arrived: Vec<(Uuid, String)> =
-            sqlx::query_as(AssertSqlSafe(arrived)).bind(&ids).fetch_all(&mut *there).await?;
-        for (id, became) in &arrived {
-            let is_it = |row: &Change| row.table == table && row.id() == Some(*id);
-            // The way it was at first.
-            let was = gone.iter().find(|row| is_it(row)).and_then(|row| row.was.clone());
-            gone.retain(|row| !is_it(row));
-            let changed = Change { table: table.clone(), was, became: Some(became.clone()) };
-            let at = new.iter().rposition(is_it).unwrap_or(new.len());
-            new.insert(at, changed);
-            let mut number = 0;
-            new.retain(|row| {
-                number += 1;
-                number - 1 == at || !is_it(row)
-            });
+        let rows = format!("select id, to_jsonb(t)::text from public.{name} t where id = any($1)");
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(AssertSqlSafe(rows)).bind(&ids).fetch_all(&mut *there).await?;
+        let ids: Vec<Uuid> = rows.iter().map(|(id, _)| *id).collect();
+        for (id, became) in rows {
+            let change = Change { table: table.clone(), was: None, became: Some(became) };
+            arrived.insert((table.clone(), id), change);
         }
-        let ids: Vec<Uuid> = arrived.into_iter().map(|(id, _)| id).collect();
         let sees = format!("update public.{name} set seen_by = $1 where seen_by = $2 and id = any($3)");
         let query = sqlx::query(AssertSqlSafe(sees)).bind(to).bind(from).bind(&ids);
         if query.execute(&mut *tx).await.map_err(moving::in_words)?.rows_affected() != ids.len() as u64 {
             return Ok(false);
         }
     }
-    new.retain(|row| row.was != row.became);
+    let mut same = HashSet::new();
+    gone.retain(|row| {
+        let Some(name) = named(row) else { return true };
+        let Some(change) = arrived.get_mut(&name) else { return true };
+        if same.insert(name) {
+            // The way it was at first.
+            change.was.clone_from(&row.was);
+        }
+        false
+    });
+    let mut changed = Vec::new();
+    for row in new.drain(..).rev() {
+        match named(&row).filter(|name| same.contains(name)) {
+            Some(name) => changed.extend(arrived.remove(&name)),
+            None => changed.push(row),
+        }
+    }
+    changed.reverse();
+    changed.extend(arrived.into_values());
+    changed.retain(|row| row.was != row.became);
+    *new = changed;
     Ok(true)
 }
 

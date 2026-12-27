@@ -94,7 +94,7 @@ async fn start(account: &Arc<Account>, over: &Over) -> anyhow::Result<bool> {
     let pool = &account.books.pool;
     let entries: Vec<Json<Body>> = sqlx::query_scalar(
         "select body from entries
-         where conversation_id = $1 and kind in ('person', 'ai') and text <> '' and ($2 is null or id > $2) order by id",
+         where conversation_id = $1 and kind in ('person', 'ai') and text <> '' and not replaced and ($2 is null or id > $2) order by id",
     )
     .bind(over.id)
     .bind(over.seen_back_to)

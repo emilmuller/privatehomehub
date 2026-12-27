@@ -34,7 +34,8 @@ rest and leaves this part to the person, such as \"The text message is still you
 the assistant has no way to do it. It stays cannot if the answer goes on to suggest, offer or ask something else, such \
 as whom to write to instead. Or the person asked for a new feature of the app or for a change to it, and the answer \
 leaves it at that. Not if the only reason is that the assistant refuses, needs a permission, a decision or more \
-information, or did not find something, and not if no app could do it, such as mowing the lawn.
+information, or did not find something, not if the app has what they want and the answer says where they find it, and not \
+if no app could do it, such as mowing the lawn.
 other: Everything else. The answer explains, calculates, suggests, asks or offers something. It is itself what was asked \
 for, such as a recipe, a text, a number, a time or a list. It says what the assistant has looked up or read, or that it \
 found nothing. It tells what someone else did or what was done earlier, also what stands in letters, files or messages, \
@@ -78,28 +79,23 @@ const MOST_STEPS: usize = 30;
 /// that something is missing. It is only told once.
 pub async fn remark(account: &Account, talk: &Talk, path: &[Entry]) -> Option<String> {
     use ConversationKind::{Chat, Helper, Idea, Task};
-    let is_idea = talk.shown.kind == Idea;
-    let is_work = is_idea || matches!(talk.shown.kind, Chat | Task | Helper);
-    let is_run = talk.is_run();
+    let is_work = matches!(talk.shown.kind, Chat | Task | Helper | Idea);
+    let (is_idea, is_run) = (talk.shown.kind == Idea, talk.is_run());
     let changes = |name: &str| tools::changes(account, name);
-    let question = is_work.then(|| question(path, is_run, changes)).flatten()?;
+    let Question { asks: (system, asks), has_changed, has_piece, was_told } =
+        is_work.then(|| question(path, is_idea, is_run, changes)).flatten()?;
     let occasion = account.part_of(&talk.shown, "Checked an answer");
     let answer = async {
         let line = account.small_line(&talk.shown).await?;
-        let (job, (system, asks)) = match is_idea {
-            true => ("whether it left something at words", left_at_words(&question.asked, &question.answer)),
-            false => ("whether it was done", (JUDGES, Asks::among(question.which(), &["did", "cannot", "other"]))),
-        };
+        let job = if is_idea { "whether there is something to suggest" } else { "whether it was done" };
         ask(account, &line, job, &occasion, system, asks).await
     };
     match answer.await {
         Ok(answer) => match answer.as_str() {
             "yes" if is_idea => Some(show::not_offered(account.autonomy().acts())),
-            "did" if !question.has_changed => Some(show::nothing_changed()),
+            "did" if !has_changed => Some(show::nothing_changed()),
             // With a piece they can do it, whatever the hub cannot do by itself.
-            "cannot" if !question.has_piece && can_note(account, talk) => {
-                Some(show::not_noted(is_run, question.was_told))
-            }
+            "cannot" if !has_piece && can_note(account, talk) => Some(show::not_noted(is_run, was_told)),
             _ => None,
         },
         Err(error) => {
@@ -109,24 +105,13 @@ pub async fn remark(account: &Account, talk: &Talk, path: &[Entry]) -> Option<St
     }
 }
 
-/// Whether it only talks about something that it should have offered. `lead` is what it looked into.
-pub fn left_at_words(lead: &str, answer: &str) -> (&'static str, Asks) {
-    let question = format!(
-        "<looked_into>\n{lead}\n</looked_into>\n\n<answer>\n{answer}\n</answer>\n\nDoes the answer have something in it that \
-         the assistant could do for them?"
-    );
-    (LEFT_AT_WORDS, Asks::yes_or_no(question))
-}
-
 fn can_note(account: &Account, talk: &Talk) -> bool {
     tools::own(tools::REQUEST_FEATURE).is_some_and(|tool| tools::is_offered(tool, account, talk))
 }
 
 struct Question {
-    asked: String,
-    answer: String,
-    /// What it has done, one line for each step.
-    steps: String,
+    /// With the instructions for whoever answers.
+    asks: (&'static str, Asks),
     /// Something was done, so it is only about what is missing for the rest.
     has_changed: bool,
     /// The answer ends with something that people can use.
@@ -135,16 +120,8 @@ struct Question {
     was_told: bool,
 }
 
-impl Question {
-    fn which(&self) -> String {
-        let Self { asked, answer, steps, .. } = self;
-        let steps = if steps.is_empty() { String::new() } else { format!("<steps>\n{steps}\n</steps>\n\n") };
-        format!("<asked>\n{asked}\n</asked>\n\n{steps}<answer>\n{answer}\n</answer>\n\n{WHICH}")
-    }
-}
-
 /// None if there is nothing to find out.
-fn question(path: &[Entry], is_run: bool, changes: impl Fn(&str) -> bool) -> Option<Question> {
+fn question(path: &[Entry], is_idea: bool, is_run: bool, changes: impl Fn(&str) -> bool) -> Option<Question> {
     let has_piece = tools::has_ended(path);
     let is_over = match context::last_said(path)? {
         Body::Ai { reply, .. } => reply.stop == Stop::Done,
@@ -197,6 +174,27 @@ fn question(path: &[Entry], is_run: bool, changes: impl Fn(&str) -> bool) -> Opt
     let steps = path.iter().rev().filter_map(changed).filter_map(title);
     let mut steps: Vec<_> = steps.take(MOST_STEPS).collect();
     steps.reverse();
-    let [asked, answer] = [asked, answer].map(|text| tools::cut(&text, LONGEST));
-    Some(Question { asked, answer, steps: steps.join("\n"), has_changed: !now.is_empty(), has_piece, was_told })
+    let asks = match is_idea {
+        true => left_at_words(&asked, &answer),
+        false => what_it_says(&asked, &steps.join("\n"), &answer),
+    };
+    Some(Question { asks, has_changed: !now.is_empty(), has_piece, was_told })
+}
+
+/// Whether it only talks about something that it should have offered. `lead` is what it looked into by itself.
+pub(crate) fn left_at_words(lead: &str, answer: &str) -> (&'static str, Asks) {
+    let [lead, answer] = [lead, answer].map(|text| tools::cut(text, LONGEST));
+    let question = format!(
+        "<looked_into>\n{lead}\n</looked_into>\n\n<answer>\n{answer}\n</answer>\n\nDoes the answer have something in it that \
+         the assistant could do for them?"
+    );
+    (LEFT_AT_WORDS, Asks::yes_or_no(question))
+}
+
+/// What kind of answer it is, with the instructions for whoever says so. `steps` are the changes that were made for it.
+pub(crate) fn what_it_says(asked: &str, steps: &str, answer: &str) -> (&'static str, Asks) {
+    let steps = if steps.is_empty() { String::new() } else { format!("<steps>\n{steps}\n</steps>\n\n") };
+    let [asked, answer] = [asked, answer].map(|text| tools::cut(text, LONGEST));
+    let text = format!("<asked>\n{asked}\n</asked>\n\n{steps}<answer>\n{answer}\n</answer>\n\n{WHICH}");
+    (JUDGES, Asks::among(text, &["did", "cannot", "other"]))
 }

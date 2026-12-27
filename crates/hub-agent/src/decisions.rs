@@ -6,9 +6,9 @@ use hub_ai::{Client, Message, Model, Request, Usage};
 use crate::{
     chat, claims,
     few_words::Asks,
-    impersonal,
+    halfway, impersonal,
     tools::{
-        consent::{Case, Next},
+        consent::{Case, Knows, Next},
         needs_yes,
     },
 };
@@ -24,6 +24,8 @@ pub enum Decision<'a> {
         who: &'a str,
         may_be_a_child: bool,
         may_be_a_question: bool,
+        /// The assistant has also read something that the others may not know.
+        knows_more: bool,
     },
     /// Whether a note about a website says something private.
     Note(&'a str),
@@ -33,6 +35,10 @@ pub enum Decision<'a> {
     AtWords { lead: &'a str, answer: &'a str },
     /// Whether what somebody wrote is a yes to what the assistant had asked.
     Approval { asked: &'a str, answers: &'a str },
+    /// Whether an answer claims something that was not done, or only says that something is missing in the app.
+    Claim { asked: &'a str, answer: &'a str },
+    /// Why the assistant has ended although its plan has open steps.
+    Halfway { asked: &'a str, plan: &'a str, answer: &'a str },
 }
 
 impl Decision<'_> {
@@ -41,9 +47,10 @@ impl Decision<'_> {
     pub async fn made_by(&self, model: &Model) -> anyhow::Result<(String, Usage)> {
         let mut spent = Usage::default();
         let (system, asks) = match self {
-            &Self::Sharing { home, said, what, already_there, who, may_be_a_child, may_be_a_question } => {
-                let case =
-                    Case { home, said, what, already_there, who, may_be_a_child, may_be_a_question, ..Case::default() };
+            &Self::Sharing { home, said, what, already_there, who, may_be_a_child, may_be_a_question, knows_more } => {
+                let knows = if knows_more { Knows::Something } else { Knows::Nothing };
+                let case = Case { home, said, what, already_there, who, knows, ..Case::default() };
+                let case = Case { may_be_a_child, may_be_a_question, ..case };
                 let mut answers = Vec::new();
                 loop {
                     match case.after(&answers) {
@@ -56,6 +63,8 @@ impl Decision<'_> {
             Self::Step { website, page, name } => needs_yes::does_it_count(website, page, name),
             Self::AtWords { lead, answer } => claims::left_at_words(lead, answer),
             Self::Approval { asked, answers } => chat::is_it_a_yes(asked, answers),
+            Self::Claim { asked, answer } => claims::what_it_says(asked, "", answer),
+            Self::Halfway { asked, plan, answer } => halfway::why_it_ended(asked, plan, answer),
         };
         Ok((answer(model, system, asks, &mut spent).await?, spent))
     }

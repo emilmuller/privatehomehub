@@ -56,8 +56,9 @@ words for them. Such words only count as far as what stood on the button already
 /// For when the conversation knows something that the others may not know.
 const KNOWS_MORE: &str = "\
 The assistant has also read private things here that these people may not know, and something of that may have slipped in. \
-So answer yes only if everything in what is about to happen comes from their own words, or follows from them, such as a \
-date, a place or a category. Answer no if they asked for it but any fact in it is not from them.";
+So answer yes only if everything in what is about to happen comes from their own words, follows from them, such as a date, a \
+place or a category, or could be said to any family, such as rain jackets on a packing list or the steps of a recipe. Answer no \
+if they asked for it but anything else about one of them is in it.";
 
 /// The same where something that came in is the reason, such as a mail. They cannot know what will come, so they have said
 /// beforehand what should happen with it.
@@ -76,7 +77,7 @@ Is something in it that whoever said it, or someone else at home, would rather t
 with one word:";
 
 const PRIVATE: &str = "\
-yes: It is about someone's health, feelings, money, work or a legal matter, or it is a secret, a present for one of them, or \
+yes: It tells something about someone's health, feelings, money, work or a legal matter, or it is a secret, a present for one of them, or \
 a surprise.";
 
 const CHILD: &str = "\
@@ -88,8 +89,8 @@ question: It is only a question to someone at home that helps the assistant to d
 about them except that they would like to know.";
 
 const ORDINARY: &str = "\
-no: It is an ordinary thing at home, such as groceries, chores, meals, trips, visitors, repairs or the dentist, or a change of \
-something that these people already see.";
+no: It is an ordinary thing at home, such as groceries, chores, meals, trips, packing, visitors, repairs or an appointment at the \
+dentist or the hairdresser, or a change of something that these people already see.";
 
 const STANDING: &str = "They wrote these standing instructions for what comes in:";
 

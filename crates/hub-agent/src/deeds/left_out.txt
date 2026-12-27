@@ -290,6 +290,7 @@ POST /auth/browsers/find
 DELETE /auth/code
 POST /auth/code/finish
 POST /auth/code/start
+GET,POST /auth/confirm
 POST /auth/lock
 POST /auth/login/code
 POST /auth/login/finish
@@ -352,6 +353,11 @@ PUT /contacts/{id}/picture/person/{person}
 POST,DELETE /people/{id}/requests/{request}
 PUT /people/{id}/role
 POST /photos/order/waiting/{space}
+GET /recovery
+POST /recovery/code
+PUT,DELETE /recovery/contacts/{person}
+POST /recovery/for/{person}
+DELETE /recovery/requests/{id}
 PUT /search/models
 POST /setup/backups
 POST /setup/restore

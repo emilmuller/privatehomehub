@@ -221,7 +221,7 @@ pub async fn who_said(account: &Account, talk: Uuid, is_private: bool, quote: &s
                 "select e.id, e.conversation_id, e.created_at, e.body
                  from entries e join conversations c on c.id = e.conversation_id
                  where (e.kind = 'person' or e.kind = 'result' and e.body->>'name' = any($1))
-                     and ($2 or c.id = $3 or not c.private)
+                     and ($2 or c.id = $3 or not c.private) and not e.replaced
                  order by e.conversation_id = $3 desc, e.id desc limit $4",
             )
             .bind([tools::ASK_PERSON, tools::ASK_WHO_SEES].as_slice())
