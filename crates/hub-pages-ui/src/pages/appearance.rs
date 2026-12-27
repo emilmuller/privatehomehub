@@ -173,14 +173,7 @@ impl AppearancePage {
         let pick = Segmented::new("transparency", &["High", "Medium", "Low", "Off"], selected, |index, _, cx| {
             look::set_transparency(ALL[index], cx);
         });
-        Some(row(
-            row_icon(Icon::Panel, cx),
-            "Window transparency",
-            words,
-            vec![pick.into_any_element()],
-            false,
-            cx,
-        ))
+        Some(row(row_icon(Icon::Panel, cx), "Window transparency", words, vec![pick.into_any_element()], false, cx))
     }
 
     fn text(&self, cx: &mut Context<Self>) -> Card {

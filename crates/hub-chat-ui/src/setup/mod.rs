@@ -33,7 +33,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, CARD_EDGE, Card, Icon, Notice, Reachable, Scrolls, StyledText, Tone,
-    fold_arrow, motion::Appears, note_width, progress_ring, row, section, smooth,
+    fold_arrow, motion::Appears, note_width, progress_ring, row, row_icon, section, smooth,
 };
 use hub_views::models::{sources::Source, uses::Pays};
 
@@ -139,10 +139,10 @@ impl Setup {
         let trouble = self.search.as_ref().and_then(|search| search.read(cx).trouble()).filter(|_| !is_open);
         let (icon, color) = match &trouble {
             Some(_) => (Icon::Warning, style.colors.waiting_text),
-            None => (Icon::Settings, style.colors.accent_text),
+            None => (Icon::Settings, style.colors.text_secondary),
         };
         let line = row(
-            icon.size(px(20.)).text_color(color),
+            row_icon(icon, cx).text_color(color),
             "Advanced",
             trouble.unwrap_or_else(|| "Search models".into()),
             vec![fold_arrow(is_open, px(16.), cx)],
@@ -332,7 +332,7 @@ impl Setup {
             };
             let connect = Button::new(("source", index), "Connect")
                 .on_click(cx.listener(move |this, _, window, cx| this.add(source, window, cx)));
-            let icon = icon_of(source).size(px(20.)).text_color(style.colors.accent_text);
+            let icon = row_icon(icon_of(source), cx);
             row(icon, source.name(), about, vec![connect.into_any_element()], count + index == 0, cx)
         });
         let gets = div().px(CARD_EDGE).text_caption(&style).max_w(note_width(&style)).child(WHAT_A_PROVIDER_GETS);
