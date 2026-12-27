@@ -21,3 +21,4 @@
 00:25:41 did 18-build.sh: 0
 00:27:06 did 19-again.ps1: 0
 00:27:48 did 20-read.ps1: 0
+00:28:24 did 21-switch.ps1: 0
