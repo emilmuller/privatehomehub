@@ -3,3 +3,4 @@
 11:16:23 the desktop
 11:31:05 did 10-build.sh: 0 after 878 s
 11:35:01 did 11-start.ps1: 0 after 233 s
+11:35:50 did 12-bob.ps1: 0 after 45 s

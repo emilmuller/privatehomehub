@@ -9,3 +9,97 @@
 2812 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
 7592 1920x1080 at 0,0 [Progman] Program Manager
 press Emma Berg at 118 189
+--- what the page says
+[People]
+TitleBar "People" at 8,16 1080x23
+MenuBar "System Menu Bar" at 8,16 22x22
+MenuItem "System" at 8,16 22x22
+Button "Menu" at 21,19 30x30
+Button "Hide sidebar" at 184,16 36x36
+ListItem "Everyone" at 16,60 204x36
+ListItem "Alice Berg" at 16,97 204x36
+ListItem "Bob Berg" at 16,134 204x36
+ListItem "Emma Berg" at 16,171 204x36
+ListItem "Leo Berg" at 16,208 204x36
+ListItem "Rose Hill" at 16,245 204x36
+ListItem "Other people" at 16,282 204x36
+ListItem "Organizations" at 16,319 204x36
+ListItem "Family" at 16,393 204x36
+ListItem "New Year's Eve" at 16,430 204x36
+ListItem "Parents" at 16,467 204x36
+ListItem "Rose's birthday" at 16,504 204x36
+ListItem "Summer house" at 16,541 204x36
+ListItem "Weekend at the cabin" at 16,578 204x36
+ListItem "New group" at 16,615 204x36
+ListItem "All homes" at 16,689 204x36
+ListItem "The Hansens" at 16,726 204x36
+Button "Change picture" at 278,68 112x112
+Button "Message" at 414,145 112x30
+Button "Share location" at 534,145 147x30
+Button "Edit Emma" at 689,145 30x30
+Button "Emma Berg, Emma" at 629,305 46x46
+Hyperlink "OpenStreetMap and Overture Maps" at 286,401 207x18
+Button "Visible to: Everyone at home" at 402,456 138x22
+Hyperlink "Add relation" at 797,454 92x26
+Hyperlink "Add contact details" at 893,454 140x26
+Hyperlink "Add organization" at 908,555 125x26
+Button "Nordvang School" at 279,591 758x48
+Button "Options for Nordvang School" at 969,600 30x30
+Hyperlink "Add detail" at 954,670 79x26
+Button "Edit Shoe size" at 279,706 724x46
+Button "Visible to: Everyone at home" at 351,711 120x16
+Button "Copy" at 1007,714 30x30
+Button "Edit Personal number" at 279,758 724x46
+Button "Visible to: Parents" at 392,763 60x16
+Button "Copy" at 1007,766 30x30
+Button "Open Emma in the wiki" at 279,865 758x34
+Hyperlink "Add attachment" at 915,930 118x26
+Button "Allow for 24 hours" at 765,1073 151x30
+Button "Don't allow" at 924,1073 103x30
+Button "Allow" at 851,1131 65x30
+Button "Don't allow" at 924,1131 103x30
+Button "Don't allow" at 924,1801 103x30
+Button "Reset password" at 892,1915 135x30
+Button "Other homes" at 912,1983 115x30
+Button "Hand over" at 930,2051 97x30
+Button "Sign out" at 943,2109 84x30
+Hyperlink "Piano lesson with Emma. Tomorrow at 4 pm" at 280,2210 756x56
+Image "Visible to: Everyone at home" at 1011,2231 13x13
+Hyperlink "Swimming with Emma. Tuesday at 5 pm" at 280,2270 756x56
+Image "Visible to: Everyone at home" at 1011,2291 13x13
+Hyperlink "Water the plants. Wednesday" at 280,2330 756x56
+Image "Visible to: Everyone at home" at 1011,2351 13x13
+Hyperlink "Ice skating with Emma and Leo. Wednesday at 2 pm" at 280,2390 756x56
+Image "Visible to: Everyone at home" at 1011,2411 13x13
+Hyperlink "Take out the bins. Sunday 3 January" at 280,2450 756x56
+Image "Visible to: Everyone at home" at 1011,2471 13x13
+Button "Photo, 24 December at 9:08 pm" at 278,2564 250x168
+Button "Photo, 24 December at 5:20 pm" at 532,2564 253x168
+Button "Photo, 24 December at 12:44 pm" at 789,2564 249x168
+Button "Photo, 24 December at 11:37 am" at 278,2736 240x182
+Button "Photo, 22 December at 4:30 pm" at 522,2736 241x182
+Button "Photo, 22 December at 10:12 am" at 767,2736 271x182
+Button "Photo, 17 December at 2:03 pm" at 278,2922 227x172
+Button "Photo, 15 December at 5:25 pm" at 509,2922 269x172
+Button "Photo, 5 December at 1:37 pm" at 782,2922 256x172
+Button "Minimize" at 950,8 46x52
+Button "Maximize" at 996,8 46x52
+Button "Close" at 1042,8 46x52
+
+--- log
+[2m2026-12-27T11:35:07.111137Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Created device with Direct3D 11.1 feature level.
+[2m2026-12-27T11:35:07.116053Z[0m [33m WARN[0m [2mgpui::fast::text[0m[2m:[0m failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: Failed to select font: Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }
+[2m2026-12-27T11:35:08.716729Z[0m [33m WARN[0m [2mhub_video::windows::gpu[0m[2m:[0m The graphics card cannot work with video, the processor has to: No such interface supported (0x80004002)
+[2m2026-12-27T11:35:08.723607Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
+[2m2026-12-27T11:35:09.669283Z[0m [33m WARN[0m [2mhub_messenger::messenger[0m[2m:[0m A signal does not open: refused something from another time
+[2m2026-12-27T11:35:09.669330Z[0m [33m WARN[0m [2mhub_messenger::messenger[0m[2m:[0m A signal does not open: refused something from another time
+[2m2026-12-27T11:35:09.669349Z[0m [33m WARN[0m [2mhub_messenger::messenger[0m[2m:[0m A signal does not open: refused something from another time
+[2m2026-12-27T11:35:09.669367Z[0m [33m WARN[0m [2mhub_messenger::messenger[0m[2m:[0m A signal does not open: refused something from another time
+[2m2026-12-27T11:35:42.197515Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T11:35:42.204816Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(50v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-27T11:35:42.249066Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T11:35:42.251262Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T11:35:42.252419Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T11:35:42.253566Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T11:35:42.254669Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+--- errors
