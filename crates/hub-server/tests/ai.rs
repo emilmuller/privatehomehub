@@ -9600,6 +9600,14 @@ async fn works(session: &Session, mailbox: &Mailbox, level: Autonomy) {
     session.ai().choose_level(mailbox.topic(), Some(level)).await.unwrap();
 }
 
+/// Puts the home on the open sea where it is noon right now, for what waits for the morning.
+async fn live_where_it_is_noon(session: &Session) {
+    let hour = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::UTC).hour();
+    let longitude = f64::from(12 - hour) * 15.0;
+    let sea = Location { address: "At sea".into(), latitude: -60.0, longitude, country: None };
+    session.set_location(&sea).await.unwrap();
+}
+
 /// Waits until so many conversations are in the inbox.
 async fn inbox(session: &Session, count: usize) -> Vec<ThreadLine> {
     let find = FindThreads { place: Place::Inbox(None), ..FindThreads::default() };
@@ -10204,7 +10212,7 @@ async fn a_surprise_stays_with_those_who_share_it() {
 
     // Whoever is in it may go on there, and nobody else hears of it without a yes.
     let (emils, annas) = (new_chat(&emil.ai()).await, new_chat(&anna.ai()).await);
-    let (text, failed) = next(&emil, emils, "query", look("Everyone except Leo")).await.unwrap();
+    let (text, failed) = next(&emil, emils, "query", look("Everyone at home except Leo")).await.unwrap();
     assert!(!failed && text.contains(WORD), "{text}");
     let (text, failed) = next(&anna, annas, "search", json!({ "query": WORD })).await.unwrap();
     assert!(!failed && text.contains("only in “Emil"), "{text}");
@@ -10706,6 +10714,7 @@ async fn it_notices_what_nobody_has_answered() {
         let day = day.strftime("%a, %d %b %Y %H:%M:%S +0000");
         format!("{from}\nSubject: {id}\nMessage-ID: <{id}@post.example>\nDate: {day}\n\n{text}\n")
     };
+    live_where_it_is_noon(&emil).await;
     let own = add_mailbox(&service, &emil, "emil@post.example").await;
     let put = |id: &str, days: i64, text: &str| {
         service.put("emil@post.example", "Sent", &sent(id, days, text), &["\\Seen"], jiff::Timestamp::now());

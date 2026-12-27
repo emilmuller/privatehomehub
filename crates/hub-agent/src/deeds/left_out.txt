@@ -278,7 +278,9 @@ POST /ai/websites/{id}/done
 POST /apps
 POST /apps/request
 POST /apps/request/answer
-POST /auth/browser
+POST /auth/approval
+POST /auth/browsers/answer
+POST /auth/browsers/find
 DELETE /auth/code
 POST /auth/code/finish
 POST /auth/code/start
@@ -288,6 +290,7 @@ POST /auth/login/finish
 POST /auth/login/start
 POST /auth/passkey/finish
 POST /auth/passkey/start
+GET /auth/password
 POST /auth/password/finish
 POST /auth/password/start
 POST /auth/register/finish
@@ -299,7 +302,6 @@ PUT,DELETE /backups/home
 GET /backups/offers
 GET /backups/recovery-key
 POST /backups/{id}/bring-back
-POST /browser/passkey
 POST /computers/arrive
 POST /computers/arrive/{id}
 POST /computers/arrive/{id}/number
@@ -320,6 +322,7 @@ POST,DELETE /emergency-access/to/{person}
 GET,POST,PUT /features/{id}/issue
 GET /features/{id}/similar
 GET,PUT /hub/relay
+PUT /hub/web-address
 POST /packages/look
 POST /packages/open
 POST /packages/{id}/add
@@ -458,6 +461,7 @@ GET /posts/said
 GET /screens/glances
 GET /screens/showing/{thing}
 GET /screens/widgets
+POST /search/closest
 POST /uploads
 GET,PATCH,DELETE /uploads/{id}
 POST /uploads/{id}/finish
@@ -465,10 +469,12 @@ POST /wiki/pages/bring
 POST /wiki/{of}/pages/{id}/lines/{line}
 
 # Other homes and other programs ask for these
+GET /
 ANY /.well-known/caldav
 GET /.well-known/oauth-authorization-server
 GET /.well-known/oauth-protected-resource
 GET /.well-known/oauth-protected-resource/{*path}
+GET /.well-known/private-home-hub/{mark}
 ANY /calendars/{*path}
 POST /card
 POST /changed

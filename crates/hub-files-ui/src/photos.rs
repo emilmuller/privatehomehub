@@ -1115,13 +1115,11 @@ impl Photos {
 
     fn toolbar(&self, room: Pixels, window: &Window, cx: &mut Context<Self>) -> Toolbar {
         let (title, detail) = self.heading(cx);
-        // In a narrow window the search is a button, and takes the place of the title while somebody uses it.
         let is_narrow = room < px(640.);
         let is_searching = is_searching(&self.search, window, cx);
-        let mut toolbar = match is_narrow && is_searching {
-            true => Toolbar::new("").inner(),
+        let mut toolbar = match self.has_front() {
             // What has its name on a cover says the rest there.
-            false if self.has_front() => Toolbar::new(title).inner(),
+            true => Toolbar::new(title).inner(),
             false => Toolbar::new(title).detail(detail).inner(),
         };
         if matches!(self.showing, Showing::Album(_) | Showing::Person(_) | Showing::Memory(_) | Showing::Found(_)) {
@@ -1145,8 +1143,7 @@ impl Photos {
             toolbar = toolbar.right(button);
         }
         // Everywhere else, what is shown has a name that needs the room more. Its photos still change size with the wheel.
-        let has_room = if self.showing == Showing::Timeline { !is_narrow } else { room > px(1080.) };
-        let searches = is_searching || has_room;
+        let searches = is_searching || self.showing == Showing::Timeline || room > px(1080.);
         if self.is_wall() && room > px(720.) {
             let zoom = |id, icon, name, by| {
                 Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.resize_rows(by, cx)))
@@ -1169,8 +1166,7 @@ impl Photos {
             }
         }
         toolbar = if searches {
-            let width = if is_narrow { room } else { wide(240.) };
-            toolbar.search(Field::new(&self.search, "Search").in_toolbar().icon(Icon::Search), width)
+            toolbar.search(Field::new(&self.search, "Search all photos").in_toolbar().icon(Icon::Search), wide(240.))
         } else {
             let search = Button::icon_only("search", Icon::Search, "Search all photos").on_click(cx.listener(
                 |this, _, window, cx| {
@@ -1180,7 +1176,7 @@ impl Photos {
             ));
             toolbar.right(search)
         };
-        toolbar.right(div().pr(px(4.)).child(pick::upload_photos(self.uploads.clone(), cx)))
+        toolbar.right(pick::upload_photos(self.uploads.clone(), cx))
     }
 
     fn album(&self, id: Uuid) -> Option<&Album> {
@@ -1564,7 +1560,8 @@ impl Photos {
     fn missing<T>(&self, what: &Loaded<T>, couldnt: &'static str, cx: &mut Context<Self>) -> AnyElement {
         match what {
             Loaded::Failed(why) => failed(couldnt, why),
-            Loaded::Ready(_) if !matches!(self.showing, Showing::Timeline) || self.shown.is_some() => self.nothing(cx),
+            // Everything else shows photos, which come after the wall does.
+            Loaded::Ready(_) if matches!(self.showing, Showing::Albums | Showing::People) => self.nothing(cx),
             _ => {
                 let ring = progress_ring("loading", px(28.), cx);
                 div().flex().justify_center().pt(px(120.)).child(ring).into_any_element()

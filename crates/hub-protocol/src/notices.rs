@@ -116,7 +116,7 @@ pub enum ThingKind {
     Wiki,
     /// Something that is missing in the hub. The id is the one of a [`FeatureRequest`](crate::features::FeatureRequest).
     FeatureRequest,
-    /// Something that is left to set up: `location` or `family`.
+    /// Something to set up or to put right: `location`, `family`, `password`, `relay` or `web-address`.
     SetUp,
     /// Something that a later hub knows about.
     #[serde(other)]

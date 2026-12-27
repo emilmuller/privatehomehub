@@ -82,6 +82,12 @@ struct Height {
 
 impl Global for Heights {}
 
+/// What each dialog that is open is called.
+#[derive(Default)]
+struct Titles(HashMap<WindowId, SharedString>);
+
+impl Global for Titles {}
+
 /// The dialogs that are open, and by its key each of which there is one.
 #[derive(Default)]
 struct Open(Vec<AnyWindowHandle>, HashMap<SharedString, AnyWindowHandle>);
@@ -234,6 +240,17 @@ pub fn expect_height(title: impl Into<SharedString>, height: Pixels, cx: &mut Ap
     cx.default_global::<Heights>().0.entry(title.into()).or_insert(Height { now: height, most: height });
 }
 
+/// Remembers that a dialog wants to be this much higher than it can get where it is.
+fn expect_more(more: Pixels, window: &Window, cx: &mut App) {
+    let title = cx.try_global::<Titles>().and_then(|titles| titles.0.get(&window.window_handle().window_id())).cloned();
+    if more > px(0.)
+        && let Some(title) = title
+        && let Some(height) = cx.default_global::<Heights>().0.get_mut(&title)
+    {
+        height.most = height.most.max(window.viewport_size().height + more);
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Look {
     Dialog,
@@ -357,6 +374,9 @@ impl DialogWindow {
         window.focus(focus.as_ref().unwrap_or(&here), cx);
         // What had it may be gone after the first step. Without it, Escape would not be heard.
         let _returns = cx.on_focus_lost(window, |this, window, cx| window.focus(&this.here, cx));
+        let id = window.window_handle().window_id();
+        cx.default_global::<Titles>().0.insert(id, title.clone());
+        cx.on_release(move |_, cx| drop(cx.default_global::<Titles>().0.remove(&id))).detach();
         Self { title, look, view, here, is_shown: Rc::default(), _follows: Style::follow_system(window, cx), _returns }
     }
 }
@@ -479,7 +499,10 @@ pub fn dialog_content_above(under: Pixels, content: impl IntoElement, window: &W
     let most = dialog_room(window, cx).height - under;
     // What still opens in there makes the window no higher than this.
     let limit = canvas(move |bounds, _, _| limit_to_come(most - bounds.size.height), |_, (), _, _| ());
+    // Where some of it is out of sight, the next one opens where there is room for all of it.
+    let whole = canvas(move |bounds, window, cx| expect_more(bounds.size.height - most, window, cx), |_, (), _, _| ());
     // Rings around whatever has the focus need a little room at the sides.
+    let content = div().relative().child(content).child(whole.absolute().inset_0());
     let content = div().id("dialog-content").max_h(most).px(px(6.)).scrolls().child(content);
     div().relative().mx(px(-6.)).child(content).child(limit.absolute().inset_0())
 }

@@ -123,6 +123,12 @@ const fn deed(
 }
 
 impl Deed {
+    /// Whether it lets somebody in for good, or a program or another home. A browser is no place to say yes to that.
+    pub fn is_lasting(&self) -> bool {
+        let path = self.path.split('?').next().unwrap_or_default();
+        self.effect == Final && hub_web::is_lasting(self.method, &format!("/v1{path}"))
+    }
+
     /// Everybody at home gets the same answer.
     const fn open(self) -> Self {
         Self { private: false, ..self }
@@ -1239,16 +1245,7 @@ pub static DEEDS: &[Deed] = &[
         "/files/{id}/details",
         Looks,
         "{ id }",
-        "Hearts and comments on a photo, what is known about it, and the earlier versions of a file.",
-    ),
-    deed(
-        "files.restore_version",
-        "POST",
-        "/files/{id}/versions/{version}/restore",
-        Shared,
-        "{ id, version }",
-        "Gives a file what an earlier version held. photos.details has the versions, and what the file holds now becomes \
-         one of them, which undoes it.",
+        "Hearts and comments on a photo, and what is known about it. Also the earlier versions of any other file.",
     ),
     // The wall and posts
     deed(
@@ -1308,6 +1305,14 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Puts a note back on the wall. With the id of a post of the person, that post becomes a note, and other homes \
          don't see it any more.",
+    ),
+    deed(
+        "files.restore_version",
+        "POST",
+        "/files/{id}/versions/{version}/restore",
+        Shared,
+        "{ id, version: id from photos.details }",
+        "Gives a file the content that it had before. What it holds now stays in its version history, so the same undoes it.",
     ),
     deed(
         "files.add_to_wiki",
@@ -1718,14 +1723,32 @@ pub static DEEDS: &[Deed] = &[
         "{ on: boolean }",
         "Whether the hub installs new versions automatically. Only for administrators.",
     ),
-    deed("hub.from_anywhere", "GET", "/hub/away", Looks, "", "Whether apps reach the hub when they are not at home."),
+    deed(
+        "hub.from_anywhere",
+        "GET",
+        "/hub/away",
+        Looks,
+        "",
+        "Whether apps reach the hub when they are not at home (Remote access), and whether people can sign in with a browser (Browser access).",
+    ),
     deed(
         "hub.switch_from_anywhere",
         "PUT",
         "/hub/away",
         Final,
-        "{ on: boolean }",
-        "Whether the apps of the family reach the hub from anywhere, or only at home. Only for administrators.",
+        "{ on?: boolean /* Remote access */, browsers?: boolean /* Browser access */ }",
+        "Remote access: whether the apps of the family reach the hub from anywhere, or only at home. Browser access: \
+         whether people can also sign in with a browser. Only for administrators.",
+    )
+    .onto("/hub/away"),
+    deed(
+        "hub.web_address",
+        "GET",
+        "/hub/web-address",
+        Looks,
+        "",
+        "The web address of the home, for signing in with a browser, for meeting links and for connected apps, and \
+         whether it works. Administrators set it up in Settings > Your home. Only for administrators.",
     ),
     deed(
         "hub.start_with_computer",
@@ -2137,6 +2160,10 @@ mod ",
         let start = call.trim_start();
         let start = start.strip_prefix("&format!(").unwrap_or(start);
         let Some((path, rest)) = start.strip_prefix('"').and_then(|start| start.split_once('"')) else { return vec![] };
+        // The page for the guests of a meeting is no part of what people do in the app.
+        if path.starts_with("{PATH}") {
+            return vec![];
+        }
         let mut open = 1;
         let mut is_open = |c: char| {
             open += i32::from(c == '(') - i32::from(c == ')');
@@ -2221,6 +2248,22 @@ mod ",
                 assert!(names.contains(&name), "{} does not say that it takes {name}: {names:?}", deed.name);
             }
         }
+    }
+
+    #[test]
+    fn nobody_in_a_browser_lets_somebody_in() {
+        let (lasting, others): (Vec<_>, Vec<_>) = DEEDS
+            .iter()
+            .filter(|deed| hub_web::is_lasting(deed.method, &format!("/v1{}", deed.path)))
+            .partition(|deed| deed.is_lasting());
+        let names = |deeds: Vec<&Deed>| deeds.iter().map(|deed| deed.name).collect::<Vec<_>>();
+        let lasting = names(lasting);
+        for name in ["people.invite", "homes.connect", "apps.change", "hub.switch_from_anywhere"] {
+            assert!(lasting.contains(&name), "{name}");
+        }
+        // They let nobody in. The hub keeps notices about sign-ins from the assistant.
+        let harmless = ["notices.want", "plugins.pause", "connectors.refresh", "homes.show_received"];
+        assert_eq!(names(others), harmless);
     }
 
     #[test]

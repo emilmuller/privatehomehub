@@ -4,14 +4,15 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Div, SharedString, Window, div, px};
-use hub_app::{ask_for_whom, faces, name_of_chosen, seen_by, seen_by_icon, seen_by_means};
+use gpui_kit::{App, ClickEvent, Div, Pixels, SharedString, Window, div, px};
+use hub_app::{ask_for_whom, name_of_chosen, seen_by, seen_by_icon, seen_by_means, seen_by_picture};
 use hub_client::protocol::{Audience, ai::Viewers};
 use hub_ui::{ActiveStyle, Button, Icon, Kind, StyledText};
 
 use crate::transcript::asks::choice_row;
 
-const SIGN: f32 = 40.;
+/// How large the picture of a group is, so that two of the people in it can be recognized.
+const SIGN: Pixels = px(44.);
 
 pub type OnPick = Rc<dyn Fn(Viewers, &mut Window, &mut App)>;
 
@@ -28,17 +29,17 @@ pub fn who_sees(choices: &[Viewers], on_pick: OnPick, cx: &App) -> Div {
             }
         };
         let sign = match viewers {
-            Viewers::Audience(audience) => faces(*audience, 20., c.control, cx).map(IntoElement::into_any_element),
-            Viewers::Chosen(_) => Some(Icon::Named("group").size(px(16.)).into_any_element()),
+            Viewers::Audience(Audience::Circle(_)) => seen_by_picture(audience, SIGN, cx),
+            Viewers::Audience(_) => seen_by_icon(audience).size(px(16.)).into_any_element(),
+            Viewers::Chosen(_) => Icon::Named("group").size(px(16.)).into_any_element(),
         };
-        let sign = sign.unwrap_or_else(|| seen_by_icon(audience).size(px(16.)).into_any_element());
         let is_best = index == 0 && has_others;
         let (viewers, on_pick) = (viewers.clone(), on_pick.clone());
         choice_row(("viewers", index), name.clone(), &style)
             .py(px(8.))
             .on_click(move |_, window, cx| on_pick(viewers.clone(), window, cx))
-            // As wide as a few faces, so that all the names begin at the same place.
-            .child(div().w(px(SIGN)).flex().flex_none().justify_center().text_color(c.text_secondary).child(sign))
+            // The icons take as much room, so that all the names begin at the same place.
+            .child(div().w(SIGN).flex().flex_none().justify_center().text_color(c.text_secondary).child(sign))
             .child(
                 div()
                     .flex_1()

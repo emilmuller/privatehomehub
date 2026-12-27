@@ -238,7 +238,7 @@ pub fn requests(chat: &ChatView, ours: &str) -> Vec<Request> {
             ),
         };
         let others: Vec<HubKey> = missing.iter().filter(|home| Some(**home) != me).copied().collect();
-        let mut more = vec!["Everyone sees what it writes, and anyone can remove it.".to_owned()];
+        let mut more = vec!["Everyone in this chat sees what it writes, and can remove the assistant.".to_owned()];
         if speaks_for_more {
             more.push("Your answer counts for everyone from your home.".into());
         }

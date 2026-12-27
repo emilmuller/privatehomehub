@@ -69,7 +69,7 @@ pub fn ask_to_remove(
 ) {
     let id = half.id;
     let who = match half.audience {
-        Audience::Home => "everyone",
+        Audience::Home => "everyone at home",
         Audience::Private => "you",
         Audience::Circle(_) => "everyone who can see it",
     };

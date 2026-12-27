@@ -51,6 +51,12 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         rule(true, r"\bsealed\b", "encrypted"),
         // Other words than everyone uses.
         rule(false, r"\b(some|every|any)body\b", "someone, everyone or anyone"),
+        // Other homes are connected, too, and a group is not all of a home.
+        rule(
+            true,
+            r"\beveryone (sees|signs|can (see|read|open|use|edit|change))\b|\bfor everyone[.?!]",
+            "who that is: everyone at home, everyone in this chat, everyone who can see it",
+        ),
         rule(true, r"\bby (itself|themselves)\b|\bon its own\b", "automatically"),
         rule(true, r"\bswitch(es|ed|ing)? (it |them )?(on|off)\b", "turn on or turn off"),
         rule(true, r"\bat the moment\b", "right now, or nothing"),

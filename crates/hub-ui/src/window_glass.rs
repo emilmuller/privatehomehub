@@ -139,12 +139,12 @@ pub(crate) fn paint_window(
     paint_material(material, bounds, window);
 }
 
-/// Paints a window that nothing comes through.
-pub(crate) fn paint_solid(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+/// Paints a window that nothing comes through, dark if it is `by_night`.
+pub(crate) fn paint_solid(by_night: bool, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     if pane_of(window, cx).much.is_some() {
         window.defer(cx, fit);
     }
-    window.paint_quad(fill(bounds, cx.style().colors.window));
+    window.paint_quad(fill(bounds, style_of(by_night, cx).colors.window));
 }
 
 /// The style that decides what a window is made of.
