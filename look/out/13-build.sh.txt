@@ -1,0 +1,17 @@
+SUCCESS: The process "homehub.exe" with PID 7676 has been terminated.
+SUCCESS: The process "homehub-test-home.exe" with PID 620 has been terminated.
+SUCCESS: The process "postgres.exe" with PID 2860 has been terminated.
+SUCCESS: The process "postgres.exe" with PID 7520 has been terminated.
+SUCCESS: The process "postgres.exe" with PID 6248 has been terminated.
+SUCCESS: The process "postgres.exe" with PID 7192 has been terminated.
+SUCCESS: The process "postgres.exe" with PID 9132 has been terminated.
+ERROR: The process "postgres.exe" with PID 9056 could not be terminated.
+Reason: The operation attempted is not supported.
+ERROR: The process "postgres.exe" with PID 6020 could not be terminated.
+Reason: The operation attempted is not supported.
+SUCCESS: The process "postgres.exe" with PID 7400 has been terminated.
+97bc40a4b Build the improved skill pages on Windows
+ended with 0
+   Compiling hub-desktop v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-desktop)
+   Compiling hub-test-home v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-test-home)
+    Finished `dev` profile [unoptimized] target(s) in 7m 15s
