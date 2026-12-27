@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hub_dates::{Happening, expand};
 use hub_protocol::{
-    Audience,
+    Audience, Reader,
     calendar::{AgendaRequest, Calendar, CalendarContent, EditCalendar, EventDetails, Look, Occurrence},
     homes::Access,
 };
@@ -13,9 +13,7 @@ use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
-    CalendarError, Calendars, Result, Stores, Viewer, agenda, check_event,
-    guests::come_along,
-    homes, ics, invalid,
+    CalendarError, Calendars, Result, Stores, Viewer, agenda, check_event, homes, ics, invalid,
     store::{Change, Row, Store},
 };
 
@@ -189,7 +187,7 @@ impl Shelf<'_> {
         };
         // Without access to what is private, only what the whole family may see.
         let viewer = self.private.then_some(self.viewer);
-        let found = agenda::agenda(&self.stores, viewer, &request).await?.occurrences;
+        let found = agenda::agenda(&self.stores, viewer, &request, &Reader::default()).await?.occurrences;
         // Programs can only show words.
         let found = found.into_iter().filter(|day| !matches!(day.look, Look::Photos { .. }));
         Ok(found.map(|day| Item::new(found_day(day))).collect())
@@ -310,8 +308,8 @@ impl Shelf<'_> {
         for row in events {
             changes.push(Change::Add(checked(Row { uid: None, ..like(row, &event) })?));
         }
-        come_along(&self.stores.ties, &changes).await?;
-        self.calendars.save(self.stores.of(calendar.audience)?, changes).await.map(drop)
+        self.stores.linked.come_along(&changes).await?;
+        self.stores.of(calendar.audience)?.change(changes).await.map(drop)
     }
 
     /// An event that another home sees, with everything it does not see.
@@ -360,7 +358,6 @@ pub(crate) fn like(row: Row, other: &Row) -> Row {
         color: other.color.clone(),
         icon: other.icon.clone(),
         people: other.people.clone(),
-        about: other.about.clone(),
         meeting: other.meeting,
         ..row
     }
@@ -385,7 +382,6 @@ fn found_day(day: Occurrence) -> Row {
             reminders: vec![],
             people: vec![],
             guests: None,
-            about: vec![],
             meeting: None,
         },
         None,

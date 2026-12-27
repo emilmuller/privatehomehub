@@ -2,10 +2,10 @@
 //! templates and automatic replies.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, Context, Div, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, SharedString, Window, div, px};
 use hub_app::{Part, Section, Seen, go_to_and, go_to_part, keep_in};
 use hub_client::protocol::{Audience, mail::MailboxState};
-use hub_ui::{Button, Card, Icon, Segmented, empty_page, intro, motion::Appears, page, row};
+use hub_ui::{Button, Card, Icon, Segmented, empty_page, in_order, intro, leads_to, page, row};
 
 use crate::{
     ENVELOPE, MAIL,
@@ -24,14 +24,19 @@ pub const MAIL_SETTINGS: Section =
         .setting()
         .parts(&[
             Part::of(Topic::Mailboxes.name(), ENVELOPE)
+                .also("add gmail, add outlook, add email account, signature, signatur")
                 .entered(|window, cx| Settings::enter(Topic::Mailboxes, window, cx)),
             Part::of(Topic::Rules.name(), Icon::Named("filter"))
+                .also("block sender, spam, junk, filter emails, sort emails")
                 .entered(|window, cx| Settings::enter(Topic::Rules, window, cx)),
             Part::of(Topic::Subscriptions.name(), ENVELOPE)
+                .also("unsubscribe, newsletters, too many emails, ads, nyhetsbrev, reklame")
                 .entered(|window, cx| Settings::enter(Topic::Subscriptions, window, cx)),
             Part::of(Topic::Templates.name(), Icon::Notes)
                 .entered(|window, cx| Settings::enter(Topic::Templates, window, cx)),
-            Part::of(Topic::Replies.name(), ENVELOPE).entered(|window, cx| Settings::enter(Topic::Replies, window, cx)),
+            Part::of(Topic::Replies.name(), ENVELOPE)
+                .also("vacation reply, out of office, on holiday, autosvar")
+                .entered(|window, cx| Settings::enter(Topic::Replies, window, cx)),
         ]);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,18 +128,18 @@ impl Settings {
             }
             let rows = all.iter().enumerate().map(|(index, mailbox)| {
                 let id = mailbox.id;
-                let open = Button::new(("mailbox", index), "Open").on_click(move |_, window, cx| {
-                    look_at_mailbox(id, window, cx);
-                });
                 let front = hub_accounts_ui::service_tile(&mailbox.service, px(20.), cx);
                 let words = match &mailbox.state {
                     MailboxState::SignIn { .. } => "Sign in again to continue syncing",
                     MailboxState::Trouble { .. } => "Can't sync right now",
                     MailboxState::Current | MailboxState::Fetching { .. } => &mailbox.service.name,
                 };
-                row(front, mailbox.address.clone(), words.to_owned(), vec![open.into_any_element()], index == 0, cx)
+                let address = mailbox.address.clone();
+                let line = row(front, address.clone(), words.to_owned(), vec![], index == 0, cx);
+                let open = move |_: &ClickEvent, window: &mut Window, cx: &mut App| look_at_mailbox(id, window, cx);
+                (id, leads_to(line, ("mailbox", index), address, open, cx))
             });
-            let rows = Card::new().flush().children(rows.collect::<Vec<_>>());
+            let rows = Card::new().flush().child(in_order("mailboxes", px(0.), rows));
             div().flex().flex_col().gap(px(12.)).child(rows).child(div().flex().child(add())).into_any_element()
         })
     }
@@ -156,12 +161,7 @@ impl Render for Settings {
         let topics = Segmented::of("mail-topics", names, here, move |index, _, cx| {
             let _ = this.update(cx, |this, cx| this.show(Topic::ALL[index], cx));
         });
-        let body = div()
-            .flex()
-            .flex_col()
-            .gap(px(20.))
-            .child(div().flex().child(topics))
-            .child(div().child(view).appears(self.topic.name()));
+        let body = div().flex().flex_col().gap(px(20.)).child(div().flex().child(topics)).child(view);
         page("mail-settings", "Mail", "Your mailboxes, and what happens with email automatically.", body, cx)
     }
 }

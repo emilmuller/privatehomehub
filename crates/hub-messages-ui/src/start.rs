@@ -60,6 +60,16 @@ impl WhichAis {
         }
     }
 
+    /// Starts a chat with one person and these AIs.
+    pub fn start(&self, who: Address, chats: &Entity<Chats>, cx: &mut App) -> Option<Uuid> {
+        chats.update(cx, |chats, cx| {
+            let me = chats.me()?;
+            let chat = chats.start(who, self.is_wanted(me.home, me, &[who]), cx)?;
+            self.ask_for_others(chat, me, &[who], chats);
+            Some(chat)
+        })
+    }
+
     /// Asks for the AI of every home with somebody in the chat. `of` finds this in the view that shows it.
     pub fn draw<V: 'static>(
         &self,
@@ -112,30 +122,19 @@ pub struct NewChat {
 type Started = dyn Fn(Uuid, &mut Window, &mut App);
 
 impl NewChat {
-    /// Asks who to talk to. `chosen` is somebody who is picked already.
-    pub fn ask(
-        chosen: Option<Address>,
-        started: impl Fn(Uuid, &mut Window, &mut App) + 'static,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    /// Asks who to talk to. Whoever knows that already uses [`WhichAis::start`], so that nobody chooses somebody twice.
+    pub fn ask(started: impl Fn(Uuid, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
         let from = window.window_handle();
         let make = move |_: &mut Window, cx: &mut Context<Self>| {
             let chats = Chats::of(cx);
             let _changes = cx.observe(&chats, |_, _, cx| cx.notify());
-            Self { chats, chosen, with_ai: WhichAis::default(), from, started: Rc::new(started), _changes }
+            Self { chats, chosen: None, with_ai: WhichAis::default(), from, started: Rc::new(started), _changes }
         };
         open_dialog("New chat", px(460.), |window, cx| cx.new(|cx| make(window, cx)), window, cx);
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(who), Some(me)) = (self.chosen, self.chats.read(cx).me()) else { return };
-        let mine = self.with_ai.is_wanted(me.home, me, &[who]);
-        let started = self.chats.update(cx, |chats, cx| {
-            let chat = chats.start(who, mine, cx)?;
-            self.with_ai.ask_for_others(chat, me, &[who], chats);
-            Some(chat)
-        });
+        let started = self.chosen.and_then(|who| self.with_ai.start(who, &self.chats, cx));
         let Some(chat) = started else { return };
         close_dialog(window, cx);
         let (from, started) = (self.from, self.started.clone());
@@ -400,7 +399,8 @@ impl Render for AddPeople {
         let pick = |this: &mut Self, who, _: &mut Window, _: &mut Context<Self>| toggle(&mut this.chosen, who);
         let mut people = to_choose(others, me, &self.chosen, HowMany::Several, cx, pick);
         let last = people.pop().map(|last| last.note("New members can't see earlier messages.").into_any_element());
-        let last = last.unwrap_or_else(|| intro("Everyone is already in this chat.", cx).into_any_element());
+        let last =
+            last.unwrap_or_else(|| intro("Everyone you can message is already in this chat.", cx).into_any_element());
         let content = div().flex().flex_col().gap(px(18.)).children(people).child(last);
         div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(dialog_buttons(
             Button::new("add", "Add").primary().needs(self.chosen.is_empty().then_some("Select someone")).on_click(

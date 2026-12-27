@@ -16,6 +16,10 @@ pub const NOTICES: &str = "notices";
 /// So many in front of everything else. More would be a list of worries.
 pub const IN_FRONT: usize = 3;
 
+/// The kind of notice that tells people who may get at what is private to them, whichever part noticed it. Nobody can turn
+/// it off, because that may be somebody else at an open computer.
+pub const ACCESS: &str = "access";
+
 /// One thing that somebody noticed. It is true now: when it is no longer, it is no longer there.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Notice {
@@ -49,6 +53,14 @@ pub struct Notice {
     /// What can be done about it with one press, best first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub presses: Vec<Press>,
+}
+
+impl Notice {
+    /// Whether people can say that they do not want to hear of this kind.
+    pub fn can_be_turned_off(&self) -> bool {
+        let kind = self.kind.rsplit_once(':').map_or(&*self.kind, |(_, kind)| kind);
+        self.weight < Weight::Danger && kind != ACCESS
+    }
 }
 
 /// How much it matters.
@@ -116,11 +128,7 @@ pub enum ThingKind {
     Wiki,
     /// Something that is missing in the hub. The id is the one of a [`FeatureRequest`](crate::features::FeatureRequest).
     FeatureRequest,
-    /// A page that another home has sent. The id is the one of an [`Arrived`](crate::add_ons::Arrived).
-    AddOn,
-    /// Something that another home would like to have, see [`HomeRequest`](crate::add_ons::HomeRequest).
-    HomeRequest,
-    /// Something that is left to set up: `location` or `family`.
+    /// Something to set up or to put right: `location`, `family`, `password`, `relay` or `web-address`.
     SetUp,
     /// Something that a later hub knows about.
     #[serde(other)]

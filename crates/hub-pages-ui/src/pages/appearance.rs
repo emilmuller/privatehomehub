@@ -7,8 +7,8 @@ use hub_colors::{Accent, Greys};
 use hub_ui::{
     AboutEffects, AccentColor, ActiveStyle, AppIcon, Appearance, Card, Choice as Dropdown, Effects, EffectsChoice,
     Icon, IconStyle, Notice, Picked, Pictured, ReadingFont, Segmented, StyledText, Swatch, Swatches, TextSize, Tone,
-    Transparency, about_effects, can_see_through_windows, effects_choice, live::Trouble, page, row, section, smooth,
-    switch,
+    Transparency, about_effects, can_see_through_windows, effects_choice, live::Trouble, page, row, row_icon, section,
+    smooth, switch,
 };
 
 use crate::look;
@@ -18,13 +18,18 @@ pub const APPEARANCE: Section = Section::new("appearance", "Appearance", Icon::N
 })
 .seen(Seen::App)
 .setting()
+.also("theme, look, colors, display, utseende")
 .parts(&[
-    Part::of("Dark mode", Icon::Named("art")).titled("Mode"),
+    Part::of("Dark mode", Icon::Named("art"))
+        .titled("Mode")
+        .also("night mode, light mode, black background, white background, too bright, mørk modus, nattmodus"),
     Part::of("Icon style", Icon::Named("large-icons")),
-    Part::of("Accent color", Icon::Named("art")),
-    Part::of("Window transparency", Icon::Named("art")),
-    Part::of("Text size", Icon::Named("text-size")),
-    Part::of("Reading font", Icon::Named("format")),
+    Part::of("Accent color", Icon::Named("art")).also("color of the buttons, theme color, farge"),
+    Part::of("Window transparency", Icon::Panel).also("see through windows, glass, blur"),
+    Part::of("Text size", Icon::Named("text-size")).also(
+        "font size, bigger text, larger letters, smaller letters, too small to read, zoom, hard to read, større skrift, skriftstørrelse",
+    ),
+    Part::of("Reading font", Icon::Named("format")).also("typeface, dyslexia, other letters, skrifttype"),
 ]);
 
 /// How the app looks: light or dark, how much shows through its windows, and how large text is and in which font.
@@ -122,7 +127,7 @@ impl AppearancePage {
             look::set_accent(choices[index], cx);
         });
         row(
-            Icon::Named("art").size(px(24.)).text_color(cx.style().colors.text_secondary),
+            row_icon(Icon::Named("art"), cx),
             "Accent color",
             format!("{name}. For buttons, links and what's selected."),
             vec![pick.into_any_element()],
@@ -152,14 +157,7 @@ impl AppearancePage {
         let pick = Segmented::new("effects", &["Automatic", "All", "Reduced", "Off"], selected, |index, _, cx| {
             look::set_effects(ALL[index], cx);
         });
-        row(
-            Icon::Named("effects").size(px(24.)).text_color(cx.style().colors.text_secondary),
-            "Visual effects",
-            words,
-            vec![pick.into_any_element()],
-            false,
-            cx,
-        )
+        row(row_icon(Icon::Named("effects"), cx), "Visual effects", words, vec![pick.into_any_element()], false, cx)
     }
 
     /// How much of the desktop shows through windows.
@@ -180,14 +178,7 @@ impl AppearancePage {
         let pick = Segmented::new("transparency", &["High", "Medium", "Low", "Off"], selected, |index, _, cx| {
             look::set_transparency(ALL[index], cx);
         });
-        Some(row(
-            Icon::Named("art").size(px(24.)).text_color(cx.style().colors.text_secondary),
-            "Window transparency",
-            words,
-            vec![pick.into_any_element()],
-            false,
-            cx,
-        ))
+        Some(row(row_icon(Icon::Panel, cx), "Window transparency", words, vec![pick.into_any_element()], false, cx))
     }
 
     fn text(&self, cx: &mut Context<Self>) -> Card {
@@ -261,7 +252,7 @@ impl AppearancePage {
         });
         div()
             .child(row(
-                Icon::Named("format").size(px(24.)).text_color(style.colors.text_secondary),
+                row_icon(Icon::Named("format"), cx),
                 "Reading font",
                 "For messages, emails, the assistant, posts and documents. Which font is easiest to read is different for \
                  everyone, so try more than one.",
@@ -283,14 +274,7 @@ impl AppearancePage {
                 let size = index.checked_sub(1).map_or(TextSize::SYSTEM, |place| TextSize::percent(SIZES[place]));
                 look::set_text_size(size, cx);
             });
-        row(
-            Icon::Named("text-size").size(px(24.)).text_color(cx.style().colors.text_secondary),
-            "Text size",
-            words,
-            vec![pick.into_any_element()],
-            true,
-            cx,
-        )
+        row(row_icon(Icon::Named("text-size"), cx), "Text size", words, vec![pick.into_any_element()], true, cx)
     }
 
     /// Why something stands still. Otherwise it looks as if it was broken.

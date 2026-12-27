@@ -9,8 +9,8 @@ use gpui_kit::{
 };
 use hub_calls::{Image, Offer};
 use hub_ui::{
-    ActiveStyle, Icon, Notice, StyledText, Tone, blue_first, close_dialog, dialog_content, number_of, on_off,
-    open_dialog,
+    ActiveStyle, Icon, Notice, Reachable, StyledText, Tone, blue_first, close_dialog, dialog_content, number_of,
+    on_off, open_dialog,
 };
 use image::RgbaImage;
 
@@ -159,6 +159,7 @@ impl Share {
             .gap(px(6.))
             .min_w_0()
             .cursor_pointer()
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, window, cx| {
                 let _ = this.calls.update(cx, |calls, _| calls.caller.share(Some(chosen.clone())));
                 close_dialog(window, cx);

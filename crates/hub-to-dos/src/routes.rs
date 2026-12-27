@@ -7,7 +7,7 @@ use axum::{
 use hub_home::Asking;
 use hub_protocol::{
     notices::{Thing, ThingKind},
-    to_dos::{JudgeTask, Listed, NewTask, TaskList, TickTask},
+    to_dos::{JudgeTask, Listed, NewList, NewTask, TaskList, TickTask},
 };
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
@@ -25,7 +25,7 @@ struct RouterState {
 pub fn router(gate: Gate, to_dos: ToDos) -> Router {
     Router::new()
         .route("/to-dos", get(tasks).post(add))
-        .route("/to-dos/lists", get(lists))
+        .route("/to-dos/lists", get(lists).post(make))
         .route("/to-dos/lists/{id}", get(list))
         .route("/to-dos/{id}", get(task).delete(take_back))
         .route("/to-dos/{id}/tick", post(tick))
@@ -67,12 +67,29 @@ async fn tasks(State(to_dos): State<ToDos>, me: SignedIn, Query(wanted): Query<W
     Ok(Json(tasks))
 }
 
-async fn lists(State(to_dos): State<ToDos>, me: SignedIn) -> Reply<Vec<TaskList>> {
-    Ok(Json(to_dos.lists(asking(&me)).await?))
+#[derive(Deserialize)]
+struct WantedLists {
+    /// The packing lists as well.
+    #[serde(default)]
+    packing: bool,
+}
+
+async fn lists(State(to_dos): State<ToDos>, me: SignedIn, Query(wanted): Query<WantedLists>) -> Reply<Vec<TaskList>> {
+    let mut lists = to_dos.every_list(asking(&me)).await?;
+    lists.retain(|list| wanted.packing || !list.is_for_packing);
+    Ok(Json(lists))
+}
+
+async fn make(
+    State(to_dos): State<ToDos>,
+    me: SignedIn,
+    Body(new): Body<NewList>,
+) -> Result<(StatusCode, Json<Uuid>), ApiError> {
+    Ok((StatusCode::CREATED, Json(to_dos.make(asking(&me), &new).await?)))
 }
 
 async fn list(State(to_dos): State<ToDos>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<TaskList> {
-    let lists = to_dos.lists(asking(&me)).await?;
+    let lists = to_dos.every_list(asking(&me)).await?;
     Ok(Json(lists.into_iter().find(|list| list.id == id).ok_or(ToDoError::NotFound)?))
 }
 

@@ -17,8 +17,11 @@ use crate::{
     tools::Failure,
 };
 
-/// While a restore point is made, everybody is disconnected for a moment. Nothing has happened then.
+/// Somebody else can change the same in the meantime. Nothing has happened then.
 const TRIES: u32 = 4;
+
+/// Every part of the hub asks the database when somebody wants to see one, so not more than this many at the same time.
+pub const AT_ONCE: usize = 2;
 
 /// The changes that a call would make.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,6 +41,7 @@ impl Planned {
     pub async fn preview_at(&self, account: &Account, zone: TimeZone, clock_24: bool) -> Result<Preview, Failure> {
         let homes = account.databases().await?;
         let changed = account.space(self.place).await?.home;
+        let _turn = account.hub.previews.acquire().await;
         let shown = hub_home::Preview::new([(&changed, self.draft.clone())]);
         let told = hub_changes::told(&homes, &self.draft, &shown, &zone).await?;
         let mut preview =
@@ -63,7 +67,7 @@ impl Planned {
         loop {
             tries += 1;
             match account.space(self.place).await?.home.apply(&self.draft).await.map_err(Trouble::from) {
-                Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
+                Err(trouble) if trouble.can_go_again() && tries < TRIES => {}
                 other => return other,
             }
         }

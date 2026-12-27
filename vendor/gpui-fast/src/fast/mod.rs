@@ -26,6 +26,8 @@ pub(crate) mod dispatch;
 pub(crate) mod dynamic_textures;
 pub(crate) mod em_metrics;
 pub(crate) mod emoji;
+pub(crate) mod focus_reads;
+pub(crate) mod glide_clock;
 pub(crate) mod global_id;
 pub(crate) mod glyph_transform;
 pub(crate) mod glyphs;
@@ -39,6 +41,7 @@ pub(crate) mod layout_bounds;
 pub(crate) mod layout_key;
 #[cfg(test)]
 mod line_break;
+pub(crate) mod list_follow;
 pub(crate) mod list_height_hint;
 pub(crate) mod list_measure;
 pub(crate) mod misc;

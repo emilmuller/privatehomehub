@@ -8,10 +8,13 @@
 
 use std::sync::Arc;
 
-use hub_browser::{Along, BrowserError, Browsers, Deed, Seen, Step, Tab};
-use hub_protocol::ai::{
-    Answer, ConversationKind, WaitsFor, Website, WebsiteRight,
-    record::{Did, Kept, WebPage},
+use hub_browser::{Along, BrowserError, Browsers, Deed, Internet, Plan, Reach, Seen, Step, Tab};
+use hub_protocol::{
+    ai::{
+        Answer, ConversationKind, WaitsFor, Website, WebsiteRight,
+        record::{Did, Kept, WebPage},
+    },
+    children::ChildArea,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -230,6 +233,9 @@ pub(super) async fn go_to(work: &Work, url: &str, is_open: bool) -> Result<Outpu
             None => work.account.hub.browsers.tab(work.talk.shown.id).await?,
         };
         let mut tab = tab.lock().await;
+        if work.account.is_for_a_child().await? {
+            tab.set_reach(Reach { internet: Internet::ForAChild, ..tab.reach() });
+        }
         if !is_open {
             tab.go_to(url).await?;
         }
@@ -426,6 +432,15 @@ pub struct ConfirmInput {
 
 pub struct BrowserConfirm;
 
+/// The step, and what somebody reads before they allow it.
+async fn planned(work: &Work, input: &ConfirmInput) -> Result<(Plan, Request), Failure> {
+    let plan = open(work).await?.lock().await.plan(&input.step).await?;
+    // The AI could be mistaken in its summary, so they also see what the page says.
+    let details = format!("Website: {}\nStep: {}\n\n{}", host(&plan.deed.address), plan.deed.words(), plan.around);
+    let (question, details) = (input.summary.trim().into(), details.trim_end().into());
+    Ok((plan, Request { question, details, ..Request::default() }))
+}
+
 impl Job for BrowserConfirm {
     type Input = ConfirmInput;
     const NAME: &'static str = "browser_confirm";
@@ -434,6 +449,7 @@ impl Job for BrowserConfirm {
                                  says next to the button. Do everything else first, so that you ask once, for the step \
                                  that counts. If they have to choose something, ask that before.";
     const CHANGES: bool = true;
+    const CARE: Option<ChildArea> = Some(ChildArea::Websites);
 
     fn title(input: &Self::Input) -> String {
         input.summary.trim().into()
@@ -445,11 +461,8 @@ impl Job for BrowserConfirm {
 
     /// Each time, unless they let you do this kind of thing on this website by yourself.
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let tab = open(work).await?;
-        let plan = tab.lock().await.plan(&input.step).await?;
-        // The AI could be mistaken in its summary, so they also see what the page says.
-        let (website, step) = (host(&plan.deed.address), plan.deed.words());
-        let details = format!("Website: {website}\nStep: {step}\n\n{}", plan.around);
+        let (plan, request) = planned(work, input).await?;
+        let website = host(&plan.deed.address);
         let right = match needs_yes(work, &plan.deed).await {
             Counts::As(right) => match as_them(work, &plan.deed.address).await? {
                 Some(known) if may_do_there(work, &known, right).await? => return Ok(None),
@@ -465,11 +478,13 @@ impl Job for BrowserConfirm {
         Ok(Some(Request {
             can_always: right.is_some(),
             keys: right.into_iter().map(|(_, key)| key).collect(),
-            question: input.summary.trim().into(),
-            details: details.trim_end().into(),
             always,
-            ..Request::default()
+            ..request
         }))
+    }
+
+    async fn care(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
+        Ok(Some(planned(work, input).await?.1))
     }
 
     async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
@@ -502,6 +517,7 @@ impl Job for BrowserTakeOver {
                                  nothing of what they do. Only for what you can't do yourself. To sign in, use \
                                  visit_site.";
     const CHANGES: bool = true;
+    const CARE: Option<ChildArea> = Some(ChildArea::Websites);
 
     fn title(input: &Self::Input) -> String {
         input.what.trim().into()
@@ -511,6 +527,13 @@ impl Job for BrowserTakeOver {
         // Whoever gave the job to a helper asks for it. And a stranger could send somebody to a page that looks like the
         // one of their bank.
         is_there(talk) && !is_helper(talk) && !talk.from_outside
+    }
+
+    /// What a child enters there is as good as what the AI does for it.
+    async fn care(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
+        let address = open(work).await?.lock().await.address().await?;
+        let details = format!("Website: {}", host(address.as_str()));
+        Ok(Some(Request { question: input.what.trim().into(), details, ..Request::default() }))
     }
 
     async fn waits_for(work: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {

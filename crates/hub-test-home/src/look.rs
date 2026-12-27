@@ -11,7 +11,10 @@ use futures::{StreamExt, TryStreamExt, stream};
 use hub_client::{
     Error, SentFile, Session,
     messenger::{Body, View},
-    protocol::ProblemCode,
+    protocol::{
+        ProblemCode,
+        tables::{TableCard, TableView},
+    },
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -38,7 +41,7 @@ const LISTS: &[&str] = &[
 
 /// Where a list has its things, and what there is to ask about each of them.
 const DETAILS: &[(&str, &str, &[&str])] = &[
-    ("/people", "", &["/facts?person={}"]),
+    ("/people", "", &["/things/{}/fields"]),
     ("/files/tree", "/items", &["/files/{}", "/files/{}/details", "/files/{}/tags"]),
     ("/albums", "", &["/albums/{}?after=0"]),
     ("/posts?count=100", "/posts", &["/posts/{}", "/posts/{}/talk"]),
@@ -49,8 +52,18 @@ const DETAILS: &[(&str, &str, &[&str])] = &[
 ];
 
 /// What is different each time somebody looks.
-const FLEETING: &[&str] =
-    &["cursor", "device_id", "last_seen_at", "seen_at", "here", "checked_at", "looked_at", "addresses", "is_looking"];
+const FLEETING: &[&str] = &[
+    "cursor",
+    "device_id",
+    "last_seen_at",
+    "seen_at",
+    "here",
+    "checked_at",
+    "looked_at",
+    "addresses",
+    "is_looking",
+    "began_at",
+];
 
 /// The same in a single answer. These devices look at the home themselves, and what they do is numbered and counted.
 const FLEETING_IN: &[(&str, &[&str])] = &[
@@ -60,7 +73,12 @@ const FLEETING_IN: &[(&str, &[&str])] = &[
     ("/ai/schedules", &["next_at", "last_at"]),
     // The things in the house go on living.
     ("/house", &["changed_at", "value", "level", "state"]),
+    // A storm is on its way from now on, and every look takes a little of the disk.
+    ("/notices?time_zone=UTC", &["at", "text"]),
 ];
+
+/// The things in the house are in this table.
+const LIVING: &str = "house_devices";
 
 const AT_ONCE: usize = 8;
 
@@ -79,8 +97,10 @@ pub async fn look(hub: SocketAddr, people: &[&str], folder: &Path) -> anyhow::Re
 
 async fn look_as(session: &Session, folder: &Path) -> anyhow::Result<Seen> {
     let mut seen = Seen::new();
-    // Nobody can read the archive like this, and what is in it is in the chats below.
-    let lists = hub_server::first_questions().filter(|list| *list != "/chats/archive");
+    // Nobody can read the archive like this, and what is in it is in the chats below. Among the activities is all that the
+    // hub does because somebody looks.
+    let is_steady = |list: &&str| *list != "/chats/archive" && !list.starts_with("/activity");
+    let lists = hub_server::first_questions().filter(is_steady);
     for list in lists.chain(LISTS.iter().copied()) {
         seen.insert(list.into(), ask(session, list).await?);
     }
@@ -104,6 +124,7 @@ async fn look_as(session: &Session, folder: &Path) -> anyhow::Result<Seen> {
     seen.extend(calendars(session, &seen).await?);
     seen.extend(contents(session, &seen).await?);
     seen.extend(mail(session).await?);
+    seen.extend(tables(session).await?);
     seen.extend(chats(session, folder).await?);
     for chat in session.old_chats().await? {
         for page in &chat.pages {
@@ -235,6 +256,23 @@ async fn mail(session: &Session) -> anyhow::Result<Seen> {
         found.insert(path, thread);
     }
     found.insert("/mail/threads/find".into(), json!(lines));
+    Ok(found)
+}
+
+/// Every table with its newest rows, as the wiki shows it. The hub's notes about its own tables say when it made them, and
+/// it does that again when it is restored.
+async fn tables(session: &Session) -> anyhow::Result<Seen> {
+    let tables = session.tables().await?;
+    let is_steady = |table: &&TableCard| table.name != LIVING && !table.name.starts_with('_');
+    let mut found: Seen = stream::iter(tables.iter().filter(is_steady))
+        .map(async |table| {
+            let rows = session.table(&table.name, &TableView::default()).await?;
+            anyhow::Ok((format!("/tables/rows?name={}", table.name), serde_json::to_value(rows)?))
+        })
+        .buffer_unordered(AT_ONCE)
+        .try_collect()
+        .await?;
+    found.insert("/tables".into(), serde_json::to_value(&tables)?);
     Ok(found)
 }
 

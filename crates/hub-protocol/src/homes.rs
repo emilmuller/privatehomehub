@@ -35,6 +35,9 @@ pub const INVITATION_DAYS: i64 = 7;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Homes {
     pub homes: Vec<OtherHome>,
+    /// Everything that anybody with a link can open, as far as whoever asks can see it.
+    #[serde(default)]
+    pub links: Vec<Linked>,
     /// Invitations that nobody has used yet. Only owners see them.
     pub invitations: Vec<OpenInvitation>,
     /// People of this home for whom whoever asks decides whether other homes can find them.
@@ -220,6 +223,10 @@ pub struct Sharing {
     pub audience: Audience,
     /// Whether whoever asks can change that, see [`ShowTo`].
     pub can_move: bool,
+    /// Why whoever asks can't hide it from anyone who sees it now, if that is so. With `can_move`, they can show it to more
+    /// people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why_stays: Option<String>,
     /// What another home can be allowed to do with it, from the least to the most.
     pub ways: Vec<Access>,
     /// If that is nothing, why.
@@ -229,6 +236,78 @@ pub struct Sharing {
     /// Homes whose hubs do not know such a thing. They would only see its name.
     #[serde(default)]
     pub unsupported_by: Vec<Uuid>,
+    /// The link that opens it for anybody who has it.
+    #[serde(default)]
+    pub link: LinkState,
+}
+
+/// Whether anybody can open something in a browser, without an account and without a hub of their own.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "is")]
+pub enum LinkState {
+    On(OpenLink),
+    Off,
+    /// There can't be one now, and why.
+    Not {
+        why: String,
+        /// Whether that is a web address, and whoever asks can set one up.
+        #[serde(default)]
+        can_set_up: bool,
+    },
+    /// Browsers can't show anything of this kind.
+    #[default]
+    #[serde(other)]
+    Never,
+}
+
+impl LinkState {
+    pub fn on(&self) -> Option<&OpenLink> {
+        match self {
+            Self::On(link) => Some(link),
+            Self::Off | Self::Not { .. } | Self::Never => None,
+        }
+    }
+}
+
+/// A link with which anybody can open something in a browser. The link itself is a secret, see [`LinkAddress`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenLink {
+    pub id: Uuid,
+    /// The person who made it.
+    pub by: Option<Uuid>,
+    pub since: Timestamp,
+    /// When it stops working. `None` if it works until somebody turns it off.
+    #[serde(default)]
+    pub until: Option<Timestamp>,
+    /// How often somebody has opened it, and when the last time was.
+    #[serde(default)]
+    pub opened: u32,
+    #[serde(default)]
+    pub opened_at: Option<Timestamp>,
+}
+
+/// Makes a link for something, or changes how long the one that is there works.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MakeLink {
+    #[serde(default)]
+    pub until: Option<Timestamp>,
+}
+
+/// The link itself. Whoever has it can open the thing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkAddress {
+    pub address: String,
+}
+
+/// Something that anybody with a link can open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Linked {
+    /// Which part of the hub it belongs to, as in [`HomeShare::area`].
+    pub area: String,
+    pub item: String,
+    /// What people call it.
+    pub label: String,
+    pub link: OpenLink,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

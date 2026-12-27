@@ -80,22 +80,25 @@ fn changed_thing(at: usize, thing: &ChangedThing, audience: Option<Audience>, no
         How::Deleted => "Deleted",
     };
     let name = if thing.name.is_empty() { capital(&thing.kind) } else { thing.name.clone() };
-    let fields = thing.fields.iter().map(|field| {
+    let fields = thing.fields.iter().enumerate().map(|(at, field)| {
+        // Several lines of a page follow each other, and one name is enough for them.
+        let is_more = at > 0 && thing.fields[at - 1].name == field.name;
+        let name = if is_more { String::new() } else { field.name.clone() };
         div()
             .flex()
             .gap(px(10.))
             .text_caption(&style)
-            .child(div().flex_none().min_w(names_wide()).text_color(c.text_tertiary).child(field.name.clone()))
+            .child(div().flex_none().min_w(names_wide()).text_color(c.text_tertiary).child(name))
             .child(div().flex_1().min_w_0().text_color(c.text).child(marked(field, region(), c)))
     });
     let access = audience.zip(thing.id).filter(|_| thing.how != How::Deleted).map(|(audience, id)| {
         let sign = SharedString::from(format!("changed-access-{id}"));
-        div().flex_none().self_center().child(AccessChip::new(sign, Named::thing(id), audience).plain())
+        div().flex_none().child(AccessChip::new(sign, Named::thing(id), audience).plain())
     });
     let there = thing.id.filter(|_| now.is_there(thing));
     let way = there.zip(audience).and_then(|(id, audience)| {
         let (source, kind) = (thing.source().to_owned(), thing.kind.clone());
-        Reference { source, id, kind, part: None, at: None, audience }.way(cx)
+        Reference { source, id, kind, part: None, at: None, audience, spot: None }.way(cx)
     });
     let name = match way {
         Some(go) => {
@@ -105,7 +108,7 @@ fn changed_thing(at: usize, thing: &ChangedThing, audience: Option<Audience>, no
     };
     let head = div()
         .flex()
-        .items_baseline()
+        .items_center()
         .gap(px(8.))
         .child(name)
         .child(div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(how))

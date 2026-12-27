@@ -98,6 +98,10 @@ pub struct Program {
     /// For what keeps running, such as a server. You get what it prints in the first seconds, and its number.
     #[serde(default)]
     pub background: bool,
+    /// For what goes on in the background: a regular expression, such as `error|ready in`. You hear by yourself about new
+    /// lines that fit, while you do something else or nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listen_for: Option<String>,
     /// Only for a sandbox: what else on the internet it has to reach, such as `api.example.com`. The person is asked about
     /// each new one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -149,6 +153,9 @@ pub struct LookAtCommand {
     /// Show its whole output from this line on, instead of what is new.
     #[serde(default)]
     pub from_line: Option<usize>,
+    /// The same as in `run_command`, from now on. Empty if you don't want to hear about it any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listen_for: Option<String>,
 }
 
 /// `stop_command`

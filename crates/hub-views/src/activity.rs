@@ -5,7 +5,7 @@ use hub_protocol::{
     activity::{Item, State},
     changes::{Change, ChangedThing, Field, How, Said},
 };
-use hub_words::{Region, many};
+use hub_words::{Region, many, shortened};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -59,9 +59,24 @@ pub fn did(who: &str, title: &str) -> String {
 }
 
 /// Whether it only says that something is done, which the title says already.
-pub fn is_done(field: &Field) -> bool {
+fn is_done(field: &Field) -> bool {
     field.name == "Completed"
 }
+
+/// What is different about something, in a few words each. Several in a row with the same name, such as the lines of a
+/// page, have it only once.
+pub fn told<'a>(fields: &'a [Field], region: &'a Region) -> impl Iterator<Item = String> + 'a {
+    let mut before = None;
+    fields.iter().filter(|field| !is_done(field)).map(move |field| {
+        let is_more = before.replace(&field.name) == Some(&field.name);
+        let told = field.told(region);
+        let short = told.strip_prefix(&format!("{}: ", field.name)).filter(|_| is_more).map(str::to_owned);
+        short.unwrap_or(told)
+    })
+}
+
+/// Several photos that were put in order at once. Their name says how many of what, such as `3 screenshots`.
+const PHOTOS: &str = "photos";
 
 /// Such as `Anna moved the event Dentist` or `You completed 3 tasks`.
 pub fn sentence(change: &Change, me: Option<Uuid>, assistant: &str) -> String {
@@ -82,17 +97,24 @@ pub fn sentence(change: &Change, me: Option<Uuid>, assistant: &str) -> String {
     };
     let how = match first.how {
         How::Changed if things.iter().all(is_completed) => "completed",
+        How::Changed if first.kind == PHOTOS && first.fields.iter().any(|field| field.name == "Grouped") => "grouped",
+        How::Changed if first.kind == PHOTOS => "moved",
         _ if !is_same(|thing| format!("{:?}", thing.how)) && first.how == How::Changed => "changed",
         How::Added => "added",
         How::Changed => "changed",
         How::Deleted => "deleted",
     };
     let kind = &kind_in_words(&first.kind).to_lowercase();
-    let what = match (all, first.name.as_str()) {
+    // What somebody wrote has no name but its words, and those would run into the sentence.
+    let name = match first.kind.as_str() {
+        "memo" | "post" | "comment" | "note" if !first.name.is_empty() => format!("“{}”", shortened(&first.name, 80)),
+        _ => first.name.clone(),
+    };
+    let what = match (all, name.as_str()) {
         (1, "") => format!("the {kind}"),
         // Everybody knows who that is.
         (1, name) if kind == "person" && first.how == How::Changed => format!("the details of {name}"),
-        (1, name) if kind == "person" => name.to_owned(),
+        (1, name) if kind == "person" || kind == PHOTOS => name.to_owned(),
         (1, name) => format!("the {kind} {name}"),
         _ if is_same(|thing| thing.kind.clone()) => many(all, kind, &several(kind)),
         (_, name) => format!("the {kind} {name} and {} more", all - 1),
@@ -104,6 +126,7 @@ pub fn sentence(change: &Change, me: Option<Uuid>, assistant: &str) -> String {
 fn several(kind: &str) -> String {
     match kind.strip_suffix('y') {
         _ if kind == "person" => "people".into(),
+        _ if kind == "instructions" => kind.into(),
         Some(rest) if !rest.ends_with(['a', 'e', 'o', 'u']) => format!("{rest}ies"),
         _ if kind.ends_with(['s', 'x']) || kind.ends_with("ch") => format!("{kind}es"),
         _ => format!("{kind}s"),
@@ -137,6 +160,19 @@ mod tests {
     }
 
     #[test]
+    fn a_name_is_said_once() {
+        let field =
+            |name: &str, text: &str| Field { name: name.into(), was: None, became: Some(Said::Text(text.into())) };
+        let fields = [field("Text", "Look for days with little time"), field("Text", "Check the weather")];
+        let fields = [&fields[..], &[field("Completed", "Yes"), field("Reason", "Learned while planning")]].concat();
+        let region = Region::from_locale("nb-NO");
+        assert_eq!(
+            told(&fields, &region).collect::<Vec<_>>(),
+            ["Text: Look for days with little time", "Check the weather", "Reason: Learned while planning"]
+        );
+    }
+
+    #[test]
     fn it_is_said_the_way_people_say_it() {
         let said = |change: &Change| sentence(change, None, "The assistant").to_string();
         let mut one = change(vec![thing("event", "Dentist", How::Added)]);
@@ -153,8 +189,21 @@ mod tests {
         assert_eq!(said(&change(vec![thing("person", "Leo", How::Changed)])), "Anna changed the details of Leo");
         assert_eq!(said(&change(vec![thing("app menu", "", How::Changed)])), "Anna changed the app menu");
         assert_eq!(said(&change(vec![thing("wiki", "Boiler", How::Changed)])), "Anna changed the wiki page Boiler");
+        let grouped =
+            Field { name: "Grouped".into(), was: None, became: Some(Said::Text("Behind the original".into())) };
+        let copies = ChangedThing { fields: vec![grouped], ..thing("photos", "3 duplicate photos", How::Changed) };
+        assert_eq!(said(&change(vec![copies])), "Anna grouped 3 duplicate photos");
+        assert_eq!(said(&change(vec![thing("photos", "1 screenshot", How::Changed)])), "Anna moved 1 screenshot");
+        let memo = thing("memo", "Kari has the key", How::Deleted);
+        assert_eq!(said(&change(vec![memo.clone()])), "Anna deleted the memory “Kari has the key”");
+        let chat = [thing("chat", "Cabin", How::Deleted), memo];
+        assert_eq!(said(&change(chat.to_vec())), "Anna deleted the chat Cabin and 1 more");
         let pages = [thing("wiki", "Boiler", How::Added), thing("wiki", "Paint", How::Added)];
         assert_eq!(said(&change(pages.to_vec())), "Anna added 2 wiki pages");
+        let instructions =
+            [thing("instructions", "General", How::Changed), thing("instructions", "Mail", How::Changed)];
+        assert_eq!(said(&change(instructions.to_vec())), "Anna changed 2 instructions");
+        assert_eq!(said(&change(vec![thing("skill", "PDF", How::Changed)])), "Anna changed the skill PDF");
         let theirs =
             Change { by: None, home: Some("The Hansens".into()), ..change(vec![thing("event", "Hike", How::Added)]) };
         assert_eq!(said(&theirs), "The Hansens added the event Hike");

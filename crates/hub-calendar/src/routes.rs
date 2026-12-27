@@ -7,7 +7,7 @@ use axum::{
 };
 use hub_dates::{holidays, time_zone};
 use hub_home::Doer;
-use hub_protocol::{ProblemCode, calendar::*, changes::DeletedBy};
+use hub_protocol::{AskedBy, ProblemCode, calendar::*, changes::DeletedBy};
 use hub_web::{ApiError, Area, Body, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use serde::Deserialize;
@@ -89,6 +89,7 @@ impl From<CalendarError> for ApiError {
             CalendarError::Home(error) => error.into(),
             CalendarError::Homes(error) => error.into(),
             CalendarError::Contacts(error) => error.into(),
+            CalendarError::Attachments(error) => error.into(),
             CalendarError::Database(error) => error.into(),
         }
     }
@@ -234,9 +235,9 @@ async fn bring(
 async fn agenda(
     State(calendars): State<Calendars>,
     me: SignedIn,
-    Body(request): Body<AgendaRequest>,
+    Body(AskedBy { asked, reader }): Body<AskedBy<AgendaRequest>>,
 ) -> Result<Json<Agenda>> {
-    Ok(Json(calendars.agenda(viewer(&me), &request).await?))
+    Ok(Json(calendars.agenda_for(viewer(&me), &asked, &reader).await?))
 }
 
 #[derive(Deserialize)]
@@ -260,9 +261,9 @@ async fn add_event(
     State(calendars): State<Calendars>,
     me: SignedIn,
     Query(place): Query<Place>,
-    Body(details): Body<EventDetails>,
+    Body(event): Body<NewEvent>,
 ) -> Result<(StatusCode, Json<Event>)> {
-    let event = calendars.add_event(viewer(&me), details, &place.zone()?).await?;
+    let event = calendars.add_event(viewer(&me), event, &place.zone()?).await?;
     Ok((StatusCode::CREATED, Json(event)))
 }
 

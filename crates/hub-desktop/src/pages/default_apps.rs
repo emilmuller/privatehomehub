@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Window, div, px};
 use hub_app::{Section, Seen};
 use hub_setup::Opener;
-use hub_ui::{ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, page, row};
+use hub_ui::{ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, page, row, row_icon};
 
 use crate::{NAME, handing};
 
@@ -11,6 +11,7 @@ pub const DEFAULT_APPS: Section = Section::new("default-apps", "Default apps", I
 })
 .seen(Seen::App)
 .setting()
+.also("open links with, email links, default mail app, standardapper")
 // Elsewhere there is no way to ask yet.
 .if_possible(cfg!(windows));
 
@@ -72,7 +73,7 @@ impl Render for DefaultApps {
                 }
             });
             let actions = now.into_iter().chain([change.into_any_element()]).collect();
-            let line = row(handles.icon.size(px(24.)), handles.name, handles.about, actions, index == 0, cx);
+            let line = row(row_icon(handles.icon, cx), handles.name, handles.about, actions, index == 0, cx);
             card = card.child(line);
         }
         let only_installed = (!is_installed).then(|| {

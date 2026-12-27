@@ -232,6 +232,7 @@ impl Own {
                 service: account.service.clone(),
                 username: account.username.clone(),
             }),
+            passes_on: false,
         }
     }
 }
@@ -279,6 +280,7 @@ mod tests {
             key: Some("sk-secret".into()),
             has_key: true,
             account: None,
+            passes_on: false,
         };
         let model = |name: &&str| AiModel {
             name: name.to_string(),

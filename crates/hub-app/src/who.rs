@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Role, SharedString, Toggled, Window, div, px};
 use hub_client::protocol::Person;
-use hub_ui::{ActiveStyle, Avatar, Labeled, StyledText, high};
+use hub_ui::{ActiveStyle, Avatar, LEAST_FACE, Labeled, Reachable, StyledText, high};
 use uuid::Uuid;
 
 /// Everybody at home as a row of names. A click tells whom somebody picked or no longer wants.
@@ -42,9 +42,9 @@ pub fn names<'a>(
             .aria_label(name.to_owned())
             .aria_toggled(if picked { Toggled::True } else { Toggled::False })
             .gap(px(7.))
-            .h(high(28.))
-            .pl(px(3.))
-            .pr(px(11.))
+            .h(high(36.))
+            .pl(px(4.))
+            .pr(px(12.))
             .rounded_full()
             .text_body(&style)
             .map(|this| match picked {
@@ -53,8 +53,9 @@ pub fn names<'a>(
                     this.bg(c.control).hover(|this| this.bg(c.control_hover)).active(|this| this.bg(c.control_pressed))
                 }
             })
+            .reachable(cx)
             .on_click(move |_, window, cx| on_pick(index, window, cx))
-            .child(Avatar::new(name.to_owned()).of(person).size(px(22.)))
+            .child(Avatar::new(name.to_owned()).of(person).size(LEAST_FACE))
             .child(name.split_whitespace().next().unwrap_or_default().to_owned())
     });
     let chips = div().flex().flex_wrap().gap(px(8.)).children(chips.collect::<Vec<_>>());

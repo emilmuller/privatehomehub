@@ -7,20 +7,13 @@
 //! This crate only decides how such an endpoint is set up here. What goes over it is up to `hub-bridge`, for hubs of
 //! different homes, and `hub-away`, for devices that are not at home. Both can carry a [`Flow`].
 
-#[cfg_attr(target_family = "wasm", path = "bind_in_browser.rs")]
 mod bind;
 mod flow;
 mod room;
 
-use std::{
-    fmt,
-    net::{Ipv4Addr, SocketAddr},
-    sync::Arc,
-};
+use std::{fmt, net::SocketAddr, sync::Arc};
 
-pub use bind::bind;
-#[cfg(not(target_family = "wasm"))]
-pub use bind::{is_relay, tell_moves};
+pub use bind::{bind, is_relay, tell_moves};
 pub use flow::{Flow, FlowSender, Flows, FlowsWith};
 use hub_protocol::Place;
 use iroh::{
@@ -121,15 +114,6 @@ impl Reach {
         Place { endpoint: *address.id.as_bytes(), relays, addresses: address.ip_addrs().copied().collect() }
     }
 
-    /// Where to look for an endpoint that has the same reach, if nothing is known of it but its name.
-    pub fn place_of(&self, endpoint: [u8; 32]) -> Place {
-        let addresses = match self {
-            Self::ThisComputer { port } => vec![(Ipv4Addr::LOCALHOST, *port).into()],
-            Self::Internet { .. } => vec![],
-        };
-        Place { endpoint, relays: self.relay_names(), addresses }
-    }
-
     fn relay_names(&self) -> Vec<String> {
         let relays: Vec<RelayUrl> = self.relays().map(|mode| mode.relay_map().urls()).unwrap_or_default();
         relays.iter().map(ToString::to_string).collect()
@@ -171,11 +155,6 @@ fn builder(
         .relay_mode(reach.relays()?))
 }
 
-/// The relays that everybody may use, for whoever knows nothing else of a hub.
-pub fn public_relays() -> Vec<String> {
-    Reach::Internet { relays: Relays::Public.into(), port: 0 }.relay_names()
-}
-
 /// Where to call. Nothing if that is not a place on the internet.
 pub fn address(place: &Place) -> Option<EndpointAddr> {
     let id = EndpointId::from_bytes(&place.endpoint).ok()?;
@@ -188,9 +167,6 @@ pub fn address(place: &Place) -> Option<EndpointAddr> {
 pub fn close(endpoint: &Endpoint) {
     let endpoint = endpoint.clone();
     let closed = async move { endpoint.close().await };
-    #[cfg(target_family = "wasm")]
-    n0_future::task::spawn(closed);
-    #[cfg(not(target_family = "wasm"))]
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
         runtime.spawn(closed);
     }

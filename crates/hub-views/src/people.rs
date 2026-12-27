@@ -1,9 +1,9 @@
-//! Finding somebody by name or email address, those who live here and the contacts that whoever looks can see, and what
+//! Finding somebody by name or email address, those who live here and everybody else whom whoever looks can see, and what
 //! may be done with them.
 
 use hub_protocol::{
     AccountRemoved, Audience, Me, Person, PersonSummary, Role,
-    contacts::{Contact, Contacts, ImportedContacts, KnownAs, Way, Ways},
+    contacts::{Contact, Contacts, ImportedContacts, Is, KnownAs, Way, Ways},
     mail::is_address,
 };
 use hub_words::{and, capital};
@@ -17,9 +17,10 @@ use crate::chat::first_name;
 pub struct Known {
     pub id: Uuid,
     pub name: String,
-    /// Who can see them, if they are a contact. Everyone at home knows those who live here.
+    pub is: Is,
+    /// Who can see them, if they don't live here. Everyone at home knows those who do.
     pub contact: Option<Audience>,
-    /// What a contact has to do with the family, or the address by which somebody finds them.
+    /// What they have to do with the family, or the address by which somebody finds them.
     pub about: String,
 }
 
@@ -36,6 +37,7 @@ impl From<&Contact> for Known {
         Self {
             id: contact.id,
             name: contact.name.clone(),
+            is: contact.is,
             contact: Some(contact.audience),
             about: contact.about.lines().next().unwrap_or_default().to_owned(),
         }
@@ -44,20 +46,29 @@ impl From<&Contact> for Known {
 
 impl From<&Person> for Known {
     fn from(person: &Person) -> Self {
-        Self { id: person.id, name: person.name.clone(), contact: None, about: String::new() }
+        Self { id: person.id, name: person.name.clone(), is: Is::Person, contact: None, about: String::new() }
     }
 }
 
-/// Somebody who is not in the contacts yet.
+/// Who can see somebody new. People are private until somebody shares them, but the whole family goes to the same dentist.
+pub fn usually_seen_by(is: Is) -> Audience {
+    match is {
+        Is::Person => Audience::Private,
+        Is::Organization => Audience::Home,
+    }
+}
+
+/// Somebody whom the hub doesn't know yet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct New {
     pub name: String,
+    pub is: Is,
     /// If that is what somebody has entered.
     address: Option<String>,
 }
 
 impl New {
-    fn read(typed: &str) -> Self {
+    fn read(typed: &str, is: Is) -> Self {
         // As mail programs write it: `Kari Berg <kari@example.com>`.
         let (name, address) = match typed.strip_suffix('>').and_then(|typed| typed.rsplit_once('<')) {
             Some((name, address)) => (name.trim().trim_matches('"').trim(), address.trim()),
@@ -65,16 +76,22 @@ impl New {
         };
         let is_whole = address.rsplit_once('.').is_some_and(|(_, end)| end.len() > 1);
         match is_address(address) && is_whole {
-            true if name.is_empty() => Self { name: name_in(address), address: Some(address.into()) },
-            true => Self { name: name.into(), address: Some(address.into()) },
-            false => Self { name: typed.into(), address: None },
+            true if name.is_empty() => Self { name: name_in(address), is, address: Some(address.into()) },
+            true => Self { name: name.into(), is, address: Some(address.into()) },
+            false => Self { name: typed.into(), is, address: None },
         }
     }
 
-    /// A contact that only whoever adds it can see.
+    /// Who can see them until somebody says something else.
+    pub fn audience(&self) -> Audience {
+        usually_seen_by(self.is)
+    }
+
     pub fn contact(self) -> Contact {
+        let audience = self.audience();
         let emails = self.address.into_iter().map(|value| Way { label: String::new(), value }).collect();
-        Contact { name: self.name, ways: Ways { emails, ..Ways::default() }, ..Contact::new() }
+        let ways = Ways { emails, ..Ways::default() };
+        Contact { name: self.name, is: self.is, audience, ways, ..Contact::new() }
     }
 }
 
@@ -86,8 +103,15 @@ pub enum Found {
 }
 
 /// Everybody whom the words that somebody has `typed` can mean, except those who are there already. Those who live here
-/// come first. A name that nobody has can become a contact, once the contacts are known.
-pub fn find(typed: &str, at_home: &[Person], contacts: Option<&[Contact]>, without: &[Uuid]) -> Vec<Found> {
+/// come first, then other people, and then organizations. A name that nobody has can become somebody new, once the others
+/// are known. With `only`, they are all people or all organizations.
+pub fn find(
+    typed: &str,
+    at_home: &[Person],
+    contacts: Option<&[Contact]>,
+    without: &[Uuid],
+    only: Option<Is>,
+) -> Vec<Found> {
     let typed = typed.split_whitespace().collect::<Vec<_>>().join(" ");
     let small = typed.to_lowercase();
     let words: Vec<String> = small.split(' ').filter(|word| !word.is_empty()).map(str::to_owned).collect();
@@ -102,10 +126,12 @@ pub fn find(typed: &str, at_home: &[Person], contacts: Option<&[Contact]>, witho
         Some(Known { about: way.value.clone(), ..known })
     });
     let at_home_too = at_home.iter().map(Known::from).filter(|known| known.is_called(&words));
-    let is_new = |known: &Known| !without.contains(&known.id);
-    let mut rows: Vec<Found> = at_home_too.chain(found).filter(is_new).map(Found::Known).collect();
+    let is_new = |known: &Known| !without.contains(&known.id) && only.is_none_or(|only| known.is == only);
+    let mut known: Vec<Known> = at_home_too.chain(found).filter(is_new).collect();
+    known.sort_by_key(|known| known.is == Is::Organization);
+    let mut rows: Vec<Found> = known.into_iter().map(Found::Known).collect();
 
-    let new = New::read(&typed);
+    let new = New::read(&typed, only.unwrap_or_default());
     let is_there = match &new.address {
         Some(address) => all.iter().flat_map(|one| &one.ways.emails).any(|way| way.value.eq_ignore_ascii_case(address)),
         None => {
@@ -140,6 +166,9 @@ pub fn is_young(born: Date, today: Date) -> bool {
     years.is_ok_and(|years| years < 16)
 }
 
+/// Said of somebody who doesn't use the hub, or can't sign in any more.
+pub const NO_ACCOUNT: &str = "No account";
+
 /// What somebody is on the hub, if they do more than live there.
 pub fn role_in_words(role: Role) -> Option<&'static str> {
     match role {
@@ -163,7 +192,7 @@ pub fn imported(ImportedContacts { added, updated, known }: ImportedContacts) ->
     let some = [(added, "added"), (updated, "updated"), (known, "unchanged")];
     let some = some.into_iter().filter(|(number, _)| *number > 0);
     let words: Vec<_> = some.map(|(number, what)| format!("{number} {what}")).collect();
-    format!("Contacts imported: {}", words.join(", "))
+    format!("Imported: {}", words.join(", "))
 }
 
 /// What `me` may do to somebody. The hub asks the same again.
@@ -205,9 +234,22 @@ impl Rights<'_> {
         self.me.role.is_in_charge() && self.person.removed.as_ref().is_some_and(is_time)
     }
 
+    /// Whether I can bring back their removed account. Another one that they have by now is removed for it.
+    pub fn restores_account(&self) -> bool {
+        let is_free = self.person.account.is_none() || self.removes_account();
+        self.me.role.is_in_charge() && self.person.removed.is_some() && is_free
+    }
+
+    /// Whether I can give them another account instead of the one that they can't sign in to. Whoever manages a child
+    /// chooses a new password for it.
+    pub fn replaces_account(&self) -> bool {
+        self.removes_account() && self.role() != Some(Role::Child)
+    }
+
     /// Whether there is anything to change about them.
     pub fn any(&self, now: Timestamp) -> bool {
-        self.decides() || self.decides_role() || self.removes_account() || self.deletes_account(now)
+        let about_removed = self.restores_account() || self.deletes_account(now);
+        self.decides() || self.decides_role() || self.removes_account() || about_removed
     }
 }
 
@@ -226,31 +268,88 @@ pub fn relation(id: Uuid, contacts: &Contacts) -> Option<String> {
     your(&known_as(id, contacts)?.relation)
 }
 
+/// The names of those whom somebody has said what they are, with that, such as Rose and `grandmother`.
+pub fn relations<'a>(home: &'a [Person], contacts: &'a Contacts) -> Vec<(&'a str, &'a str)> {
+    let at_home = home.iter().map(|person| (person.id, person.name.as_str()));
+    let others = contacts.contacts.iter().map(|contact| (contact.id, contact.name.as_str()));
+    let relation = |(id, name)| Some((name, known_as(id, contacts)?.relation.as_str()));
+    at_home.chain(others).filter_map(relation).filter(|(_, relation)| !relation.is_empty()).collect()
+}
+
+/// What people call their family, in groups that mean the same. For the rest, the word that they gave as the relation has
+/// to be the one they use.
+const FAMILY: [&[&str]; 8] = [
+    &["mother", "mom", "mum", "mommy", "mummy", "mama"],
+    &["father", "dad", "daddy", "papa"],
+    &["grandmother", "grandma", "granny", "gran", "nan", "nana"],
+    &["grandfather", "grandpa", "granddad", "grandad"],
+    &["partner", "wife", "husband", "spouse", "girlfriend", "boyfriend"],
+    &["child", "children", "kid", "kids", "son", "daughter"],
+    &["brother", "brothers"],
+    &["sister", "sisters"],
+];
+
+/// The same words with the first names of those they are about: `grandma's phone number` becomes `Rose phone number` for
+/// her grandchild. `relations` are those of whoever has written them.
+pub fn by_name(words: &str, relations: &[(&str, &str)]) -> String {
+    let is_same = |word: &str, relation: &str| {
+        let relation = relation.to_lowercase();
+        word == relation || FAMILY.iter().any(|group| group.contains(&word) && group.contains(&&*relation))
+    };
+    let named = |word: &str| {
+        let lower = word.to_lowercase();
+        let plain = lower.trim_matches(|letter: char| !letter.is_alphanumeric());
+        let plain = plain.strip_suffix("'s").or(plain.strip_suffix("’s")).unwrap_or(plain);
+        let of_them = relations.iter().filter(|(_, relation)| is_same(plain, relation));
+        let names: Vec<_> = of_them.filter_map(|(name, _)| name.split_whitespace().next()).collect();
+        if names.is_empty() { word.to_owned() } else { names.join(" ") }
+    };
+    words.split_whitespace().map(named).collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn people_are_called_what_they_are_to_somebody() {
+        let relations =
+            [("Rose Hill", "grandmother"), ("Bob Berg", "Father"), ("Kari", "mormor"), ("Dr. Lie", "doctor")];
+        let by_name = |words| by_name(words, &relations);
+        assert_eq!(by_name("Grandma's phone number"), "Rose phone number");
+        assert_eq!(by_name("dad"), "Bob");
+        assert_eq!(by_name("call mormor, please"), "call Kari please");
+        assert_eq!(by_name("mum birthday"), "mum birthday");
+        let children = [("Emma Berg", "child"), ("Leo Berg", "son")];
+        assert_eq!(super::by_name("photos of the kids", &children), "photos of the Emma Leo");
+    }
+
+    #[test]
     fn an_address_is_enough_for_somebody_new() {
-        let new = |name: &str, address: Option<&str>| New { name: name.into(), address: address.map(str::to_owned) };
-        assert_eq!(New::read("Kari Berg"), new("Kari Berg", None));
-        assert_eq!(New::read("kari@friends"), new("kari@friends", None));
-        assert_eq!(New::read("kari.berg82@friends.example").name, "Kari Berg");
-        assert_eq!(New::read("post@smile.example"), new("Smile", Some("post@smile.example")));
-        assert_eq!(New::read("Kari <k@friends.example>"), new("Kari", Some("k@friends.example")));
+        let new = |name: &str, address: Option<&str>| New {
+            name: name.into(),
+            is: Is::Person,
+            address: address.map(str::to_owned),
+        };
+        let read = |typed: &str| New::read(typed, Is::Person);
+        assert_eq!(read("Kari Berg"), new("Kari Berg", None));
+        assert_eq!(read("kari@friends"), new("kari@friends", None));
+        assert_eq!(read("kari.berg82@friends.example").name, "Kari Berg");
+        assert_eq!(read("post@smile.example"), new("Smile", Some("post@smile.example")));
+        assert_eq!(read("Kari <k@friends.example>"), new("Kari", Some("k@friends.example")));
         assert_eq!(name_in("82@friends.example"), "82@friends.example");
     }
 
     #[test]
     fn finds_by_name_or_address_and_offers_to_add_somebody() {
-        let kari = New::read("Kari Berg <kb@friends.example>").contact();
+        let kari = New::read("Kari Berg <kb@friends.example>", Is::Person).contact();
         let contacts = [kari.clone()];
         let names = |typed: &str, contacts: Option<&[Contact]>, without: &[Uuid]| -> Vec<String> {
             let name = |found| match found {
                 Found::Known(known) => format!("{} {}", known.name, known.about).trim().to_owned(),
                 Found::New(new) => format!("+{}", new.name),
             };
-            find(typed, &[], contacts, without).into_iter().map(name).collect()
+            find(typed, &[], contacts, without, None).into_iter().map(name).collect()
         };
         assert_eq!(names("", Some(&contacts), &[]), ["Kari Berg"]);
         assert_eq!(names(" ber ", Some(&contacts), &[]), ["Kari Berg", "+ber"]);

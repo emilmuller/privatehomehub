@@ -47,16 +47,6 @@ impl Springs {
         (self.at, self.moves, self.is_still) = (Some(now), false, is_still);
     }
 
-    /// How many seconds have gone by.
-    pub fn since(&self) -> f32 {
-        self.since
-    }
-
-    /// Whether people see no animations. Then everything is where it goes.
-    pub fn is_still(&self) -> bool {
-        self.is_still
-    }
-
     /// Lets it go on toward `to`. It rests once it is as `near` as that.
     pub fn send(&mut self, spring: &mut Spring, to: f32, config: SpringConfig, near: f32) -> f32 {
         if !self.is_still {
@@ -68,11 +58,6 @@ impl Springs {
             self.moves = true;
         }
         spring.now()
-    }
-
-    /// There will be another picture, whatever the springs do. For what waits for its turn.
-    pub fn go_on(&mut self) {
-        self.moves = true;
     }
 
     /// Has the view drawn again if something still moves.

@@ -1,4 +1,4 @@
-//! A client and a hub on one computer, with the encryption that they always have.
+//! A client and a hub on one computer. What encrypts the way between them is up to that.
 
 use std::{
     io,
@@ -19,14 +19,8 @@ use axum::{
 };
 use futures::{FutureExt, StreamExt, future::BoxFuture, future::join_all, stream};
 use hub_http::{Client, Dial, Error, Stream, header::CONTENT_TYPE};
-use hub_tls::{HubIdentity, Trust, client_config};
 use hyper_util::{rt::TokioIo, service::TowerToHyperService};
 use tokio::net::{TcpListener, TcpStream};
-use tokio_rustls::TlsAcceptor;
-
-fn identity() -> HubIdentity {
-    HubIdentity::from_secret(&HubIdentity::generate_secret().unwrap()).unwrap()
-}
 
 struct Door {
     address: SocketAddr,
@@ -40,8 +34,7 @@ impl Dial for Door {
     }
 }
 
-/// `lasts` is how long the hub keeps a line that nobody uses.
-async fn hub(identity: &HubIdentity, lasts: Duration) -> SocketAddr {
+async fn hub() -> SocketAddr {
     let router =
         Router::new()
             .route("/query", get(|Query(all): Query<Vec<(String, String)>>| async move { format!("{all:?}") }))
@@ -62,35 +55,26 @@ async fn hub(identity: &HubIdentity, lasts: Duration) -> SocketAddr {
                 }),
             )
             .layer(DefaultBodyLimit::disable());
-    let tls = TlsAcceptor::from(Arc::new(identity.server_config().unwrap()));
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            let (tls, router) = (tls.clone(), router.clone());
-            tokio::spawn(async move {
-                let Ok(stream) = tls.accept(stream).await else { return };
-                let served = hyper::server::conn::http1::Builder::new()
-                    .serve_connection(TokioIo::new(stream), TowerToHyperService::new(router));
-                _ = tokio::time::timeout(lasts, served).await;
-            });
+            let served = hyper::server::conn::http1::Builder::new()
+                .serve_connection(TokioIo::new(stream), TowerToHyperService::new(router.clone()));
+            tokio::spawn(served);
         }
     });
     address
 }
 
-async fn client(identity: &HubIdentity, trusts: &HubIdentity, lasts: Duration) -> (Client, Arc<AtomicUsize>) {
+async fn client() -> (Client, Arc<AtomicUsize>) {
     let dialled = Arc::<AtomicUsize>::default();
-    let door = Door { address: hub(identity, lasts).await, dialled: dialled.clone() };
-    (Client::new(door, client_config(Trust::Only(trusts.key())).unwrap()), dialled)
+    (Client::new(Door { address: hub().await, dialled: dialled.clone() }), dialled)
 }
-
-const LONG: Duration = Duration::from_secs(60);
 
 #[tokio::test]
 async fn says_what_the_hub_needs_to_hear() {
-    let hub = identity();
-    let (client, dialled) = client(&hub, &hub, LONG).await;
+    let (client, _) = client().await;
     let answer = client.get("https://hub/query?a=1").query(&[("b", "å &")]).send().await.unwrap();
     assert!(answer.status().is_success());
     assert_eq!(answer.text().await.unwrap(), r#"[("a", "1"), ("b", "å &")]"#);
@@ -104,13 +88,11 @@ async fn says_what_the_hub_needs_to_hear() {
     let build = client.post("https://hub/echo").header(CONTENT_TYPE, "application/octet-stream");
     let answer = build.body(hub_http::Body::wrap_stream(stream::iter(pieces))).send().await.unwrap();
     assert!(answer.bytes().await.unwrap() == large);
-    assert!(dialled.load(Relaxed) <= 2, "one after the other goes over the same line");
 }
 
 #[tokio::test]
 async fn reads_while_the_hub_still_speaks() {
-    let hub = identity();
-    let (client, _) = client(&hub, &hub, LONG).await;
+    let (client, _) = client().await;
     let live = client.get("https://hub/live").send().await.unwrap().bytes_stream();
     // Everybody else gets through in the meantime.
     assert!(client.get("https://hub/query").send().await.unwrap().status().is_success());
@@ -120,28 +102,20 @@ async fn reads_while_the_hub_still_speaks() {
 
 #[tokio::test]
 async fn many_at_once_take_turns() {
-    let hub = identity();
-    let (client, dialled) = client(&hub, &hub, LONG).await;
-    let all = join_all((0..100).map(|_| client.get("https://hub/slow").send())).await;
+    let (client, dialled) = client().await;
+    let all = join_all((0..300).map(|_| client.get("https://hub/slow").send()));
+    let most = async {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        dialled.load(Relaxed)
+    };
+    let (all, at_first) = tokio::join!(all, most);
     assert!(all.into_iter().all(|answer| answer.unwrap().status().is_success()));
-    assert!(dialled.load(Relaxed) < 100);
+    assert!(at_first < 300 && dialled.load(Relaxed) == 300);
 }
 
 #[tokio::test]
-async fn a_line_that_was_closed_is_replaced() {
-    let hub = identity();
-    let (client, dialled) = client(&hub, &hub, Duration::from_millis(100)).await;
-    for _ in 0..2 {
-        assert!(client.get("https://hub/query").send().await.unwrap().status().is_success());
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    assert_eq!(dialled.load(Relaxed), 2);
-}
-
-#[tokio::test]
-async fn only_the_right_hub_gets_a_request() {
-    let (hub, other) = (identity(), identity());
-    let (client, _) = client(&other, &hub, LONG).await;
-    let error = client.get("https://hub/query").send().await.unwrap_err();
-    assert!(matches!(error, Error::Unreachable(_)) && error.to_string().contains("ApplicationVerificationFailure"));
+async fn says_when_there_is_no_hub() {
+    let nowhere = Door { address: (Ipv4Addr::LOCALHOST, 1).into(), dialled: Arc::default() };
+    let error = Client::new(nowhere).get("https://hub/query").send().await.unwrap_err();
+    assert!(matches!(error, Error::Unreachable(_)));
 }

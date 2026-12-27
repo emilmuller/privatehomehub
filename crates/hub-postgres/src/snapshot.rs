@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 
 /// Copies all databases of an [`Engine`](crate::Engine) together, while they are in use.
@@ -17,6 +17,7 @@ use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 pub struct Snapshots {
     pub(crate) admin: PgConnectOptions,
     pub(crate) data: PathBuf,
+    pub(crate) programs: PathBuf,
 }
 
 /// Has to be there, but its content is only useful to the running PostgreSQL.
@@ -36,6 +37,11 @@ impl Snapshots {
 
         // PostgreSQL ends the backup if this connection closes, so it is safe to leave at any point.
         let mut admin = PgConnection::connect_with(&self.admin).await?;
+        // Copying takes minutes on a slow disk, and somebody may be adding thousands of photos meanwhile. Without this,
+        // PostgreSQL throws away the beginning of the log then, and nobody could start from the copy. It goes with the
+        // connection, so that stays open until the log is copied.
+        let keep = "select pg_create_physical_replication_slot('snapshot_' || pg_backend_pid(), true, true)";
+        sqlx::query(keep).execute(&mut admin).await?;
         let first: String = sqlx::query_scalar("select pg_walfile_name(pg_backup_start('Private Home Hub', true))")
             .fetch_one(&mut admin)
             .await?;
@@ -46,10 +52,10 @@ impl Snapshots {
         .await??;
         let label: String =
             sqlx::query_scalar("select labelfile from pg_backup_stop(false)").fetch_one(&mut admin).await?;
-        admin.close().await?;
 
-        tokio::task::spawn_blocking(move || {
+        let archive = tokio::task::spawn_blocking(move || {
             add_bytes(&mut archive, &target.join("backup_label"), label.as_bytes())?;
+            let mut has_first = false;
             for entry in fs::read_dir(data.join("pg_wal"))? {
                 let entry = entry?;
                 let name = entry.file_name();
@@ -57,12 +63,16 @@ impl Snapshots {
                     name.len() == 24 && name.to_str().is_some_and(|n| n.bytes().all(|b| b.is_ascii_hexdigit()));
                 // The names count up, so everything before the first one is older than this copy.
                 if is_log && name.to_str() >= Some(first.as_str()) {
+                    has_first |= name.to_str() == Some(first.as_str());
                     add_file(&mut archive, &entry.path(), &target.join("pg_wal").join(&name))?;
                 }
             }
-            Ok(archive)
+            ensure!(has_first, "the log of what changed meanwhile is not complete");
+            anyhow::Ok(archive)
         })
-        .await?
+        .await??;
+        admin.close().await?;
+        Ok(archive)
     }
 }
 

@@ -2,7 +2,8 @@
 
 use hub_protocol::{
     Audience::{Home, Private},
-    wiki::{AppliesTo, WikiOrigin},
+    skills::INCLUDED,
+    wiki::{AppliesTo, WikiLine, WikiOrigin},
 };
 use hub_wiki::{Brought, PageFile};
 
@@ -16,7 +17,8 @@ fn file(path: &str, text: &str) -> PageFile {
 
 fn origin(version: &str) -> Option<WikiOrigin> {
     let from = "https://example.org/skills/menu".into();
-    Some(WikiOrigin { from, version: version.into(), digest: format!("sha of {version}"), license: Some("MIT".into()) })
+    let digest = format!("sha of {version}");
+    Some(WikiOrigin { from, version: version.into(), digest, license: Some("MIT".into()), head: Default::default() })
 }
 
 fn menu(page: Option<Uuid>, version: &str, text: &str, files: Vec<PageFile>) -> Brought {
@@ -117,11 +119,34 @@ async fn what_others_wrote_asks_nothing_here() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_history_says_when_a_skill_is_used() {
+    let kit = Kit::new().await;
+    let wiki = kit.wikis.home();
+    let included = WikiOrigin { from: format!("{INCLUDED}menu"), ..origin("1").unwrap() };
+    let id = wiki.bring(&anna(), Brought { origin: Some(included), ..menu(None, "1", MENU, vec![]) }).await.unwrap();
+    let page = wiki.page(id, None, Sight::All).await.unwrap();
+    let off = SaveWikiPage { applies_to: Some(AppliesTo::Never), ..changed(&page, |text| text) };
+    let page = wiki.save(&anna(), &off).await.unwrap().page;
+    // Whoever sees no footnotes sends none, and that takes none away.
+    let more = format!("{MENU}\n4. No nuts for Emma.");
+    let more = SaveWikiPage { sources: Vec::new(), ..changed(&page, |_| more) };
+    let page = wiki.save(&emil(), &more).await.unwrap().page;
+    let by: Vec<_> = page.lines.iter().filter_map(|line| line.by.as_deref()).collect();
+    assert_eq!(by, ["Anna", "Anna", "Anna", "Anna", "Emil"]);
+    let is_noted = |line: &WikiLine| line.text.starts_with('#') || line.sources.len() == 1;
+    assert!(page.lines.iter().all(is_noted), "{:?}", page.lines);
+    let history = wiki.history(id, 10, Sight::All).await.unwrap();
+    let used: Vec<_> = history.iter().map(|edit| edit.new_use.clone()).collect();
+    assert_eq!(used, [None, Some(AppliesTo::Never), None]);
+    assert_eq!(history[2].why, "Added from the skills included with your hub");
+    kit.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_page_is_found_by_where_it_is_from() {
     let kit = Kit::new().await;
     let wiki = kit.wikis.home();
     let id = wiki.bring(&anna(), menu(None, "1", MENU, vec![])).await.unwrap();
-    let from = origin("1").unwrap().from;
     let known = wiki.brought().await.unwrap();
     assert_eq!((known.len(), known[0].page, known[0].origin.clone()), (1, id, origin("1").unwrap()));
     assert_eq!(wiki.free_name("weekly  Menu").await.unwrap(), "weekly  Menu 2");

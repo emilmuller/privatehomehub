@@ -7,14 +7,18 @@
 //! What a row rests on is a source of the wiki that belongs to the same people, by its id. This database only knows that
 //! there is one.
 
-use hub_postgres::quote_name;
 use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
-use serde_json::{Map, Value};
-use sqlx::{AssertSqlSafe, FromRow, PgConnection, types::Json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, value::RawValue};
+use sqlx::{AssertSqlSafe, Connection, FromRow, PgConnection, PgPool, types::Json};
 use uuid::Uuid;
 
-use crate::{Doer, Home, Result, undo::STAMPS};
+use crate::{
+    Doer, Home, Result,
+    rooms::{Kept, until_kept},
+    undo::STAMPS,
+};
 
 /// Next to the changes, and out of the way of what the AI makes.
 pub(crate) const FUNCTIONS: &str = "
@@ -35,23 +39,20 @@ pub(crate) const FUNCTIONS: &str = "
     comment on table hub.origins is 'Who has written what into the rows of the tables, and which source of the wiki says so.';
     comment on column hub.origins.key is 'The columns that name the row.';
     comment on column hub.origins.says is 'What was written into the row. The value is from here for as long as it is still there.';
-    create or replace function hub.key_of(tab text, line jsonb) returns jsonb language sql stable as $$
-        select jsonb_object_agg(a.attname, line -> a.attname::text) from pg_index i
-        join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any(i.indkey)
-        where i.indrelid = to_regclass(format('public.%I', tab)) and i.indisprimary
-    $$;
+    create or replace function hub.key_of(tab text, line jsonb) returns jsonb language sql stable as
+        $$ select hub.part(line, coalesce(hub.key_columns(tab), hub.made_key(tab))) $$;
     create or replace function hub.as_kept(line anyelement) returns jsonb language plpgsql stable
     set timezone = 'UTC' as $$
     -- A row the way hub.changes has it.
     begin
-        return to_jsonb(line);
+        return to_jsonb(line) - 'seen_by';
     end
     $$;
     create or replace function hub.same_row(tab text, key text) returns text language sql stable as $$
         -- A condition for the row t of a table that has this key. Null for one without a key.
         select string_agg(format('t.%1$I = (jsonb_populate_record(null::public.%2$I, %3$s)).%1$I', a.attname, tab, key), ' and ')
         from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = any(i.indkey)
-        where i.indrelid = to_regclass(format('public.%I', tab)) and i.indisprimary
+        where i.indrelid = to_regclass(format('public.%I', tab)) and i.indisprimary and a.attname <> 'seen_by'
     $$;
     create or replace function hub.forget_origins(days int) returns void language plpgsql as $$
     -- Nobody can undo a change any more that is so old.
@@ -62,51 +63,91 @@ pub(crate) const FUNCTIONS: &str = "
         for told in select distinct o.tab from hub.origins o where o.at < now() - make_interval(days => days) loop
             same := hub.same_row(told, 'o.key');
             if same is null then
-                delete from hub.origins o where o.tab = told;
+                delete from hub.origins o where o.tab = told and o.at < now() - make_interval(days => days) and not exists (
+                    select from hub.made_rows m, jsonb_each(o.says) e
+                    where m.seen_by = o.seen_by and m.tab = o.tab and md5(m.key::text) = md5(o.key::text) and m.key = o.key
+                        and m.row -> e.key = e.value);
             else
                 execute format('delete from hub.origins o where o.tab = %1$L and o.at < now() - make_interval(days => $1) '
-                    'and not exists (select from public.%1$I t where %2$s and exists ('
+                    'and not exists (select from public.%1$I t where t.seen_by = o.seen_by and %2$s and exists ('
                     'select from jsonb_each(o.says) e where hub.as_kept(t) -> e.key = e.value))', told, same) using days;
             end if;
         end loop;
     end
     $$;
-    create or replace function hub.let_go_of(gone uuid, stamps text[]) returns void language plpgsql as $$
-    -- Whatever a row does not have from anywhere else goes with the source. Rows that were written later go first, because
-    -- they can refer to earlier ones.
+    create or replace function hub.only_from(gone uuid, stamps text[]) returns jsonb language plpgsql stable as $$
+    -- The rows that rest on a source, with the values that they don't have from anywhere else, and whether these are all.
+    -- Rows that were written later come first, because they can refer to earlier ones.
     declare
         one record;
         same text;
         line jsonb;
-        only_here text[];
+        names text[];
+        resting jsonb := '[]';
+    begin
+        for one in select o.tab, o.key from hub.origins o where o.seen_by = hub.writes() and o.source = gone
+            group by o.tab, o.key order by max(o.id) desc
+        loop
+            same := hub.same_row(one.tab, '$1');
+            line := null;
+            if same is null then
+                select m.row into line from hub.made_rows m where m.seen_by = hub.writes() and m.tab = one.tab
+                    and md5(m.key::text) = md5(one.key::text) and m.key = one.key;
+            else
+                execute format('select hub.as_kept(t) from public.%I t where %s', one.tab, same) into line using one.key;
+            end if;
+            continue when line is null;
+            select coalesce(array_agg(e.key), '{}') into names from jsonb_each(line) e
+            where exists (
+                select from hub.origins o where o.seen_by = hub.writes() and o.tab = one.tab and o.key = one.key
+                    and o.source = gone and o.says -> e.key = e.value
+            ) and not exists (
+                select from hub.origins o where o.seen_by = hub.writes() and o.tab = one.tab and o.key = one.key
+                    and o.source is distinct from gone and o.says -> e.key = e.value);
+            resting := resting || jsonb_build_object('tab', one.tab, 'key', one.key, 'names', names, 'is_made', same is null, 'is_all',
+                not exists (select from jsonb_each(line) e
+                    where e.value <> 'null' and not one.key ? e.key and e.key <> all(stamps) and e.key <> all(names)));
+        end loop;
+        return resting;
+    end
+    $$;
+    create or replace function hub.let_go(resting jsonb, made boolean) returns void language plpgsql as $$
+    -- Of those values, in the tables that are here.
+    declare
+        one record;
+        same text;
         rest text;
     begin
-        for one in select * from hub.origins o where o.source = gone order by o.id desc loop
+        for one in select * from jsonb_to_recordset(resting) as f (tab text, key jsonb, names text[], is_made boolean, is_all boolean)
+            where f.is_made = made
+        loop
             same := hub.same_row(one.tab, '$1');
             continue when same is null;
-            execute format('select hub.as_kept(t) from public.%I t where %s', one.tab, same) into line using one.key;
-            continue when line is null;
-            select coalesce(array_agg(e.key), '{}') into only_here from jsonb_each(one.says) e
-            where line -> e.key = e.value and not exists (
-                select from hub.origins o where o.tab = one.tab and o.key = one.key and o.source is distinct from gone
-                    and o.says -> e.key = e.value);
-            if not exists (
-                select from jsonb_each(line) e
-                where e.value <> 'null' and not one.key ? e.key and e.key <> all(stamps) and e.key <> all(only_here)
-            ) then
+            if one.is_all then
                 execute format('delete from public.%I t where %s', one.tab, same) using one.key;
-                delete from hub.changes c where c.tab = one.tab and coalesce(c.became, c.was) @> one.key;
             else
                 select string_agg(format('%I = null', a.attname), ', ') into rest from pg_attribute a
-                where a.attrelid = to_regclass(format('public.%I', one.tab)) and a.attname::text = any(only_here)
+                where a.attrelid = to_regclass(format('public.%I', one.tab)) and a.attname::text = any(one.names)
                     and not a.attnotnull and a.attgenerated = '';
                 continue when rest is null;
                 execute format('update public.%I t set %s where %s', one.tab, rest, same) using one.key;
-                update hub.changes c set was = c.was - only_here, became = c.became - only_here
-                where c.tab = one.tab and coalesce(c.became, c.was) @> one.key;
             end if;
         end loop;
-        delete from hub.origins o where o.source = gone;
+    end
+    $$;
+    create or replace function hub.forget_source(gone uuid, resting jsonb) returns void language plpgsql as $$
+    declare one record;
+    begin
+        for one in select * from jsonb_to_recordset(resting) as f (tab text, key jsonb, names text[], is_all boolean) loop
+            if one.is_all then
+                delete from hub.changes c where c.seen_by = hub.writes() and (
+                    c.tab = one.tab and coalesce(c.became, c.was) @> one.key
+                    or c.tab = 'hub.made_rows' and coalesce(c.became, c.was) @> jsonb_build_object('tab', one.tab, 'key', one.key));
+            else
+                perform hub.forget_values(one.tab, one.key, one.names);
+            end if;
+        end loop;
+        delete from hub.origins o where o.seen_by = hub.writes() and o.source = gone;
     end
     $$;
 ";
@@ -142,6 +183,17 @@ struct OriginRow {
     at: SqlTimestamp,
 }
 
+/// A row that rests on a source that goes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Found {
+    tab: String,
+    key: Box<RawValue>,
+    names: Vec<String>,
+    /// Its table is one that the assistant has made.
+    is_made: bool,
+    is_all: bool,
+}
+
 /// All rows that this transaction has written, with what is in them now. Only somebody who does something writes a row,
 /// see [`Doer`].
 const WRITTEN: &str = "select c.tab, hub.key_of(c.tab, c.became) as key, c.became, c.was, c.id,
@@ -155,9 +207,32 @@ fn in_columns(rests_on: &[Rests]) -> (Vec<Option<Uuid>>, Vec<&str>) {
     }
 }
 
+/// Brings over where the rows are from that came along from a database of before the first public version. This can go once
+/// no such hub is left.
+pub(crate) async fn bring_former(home: &Home, former: &PgPool) -> Result<()> {
+    let mut former = former.acquire().await?;
+    let is_there = "select to_regclass('hub.origins') is not null";
+    if !sqlx::query_scalar(is_there).fetch_one(&mut *former).await? {
+        return Ok(());
+    }
+    let all: Vec<String> =
+        sqlx::query_scalar("select to_jsonb(o)::text from hub.origins o order by id").fetch_all(&mut *former).await?;
+    sqlx::query(
+        "insert into hub.origins (tab, key, says, source, quote, deed, person, by_assistant, at)
+         select n.tab, n.key, n.says, n.source, n.quote, n.deed, n.person, n.by_assistant, n.at
+         from unnest($1::text[]) f (it), jsonb_populate_record(null::hub.origins, f.it::jsonb) n
+         where not exists (select from hub.origins o where o.seen_by = hub.writes() and o.deed = n.deed)",
+    )
+    .bind(all)
+    .execute(&mut *home.in_hub().connection().await?)
+    .await?;
+    Ok(())
+}
+
 impl Home {
-    /// Notes where everything is from that this transaction has written so far, at its end. What an app of the hub keeps
-    /// says itself who added it, so that is only noted if it rests on something.
+    /// Notes where everything is from that this transaction of the hub's database has written so far, at its end. After
+    /// something was done in a room, that is [`into_hub`](Self::into_hub). What an app of the hub keeps says itself who added
+    /// it, so that is only noted if it rests on something.
     pub async fn note_origins(&self, tx: &mut PgConnection, rests_on: &[Rests]) -> Result<()> {
         let Some(doer) = Doer::now() else { return Ok(()) };
         let mut tables: Vec<String> = sqlx::query_scalar(
@@ -199,42 +274,6 @@ impl Home {
         Ok(())
     }
 
-    /// The same for tables that this transaction has made and filled. Nobody has watched them until now.
-    pub async fn note_origins_in_new(
-        &self,
-        tx: &mut PgConnection,
-        tables: &[String],
-        rests_on: &[Rests],
-    ) -> Result<()> {
-        let Some(doer) = Doer::now() else { return Ok(()) };
-        let (sources, quotes) = in_columns(rests_on);
-        for table in tables {
-            let note = format!(
-                "insert into hub.origins (tab, key, says, source, quote, deed, person, by_assistant)
-                 select $1, key, says, source, quote, $5, $6, $7 from (
-                     select key, (
-                         select jsonb_object_agg(name, value) from jsonb_each(line) as e(name, value)
-                         where value <> 'null' and not key ? name and name <> all($2)
-                     ) as says from (
-                         select line, hub.key_of($1, line) as key from (select hub.as_kept(t) as line from {} t) lines
-                     ) rows where key is not null
-                 ) said, unnest($3::uuid[], $4::text[]) as s(source, quote) where says is not null",
-                quote_name(table)
-            );
-            sqlx::query(AssertSqlSafe(note))
-                .bind(table)
-                .bind(STAMPS)
-                .bind(&sources)
-                .bind(&quotes)
-                .bind(doer.deed)
-                .bind(doer.person)
-                .bind(doer.is_assistant)
-                .execute(&mut *tx)
-                .await?;
-        }
-        Ok(())
-    }
-
     /// If this transaction has just noted several sources, each row only keeps those that `fits` picks for what was written
     /// into it.
     pub async fn sift_origins(
@@ -273,7 +312,7 @@ impl Home {
                 from hub.origins o where o.tab = $1 and o.key = hub.key_of($1, $2::jsonb)
             ) o where columns <> '{}' order by id desc";
         let rows: Vec<OriginRow> =
-            sqlx::query_as(origins).bind(table).bind(row).fetch_all(&mut *self.connection().await?).await?;
+            sqlx::query_as(origins).bind(table).bind(row).fetch_all(&mut *self.in_hub().connection().await?).await?;
         let origin = |row: OriginRow| Origin {
             rests_on: row.source.map(|source| Rests { source, quote: row.quote }),
             columns: row.columns,
@@ -287,17 +326,55 @@ impl Home {
     /// The tables with something that rests on these sources, by the source.
     pub async fn tables_resting_on(&self, sources: &[Uuid]) -> Result<Vec<(Uuid, String)>> {
         let tables = "select distinct source, tab from hub.origins where source = any($1) order by source, tab";
-        Ok(sqlx::query_as(tables).bind(sources).fetch_all(&mut *self.connection().await?).await?)
+        Ok(sqlx::query_as(tables).bind(sources).fetch_all(&mut *self.in_hub().connection().await?).await?)
     }
 
     /// Somebody has taken back what they said, or a letter is gone. What is only known from there goes too, also from the
     /// last changes.
     pub async fn let_go_of(&self, source: Uuid) -> Result<()> {
-        let gone = async {
-            let mut connection = self.connection().await?;
-            sqlx::query("select hub.let_go_of($1, $2)").bind(source).bind(STAMPS).execute(&mut *connection).await?;
-            Ok(())
-        };
-        Doer::nobody(gone).await
+        Doer::nobody(self.without(source, true)).await
+    }
+
+    /// Somebody deletes a source, and may still want it back. So this is one of the changes that they can undo, and then it
+    /// is from there again.
+    pub async fn delete_known_from(&self, source: Uuid) -> Result<()> {
+        self.without(source, false).await
+    }
+
+    async fn without(&self, source: Uuid, for_good: bool) -> Result<()> {
+        until_kept(|| async {
+            let hub = self.in_hub();
+            let mut connection = hub.connection().await?;
+            let found: Json<Vec<Found>> = sqlx::query_scalar("select hub.only_from($1, $2)")
+                .bind(source)
+                .bind(STAMPS)
+                .fetch_one(&mut *connection)
+                .await?;
+            let here = if found.iter().any(|one| one.is_made) { self.room().await? } else { hub.clone() };
+            drop(connection);
+            let mut connection = here.connection().await?;
+            let mut tx = connection.begin().await?;
+            let begun = here.begins(&mut tx).await?;
+            // First what the assistant has made, because that can refer to the rest and not the other way round.
+            if for_good {
+                sqlx::query("select set_config('hub.forgets', 'on', true)").execute(&mut *tx).await?;
+            }
+            sqlx::query("select hub.let_go($1, true)").bind(&found).execute(&mut *tx).await?;
+            let hub = match for_good {
+                true => here.quietly_into_hub(tx, begun).await?,
+                false => here.into_hub(tx, begun).await?,
+            };
+            let mut hub = match hub {
+                Ok(hub) => hub,
+                Err(kept) => return Ok((kept, ())),
+            };
+            sqlx::query("select hub.let_go($1, false)").bind(&found).execute(&mut *hub).await?;
+            if for_good {
+                let forget = sqlx::query("select hub.forget_source($1, $2)").bind(source).bind(&found);
+                forget.execute(&mut *hub).await?;
+            }
+            Ok((Kept::by(hub).await?, ()))
+        })
+        .await
     }
 }

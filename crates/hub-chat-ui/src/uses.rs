@@ -6,10 +6,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, AskHub, Loaded, failure};
 use hub_client::protocol::ai::{AiEvent, AiUse, AiUseNow, AiUses, ChooseForUse, ChosenBy};
-use hub_ui::{ActiveStyle, Card, Choice, Icon, Notice, Picked, Tone, row};
+use hub_ui::{Card, Choice, Icon, Notice, Picked, Tone, row, row_icon};
 use hub_views::models::{
     picker::{cost, why},
-    uses::{Pays, about, name},
+    uses::{Pays, about, name, too_small},
 };
 
 use crate::assistant::Assistant;
@@ -48,8 +48,7 @@ pub struct Shown<'a> {
 
 pub fn list(shown: Shown, cx: &App) -> Card {
     let Shown { uses, now, by, models, spent, on_pick } = shown;
-    let accent = cx.style().colors.accent_text;
-    let rows = now.iter().enumerate().map(|(index, AiUseNow { what, model, chosen_by })| {
+    let rows = now.iter().enumerate().map(|(index, one @ AiUseNow { what, model, chosen_by })| {
         let what = *what;
         let is_chosen = *chosen_by == by;
         // What it would be without a choice of their own.
@@ -83,8 +82,8 @@ pub fn list(shown: Shown, cx: &App) -> Card {
             Some(dollars) => format!("{}. ${dollars:.2} this month", about(what)),
             None => about(what).into(),
         };
-        let icon = icon(what).size(px(20.)).text_color(accent);
-        row(icon, name(what), words, vec![choice.into_any_element()], index == 0, cx)
+        let words = too_small(uses, one).map_or(words.clone(), |too_small| format!("{words}. {too_small}"));
+        row(row_icon(icon(what), cx), name(what), words, vec![choice.into_any_element()], index == 0, cx)
     });
     Card::new().flush().children(rows.collect::<Vec<_>>())
 }

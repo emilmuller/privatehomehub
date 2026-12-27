@@ -22,11 +22,11 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CARD_EDGE, Card, Choice, DetailRows, Icon, Kind, LineAbove, Notice, Picked, Segmented,
-    StyledText, Tone, fold_arrow, home_sign, in_order, open_one_beside, page, region, section, smooth,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Card, Choice, DetailRows, Icon, Kind, LineAbove, Notice, Picked, Reachable,
+    Segmented, StyledText, Tone, fold_arrow, home_sign, in_order, open_one_beside, page, region, section, smooth,
 };
 use hub_views::{
-    activity::{did, is_done, name_of, sent_somewhere, sentence, status},
+    activity::{did, name_of, sent_somewhere, sentence, status, told},
     conversation::made::{in_full, sent_in_full},
 };
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
@@ -34,7 +34,8 @@ use uuid::Uuid;
 
 pub const ACTIVITY: Section = Section::new("activity", "Activity", Icon::History, |_, cx| cx.new(Activity::new).into())
     .seen(Seen::Each)
-    .setting();
+    .setting()
+    .also("history, undo, log, what did the ai do, what happened, changes, who changed this, get back something deleted, restore something deleted, deleted by mistake, angre, historikk");
 
 const WIDTH: f32 = 620.;
 /// Fields that stand under the title. All of them are there after a press.
@@ -223,9 +224,7 @@ impl Activity {
         match only {
             Some(change) => {
                 if let [thing] = &change.things[..] {
-                    caption.extend(
-                        thing.fields.iter().filter(|field| !is_done(field)).take(FEW).map(|field| field.told(region())),
-                    );
+                    caption.extend(told(&thing.fields, region()).take(FEW));
                 }
                 if change.undone.is_some() {
                     caption.push("Undone".into());
@@ -268,6 +267,7 @@ impl Activity {
             .role(gpui_kit::Role::Button)
             .aria_expanded(is_open)
             .hover(|this| this.bg(c.subtle_hover))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.open.remove(&id) {
                     this.open.insert(id);

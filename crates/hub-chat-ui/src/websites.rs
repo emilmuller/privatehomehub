@@ -15,7 +15,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Choice, FormGroup, Icon, Kind, Notice, Picked, Tone, close_dialog, dialog_buttons,
-    form_row, open_dialog, row, section, smooth, switch,
+    form_row, in_order, open_dialog, plate, row, section, smooth, switch,
 };
 use hub_views::{models::where_it_runs, search::is_address};
 use uuid::Uuid;
@@ -64,9 +64,9 @@ impl Websites {
     }
 
     fn list(&self, cx: &Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
         self.all.show(cx, |all| {
+            let style = cx.style();
+            let c = &style.colors;
             let rows = all.iter().enumerate().map(|(index, website)| {
                 let (id, shown) = (website.id, website.clone());
                 let used = website.used_at.map(|at| format!("Last used {}", ago(at)));
@@ -81,7 +81,8 @@ impl Websites {
                 let remove = Button::new(("remove", index), "Sign out")
                     .kind(Kind::Subtle)
                     .on_click(cx.listener(move |this, _, _, cx| this.remove(id, cx)));
-                let front = Icon::Globe.size(px(20.)).text_color(c.accent_text);
+                // As large as the signs of the other connections.
+                let front = plate(Icon::Globe.size(px(18.)).text_color(c.text), c.subtle_hover);
                 let facts = [
                     Fact::new(Icon::Assistant, "Your assistant can use this website as you."),
                     Fact::new(Icon::Key, "Your assistant never sees your password."),
@@ -93,10 +94,9 @@ impl Websites {
                     open.into_any_element(),
                     remove.into_any_element(),
                 ];
-                row(front, website.site.clone(), about, actions, index == 0, cx)
+                (id, row(front, website.site.clone(), about, actions, index == 0, cx))
             });
-            let rows: Vec<_> = rows.collect();
-            Card::new().flush().children(rows).into_any_element()
+            Card::new().flush().child(in_order("websites", px(0.), rows)).into_any_element()
         })
     }
 }

@@ -173,13 +173,12 @@ async fn what_somebody_picked_becomes_pages() {
     let package = keep(From { placed: Some(placed), version: Some("2".into()), ..From::default() });
     let found = pick(&package, &["AGENTS.md", "skills/maps/SKILL.md"]).unwrap();
     let [drawing, brief] = &found[..] else { panic!("{found:#?}") };
-    assert_eq!((&*drawing.name, &*drawing.about), ("Draw maps", "Only when someone asks for it: Draws maps"));
-    assert_eq!(drawing.text, "Run it.\n\nThis skill needs: Python 3");
+    assert_eq!((&*drawing.name, &*drawing.about, &*drawing.text), ("Draw maps", "Draws maps", "Run it."));
     assert_eq!(drawing.files, [PageFile { path: "scripts/draw.py".into(), bytes: b"print('north')".to_vec() }]);
     let origin = drawing.origin.as_ref().unwrap();
     assert_eq!(origin.from, "https://github.com/someone/things/tree/main/all/skills/maps");
-    assert_eq!(origin.version, "2");
-    assert_eq!((&brief.applies_to, &drawing.applies_to), (&AppliesTo::Everything, &AppliesTo::WhenItFits));
+    assert_eq!((&*origin.version, origin.needs()), ("2", Some("Python 3")));
+    assert_eq!((&brief.applies_to, &drawing.applies_to), (&AppliesTo::Everything, &AppliesTo::WhenAsked));
     assert_eq!((&*brief.text, brief.files.len()), ("Be brief.", 0));
     assert_eq!(brief.name, "Things (AGENTS.md)", "many projects have a file with this name");
     // The link leads to it alone, in case somebody looks for a newer one.

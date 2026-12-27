@@ -9,7 +9,7 @@ use hub_client::{
     protocol::{Device, InviteCreated, PersonSummary, Role},
 };
 use hub_homes_ui::OTHER_HOMES;
-use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, Sure, Tone, row, smooth};
+use hub_ui::{Button, Card, Icon, Kind, Notice, Sure, Tone, row, row_icon, smooth};
 use uuid::Uuid;
 
 use super::first_name;
@@ -111,9 +111,8 @@ impl Child {
     }
 
     fn rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let style = cx.style();
         let name = &self.name;
-        let front = |icon: Icon| icon.size(px(24.)).text_color(style.colors.text_secondary);
+        let front = |icon: Icon| row_icon(icon, cx);
         let password = match &self.link {
             None => {
                 let reset = Button::new("password", "Reset password")
@@ -146,8 +145,8 @@ impl Child {
             password,
             row(
                 front(Icon::Named("homes")),
-                "Contacts in other homes",
-                format!("People in other homes can only contact {name} if you allow it there."),
+                "Visible to other homes",
+                format!("Everyone in a home that can see {name} can also contact {name}. You choose the homes there."),
                 vec![homes.into_any_element()],
                 false,
                 cx,

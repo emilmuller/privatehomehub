@@ -14,7 +14,7 @@ use hub_app::{
 };
 use hub_client::protocol::{Destination, File, FileKind, homes::FILES};
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, StyledText as _, begin_lasso,
+    ActiveStyle, Button, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, Reachable, StyledText as _, begin_lasso,
     behind_lines, choose_button, empty_page_with, high, home_sign, lasso, main_row, open_menu, progress_ring,
     pull_edge, pulled, with_bar,
 };
@@ -245,9 +245,9 @@ impl Explorer {
                     cx.stop_propagation();
                     this.drop_on(dragged, into, window, cx);
                 }))
-                .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
+                .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
                     cx.stop_propagation();
-                    this.bring(paths.paths().to_vec(), into, cx);
+                    this.bring(paths.paths().to_vec(), into, window, cx);
                 }))
             })
     }
@@ -315,31 +315,38 @@ impl Explorer {
     }
 
     /// The picture of a file, or a drawing if it has none, in a box of this size. With a sign in the corner if another
-    /// home shares it, or can see it.
+    /// home shares it or can see it, or if anyone can open it with a link.
     pub fn drawing(&self, file: &File, size: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let drawing = self.picture(file, size, window, cx);
         let theirs = file.home.as_ref().filter(|_| file.parent.is_none());
-        let is_seen = file.home.is_none() && !OtherHomes::who_see(FILES, file.id, cx).is_empty();
-        if theirs.is_none() && !is_seen {
+        let is_seen = || !OtherHomes::who_see(FILES, file.id, cx).is_empty();
+        let seen_by = match file.home {
+            Some(_) => None,
+            None if OtherHomes::has_link(FILES, file.id, cx) => Some(Icon::Link),
+            None => is_seen().then_some(Icon::Named("homes")),
+        };
+        if theirs.is_none() && seen_by.is_none() {
             return drawing;
         }
         let c = cx.style().colors.clone();
         let mark = px((size * 0.3).clamp(12., 26.));
         let mark_of = match theirs {
-            Some(home) => home_sign(&home.name, mark).into_any_element(),
-            None => div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(mark)
-                .rounded(mark * 0.3)
-                .bg(c.accent_ground)
-                .child(Icon::Named("homes").size(mark * 0.66).text_color(c.on_accent))
-                .into_any_element(),
+            Some(home) => Some(home_sign(&home.name, mark).into_any_element()),
+            None => seen_by.map(|icon| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(mark)
+                    .rounded(mark * 0.3)
+                    .bg(c.accent_ground)
+                    .child(icon.size(mark * 0.66).text_color(c.on_accent))
+                    .into_any_element()
+            }),
         };
         let corner =
             div().absolute().right(px(-3.)).bottom(px(-3.)).rounded(mark * 0.36).border_1().border_color(c.card);
-        div().relative().child(drawing).child(corner.child(mark_of)).into_any_element()
+        div().relative().child(drawing).child(corner.children(mark_of)).into_any_element()
     }
 
     fn picture(&self, file: &File, size: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -596,6 +603,7 @@ impl Explorer {
                 })
                 .when(column == Column::Size, |this| this.justify_end())
                 .hover(|this| this.bg(c.subtle_hover))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.sort_by(column, cx)))
                 .child(name)
                 .children(arrow)
@@ -629,7 +637,9 @@ impl Explorer {
             _ => None,
         };
         let faces = match &self.here {
-            Where::Top(space) if group.is_none() => faces(*space, 40., c.pane, cx).map(IntoElement::into_any_element),
+            Where::Top(space) if group.is_none() => {
+                faces(*space, px(40.), c.pane, cx).map(IntoElement::into_any_element)
+            }
             _ => None,
         };
         let (group, picture) = group.unzip();
@@ -736,11 +746,14 @@ impl Explorer {
                 Picked::from("New folder").icon(Icon::Named("folder-add")).keys(keys("Ctrl+Shift+N")),
                 Box::new(|this, _, cx| this.make_folder(cx)),
             ));
-            all.push((Picked::from("New note").icon(Icon::Notes), Box::new(|this, _, cx| this.make_note(cx))));
+            all.push((
+                Picked::from("New text file").icon(Icon::Notes),
+                Box::new(|this, _, cx| this.make_text_file(cx)),
+            ));
             if self.can_paste(cx) {
                 all.push((
                     Picked::from("Paste").icon(Icon::Named("paste")).keys(keys("Ctrl+V")),
-                    Box::new(move |this, _, cx| this.paste(target, cx)),
+                    Box::new(move |this, window, cx| this.paste(target, window, cx)),
                 ));
             }
             all.push((

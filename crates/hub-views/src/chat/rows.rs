@@ -126,7 +126,7 @@ pub fn rows(
         // Only the newest one says how far it has come, unless something is wrong with an earlier one.
         let word = match delivery {
             Some(Delivery::Failed) => Some("Not sent"),
-            Some(Delivery::OnItsWay) if chat.waits_for.is_some() => Some("Pending"),
+            Some(Delivery::OnItsWay) if chat.waits_for.is_some() || chat.locked.is_some() => Some("Pending"),
             Some(Delivery::OnItsWay) => Some("Sending"),
             Some(Delivery::Sent) if Some(index) == last_mine => Some("Sent"),
             Some(Delivery::Read) if Some(index) == last_mine => Some("Seen"),
@@ -249,12 +249,16 @@ pub fn last_words(chat: &ChatView) -> Option<String> {
     if matches!(last.body, Body::Call { .. }) {
         return Some(words);
     }
-    Some(match (last.is_mine, others(chat).count()) {
-        (true, _) => format!("You: {words}"),
-        (_, 2..) => format!("{}: {words}", writer_of(last)),
-        _ if last.is_ai => format!("{}: {words}", writer_of(last)),
-        _ => words,
-    })
+    Some(speaker(last, chat).map_or_else(|| words.clone(), |speaker| format!("{speaker}: {words}")))
+}
+
+/// Who said something, for a line about it. In a chat of two it can only be the other one, and that is its name.
+pub fn speaker(message: &Message, chat: &ChatView) -> Option<String> {
+    match others(chat).count() {
+        _ if message.is_mine => Some("You".into()),
+        0 | 1 if !message.is_ai => None,
+        _ => Some(writer_of(message)),
+    }
 }
 
 /// One line that stands for a message, for lists and quotes.
@@ -275,6 +279,7 @@ pub fn in_short(message: &Message) -> String {
             }
             files => format!("📎 {} files", files.len()),
         },
+        Body::Text { text, poll: Some(_), .. } => format!("📊 {}", in_words(text)),
         Body::Text { text, .. } => in_words(text),
         Body::Location { .. } => "📍 Live location".into(),
         Body::Call { .. } => call_in_words(message).map(|(_, words)| words).unwrap_or_default(),
@@ -334,38 +339,7 @@ mod tests {
     use hub_protocol::ai::AiChoice;
 
     use super::*;
-    use crate::chat::tests::{address, chat};
-
-    fn message(number: i64, from: u128, at: &str, body: Body) -> Message {
-        Message {
-            id: Uuid::from_u128(number as u128),
-            number: Some(number),
-            at: format!("2026-12-{at}[Europe/Oslo]").parse::<ZonedDateTime>().unwrap().timestamp(),
-            from: address(from),
-            person: None,
-            name: ["Bob Berg", "Alice Berg"][from as usize].into(),
-            is_mine: from == 0,
-            home: None,
-            is_ai: false,
-            again: false,
-            body,
-        }
-    }
-
-    fn text(words: &str) -> Body {
-        Body::Text {
-            text: words.into(),
-            edited: false,
-            answers: None,
-            files: vec![],
-            answer: None,
-            reactions: vec![],
-            kept: vec![],
-            heard: vec![],
-            unknown: vec![],
-            delivery: Delivery::Read,
-        }
-    }
+    use crate::chat::tests::{address, chat, message, text};
 
     fn in_words(rows: &[Row]) -> Vec<String> {
         let words = rows.iter().map(|row| match row {

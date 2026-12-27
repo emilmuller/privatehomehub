@@ -27,7 +27,7 @@ const LONGEST_NAME: usize = 40;
 const SETTINGS_NAME: &str = "Settings";
 
 const ONLY_ADMINISTRATORS: &str =
-    "Only administrators can change the app for everyone. You can change it for yourself.";
+    "Only administrators can change the app for everyone at home. You can change it for yourself.";
 
 type Kept = (Json<Arrangement>,);
 
@@ -35,8 +35,6 @@ type Kept = (Json<Arrangement>,);
 async fn arrangement(home: &Home) -> Result<Arrangement, ScreenError> {
     let query = "select changes from customizations where undone_at is null order by id";
     let rows: Vec<Kept> = match sqlx::query_as(query).fetch_all(&mut *home.connection().await?).await {
-        // The AI can delete the table like any other. Then the app is as it came.
-        Err(sqlx::Error::Database(error)) if matches!(error.code().as_deref(), Some("42P01" | "42703")) => vec![],
         // Written by hand or by a newer version of the hub. Better a usual menu than none.
         Err(sqlx::Error::ColumnDecode { source, .. }) => {
             tracing::warn!("The arrangement of the pages cannot be read: {source}");
@@ -160,14 +158,7 @@ impl Screens {
             own = self.private.open(asking.user).await?.home;
             &own
         };
-        let (id, at) = match keep(home, &changes, &why, by).await {
-            Err(first) => {
-                tracing::debug!("Saving a customization failed, so its table is made again: {first}");
-                versions::furnish(home).await?;
-                keep(home, &changes, &why, by).await?
-            }
-            Ok(kept) => kept,
-        };
+        let (id, at) = keep(home, &changes, &why, by).await?;
         Ok(Customization {
             id,
             screen: None,
@@ -235,23 +226,16 @@ async fn keep(
     changes: &Arrangement,
     why: &str,
     by: Maker,
-) -> Result<(Uuid, jiff_sqlx::Timestamp), sqlx::Error> {
-    let mut connection = home.connection().await.map_err(|error| match error {
-        hub_home::HomeError::Database(error) => error,
-        other => sqlx::Error::Protocol(other.to_string()),
-    })?;
+) -> Result<(Uuid, jiff_sqlx::Timestamp), ScreenError> {
     let query = "insert into customizations (changes, why, made_by, by_assistant) values ($1, $2, $3, $4)
         returning id, created_at";
     let query = sqlx::query_as(query).bind(Json(changes)).bind(why).bind(by.person).bind(by.assistant);
-    query.fetch_one(&mut *connection).await
+    Ok(query.fetch_one(&mut *home.connection().await?).await?)
 }
 
 async fn is_arranged(home: &Home, id: Uuid) -> Result<bool, ScreenError> {
     let query = sqlx::query_scalar("select exists (select 1 from customizations where id = $1)").bind(id);
-    match query.fetch_one(&mut *home.connection().await?).await {
-        Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("42P01") => Ok(false),
-        other => Ok(other?),
-    }
+    Ok(query.fetch_one(&mut *home.connection().await?).await?)
 }
 
 async fn arranged(home: &Home, whose: Audience) -> Result<Vec<Customization>, ScreenError> {
@@ -267,10 +251,7 @@ async fn arranged(home: &Home, whose: Audience) -> Result<Vec<Customization>, Sc
     }
     let query = "select id, changes, why, made_by, by_assistant, created_at, undone_at is not null as is_undone
         from customizations order by id desc limit 200";
-    let made: Vec<Made> = match sqlx::query_as(query).fetch_all(&mut *home.connection().await?).await {
-        Err(sqlx::Error::Database(error)) if matches!(error.code().as_deref(), Some("42P01" | "42703")) => vec![],
-        other => other?,
-    };
+    let made: Vec<Made> = sqlx::query_as(query).fetch_all(&mut *home.connection().await?).await?;
     let mut has_order = false;
     let told = made.into_iter().filter_map(|made| {
         let changes: Arrangement = serde_json::from_value(made.changes).unwrap_or_default();

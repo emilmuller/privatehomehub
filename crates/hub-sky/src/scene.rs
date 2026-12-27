@@ -36,8 +36,12 @@ pub struct Shot {
     /// How far down the horizon is, from 0 to 1.
     pub horizon: f32,
     pub glass: Glass,
-    /// How far words reach from the upper left, from 0 to 1 to the right and down. It gets darker behind them.
+    /// How far words reach from the upper left, from 0 to 1 to the right and down, with as much room again after them. It
+    /// gets darker behind them, and the sun and the moon keep to the right of them.
     pub words: Option<[f32; 2]>,
+    /// How often to paint the clouds for this picture. Each time a quarter of them is new, or finer. Once is enough while
+    /// they move, and a still picture is done sooner with more.
+    pub rounds: u32,
 }
 
 impl Shot {
@@ -63,19 +67,31 @@ impl Shot {
         if self.is_south() { [east * speed, -north * speed] } else { [-east * speed, north * speed] }
     }
 
-    /// How much of the clouds has to be drawn anew after another picture, from 0 to 1.
+    /// How much of the clouds is wrong now, after another picture, from 0 to 1.
     pub(crate) fn differs_from(&self, last: &Self) -> f32 {
         let hours = (self.moment.as_second() - last.moment.as_second()).abs() as f32 / 3600.;
         let far = (self.drift[0] - last.drift[0]).hypot(self.drift[1] - last.drift[1]);
-        let same = self.place == last.place && self.horizon == last.horizon;
-        if same { (0.12 + hours * 8. + far * 12.).min(1.) } else { 1. }
+        let is_same = self.place == last.place && self.horizon == last.horizon;
+        // While nothing moves, other weather comes all at once.
+        let is_new = self.is_as_still_as(last) && !self.weather.looks_like(&last.weather);
+        if is_same && !is_new { (hours * 8. + far * 12.).min(1.) } else { 1. }
+    }
+
+    /// Whether nothing has moved since another picture.
+    pub(crate) fn is_as_still_as(&self, last: &Self) -> bool {
+        self.life == last.life && self.drift == last.drift
     }
 
     /// From where it comes up on one side to where it goes down on the other, and as high as it really is.
     fn place_of(&self, stand: Stand) -> [f32; 2] {
         let reach = stand.sets.clamp(20., 90.).to_radians().sin();
-        // With words on the left, the sun and the moon keep more to the right.
-        let (middle, wide) = if self.words.is_some() { (0.60, 0.36) } else { (0.5, 0.40) };
+        let (middle, wide) = match self.words {
+            Some([across, _]) => {
+                let from = f64::from(across / 2.).min(0.72);
+                ((from + 1.) / 2., (1. - from) / 2. - 0.04)
+            }
+            None => (0.5, 0.40),
+        };
         let aside = wide * stand.past.to_radians().sin() / reach;
         let x = middle + if self.is_south() { -aside } else { aside };
         let height = stand.height.to_radians();
@@ -83,7 +99,7 @@ impl Shot {
         [x.clamp(-0.4, 1.4) as f32, self.horizon * (1. - up as f32 * 0.94)]
     }
 
-    pub(crate) fn view(&self, anew: f32) -> (View, [f32; 4]) {
+    pub(crate) fn view(&self) -> (View, [f32; 4]) {
         let (latitude, longitude) = self.place;
         let sun = sun_stands(self.moment, latitude, longitude);
         let moon = moon_stands(self.moment, latitude, longitude);
@@ -100,7 +116,7 @@ impl Shot {
             horizon: self.horizon,
             dot: self.scale,
             life: self.life,
-            anew,
+            turn: 0.,
             eye: eye(height),
             night,
             sun: [sun_x, sun_y, height.to_radians(), moon.leans.to_radians() as f32],
@@ -114,6 +130,7 @@ impl Shot {
             shade: if self.words.is_some() { 1. } else { 0. },
             words: self.words.unwrap_or_default(),
             aurora: [self.aurora(), 0., 0., 0.],
+            weave: [[0.; 2]; 2],
         };
         let turned = hub_earth::turned(self.moment) + longitude.to_radians();
         let sky = [turned as f32, latitude.to_radians() as f32, 0., 0.];

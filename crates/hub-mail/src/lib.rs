@@ -35,6 +35,7 @@ mod inviting;
 mod journal;
 mod logos;
 mod looks;
+mod moving;
 mod noticing;
 mod original;
 mod page;

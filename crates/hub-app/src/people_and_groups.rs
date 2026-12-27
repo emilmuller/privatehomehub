@@ -6,8 +6,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, ElementId, SharedString, Window, div, px, relative};
 use hub_client::protocol::{Audience, Chosen, Circle};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CARD_EDGE, FORM_PICTURE, FormGroup, FormOption, Link, Notice, StyledText, Tone,
-    close_dialog, dialog_buttons, dialog_content, form_row, open_dialog, smooth,
+    ActiveStyle, Avatar, Button, CARD_EDGE, FORM_PICTURE, FormGroup, FormOption, LEAST_FACE, Link, Notice, StyledText,
+    Tone, close_dialog, dialog_buttons, dialog_content, form_row, open_dialog, smooth,
 };
 use uuid::Uuid;
 
@@ -17,9 +17,11 @@ use crate::{
     failure, group_face,
 };
 
-/// Asks which groups and people are meant, for one thing. Those that it is for `now` are selected already.
+/// Asks which groups and people are meant, for one thing. Those that it is for `now` are selected already, and with a
+/// reason `why_stays` none of them can be left out.
 pub fn choose_people_and_groups(
     now: Option<Audience>,
+    why_stays: Option<String>,
     on_done: impl Fn(Circle, &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
@@ -39,7 +41,7 @@ pub fn choose_people_and_groups(
         .detach();
         let chosen = now.map(|now| everyone(cx).chosen_for(now)).unwrap_or_default();
         let before = now.map(|now| (now, chosen.clone()));
-        PeopleAndGroups { before, chosen, is_saving: false, trouble: None, on_done: Rc::new(on_done) }
+        PeopleAndGroups { before, why_stays, chosen, is_saving: false, trouble: None, on_done: Rc::new(on_done) }
     };
     open_dialog("Select people and groups", px(460.), move |_, cx| cx.new(make), window, cx);
 }
@@ -47,6 +49,7 @@ pub fn choose_people_and_groups(
 struct PeopleAndGroups {
     /// Who can see it so far, and what that is made of.
     before: Option<(Audience, Chosen)>,
+    why_stays: Option<String>,
     chosen: Chosen,
     is_saving: bool,
     trouble: Option<SharedString>,
@@ -54,6 +57,13 @@ struct PeopleAndGroups {
 }
 
 impl PeopleAndGroups {
+    /// Why this can't be for those who are selected now.
+    fn hides(&self, cx: &App) -> Option<SharedString> {
+        let (why, (now, _)) = self.why_stays.as_ref().zip(self.before.as_ref())?;
+        let names = everyone(cx).left_out(*now, &self.chosen)?;
+        Some(format!("{names} can already see this. {why}.").into())
+    }
+
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_saving {
             return;
@@ -91,7 +101,7 @@ impl PeopleAndGroups {
     fn groups(&self, cx: &Context<Self>) -> FormGroup {
         let rows = Circles::groups(cx).map(|group| {
             let id = group.id;
-            FormOption::new(ElementId::Uuid(id), group.name.clone().unwrap_or_default())
+            let row = FormOption::new(ElementId::Uuid(id), group.name.clone().unwrap_or_default())
                 .picture(group_face(group, FORM_PICTURE, cx))
                 .text(everyone(cx).members(group))
                 .ticked(self.chosen.groups.contains(&id))
@@ -99,14 +109,15 @@ impl PeopleAndGroups {
                     toggle(&mut this.chosen.groups, id);
                     this.trouble = None;
                     cx.notify();
-                }))
+                }));
+            (id, row)
         });
         let rows: Vec<_> = rows.collect();
         let new = Link::new("new-group", "New group", cx.listener(|this, _, window, cx| this.add_group(window, cx)));
         let groups = FormGroup::new().title("Groups");
         match rows.is_empty() {
             true => groups.child(form_row("You're not in a group yet.", new, cx)),
-            false => groups.aside(new).children(rows),
+            false => groups.aside(new).in_order("groups", rows),
         }
     }
 
@@ -156,7 +167,7 @@ impl PeopleAndGroups {
             return line.child("Select any groups and people. They can all see it.");
         }
         let seen = self.chosen.circle(all.me, all.circles).people;
-        let faces = faces_of(&|id| seen.contains(&id), seen.len(), 24., style.colors.window, cx);
+        let faces = faces_of(&|id| seen.contains(&id), seen.len(), LEAST_FACE, style.colors.window, cx);
         let words = [Some(all.visible_to(&self.chosen)), all.visible_later(&self.chosen)];
         let words = words.into_iter().flatten().collect::<Vec<_>>().join(" ");
         line.child(div().flex().flex_none().items_center().children(faces)).child(div().flex_1().min_w_0().child(words))
@@ -171,12 +182,18 @@ fn toggle(all: &mut BTreeSet<Uuid>, one: Uuid) {
 
 impl Render for PeopleAndGroups {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let notices = [everyone(cx).visible_anyway(&self.chosen).map(Into::into), self.trouble.clone()];
+        let hides = self.hides(cx);
+        let needs = match &hides {
+            _ if self.chosen.is_empty() => Some("Select a group or someone"),
+            Some(_) => Some("Select everyone who can already see it"),
+            None => None,
+        };
+        let notices = [everyone(cx).visible_anyway(&self.chosen).map(Into::into), hides, self.trouble.clone()];
         let notices = notices.into_iter().flatten().map(|words: SharedString| Notice::new(Tone::Caution, words));
         let notices: Vec<_> = notices.collect();
         let done = Button::new("done", "Done")
             .primary()
-            .needs(self.chosen.is_empty().then_some("Select a group or someone"))
+            .needs(needs)
             .busy(self.is_saving)
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));

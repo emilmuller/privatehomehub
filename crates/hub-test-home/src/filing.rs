@@ -9,6 +9,7 @@ use hub_client::{
 };
 use hub_words::listed;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::pretend_ai::Say;
 
@@ -31,19 +32,29 @@ const UPLOADED: &[(&str, &str)] = &[
     ("Water 2026.txt", "Town of Skogveien\nWater and drains, January to June 2026\nTo pay: 1,460 kr\n"),
 ];
 
+/// What somebody corrects in the second one, so that it has an earlier version.
+const CORRECTED: &str = "Town of Skogveien\nWater and drains, January to June 2026\nTo pay: 1,460 kr\nPaid on 2 June\n";
+
 /// Bob uploads two bills, so that there is something to see where the hub says what it has put away.
 pub async fn fill(bob: &Session, scratch: &Path) -> anyhow::Result<()> {
     fs::create_dir_all(scratch)?;
+    let mut bills = Vec::new();
     for (name, text) in UPLOADED {
         let path = scratch.join(name);
         fs::write(&path, text)?;
-        bob.upload_unsorted(&path, |_| {}).await?;
+        bills.push(bob.upload_unsorted(&path, |_| {}).await?.id);
         fs::remove_file(&path)?;
     }
-    for _ in 0..60 {
+    // Other files may be on their way as well, such as those that came with an email.
+    for _ in 0..240 {
         let handling = bob.ai().handling(&Topic::files()).await?;
-        let runs: Vec<_> = handling.handled.iter().filter_map(|one| one.run.as_ref()).collect();
-        if runs.len() == UPLOADED.len() && runs.iter().all(|run| run.state != ConversationState::Working) {
+        let is_done = |bill: &Uuid| {
+            let one = handling.handled.iter().find(|one| one.id == *bill);
+            one.and_then(|one| one.run.as_ref()).is_some_and(|run| run.state != ConversationState::Working)
+        };
+        if bills.iter().all(is_done) {
+            let (bill, before) = (bob.file(bills[1]).await?, blake3::hash(UPLOADED[1].1.as_bytes()));
+            bob.replace_content(&bill, before.as_bytes().to_vec().into(), CORRECTED.into()).await?;
             return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -64,10 +75,18 @@ fn uploaded(question: &str) -> Vec<(&str, &str, &str)> {
     each.collect()
 }
 
+/// The file that holds the same, if the hub says that there is one.
+fn same_as(text: &str) -> Option<&str> {
+    text.split_once("exactly the same file is there already: ")?.1.split_once("(id ")?.1.get(..36)
+}
+
 /// `question` is in small letters.
 pub fn put_away(question: &str, turn: usize) -> Say {
+    let same = uploaded(question).into_iter().filter_map(|(_, id, text)| Some((id, same_as(text)?)));
+    let same: Vec<Value> = same.map(|(id, of)| json!({ "change": "new_version", "ids": [id], "of": of })).collect();
     let known: Vec<(&str, &str, &Rule)> = uploaded(question)
         .into_iter()
+        .filter(|(.., text)| same_as(text).is_none())
         .filter_map(|(name, id, text)| Some((name, id, RULES.iter().find(|(word, ..)| text.contains(word))?)))
         .collect();
     let (shared, own): (Vec<_>, Vec<_>) = known.into_iter().partition(|(.., (_, folder, ..))| *folder == MANUALS);
@@ -79,13 +98,18 @@ pub fn put_away(question: &str, turn: usize) -> Say {
         }
         change
     };
-    let changes = |files: &[(&str, &str, &Rule)], place: &str| -> Vec<(&'static str, Value)> {
-        let changes: Vec<Value> = files.iter().map(|file| change(file, place)).collect();
-        vec![("change_files", json!({ "changes": changes }))]
-    };
-    match (turn, own.is_empty(), shared.is_empty()) {
-        (0, false, _) => Say { calls: changes(&own, "private"), ..Say::default() },
-        (0, true, false) | (1, false, false) => Say { calls: changes(&shared, "home"), ..Say::default() },
+    let calls =
+        |changes: Vec<Value>| Say { calls: vec![("change_files", json!({ "changes": changes }))], ..Say::default() };
+    let changes = |files: &[(&str, &str, &Rule)], place: &str| files.iter().map(|file| change(file, place)).collect();
+    let mut first: Vec<Value> = changes(&own, "private");
+    let is_there_already = !same.is_empty() && own.is_empty();
+    first.extend(same);
+    match (turn, first.is_empty(), shared.is_empty()) {
+        (0, false, _) => calls(first),
+        (0, true, false) | (1, false, false) => calls(changes(&shared, "home")),
+        (_, _, true) if is_there_already => {
+            Say { text: "This was in your files already, so there is only one.", ..Say::default() }
+        }
         (_, true, true) => {
             Say { text: "Everything stayed where it was, because nothing says what it belongs to.", ..Say::default() }
         }

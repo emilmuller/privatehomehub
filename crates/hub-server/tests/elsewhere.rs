@@ -12,6 +12,7 @@ use hub_client::{
         accounts::{NewAccount, Part, Places, SignIn},
         apps::{Access, Allowed},
         calendar::*,
+        search::Named,
     },
 };
 use jiff::civil::{Date, date};
@@ -40,7 +41,6 @@ fn event(calendar: Uuid, title: &str, day: Date, rule: Option<&str>) -> EventDet
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     }
 }
@@ -77,7 +77,14 @@ async fn find(session: &Session, calendar: Uuid, title: &str) -> Event {
 
 async fn rename(session: &Session, event: &Event, title: &str) {
     let details = EventDetails { title: title.into(), ..event.details.clone() };
-    let edit = EditEvent { version: event.version, scope: Scope::All, original: None, undo: None, details };
+    let edit = EditEvent {
+        version: event.version,
+        scope: Scope::All,
+        original: None,
+        undo: None,
+        details,
+        attachments: Default::default(),
+    };
     session.change_event(event.id, &edit).await.unwrap();
 }
 
@@ -202,7 +209,14 @@ async fn both_change_the_same_event_and_a_restart_in_between() {
     // The place there and the title here, before either side has heard of the other.
     let dinner = find(&there, work, "Dinner").await;
     let details = EventDetails { location: "Harbour".into(), ..dinner.details.clone() };
-    let edit = EditEvent { version: dinner.version, scope: Scope::All, original: None, undo: None, details };
+    let edit = EditEvent {
+        version: dinner.version,
+        scope: Scope::All,
+        original: None,
+        undo: None,
+        details,
+        attachments: Default::default(),
+    };
     there.change_event(dinner.id, &edit).await.unwrap();
     rename(&emil, &find(&emil, here, "Dinner").await, "Dinner with Ida").await;
     says(&there, work, &["Dinner with Ida 05-04T16"]).await;
@@ -274,6 +288,7 @@ async fn a_server_that_others_made() {
         )
     };
     let rehearsal = "SUMMARY:Rehearsal\r\nDTSTART;TZID=Europe/Copenhagen:20270504T160000\r\nDTEND;TZID=Europe/Copenhagen:20270504T170000\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\n\
+        ATTACH;FILENAME=Songs.pdf;FMTTYPE=application/pdf:https://drive.example/songs\r\n\
         ORGANIZER:mailto:ida@example.com\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:bo@example.com\r\nX-SEAT:12";
     ask("PUT", "a.ics", file("a", rehearsal)).await;
     ask("PUT", "b.ics", file("b", "SUMMARY:Concert\r\nDTSTART;TZID=Europe/Copenhagen:20270506T160000\r\nDTEND;TZID=Europe/Copenhagen:20270506T170000")).await;
@@ -294,13 +309,26 @@ async fn a_server_that_others_made() {
     let here = emil.connect_calendars(connected, &wanted).await.unwrap()[0].id;
     says(&emil, here, &["Rehearsal 05-04T16", "Concert 05-06T16", "Rehearsal 05-11T16", "Rehearsal 05-18T16"]).await;
 
-    // The invitation survives a change of one occurrence.
+    // What is attached there is attached here.
     let rehearsal = find(&emil, here, "Rehearsal").await;
+    let attached = async |event: Uuid| {
+        let there = emil.attachments(&Named::thing(event)).await.unwrap().attachments;
+        there.iter().map(|one| one.what.name().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(attached(rehearsal.id).await, ["Songs.pdf"]);
+
+    // The invitation survives a change of one occurrence.
     let original = date(2027, 5, 11).at(16, 0, 0, 0);
     let mut details = event(here, "Rehearsal in the church", date(2027, 5, 11), None);
     details.repeat = rehearsal.details.repeat.clone();
-    let edit =
-        EditEvent { version: rehearsal.version, scope: Scope::This, original: Some(original), undo: None, details };
+    let edit = EditEvent {
+        version: rehearsal.version,
+        scope: Scope::This,
+        original: Some(original),
+        undo: None,
+        details,
+        attachments: Default::default(),
+    };
     emil.change_event(rehearsal.id, &edit).await.unwrap();
     let text = async || ask("GET", "a.ics", String::new()).await.replace("\r\n ", "");
     for _ in 0..100 {
@@ -311,6 +339,8 @@ async fn a_server_that_others_made() {
     }
     let after = text().await;
     assert_eq!((after.matches("bo@example.com").count(), after.matches("X-SEAT:12").count()), (2, 2), "{after}");
+    assert_eq!(after.matches("drive.example/songs").count(), 2, "{after}");
+    assert_eq!(attached(find(&emil, here, "church").await.id).await, ["Songs.pdf"]);
 
     // Only what is new is asked for, and what is gone there goes here.
     ask("DELETE", "b.ics", String::new()).await;

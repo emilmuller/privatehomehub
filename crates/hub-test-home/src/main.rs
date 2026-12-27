@@ -5,10 +5,11 @@
 //! next to [`family`] and calls it in [`fill`].
 
 mod access;
-mod add_ons;
 mod apps;
+mod attachments;
 mod calendar;
 mod chats;
+mod children;
 mod clinic;
 mod coding;
 mod companies;
@@ -17,7 +18,7 @@ mod connectors;
 mod contacts;
 mod day;
 mod designs;
-mod facts;
+mod details;
 mod family;
 mod features;
 mod files;
@@ -42,8 +43,10 @@ mod pretend_web;
 mod pretend_yr;
 mod projects;
 mod real_ai;
+mod recovery;
 mod story;
 mod tasks;
+mod team_work;
 mod to_do;
 mod wiki;
 
@@ -74,6 +77,9 @@ struct Arguments {
     /// Make the weather up instead of asking Yr.
     #[arg(long)]
     pretend_weather: bool,
+    /// Add an event that starts ten minutes after everything is ready, for whatever counts down to it.
+    #[arg(long)]
+    starts_soon: bool,
     /// Start a second home as well, with friends who are connected with this one: kari and nils, with the same password.
     #[arg(long)]
     friends: bool,
@@ -96,6 +102,9 @@ struct Arguments {
     /// knows the passwords here, so this is only for a moment.
     #[arg(long)]
     online: bool,
+    /// Lets people sign in with their password in a browser although everybody knows it. For trying that on this computer.
+    #[arg(long, requires = "site")]
+    browsers_here: bool,
     #[command(flatten)]
     ai: real_ai::RealAi,
 }
@@ -147,7 +156,7 @@ async fn start() -> anyhow::Result<()> {
     prepare(&data, fresh)?;
     empty(&data.join("phones"), &["emma", "rose"])?;
 
-    pretend_ai::start(config.listen).await?;
+    config.pretend_web = Some(pretend_ai::start(config.listen).await?);
     connectors::start().await;
     if pretend_weather {
         config.weather_service = Some(pretend_yr::start().await?);
@@ -158,6 +167,7 @@ async fn start() -> anyhow::Result<()> {
     if let Some(folder) = practice_restore_from {
         return is_same(practice::restore(&config, false, &folder).await?);
     }
+    config.any_password_in_browsers = arguments.browsers_here;
     let hub = Hub::start(&config).await?;
     if let Some(link) = &hub.setup_link {
         tracing::info!("A family moves in");
@@ -188,6 +198,15 @@ async fn start() -> anyhow::Result<()> {
     computers::stay(hub.address, &data).await;
     if hub.setup_link.is_some() || ai.is_wanted() {
         ai.take_over(hub.address).await?;
+    }
+    if arguments.browsers_here {
+        tracing::info!(
+            "In a browser, until the home has a web address: http://localhost:{}",
+            config.apps_listen.port()
+        );
+    }
+    if arguments.starts_soon {
+        calendar::start_soon(hub.address).await?;
     }
     pretend_ai::be_watched();
     tracing::info!(
@@ -242,7 +261,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     contacts::save(family).await?;
     calendar::fill(family).await?;
     places::save(&family.alice).await?;
-    let parents = facts::save(family).await?;
+    let parents = details::save(family).await?;
     features::save(family).await?;
     to_do::for_a_surprise(&family.bob, parents).await?;
     let samples = data.join("samples");
@@ -253,10 +272,12 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     }
     pretend_ai::connect(&family.bob, hub).await?;
     chats::fill(family, data).await?;
+    recovery::save(family).await?;
     groups::plan_a_party(family, data).await?;
     posts::write_all(family).await?;
     files::add(family, &data.join("papers")).await?;
     files::tell_story(&family.bob, data).await?;
+    attachments::add(family).await?;
     letters::hand_in(family, &data.join("letters")).await?;
     keepsakes::keep(family, &data.join("papers")).await?;
     mail::fill(family, post, &samples).await?;

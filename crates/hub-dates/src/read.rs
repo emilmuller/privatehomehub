@@ -4,7 +4,9 @@ use std::{cmp::Reverse, ops::Range, sync::LazyLock};
 
 use hub_protocol::{
     Audience,
-    calendar::{Anchor, DayRule, EventDraft, Guest, Meaning, MoonPhase, ReadText, Repeat, Shift, TextPart, When},
+    calendar::{
+        Anchor, DayRule, EventDraft, Guest, Meaning, MoonPhase, ReadText, Repeat, Shift, TaskRepeat, TextPart, When,
+    },
 };
 use jiff::{
     ToSpan,
@@ -18,11 +20,11 @@ use say_when::{
 use uuid::Uuid;
 
 use crate::{
-    Result,
+    Result, begin_rule,
     catalogue::{self, SpecialDay},
     describe, language, next, place,
     rewrite::{Piece, Rewritten},
-    rule_days, tidy_rule, time_zone,
+    rule_days, time_zone,
 };
 
 /// Someone who can be mentioned, and whose birthday can be.
@@ -49,6 +51,12 @@ const LONGEST: usize = 500;
 
 /// Never fails on what was typed: whatever is not understood stays in the title.
 pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft> {
+    read_event_on(None, typed, people)
+}
+
+/// The same for somebody who has chosen a day already, such as in a calendar. It is on that one unless the text says
+/// another.
+pub fn read_event_on(day: Option<Date>, typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft> {
     let zone = time_zone(&typed.time_zone)?;
     let today = typed.now.date();
     let text: String = typed.text.chars().take(LONGEST).collect();
@@ -88,7 +96,7 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
     let next_hour = today.at(typed.now.hour(), 0, 0, 0).saturating_add(1.hour());
     let suggested = from_now.as_ref().map(|(_, start)| *start);
     let mut context = EventContext::new(to_day(today), to_time(suggested.unwrap_or(next_hour).time()));
-    context.fallback_day = to_day(suggested.map_or(today, DateTime::date));
+    context.fallback_day = to_day(suggested.map(DateTime::date).or(day).unwrap_or(today));
     context.mentions = mentions;
     let mut found = reader.event(rest.text(), &context);
     let invited = found.mentioned.iter().filter_map(|index| mentioned.get(*index).copied());
@@ -116,7 +124,7 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
             let end = end.map_or(start.saturating_add(1.hour()), |end| last.to_datetime(from_time(end)));
             let end = end.max(start);
             // A time without a day is the next one that comes, unless it is on right now.
-            let is_later = !found.read.day && suggested.is_none() && end <= typed.now;
+            let is_later = !found.read.day && suggested.is_none() && day.is_none() && end <= typed.now;
             let days = i32::from(is_later).days();
             When::Times {
                 start: start.saturating_add(days),
@@ -147,7 +155,7 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
     // The day itself was read, but what repeats is some time before it, which can come sooner.
     let when = if moved.is_some() && repeat.is_some() { starting(&when, today) } else { when };
     // A repeat that cannot be worked out is not offered. The person can still set one by hand.
-    let (when, repeat) = match repeat.map(|repeat| tidy_rule(&when, &repeat, &zone)) {
+    let (when, repeat) = match repeat.map(|repeat| begin_rule(&when, &repeat, &zone)) {
         Some(Ok((when, repeat))) => (not_over(when, &repeat, typed.now, &zone), Some(repeat)),
         _ => (when, None),
     };
@@ -173,6 +181,65 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
         words,
     })
 }
+
+/// Reads a task the way people write it. What sets it apart from an event is that it can be due again some time after it was
+/// done: `Clean the filter 3 months after it was last done`.
+pub fn read_task(typed: &ReadText, people: &[KnownPerson]) -> Result<(EventDraft, Option<TaskRepeat>)> {
+    let Some((range, rule)) = after_completion(&typed.text) else {
+        let draft = read_event(typed, people)?;
+        let repeat = draft.repeat.clone().map(|repeat| TaskRepeat { repeat, after_done: false });
+        return Ok((draft, repeat));
+    };
+    // With as much room in its place, all other words stay where they were.
+    let mut rest = typed.clone();
+    rest.text.replace_range(range.clone(), &" ".repeat(range.len()));
+    let mut draft = read_event(&rest, people)?;
+    draft.repeat = None;
+    draft.repeats = None;
+    // An event without a time gets the next hour.
+    if !draft.words.iter().any(|word| word.meaning == Meaning::When) {
+        draft.when = When::Days { first: typed.now.date(), last: typed.now.date() };
+    }
+    draft.words.push(part(range, Meaning::Repeat));
+    draft.words.sort_by_key(|word| word.start);
+    Ok((draft, Some(TaskRepeat { repeat: Repeat::Rule { rule }, after_done: true })))
+}
+
+/// Finds `3 months after completion` or `every week after it was done`, in English and Norwegian.
+fn after_completion(text: &str) -> Option<(Range<usize>, String)> {
+    static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+        let numbers = format!("{}|{}|an?|en|ei|ett|et", NUMBERS.join("|"), NORWEGIAN_NUMBERS.join("|"));
+        let units = "days?|weeks?|months?|years?|dag(?:er|ar)?|uker?|veker?|måned(?:er)?|månad(?:er|ar)?|mnd|år";
+        let who = "it|this|that|I|we|they|someone|somebody|you|den|det|dette|jeg|vi|du|noen|man";
+        let done = "done|completed?|finish(?:ed)?|did|gjort|gjorde|gjør|ferdig|fullført|utført";
+        let after = format!(
+            r"completion|completing it|finishing it|doing it|fullføring|(?:(?:at|{who}|last|sist|being|is|was|has|have|been|got|er|ble|vart|var|har|blir|[a-z]+['\u{{2019}}](?:s|ve))\s+){{1,5}}(?:{done})(?:\s+(?:it|den|det|last|sist))*"
+        );
+        let pattern = format!(
+            r"(?i)\b(?:(?:every|each|hver|hvert|kvar|kvart)\s+)?(?:(\d{{1,3}}|{numbers})\s+)?({units})\s+(?:after|etter)\s+(?:{after})\b"
+        );
+        Regex::new(&pattern).expect("a valid pattern")
+    });
+    let found = PATTERN.captures(text)?;
+    let count = match found.get(1).map(|count| count.as_str().to_lowercase()) {
+        None => 1,
+        Some(count) => {
+            let named = |names: &[&str]| names.iter().position(|known| *known == count).map(|at| at as u32 + 2);
+            let named = named(&NUMBERS).or_else(|| named(&NORWEGIAN_NUMBERS));
+            named.or_else(|| count.parse().ok()).unwrap_or(1)
+        }
+    };
+    let unit = match found[2].to_lowercase().chars().next()? {
+        'd' => "DAILY",
+        'w' | 'u' | 'v' => "WEEKLY",
+        'm' => "MONTHLY",
+        _ => "YEARLY",
+    };
+    let every = if count > 1 { format!(";INTERVAL={count}") } else { String::new() };
+    (count > 0).then(|| (found.get(0).map_or(0..0, |whole| whole.range()), format!("FREQ={unit}{every}")))
+}
+
+const NORWEGIAN_NUMBERS: [&str; 11] = ["to", "tre", "fire", "fem", "seks", "sju", "åtte", "ni", "ti", "elleve", "tolv"];
 
 /// Who can see the contact is for whoever knows that to say.
 fn guest(person: &KnownPerson) -> Guest {

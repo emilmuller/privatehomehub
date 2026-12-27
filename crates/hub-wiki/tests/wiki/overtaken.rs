@@ -131,7 +131,7 @@ async fn what_somebody_decided_against_is_found_too() {
         text: "Emma starts at 9".into(),
         gap: false,
         cites: from(Evidence::Source(new), "she starts at 9 now"),
-        against: Some(school.lines[0].number),
+        against: Some(Other::Number(school.lines[0].number)),
         check_on: None,
     };
     let written = wiki.write(write(Some(school.card.id), vec![against])).await.unwrap();

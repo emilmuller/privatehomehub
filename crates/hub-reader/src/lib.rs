@@ -27,7 +27,7 @@ pub const VERSION: i32 = 2;
 /// A longer book is only searched by its beginning.
 const MOST_TEXT: usize = 4_000_000;
 /// As many pages of a scan are looked at.
-const MOST_SCANNED: usize = 200;
+const MOST_SCANNED: usize = 600;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {

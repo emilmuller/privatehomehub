@@ -11,7 +11,7 @@ use hub_client::protocol::accounts::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Field, FormGroup, FormOption, Icon, Kind, Notice, StyledText, Sure, Tone, close_dialog,
-    dialog_buttons, dialog_content, motion::Appears, open_dialog, progress_ring,
+    dialog_buttons, dialog_content, expect_height, open_dialog, progress_ring,
 };
 use uuid::Uuid;
 
@@ -113,6 +113,10 @@ pub fn look_at(account: Uuid, look: Look, window: &mut Window, cx: &mut App) {
         Look::Part(Part::Mail) => "Mailbox",
         Look::Part(_) => "Calendars",
     };
+    if look == Look::Part(Part::Mail) {
+        // It opens where there is room for all that the assistant can do there, which comes a moment later.
+        expect_height(title, px(870.), cx);
+    }
     open(title, move |window, cx| Steps::known(account, look, window, cx), false, window, cx);
 }
 
@@ -682,7 +686,7 @@ impl Render for Steps {
                 self.choices(&account, &parts, &problems, *is_new, cx)
             }
         };
-        let content = div().child(content).appears(("step", self.turn));
+        let content = div().id(("step", self.turn)).child(content);
         div()
             .flex()
             .flex_col()

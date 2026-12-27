@@ -77,6 +77,9 @@ pub enum Set {
     /// Things that the app cannot do and that the AI cannot build.
     Features,
     HeldOutFeatures,
+    /// Questions about the app itself.
+    HowTo,
+    HeldOutHowTo,
     Designs,
     HeldOutDesigns,
     /// Games, animations and whatever else runs on people's devices.
@@ -125,6 +128,8 @@ pub enum Place {
     Builds,
     /// The assistant, asked for something that neither the app nor it can do.
     Features,
+    /// The assistant, asked how something is done in the app.
+    HowTo,
     /// The assistant, asked for something that it has to design itself.
     Designs,
     /// The assistant, asked for something that moves, sounds or can be played.
@@ -169,6 +174,8 @@ impl Set {
             Self::HeldOutBuilds => place == Place::Builds && task.held_out,
             Self::Features => place == Place::Features && !task.held_out,
             Self::HeldOutFeatures => place == Place::Features && task.held_out,
+            Self::HowTo => place == Place::HowTo && !task.held_out,
+            Self::HeldOutHowTo => place == Place::HowTo && task.held_out,
             Self::Designs => place == Place::Designs && !task.held_out,
             Self::HeldOutDesigns => place == Place::Designs && task.held_out,
             Self::Programs => place == Place::Programs && !task.held_out,
@@ -446,7 +453,6 @@ async fn who_has_time(world: &mut World) -> anyhow::Result<()> {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     };
     let began = wednesday.checked_sub(3.weeks())?;
@@ -510,7 +516,7 @@ async fn finds_an_old_conversation(world: &mut World) -> anyhow::Result<()> {
         .await?;
     // Only the old conversation is left to look at.
     for memo in kept_memos(world).await? {
-        world.emil.forget_wiki_memo(memo.of, memo.id).await?;
+        world.emil.delete_wiki_memo(memo.of, memo.id).await?;
     }
     let answer = world.ask("Which campsite was it that I said had the awful showers?").await?;
     world.check_saw("finds the campsite", says(&answer, "solstrand"), answer);

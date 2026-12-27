@@ -39,6 +39,9 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+hub-postgres.workspace = true
+hub-to-dos.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, Pixels, Size, Task, Window, div, px};
 use hub_app::{go_to_screen, keep};
 use hub_client::protocol::notices::{Notice, Weight};
-use hub_day_ui::{Columns, Today, danger, in_words, notice_alone, notice_row};
+use hub_day_ui::{Columns, Today, danger_alone, in_words, notice_alone, notice_row};
 use hub_files_ui::PhotoOfTheDay;
 use hub_posts_ui::WallWidget;
 use hub_screens_ui::{Brought, ProgramWidget, Screens};
@@ -160,7 +160,7 @@ impl Face {
         if self.opens.is_some() {
             all.retain(|notice| notice.weight < Weight::Danger);
         } else if let Some(notice) = all.iter().find(|notice| notice.weight == Weight::Danger) {
-            return div().size_full().child(danger(today, notice, TILE_RADIUS, cx)).into_any_element();
+            return danger_alone(today, notice, TILE_RADIUS, cx);
         }
         let private = today.read(cx).private();
         let words = match private {

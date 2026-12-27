@@ -5,15 +5,23 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{AccessChip, Account, Go, Loaded, Reference, go_to_screen, online, words::ago};
+use hub_app::{AccessChip, Account, Go, Loaded, Reference, go_to_screen, online, window_used_last};
 use hub_client::protocol::search::{Entry, EntryPart, Find, Found, Named};
-use hub_elements_ui::Screens;
+use hub_elements_ui::{Screens, go_to_screen_at};
+use hub_fields_ui::Details;
 use hub_ui::{
-    ActiveStyle, Button, Icon, Region, StyledText, close_dialog, dialog_buttons, dialog_content, open_one_beside,
-    region,
+    ActiveStyle, Button, Icon, Reachable, Region, StyledText, close_dialog, dialog_buttons, dialog_content,
+    open_one_beside, region,
 };
-use hub_views::kinds::{kind_in_words, places_in_words};
-use jiff::civil::{Date, DateTime};
+use hub_views::{
+    kinds::{kind_in_words, places_in_words},
+    search::when,
+};
+use jiff::{
+    ZonedDateTime,
+    civil::{Date, DateTime},
+};
+use serde_json::{Map, json};
 use uuid::Uuid;
 
 /// Values up to this long stand beside their name, and longer ones below it.
@@ -31,17 +39,50 @@ pub fn show_entry(thing: Reference) -> Go {
     })
 }
 
+/// Opens a list or a task on the page with everything like it, such as To-do. If there is none, it shows what the hub
+/// knows about it. Nothing for other things.
+pub fn show_on_page(thing: &Reference) -> Option<Go> {
+    let looks_for = match (&*thing.source, &*thing.kind) {
+        ("home", "list") => "list",
+        ("home", "to_dos") => "task",
+        _ => return None,
+    };
+    let thing = thing.clone();
+    Some(Rc::new(move |_, cx| {
+        let thing = thing.clone();
+        let (session, id) = (Account::session(cx), thing.id);
+        let screen = online(cx, async move { session.screen_showing(id).await });
+        // The window that asked, such as the search, may have closed by then.
+        cx.spawn(async move |cx| {
+            let screen = screen.await.ok().flatten();
+            let state = Map::from_iter([(looks_for.to_owned(), json!(id))]);
+            cx.update(|cx| match (screen, window_used_last(cx)) {
+                (Some(screen), _) => go_to_screen_at(screen, state, cx),
+                (None, Some(window)) => _ = window.update(cx, |_, window, cx| show_entry(thing)(window, cx)),
+                (None, None) => {}
+            });
+        })
+        .detach();
+    }))
+}
+
 struct Shown {
     entry: Loaded<Entry>,
     /// The page that shows it with everything like it, if there is one.
     screen: Option<Uuid>,
     screens: Entity<Screens>,
+    /// What somebody can change right here, for anything that the databases of the home have a row for.
+    details: Option<Entity<Details>>,
     /// Pages of the wiki that rest on it.
     pages: Vec<Found>,
 }
 
 impl Shown {
     fn new(Reference { source, id, .. }: Reference, cx: &mut Context<Self>) -> Self {
+        let details = (source == "home").then(|| cx.new(|cx| Details::new(id, "", cx)));
+        if let Some(details) = &details {
+            cx.observe(details, |_, _, cx| cx.notify()).detach();
+        }
         // It can be in any table, so any change may be one of it.
         Loaded::follow_closely(
             cx,
@@ -69,7 +110,7 @@ impl Shown {
         .detach();
         let screens = Screens::all(cx);
         cx.observe(&screens, |_, _, cx| cx.notify()).detach();
-        Self { entry: Loaded::Loading, screen: None, screens, pages: Vec::new() }
+        Self { entry: Loaded::Loading, screen: None, screens, details, pages: Vec::new() }
     }
 
     fn head(Entry { about, parts }: &Entry, cx: &App) -> AnyElement {
@@ -79,7 +120,11 @@ impl Shown {
         // What it has to do with others is below.
         let is_new = |one: &&str| !parts.iter().any(|part| part.text == *one);
         let within = places_in_words(&about.kind, &about.within).filter(is_new);
-        let place = within.map(str::to_owned).chain(about.at.map(ago)).collect::<Vec<_>>().join(" · ");
+        let place = within
+            .map(str::to_owned)
+            .chain(when(about, &ZonedDateTime::now(), region()))
+            .collect::<Vec<_>>()
+            .join(" · ");
         let seen =
             AccessChip::new("entry-access", Named { source: about.source.clone(), id: about.id }, about.audience);
         div()
@@ -157,6 +202,7 @@ impl Shown {
                 .text_body(&style)
                 .child(Icon::Book.size(px(14.)).text_color(c.accent_text))
                 .child(page.title.clone())
+                .as_button(page.title.clone(), cx)
                 .on_click(move |_, window, cx| {
                     if let Some(way) = &way {
                         way(window, cx);
@@ -186,8 +232,17 @@ impl Render for Shown {
                 go_to_screen(id, cx);
             })
         });
+        if let (Some(details), Some(entry)) = (&self.details, self.entry.ready()) {
+            let title = entry.about.title.clone();
+            details.update(cx, |details, _| details.tell(title, &[]));
+        }
         let entry = self.entry.show(cx, |entry| {
-            let parts = entry.parts.iter().enumerate();
+            // What is a field stands there only once.
+            let is_field = |part: &EntryPart| {
+                let title = part.name.as_deref().map(kind_in_words);
+                title.is_some_and(|title| self.details.as_ref().is_some_and(|details| details.read(cx).has(&title)))
+            };
+            let parts = entry.parts.iter().filter(|part| !is_field(part)).enumerate();
             let parts: Vec<AnyElement> = parts.map(|(at, part)| Self::part(part, at == 0, cx)).collect();
             div()
                 .flex()
@@ -195,6 +250,7 @@ impl Render for Shown {
                 .gap(px(18.))
                 .child(Self::head(entry, cx))
                 .when(!parts.is_empty(), |this| this.child(div().flex().flex_col().children(parts)))
+                .children(self.details.clone())
                 .children(self.pages(cx))
                 .into_any_element()
         });

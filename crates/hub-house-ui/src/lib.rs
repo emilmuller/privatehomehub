@@ -38,4 +38,6 @@ pub const HOUSE: Section =
             ],
         ))
         .about("Lights, heating, locks and sensors")
-        .finds(page::find_everywhere);
+        .also("home assistant, lamps, temperature inside, door lock, smarthus, lys, varme")
+        .finds(page::find_everywhere)
+        .shows(page::shown);

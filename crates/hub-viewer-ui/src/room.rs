@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, Hsla, Pixels, RenderImage, Role, SharedString, Window, black,
-    div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, Hsla, Pixels, RenderImage, SharedString, Window, black, div,
+    hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, TitleBar, Tools, motion::mix, window_menu_button};
+use hub_ui::{ActiveStyle, Button, Icon, Reachable, StyledText, TitleBar, Tools, motion::mix, window_menu_button};
 
 use crate::filling;
 
@@ -16,7 +16,7 @@ pub const STRIP: f32 = 68.;
 const SMALL: f32 = 42.;
 /// In a window narrower than this, such as on a phone, the tools of the [`Bar`] are at the bottom, where a thumb reaches
 /// them and the title has room.
-pub const NARROW: Pixels = px(560.);
+pub const NARROW: Pixels = px(700.);
 const TOOLS: f32 = 52.;
 
 /// How much of the bottom of this window the tools take. The small pictures are above them.
@@ -124,6 +124,7 @@ impl RenderOnce for Bar {
                     .flex()
                     .items_center()
                     .gap(px(10.))
+                    .overflow_hidden()
                     .text_caption(&style)
                     .text_color(c.text_secondary)
                     .child(div().min_w_0().truncate().child(self.detail))
@@ -173,8 +174,7 @@ pub fn strip<V: 'static>(
         let edge = (left.min(width - left - SMALL) / 90.).clamp(0., 1.);
         div()
             .id(("small", n))
-            .role(Role::Button)
-            .aria_label(format!("{} of {count}", n + 1))
+            .announced(format!("{} of {count}", n + 1))
             .absolute()
             .left(px(left - grow / 2.))
             .top(px((STRIP - SMALL - grow) / 2. - 4.))
@@ -201,8 +201,7 @@ pub fn arrows<V: 'static>(
     let all = [before, next].into_iter().flatten().map(|(to, id, icon, name)| {
         let button = div()
             .id(id)
-            .role(Role::Button)
-            .aria_label(name)
+            .announced(name)
             .occlude()
             .flex()
             .items_center()

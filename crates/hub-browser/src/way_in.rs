@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use parking_lot::Mutex as Quick;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::{
@@ -525,20 +526,13 @@ impl Usher {
             Helps::Alone => WayIn { steps: way.alone.clone(), ..way },
             _ => way,
         });
-        let its = log.clone();
         let (listens, is_listening) = oneshot::channel();
+        let events = connection.events();
+        let ears = Ears { connection, shown, log: log.clone(), places: Arc::default() };
+        let mut walk = Walk { ears: ears.clone(), tab, page: None, listens: Some(listens) };
         let task = tokio::spawn(async move {
-            let mut walk = Walk {
-                events: connection.events(),
-                connection,
-                shown,
-                tab,
-                log: its,
-                places: vec![],
-                page: None,
-                listens: Some(listens),
-            };
-            if let Err(error) = walk.all(way).await {
+            // A look has to wait while something else uses the tab, and what they do meanwhile counts as well.
+            if let Err(error) = tokio::try_join!(ears.hear_all(events), walk.all(way)) {
                 tracing::info!("Nobody helps with this sign-in any more: {error}");
                 walk.say(Progress::ByHand);
             }
@@ -569,54 +563,43 @@ pub(crate) async fn is_on(connection: &Connection, session: &str, way: Option<&W
     Ok(look.wants_password || look.found.iter().any(Option::is_some))
 }
 
-struct Walk {
+/// Hears what they do on the page.
+#[derive(Clone)]
+struct Ears {
     connection: Connection,
-    events: broadcast::Receiver<crate::cdp::Event>,
     shown: Arc<Shown>,
-    tab: Weak<Mutex<Tab>>,
     log: Arc<Mutex<Log>>,
-    places: Vec<Place>,
+    places: Arc<Quick<Vec<Place>>>,
+}
+
+/// Looks at the page, and does what is known.
+struct Walk {
+    ears: Ears,
+    tab: Weak<Mutex<Tab>>,
     /// The page in front, and since when nobody has done anything there.
     page: Option<(String, Instant)>,
     /// For whoever waits until the page is listened to.
     listens: Option<oneshot::Sender<()>>,
 }
 
-impl Walk {
-    async fn all(&mut self, way: Option<WayIn>) -> Result<()> {
-        let sites = self.tab()?.lock().await.sites().to_vec();
-        let mut course = way.map(|way| Course::new(way, sites));
-        self.say(if course.is_some() { Progress::Goes } else { Progress::ByHand });
-        self.log.lock().await.needs_them = course.is_none();
-        let mut ticks = tokio::time::interval(LOOK);
-        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+impl Ears {
+    async fn hear_all(&self, mut events: broadcast::Receiver<crate::cdp::Event>) -> Result<()> {
         loop {
-            tokio::select! {
-                event = self.events.recv() => match event {
-                    Ok(event) if event.method == crate::cdp::GONE => return Err(BrowserError::Gone),
-                    Ok(event) if event.method == "Runtime.bindingCalled" && event.params["name"] == passkeys::ASKS => {
-                        // It may be gone already.
-                        let _ = self.ask_for_passkey(&event).await;
-                    }
-                    Ok(event) if event.method == "Runtime.bindingCalled" => self.hear(&event).await,
-                    Err(broadcast::error::RecvError::Closed) => return Err(BrowserError::Gone),
-                    _ => {}
-                },
-                _ = ticks.tick() => match self.look(course.as_mut()).await {
-                    // One page takes the place of another right now.
-                    Ok(()) | Err(BrowserError::Protocol(_) | BrowserError::Page(_)) => {}
-                    Err(error) => return Err(error),
-                },
+            match events.recv().await {
+                Ok(event) if event.method == crate::cdp::GONE => return Err(BrowserError::Gone),
+                Ok(event) if event.method == "Runtime.bindingCalled" && event.params["name"] == passkeys::ASKS => {
+                    // It may be gone already.
+                    let _ = self.ask_for_passkey(&event).await;
+                }
+                Ok(event) if event.method == "Runtime.bindingCalled" => self.hear(&event).await,
+                Err(broadcast::error::RecvError::Closed) => return Err(BrowserError::Gone),
+                _ => {}
             }
         }
     }
 
-    fn tab(&self) -> Result<Arc<Mutex<Tab>>> {
-        self.tab.upgrade().ok_or(BrowserError::Gone)
-    }
-
     async fn hear(&self, event: &crate::cdp::Event) {
-        let is_ours = self.places.iter().any(|place| Some(&place.session) == event.session.as_ref());
+        let is_ours = self.places.lock().iter().any(|place| Some(&place.session) == event.session.as_ref());
         if !is_ours || event.params["name"] != TELL {
             return;
         }
@@ -632,7 +615,7 @@ impl Walk {
 
     /// The page wants a passkey, which somebody has to ask the person for.
     async fn ask_for_passkey(&self, event: &crate::cdp::Event) -> Result<()> {
-        let page = self.places.first().ok_or(BrowserError::Gone)?;
+        let page = self.places.lock().first().cloned().ok_or(BrowserError::Gone)?;
         if event.session.as_ref() != Some(&page.session) || !self.shown.has_passkeys.load(Ordering::Relaxed) {
             return Ok(());
         }
@@ -665,15 +648,38 @@ impl Walk {
         let _ = self.shown.sights.send(Sight::Passkey(ask));
         Ok(())
     }
+}
+
+impl Walk {
+    async fn all(&mut self, way: Option<WayIn>) -> Result<()> {
+        let sites = self.tab()?.lock().await.sites().to_vec();
+        let mut course = way.map(|way| Course::new(way, sites));
+        self.say(if course.is_some() { Progress::Goes } else { Progress::ByHand });
+        self.ears.log.lock().await.needs_them = course.is_none();
+        let mut ticks = tokio::time::interval(LOOK);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticks.tick().await;
+            match self.look(course.as_mut()).await {
+                // One page takes the place of another right now.
+                Ok(()) | Err(BrowserError::Protocol(_) | BrowserError::Page(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn tab(&self) -> Result<Arc<Mutex<Tab>>> {
+        self.tab.upgrade().ok_or(BrowserError::Gone)
+    }
 
     fn say(&self, progress: Progress) {
-        let is_new = self.shown.sign_in.send_if_modified(|now| {
+        let is_new = self.ears.shown.sign_in.send_if_modified(|now| {
             let is_new = *now != progress;
             *now = progress;
             is_new
         });
         if is_new {
-            let _ = self.shown.sights.send(Sight::SignIn(progress));
+            let _ = self.ears.shown.sights.send(Sight::SignIn(progress));
         }
     }
 
@@ -686,12 +692,13 @@ impl Walk {
             tab.in_front().await?
         };
         self.listen_to(targets).await;
-        if let Some(listens) = self.listens.take_if(|_| !self.places.is_empty()) {
+        let places = self.ears.places.lock().clone();
+        if let Some(listens) = self.listens.take_if(|_| !places.is_empty()) {
             let _ = listens.send(());
         }
         let steps = serde_json::to_string(course.as_ref().map_or(&[][..], |course| &course.way)).unwrap_or_default();
         let mut looks = Vec::new();
-        for place in &self.places {
+        for place in &places {
             let look = self.ask(place, &format!("__hub.way.look({steps})")).await;
             match look.and_then(|look| {
                 serde_json::from_value::<Look>(look).map_err(|error| BrowserError::Protocol(error.to_string()))
@@ -705,24 +712,23 @@ impl Walk {
         let Some(page) = looks.first() else { return Ok(()) };
         self.arrives(page_of(&page.address)).await;
         let Some(course) = course else { return Ok(()) };
-        if self.shown.waits_for_passkey().is_some() {
+        if self.ears.shown.waits_for_passkey().is_some() {
             self.say(Progress::Theirs);
             return Ok(());
         }
-        match course.next(&looks, self.shown.is_used(HANDS_OFF)) {
+        match course.next(&looks, self.ears.shown.is_used(HANDS_OFF)) {
             Next::Nothing(progress) => {
-                self.log.lock().await.needs_them |= matches!(progress, Progress::Theirs | Progress::Waits);
+                self.ears.log.lock().await.needs_them |= matches!(progress, Progress::Theirs | Progress::Waits);
                 self.say(progress);
             }
             Next::Unclear => {}
             Next::Do { step, on } => {
                 self.say(Progress::Goes);
                 let found = looks[on].found[step];
-                let place = self.places[on].clone();
                 if let Some(found) = found
                     && !found.is_done
                 {
-                    self.act(&course.way[step], &place, found.number).await?;
+                    self.act(&course.way[step], &places[on], found.number).await?;
                     self.page.iter_mut().for_each(|(_, since)| *since = Instant::now());
                 }
                 course.did(step);
@@ -734,22 +740,22 @@ impl Walk {
     /// Notes which pages wait for something that they do elsewhere.
     async fn arrives(&mut self, now: String) {
         let Some((page, since)) = &mut self.page else {
-            self.log.lock().await.page.clone_from(&now);
+            self.ears.log.lock().await.page.clone_from(&now);
             self.page = Some((now, Instant::now()));
             return;
         };
-        if self.shown.is_used(since.elapsed()) {
+        if self.ears.shown.is_used(since.elapsed()) {
             *since = Instant::now();
         }
         if *page == now {
             return;
         }
         // Nobody waits there any more.
-        self.shown.waits_for_passkey().take();
-        let mut log = self.log.lock().await;
+        self.ears.shown.waits_for_passkey().take();
+        let mut log = self.ears.log.lock().await;
         let was = std::mem::replace(page, now.clone());
         // With a link from an email, they go on where the page could not.
-        let has_waited = self.shown.takes_link() || since.elapsed() > WAITED;
+        let has_waited = self.ears.shown.takes_link() || since.elapsed() > WAITED;
         if has_waited && !was.is_empty() && !log.waits.contains(&was) {
             log.waits.push(was);
         }
@@ -758,51 +764,53 @@ impl Walk {
     }
 
     /// Hears what is done on the page in front and in its frames from now on.
-    async fn listen_to(&mut self, targets: Vec<String>) {
-        self.places.retain(|place| targets.contains(&place.target));
+    async fn listen_to(&self, targets: Vec<String>) {
+        let places = &self.ears.places;
+        places.lock().retain(|place| targets.contains(&place.target));
         for target in &targets {
-            if !self.places.iter().any(|place| place.target == *target)
-                && let Ok(session) = self.attach(target).await
-            {
-                self.places.push(Place { target: target.clone(), session });
+            let is_there = places.lock().iter().any(|place| place.target == *target);
+            if !is_there && self.attach(target).await.is_err() {
+                places.lock().retain(|place| place.target != *target);
             }
         }
         // The page itself comes first.
-        self.places.sort_by_key(|place| targets.iter().position(|target| *target == place.target));
+        places.lock().sort_by_key(|place| targets.iter().position(|target| *target == place.target));
     }
 
-    async fn attach(&self, target: &str) -> Result<String> {
+    async fn attach(&self, target: &str) -> Result<()> {
         let attach = json!({ "targetId": target, "flatten": true });
-        let attached = self.connection.call(None, "Target.attachToTarget", attach).await?;
+        let attached = self.ears.connection.call(None, "Target.attachToTarget", attach).await?;
         let session = attached["sessionId"].as_str().unwrap_or_default().to_owned();
+        // From the first moment on, something can come from there.
+        self.ears.places.lock().push(Place { target: target.into(), session: session.clone() });
         let on = Some(session.as_str());
-        self.connection.call(on, "Page.enable", json!({})).await?;
+        self.ears.connection.call(on, "Page.enable", json!({})).await?;
         // Pages can only tell something while this is on.
-        self.connection.call(on, "Runtime.enable", json!({})).await?;
+        self.ears.connection.call(on, "Runtime.enable", json!({})).await?;
         let tell = json!({ "name": TELL, "executionContextName": "hub" });
-        self.connection.call(on, "Runtime.addBinding", tell).await?;
-        self.connection.call(on, "Runtime.addBinding", json!({ "name": passkeys::ASKS })).await?;
+        self.ears.connection.call(on, "Runtime.addBinding", tell).await?;
+        self.ears.connection.call(on, "Runtime.addBinding", json!({ "name": passkeys::ASKS })).await?;
         let notes = json!({
             "source": format!("{SCRIPT}\n{NOTES}\n__hub.way.record({TELL});"), "worldName": "hub", "runImmediately": true,
         });
-        self.connection.call(on, "Page.addScriptToEvaluateOnNewDocument", notes).await?;
-        Ok(session)
+        self.ears.connection.call(on, "Page.addScriptToEvaluateOnNewDocument", notes).await?;
+        Ok(())
     }
 
     async fn ask(&self, place: &Place, code: &str) -> Result<Value> {
-        crate::tab::ask(&self.connection, &place.session, &format!("{NOTES}\n{code}")).await
+        crate::tab::ask(&self.ears.connection, &place.session, &format!("{NOTES}\n{code}")).await
     }
 
     async fn act(&self, turn: &Turn, place: &Place, number: u32) -> Result<()> {
         let session = Some(place.session.as_str());
         tokio::time::sleep(PAUSE).await;
-        if self.shown.is_used(HANDS_OFF) {
+        if self.ears.shown.is_used(HANDS_OFF) {
             return Err(BrowserError::Page("They have taken over".into()));
         }
         match &turn.does {
             Does::Press => {
                 let spot = self.ask(place, &format!("__hub.target({number})")).await?;
-                crate::tab::click(&self.connection, &place.session, (&spot["x"], &spot["y"])).await?;
+                crate::tab::click(&self.ears.connection, &place.session, (&spot["x"], &spot["y"])).await?;
                 // It can have opened a page of its own.
                 tokio::time::sleep(PAUSE).await;
                 self.tab()?.lock().await.follow().await?;
@@ -811,13 +819,13 @@ impl Walk {
                 self.ask(place, &format!("__hub.way.focus({number})")).await?;
                 let key = Key::read("Enter").ok_or(BrowserError::Gone)?;
                 for press in [Press::Down, Press::Up] {
-                    self.connection.call(session, "Input.dispatchKeyEvent", key.event(press)).await?;
+                    self.ears.connection.call(session, "Input.dispatchKeyEvent", key.event(press)).await?;
                 }
             }
             Does::Fill(text) => {
                 let is_open = self.ask(place, &format!("__hub.focus({number}, {}, true)", json!(text))).await?;
                 if is_open != false {
-                    self.connection.call(session, "Input.insertText", json!({ "text": text })).await?;
+                    self.ears.connection.call(session, "Input.insertText", json!({ "text": text })).await?;
                 }
             }
             Does::Choose(option) => {

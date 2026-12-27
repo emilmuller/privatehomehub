@@ -59,7 +59,7 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
     for behind in seen.behind {
         let look = serde_json::from_value::<Look>(behind.clone()).map_err(|error| {
             let place = innermost(&behind["parts"]).map(|(place, error)| format!("{place}: {error}"));
-            ScreenError::Broken(format!("Behind a tab, {}", place.unwrap_or_else(|| error.to_string())))
+            ScreenError::Broken(format!("After a pick, {}", place.unwrap_or_else(|| error.to_string())))
         })?;
         drawings(&look.parts).map_err(ScreenError::Broken)?;
     }

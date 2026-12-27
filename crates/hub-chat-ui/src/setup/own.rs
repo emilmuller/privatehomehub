@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, div, px};
 use hub_app::{Loaded, words::dollars};
 use hub_client::protocol::ai::AiSettings;
-use hub_ui::{ActiveStyle, Card, Icon, heading, row, section};
+use hub_ui::{Card, Icon, heading, row, row_icon, section};
 
 use super::Setup;
 
@@ -47,7 +47,7 @@ impl Setup {
             Some(limit) => format!("{spent}. Your limit is ${limit} a month."),
             None => format!("{spent}. An administrator can see this amount."),
         };
-        let icon = Icon::Home.size(px(20.)).text_color(cx.style().colors.accent_text);
+        let icon = row_icon(Icon::Home, cx);
         Some(section("Usage", "The home's models, used for your requests.", cx).child(Card::new().flush().child(row(
             icon,
             "Paid by your home",

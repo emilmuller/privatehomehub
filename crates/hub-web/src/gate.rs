@@ -19,8 +19,12 @@ use axum::{
 use data_encoding::BASE64URL_NOPAD;
 use hub_crypto::{device::Proof, secret::random_bytes};
 use hub_home::{Asking, Doer};
-use hub_protocol::{DeviceKind, ProblemCode, Role, emergency::EMERGENCY_HEADER};
-use hub_vault::{SignedInDevice, Vault};
+use hub_protocol::{
+    DeviceKind, ProblemCode, Role,
+    children::{ChildArea, Lasts},
+    emergency::EMERGENCY_HEADER,
+};
+use hub_vault::{SignedInDevice, Vault, Wish};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
@@ -100,8 +104,8 @@ impl Gate {
         if device.kind == DeviceKind::Helper && !is_for_helpers(uri(parts).path()) {
             return Err(ApiError::new(ProblemCode::NotAllowed, "This computer can only work for the assistant"));
         }
-        if device.kind == DeviceKind::Browser && is_lasting(&parts.method, uri(parts).path()) {
-            return Err(ApiError::new(ProblemCode::NotAllowed, "Use the app on one of your own devices for this"));
+        if device.kind == DeviceKind::Browser && is_lasting(parts.method.as_str(), uri(parts).path()) {
+            return Err(only_on_own_devices());
         }
         let device = match header(parts, &EMERGENCY) {
             Some(person) => self.in_an_emergency(&device, person, parts).await?,
@@ -127,6 +131,27 @@ impl Gate {
             false => None,
         };
         who.ok_or_else(not_allowed)
+    }
+
+    /// Children need permission for some of it. See [`wish`].
+    async fn is_allowed(&self, who: &SignedIn, parts: &Parts) -> Result<(), ApiError> {
+        match wish(parts.method.as_str(), uri(parts).path()).filter(|_| who.role == Role::Child) {
+            Some(wish) => Ok(self.0.vault.child_may(who.user_id, wish).await?),
+            None => Ok(()),
+        }
+    }
+
+    /// For what only shows in the request itself, such as which device it is about.
+    pub async fn child_may(&self, who: &SignedIn, wish: Wish<'_>) -> Result<(), ApiError> {
+        if who.role == Role::Child { Ok(self.0.vault.child_may(who.user_id, wish).await?) } else { Ok(()) }
+    }
+
+    /// What somebody was allowed to do once is done.
+    pub async fn child_did(&self, who: &SignedIn, wish: Wish<'_>) -> Result<(), ApiError> {
+        if who.role == Role::Child {
+            self.0.vault.wish_is_over(who.user_id, wish.area, wish.key).await?;
+        }
+        Ok(())
     }
 
     /// Only called for valid signatures of signed-in devices, so strangers cannot fill the list.
@@ -163,24 +188,72 @@ fn is_for_helpers(path: &str) -> bool {
 }
 
 /// What would let somebody in for longer than a browser stays signed in, or a program or another home. It may be on a
-/// computer that others use too, so nothing that is done there may outlive it.
-fn is_lasting(method: &Method, path: &str) -> bool {
+/// computer that others use too, so nothing that is done there may outlive it. The same goes for what somebody lets the
+/// assistant do from there, see [`SignedIn::may_allow`].
+pub fn is_lasting(method: &str, path: &str) -> bool {
     let parts: Vec<_> = path.split('/').skip(2).collect();
-    if parts[..] == ["backups", "recovery-key"] {
+    // Whoever has read a link once can always open it, just as with the key of the backups.
+    if parts[..] == ["backups", "recovery-key"] || matches!(parts[..], ["shares", _, _, "link"]) && method != "DELETE" {
         return true;
     }
-    [Method::POST, Method::PUT, Method::PATCH].contains(method)
+    ["POST", "PUT", "PATCH"].contains(&method)
         && matches!(
             parts[..],
             ["apps" | "connectors" | "packages" | "passkeys" | "plugins", ..]
-                | ["auth", "browser"]
-                | ["auth", "code", ..]
+                | ["auth", "browsers" | "code" | "password", ..]
                 | ["computers", "arriving", _, "allow"]
                 | ["emergency-access", "contacts", _]
-                | ["homes", "invitations" | "received", ..]
-                | ["hub", "away"]
+                | ["homes", ..]
+                | ["hub", "away" | "relay" | "web-address"]
+                | ["notices", "kinds"]
                 | ["people", _, "invite" | "password-link"]
+                | ["people", _, "permissions" | "requests", _]
+                | ["recovery", ..]
         )
+}
+
+/// What a child needs permission for, as far as the request alone says what it is about. It takes several requests to
+/// connect something, so a yes is for all of its kind for some hours. The parts of the hub that know more about what
+/// somebody wants ask with [`Vault::child_may`] themselves, such as for chats and for what goes to other homes.
+pub fn wish(method: &str, path: &str) -> Option<Wish<'static>> {
+    use ChildArea::{Connections, Sharing, Websites};
+    let parts: Vec<_> = path.split('/').skip(2).collect();
+    let (area, key, what, details) = match parts[..] {
+        ["accounts"] | ["accounts", "begin" | "find" | "finish"] | ["accounts", _, "parts", _] => {
+            let details = "With a mailbox, they can exchange emails with anyone";
+            (Connections, "accounts", "connect a mailbox or another account", details)
+        }
+        ["connectors"] | ["connectors", "look" | "finish"] | ["connectors", _, "begin"] => {
+            (Connections, "connectors", "add a connector", "Their assistant can then use another service")
+        }
+        ["apps"] | ["apps", "request", "answer"] => {
+            (Connections, "apps", "connect another app to your hub", "The app can then see what they allow it to")
+        }
+        ["packages", "look" | "open"] | ["packages", _, "add"] => {
+            let details = "A skill tells the assistant how to do something";
+            (Connections, "skills", "add a skill from the internet", details)
+        }
+        ["sources"] => (Connections, "sources", "connect a photo library", ""),
+        ["ai", "own", "models"] => {
+            (Connections, "models", "add an AI model", "Not every model is suitable for children")
+        }
+        ["ai", "websites"] | ["ai", "websites", _] => (
+            Websites,
+            "websites",
+            "sign in to a website for the assistant",
+            "The assistant can then use their account there",
+        ),
+        ["features", _, "issue"] => {
+            (Sharing, "github", "publish a feature request on GitHub", "Anyone on the internet can read it")
+        }
+        _ => return None,
+    };
+    let is_change = ["POST", "PUT", "PATCH"].contains(&method);
+    is_change.then_some(Wish { area, key, what, details, lasts: Lasts::Hours })
+}
+
+fn only_on_own_devices() -> ApiError {
+    ApiError::new(ProblemCode::NotAllowed, "Use the app on one of your own devices for this")
 }
 
 /// What `hub-export` asks for in an emergency: files, calendars, contacts and the wiki. Emails, messages and chats with
@@ -196,6 +269,7 @@ fn is_in_copy(path: &str) -> bool {
             | ["", "v1", "contacts", "export", _]
             | ["", "v1", "wiki"]
             | ["", "v1", "wiki", _, "pages", _]
+            | ["", "v1", "wiki", _, "pages", _, "skill"]
     )
 }
 
@@ -210,6 +284,19 @@ pub struct SignedIn {
     pub device: SignedInDevice,
     /// The assistant asks for them. It may do what they can, except where they have allowed it less.
     pub is_assistant: bool,
+}
+
+impl SignedIn {
+    /// Whether it is somebody on a device of their own: not in a browser, which may be anybody's, and not the assistant,
+    /// which does what somebody in a browser says too.
+    pub fn is_on_own_device(&self) -> bool {
+        self.device.kind != DeviceKind::Browser && !self.device.device_id.is_nil()
+    }
+
+    /// Refuses a yes to something that they couldn't do themselves with this device.
+    pub fn may_allow(&self, is_lasting: bool) -> Result<(), ApiError> {
+        if is_lasting && self.device.kind == DeviceKind::Browser { Err(only_on_own_devices()) } else { Ok(()) }
+    }
 }
 
 impl Deref for SignedIn {
@@ -238,9 +325,41 @@ where
         if let Some(who) = parts.extensions.get::<Self>() {
             return Ok(who.clone());
         }
-        let who = Gate::from_ref(state).check(parts).await?;
+        let gate = Gate::from_ref(state);
+        let who = gate.check(parts).await?;
+        gate.is_allowed(&who, parts).await?;
         parts.extensions.insert(who.clone());
         Ok(who)
+    }
+}
+
+/// Like [`SignedIn`], but only lets through who has shown a moment ago that it is still them. It is for whatever lets
+/// somebody sign in as this person later, because anybody can find a computer open. The assistant never gets through.
+pub struct Confirmed(pub SignedInDevice);
+
+impl Deref for Confirmed {
+    type Target = SignedInDevice;
+
+    fn deref(&self) -> &SignedInDevice {
+        &self.0
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Confirmed
+where
+    Gate: FromRef<S>,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let SignedIn { device, is_assistant } = SignedIn::from_request_parts(parts, state).await?;
+        if is_assistant {
+            return Err(ApiError::new(ProblemCode::NotAllowed, "This can only be changed in the app"));
+        }
+        if !device.is_confirmed {
+            return Err(ApiError::new(ProblemCode::ConfirmFirst, "Confirm that it's you first"));
+        }
+        Ok(Self(device))
     }
 }
 

@@ -4,10 +4,13 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, BorderStyle, BoxShadow, Corners, Hsla, LinearColorStop, Pixels, TimedTransformation, Transformation, canvas,
-    div, linear_color_stop, linear_gradient, px, quad, radians, svg, transparent_black,
+    App, BorderStyle, Bounds, BoxShadow, Corners, Hsla, LinearColorStop, Pixels, TimedTransformation, Transformation,
+    Window, canvas, div, linear_color_stop, linear_gradient, px, quad, radians, svg, transparent_black,
 };
-use hub_ui::{ActiveStyle, Style, high, motion::moves_in_lists};
+use hub_ui::{
+    ActiveStyle, Style, high,
+    motion::{Appears, moves_in_lists},
+};
 
 /// As wide as a chat gets, however wide the window is.
 pub const WIDTH: f32 = 880.;
@@ -51,17 +54,13 @@ pub fn corners(side: Side, opens: bool, closes: bool) -> Corners<Pixels> {
 
 /// The background of a message. Goes into a `relative` element, first, and what the message says is drawn `in_message`. `lit` lights it up for a moment, for a message
 /// somebody was led to.
-pub fn background(side: Side, corners: Corners<Pixels>, lit: f32, cx: &App) -> impl IntoElement + use<> {
+pub fn background(side: Side, corners: Corners<Pixels>, cx: &App) -> impl IntoElement + use<> {
     let style = cx.style();
     canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
             let c = &style.colors;
             let none = transparent_black();
-            let shadow = |color: Hsla, y: f32, blur: f32| BoxShadow::new(px(0.), px(y), color).blur_radius(px(blur));
-            if lit > 0. {
-                window.paint_drop_shadows(bounds, corners, &[shadow(c.accent.opacity(0.7 * lit), 0., 26.)]);
-            }
             match side {
                 Side::Mine => {
                     let whole = window.viewport_size().height;
@@ -82,6 +81,15 @@ pub fn background(side: Side, corners: Corners<Pixels>, lit: f32, cx: &App) -> i
     )
     .absolute()
     .inset_0()
+}
+
+/// The light around a bubble that somebody was led to. It goes behind that.
+pub fn light(corners: Corners<Pixels>, cx: &App) -> impl IntoElement + use<> {
+    let color = cx.style().colors.accent.opacity(0.7);
+    let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        window.paint_drop_shadows(bounds, corners, &[BoxShadow::new(px(0.), px(0.), color).blur_radius(px(26.))]);
+    };
+    canvas(|_, _, _| {}, paint).absolute().inset_0().shines("light", cx)
 }
 
 /// The color of one's own messages at some height of the window, from 0 to 1. They get deeper further down, so that a

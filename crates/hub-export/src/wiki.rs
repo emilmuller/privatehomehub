@@ -14,8 +14,9 @@ use std::{
 use hub_client::{
     Error,
     protocol::{
-        Audience,
-        wiki::{AppliesTo, LinePart, WikiCard, WikiPage, WikiSource, WikiValueNow, with_notes},
+        Audience, Bytes,
+        skills::SkillFolder,
+        wiki::{AppliesTo, LinePart, WikiCard, WikiFileCopy, WikiPage, WikiSource, WikiValueNow, with_notes},
     },
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -29,41 +30,75 @@ const RESERVED: [&str; 2] = ["index.md", "log.md"];
 /// What the assistant is called as an author, together with the version of the app.
 const ASSISTANT: &str = concat!("private-home-hub/", env!("CARGO_PKG_VERSION"));
 const NOTES: &str = "Notes of the assistant";
+/// What the hub calls the source of a line that somebody wrote on the page.
+const BY_HAND: &str = "hand";
 /// The name of a source is read by people too, where a line refers to it.
 const LONGEST_NAME: usize = 40;
 const IN_A_LINK: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
 impl Export<'_> {
-    /// Every page as Markdown, with an index. `notes` are files that are there already.
-    /// Returns the pages as the hub knows them.
-    pub async fn wiki(&mut self, to: &Path, notes: &[Place]) -> Result<Vec<WikiPage>, Error> {
+    /// Every page as Markdown, with an index. `notes` are files that are there already. What says how the assistant works is
+    /// with the assistant, where people find it in the app as well.
+    /// Returns the pages as the hub knows them, with what is in their files.
+    pub async fn wiki(
+        &mut self,
+        wiki: &str,
+        assistant: &str,
+        notes: &[Place],
+    ) -> Result<Vec<(WikiPage, Vec<WikiFileCopy>)>, Error> {
         let mut cards = self.session.wiki().await?;
         cards.retain(|card| card.of != Audience::Home || self.wanted.shared);
         if cards.is_empty() && notes.is_empty() {
             return Ok(Vec::new());
         }
+        let mut skills = HashMap::new();
+        for card in cards.iter().filter(|card| card.is_skill()) {
+            skills.insert((card.of, card.id), self.session.skill_folder(card.of, card.id).await?);
+        }
         let mut pages = Vec::new();
-        let places = Places::new(&cards, &self.tops().await?, notes);
+        let tops = Tops { wiki, assistant, audiences: &self.tops().await? };
+        let places = Places::new(&cards, &tops, &skills, notes);
+        let root = &self.wanted.folder;
         for (done, card) in cards.iter().enumerate() {
             self.tell(Part::Wiki, done, cards.len());
             let page = self.session.wiki_page_as_text(card.of, card.id).await?;
             let Some(place) = places.of(card.of, card.id) else { continue };
-            self.write(to.join(place.path()), markdown(&page, place, &places)).await?;
-            // Beside the page, in a folder with its name.
-            for file in &page.files {
-                let mut path = to.join(place.path()).with_extension("");
-                path.extend(file.path.split('/').map(|step| Names::default().folder(step)));
-                let content = self.session.wiki_file(card.of, card.id, &file.path).await?;
-                self.write(path, content).await?;
+            let mut files = Vec::new();
+            if let Some(SkillFolder { files: all, .. }) = skills.remove(&(card.of, card.id)) {
+                let folder = root.join(place.folders().iter().collect::<PathBuf>());
+                for (n, file) in all.into_iter().enumerate() {
+                    self.write(below(&folder, &file.path), &file.content.0).await?;
+                    // The first one is the page.
+                    files.extend((n > 0).then_some(file));
+                }
+                // The format has no place for what it rests on, so that is beside the folder.
+                if page.sources.iter().any(|source| source.kind != BY_HAND) {
+                    let beside = place.beside();
+                    self.write(root.join(beside.path()), markdown(&page, &beside, &places)).await?;
+                }
+            } else {
+                self.write(root.join(place.path()), markdown(&page, place, &places)).await?;
+                // Beside the page, in a folder with its name.
+                for file in &page.files {
+                    let folder = root.join(place.path()).with_extension("");
+                    let content = self.session.wiki_file(card.of, card.id, &file.path).await?;
+                    self.write(below(&folder, &file.path), &content).await?;
+                    files.push(WikiFileCopy { path: file.path.clone(), content: Bytes(content) });
+                }
             }
-            pages.push(page);
+            pages.push((page, files));
         }
-        self.write(to.join(RESERVED[0]), index(&cards, &places, notes)).await?;
+        let is_known = |card: &WikiCard| !card.tells_the_assistant();
+        self.write(
+            root.join(wiki).join(RESERVED[0]),
+            index(wiki, cards.iter().filter(|card| is_known(card)), &places, notes),
+        )
+        .await?;
         Ok(pages)
     }
 
     /// What the assistant noted down for the pages of the wiki. Says where the files are.
-    pub async fn memos(&mut self, to: &Path) -> Result<Vec<Place>, Error> {
+    pub async fn memos(&mut self, wiki: &str) -> Result<Vec<Place>, Error> {
         let mut places = Vec::new();
         for (of, top) in self.tops().await? {
             let mut lines = String::new();
@@ -77,9 +112,9 @@ impl Export<'_> {
                     .for_each(|memo| lines.push_str(&format!("- {}: {}\n", day(memo.at), one_line(&memo.text))));
             }
             if !lines.is_empty() {
-                let place = Place(vec![top, format!("{NOTES}.md")]);
+                let place = Place(vec![wiki.to_owned(), top, format!("{NOTES}.md")]);
                 let head = format!("---\ntype: Notes\ntitle: {}\n---\n", quoted(NOTES));
-                self.write(to.join(place.path()), format!("{head}\n{lines}")).await?;
+                self.write(self.wanted.folder.join(place.path()), format!("{head}\n{lines}")).await?;
                 places.push(place);
             }
         }
@@ -87,7 +122,21 @@ impl Export<'_> {
     }
 }
 
-/// The folders to a file and its name, from the top of the wiki.
+/// The place of a file that belongs to a page.
+fn below(folder: &Path, path: &str) -> PathBuf {
+    let steps = path.split('/').map(|step| Names::default().folder(step));
+    iter::once(folder.to_owned()).chain(steps.map(PathBuf::from)).collect()
+}
+
+/// The folders at the top.
+struct Tops<'a> {
+    wiki: &'a str,
+    assistant: &'a str,
+    /// Below each of the others, for whoever sees the pages.
+    audiences: &'a [(Audience, String)],
+}
+
+/// The folders to a file and its name, from the top of the export.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place(Vec<String>);
 
@@ -98,6 +147,15 @@ impl Place {
 
     fn folders(&self) -> &[String] {
         self.0.split_last().map_or(&[], |(_, folders)| folders)
+    }
+
+    /// The file about the folder that this one is in.
+    fn beside(&self) -> Self {
+        let mut steps = self.folders().to_vec();
+        if let Some(folder) = steps.last_mut() {
+            folder.push_str(".sources.md");
+        }
+        Self(steps)
     }
 
     /// The way to another file, as a link says it.
@@ -114,17 +172,26 @@ impl Place {
 struct Places(HashMap<(Audience, Uuid), Place>);
 
 impl Places {
-    fn new(cards: &[WikiCard], tops: &[(Audience, String)], notes: &[Place]) -> Self {
+    fn new(cards: &[WikiCard], tops: &Tops, skills: &HashMap<(Audience, Uuid), SkillFolder>, notes: &[Place]) -> Self {
         // Two folders whose names differ only in capital letters are one on Windows.
         let mut spelled: HashMap<String, String> = HashMap::new();
         let mut taken: HashMap<Vec<String>, Names> = HashMap::new();
         let mut places = HashMap::new();
         for card in cards {
-            let top = tops.iter().find(|(of, _)| *of == card.of).map_or("Private", |(_, top)| top);
-            // Such as `House/Kitchen`.
-            let below = card.folder.split('/').filter(|part| !part.is_empty());
+            let top = tops.audiences.iter().find(|(of, _)| *of == card.of).map_or("Private", |(_, top)| top);
+            if let Some(SkillFolder { name, .. }) = skills.get(&(card.of, card.id)) {
+                let steps = [tops.assistant, "Skills", top, name, "SKILL.md"];
+                places.insert((card.of, card.id), Place(steps.map(str::to_owned).to_vec()));
+                continue;
+            }
+            let (above, below) = match card.tells_the_assistant() {
+                true => (vec![tops.assistant, "Instructions", top], ""),
+                // Such as `House/Kitchen`.
+                false => (vec![tops.wiki, top], &card.folder[..]),
+            };
+            let below = below.split('/').filter(|part| !part.is_empty()).map(|part| Names::default().folder(part));
             let mut folder: Vec<String> = Vec::new();
-            for step in iter::once(top.to_owned()).chain(below.map(|part| Names::default().folder(part))) {
+            for step in above.into_iter().map(str::to_owned).chain(below) {
                 let path = format!("{}/{step}", folder.join("/")).to_lowercase();
                 folder.push(spelled.entry(path).or_insert(step).clone());
             }
@@ -199,7 +266,7 @@ fn head(page: &WikiPage, names: &[String], in_words: &[&str]) -> String {
     let card = &page.card;
     let kind = match card.applies_to {
         None => "Wiki page",
-        Some(AppliesTo::WhenItFits) => "Skill",
+        Some(_) if card.is_skill() => "Skill",
         Some(_) => "Instructions",
     };
     let mut head = format!("---\ntype: {kind}\n");
@@ -215,7 +282,7 @@ fn head(page: &WikiPage, names: &[String], in_words: &[&str]) -> String {
     if let Some(AppliesTo::Topic(topic)) = &card.applies_to {
         put("applies_to", &quoted(topic.to_string()));
     }
-    if let Some(origin) = &page.origin {
+    if let Some(origin) = page.origin.as_ref().filter(|origin| !origin.from.is_empty()) {
         put("origin", &quoted(&origin.from));
         put("version", &quoted(&origin.version));
         if let Some(license) = &origin.license {
@@ -294,13 +361,14 @@ fn names_of(sources: &[WikiSource]) -> Vec<String> {
 }
 
 /// A list of all pages by folder, to find out what there is.
-fn index(cards: &[WikiCard], places: &Places, notes: &[Place]) -> String {
+fn index<'a>(wiki: &str, cards: impl IntoIterator<Item = &'a WikiCard>, places: &Places, notes: &[Place]) -> String {
     let mut text = format!(
         "---\nokf_version: \"{FORMAT}\"\ntitle: Wiki\n\
          description: Facts about the home and the people in it, each with its source.\n---\n"
     );
-    let top = Place(vec![RESERVED[0].to_owned()]);
-    let pages = cards.iter().filter_map(|card| Some((places.of(card.of, card.id)?, &card.name[..], &card.about[..])));
+    let top = Place(vec![wiki.to_owned(), RESERVED[0].to_owned()]);
+    let pages =
+        cards.into_iter().filter_map(|card| Some((places.of(card.of, card.id)?, &card.name[..], &card.about[..])));
     let notes = notes.iter().map(|place| (place, NOTES, "What came up in conversations"));
     let mut entries: Vec<_> = pages.chain(notes).collect();
     entries.sort_by_cached_key(|(place, name, _)| (place.folders().join("/").to_lowercase(), name.to_lowercase()));
@@ -308,7 +376,7 @@ fn index(cards: &[WikiCard], places: &Places, notes: &[Place]) -> String {
     for (place, name, about) in entries {
         if place.folders() != folder {
             folder = place.folders();
-            text += &format!("\n# {}\n\n", folder.join(" / "));
+            text += &format!("\n# {}\n\n", folder[1..].join(" / "));
         }
         let name = one_line(name).replace('[', "\\[").replace(']', "\\]");
         text += &format!("* [{name}]({})", top.link_to(place));
@@ -336,7 +404,7 @@ fn one_line(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::protocol::wiki::{WikiCite, WikiLine, WikiLink, WikiMention};
+    use hub_client::protocol::wiki::{Topic, WikiCite, WikiLine, WikiLink, WikiMention};
     use jiff::{Timestamp, civil::date};
 
     use super::*;
@@ -344,6 +412,9 @@ mod tests {
     const HOUSE: Uuid = Uuid::from_u128(1);
     const LEO: Uuid = Uuid::from_u128(2);
     const BILL: Uuid = Uuid::from_u128(3);
+    const MAIL: Uuid = Uuid::from_u128(4);
+    const SITE: Uuid = Uuid::from_u128(5);
+    const MENU: Uuid = Uuid::from_u128(6);
 
     fn card(of: Audience, id: Uuid, folder: &str, name: &str) -> WikiCard {
         WikiCard {
@@ -361,6 +432,10 @@ mod tests {
         }
     }
 
+    fn about(applies_to: AppliesTo, card: WikiCard) -> WikiCard {
+        WikiCard { applies_to: Some(applies_to), ..card }
+    }
+
     fn source(title: &str, address: Option<&str>, thing: Option<Uuid>, by: Option<&str>) -> WikiSource {
         WikiSource {
             id: Uuid::nil(),
@@ -376,6 +451,7 @@ mod tests {
             message: None,
             said_in: Default::default(),
             outside: false,
+            version: None,
         }
     }
 
@@ -400,19 +476,31 @@ mod tests {
             card(Audience::Home, HOUSE, "House/Heating", "Boiler: \"Old\""),
             card(Audience::Home, LEO, "house", "Log"),
             card(Audience::Private, BILL, "", "Notes of the assistant"),
+            about(AppliesTo::Topic(Topic::mail()), card(Audience::Private, MAIL, "Instructions", "Mail")),
+            about(AppliesTo::Topic(Topic::site("a.example")), card(Audience::Private, SITE, "Websites", "a.example")),
+            about(AppliesTo::Never, card(Audience::Home, MENU, "Instructions", "Weekly menu")),
         ];
-        let tops = [(Audience::Home, "Everyone at home".to_owned()), (Audience::Private, "Private".to_owned())];
-        let notes = [Place(vec!["Private".into(), format!("{NOTES}.md")])];
-        let places = Places::new(&cards, &tops, &notes);
+        let audiences = [(Audience::Home, "Everyone at home".to_owned()), (Audience::Private, "Private".to_owned())];
+        let tops = Tops { wiki: "Wiki", assistant: "Assistant", audiences: &audiences };
+        let skills = [((Audience::Home, MENU), SkillFolder { name: "weekly-menu".into(), files: vec![] })].into();
+        let notes = [Place(vec!["Wiki".into(), "Private".into(), format!("{NOTES}.md")])];
+        let places = Places::new(&cards, &tops, &skills, &notes);
         let path = |card: &WikiCard| places.of(card.of, card.id).unwrap().0.join("/");
         assert_eq!(
             cards.each_ref().map(path),
             [
-                "Everyone at home/House/Heating/Boiler   Old.md",
-                "Everyone at home/House/Log (2).md",
-                "Private/Notes of the assistant (2).md"
+                "Wiki/Everyone at home/House/Heating/Boiler   Old.md",
+                "Wiki/Everyone at home/House/Log (2).md",
+                "Wiki/Private/Notes of the assistant (2).md",
+                "Assistant/Instructions/Private/Mail.md",
+                "Wiki/Private/Websites/a.example.md",
+                "Assistant/Skills/Everyone at home/weekly-menu/SKILL.md",
             ]
         );
+        let menu = places.of(Audience::Home, MENU).unwrap();
+        assert_eq!(menu.beside().0.join("/"), "Assistant/Skills/Everyone at home/weekly-menu.sources.md");
+        let to_the_menu = places.of(Audience::Home, LEO).unwrap().link_to(menu);
+        assert_eq!(to_the_menu, "../../../Assistant/Skills/Everyone%20at%20home/weekly-menu/SKILL.md");
 
         let leo = WikiMention { at: 0..3, of: Audience::Home, page: LEO };
         let mut lines = vec![
@@ -482,7 +570,7 @@ sources:
 "#;
         let place = places.of(Audience::Home, HOUSE).unwrap();
         assert_eq!(markdown(&page, place, &places), wanted.replace("VERSION", env!("CARGO_PKG_VERSION")));
-        assert!(index(&cards, &places, &notes).ends_with(
+        assert!(index("Wiki", &cards[..3], &places, &notes).ends_with(
             "\n# Everyone at home / House\n\n* [Log](Everyone%20at%20home/House/Log%20%282%29.md)\n\n\
              # Everyone at home / House / Heating\n\n\
              * [Boiler: \"Old\"](Everyone%20at%20home/House/Heating/Boiler%20%20%20Old.md)\n\n\

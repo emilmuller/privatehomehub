@@ -3,7 +3,7 @@
 //!
 //! What the hub keeps comes from its own search, in one order, whatever it is. A section only adds what the hub cannot
 //! find, see [`hub_app::Section::finds`]: devices, where people are, and what is written in chats, which only this
-//! computer can read.
+//! computer can read. If it says how good something is, that stands among the rest, see [`Hit::good`].
 //!
 //! It is a small window over whatever somebody does, and gone with the next click. As long as nothing is typed, it has every
 //! app with its icon, what can be made, and the account. What can go wrong if nobody does anything stands above the apps.
@@ -15,20 +15,25 @@ mod add;
 mod apps;
 pub mod start;
 
-use std::time::Duration;
+use std::{cmp::Ordering, collections::BTreeSet, time::Duration};
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{
+    WindowExt,
+    input::{Input, InputEvent, InputState},
+};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, AnyWindowHandle, App, Context, Div, Entity, KeyBinding, Pixels, Role, ScrollHandle,
-    SharedString, Stateful, Task, Window, actions, div, px, size,
+    Anchor, AnyElement, AnyWindowHandle, App, Context, Div, Entity, EntityInputHandler, FocusHandle, KeyBinding,
+    KeyDownEvent, Pixels, ScrollHandle, SharedString, Stateful, Task, Window, actions, div, px, size,
 };
 use hub_app::{
-    Account, Hit, OpenSearch, SEARCH_ADD_ASK, Section, bring_back, gather, go_to_and, keep_half_written, on_badges,
-    online, open_window_set, show_twice, shown_in, window_count, window_sets,
+    Account, AskHub, Hit, HomePeople, OpenSearch, SEARCH_ADD_ASK, Section, TO_DO, all_names, bring_back, gather,
+    go_to_and, keep_half_written, meant, new_task, on_badges, online, open_window_set, show_twice, shown_in,
+    window_count, window_sets,
 };
 use hub_calendar_ui::ToAdd;
 use hub_client::protocol::{
+    contacts::Contacts,
     notices::Weight,
     search::{Find, Found},
 };
@@ -39,15 +44,19 @@ use hub_pages_ui::{
     Leaves, account_menu,
     behind::Behind,
     dock::Entry,
-    leads,
+    leads, open_profile,
     sections::{all_places, creates, on_places, sections},
 };
 use hub_screens_ui::Screens;
 use hub_ui::{
-    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Menu, Profile, Scrolls, Style, StyledText, high,
-    progress_ring, shortcut, smooth,
+    ActiveStyle, Button, FLOATING_SHADOW, Follows, Icon, Kind, Menu, Profile, Reachable, Scrolls, Style, StyledText,
+    high, progress_ring, shortcut, smooth,
 };
-use hub_views::search::{FILTERS, fits, is_said_to_somebody, names_photos};
+use hub_views::{
+    called::{Fit, Typed},
+    people::{by_name, relations},
+    search::{FILTERS, in_order, is_said_to_somebody, names_photos},
+};
 use hub_widgets_ui::{Offer, show_gallery};
 
 use crate::{
@@ -80,6 +89,8 @@ const FROM_SECTION: usize = 4;
 /// How many there are at first, and how many more each time.
 const AT_FIRST: u32 = 10;
 const MORE: u32 = 20;
+/// So many people can be meant by a name.
+const PEOPLE: u32 = 4;
 
 /// How many photos there are next to each other.
 const PICTURES: usize = 5;
@@ -92,6 +103,15 @@ const FILTERS_HIGH: Pixels = px(35.);
 const FOOT: Pixels = px(48.);
 /// Left and right of everything in the list.
 const BESIDE: f32 = 6.;
+
+/// What is not on a page, with what else people call it.
+const PROFILE: (&str, &str) = (
+    "Your profile",
+    "profile picture, photo of me, my photo, my name, change my name, my birthday, my phone number, profilbilde",
+);
+const SWITCH_USER: (&str, &str) = ("Switch user", "another user, sign in as someone else, change account, bytt bruker");
+const SIGN_OUT: (&str, &str) = ("Sign out", "log out, logout, logg ut");
+const SHORTCUTS: (&str, &str) = ("Keyboard shortcuts", "hotkeys, keys, hurtigtaster");
 
 /// What stands over everything that the hub found.
 const RESULTS: &str = "Results";
@@ -182,6 +202,12 @@ fn next_line(shapes: &[Shape], chosen: usize, down: bool) -> usize {
 #[derive(Default)]
 struct Results {
     finds: Vec<Found>,
+    /// The best for `typed`, if that is something else than the words themselves.
+    by_name: Vec<Found>,
+    /// The best people alone, see [`in_order`].
+    people: Vec<Found>,
+    /// What somebody typed when they came, with names for what people are, see [`by_name`].
+    typed: String,
     /// How many there are on all pages.
     total: u32,
     is_loading: bool,
@@ -189,6 +215,8 @@ struct Results {
 
 struct Finder {
     words: Entity<InputState>,
+    /// Has the keyboard after a click on nothing.
+    page: FocusHandle,
     /// What is behind it if it is the start window, which stays.
     behind: Option<Entity<Behind>>,
     /// How high the start window is, and how many apps it was made for.
@@ -210,7 +238,13 @@ struct Finder {
     apps: Vec<Entry>,
     /// Where to go and what to make, as far as it fits what is typed.
     known: Vec<Group>,
+    /// How good the first of them is, next to what the hub finds.
+    good: f32,
+    /// Where else they could want to go, and how good each of these is next to what the hub finds.
+    meant: Vec<(Hit, f32)>,
     results: Results,
+    /// What others are to whoever searches, such as their grandmother.
+    contacts: Contacts,
     to_add: Entity<ToAdd>,
     /// Somebody chose the line that adds something, and sees all of that now.
     opens_to_add: bool,
@@ -263,6 +297,7 @@ impl Finder {
         on_badges(cx, Self::look_again);
         let today = Today::of(cx);
         cx.observe(&today, |this, _, cx| this.attend(cx)).detach();
+        Self::learn_relations(cx);
         let fit = start::fit(window, cx);
         if stays {
             Offer::when_known(cx, move |this, cx| {
@@ -272,6 +307,7 @@ impl Finder {
         }
         let mut this = Self {
             words,
+            page: cx.focus_handle(),
             behind,
             high: None,
             app_count: 0,
@@ -283,7 +319,10 @@ impl Finder {
             leaves: leaves::all(),
             apps: Vec::new(),
             known: Vec::new(),
+            good: 0.0,
+            meant: Vec::new(),
             results: Results::default(),
+            contacts: Contacts::default(),
             to_add,
             opens_to_add: false,
             takes_when_read: false,
@@ -303,6 +342,15 @@ impl Finder {
         this
     }
 
+    fn learn_relations(cx: &mut Context<Self>) {
+        let session = Account::session(cx);
+        cx.ask(async move { session.contacts().await }, |this, contacts, _| {
+            // Without them, only names find people.
+            this.contacts = contacts.unwrap_or_default();
+        })
+        .detach();
+    }
+
     /// Whether it is the start window.
     fn stays(&self) -> bool {
         self.behind.is_some()
@@ -311,10 +359,11 @@ impl Finder {
     /// Looks for what somebody typed, everywhere at once.
     fn look(&mut self, cx: &mut Context<Self>) {
         let words = self.words.read(cx).value().trim().to_owned();
-        let small = words.to_lowercase();
+        let (small, typed) = (words.to_lowercase(), Typed::new(&words));
         (self.chosen, self.has_moved, self.opens_to_add, self.takes_when_read) = (0, false, false, false);
         self.scroll.scroll_to_item(0);
         self.asking.clear();
+        self.meant.clear();
         self.to_add.update(cx, |to_add, cx| to_add.read(&words, cx));
         cx.notify();
         if words.is_empty() {
@@ -322,17 +371,29 @@ impl Finder {
             self.sections.clear();
             return self.offer(cx);
         }
-        let known = [places(cx), can_be_made(cx), more(self.from, cx), settings_and_hidden(cx)];
-        let mut known: Vec<Hit> = known.into_iter().flat_map(|group| group.hits).collect();
-        known.retain(|hit| fits(&hit.title, &small).is_some());
-        known.sort_by_key(|hit| fits(&hit.title, &small));
+        let known_hits = [places(cx), can_be_made(cx), more(self.from, cx), settings_and_hidden(cx)];
+        let known_hits = known_hits.into_iter().flat_map(|group| group.hits);
+        let (mut known, mut others) = (Vec::new(), Vec::new());
+        for hit in known_hits {
+            match typed.fits(&hit.title, &hit.also) {
+                Some(fit) => known.push((fit, hit)),
+                None => others.push(hit),
+            }
+        }
+        known.sort_by_key(|(fit, _)| *fit);
         known.truncate(PLACES);
+        self.good = known.first().map_or(0.0, |(fit, _)| fit.good());
+        let known = known.into_iter().map(|(_, hit)| hit).collect();
         self.apps.clear();
         self.known = if self.filter == 0 { vec![Group::new("Go to", known)] } else { Vec::new() };
         self.ask_hub(cx);
+        if self.filter == 0 && self.good < Fit::Means.good() {
+            self.ask_what_is_meant(others, cx);
+        }
 
         let before = std::mem::take(&mut self.sections);
-        for section in sections().filter(|section| self.filter == 0 && section.is_for_me(cx)) {
+        let (is_all, page) = (self.filter == 0, FILTERS[self.filter].page);
+        for section in sections().filter(|section| (is_all || page == Some(section.id)) && section.is_for_me(cx)) {
             let Some(find) = section.find else { continue };
             // Until the answer is there, the last one stays, so that nothing flickers.
             let name = section.name_here(cx);
@@ -346,6 +407,19 @@ impl Finder {
                 let _ = this.update(cx, |this, cx| this.change(cx, |this, _| this.sections[at].hits = found));
             }));
         }
+    }
+
+    /// Asks which of the others somebody can mean, if none has a name or a known word that fits.
+    fn ask_what_is_meant(&mut self, others: Vec<Hit>, cx: &mut Context<Self>) {
+        let words = self.words.read(cx).value().to_string();
+        let meant = meant(&words, others.iter().map(|hit| all_names(&hit.title, &hit.also)).collect(), cx);
+        self.asking.push(cx.spawn(async move |this, cx| {
+            let meant = meant.await;
+            let _ = this.update(cx, |this, cx| {
+                let hits = meant.into_iter().filter_map(|(index, good)| Some((others.get(index)?.clone(), good)));
+                this.change(cx, |this, _| this.meant = hits.take(PLACES).collect());
+            });
+        }));
     }
 
     /// Everything there is, for somebody who has not typed anything.
@@ -413,21 +487,61 @@ impl Finder {
 
     /// Asks for the words first, and for what they mean as soon as somebody stops typing.
     fn ask_hub(&mut self, cx: &mut Context<Self>) {
+        if FILTERS[self.filter].page.is_some() {
+            self.results = Results::default();
+            return;
+        }
         let session = Account::session(cx);
         let kinds = FILTERS[self.filter].kinds();
         let text = self.words.read(cx).value().trim().to_owned();
+        // Whoever is named in the words may not be among the best of everything, and hardly at all with other words around
+        // that name.
+        let home = HomePeople::all(cx);
+        let relations = relations(home, &self.contacts);
+        self.results.typed = by_name(&text, &relations);
+        let typed = Typed::new(&self.results.typed);
+        let names = home.iter().map(|person| person.name.as_str()).chain(relations.iter().map(|(name, _)| *name));
+        let named = names.filter(|name| typed.has_first_name(name));
+        let named: BTreeSet<&str> = named.collect();
+        let people = (self.filter == 0).then(|| Find {
+            text: if named.is_empty() { text.clone() } else { named.into_iter().collect::<Vec<_>>().join(" ") },
+            kinds: vec!["person".into()],
+            most: PEOPLE,
+            is_typing: true,
+            ..Find::default()
+        });
+        let by_name = Some(self.results.typed.clone()).filter(|typed| *typed != text);
         let quick = Find { text, kinds, most: AT_FIRST, is_typing: true, ..Find::default() };
         self.results.is_loading = true;
         self.asking.push(cx.spawn(async move |this, cx| {
             for (pause, is_typing) in [(PAUSE, true), (THOUGHT, false)] {
                 cx.background_executor().timer(pause).await;
                 let (session, find) = (session.clone(), Find { is_typing, ..quick.clone() });
-                let answer = cx.update(|cx| online(cx, async move { session.find(&find).await })).await;
+                let people = people.clone().filter(|_| is_typing);
+                let by_name = by_name.clone();
+                let ask = async move {
+                    let named = async {
+                        match &people {
+                            Some(people) => session.find(people).await.map(|found| Some(found.finds)),
+                            None => Ok(None),
+                        }
+                    };
+                    let by_name = async {
+                        match by_name.map(|text| Find { text, ..find.clone() }) {
+                            Some(find) => session.find(&find).await.map(|found| found.finds),
+                            None => Ok(Vec::new()),
+                        }
+                    };
+                    futures::try_join!(session.find(&find), by_name, named)
+                };
+                let answer = cx.update(|cx| online(cx, ask)).await;
                 let is_there = this.update(cx, |this, cx| {
                     this.change(cx, |this, _| {
                         this.results.is_loading = is_typing;
-                        if let Ok(finds) = answer {
+                        if let Ok((finds, by_name, people)) = answer {
+                            this.results.by_name = by_name;
                             (this.results.finds, this.results.total) = (finds.finds, finds.total);
+                            this.results.people = people.unwrap_or(std::mem::take(&mut this.results.people));
                         }
                     });
                 });
@@ -492,37 +606,72 @@ impl Finder {
     }
 
     /// Everything in the list, in its order. To ask comes last if somebody looks for something, and first if they say a
-    /// whole sentence, because that is what Enter does.
+    /// whole sentence that is not the name of something, because that is what Enter does.
     fn groups(&self, cx: &App) -> Vec<Group> {
         let words = self.words.read(cx).value().trim().to_owned();
         let mut groups = self.known.clone();
         if words.is_empty() {
             return groups;
         }
-        let results: Vec<Hit> = self.results.finds.iter().map(|found| hit(found, cx)).collect();
+        // What a page has found by itself stands among the rest, as far as it says how good it is.
+        let most = if self.filter == 0 { FROM_SECTION } else { usize::MAX };
+        let (mut mine, mut others) = (Vec::new(), Vec::new());
+        for group in &self.sections {
+            let (mut good, rest): (Vec<Hit>, Vec<Hit>) = group.hits.iter().cloned().partition(|hit| hit.good.is_some());
+            good.sort_by(|a, b| b.good.partial_cmp(&a.good).unwrap_or(Ordering::Equal));
+            mine.extend(good.into_iter().take(most));
+            others.push(Group::new(group.name.clone(), rest.into_iter().take(most).collect()));
+        }
+        mine.sort_by(|a, b| b.good.partial_cmp(&a.good).unwrap_or(Ordering::Equal));
+        let mut mine = mine.into_iter().peekable();
+        let (mut results, mut best) = (Vec::new(), mine.peek().and_then(|hit| hit.good).unwrap_or_default());
+        let typed = Typed::new(&self.results.typed);
+        // What an app shows in the calendar, such as the tasks, has a calendar with its name. The app itself is found already.
+        let places = groups.iter().flat_map(|group| &group.hits);
+        let is_an_app = |found: &Found| found.kind == "calendar" && places.clone().any(|hit| hit.title == found.title);
+        let finds = in_order(&self.results.finds, &self.results.by_name, &self.results.people, &typed);
+        for (good, found) in finds.into_iter().filter(|(_, found)| !is_an_app(found)) {
+            results.extend(std::iter::from_fn(|| mine.next_if(|hit| hit.good > Some(good))));
+            results.push(hit(found, cx));
+            best = best.max(good);
+        }
+        results.extend(mine);
+        // The hub can have found the same as a page.
+        let is_there = |hit: &Hit| results.iter().any(|one| (&one.title, &one.note) == (&hit.title, &hit.note));
+        others.iter_mut().for_each(|group| group.hits.retain(|hit| !is_there(hit)));
+        // "Fill in the form for school" is a sentence, and somebody can have a task with that name.
+        let is_named = results.first().is_some_and(|hit| typed.names(&hit.title));
         // People know a photo when they see it. The photos come first if the best result is one, or if somebody says so.
         let photos_first = names_photos(&words) || results.first().is_some_and(|hit| hit.picture.is_some());
         let (photos, results): (Vec<Hit>, Vec<Hit>) = results.into_iter().partition(|hit| hit.picture.is_some());
         let photos = Group { look: Look::Photos, is_from_hub: true, ..Group::new("Photos", photos) };
         let results = Group { is_from_hub: true, ..Group::new(RESULTS, results) };
-        let others = self.sections.iter().map(|group| {
-            let hits = group.hits.iter().take(FROM_SECTION).cloned().collect();
-            Group::new(group.name.clone(), hits)
-        });
         groups.extend(if photos_first { [photos, results] } else { [results, photos] });
         groups.extend(others);
+        // Most people look for something of their own. A page only comes before that if it fits better.
+        let meant = self.meant.first().map_or(0.0, |(_, good)| *good);
+        let is_called = self.good > best && self.filter == 0;
+        // A page about phone numbers fits “rose phone number”, but knows nothing about Rose.
+        let names_somebody = self.results.people.iter().any(|person| typed.has_first_name(&person.title));
+        if self.filter == 0 {
+            let pages = &mut groups[0].hits;
+            let at = if meant > self.good { 0 } else { pages.len() };
+            pages.splice(at..at, self.meant.iter().map(|(hit, _)| hit.clone()));
+            pages.truncate(PLACES);
+            groups.rotate_left(usize::from(!is_called && (meant <= best || names_somebody)));
+        }
         groups.retain(|group| !group.hits.is_empty());
 
-        let mut known = self.known.iter().flat_map(|group| &group.hits);
-        let is_place = known.any(|hit| hit.title.to_lowercase() == words.to_lowercase());
-        let is_first = is_said_to_somebody(&words) && !is_place;
+        let is_first = is_said_to_somebody(&words) && !is_called && !is_named;
         let at = if is_first { 0 } else { groups.len() };
         let mut ask = Hit::new(Icon::Assistant, format!("Ask your assistant: {words}"), "", |_, _| {});
         ask.is_accent = true;
         groups.insert(at, Group { question: Some(words), ..Group::new("", vec![ask]) });
         // What it adds stands right beside that. The filters are for whoever looks for something.
         if let Some((add, goes_first)) = self.to_add(cx).filter(|_| self.filter == 0) {
-            groups.insert(if goes_first { 0 } else { at + usize::from(is_first) }, add);
+            // The name of something can sound like a time, such as "quiet at night" for the quiet hours.
+            let place = if goes_first { usize::from(is_called) } else { at + usize::from(is_first) };
+            groups.insert(place.min(groups.len()), add);
         }
         groups
     }
@@ -598,8 +747,11 @@ impl Finder {
             return self.offers[at].press(cx);
         }
         let hit = hits.swap_remove(at);
-        if self.stays() && !self.apps.is_empty() {
+        if self.stays() {
             // It is done with that when somebody comes back.
+            if self.has_words(cx) {
+                self.begin_again(window, cx);
+            }
             (self.chosen, self.has_moved) = (0, false);
             cx.notify();
         }
@@ -733,7 +885,7 @@ impl Finder {
         let c = &style.colors;
         div()
             .id("more")
-            .role(Role::Button)
+            .announced("Show more")
             .flex()
             .flex_none()
             .items_center()
@@ -755,8 +907,7 @@ impl Finder {
         let is_on = self.filter == at;
         div()
             .id(("filter", at))
-            .role(Role::Button)
-            .aria_label(name)
+            .announced(name)
             .px(px(9.))
             .py(px(3.))
             .rounded_full()
@@ -791,9 +942,13 @@ fn attention(cx: &mut App) -> Option<Hit> {
 fn places(cx: &mut App) -> Group {
     let hits = apps::all(cx).into_iter().enumerate().map(|(index, entry)| {
         // The first ones have a number. The others say what they are for.
+        let also = match hub_pages_ui::sections::section(&entry.key) {
+            Some(section) => called(section),
+            None => entry.about.clone(),
+        };
         let note = if index < 9 { shortcut(&format!("Ctrl+{}", index + 1)).into() } else { entry.about };
         let key = entry.key;
-        Hit::apart(entry.icon, entry.name, note, move |cx| leads::open(&key, cx)).place()
+        Hit::apart(entry.icon, entry.name, note, move |cx| leads::open(&key, cx)).place().also(also)
     });
     Group { look: Look::Apps, ..Group::new("Apps", hits.collect()) }
 }
@@ -801,18 +956,28 @@ fn places(cx: &mut App) -> Group {
 /// Everything new that somebody can make, in the order in which they have the apps.
 fn can_be_made(cx: &mut App) -> Group {
     let apps = apps::all(cx);
-    let mut mine = my_sections(cx);
-    mine.sort_by_key(|section| apps.iter().position(|app| app.key == section.id).unwrap_or(apps.len()));
-    let mut hits = Vec::new();
-    for section in mine {
+    let mut made = Vec::new();
+    for section in my_sections(cx) {
         let Some(first) = creates(section, cx) else { continue };
+        let place = apps.iter().position(|app| app.key == section.id).unwrap_or(apps.len());
         for one in std::iter::once(first).chain(section.more.iter().copied()) {
             let id = section.id;
             let make = move |cx: &mut App| go_to_and(id, move |window, cx| (one.make)(window, cx), cx);
-            hits.push(Hit::apart(section.icon, one.name, section.name_here(cx), make).place());
+            let hit = Hit::apart(section.icon, one.name, section.name_here(cx), make);
+            made.push((place, hit.place().also(one.also)));
         }
     }
-    Group::new("Create", hits)
+    if let Some(place) = apps.iter().position(|app| app.name == TO_DO) {
+        let also = "add a task, chore, reminder, something to do, errand, ny oppgave, huskelapp";
+        made.push((place, Hit::apart(apps[place].icon, "New task", TO_DO, new_task).place().also(also)));
+    }
+    made.sort_by_key(|(place, _)| *place);
+    Group::new("Create", made.into_iter().map(|(_, hit)| hit).collect())
+}
+
+/// What people call a page, and what it is for.
+fn called(section: &Section) -> SharedString {
+    format!("{}, {}", section.also, section.about).into()
 }
 
 fn my_sections(cx: &App) -> Vec<&'static Section> {
@@ -825,38 +990,43 @@ fn more(from: Option<AnyWindowHandle>, cx: &mut App) -> Group {
     for section in my_sections(cx).into_iter().filter(|section| section.unlisted) {
         let id = section.id;
         let go = move |cx: &mut App| hub_app::go_to(id, cx);
-        more.push(Hit::apart(section.icon, section.name, "", go).place());
+        more.push(Hit::apart(section.icon, section.name, "", go).place().also(called(section)));
     }
     for name in window_sets(cx) {
         let title = format!("Open “{name}”");
         let open = move |cx: &mut App| open_window_set(&name, cx);
         more.push(Hit::apart(Icon::Named("window-set"), title, "Saved layout", open));
     }
-    let mut command = |icon, title: &'static str, keys: &str, open: fn(&mut Window, &mut App)| {
-        more.push(Hit::new(icon, title, shortcut(keys), open));
+    let mut command = |icon, title: &'static str, keys: &str, also: &'static str, open: fn(&mut Window, &mut App)| {
+        more.push(Hit::new(icon, title, shortcut(keys), open).also(also));
     };
     if from.is_some_and(|window| shown_in(window.window_id(), cx).is_some()) {
-        command(Icon::Window, "Duplicate window", "Ctrl+Shift+N", show_twice);
+        command(Icon::Window, "Duplicate window", "Ctrl+Shift+N", "", show_twice);
     }
-    command(Icon::Undo, "Reopen closed tab", "Ctrl+Shift+T", |_, cx| bring_back(cx));
+    command(Icon::Undo, "Reopen closed tab", "Ctrl+Shift+T", "", |_, cx| bring_back(cx));
     if window_count(cx) > 0 && from.is_some() {
-        command(Icon::Panel, "Merge all windows", "", gather);
-        command(Icon::Named("window-set"), "Save window layout", "", window_menu::remember);
+        command(Icon::Panel, "Merge all windows", "", "too many windows", gather);
+        command(Icon::Named("window-set"), "Save window layout", "", "", window_menu::remember);
     }
-    command(Icon::Named("keyboard"), "Keyboard shortcuts", "Ctrl+/", crate::shortcuts::show);
-    command(Icon::SignOut, "Sign out", "", |_, cx| desk::sign_out(cx));
+    command(Icon::Named("keyboard"), SHORTCUTS.0, "Ctrl+/", SHORTCUTS.1, crate::shortcuts::show);
+    command(Icon::SignOut, SIGN_OUT.0, "", SIGN_OUT.1, |_, cx| desk::sign_out(cx));
     Group::new("More", more)
 }
 
-/// The parts of pages and what is hidden. They are only for somebody who types a name, so that nobody has to go through
-/// them before that.
+/// The parts of pages, what is hidden, and what the menu of the account has too. They are only for somebody who types a
+/// name, so that nobody has to go through them before that.
 fn settings_and_hidden(cx: &mut App) -> Group {
     let mine = my_sections(cx);
-    let mut parts = Vec::new();
+    let profile = Hit::new(Icon::Person, PROFILE.0, "", |_, cx| open_profile(cx)).also(PROFILE.1);
+    let another = Hit::new(Icon::PersonAdd, SWITCH_USER.0, "", leaves::switch_user).also(SWITCH_USER.1);
+    let mut parts = vec![profile, another];
+    if leaves::can_lock(cx) {
+        parts.push(Hit::new(Icon::Lock, "Lock", "", |_, cx| desk::lock(cx)));
+    }
     for section in mine.iter().filter(|section| section.setting) {
         let id = section.id;
         let go = move |cx: &mut App| hub_app::go_to(id, cx);
-        parts.push(Hit::apart(section.icon, section.name, "Settings", go).place());
+        parts.push(Hit::apart(section.icon, section.name, "Settings", go).place().also(called(section)));
     }
     let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
     for section in &mine {
@@ -869,7 +1039,7 @@ fn settings_and_hidden(cx: &mut App) -> Group {
                 true => format!("Settings › {}", section.name).into(),
                 false => section.name_here(cx),
             };
-            parts.push(Hit::apart(part.icon, part.name, place, go));
+            parts.push(Hit::apart(part.icon, part.name, place, go).also(part.also));
         }
     }
     for place in all_places(cx).into_iter().filter(|place| place.is_hidden) {
@@ -956,11 +1126,26 @@ impl Finder {
             )
     }
 
+    /// Whoever types begins to search, also after a click next to the field or with the keyboard on a button.
+    fn type_from_anywhere(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = &event.keystroke;
+        let is_shortcut = keys.modifiers.control != keys.modifiers.alt || keys.modifiers.platform;
+        let typed = keys.key_char.as_deref().filter(|typed| !typed.contains(|c: char| c.is_control() || c == ' '));
+        let Some(typed) = typed.filter(|_| !is_shortcut && !window.has_focused_input(cx)) else { return };
+        self.words.update(cx, |words, cx| {
+            words.focus(window, cx);
+            words.replace_text_in_range(None, typed, window, cx);
+        });
+        cx.stop_propagation();
+    }
+
     /// What the keys do in either window.
     fn with_keys(&self, whole: Div, cx: &mut Context<Self>) -> Div {
         let has_words = self.has_words(cx);
         whole
+            .track_focus(&self.page)
             .key_context(CONTEXT)
+            .on_key_down(cx.listener(Self::type_from_anywhere))
             .on_action(cx.listener(|this, _: &Up, _, cx| this.step(false, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.step(true, cx)))
             .on_action(cx.listener(|this, _: &Left, _, cx| this.step_aside(-1, cx)))
@@ -1037,5 +1222,65 @@ mod tests {
         assert_eq!([down(0), down(1), down(2), down(6), down(8), down(9)], [1, 2, 7, 8, 9, 0]);
         assert_eq!([up(0), up(1), up(4), up(8), up(9)], [9, 0, 1, 3, 7]);
         assert_eq!(next_line(&[], 0, true), 0);
+    }
+
+    /// Everything that the search knows by a name, with what else people call it. What the AI made is not among them, such
+    /// as the to-do lists.
+    fn all_named() -> Vec<(&'static str, String)> {
+        hub_pages_ui::is_on(crate::device::this());
+        let named = sections().flat_map(|section| {
+            let page = (section.name, format!("{}, {}", section.also, section.about));
+            let creates = section.create.iter().chain(section.more).map(|one| (one.name, one.also.to_owned()));
+            let parts = section.parts_for(true).map(|part| (part.name, part.also.to_owned()));
+            std::iter::once(page).chain(creates).chain(parts).collect::<Vec<_>>()
+        });
+        let others = [PROFILE, SWITCH_USER, SIGN_OUT, SHORTCUTS].map(|(name, also)| (name, also.to_owned()));
+        named.chain(others).collect()
+    }
+
+    /// How many of these phrases lead to what somebody means among the first ones, in percent.
+    fn score(name: &str, phrases: &str) -> usize {
+        let named = all_named();
+        let phrases: Vec<_> = phrases.lines().filter_map(|line| line.split_once(" | ")).collect();
+        let is_found = |(typed, wanted): &&(&str, &str)| {
+            let query = Typed::new(typed);
+            let mut found: Vec<_> =
+                named.iter().filter_map(|(name, also)| Some((query.fits(name, also)?, *name))).collect();
+            found.sort_by_key(|(fit, _)| *fit);
+            let shown: Vec<_> = found.iter().take(PLACES).map(|(_, name)| *name).collect();
+            let is_there = wanted.split(", ").any(|wanted| shown.contains(&wanted));
+            if !is_there {
+                println!("{name}: {typed:?} finds {shown:?}, not {wanted}");
+            }
+            is_there
+        };
+        let right = phrases.iter().filter(is_found).count();
+        println!("{name}: {right} of {}\n", phrases.len());
+        100 * right / phrases.len()
+    }
+
+    /// What people look for among their own things is not a page, even if one of its words is in what that is called.
+    #[test]
+    fn their_own_things_come_first() {
+        let named = all_named();
+        let own: Vec<_> = include_str!("search/own_things.txt").lines().filter(|line| !line.starts_with('#')).collect();
+        let is_taken = |typed: &&&str| {
+            let query = Typed::new(typed);
+            let page = named.iter().filter_map(|(name, also)| Some((query.fits(name, also)?, *name))).min();
+            let page = page.filter(|(fit, _)| fit.good() > 0.7);
+            page.inspect(|(fit, name)| println!("{typed:?} leads to {name}: {fit:?}")).is_some()
+        };
+        let taken = own.iter().filter(is_taken).count();
+        assert!(taken * 100 <= own.len() * 3, "{taken} of {}", own.len());
+    }
+
+    /// Prints what is not found: `cargo test -p hub-desktop people_find -- --nocapture`.
+    #[test]
+    fn people_find_things_by_their_own_words() {
+        let practice = score("practice", include_str!("search/practice.txt"));
+        let held_back = score("held back", include_str!("search/held_back.txt"));
+        // Words that nobody has written down are for the hub, which knows what they mean. Raise these when the score goes
+        // up, so that it never goes down again.
+        assert!(practice >= 98 && held_back >= 23, "{practice} % and {held_back} %");
     }
 }

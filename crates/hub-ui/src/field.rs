@@ -1,12 +1,13 @@
 use gpui_kit::component::input::{Input, InputContentType, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, Div, ElementId, Entity, Focusable, FontWeight, Pixels, SharedString, TextRun, Window, canvas,
-    div, font, px, relative, transparent_black,
+    App, Bounds, ClickEvent, Context, Div, ElementId, Entity, Focusable, FontWeight, Pixels, SharedString, TextRun,
+    Window, canvas, div, font, px, relative, transparent_black,
 };
 
 use crate::{
     ActiveStyle, Icon, OnGlass, Style, StyledText,
+    button::Button,
     focus::field_ring,
     form::{form_block, is_in_group, line_of_form},
     glass::capsule,
@@ -17,7 +18,7 @@ use crate::{
 };
 
 /// A text field with its label, and a hint or an error under it.
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct Field {
     state: Entity<InputState>,
     label: SharedString,
@@ -54,6 +55,20 @@ impl Field {
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
         self
+    }
+
+    /// Whether somebody searches in it, see [`is_searching`].
+    pub(crate) fn is_in_use(&self, window: &Window, cx: &App) -> bool {
+        is_searching(&self.state, window, cx)
+    }
+
+    /// What leads to this field where it has no room.
+    pub(crate) fn behind_button(self) -> Button {
+        let icon = self.icon.unwrap_or(Icon::Search);
+        let begin = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            self.state.update(cx, |state, cx| state.focus(window, cx));
+        };
+        Button::icon_only("search", icon, self.label).on_click(begin)
     }
 
     /// Slim and without its label, which only a screen reader still says. For where a placeholder is enough.

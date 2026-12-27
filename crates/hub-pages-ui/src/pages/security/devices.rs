@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
 use hub_app::{Account, AskHub, Loaded, ask_to_sign_out, failure, rename_device_button, words::ago};
 use hub_client::protocol::{AWAY, Device, RemoteAccess};
-use hub_ui::{ActiveStyle, Button, Card, Details, Icon, Kind, Notice, Sure, Tone, in_order, row, section_with, smooth};
+use hub_ui::{Button, Card, Details, Icon, Kind, Notice, Sure, Tone, in_order, row, row_icon, section_with, smooth};
 use uuid::Uuid;
 
 use super::browser::sign_in_on_browser;
@@ -65,12 +65,11 @@ impl Devices {
 
     /// What all these devices are connected to.
     fn hub(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let Account { session, me } = cx.global::<Account>().clone();
         Card::new()
             .flush()
             .child(row(
-                Icon::Shield.size(px(24.)).text_color(style.colors.text_secondary),
+                row_icon(Icon::Shield, cx),
                 format!("Connected to {}", me.hub.name),
                 "Your data is stored on your hub. The connection is encrypted.",
                 vec![],
@@ -102,7 +101,7 @@ pub fn device_row(device: &Device, actions: Vec<AnyElement>, first: bool, cx: &A
     } else {
         format!("{system}, last active {}", ago(device.last_seen_at))
     };
-    let front = icon.size(px(24.)).text_color(cx.style().colors.text_secondary);
+    let front = row_icon(icon, cx);
     row(front, device.name.clone(), seen, actions, first, cx)
 }
 
@@ -117,8 +116,8 @@ impl Render for Devices {
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
         let words = "Sign out devices you don't recognize or no longer use.";
-        let browser = self.access.ready().filter(|access| access.is_in_browsers()).map(|access| {
-            let page: SharedString = access.page_to_type().to_owned().into();
+        let browser = self.access.ready().and_then(|access| access.page_to_type()).map(|page| {
+            let page: SharedString = page.to_owned().into();
             Button::new("browser", "Sign in on a browser")
                 .icon(Icon::Globe)
                 .on_click(move |_, window, cx| sign_in_on_browser(page.clone(), window, cx))

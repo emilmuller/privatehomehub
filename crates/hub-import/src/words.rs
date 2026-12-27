@@ -15,6 +15,8 @@ impl Found {
             || (!choices.without_files && !things.files.is_empty())
             || (!choices.without_wiki && !things.wiki.is_empty())
             || (!choices.without_assistant && !things.assistant.is_empty())
+            || (!choices.without_tasks && !things.tasks.is_empty())
+            || (!choices.without_mail && !things.mail.is_empty())
             || (choices.with_posts && !things.posts.is_empty())
     }
 }
@@ -23,16 +25,16 @@ impl Data {
     /// How many there are of what people know, and how many other things.
     pub fn in_words(&self) -> String {
         const KNOWN: [(&str, &str, &str); 7] = [
-            ("contact", "contact", "contacts"),
+            ("person", "person", "people"),
+            ("organization", "organization", "organizations"),
             ("event", "event", "events"),
             ("calendar", "calendar", "calendars"),
             ("list", "list", "lists"),
             ("project", "project", "projects"),
-            ("fact", "detail about someone", "details about people"),
             ("place", "place", "places"),
         ];
         let known = KNOWN.map(|(kind, one, more)| (self.kinds.get(kind).copied().unwrap_or_default(), one, more));
-        let is_other = |kind: &str| kind != "person" && !KNOWN.iter().any(|(known, ..)| *known == kind);
+        let is_other = |kind: &str| !KNOWN.iter().any(|(known, ..)| *known == kind);
         let others = self.kinds.iter().filter(|(kind, _)| is_other(kind)).map(|(_, count)| count).sum();
         let all = known.into_iter().chain([(others, "other entry", "other entries")]);
         counted(all).unwrap_or_else(|| "Settings and tables".into())
@@ -74,6 +76,8 @@ impl Outcome {
             (self.entries, "new entry in lists and other data", "new entries in lists and other data"),
             (self.pages, "new wiki page", "new wiki pages"),
             (self.assistant, "chat with the assistant", "chats with the assistant"),
+            (self.tasks, "scheduled task (paused)", "scheduled tasks (paused)"),
+            (self.mail, "label, rule or template for email", "labels, rules and templates for email"),
             (self.posts, "post", "posts"),
         ];
         counted(counts).unwrap_or_else(|| "No new items. Everything was already imported".into())
@@ -107,10 +111,11 @@ mod tests {
     }
 
     #[test]
-    fn people_are_not_counted_as_other_entries() {
+    fn what_people_know_has_a_name() {
         let kinds = |all: &[(&str, usize)]| all.iter().map(|(kind, count)| ((*kind).to_owned(), *count)).collect();
         let data = |all| Data { name: "Bob".into(), audience: Audience::Private, kinds: kinds(all), file: 0 };
-        assert_eq!(data(&[("event", 2), ("person", 4), ("recipe", 1)]).in_words(), "2 events and 1 other entry");
-        assert_eq!(data(&[("person", 4)]).in_words(), "Settings and tables");
+        let some = data(&[("event", 2), ("person", 4), ("organization", 1), ("recipe", 1)]);
+        assert_eq!(some.in_words(), "4 people, 1 organization, 2 events and 1 other entry");
+        assert_eq!(data(&[]).in_words(), "Settings and tables");
     }
 }

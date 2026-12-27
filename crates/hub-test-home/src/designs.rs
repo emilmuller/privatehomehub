@@ -30,6 +30,7 @@ pub async fn fill(owner: &Session) -> anyhow::Result<()> {
         "What would the mortgage cost us each month?",
         "What do we need for pancakes for eight on Sunday?",
         "Who sits where on Saturday?",
+        "Leo is ill, so we can't go to Rose on Saturday. Who needs to know?",
         "Write a postcard to Grandma",
         "Can you help Emma keep up her reading?",
     ];
@@ -109,6 +110,11 @@ pub fn turn(question: &str, turn: usize) -> Option<Say> {
             "A puzzle from the Alps",
             include_str!("programs/puzzle.js"),
         ),
+        () if about("who needs to know") => (
+            "Rose, and Tom if they still get the cake. Both messages are ready.",
+            "Messages about Saturday",
+            include_str!("designs/cancel.js"),
+        ),
         () if about("postcard") => ("", "A postcard", include_str!("designs/postcard.js")),
         () => return None,
     };
@@ -169,7 +175,7 @@ fn habit_week(turn: usize) -> Say {
                 and an element that looks after its own days.",
             calls: one(
                 "change_data",
-                json!({ "database": "home", "summary": "Create a table for habits", "statements": tables }),
+                json!({ "database": "home", "summary": "Keep track of habits", "statements": tables }),
             ),
             ..Say::default()
         },

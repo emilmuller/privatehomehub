@@ -1,6 +1,6 @@
 use std::{
     fmt, fs,
-    io::Read,
+    io::{self, Read},
     path::{Path, PathBuf},
     str::FromStr,
 };
@@ -14,10 +14,18 @@ use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Restore points are copies of whole databases. A window this large notices that most of them are the same.
+/// The same rows stand in more than one place, such as in their table and among the last changes. A window this large
+/// notices that.
 const WINDOW_LOG: u32 = 27;
 
 const ABOUT: &str = "about.json";
+const SECRETS: &str = "secrets";
+/// What else belongs to the home, and not to this computer.
+///
+/// - Which device of the Tailscale network the hub is, and the certificates for its address. With them a restored hub has
+///   the same address on the internet, and links that people have sent go on working. The rest of that folder is a log.
+/// - Whether the hub installs updates by itself. The rest of that folder is programs.
+const ALSO: &[&str] = &["tailscale/tailscaled.state", "tailscale/certs", "updates/book.json"];
 /// How a snapshot's name says when it was made, in UTC. The names sort by it.
 const TIME: &str = "%Y-%m-%dT%H-%M-%S";
 
@@ -80,7 +88,14 @@ pub async fn make(
     encoder.window_log(WINDOW_LOG)?;
     let mut archive = tar::Builder::new(encoder);
     add(&mut archive, Path::new(ABOUT), &serde_json::to_vec(&about)?)?;
-    archive.append_dir_all("secrets", data.join("secrets"))?;
+    ensure!(data.join(SECRETS).is_dir(), "the folder with the hub's secrets is missing");
+    keep(&mut archive, data, Path::new(SECRETS))?;
+    for part in ALSO {
+        // Somebody can set this up again, but not what is in the databases.
+        if let Err(error) = keep(&mut archive, data, Path::new(part)) {
+            tracing::error!("The snapshot doesn't have {part}: {error}");
+        }
+    }
     // What protects the key of the safe here means nothing on another computer, so it comes along sealed with the
     // recovery key. A safe that does not open must not keep the rest from being saved.
     match hub_safe::key_for_snapshot(&data.join("secrets/safe"), key) {
@@ -95,7 +110,23 @@ pub async fn make(
     Ok((Name { made, era: era.id }, path))
 }
 
-fn add<W: std::io::Write>(archive: &mut tar::Builder<W>, path: &Path, content: &[u8]) -> std::io::Result<()> {
+/// Adds a file, or all that is in a folder. The hub replaces some of these files while this reads them, so each is read at
+/// once, and one that is gone by then was only there for a moment.
+fn keep<W: io::Write>(archive: &mut tar::Builder<W>, data: &Path, at: &Path) -> io::Result<()> {
+    let path = data.join(at);
+    let kept = if path.is_dir() {
+        let mut names = fs::read_dir(&path)?.map(|entry| Ok(entry?.file_name())).collect::<io::Result<Vec<_>>>()?;
+        // Not complete yet, see `settings::save`.
+        names.retain(|name| !name.to_string_lossy().starts_with(".tmp"));
+        names.sort();
+        names.into_iter().try_for_each(|name| keep(archive, data, &at.join(name)))
+    } else {
+        fs::read(&path).and_then(|content| add(archive, at, &content))
+    };
+    kept.or_else(|error| if error.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(error) })
+}
+
+fn add<W: io::Write>(archive: &mut tar::Builder<W>, path: &Path, content: &[u8]) -> io::Result<()> {
     let mut header = tar::Header::new_gnu();
     header.set_size(content.len() as u64);
     header.set_mode(0o600);
@@ -120,6 +151,9 @@ pub fn about(snapshot: &Path) -> anyhow::Result<About> {
 
 /// Everything ends up in `folder`, and stays there if the power goes out right after this.
 pub async fn unpack(snapshot: PathBuf, folder: PathBuf) -> anyhow::Result<()> {
+    // PostgreSQL gives up the rights of an administrator when it starts, and still has to write to what is in there.
+    #[cfg(windows)]
+    hub_service::own_what_it_creates()?;
     tokio::task::spawn_blocking(move || {
         open(&snapshot)?.unpack(&folder)?;
         fs::remove_file(folder.join(ABOUT))?;
@@ -130,7 +164,7 @@ pub async fn unpack(snapshot: PathBuf, folder: PathBuf) -> anyhow::Result<()> {
 }
 
 /// Waits until everything in a folder is on the disk, and not only on its way there.
-pub fn settle(folder: &Path) -> std::io::Result<()> {
+pub fn settle(folder: &Path) -> io::Result<()> {
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
         if entry.file_type()?.is_dir() {

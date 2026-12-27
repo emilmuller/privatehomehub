@@ -4,23 +4,40 @@ use gpui_kit::{ClipboardItem, Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, AskHub, HomeLocation, HomeWeather, Loaded, Part, Section, Seen, failure};
 use hub_client::{
     Error,
-    protocol::{AWAY, Audience, FromAnywhere, HubKey, RemoteAccess, StartByItself, clean_name},
+    protocol::{
+        AWAY, Audience, FromAnywhere, HubKey, RemoteAccess, StartByItself, clean_name, web_address::WebAddressSetup,
+    },
 };
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, on_off, page, row, smooth, wide};
+use hub_ui::{
+    ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, on_off, page, row, row_icon, smooth, wide,
+};
 
-use super::relay::relay;
+use super::{
+    relay::relay,
+    web_address::{set_up, web_address},
+};
 use crate::device::device;
 
 pub const YOUR_HOME: Section =
     Section::new("your-home", "Your home", Icon::Home, |window, cx| cx.new(|cx| YourHome::new(window, cx)).into())
         .seen(Seen::By(Audience::Home, &[(Icon::Edit, "Only administrators can change these settings.")]))
         .setting()
+        .also("family name, house, hjemmet")
         .parts(&[
-            Part::of("Remote access", Icon::Home),
-            Part::of("Browser access", Icon::Home),
+            Part::of("Name of your home", Icon::Home)
+                .titled("Name")
+                .also("rename home, home name, family name, change what the home is called, navn på hjemmet"),
+            Part::of("Location of your home", Icon::Home)
+                .titled("Name")
+                .also("our address, home address, where we live, we moved, adresse, flyttet"),
+            Part::of("Remote access", Icon::Home).also("away from home, from outside, use anywhere, hjemmefra"),
+            Part::of("Web address", Icon::Home)
+                .also("link to my home, url, domain, tailscale, funnel, cloudflare tunnel, reverse proxy, nettadresse"),
+            Part::of("Browser access", Icon::Home)
+                .also("use on my phone, phone app, iphone, android, ipad, tablet, website, mobil, telefon"),
             Part::of("Relay", Icon::Home),
             Part::of("Weather", Icon::Home),
-            Part::of("Start with the computer", Icon::Home),
+            Part::of("Start with the computer", Icon::Home).also("after a power cut, start the hub by itself"),
         ]);
 
 /// What the home is called, where it is, and what else is the same for everybody in it.
@@ -33,6 +50,8 @@ pub struct YourHome {
     starts_here: Option<bool>,
     /// Who gets to the hub when they are not at home. Administrators decide that.
     from_anywhere: Loaded<RemoteAccess>,
+    /// Where browsers get to it. The same.
+    web_address: Loaded<WebAddressSetup>,
     trouble: Option<SharedString>,
 }
 
@@ -62,6 +81,12 @@ impl YourHome {
                 |this: &mut Self| &mut this.from_anywhere,
                 |session| async move { session.from_anywhere().await },
             );
+            Loaded::follow(
+                cx,
+                &[AWAY],
+                |this: &mut Self| &mut this.web_address,
+                |session| async move { session.web_address().await },
+            );
         }
         let starts_here = Self::look_here(Account::session(cx).hub().key());
         Self {
@@ -70,6 +95,7 @@ impl YourHome {
             starts: Loaded::Loading,
             starts_here,
             from_anywhere: Loaded::Loading,
+            web_address: Loaded::Loading,
             trouble: None,
         }
     }
@@ -95,10 +121,9 @@ impl YourHome {
 
     /// What only administrators can change, and everybody can see.
     fn home(&self, cx: &mut Context<Self>) -> Card {
-        let style = cx.style();
         let me = cx.global::<Account>().me.clone();
         let is_in_charge = me.role.is_in_charge();
-        let front = |icon: Icon| icon.size(px(24.)).text_color(style.colors.text_secondary);
+        let front = |icon: Icon| row_icon(icon, cx);
         let name = if is_in_charge {
             let save = (self.new_name(cx).is_some() || self.saving).then(|| {
                 let save = Button::new("rename", "Save").primary().busy(self.saving);
@@ -130,7 +155,8 @@ impl YourHome {
             ))
             .when(is_in_charge && known, |this| this.child(self.weather(cx)))
             .children(self.from_anywhere.ready().map(|access| self.away_from_home(access.who, cx)))
-            .children(self.from_anywhere.ready().filter(|it| it.who.on).map(|access| self.in_browsers(access, cx)))
+            .children(self.web_address.ready().map(|setup| web_address(setup, cx)))
+            .children(self.from_anywhere.ready().map(|access| self.in_browsers(access, cx)))
             // Connected homes and guests of meetings need it as well, whether or not devices do.
             .children(self.from_anywhere.ready().map(|access| relay(&access.relay, cx)))
             .children(self.starts_automatically().map(|starts| self.starts_by_itself(starts, cx)))
@@ -150,41 +176,47 @@ impl YourHome {
              the connection is end-to-end encrypted."
         };
         let pick = on_off("from-anywhere", "Remote access", on, cx, move |on, window, cx| turn(&on, window, cx));
-        row(
-            Icon::Globe.size(px(24.)).text_color(cx.style().colors.text_secondary),
-            "Remote access",
-            words,
-            vec![pick.into_any_element()],
-            false,
-            cx,
-        )
+        row(row_icon(Icon::Devices, cx), "Remote access", words, vec![pick.into_any_element()], false, cx)
     }
 
     /// Whether people get in with a browser on any computer.
     fn in_browsers(&self, access: &RemoteAccess, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (who, page) = (access.who, access.page.clone());
+        let who = access.who;
         let turn = cx.listener(move |this, browsers: &bool, _, cx| {
             let (session, who) = (Account::session(cx), FromAnywhere { browsers: *browsers, ..who });
             this.change(async move { session.set_from_anywhere(who).await }, cx);
         });
         // Both take as much room, so that nothing moves when it is switched.
-        let at = if who.browsers { access.page_to_type() } else { "a web page from any computer" };
-        let words = format!(
-            "People in your home can sign in at {at} with a passkey, or by approving the sign-in on another device."
-        );
-        let copy = who.browsers.then(|| {
+        let at = access.page_to_type().unwrap_or("your web address");
+        let words = if access.has_page {
+            format!(
+                "People in your home can use the app in a browser at {at}. They sign in with their password, or approve \
+                 the sign-in on another device."
+            )
+        } else {
+            "This hub was built without the web app.".into()
+        };
+        let copy = access.page.clone().filter(|_| access.has_page && who.browsers).map(|page| {
             let copy = Button::new("copy-page", "Copy link").on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(page.clone()));
             });
             copy.into_any_element()
         });
-        let pick =
-            on_off("in-browsers", "Browser access", who.browsers, cx, move |on, window, cx| turn(&on, window, cx));
+        let has_address = access.page.is_some();
+        let pick = access.has_page.then(|| {
+            on_off("in-browsers", "Browser access", who.browsers, cx, move |on, window, cx| {
+                turn(&on, window, cx);
+                // Nobody gets to the page without one.
+                if on && !has_address {
+                    set_up(window, cx);
+                }
+            })
+        });
         row(
-            Icon::Globe.size(px(24.)).text_color(cx.style().colors.text_secondary),
+            row_icon(Icon::Window, cx),
             "Browser access",
             words,
-            copy.into_iter().chain([pick.into_any_element()]).collect(),
+            copy.into_iter().chain(pick.map(IntoElement::into_any_element)).collect(),
             false,
             cx,
         )
@@ -221,14 +253,7 @@ impl YourHome {
             "The hub starts when you sign in to the computer it runs on."
         };
         let pick = on_off("starts", "Start with the computer", on, cx, move |on, window, cx| turn(&on, window, cx));
-        row(
-            Icon::Power.size(px(24.)).text_color(cx.style().colors.text_secondary),
-            "Start with the computer",
-            words,
-            vec![pick.into_any_element()],
-            false,
-            cx,
-        )
+        row(row_icon(Icon::Power, cx), "Start with the computer", words, vec![pick.into_any_element()], false, cx)
     }
 
     /// Only the computer itself can change this, and it asks for an administrator.
@@ -258,7 +283,6 @@ impl YourHome {
 
     /// The hub asks somebody else for it, so it is up to administrators.
     fn weather(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
         let outside = cx.global::<HomeWeather>().get();
         let words = if outside.allowed && outside.weather.is_none() {
             "Yr isn't available right now. Your hub will keep trying."
@@ -271,14 +295,7 @@ impl YourHome {
             this.change(async move { session.allow_weather(allowed).await }, cx);
         });
         let pick = on_off("weather", "Weather", outside.allowed, cx, move |on, window, cx| allow(&on, window, cx));
-        row(
-            Icon::Cloud.size(px(24.)).text_color(style.colors.text_secondary),
-            "Weather",
-            words,
-            vec![pick.into_any_element()],
-            false,
-            cx,
-        )
+        row(row_icon(Icon::Cloud, cx), "Weather", words, vec![pick.into_any_element()], false, cx)
     }
 }
 

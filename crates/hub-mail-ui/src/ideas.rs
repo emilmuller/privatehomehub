@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Role, SharedString, Window, div, px};
 use hub_calendar_ui::day;
 use hub_client::protocol::{calendar::When, mail::ReplyIdea};
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, region};
+use hub_ui::{ActiveStyle, Button, Icon, Reachable, StyledText, region};
 use jiff::{ZonedDateTime, civil::Date};
 
 type OnIdea = Rc<dyn Fn(&ReplyIdea, &mut Window, &mut App)>;
@@ -90,6 +90,7 @@ fn times(id: &str, ideas: &[ReplyIdea], pick: &OnIdea, cx: &App) -> AnyElement {
             .border_color(c.control_border)
             .hover(|this| this.bg(c.control_hover))
             .active(|this| this.bg(c.control_pressed))
+            .reachable(cx)
             .on_click(move |_, window, cx| pick(&idea, window, cx))
             .children(more.map(|more| div().text_caption(&style).child(more)))
             .child(div().text_subtitle(&style).child(title))

@@ -25,7 +25,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, FileIcon, Icon, Kind, LineAbove, Scrolls, StyledText, Sure, glass,
+    ActiveStyle, AssistantIcon, Button, FileIcon, Icon, Kind, LineAbove, Reachable, Scrolls, StyledText, Sure, glass,
     motion::Appears, smooth,
 };
 use hub_views::{
@@ -272,6 +272,11 @@ impl Organizer {
         .detach();
     }
 
+    /// Whether there is a card to show.
+    pub fn has_card(&self) -> bool {
+        self.trouble.is_some() || !self.batches().is_empty()
+    }
+
     fn batches(&self) -> Vec<Batch> {
         let nothing = Handling::default();
         batches(self.handling.ready().unwrap_or(&nothing), &self.ids)
@@ -390,7 +395,7 @@ impl Organizer {
         let is_alone = undo.is_none() && again.is_none();
         let row = div().flex().items_center().gap(px(8.)).children(undo).children(again).child(open);
         // Nobody sees where this button begins, so its words begin where all others do.
-        row.when(is_alone, |this| this.ml(px(-10.)))
+        row.when(is_alone, |this| this.ml(-Button::SMALL_EDGE))
     }
 
     /// What the assistant may only do after a yes, or wants to know.
@@ -462,6 +467,7 @@ impl Organizer {
             .py(px(4.))
             .rounded(px(8.))
             .hover(|this| this.bg(c.subtle_hover))
+            .as_button(format!("Open {}", name_of(&placed.spot, self.folders.read(cx))), cx)
             .on_click(move |_, window, cx| open_spot(&spot, window, cx))
             .child(div().flex_none().child(icon))
             .child(div().min_w_0().truncate().text_label(&style).child(name_of(&placed.spot, self.folders.read(cx))));
@@ -490,9 +496,9 @@ impl Organizer {
     fn file(&self, batch: &Batch, file: &File, with_words: bool, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let was = batch.was_called(file).map(|name| {
-            div().flex_1().min_w(px(40.)).truncate().text_color(c.text_tertiary).child(format!("was {name}"))
-        });
+        let aside = batch.aside(file);
+        let aside =
+            aside.map(|words| div().flex_1().min_w(px(40.)).truncate().text_color(c.text_tertiary).child(words));
         let about = Some(&file.about).filter(|about| with_words && !about.is_empty());
         let about = about.map(|about| div().text_color(c.text_secondary).line_clamp(3).child(about.clone()));
         let (shown, is_gone) = (file.clone(), file.trashed_at.is_some());
@@ -517,7 +523,7 @@ impl Organizer {
                     .items_baseline()
                     .gap(px(8.))
                     .child(div().min_w_0().max_w_full().truncate().child(file.name.clone()))
-                    .children(was),
+                    .children(aside),
             )
             .children(about)
             .into_any_element()

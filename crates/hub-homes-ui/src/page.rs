@@ -9,7 +9,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Icon, Notice, PAGE_EDGE, Painting, Picked, Scrolls, Sky, StyledText, Tone, Toolbar,
-    home_place, menu, paper, row, screen, screen_about, smooth,
+    home_place, menu, paper, row, row_icon, screen, screen_about, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -244,7 +244,6 @@ impl HomesPage {
 
     /// Invitations that nobody has used yet.
     fn waiting(&self, homes: &Homes, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let style = cx.style();
         if homes.invitations.is_empty() {
             return None;
         }
@@ -256,7 +255,7 @@ impl HomesPage {
                     this.run(cx, |session| async move { session.take_back_home_invitation(id).await });
                 }));
             card = card.child(row(
-                Icon::Send.size(px(20.)).text_color(style.colors.text_secondary),
+                row_icon(Icon::Send, cx),
                 "Invitation pending",
                 format!("For one home, expires {}", until(open.expires_at)),
                 vec![take_back.into_any_element()],

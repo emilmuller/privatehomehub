@@ -76,8 +76,11 @@ impl Whole {
     }
 
     /// How much room there is from left to right.
-    pub fn set_width(&mut self, width: Pixels) {
-        self.width = width;
+    pub fn set_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        if self.width != width {
+            self.width = width;
+            cx.notify();
+        }
     }
 
     /// Says what the private ones are, or no longer.
@@ -209,11 +212,11 @@ impl Render for Whole {
                     .gap(px(8.))
                     .when(!self.is_inside, |this| this.pt(px(10.)))
                     .children(list)
-                    .children(covered.map(|covered| div().flex().ml(px(-10.)).child(covered)))
+                    .children(covered.map(|covered| div().flex().ml(-Button::SMALL_EDGE).child(covered)))
                     .children(nothing),
             )
-            .child(div().flex().flex_col().pt(px(8.)).ml(px(-10.)).child(check))
-            .child(smooth("quiet").children(self.quiet(cx).map(|quiet| div().ml(px(-10.)).child(quiet))))
+            .child(div().flex().flex_col().pt(px(8.)).ml(-Button::SMALL_EDGE).child(check))
+            .child(smooth("quiet").children(self.quiet(cx).map(|quiet| div().ml(-Button::SMALL_EDGE).child(quiet))))
     }
 }
 
@@ -251,7 +254,7 @@ impl Render for AttentionPage {
         const EDGE: Pixels = px(16.);
         let width = page_width(window, cx) - EDGE * 2.;
         let cover = self.0.update(cx, |whole, cx| {
-            whole.set_width(width);
+            whole.set_width(width, cx);
             whole.cover(cx)
         });
         let content = div().id("attention").size_full().scrolls().px(EDGE).pt(px(6.)).pb(px(20.)).child(self.0.clone());

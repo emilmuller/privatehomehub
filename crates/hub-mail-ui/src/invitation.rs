@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui_kit::component::{input::InputState, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Entity, FontWeight, Hsla, SharedString, Window, div, px};
-use hub_app::{Account, can_undo, did_not_work, gone, online};
+use hub_app::{Account, Leaf, can_undo, did_not_work, gone, online};
 use hub_calendar_ui::{here, open_event_of, when as said_when};
 use hub_client::{
     Session,
@@ -120,7 +120,7 @@ fn whole(
         .child(one.details.title.clone());
     let from = invitation::from_said(one).map(|said| div().text_caption(&style).child(said));
     let head =
-        div().flex().items_center().gap(px(16.)).child(leaf(&one.when, invitation::is_open(one), 58., cx)).child(
+        div().flex().items_center().gap(px(16.)).child(leaf(one, cx)).child(
             div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).children(from).child(title).child(time(one, cx)),
         );
     let facts = div().flex_1().min_w(px(240.)).flex().flex_col().gap(px(10.)).child(head).child(facts(shown, on, cx));
@@ -169,49 +169,14 @@ fn small(shown: &Shown, on: &OnDeed, cx: &App) -> AnyElement {
         .child(div().text_strong(&style).child(one.details.title.clone()))
         .child(time(one, cx))
         .children(fits(one, cx));
-    let head =
-        div().flex().items_center().gap(px(14.)).child(leaf(&one.when, invitation::is_open(one), 50., cx)).child(words);
+    let head = div().flex().items_center().gap(px(14.)).child(leaf(one, cx)).child(words);
     div().flex().flex_col().gap(px(12.)).child(head).children(buttons(shown, on)).into_any_element()
 }
 
-/// The day, as on a leaf of a calendar.
-fn leaf(when: &When, is_open: bool, size: f32, cx: &App) -> Div {
-    let style = cx.style();
-    let c = &style.colors;
-    let day = here(when).start().date();
-    let (band, on_band) = if is_open { (c.accent_ground, c.on_accent) } else { (c.selected, c.text_secondary) };
-    div()
-        .flex_none()
-        .w(px(size))
-        .rounded(px(12.))
-        .overflow_hidden()
-        .bg(c.control)
-        .border_1()
-        .border_color(c.control_border)
-        .flex()
-        .flex_col()
-        .items_center()
-        .child(
-            div()
-                .w_full()
-                .bg(band)
-                .flex()
-                .justify_center()
-                .py(px(1.))
-                .text_fine(&style)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(on_band)
-                .child(day.strftime("%b").to_string()),
-        )
-        .child(
-            div()
-                .pt(px(2.))
-                .text_strong(&style)
-                .text_as_large_as(px(size * 0.4))
-                .when(!is_open, |this| this.text_color(c.text_secondary))
-                .child(day.day().to_string()),
-        )
-        .child(div().pb(px(4.)).text_fine(&style).text_color(c.text_secondary).child(day.strftime("%a").to_string()))
+/// Its day. In the accent color while there is something to answer.
+fn leaf(one: &Invitation, cx: &App) -> Leaf {
+    let c = &cx.style().colors;
+    Leaf::new(here(&one.when).start().date()).band(c.accent_ground, c.on_accent).over(!invitation::is_open(one))
 }
 
 /// When it is, and when it was before that.
@@ -256,7 +221,7 @@ fn facts(shown: &Shown, on: &OnDeed, cx: &App) -> Div {
             .kind(Kind::Subtle)
             .hint(hub_sites::site(&link).unwrap_or_default())
             .on_click(move |_, window, cx| on(Deed::Join(link.clone()), window, cx));
-        div().flex().ml(px(-10.)).child(button).into_any_element()
+        div().flex().ml(-Button::EDGE).child(button).into_any_element()
     });
     let guests = (!one.guests.is_empty()).then(|| guests(&one.guests, cx));
     div()
@@ -275,7 +240,7 @@ fn guests(all: &[Guest], cx: &App) -> AnyElement {
     let faces = all.iter().take(FACES).enumerate().map(|(index, guest)| {
         let name = guest.party.called().to_owned();
         let said = guest.answer.map_or_else(|| name.clone(), |answer| format!("{name}: {}", answer.name()));
-        face(&guest.party, guest.answer, 26., cx)
+        face(&guest.party, guest.answer, 28., cx)
             .id(index)
             .tooltip(move |window, cx| Tooltip::new(said.clone()).build(window, cx))
     });
@@ -423,7 +388,7 @@ fn buttons(shown: &Shown, on: &OnDeed) -> Option<Div> {
             let add = Button::new(id("add"), words).icon(Icon::Calendar);
             Some(row().child(add.on_click(click(|| Deed::Say(Answer::Yes)))))
         }
-        InvitationState::Hosts => kept.map(|kept| row().ml(px(-10.)).child(kept)),
+        InvitationState::Hosts => kept.map(|kept| row().ml(-Button::EDGE).child(kept)),
         InvitationState::Cancelled | InvitationState::Outdated | InvitationState::Over => None,
     }
 }

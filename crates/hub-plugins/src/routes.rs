@@ -5,10 +5,13 @@ use axum::{
     routing::{get, patch, post},
 };
 use hub_protocol::{
+    Role,
+    children::{ChildArea, Lasts},
     house::{ChangeDevice, Device, UseDevice},
     plugins::{BuildPlugin, ChangePlugin, NewPlugin, PluginProgram, Plugins as List, Step},
 };
-use hub_web::{Administrator, ApiError, Body, Gate, SignedIn};
+use hub_web::{Administrator, ApiError, Body, Gate, SignedIn, Wish};
+use hub_words::capital;
 use uuid::Uuid;
 
 use crate::{Plugins, PluginsError};
@@ -58,13 +61,33 @@ async fn change_device(
     Ok(Json(plugins.change_device(id, change).await?))
 }
 
+/// Whoever manages a child decides whether it opens a lock or anything else that needs care.
 async fn use_device(
+    State(gate): State<Gate>,
     State(plugins): State<Plugins>,
-    _: SignedIn,
+    me: SignedIn,
     Path(id): Path<Uuid>,
     Body(does): Body<UseDevice>,
 ) -> Result<StatusCode, ApiError> {
+    let command = does.command.name.clone();
+    let careful = match me.role {
+        Role::Child => plugins.devices().await?.into_iter().find(|one| one.id == id && one.needs_care(&command)),
+        _ => None,
+    };
+    let Some(device) = careful else {
+        plugins.use_device(id, does.command, does.confirmed).await?;
+        return Ok(StatusCode::NO_CONTENT);
+    };
+    let wish = Wish {
+        area: ChildArea::Devices,
+        key: &format!("device/{id}/{command}"),
+        what: &format!("use “{}”", device.name),
+        details: &capital(&command.replace('_', " ")),
+        lasts: Lasts::Once,
+    };
+    gate.child_may(&me, wish).await?;
     plugins.use_device(id, does.command, does.confirmed).await?;
+    gate.child_did(&me, wish).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

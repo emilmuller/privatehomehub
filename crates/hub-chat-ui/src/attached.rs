@@ -69,6 +69,14 @@ impl Attached {
         }
     }
 
+    /// A file that is on the hub only because of this message.
+    pub fn new_file(&self) -> Option<Uuid> {
+        match self {
+            Self::File(file) if !file.was_there => file.id,
+            Self::File(_) | Self::Picture(_) => None,
+        }
+    }
+
     /// Nothing for a file that the hub does not have yet.
     pub fn content(&self) -> Option<Content> {
         match self {

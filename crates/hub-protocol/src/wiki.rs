@@ -8,13 +8,22 @@ use std::{
 
 use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::{
-    Audience,
+    Audience, Bytes,
     posts::POSTS,
-    wiki_data::{fence, live_values},
+    wiki_data::{as_plain_code, fence, live_values},
 };
+
+/// What the private lines of a page go by in the search and among attachments, because fewer people see them than the rest
+/// of the page. A page without any others only goes by this.
+pub fn private_lines(page: Uuid) -> Uuid {
+    let hash = blake3::derive_key("Private Home Hub: the private lines of a page of the wiki", page.as_bytes());
+    let bytes = hash.first_chunk().copied().unwrap_or_default();
+    uuid::Builder::from_custom_bytes(bytes).into_uuid()
+}
 
 /// A page in a list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +59,10 @@ pub enum AppliesTo {
     Everything,
     /// It knows the name of the page and what that is about, and reads the rest when it does something like that.
     WhenItFits,
+    /// It knows the same, and reads the rest when a person asks for it.
+    WhenAsked,
+    /// It doesn't know the page, until somebody turns it on again.
+    Never,
     /// Only for this, and always then.
     Topic(Topic),
 }
@@ -78,6 +91,8 @@ const USED: [&str; 2] = [TABLE, SITE];
 const LONGEST_NAME: usize = 200;
 const EVERYTHING: &str = "everything";
 const WHEN_IT_FITS: &str = "when_it_fits";
+const WHEN_ASKED: &str = "when_asked";
+const NEVER: &str = "never";
 
 impl Topic {
     pub fn mail() -> Self {
@@ -166,6 +181,18 @@ impl Display for Topic {
 }
 
 impl AppliesTo {
+    /// Whether the page is a skill: how to do one kind of work, for when it comes to that. Everything else is what people
+    /// want.
+    pub fn is_skill(&self) -> bool {
+        matches!(self, Self::WhenItFits | Self::WhenAsked | Self::Never)
+    }
+
+    /// Whether people find the page with the assistant, because it says how that works. What the AI found out about using a
+    /// table or a website is knowledge, like the rest of the wiki.
+    pub fn tells_the_assistant(&self) -> bool {
+        !matches!(self, Self::Topic(topic) if topic.is_used())
+    }
+
     /// Whether only people decide what is on the page. Otherwise, the AI also notes there what it found out itself.
     pub fn is_only_by_people(&self) -> bool {
         matches!(self, Self::Topic(topic) if !topic.is_used())
@@ -177,6 +204,8 @@ impl Display for AppliesTo {
         match self {
             Self::Everything => f.write_str(EVERYTHING),
             Self::WhenItFits => f.write_str(WHEN_IT_FITS),
+            Self::WhenAsked => f.write_str(WHEN_ASKED),
+            Self::Never => f.write_str(NEVER),
             Self::Topic(topic) => topic.fmt(f),
         }
     }
@@ -233,7 +262,9 @@ impl FromStr for AppliesTo {
         match (part, thing) {
             (EVERYTHING, None) => Ok(Self::Everything),
             (WHEN_IT_FITS, None) => Ok(Self::WhenItFits),
-            (EVERYTHING | WHEN_IT_FITS, Some(_)) => Err(wrong()),
+            (WHEN_ASKED, None) => Ok(Self::WhenAsked),
+            (NEVER, None) => Ok(Self::Never),
+            (EVERYTHING | WHEN_IT_FITS | WHEN_ASKED | NEVER, Some(_)) => Err(wrong()),
             _ if part.is_empty() || !part.bytes().all(|letter| letter.is_ascii_lowercase() || letter == b'_') => {
                 Err(wrong())
             }
@@ -324,6 +355,28 @@ pub struct WikiOrigin {
     pub digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,
+    /// What else the author wrote at the top of a `SKILL.md`, for the programs that this skill goes to from here.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub head: Map<String, Value>,
+}
+
+impl WikiOrigin {
+    /// What a skill needs to work, in the words of whoever wrote it.
+    pub fn needs(&self) -> Option<&str> {
+        self.head.get("compatibility")?.as_str()
+    }
+}
+
+impl WikiCard {
+    /// See [`AppliesTo::is_skill`].
+    pub fn is_skill(&self) -> bool {
+        self.applies_to.as_ref().is_some_and(AppliesTo::is_skill)
+    }
+
+    /// See [`AppliesTo::tells_the_assistant`].
+    pub fn tells_the_assistant(&self) -> bool {
+        self.applies_to.as_ref().is_some_and(AppliesTo::tells_the_assistant)
+    }
 }
 
 /// Something from the databases that a page shows between its words.
@@ -377,6 +430,27 @@ impl WikiPage {
         }
         self.add_named(line, done..line.text.len(), &mut parts);
         parts
+    }
+
+    /// The page as Markdown for a program that knows nothing else of the wiki: without the sources, with the words of the
+    /// links alone, and with what the databases say now.
+    pub fn plain(&self) -> String {
+        let mut text = String::new();
+        for line in &self.lines {
+            if line.gap && !text.is_empty() {
+                text.push('\n');
+            }
+            for part in self.parts(line) {
+                match part {
+                    LinePart::Text(words) => text += &as_plain_code(words),
+                    LinePart::Link { words, .. } => text += words,
+                    LinePart::Value { is: Some(WikiValueNow::Text(now)), .. } => text += now,
+                    LinePart::Value { .. } => text += "(cannot be shown)",
+                }
+            }
+            text.push('\n');
+        }
+        text
     }
 
     /// A text of this page with what comes from the databases in place of what asks for it.
@@ -536,6 +610,9 @@ pub struct WikiSource {
     pub said_in: SaidIn,
     /// Somebody who does not live here says so.
     pub outside: bool,
+    /// For a `hand`, the version of the page with which somebody wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<u32>,
 }
 
 /// Where people say something that the hub keeps.
@@ -607,6 +684,22 @@ pub struct SaveWikiPage {
     pub sources: Vec<Uuid>,
 }
 
+/// A page from another hub, with what belongs to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BringWikiPage {
+    pub page: SaveWikiPage,
+    pub files: Vec<WikiFileCopy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<WikiOrigin>,
+}
+
+/// A [`WikiFile`] with what is in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiFileCopy {
+    pub path: String,
+    pub content: Bytes,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedWikiPage {
     pub page: WikiPage,
@@ -633,6 +726,9 @@ pub struct WikiEdit {
     pub former_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub former_folder: Option<String>,
+    /// When the assistant uses this skill since then, if this changed that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_use: Option<AppliesTo>,
     /// The first lines that are different since then.
     #[serde(default)]
     pub changes: Vec<WikiChange>,
@@ -722,6 +818,8 @@ mod tests {
         for (applies_to, word) in [
             (AppliesTo::Everything, "everything".to_owned()),
             (AppliesTo::WhenItFits, "when_it_fits".to_owned()),
+            (AppliesTo::WhenAsked, "when_asked".to_owned()),
+            (AppliesTo::Never, "never".to_owned()),
             (Topic::mail().into(), "mail".to_owned()),
             (Topic::mail_account(id).into(), format!("mail/{id}")),
             (Topic::site("helsenorge.no").into(), "site/helsenorge.no".to_owned()),
@@ -730,7 +828,7 @@ mod tests {
             assert_eq!(serde_json::to_value(&applies_to).unwrap(), word);
             assert_eq!(word.parse(), Ok(applies_to));
         }
-        for wrong in ["", "Mail", "mail/", "mail/7", "site/", "table/ ", "site/a\nb", "mail account", "everything/7"] {
+        for wrong in ["", "Mail", "mail/", "mail/7", "site/", "table/ ", "site/a\nb", "mail account", "never/7"] {
             assert!(wrong.parse::<AppliesTo>().is_err(), "{wrong}");
         }
         let topic: Topic = serde_json::from_str("\"mail\"").unwrap();

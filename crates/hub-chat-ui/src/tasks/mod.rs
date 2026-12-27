@@ -8,15 +8,16 @@ use gpui_kit::{
     AnyElement, App, Context, Div, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div, px,
 };
 use hub_app::{
-    Account, AskHub, Loaded, ModelPicker, Standing, StandingKind, StandingState, ThereFor, can_restore, failure,
-    go_to_part, half_written, keep_half_written, online, words::ago,
+    Account, AskHub, INSTRUCTIONS, Loaded, ModelPicker, Standing, StandingKind, StandingState, ThereFor, can_restore,
+    failure, go_to, half_written, keep_half_written, online, words::ago,
 };
 use hub_client::{
     Error,
     protocol::ai::{AiEvent, AiUse, ConversationState, NewTask, SCHEDULES, Schedule, ScheduleChange, TaskRun, Undone},
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, Icon, Kind, StyledText, badge, edges, go_on_with, region, row, smooth, switch,
+    ActiveStyle, Button, CARD_EDGE, Card, Icon, Kind, Reachable, StyledText, badge, edges, go_on_with, region, row,
+    smooth, switch,
 };
 use hub_views::{
     models::picker::{Own, Place},
@@ -444,6 +445,8 @@ impl Tasks {
                     .id(("task", number))
                     .map(|this| edges(this, false, is_edge && !is_open, &style))
                     .hover(|this| this.bg(c.subtle_hover))
+                    .as_button(task.title.clone(), cx)
+                    .aria_expanded(is_open)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         (this.opened, this.shows_all) = ((this.opened != Some(id)).then_some(id), false);
                         cx.notify();
@@ -512,7 +515,7 @@ impl Tasks {
             let words = "This task is from your instructions. Editing or deleting it changes the instruction too.";
             let open = Button::new(("instruction", number), "Open instructions")
                 .small()
-                .on_click(|_, _, cx| go_to_part("wiki", "Instructions", cx));
+                .on_click(|_, _, cx| go_to(INSTRUCTIONS, cx));
             div()
                 .flex()
                 .flex_wrap()
@@ -647,6 +650,7 @@ impl Tasks {
             .py(px(6.))
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(c.subtle_hover))
+            .as_button(format!("Open the chat, {}", ago(run.at)), cx)
             .on_click(cx.listener(move |this, _, _, cx| this.open(id, cx)))
             .child(words)
             .children(undo)

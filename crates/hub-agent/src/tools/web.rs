@@ -166,7 +166,9 @@ async fn tell(work: &Work, title: &str, sent: Sent) {
 async fn by_a_provider(work: &Work, mut line: Vec<Candidate>, title: &str, question: &str) -> Result<Output, Failure> {
     let zone = clock::zone(&work.account.time_zone().await?);
     let today = Timestamp::now().to_zoned_datetime(zone).date();
-    let mut messages = vec![Message::user(format!("Today is {today}.\n\n{question}"))];
+    let is_for = work.account.search_is_for().await?;
+    let about = is_for.as_ref().map(|child| format!(" {child}")).unwrap_or_default();
+    let mut messages = vec![Message::user(format!("Today is {today}.{about}\n\n{question}"))];
     let occasion = work.account.part_of(&work.talk.shown, title);
     let is_idea = work.talk.shown.kind == ConversationKind::Idea;
     let mut found = Vec::new();
@@ -183,7 +185,8 @@ async fn by_a_provider(work: &Work, mut line: Vec<Candidate>, title: &str, quest
         };
         let (who, reply, _) = work.account.hub.reply_in_turn(&line, &occasion, &request).await?;
         text.push_str(&reply.linked_text());
-        found.extend(pages(&reply).map(|(address, title)| (address.to_owned(), title)));
+        let suitable = pages(&reply).filter(|(address, _)| is_for.is_none() || !hub_adult_sites::is_adult(address));
+        found.extend(suitable.map(|(address, title)| (address.to_owned(), title)));
         if reply.stop != Stop::Pause {
             break;
         }
@@ -208,7 +211,8 @@ async fn by_the_hub(
     let recorder = recorder::current();
     let did = |pages| Did::Searched { with: engine.name().into(), queries: heard.clone(), pages };
     let place = recorder.as_ref().map(|recorder| recorder.begin(did(vec![])));
-    let found = work.account.hub.engines.find(engine, question, queries).await;
+    let for_a_child = work.account.is_for_a_child().await?;
+    let found = work.account.hub.engines.find(engine, question, queries, for_a_child).await;
     let found = found.and_then(|hits| match hits.is_empty() {
         true => Err(Failure(format!("{} found nothing", engine.name()))),
         false => Ok(hits),
@@ -247,7 +251,7 @@ pub(super) async fn read(work: &Work, address: &str, asked: &Asked<'_>) -> Resul
     let recorder = recorder::current();
     let page = WebPage { address: address.to_owned(), ..WebPage::default() };
     let place = recorder.as_ref().map(|recorder| recorder.begin(Did::Opened { page, picture: None }));
-    let opened = work.account.hub.internet.page(address).await.map_err(Failure::from);
+    let opened = work.account.internet().await?.page(address).await.map_err(Failure::from);
     if let Some((recorder, place)) = recorder.zip(place) {
         if let Ok(opened) = &opened {
             let (address, title) = (opened.address.clone(), opened.title.clone());

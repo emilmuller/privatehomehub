@@ -14,7 +14,8 @@ use std::{
 
 use futures::TryStreamExt;
 use hub_home::Entry;
-use hub_protocol::{Face, FaceIn, Guess, InPhotos};
+use hub_live::To;
+use hub_protocol::{Face, FaceIn, Guess, InPhotos, Person};
 use hub_vision::{Faces, Seen, Vector, find_faces};
 use image::RgbImage;
 use uuid::Uuid;
@@ -121,6 +122,42 @@ impl Files {
     }
 
     /// Somebody is not at home here any more. The photos of them stay, but do not say that it is them.
+    /// Somebody belongs to this home now, and everyone there knows them. So whoever sees a photo of them sees who it is.
+    pub async fn moved_in(&self, person: &Person) -> Result<()> {
+        let mut tx = self.0.pool.begin().await?;
+        sqlx::query(
+            "insert into tags (item, person, name, face_x, face_y, face_w, face_h, confirmed, tagged_by, created_at)
+             select item, contact, $2, face_x, face_y, face_w, face_h, true, tagged_by, created_at
+             from contact_tags where contact = $1 on conflict do nothing",
+        )
+        .bind(person.id)
+        .bind(&person.name)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("delete from contact_tags where contact = $1").bind(person.id).execute(&mut *tx).await?;
+        tx.commit().await?;
+        self.0.live.tell(To::Everyone, "tags");
+        Ok(())
+    }
+
+    /// Somebody doesn't belong to this home any more. Photos still say who it is, but nobody looks for their face.
+    pub async fn moved_out(&self, person: Uuid) -> Result<()> {
+        let mut tx = self.0.pool.begin().await?;
+        sqlx::query(
+            "insert into contact_tags (item, contact, face_x, face_y, face_w, face_h, tagged_by, created_at)
+             select item, person, face_x, face_y, face_w, face_h, coalesce(tagged_by, $2), created_at
+             from tags where person = $1 and home is null and confirmed on conflict do nothing",
+        )
+        .bind(person)
+        .bind(Uuid::nil())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        self.forget_person(person).await?;
+        self.0.live.tell(To::Everyone, "tags");
+        Ok(())
+    }
+
     pub async fn forget_person(&self, person: Uuid) -> Result<()> {
         let mut tx = self.0.pool.begin().await?;
         sqlx::query("delete from recognised where person = $1").bind(person).execute(&mut *tx).await?;

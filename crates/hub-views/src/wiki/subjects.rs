@@ -22,6 +22,10 @@ pub struct Subject {
 enum About {
     Person(Uuid),
     Task(AppliesTo),
+    /// What the assistant always follows, by its name.
+    Always(String),
+    /// Two skills with the same name are two skills, and each can be turned off.
+    Itself(Uuid),
     Thing(String, String),
 }
 
@@ -29,8 +33,10 @@ impl About {
     fn of(card: &WikiCard, person: &impl Fn(&str) -> Option<Uuid>) -> Self {
         match (&card.applies_to, person(&card.name)) {
             (Some(topic @ AppliesTo::Topic(_)), _) => Self::Task(topic.clone()),
+            (Some(AppliesTo::Everything), _) => Self::Always(search_key(&card.name)),
+            (Some(_), _) => Self::Itself(card.id),
             (None, Some(person)) => Self::Person(person),
-            _ => Self::Thing(search_key(&card.folder), search_key(&card.name)),
+            (None, None) => Self::Thing(search_key(&card.folder), search_key(&card.name)),
         }
     }
 }
@@ -59,9 +65,9 @@ impl Subject {
         self.parts().any(|card| card.of == of && card.id == id)
     }
 
-    /// It says what the assistant should do, and not what is known.
-    pub fn is_instructions(&self) -> bool {
-        self.main.applies_to.is_some()
+    /// See [`AppliesTo::tells_the_assistant`].
+    pub fn tells_the_assistant(&self) -> bool {
+        self.main.tells_the_assistant()
     }
 
     /// How many lines somebody has to decide about.
@@ -116,6 +122,22 @@ pub(crate) mod tests {
             lines: 1,
             open: 0,
         }
+    }
+
+    #[test]
+    fn a_skill_stands_for_itself() {
+        let about = |applies_to, of, name| WikiCard { applies_to: Some(applies_to), ..card(of, "Instructions", name) };
+        let cards = [
+            about(AppliesTo::WhenItFits, Audience::Home, "Letters"),
+            about(AppliesTo::Never, Audience::Private, "Letters"),
+            card(Audience::Private, "Instructions", "Letters"),
+            about(AppliesTo::Everything, Audience::Home, "General"),
+            about(AppliesTo::Everything, Audience::Private, "General"),
+            card(Audience::Private, "Instructions", "General"),
+        ];
+        let all = put_together(&cards, |_| None);
+        let parts: Vec<_> = all.iter().map(|one| (one.parts().count(), one.tells_the_assistant())).collect();
+        assert_eq!(parts, [(1, true), (1, true), (1, false), (2, true), (1, false)]);
     }
 
     #[test]

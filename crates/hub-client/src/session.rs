@@ -9,12 +9,18 @@ use futures::{
     future::{Either, select},
 };
 use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::Registration};
+use hub_passkey::Authenticator;
 use hub_protocol::{
     AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, ChooseRelay, CodeFinish, CodeStart, CodeStarted, Device,
     FindPlaces, FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewDeviceName, NewHubName,
-    NewInvite, NewPerson, NewRelay, NewRestorePoint, Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place,
-    PlaceShown, ProblemCode, RemoteAccess, RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn,
-    StartByItself, WallPhoto, emergency::EMERGENCY_HEADER, weather::Forecast,
+    NewInvite, NewPasswordFinish, NewPasswordStart, NewPasswordStarted, NewPerson, NewRelay, NewRestorePoint, Outside,
+    PasswordState, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown, ProblemCode, RemoteAccess,
+    RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
+    chats::Address,
+    children::{AnswerChild, ChildArea, ChildPermissions, ChildRule, SetChildRule},
+    emergency::EMERGENCY_HEADER,
+    weather::Forecast,
+    web_address::{AddressFrom, ChooseAddress, WebAddressSetup},
 };
 use jiff::Timestamp;
 use reqwest::{Method, RequestBuilder, Response};
@@ -27,6 +33,7 @@ use crate::{
     copies::{Copies, Question},
     hub::{read, slow, url},
     line::Line,
+    password::is_strong,
     road::Whereabouts,
 };
 
@@ -159,6 +166,15 @@ fn copies(account_key: &AccountKey, folder: PathBuf) -> Copies {
 fn small(mut place: Place) -> Place {
     place.addresses.truncate(6);
     place
+}
+
+/// How somebody who is signed in shows that it is them, before something about signing in changes.
+pub enum ItIsMe {
+    Password(String),
+    /// Whatever asks them for one of their passkeys.
+    Passkey(Arc<dyn Authenticator>),
+    /// For somebody who forgot their password. It is used up if they choose another one with it.
+    RecoveryCode(String),
 }
 
 impl Session {
@@ -339,6 +355,17 @@ impl Session {
         self.send(Method::PUT, "/hub/relay", |request| request.json(&choice)).await.map(drop)
     }
 
+    /// The address that leads to the hub from the internet, and how far it is. Only for administrators.
+    pub async fn web_address(&self) -> Result<WebAddressSetup, Error> {
+        self.get("/hub/web-address").await
+    }
+
+    /// Has the hub use another address, or none. Only for administrators.
+    pub async fn choose_web_address(&self, from: Option<AddressFrom>) -> Result<(), Error> {
+        let choice = ChooseAddress { from };
+        self.send(Method::PUT, "/hub/web-address", |request| request.json(&choice)).await.map(drop)
+    }
+
     pub fn hub(&self) -> &Hub {
         self.0.line.hub()
     }
@@ -390,11 +417,35 @@ impl Session {
         Ok(())
     }
 
+    pub async fn password_state(&self) -> Result<PasswordState, Error> {
+        self.get("/auth/password").await
+    }
+
     /// Only the password gets in again from now on.
     pub async fn forget_code(&self) -> Result<(), Error> {
         self.send(Method::DELETE, "/auth/code", |request| request).await?;
         *self.code() = None;
         Ok(())
+    }
+
+    /// Chooses another password. Everything else that gets in stays, unless the others are to be signed out: then only
+    /// this device does. Browsers are signed out in any case.
+    pub async fn change_password(&self, by: ItIsMe, new: &str, sign_out_others: bool) -> Result<(), Error> {
+        // First, so that nobody waits for the rest if it is wrong.
+        let proof = self.proof(by).await?;
+        let (registration, request) = Registration::start(new).map_err(|_| Error::Protocol)?;
+        let request = NewPasswordStart { request: request.into() };
+        let started: NewPasswordStarted = self.post("/auth/password/start", &request).await?;
+        let result = slow(move || registration.finish(&started.response.0)).await?;
+        let finish = NewPasswordFinish {
+            proof,
+            upload: result.upload.into(),
+            wrapped_account_key: self.account_key().wrap(&result.export_key).into(),
+            sign_out_others,
+            is_strong: is_strong(new, &[self.username()]),
+        };
+        let sent = self.send(Method::POST, "/auth/password/finish", |request| request.json(&finish)).await;
+        sent.map(drop).map_err(Error::about_code)
     }
 
     pub async fn devices(&self) -> Result<Vec<Device>, Error> {
@@ -510,6 +561,34 @@ impl Session {
     /// The account of a child is like any other from now on. Only for those who look after them.
     pub async fn hand_over(&self, person: Uuid) -> Result<(), Error> {
         self.send(Method::DELETE, &format!("/people/{person}/carers"), |request| request).await.map(drop)
+    }
+
+    /// What a child needs permission for, and what it has asked for. For the child and those who look after them.
+    pub async fn child_permissions(&self, person: Uuid) -> Result<ChildPermissions, Error> {
+        self.get(&format!("/people/{person}/permissions")).await
+    }
+
+    /// Only for those who look after them.
+    pub async fn set_child_rule(&self, person: Uuid, area: ChildArea, rule: ChildRule) -> Result<(), Error> {
+        let area = serde_json::to_value(area).map_err(|_| Error::Protocol)?;
+        let path = format!("/people/{person}/permissions/{}", area.as_str().unwrap_or_default());
+        self.send(Method::PUT, &path, |request| request.json(&SetChildRule { rule })).await.map(drop)
+    }
+
+    /// Allows or denies what a child has asked for, or changes the answer. Only for those who look after them.
+    pub async fn answer_child(&self, person: Uuid, request: Uuid, is_allowed: bool) -> Result<(), Error> {
+        let path = format!("/people/{person}/requests/{request}");
+        self.send(Method::POST, &path, |request| request.json(&AnswerChild { is_allowed })).await.map(drop)
+    }
+
+    /// A child doesn't want any more what it has asked for.
+    pub async fn withdraw_request(&self, person: Uuid, request: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/people/{person}/requests/{request}"), |request| request).await.map(drop)
+    }
+
+    /// A child asks for permission to chat with these people.
+    pub async fn ask_for_contacts(&self, people: &[Address]) -> Result<(), Error> {
+        self.send(Method::POST, "/chats/contacts/ask", |request| request.json(people)).await.map(drop)
     }
 
     /// Makes a link with which a child chooses a new password. Only for those who look after them.

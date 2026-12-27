@@ -1,19 +1,22 @@
 //! One thing to remember because of a letter: what it is, where it says so, and the buttons to decide.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, px};
-use hub_app::{seen_by, task_line};
+use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
+use hub_app::{Leaf, seen_by, seen_by_icon, task_line};
 use hub_calendar_ui::{Tint, day, when};
 use hub_client::protocol::{
     calendar::{Calendar, EventDetails, When},
+    contacts::{Contact, Ways},
     papers::{Proposal, ProposalState, Suggested},
     to_dos::Listed,
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Picture, Style, StyledText, high, pt, wide};
-use jiff::{ZonedDateTime, civil::Date};
+use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, LEAST_FACE, Picture, Style, StyledText, pt};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::suggestions::Suggestions;
+
+const ORGANIZATION: Icon = Icon::Named("building");
 
 impl Suggestions {
     pub fn proposal(&self, proposal: &Proposal, is_only: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -28,6 +31,10 @@ impl Suggestions {
                 (Suggested::Task(_), Some(task)) => self.on_a_list(proposal.id, task, cx),
                 (Suggested::Task(_), None) => {
                     self.decided(proposal, Icon::Delete, "Deleted from To-do".into(), "Restore", cx)
+                }
+                (Suggested::Contact(contact), _) => {
+                    let words = format!("Added to People. Visible to: {}", seen_by(contact.audience, cx));
+                    self.decided(proposal, Icon::Success, words, "Undo", cx)
                 }
             },
             ProposalState::Dismissed => self.decided(proposal, Icon::Close, "Skipped".into(), "Restore", cx),
@@ -74,6 +81,7 @@ impl Suggestions {
             let (icon, place) = match &proposal.what {
                 Suggested::Event(_) => (Icon::Calendar, "in the calendar on that day"),
                 Suggested::Task(_) => (Icon::Named("chores"), "in To-do"),
+                Suggested::Contact(_) => (ORGANIZATION, "in People"),
             };
             remark(icon, c.text_secondary, format!("“{title}” is already {place}"))
         });
@@ -170,16 +178,21 @@ impl Suggestions {
                 let due = task.due.map(|due| format!("Due {}", lower(&day(due, today))));
                 (task.due, vec![due.unwrap_or_else(|| "No due date".into())], &*task.notes)
             }
+            Suggested::Contact(contact) => (None, reach(contact), &*contact.about),
         };
         let color = match what {
             Suggested::Event(details) => self.tint(details.calendar, &style),
-            Suggested::Task(_) => None,
+            Suggested::Task(_) | Suggested::Contact(_) => None,
         };
         let icon = match what {
             Suggested::Event(details) => details.icon.clone(),
-            Suggested::Task(_) => None,
+            Suggested::Task(_) | Suggested::Contact(_) => None,
         };
-        div().flex().gap(px(14.)).child(leaf(date, color, &style)).child(
+        let front = match what {
+            Suggested::Contact(_) => Leaf::sign(ORGANIZATION),
+            _ => color.iter().fold(Leaf::new(date), Leaf::tint),
+        };
+        div().flex().gap(px(14.)).child(front).child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -224,10 +237,14 @@ impl Suggestions {
                     task.who.into_iter().collect::<Vec<_>>(),
                 )
             }
+            Suggested::Contact(contact) => {
+                let sign = seen_by_icon(contact.audience).size(px(14.)).text_color(style.colors.text_secondary);
+                (sign.into_any_element(), format!("Visible to: {}", seen_by(contact.audience, cx)), Vec::new())
+            }
         };
         let faces = people.into_iter().filter_map(|id| {
             let person = self.people.iter().find(|person| person.id == id)?;
-            Some(Avatar::new(person.name.clone()).of(id).size(px(22.)))
+            Some(Avatar::new(person.name.clone()).of(id).size(LEAST_FACE))
         });
         div()
             .flex()
@@ -263,49 +280,17 @@ fn about(details: &EventDetails, repeats: Option<&str>) -> Vec<String> {
     lines
 }
 
+/// How to reach whoever sent it, a line for each.
+fn reach(contact: &Contact) -> Vec<String> {
+    let Ways { phones, emails, addresses, links } = &contact.ways;
+    let ways = [phones, emails, addresses, links].into_iter().flatten().map(|way| way.value.clone());
+    ways.chain(contact.hours.lines().map(str::to_owned)).collect()
+}
+
 /// In the middle of a sentence. Weekdays keep their capital letter.
 fn lower(day: &str) -> String {
     match day {
         "Today" | "Tomorrow" | "Yesterday" => day.to_lowercase(),
         other => other.to_owned(),
     }
-}
-
-/// A page of a calendar that is torn off every day.
-fn leaf(date: Option<Date>, tint: Option<Tint>, style: &Style) -> Div {
-    let c = &style.colors;
-    let (band, on_band) = tint.map_or((c.selected, c.text_secondary), |tint| (tint.solid, tint.on_solid));
-    let leaf = div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .items_center()
-        .w(wide(52.))
-        .h(high(60.))
-        .rounded(px(10.))
-        .overflow_hidden()
-        .bg(c.control);
-    let small = |words: String| div().text_fine(style).font_weight(FontWeight::SEMIBOLD).child(words);
-    let Some(date) = date else {
-        return leaf.justify_center().child(Icon::Check.size(px(22.)).text_color(c.text_secondary));
-    };
-    leaf.child(
-        div()
-            .w_full()
-            .flex()
-            .justify_center()
-            .py(px(1.))
-            .bg(band)
-            .text_color(on_band)
-            .child(small(date.strftime("%b").to_string().to_uppercase())),
-    )
-    .child(
-        div()
-            .pt(px(1.))
-            .text_as_sign(0.84, pt(25.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(c.text)
-            .child(date.day().to_string()),
-    )
-    .child(small(date.strftime("%a").to_string()).text_color(c.text_secondary))
 }

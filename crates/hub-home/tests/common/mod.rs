@@ -1,18 +1,28 @@
 //! Databases to try things in, and something in them that the AI could have made.
 #![allow(dead_code, reason = "not every test needs all of it")]
 
-use hub_home::{Home, RestorePoints};
-use hub_live::{Live, To};
-use hub_postgres::Database;
-use sqlx::{AssertSqlSafe, PgPool, postgres::PgConnectOptions};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+use hub_home::{
+    Home,
+    rooms::{Kept, Rooms},
+};
+use hub_live::Live;
+use hub_postgres::{Database, Engine};
+use sqlx::{
+    AssertSqlSafe, Connection, PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 
 pub async fn open(admin: &PgConnectOptions, name: &'static str) -> Home {
     let database = Database { name, role: name, password: "home", max_connections: 20 };
     let administrator = PgPool::connect_with(admin.clone()).await.unwrap();
     database.ensure(&administrator).await.unwrap();
     administrator.close().await;
-    let restore_points = RestorePoints::new(admin.clone(), &database, &Live::default(), To::Everyone);
-    Home::open(database.pool(admin), &restore_points, &Live::default(), To::Everyone).await.unwrap()
+    Home::open(database.pool(admin), &Live::default()).await.unwrap()
 }
 
 pub async fn run(home: &Home, sql: &str) {
@@ -31,6 +41,50 @@ pub async fn all(home: &Home, sql: &str) -> Vec<String> {
 
 pub async fn has(home: &Home, table: &str) -> bool {
     all(home, &format!("select to_regclass('{table}') is not null as is_there")).await[0].contains("true")
+}
+
+/// The whole hub, and not only the part that somebody sees.
+pub struct Hub {
+    pub engine: Engine,
+    /// Whoever owns the tables, and sees everything.
+    pub owner: PgPool,
+    pub rooms: Rooms,
+}
+
+/// With these tables, as if a feature had brought them.
+pub async fn hub(folder: &Path, tables: &'static str) -> Hub {
+    let programs = std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from);
+    let engine = Engine::start(folder, programs.as_deref(), "admin").await.unwrap();
+    let furnish = move |home: Home| async move {
+        run(&home, tables).await;
+        Ok(())
+    };
+    let began = Instant::now();
+    let rooms = Rooms::open(engine.admin(), |_| Ok("secret".into()), &Live::default(), tables, furnish).await.unwrap();
+    println!("opened in {:.0?}", began.elapsed());
+    let options = engine.admin().clone().username("hub_owner").password("secret").database("hub");
+    let owner = PgPoolOptions::new().max_connections(2).connect_with(options).await.unwrap();
+    Hub { engine, owner, rooms }
+}
+
+/// Every row of a query, for whoever sees everything.
+pub async fn whole(owner: &PgPool, sql: &str) -> Vec<String> {
+    let rows = format!("select to_jsonb(q)::text from ({sql}) q order by 1");
+    sqlx::query_scalar(AssertSqlSafe(rows)).fetch_all(owner).await.unwrap()
+}
+
+/// What a program does in a room.
+pub async fn does(room: &Home, sql: &str) -> Result<bool, sqlx::Error> {
+    let mut connection = room.connection().await.unwrap();
+    let mut tx = connection.begin().await?;
+    let recording = room.begins(&mut tx).await.unwrap();
+    sqlx::raw_sql(AssertSqlSafe(sql.to_owned())).execute(&mut *tx).await?;
+    Ok(matches!(room.keeps(tx, recording).await.unwrap(), Kept::Yes))
+}
+
+/// The same for what has to work.
+pub async fn must(room: &Home, sql: &str) {
+    assert!(does(room, sql).await.unwrap(), "{sql}");
 }
 
 /// What the AI could have made for somebody who collects books.

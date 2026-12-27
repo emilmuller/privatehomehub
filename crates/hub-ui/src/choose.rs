@@ -1,17 +1,20 @@
 use std::{any::Any, cmp::Ordering, collections::HashMap, rc::Rc, time::Duration};
 
 use crate::{
-    ActiveStyle, Avatar, Button, Icon, OnGlass, Picture, Scrolls, Sign, Style, StyledText,
+    ActiveStyle, Avatar, Button, Colors, Icon, LEAST_FACE, OnGlass, Picture, Scrolls, Sign, Style, StyledText,
     dialog::waiting_veil,
-    focus::KeyboardFocus,
+    focus::{KeyboardFocus, rings},
     form::{form_row, is_in_group, line_of_form},
     glass::glass,
     in_front::{MARGIN, leaves},
     knob::{Holds as _, held, knob},
     motion::{Appears, TINT},
     on_desktop::is_on_desktop,
-    page_width, region, search_key,
+    page_width,
+    people::GROUP,
+    region, search_key,
     style::{high, wide},
+    tools::{Look, text_width},
 };
 use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
 use gpui_kit::component::time_field::{HourCycle, TimePrecision};
@@ -19,10 +22,10 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Selectable, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, BorderStyle, Bounds, ClickEvent, Context, Div, ElementId, Entity, EntityId, Font,
+    Anchor, AnyElement, App, BorderStyle, Bounds, ClickEvent, Context, Div, ElementId, Entity, EntityId, FocusHandle,
     FontWeight, Global, Hitbox, HitboxBehavior, Hsla, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Pose, Role, ScrollHandle, SharedString, TextRun,
-    Toggled, WeakEntity, Window, WindowId, anchored, canvas, div, outline, point, posed, px, relative, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Pose, Role, ScrollHandle, SharedString, Toggled,
+    WeakEntity, Window, WindowId, anchored, canvas, div, outline, point, posed, px, relative, size,
 };
 use uuid::Uuid;
 use web_time::Instant;
@@ -35,6 +38,8 @@ const INSET: Pixels = px(5.);
 /// How high each thing in it is, and how much further it is from the one above a line.
 const ROW: f32 = 26.;
 const PARTED: f32 = 11.;
+/// With a face in front, which needs a little air above and below.
+const FACE_ROW: f32 = 36.;
 
 /// What everything small that floats is drawn on.
 pub fn floats() -> Div {
@@ -117,7 +122,7 @@ impl Picked {
 
     /// With the picture of the person whose name it is.
     pub fn person(mut self, person: impl Into<Option<Uuid>>) -> Self {
-        self.avatar = Some(Avatar::new(self.text.clone()).of(person).size(px(26.)));
+        self.avatar = Some(Avatar::new(self.text.clone()).of(person).size(LEAST_FACE));
         self
     }
 
@@ -146,7 +151,7 @@ impl Picked {
         self
     }
 
-    /// With the keys that do the same, such as `Ctrl+N`.
+    /// With the keys that do the same, such as `Ctrl+N`, or with whatever else tells it from others at the end of its line.
     pub fn keys(mut self, keys: impl Into<SharedString>) -> Self {
         self.keys = Some(keys.into());
         self
@@ -233,6 +238,7 @@ impl RenderOnce for Choice {
             text: picked.as_ref().map_or(self.placeholder, |picked| picked.text.clone()),
             emoji: picked.as_ref().and_then(|picked| picked.emoji.clone()),
             color: picked.and_then(|picked| picked.color),
+            explained: None,
             is_field: self.is_field || self.label.is_some(),
             open: false,
         };
@@ -241,7 +247,7 @@ impl RenderOnce for Choice {
         let list = Menu {
             id: self.id,
             trigger: Box::new(|open, _| shown.selected(open).into_any_element()),
-            is_quiet: false,
+            button: None,
             in_toolbar: None,
             anchor: Anchor::TopLeft,
             options: self.options,
@@ -280,14 +286,14 @@ pub fn menu(
 ) -> Menu {
     Menu {
         id: id.into(),
-        is_quiet: (&trigger as &dyn Any).downcast_ref().is_some_and(Button::is_quiet),
+        button: (&trigger as &dyn Any).downcast_ref::<Button>().cloned(),
         in_toolbar: None,
         trigger: Box::new(|open, in_toolbar| {
             let mut trigger = trigger.selected(open);
-            if let Some(in_group) = in_toolbar
+            if let Some(look) = in_toolbar
                 && let Some(button) = (&mut trigger as &mut dyn Any).downcast_mut::<Button>()
             {
-                button.put_in_toolbar(in_group);
+                button.put_in_toolbar(look);
             }
             trigger.into_any_element()
         }),
@@ -301,23 +307,58 @@ pub fn menu(
 }
 
 /// The list of a [`menu`] inside a [`flyout`], for one that stays after something was picked: because several can be, or
-/// because it asks something next.
+/// because it asks something next. The arrow keys work as soon as it is there, unless a field in there has the keyboard.
 pub fn options(options: &[Picked], on_pick: impl Fn(usize, &mut Window, &mut App) + 'static, _: &App) -> Div {
     // The rows have room of their own around their words.
-    div().mx(px(-10.)).child(MenuRows::new(options.to_vec(), on_pick))
+    div().mx(px(-10.)).child(MenuRows { takes_keys: true, ..MenuRows::new(options.to_vec(), on_pick) })
 }
 
 /// Only the rows of a [`menu`], for a list on glass that has something else above it. The one under the pointer lights up
-/// as in every menu.
+/// as in every menu, and so does the one that the arrow keys went to. All of them are one stop for the Tab key.
 #[derive(IntoElement)]
 pub struct MenuRows {
     options: Vec<Picked>,
     on_pick: OnPick,
+    takes_keys: bool,
+}
+
+/// Which of the [`MenuRows`] lights up, and what gets the keys for them.
+struct Lit {
+    at: Option<usize>,
+    focus: FocusHandle,
+}
+
+impl Lit {
+    fn new(options: &[Picked], takes_keys: bool, window: &Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle().tab_stop(true).tab_index(0);
+        if takes_keys {
+            // Only once it was drawn is it known what is around it.
+            let (this, begins) = (cx.entity(), !options.iter().any(|option| option.chosen));
+            window.on_next_frame(move |window, cx| {
+                let focus = this.read(cx).focus.clone();
+                if window.focused(cx).is_some_and(|around| around != focus && around.contains(&focus, window)) {
+                    window.focus(&focus, cx);
+                    // As in every menu that was opened with a key. Of several to choose from, one is chosen already.
+                    if begins && window.last_input_was_keyboard() {
+                        this.update(cx, |this, cx| this.go(Some(0), cx));
+                    }
+                }
+            });
+        }
+        Self { at: None, focus }
+    }
+
+    fn go(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
+        if self.at != at {
+            self.at = at;
+            cx.notify();
+        }
+    }
 }
 
 impl MenuRows {
     pub fn new(options: Vec<Picked>, on_pick: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
-        Self { options, on_pick: Rc::new(on_pick) }
+        Self { options, on_pick: Rc::new(on_pick), takes_keys: false }
     }
 }
 
@@ -326,27 +367,53 @@ impl RenderOnce for MenuRows {
         let style = cx.style();
         // There can be several lists on the same glass, with other things in them.
         let name = self.options.first().map(|option| option.text.clone()).unwrap_or_default();
-        let here = window.use_keyed_state((ElementId::from("menu-rows"), name), cx, |_, _| None::<usize>);
-        let has_checks = self.options.iter().any(|option| option.chosen);
+        let id = (ElementId::from("menu-rows"), name);
+        let lit =
+            window.use_keyed_state(id.clone(), cx, |window, cx| Lit::new(&self.options, self.takes_keys, window, cx));
+        let Lit { at, focus } = lit.read(cx);
+        let (at, focus) = (at.filter(|at| *at < self.options.len()), focus.clone());
+        let fronts = Fronts::of(&self.options, self.options.iter().any(|option| option.chosen));
         let rows = self.options.iter().enumerate().map(|(index, option)| {
-            let (on_pick, is_here, here) = (self.on_pick.clone(), *here.read(cx) == Some(index), here.clone());
+            let (on_pick, lit) = (self.on_pick.clone(), lit.clone());
             let parted = index > 0 && option.divided && option.heading.is_none();
-            let row = menu_row(("option", index), option, is_here, has_checks, option.chosen, parted, &style)
+            let row = menu_row(("option", index), option, at == Some(index), fronts, option.chosen, parted, &style)
                 .on_hover(move |is_over, _, cx| {
-                    here.update(cx, |here, cx| {
-                        match is_over {
-                            true => *here = Some(index),
-                            // The next one may have said it first.
-                            false if *here == Some(index) => *here = None,
-                            false => return,
-                        }
-                        cx.notify();
+                    lit.update(cx, |lit, cx| match is_over {
+                        true => lit.go(Some(index), cx),
+                        // The next one may have said it first.
+                        false if lit.at == Some(index) => lit.go(None, cx),
+                        false => {}
                     })
                 })
                 .on_click(move |_, window, cx| on_pick(index, window, cx));
             div().flex().flex_col().flex_none().children(heading_above(index, option, &style)).child(row)
         });
-        div().flex().flex_col().children(rows.collect::<Vec<_>>())
+        let rows = rows.collect::<Vec<_>>();
+        let (count, on_pick, rings) = (rows.len(), self.on_pick, rings(&style));
+        div()
+            .id(id)
+            .track_focus(&focus)
+            .rounded(MENU_RADIUS - INSET)
+            .when(at.is_none(), |this| this.focus_visible(move |this| this.shadow(rings)))
+            .on_key_down(move |event, window, cx| {
+                let next = match (event.keystroke.key.as_str(), at) {
+                    _ if count == 0 || event.keystroke.modifiers.modified() => return,
+                    ("down", at) => at.map_or(0, |at| (at + 1) % count),
+                    ("up", at) => at.filter(|at| *at > 0).unwrap_or(count) - 1,
+                    ("home", _) => 0,
+                    ("end", _) => count - 1,
+                    ("enter" | "space", Some(at)) if !event.is_held => {
+                        cx.stop_propagation();
+                        return on_pick(at, window, cx);
+                    }
+                    _ => return,
+                };
+                cx.stop_propagation();
+                lit.update(cx, |lit, cx| lit.go(Some(next), cx));
+            })
+            .flex()
+            .flex_col()
+            .children(rows)
     }
 }
 
@@ -369,10 +436,10 @@ fn heading_above(index: usize, option: &Picked, style: &Style) -> Option<Div> {
 #[derive(IntoElement)]
 pub struct Menu {
     id: ElementId,
-    trigger: Box<dyn FnOnce(bool, Option<bool>) -> AnyElement>,
-    /// Opened by a button without words, see [`Button::is_quiet`].
-    is_quiet: bool,
-    in_toolbar: Option<bool>,
+    trigger: Box<dyn FnOnce(bool, Option<Look>) -> AnyElement>,
+    /// The same as what opens it, for a toolbar to know how wide that is.
+    button: Option<Button>,
+    in_toolbar: Option<Look>,
     /// The corner of the list that lies at the trigger: under it, or above it for the ones at the bottom.
     anchor: Anchor,
     options: Vec<Picked>,
@@ -389,13 +456,13 @@ impl Menu {
         &self.id
     }
 
-    pub(crate) fn is_quiet(&self) -> bool {
-        self.is_quiet
+    pub(crate) fn button(&self) -> Option<&Button> {
+        self.button.as_ref()
     }
 
     /// The same as [`Button::put_in_toolbar`] for what opens it.
-    pub(crate) fn put_in_toolbar(&mut self, in_group: bool) {
-        self.in_toolbar = Some(in_group);
+    pub(crate) fn put_in_toolbar(&mut self, look: Look) {
+        self.in_toolbar = Some(look);
     }
 }
 
@@ -594,7 +661,7 @@ fn height_of(index: usize, option: &Picked, style: &Style) -> Pixels {
         true => style.metrics.caption.line + px(if index > 0 && !option.divided { 13. } else { 8. }),
         false => px(0.),
     };
-    let least = px(if option.avatar.is_some() { 34. } else { ROW });
+    let least = px(if option.avatar.is_some() { FACE_ROW } else { ROW });
     (style.metrics.body.line + note).max(least) + parting + heading
 }
 
@@ -737,7 +804,7 @@ fn list_at(
     // The headings and lines are for the whole list.
     let is_whole = search.as_deref().unwrap_or_default().trim().is_empty();
     let nothing = found.is_empty().then(|| div().px(px(11.)).py(px(5.)).text_caption(&style).child("No results"));
-    let has_checks = selected.is_some() || options.iter().any(|option| option.chosen);
+    let fronts = Fronts::of(options, selected.is_some() || options.iter().any(|option| option.chosen));
     // Next to pictures, the others have their icons as well, so that all words begin at the same place.
     let has_icons = selected.is_some() || options.iter().any(|option| option.sign.is_some());
     let rows = found.into_iter().map(|index| {
@@ -753,7 +820,7 @@ fn list_at(
             false => option,
         };
         let is_parted_here = is_parted && !has_heading;
-        let row = menu_row(("option", index), option, is_here, has_checks, is_picked, is_parted_here, &style)
+        let row = menu_row(("option", index), option, is_here, fronts, is_picked, is_parted_here, &style)
             .on_hover(move |is_over, window, cx| point_at(index, *is_over, window, cx))
             .on_click(move |_, window, cx| on_pick(index, window, cx));
         let heading = heading_above(index, option, &style).filter(|_| is_whole);
@@ -1109,19 +1176,44 @@ fn keeps_icon(icon: Icon) -> bool {
     matches!(icon, Icon::Named("share" | "print" | "qr-code"))
 }
 
-/// `is_here` is the one under the pointer, or that the arrow keys went to. `has_checks` says that some of them have a
-/// mark in front, for which the others leave room.
+/// What the options of a list have in front of their words. What some of them have, the others leave room for.
+#[derive(Clone, Copy)]
+struct Fronts {
+    checks: bool,
+    /// Those with a line below their name have room for the picture that people know a group by.
+    pictures: bool,
+}
+
+impl Fronts {
+    fn of(options: &[Picked], checks: bool) -> Self {
+        Self { checks, pictures: options.iter().any(|option| option.note.is_some() && option.sign.is_some()) }
+    }
+
+    /// As large as the pictures of people, so that all names begin at the same place.
+    fn picture(option: &Picked, c: &Colors) -> AnyElement {
+        let icon = match &option.sign {
+            Some(Sign::Icon(icon)) => Some(*icon),
+            Some(sign) => return sign.size(LEAST_FACE - px(2.)),
+            None => option.icon,
+        };
+        let icon = icon.map(|icon| icon.size(px(16.)).plain().text_color(c.text));
+        let ground = div().flex().items_center().justify_center().size(LEAST_FACE).rounded(LEAST_FACE * GROUP);
+        ground.bg(c.control).children(icon).into_any_element()
+    }
+}
+
+/// `is_here` is the one under the pointer, or that the arrow keys went to.
 fn menu_row(
     id: impl Into<ElementId>,
     option: &Picked,
     is_here: bool,
-    has_checks: bool,
+    fronts: Fronts,
     is_picked: bool,
     parted: bool,
     style: &Style,
 ) -> gpui_kit::Stateful<Div> {
     let c = if is_here { &style.colors.on_selected() } else { &style.colors };
-    let check = has_checks.then(|| {
+    let check = fronts.checks.then(|| {
         let mark = is_picked.then(|| Icon::Check.size(px(13.)).plain().text_color(c.text));
         div().flex().flex_none().justify_center().w(px(13.)).ml(px(-3.)).mr(px(-4.)).children(mark)
     });
@@ -1136,8 +1228,7 @@ fn menu_row(
         .flex_none()
         .items_center()
         .gap(px(9.))
-        // Faces need a little air between them.
-        .min_h(px(if option.avatar.is_some() { 34. } else { ROW }))
+        .min_h(px(if option.avatar.is_some() || fronts.pictures { FACE_ROW } else { ROW }))
         .px(px(11.))
         .rounded(MENU_RADIUS - INSET)
         .text_body(style)
@@ -1148,11 +1239,15 @@ fn menu_row(
         .when(parted, |this| this.child(parting(style)))
         .children(check)
         .children(option.color.map(dot))
-        .children(option.icon.map(|icon| icon.size(px(16.)).plain().text_color(c.text)))
         .children(option.emoji.as_ref().map(|emoji| Picture::new(emoji).size(px(16.))))
         .children(option.avatar.clone())
-        // A picture is a little larger than an icon, but the names stay in line.
-        .children(option.sign.as_ref().map(|sign| div().flex_none().mx(px(-1.)).child(sign.small())))
+        .map(|this| match fronts.pictures {
+            true => this.child(div().flex_none().child(Fronts::picture(option, c))),
+            // A picture is a little larger than an icon, but the names stay in line.
+            false => this
+                .children(option.icon.map(|icon| icon.size(px(16.)).plain().text_color(c.text)))
+                .children(option.sign.as_ref().map(|sign| div().flex_none().mx(px(-1.)).child(sign.small()))),
+        })
         .child(
             div()
                 .flex()
@@ -1176,9 +1271,9 @@ fn menu_row(
         )
 }
 
-/// The closed state of a [`Choice`].
+/// The closed state of a [`Choice`], also for what opens something else than a list, such as a [`flyout`](crate::flyout).
 #[derive(IntoElement)]
-struct Shown {
+pub struct Shown {
     id: ElementId,
     name: SharedString,
     text: SharedString,
@@ -1186,7 +1281,28 @@ struct Shown {
     emoji: Option<SharedString>,
     /// Whether it stands in a form, under what it is called. Otherwise it is the last thing in a row that says so already.
     is_field: bool,
+    explained: Option<SharedString>,
     open: bool,
+}
+
+impl Shown {
+    /// `name` is what it is about, and `text` what is chosen. It stands at the end of a row that says its name.
+    pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
+        let (id, name, text) = (id.into(), name.into(), text.into());
+        Self { id, name, text, color: None, emoji: None, is_field: false, explained: None, open: false }
+    }
+
+    /// Beside other fields of a form, and as wide as there is room.
+    pub fn in_form(mut self) -> Self {
+        self.is_field = true;
+        self
+    }
+
+    /// What there is to know about it, for whoever points at it.
+    pub fn explained(mut self, words: impl Into<SharedString>) -> Self {
+        self.explained = Some(words.into());
+        self
+    }
 }
 
 impl Selectable for Shown {
@@ -1221,6 +1337,9 @@ impl RenderOnce for Shown {
             .rounded(height / 2.)
             .track_focus(&focus.handle)
             .text_body(&style)
+            .when_some(self.explained, |this, words| {
+                this.tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+            })
             .children(self.color.map(dot))
             .children(self.emoji.map(|emoji| Picture::new(&emoji).size(px(16.))));
         let text = div().min_w_0().truncate().child(self.text);
@@ -1265,7 +1384,7 @@ impl RenderOnce for Shown {
 }
 
 /// A few ways to look at the same thing, side by side.
-#[derive(IntoElement)]
+#[derive(IntoElement, Clone)]
 pub struct Segmented {
     id: ElementId,
     options: Vec<SharedString>,
@@ -1273,7 +1392,7 @@ pub struct Segmented {
     selected: usize,
     on_pick: OnPick,
     in_toolbar: bool,
-    folds_below: Option<f32>,
+    folded: bool,
 }
 
 impl Segmented {
@@ -1294,16 +1413,10 @@ impl Segmented {
         on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     ) -> Self {
         let (id, on_pick) = (id.into(), Rc::new(on_pick));
-        Self { id, options, notes: Vec::new(), selected, on_pick, in_toolbar: false, folds_below: None }
+        Self { id, options, notes: Vec::new(), selected, on_pick, in_toolbar: false, folded: false }
     }
 
-    /// On a page that is narrower than `room` it is one button with the picked option on it, which opens a menu with all of
-    /// them.
-    pub fn folds_below(mut self, room: f32) -> Self {
-        self.folds_below = Some(room);
-        self
-    }
-
+    /// One button with the picked option on it, which opens a menu with all of them.
     fn folded(self) -> Menu {
         let name = self.options.get(self.selected).cloned().unwrap_or_default();
         let options = self.options.into_iter().enumerate();
@@ -1313,7 +1426,7 @@ impl Segmented {
             (self.on_pick)(index, window, cx);
         });
         if self.in_toolbar {
-            menu.put_in_toolbar(true);
+            menu.put_in_toolbar(Look { in_group: true, folded: None });
         }
         menu
     }
@@ -1322,9 +1435,11 @@ impl Segmented {
         &self.id
     }
 
-    /// As high as everything on a [`Toolbar`](crate::Toolbar), which brings the ground for it.
-    pub(crate) fn put_in_toolbar(&mut self) {
+    /// As high as everything on a [`Toolbar`](crate::Toolbar), which brings the ground for it. Without enough room there it
+    /// [folds](Self::folded).
+    pub(crate) fn put_in_toolbar(&mut self, look: Look) {
         self.in_toolbar = true;
+        self.folded = look.folded == Some(true);
     }
 
     /// What each option leads to, in the same order. It shows while the mouse rests on one, before anybody picks it.
@@ -1339,7 +1454,7 @@ impl RenderOnce for Segmented {
         const EVEN: f32 = 350.;
         // On a toolbar the ground goes around the light. Elsewhere that covers it up to its edge.
         let edge = if self.in_toolbar { 2. } else { 0. };
-        if self.folds_below.is_some_and(|room| page_width(window, cx) < wide(room)) {
+        if self.folded {
             return self.folded().into_any_element();
         }
         let style = cx.style();
@@ -1349,11 +1464,9 @@ impl RenderOnce for Segmented {
         let inner = radius - px(edge);
 
         // The light under the picked one is an element of its own, so it has to know where everything is.
-        let font = Font { weight: FontWeight::MEDIUM, ..gpui_kit::font(style.text_font.clone()) };
         let widths = self.options.iter().map(|name| {
-            let run = TextRun { len: name.len(), font: font.clone(), color: c.text, ..Default::default() };
-            let text = window.text_system().shape_line(name.clone(), style.metrics.body.size, &[run], None);
-            text.width.as_f32().ceil() + 24.
+            let text = text_width(name, style.metrics.body.size, FontWeight::MEDIUM, &style, window);
+            text.as_f32().ceil() + 24.
         });
         let mut widths: Vec<f32> = widths.collect();
         // All as wide as the widest, as long as that takes no more room than most lines have.
@@ -1488,8 +1601,7 @@ impl RenderOnce for Pictured {
                 .aria_label(name.clone())
                 .aria_toggled(if picked { Toggled::True } else { Toggled::False })
                 .relative()
-                .flex_1()
-                .min_w(self.least)
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(10.))
@@ -1520,15 +1632,43 @@ impl RenderOnce for Pictured {
                 .children(focus.ring(radius, &style));
             buttons.push(button.into_any_element());
         }
+        let room = window.use_keyed_state((self.id.clone(), "room"), cx, |_, _| None::<Pixels>);
+        // Before it was drawn once, nobody knows how wide it is.
+        let wide = room.read(cx).unwrap_or_else(|| page_width(window, cx).min(px(860.)));
+        let columns = columns(buttons.len(), wide, self.least);
+        let measure = canvas(
+            move |bounds: Bounds<Pixels>, _, cx: &mut App| {
+                if *room.read(cx) != Some(bounds.size.width) {
+                    room.update(cx, |room, cx| {
+                        *room = Some(bounds.size.width);
+                        cx.notify();
+                    });
+                }
+            },
+            |_, (), _, _| (),
+        );
         div()
             .id(self.id)
             .role(Role::RadioGroup)
             .aria_label(self.label)
-            .flex()
-            .flex_wrap()
-            .gap(px(12.))
+            .relative()
+            .grid()
+            .grid_cols(columns)
+            .gap(BETWEEN_PICTURES)
             .children(buttons)
+            .child(measure.absolute().inset_0())
     }
+}
+
+/// Between pictures to choose from.
+const BETWEEN_PICTURES: Pixels = px(12.);
+
+/// How many of `count` stand side by side, each at least this wide. The last row is as full as it can be.
+fn columns(count: usize, room: Pixels, least: Pixels) -> u16 {
+    let fit = ((room + BETWEEN_PICTURES) / (least + BETWEEN_PICTURES)).floor() as usize;
+    let most = fit.clamp(1, count.max(1));
+    let free = |columns: &usize| (columns - count % columns) % columns;
+    (most.min(2)..=most).rev().min_by_key(free).unwrap_or(1) as u16
 }
 
 /// On or off, takes effect right away. The whole of it can be clicked, words included.
@@ -1637,16 +1777,23 @@ pub struct DateField {
     state: Entity<DatePickerState>,
     label: SharedString,
     without: Option<SharedString>,
+    aside: Option<AnyElement>,
 }
 
 impl DateField {
     pub fn new(state: &Entity<DatePickerState>, label: impl Into<SharedString>) -> Self {
-        Self { state: state.clone(), label: label.into(), without: None }
+        Self { state: state.clone(), label: label.into(), without: None, aside: None }
     }
 
     /// There does not have to be a day. `without` says what that means, such as `Always`.
     pub fn optional(mut self, without: impl Into<SharedString>) -> Self {
         self.without = Some(without.into());
+        self
+    }
+
+    /// In a row of a form, with a small button in front of the field.
+    pub fn aside(mut self, aside: Option<impl IntoElement>) -> Self {
+        self.aside = aside.map(IntoElement::into_any_element);
         self
     }
 }
@@ -1670,7 +1817,8 @@ impl RenderOnce for DateField {
                 .bg(c.control)
                 .hover(|this| this.bg(c.control_hover))
                 .child(picker.w_auto());
-            return form_row(self.label, picker, cx);
+            let value = div().flex().items_center().gap(px(4.)).children(self.aside).child(picker);
+            return form_row(self.label, value, cx);
         }
         div()
             .flex()
@@ -1692,5 +1840,21 @@ impl RenderOnce for DateField {
                     .hover(|this| this.bg(c.control_hover))
                     .child(picker),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_row_of_pictures_is_not_left_nearly_empty() {
+        let columns = |count, room| columns(count, px(room), px(190.));
+        assert_eq!(columns(4, 860.), 4);
+        // Not three of them with one below.
+        assert_eq!(columns(4, 700.), 2);
+        assert_eq!(columns(5, 860.), 3);
+        assert_eq!(columns(3, 300.), 1);
+        assert_eq!(columns(2, 2000.), 2);
     }
 }

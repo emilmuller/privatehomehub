@@ -3,7 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, FontWeight, Stateful, Window, div, px};
-use hub_app::{Account, HomeAssistant, open_thing_from_afar, words::ago};
+use hub_app::{Account, HomeAssistant, open_thing_from_afar, words::short_time};
 use hub_client::protocol::ai::{Content, Conversation, ConversationState, Notification, handling::CameFrom};
 use hub_ui::{ActiveStyle, Icon, Scrolls, StyledText, high, side_heading};
 use hub_views::{
@@ -176,7 +176,7 @@ impl Page {
                                     .flex_none()
                                     .text_caption(&style)
                                     .text_color(c.text_tertiary)
-                                    .child(ago(news.created_at)),
+                                    .child(short_time(news.created_at, &ZonedDateTime::now())),
                             ),
                     )
                     .child(

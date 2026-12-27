@@ -12,8 +12,9 @@ use hub_client::protocol::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CARD_EDGE, Choice, FormGroup, Icon, Kind, Notice, Picked, StyledText, Tone,
-    close_dialog, dialog_buttons, dialog_content, form_row, form_words, menu, open_one_beside, pt, smooth, switch,
+    ActiveStyle, Avatar, Button, CARD_EDGE, Choice, FormGroup, Icon, Kind, LEAST_FACE, Notice, Picked, StyledText,
+    Tone, close_dialog, dialog_buttons, dialog_content, form_row, form_words, menu, open_one_beside, pt, smooth,
+    switch,
 };
 use hub_views::{
     chat::first_name,
@@ -177,7 +178,7 @@ impl Details {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(Avatar::new(who.clone()).of(Some(by)).size(px(20.)))
+                .child(Avatar::new(who.clone()).of(Some(by)).size(LEAST_FACE))
                 .child(who);
             return FormGroup::new()
                 .child(div().w_full().child(form_row("Shared by", who, cx)).child(form_words(words, cx)))
@@ -203,7 +204,7 @@ impl Details {
                  it, and you can open the files in their spaces."
             ),
         };
-        let people = faces(computer.open_to, 22., cx.style().colors.card, cx)
+        let people = faces(computer.open_to, LEAST_FACE, cx.style().colors.card, cx)
             .map(|faces| div().flex().px(CARD_EDGE).pb(px(9.)).child(faces));
         FormGroup::new()
             .child(div().w_full().child(choice).child(form_words(words, cx)).children(people))
@@ -248,14 +249,17 @@ impl Details {
     fn folders(&self, computer: &KnownComputer, cx: &mut Context<Self>) -> AnyElement {
         let is_on = computer.is_on || self.is_here(cx);
         let may_choose = is_on && (self.is_here(cx) || computer.about.is_shared);
+        let only = |note: AnyElement| vec![(SharedString::from("note"), note)];
         let rows = match &self.folders {
-            _ if !is_on => vec![note("You can see its folders when it's on.", cx)],
-            Loaded::Loading => vec![note("Loading…", cx)],
-            Loaded::Failed(why) => vec![note(why.clone(), cx)],
-            Loaded::Ready(all) if all.is_empty() => vec![note("No folders selected.", cx)],
+            _ if !is_on => only(note("You can see its folders when it's on.", cx)),
+            Loaded::Loading => only(note("Loading…", cx)),
+            Loaded::Failed(why) => only(note(why.clone(), cx)),
+            Loaded::Ready(all) if all.is_empty() => only(note("No folders selected.", cx)),
             Loaded::Ready(all) => {
                 let all = all.clone();
-                all.iter().enumerate().map(|(at, one)| self.folder(at, one, computer, may_choose, cx)).collect()
+                let rows = all.iter().enumerate();
+                rows.map(|(at, one)| (one.folder.clone().into(), self.folder(at, one, computer, may_choose, cx)))
+                    .collect()
             }
         };
         let add = may_choose.then(|| {
@@ -265,7 +269,7 @@ impl Details {
                 .on_click(cx.listener(|this, _, window, cx| this.add_folder(window, cx)))
         });
         let words = "Your assistant can also work in these, besides the folder it creates for each chat.";
-        let group = FormGroup::new().title("Folders").note(words).children(rows);
+        let group = FormGroup::new().title("Folders").note(words).in_order("folders", rows);
         match add {
             Some(add) => group.aside(add).into_any_element(),
             None => group.into_any_element(),
@@ -385,12 +389,12 @@ fn note(words: impl Into<SharedString>, cx: &App) -> AnyElement {
 
 fn used_row(at: usize, used: &UsedNow, cx: &App) -> AnyElement {
     let style = cx.style();
-    let line = div().id(("used", at)).flex().items_center().w_full().gap(px(10.)).px(CARD_EDGE).py(px(9.));
+    let line = div().id(("used", at)).flex().items_center().w_full().gap(px(10.)).min_h(px(44.)).px(CARD_EDGE);
     let line = line.text_body(&style);
     match (used.person, used.conversation) {
         (Some(person), _) => {
             let name = name_of(person, cx);
-            line.child(Avatar::new(name.clone()).of(Some(person)).size(px(20.))).child(name).into_any_element()
+            line.child(Avatar::new(name.clone()).of(Some(person)).size(LEAST_FACE)).child(name).into_any_element()
         }
         (None, Some(chat)) => line
             .child(Icon::Assistant.size(px(18.)).flex_none().text_color(style.colors.accent_text))

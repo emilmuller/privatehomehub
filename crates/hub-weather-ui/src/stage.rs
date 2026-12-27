@@ -10,7 +10,7 @@ use gpui_kit::{
     ScrollEvent, ScrollStrategy, Task, UniformListScrollHandle, Window, canvas, div, px,
 };
 use hub_client::protocol::weather::{Forecast, More, Warning, WeatherHour};
-use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, high, over_photo, takes_steps, tools_height};
+use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, high, over_photo, region, takes_steps, tools_height};
 use hub_views::weather::{self, Track, seconds, timestamp};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
@@ -137,11 +137,6 @@ impl Stage {
             self.zone = zone.unwrap_or(TimeZone::system());
             cx.notify();
         }
-    }
-
-    /// None before it was drawn for the first time.
-    pub fn width(&self) -> Option<Pixels> {
-        Some(self.bounds.get().size.width).filter(|width| *width > px(0.))
     }
 
     pub fn has_weeks(&self) -> bool {
@@ -421,22 +416,22 @@ impl Stage {
             .border_color(style.colors.control_border)
             .child(canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| {}).absolute().inset_0())
             .child(strip);
-        let thanks = div()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .h(px(thanks_high()))
-            .px(px(14.))
-            .text_caption(&style)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .children((width >= ROOM_FOR_UNITS).then_some("Precipitation in mm, wind in m/s")),
-            )
-            .child("Forecast from")
-            .child(Link::new("yr", "Yr", |_, _, cx| cx.open_url(YR)))
-            .child(format!("by MET Norway and NRK, updated {}", words::clock(zone).time(forecast.made_at)));
+        let thanks =
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .h(px(thanks_high()))
+                .px(px(14.))
+                .text_caption(&style)
+                .child(div().flex_1().min_w_0().children(
+                    (width >= ROOM_FOR_UNITS).then(|| {
+                        format!("Precipitation in {}, wind in {}", region().rain_unit(), region().wind_unit())
+                    }),
+                ))
+                .child("Forecast from")
+                .child(Link::new("yr", "Yr", |_, _, cx| cx.open_url(YR)))
+                .child(format!("by MET Norway and NRK, updated {}", words::clock(zone).time(forecast.made_at)));
         let glass = div()
             .flex_none()
             .mx(ASIDE_GLASS)

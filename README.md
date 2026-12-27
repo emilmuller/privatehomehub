@@ -66,14 +66,14 @@ This runs a hub with a sample family. Sign in as `bob`, `alice`, `emma` or `rose
 - `--online` lets devices, browsers and other homes connect from the internet, to try remote access. Everyone knows the passwords of a test home, so only use it for a short time.
 - `--friends --fork` lets this second home run a changed version, with features that the first one doesn't have. Use it to see how the app shows them.
 - `--practice-restore` backs up a new home, restores it as a new hub, and lists what is different there.
-- `--allow-local-web` lets the assistant use a sample shop. Ask it to “order the stroller” to see how it signs in and asks before it orders.
+- The assistant can use a sample shop and a sample clinic. Ask it to “order the stroller” to see how it signs in and asks before it orders.
 - With `HOMEHUB_SIGN_IN=bob:123` the app signs in to the test home automatically and leaves the accounts of the real app unchanged.
 
 To add sample data for a feature, add a module to `crates/hub-test-home`.
 
 ## Your own version
 
-You can change the hub and stay connected with homes that run another version. [The protocol between homes](docs/between-homes.md) says how to add something so that nothing breaks on either side. To check a running hub, create an invitation in the app under *People > All homes* and run:
+You can change the hub and publish [your own version](docs/your-own-version.md), which updates from your repository and can still take over official versions. You stay connected with homes that run another version. [The protocol between homes](docs/between-homes.md) says how to add something so that nothing breaks on either side. To check a running hub, create an invitation in the app under *People > All homes* and run:
 
 ```
 cargo run -p hub-conformance -- 'homehub://home/…'
@@ -107,7 +107,7 @@ On a Mac, on Linux and on a phone, files and photos are available as a network d
 
 AI apps that support MCP need the address that ends in `/mcp`. The app opens a page with a code. Choose **Add connection** and enter the code there.
 
-These addresses only work on the hub's computer. To use them on other devices, put a proxy with a certificate in front, for example `tailscale serve 7480`, and start the hub with `--apps-address https://<name>.ts.net`. AI apps that run on external servers, such as Claude or ChatGPT on the web, need an address that is reachable from the internet, for example with `tailscale funnel 7480`.
+These addresses only work on the hub's computer. To use them on other devices and with AI apps that run on external servers, such as Claude or ChatGPT on the web, set up a [web address](#web-address).
 
 ### Other calendars
 
@@ -123,17 +123,9 @@ To connect Home Assistant, open **Settings**, then **Plugins**, and enter its ad
 
 To connect anything else, describe it on the same page. The AI writes the plugin, and you see what it can access before you add it.
 
-### Add-ons
-
-You can send a page that your assistant built to a friend's home. Open the page, select **Send a copy** in its menu and choose the home. They get the page without anything that you saved on it.
-
-What other homes send you is under **Settings** > **Customize**. Select **Review** to see what an add-on can access and what data it saves. **Try** opens it with a copy of your data, which is deleted when the trial ends. **Add** adds it for you or for everyone at home. An add-on can't access anything that isn't listed. If you like the idea more than the page, select **Build your own**, and your assistant builds a similar page for your home.
-
 ### Feature requests
 
 When the assistant can't do something because the app doesn't support it yet, it adds a feature request under **Settings** > **Customize**. You can add your own, and ask the assistant to try again later. To suggest one to the developers, select **Create GitHub issue**. You see the exact text first, and nothing is public until you create the issue on GitHub. When an update brings the feature, you get a notification.
-
-A friend may have a page that does it already. To ask them, select **Send to another home**. They see your text in the same place and can send you a copy of their page, or have their assistant build one.
 
 ### Groups
 
@@ -143,19 +135,34 @@ A group shares files, photos, calendars, contacts and a wiki, and has its own ch
 
 Select **New meeting** in **Messages**, or turn on **Video meeting** in a calendar event, and copy the meeting link. Whoever has the link can ask to join in a browser, without an account. Someone in the call has to admit them. In Chrome, Edge and Firefox, guests can keep the call in a mini window while they use or share another tab.
 
-Meeting links open a page at `https://emilmuller.github.io/privatehomehub/meet/`, which `.github/workflows/pages.yml` publishes from `crates/hub-guests/page`. To host the page yourself, copy that folder to a web server with HTTPS and start the hub with `--guest-page https://meet.example.com/`.
+Meeting links open a page on your hub, so your home needs a [web address](#web-address) first.
+
+### Links to albums and files
+
+Someone without an account can open an album, a folder or a file in a browser. Select **Share**, then **Create link**, and send them the link. They can view and download everything in it, also what you add later, but not where photos were taken. Everything is encrypted on its way from your hub to their browser. The link works until you turn it off in the same place, or until a date that you choose. **Settings** > **Privacy** lists all links and how often they were opened.
+
+These links open a page on your hub, so your home needs a [web address](#web-address) first.
 
 ### Remote access
 
 To use the app away from home, open **Settings**, then **Your home**, and turn on **Remote access**. It works without changes to the router and without another account. Devices that are signed in can then connect from anywhere, and people in other places can join with an invitation. Remote access is off by default.
 
+### Web address
+
+A web address lets people reach your hub with a browser, without the app. It's needed for browser access, meeting links, links to albums and files, and connected apps on other devices. To set one up, open **Settings**, then **Your home**, and select **Set up** next to **Web address**. There are two ways:
+
+- **Tailscale** gives your home a free address such as `https://home.tail1234.ts.net`. You need a Tailscale account. Nothing has to be installed, and your router stays as it is.
+- **Your own**: use a domain that you own with a reverse proxy or a tunnel, such as Cloudflare Tunnel. Send visitors to port 7480 on the computer with your hub.
+
+Web addresses are listed publicly, so choose a name that doesn't say who you are or where you live.
+
 ### Browser access
 
-To use the hub on a phone or a computer without the app, turn on **Remote access** in **Settings**, then **Your home**, and **Browser access** below it. Open `https://emilmuller.github.io/privatehomehub/` in a browser and sign in with a passkey. Without a passkey, select **Approve on another device** and enter the code in the app under **Settings**, then **Sign-in and security**, then **Sign in on a browser**.
+To use the hub on a phone or a computer without the app, turn on **Browser access** in **Settings**, then **Your home**. Open the web address of your home in a browser and sign in with your username and password. A password that is easy to guess only works in the app. You can change yours under **Settings**, then **Sign-in and security**.
 
-The browser is signed out automatically after 15 minutes without activity, and nothing is stored on the device. Chats, calls and folders on the computer aren't available in a browser yet.
+If you don't want to enter your password on someone else's computer, select **Approve on another device** and enter the code in the app under **Sign-in and security**, then **Sign in on a browser**.
 
-`.github/workflows/pages.yml` publishes the page from `crates/hub-in-browser`. The page is the same for every home and contains no names.
+The browser is signed out automatically after 15 minutes without activity, and nothing is stored on the device. Before you sign in, the page shows no names and nothing about your home. Chats, calls and folders on the computer aren't available in a browser yet.
 
 ### Connected homes
 
@@ -169,7 +176,7 @@ Hubs and remote devices connect through a relay, which only sees encrypted data.
 
 | Task | Command |
 |---|---|
-| Reset a password | `cargo server recover <username>` |
+| Create a recovery code for the owner, or a link to reset a child's password | `cargo server recover <username>` |
 | List restore points of the shared data | `cargo server restore-points` |
 | Create a restore point | `cargo server restore-points create "Before the big change"` |
 | Restore one | `cargo server restore-points restore <id>` |

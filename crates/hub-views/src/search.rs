@@ -1,6 +1,6 @@
 //! What the hub has found, and what somebody can look for alone.
 
-use std::ops::Range;
+use std::{collections::HashSet, iter, ops::Range};
 
 use hub_protocol::{
     calendar::{EventDraft, Meaning},
@@ -13,7 +13,10 @@ use jiff::{
 };
 use uuid::Uuid;
 
-use crate::kinds::{kind_in_words, places_in_words};
+use crate::{
+    called::Typed,
+    kinds::{kind_in_words, places_in_words},
+};
 
 /// Something to look for alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,38 +24,81 @@ pub struct Filter {
     pub name: &'static str,
     /// What the hub calls it. Nothing for everything.
     pub kinds: &'static [&'static str],
+    /// The page that finds it by itself, because the hub cannot read it.
+    pub page: Option<&'static str>,
 }
 
 impl Filter {
+    const fn of(name: &'static str, kinds: &'static [&'static str]) -> Self {
+        Self { name, kinds, page: None }
+    }
+
     /// For a question to the hub.
     pub fn kinds(&self) -> Vec<String> {
         self.kinds.iter().map(|kind| kind.to_string()).collect()
     }
 }
 
-const ALL: Filter = Filter { name: "All", kinds: &[] };
-const FILES: Filter = Filter { name: "Files", kinds: &["file", "folder", "paper"] };
-const PHOTOS: Filter = Filter { name: "Photos", kinds: &["photo", "video", "picture", "album"] };
-const EMAIL: Filter = Filter { name: "Email", kinds: &["mail"] };
-const EVENTS: Filter = Filter { name: "Events", kinds: &["event"] };
-const PEOPLE: Filter = Filter { name: "People", kinds: &["person"] };
+const ALL: Filter = Filter::of("All", &[]);
+const FILES: Filter = Filter::of("Files", &["file", "folder", "paper"]);
+const PHOTOS: Filter = Filter::of("Photos", &["photo", "video", "picture", "album"]);
+const MESSAGES: Filter = Filter { page: Some("messages"), ..Filter::of("Messages", &[]) };
+const EMAIL: Filter = Filter::of("Email", &["mail"]);
+const EVENTS: Filter = Filter::of("Events", &["event"]);
+const PEOPLE: Filter = Filter::of("People", &["person", "organization"]);
+const WIKI: Filter = Filter::of("Wiki", &["wiki", "memo"]);
 
 /// For a search of everything.
-pub const FILTERS: [Filter; 9] = [
+pub const FILTERS: [Filter; 10] = [
     ALL,
     FILES,
     PHOTOS,
+    MESSAGES,
     EMAIL,
     EVENTS,
     PEOPLE,
-    Filter { name: "Wiki", kinds: &["wiki", "skill", "memo"] },
-    Filter { name: "Posts", kinds: &["post", "note"] },
-    Filter { name: "Assistant", kinds: &["conversation", "scheduled_task"] },
+    WIKI,
+    Filter::of("Posts", &["post", "note"]),
+    Filter::of("Assistant", &["conversation", "scheduled_task", "skill", "instructions"]),
 ];
 
 /// What a page of the wiki can be based on.
-pub const SOURCES: [Filter; 7] =
-    [ALL, FILES, PHOTOS, EMAIL, EVENTS, PEOPLE, Filter { name: "Memories", kinds: &["memo"] }];
+pub const SOURCES: [Filter; 7] = [ALL, FILES, PHOTOS, EMAIL, EVENTS, PEOPLE, Filter::of("Memories", &["memo"])];
+
+/// What the hub found, in the order to show it, with how good each is. `by_name` is the same for the words with the names of
+/// those who are only called “mum” in them, and `people` are the best of them alone. Whoever types
+/// the name of one looks for them first, and then for what else has that name in it. With more words, such as “rose phone
+/// number”, only what has all of them comes before the person.
+pub fn in_order<'a>(
+    finds: &'a [Found],
+    by_name: &'a [Found],
+    people: &'a [Found],
+    typed: &Typed,
+) -> Vec<(f32, &'a Found)> {
+    // What is written about somebody can be in several places, for whoever may see it, and each of them finds them.
+    let mut known = HashSet::new();
+    let mut is_new = |found: &&'a Found| known.insert((found.source.as_str(), found.id));
+    let named = people.iter().filter(|person| typed.has_first_name(&person.title));
+    let people: Vec<&Found> = named.filter(&mut is_new).collect();
+    let mut by_name = by_name.iter().peekable();
+    let mut both = Vec::new();
+    for found in finds {
+        both.extend(iter::from_fn(|| by_name.next_if(|other| other.score >= found.score)));
+        both.push(found);
+    }
+    let mut all: Vec<(f32, &Found)> =
+        both.into_iter().chain(by_name).filter(is_new).map(|found| (found.score, found)).collect();
+    let good = if people.iter().any(|person| typed.found_in(&person.title).is_some()) { 1. } else { NAMED };
+    let at = all.iter().position(|(score, _)| *score <= good).unwrap_or(all.len());
+    all.splice(at..at, people.into_iter().map(|person| (good, person)));
+    all
+}
+
+/// How good a person is whose name is only a part of what somebody typed.
+const NAMED: f32 = 0.85;
+
+/// What can be attached to something. A search of everything finds the rest.
+pub const ATTACHABLE: [Filter; 7] = [ALL, FILES, PHOTOS, EMAIL, WIKI, EVENTS, PEOPLE];
 
 /// Something that the hub found, as one line of a list.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -79,16 +125,17 @@ impl Line {
             kind if places.is_empty() => kind_in_words(kind),
             _ => places.join(", "),
         });
-        note.extend(found.at.map(|at| match found.kind.as_str() {
-            "event" => on(at, now, region),
-            _ => region.ago(at, now),
-        }));
+        note.extend(when(found, now, region));
         let picture = matches!(found.kind.as_str(), "photo" | "video" | "picture").then_some(found.id);
         let mut line = Self { title: title.clone(), note: note.join(" · "), picture, ..Self::default() };
         // The words are often only the title once more.
         let is_worth_it = !found.text.is_empty() && (found.source != "home" || says_more(found));
         if *title != found.text && is_worth_it {
-            (line.text, line.marks) = plain(&found.text, &found.marks);
+            let (text, marks) = match found.source.as_str() {
+                "home" => noted(&found.text, &found.marks),
+                _ => (found.text.clone(), found.marks.clone()),
+            };
+            (line.text, line.marks) = plain(&text, &marks);
         }
         line
     }
@@ -105,6 +152,43 @@ fn says_more(found: &Found) -> bool {
     let shown = format!("{} {}", found.title, found.within).to_lowercase();
     let word = |(from, to): &(u32, u32)| found.text.get(*from as usize..*to as usize);
     found.marks.iter().filter_map(word).any(|word| !shown.contains(&word.to_lowercase()))
+}
+
+/// What the database says about something, for people: only what has a word that somebody looks for, and `Location: Oslo`
+/// for `location: Oslo`. What says itself what it is does without the name of its column.
+fn noted(text: &str, marks: &[(u32, u32)]) -> (String, Vec<(u32, u32)>) {
+    const BETWEEN: &str = " · ";
+    const CLEAR: [&str; 4] = ["kind", "what", "type", "state"];
+    let (mut shown, mut moved) = (String::new(), Vec::new());
+    let mut start = 0;
+    for part in text.split(BETWEEN) {
+        let inside = |(from, to): &&(u32, u32)| *from as usize >= start && *to as usize <= start + part.len();
+        let marked: Vec<_> = marks.iter().filter(inside).collect();
+        if !marked.is_empty() {
+            let is_name = |name: &str| {
+                name.starts_with(char::is_lowercase)
+                    && name.chars().all(|letter| letter.is_alphabetic() || letter == ' ')
+            };
+            let name = part.split_once(": ").map(|(name, _)| name).filter(|name| is_name(name)).unwrap_or_default();
+            // Where the value begins, before and now.
+            let old = if name.is_empty() { 0 } else { name.len() + 2 };
+            if !shown.is_empty() {
+                shown.push_str(BETWEEN);
+            }
+            if !name.is_empty() && !CLEAR.contains(&name) {
+                shown.extend([&*kind_in_words(name), ": "]);
+            }
+            let to = shown.len();
+            shown.push_str(&part[old..]);
+            let values = marked.iter().filter(|(from, _)| *from as usize >= start + old);
+            moved.extend(values.map(|(from, end)| {
+                let place = |at: u32| (at as usize - start - old + to) as u32;
+                (place(*from), place(*end))
+            }));
+        }
+        start += part.len() + BETWEEN.len();
+    }
+    (shown, moved)
 }
 
 /// The text without the signs of Markdown, and where the marks are in it then.
@@ -130,6 +214,13 @@ pub fn plain(text: &str, marks: &[(u32, u32)]) -> (String, Vec<Range<usize>>) {
     };
     let marks = marks.iter().filter_map(moved).collect();
     (plain, marks)
+}
+
+/// When it is, or when somebody wrote or changed it last.
+pub fn when(found: &Found, now: &ZonedDateTime, region: &Region) -> Option<String> {
+    // What the database keeps can be a day that is still to come, such as the one that a task is due.
+    let is_planned = found.kind == "event" || found.source == "home";
+    found.at.map(|at| if is_planned { on(at, now, region) } else { region.ago(at, now) })
 }
 
 /// Such as `Fri 14 Feb 2027, 18:00`. The year is only there if it is another one, and the time if there is one.
@@ -160,21 +251,9 @@ pub fn names_photos(words: &str) -> bool {
     words.split_whitespace().any(|word| PHOTOS.iter().any(|photo| word.starts_with(photo)))
 }
 
-/// How well a name fits what somebody typed, in small letters. The best is the least: it begins with that, has it
-/// somewhere, or has all of the words in another order.
-pub fn fits(name: &str, typed: &str) -> Option<u8> {
-    let name = name.to_lowercase();
-    let begins = |word: &str| name.split(|c: char| !c.is_alphanumeric()).any(|known| known.starts_with(word));
-    match name.find(typed) {
-        Some(0) => Some(0),
-        Some(_) => Some(1),
-        None => typed.split_whitespace().all(begins).then_some(2),
-    }
-}
-
 /// Whether somebody asks something, also without a question mark. The words are those of the languages that the hub reads
 /// dates in, because only there "What's on on Friday" could pass for something to add.
-fn is_question(words: &str) -> bool {
+pub(crate) fn is_question(words: &str) -> bool {
     const BEGIN: [&str; 27] = [
         "what", "when", "where", "who", "why", "how", "which", "is", "are", "do", "does", "did", "find", "search",
         "hva", "når", "hvor", "hvem", "hvorfor", "hvordan", "hvilken", "hvilke", "hvilket", "er", "har", "finn", "søk",
@@ -243,6 +322,68 @@ mod tests {
     }
 
     #[test]
+    fn what_the_database_says_is_written_for_people() {
+        let text =
+            "kind: sensor · what: humidity · their name: Bath 2 · room: Bathroom · attends Leo Berg · 18:30: judo";
+        let noted = |word: &str| {
+            let from = text.find(word).unwrap() as u32;
+            let (shown, marks) = super::noted(text, &[(from, from + word.len() as u32)]);
+            let marked: Vec<_> = marks.iter().map(|(from, to)| &shown[*from as usize..*to as usize]).collect();
+            assert!(marked == [word] || marked.is_empty(), "{marked:?}");
+            shown
+        };
+        assert_eq!(noted("humidity"), "humidity");
+        assert_eq!(noted("Bath 2"), "Their name: Bath 2");
+        assert_eq!(noted("Leo"), "attends Leo Berg");
+        assert_eq!(noted("judo"), "18:30: judo");
+        // Somebody typed the name of the column.
+        assert_eq!(noted("room"), "Room: Bathroom");
+    }
+
+    #[test]
+    fn a_day_that_something_is_due_is_only_a_day() {
+        let now: ZonedDateTime = "2026-12-27T10:00[Europe/Oslo]".parse().unwrap();
+        let when = |source: &str, at: &str| {
+            let at = at.parse::<ZonedDateTime>().unwrap().timestamp();
+            let found = json!({
+                "source": source, "id": Uuid::nil(), "kind": "to_dos", "title": "Paint", "at": at, "score": 1.0,
+            });
+            super::when(&serde_json::from_value(found).unwrap(), &now, &Region::from_locale("nb-NO")).unwrap()
+        };
+        assert_eq!(when("home", "2026-12-26T00:00[Europe/Oslo]"), "Sat 26 Dec");
+        assert_eq!(when("home", "2027-01-12T00:00[Europe/Oslo]"), "Tue 12 Jan 2027");
+        assert_eq!(when("home", "2026-12-28T09:00[Europe/Oslo]"), "Mon 28 Dec, 09:00");
+        assert_eq!(when("files", "2026-12-26T09:00[Europe/Oslo]"), "yesterday at 09:00");
+    }
+
+    #[test]
+    fn a_person_comes_first_when_somebody_types_their_name() {
+        let found = |kind: &str, title: &str, score: f32| {
+            let id = Uuid::from_u128(title.len() as u128);
+            let found = json!({ "source": "home", "id": id, "kind": kind, "title": title, "score": score });
+            serde_json::from_value::<Found>(found).unwrap()
+        };
+        let rose = found("person", "Rose Hill", 0.5);
+        // The hub finds them where everyone can see them, and once more in what only some can.
+        let twice = [rose.clone(), rose.clone()];
+        let finds = [found("event", "Dinner with Rose", 0.95), found("album", "Roses", 0.8), rose.clone(), rose];
+        let order = |typed: &str| {
+            let all = in_order(&finds, &[], &twice, &Typed::new(typed));
+            all.iter().map(|(_, found)| found.title.as_str()).collect::<Vec<_>>().join(", ")
+        };
+        for typed in ["rose", "Rose Hill"] {
+            assert_eq!(order(typed), "Rose Hill, Dinner with Rose, Roses", "{typed}");
+        }
+        assert_eq!(order("dinner with rose"), "Dinner with Rose, Rose Hill, Roses");
+        assert_eq!(order("roses"), "Dinner with Rose, Roses, Rose Hill");
+        // Somebody typed “mum's birthday”.
+        let by_name = [found("event", "Rose's birthday", 0.9), finds[1].clone()];
+        let all = in_order(&finds, &by_name, &twice, &Typed::new("Rose birthday"));
+        let all: Vec<_> = all.iter().map(|(_, found)| found.title.as_str()).collect();
+        assert_eq!(all, ["Dinner with Rose", "Rose's birthday", "Rose Hill", "Roses"]);
+    }
+
+    #[test]
     fn the_signs_of_markdown_are_left_out() {
         let text = "… - To fill up the **boiler**, open the tap - *Blåser* # Ås";
         let at = |word: &str| text.find(word).map(|from| (from as u32, (from + word.len()) as u32)).unwrap();
@@ -273,15 +414,6 @@ mod tests {
         for words in ["leo", "phone", "imagine"] {
             assert!(!names_photos(words), "{words}");
         }
-    }
-
-    #[test]
-    fn what_begins_with_the_words_comes_first() {
-        let fits = |typed| ["New meeting", "Merge all windows", "Start a new meeting"].map(|name| fits(name, typed));
-        assert_eq!(fits("new meeting"), [Some(0), None, Some(1)]);
-        assert_eq!(fits("meeting new"), [Some(2), None, Some(2)]);
-        assert_eq!(fits("me"), [Some(1), Some(0), Some(1)]);
-        assert_eq!(fits("new meetings of today"), [None; 3]);
     }
 
     #[test]

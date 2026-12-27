@@ -10,10 +10,10 @@ use axum::{
         request::Parts,
     },
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{get, patch, post, put},
 };
 use hub_blobs::ByteStream;
-use hub_homes::{FromHome, Homes};
+use hub_homes::{FromHome, Homes, Outsider};
 use hub_protocol::{
     Album, Audience, Bytes, ChangeFile, ContactInPhotos, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace,
     Found, HomePhotos, InPhotos, KeepPhoto, KeepsOrder, List, Location, MapArea, NewAlbum, NewFolder, NewTag,
@@ -67,7 +67,9 @@ pub fn router(gate: Gate, files: Files) -> Router {
         .route("/files/{id}/for-program", get(for_program))
         .route("/files/{id}/pages", get(pages))
         .route("/files/{id}/pages/{page}", get(page))
+        .route("/files/{id}/page-that-says", get(page_that_says))
         .route("/files/{id}/details", get(details))
+        .route("/files/{id}/versions/{version}/restore", post(restore_version))
         .route("/files/{id}/edit", put(edit))
         .route("/files/{id}/tags", get(tags).post(add_tag))
         .route("/files/{id}/tags/{tag}", axum::routing::delete(remove_tag))
@@ -75,7 +77,7 @@ pub fn router(gate: Gate, files: Files) -> Router {
         .route("/photos/people", get(people_in_photos))
         .route("/photos/contacts", get(contacts_in_photos))
         .route("/people/{id}/face", put(recognise).delete(forget_face))
-        .route("/folders", get(folders).post(create_folder))
+        .route("/folders", get(folders).post(create_folder).put(folder_called))
         .route("/photos", get(photos))
         .route("/photos/wall", get(wall))
         .route("/photos/map", get(photos_on_map))
@@ -186,6 +188,10 @@ async fn find_towns(As(files, me): As, Query(q): Query<TownQuery>) -> Reply<Vec<
     Ok(Json(files.find_towns(&me, &q.q, q.near).await?))
 }
 
+async fn restore_version(As(files, me): As, Path((id, version)): Path<(Uuid, Uuid)>) -> Reply<File> {
+    Ok(Json(files.restore_version(&me, id, version).await?))
+}
+
 async fn details(As(files, me): As, Path(id): Path<Uuid>) -> Reply<FileDetails> {
     Ok(Json(files.details(&me, id).await?))
 }
@@ -215,6 +221,10 @@ async fn move_to_trash(
 
 async fn create_folder(As(files, me): As, body: Sent<NewFolder>) -> Reply<File> {
     Ok(Json(files.create_folder(&me, body?.0).await?))
+}
+
+async fn folder_called(As(files, me): As, body: Sent<NewFolder>) -> Reply<File> {
+    Ok(Json(files.folder_called(&me, body?.0).await?))
 }
 
 #[derive(Deserialize)]
@@ -478,6 +488,19 @@ async fn pages(As(files, me): As, Path(id): Path<Uuid>) -> Result<Json<Vec<(u32,
     Ok(Json(files.pages(&me, id).await?))
 }
 
+#[derive(Deserialize)]
+struct SomeWords {
+    words: String,
+}
+
+async fn page_that_says(
+    As(files, me): As,
+    Path(id): Path<Uuid>,
+    Query(SomeWords { words }): Query<SomeWords>,
+) -> Result<Json<Option<u32>>, ApiError> {
+    Ok(Json(files.page_that_says(&me, id, &words).await?))
+}
+
 async fn page(As(files, me): As, Path((id, page)): Path<(Uuid, u32)>) -> Result<Response, ApiError> {
     /// Sharp enough for a whole window.
     const SIDE: u32 = 2000;
@@ -503,18 +526,29 @@ fn jpeg(body: impl Into<Body>) -> Response {
 pub fn between_homes(files: Files, homes: Homes) -> Router {
     Router::new()
         .route("/albums", get(lent))
-        .route("/lent/{thing}", get(lent_photos))
         .route("/lent/{thing}/folders", post(lent_folder))
-        .route("/lent/{thing}/files/{file}", get(lent_file).patch(lent_change).delete(lent_remove))
-        .route("/lent/{thing}/files/{file}/inside", get(lent_inside))
-        .route("/lent/{thing}/files/{file}/content", get(lent_content))
-        .route("/lent/{thing}/files/{file}/motion", get(lent_motion))
-        .route("/lent/{thing}/files/{file}/preview/{size}", get(lent_preview))
+        .route("/lent/{thing}/files/{file}", patch(lent_change).delete(lent_remove))
+        .merge(to_look_at())
         .merge(hub_talk::between_homes::<Files, BetweenHomesState>(ALBUMS))
         .layer(DefaultBodyLimit::max(64 * 1024))
         // As large as it takes. What was announced is the limit.
         .route("/lent/{thing}/files", post(lent_upload).layer(DefaultBodyLimit::disable()))
         .with_state(BetweenHomesState { files, homes })
+}
+
+/// What a browser with a link can ask for. It gets to one album, folder or file, and only looks at it.
+pub fn for_links(files: Files, homes: Homes) -> Router {
+    to_look_at().with_state(BetweenHomesState { files, homes })
+}
+
+fn to_look_at() -> Router<BetweenHomesState> {
+    Router::new()
+        .route("/lent/{thing}", get(lent_photos))
+        .route("/lent/{thing}/files/{file}", get(lent_file))
+        .route("/lent/{thing}/files/{file}/inside", get(lent_inside))
+        .route("/lent/{thing}/files/{file}/content", get(lent_content))
+        .route("/lent/{thing}/files/{file}/motion", get(lent_motion))
+        .route("/lent/{thing}/files/{file}/preview/{size}", get(lent_preview))
 }
 
 async fn lent(State(files): State<Files>, home: FromHome) -> Reply<List<Lent>> {
@@ -523,29 +557,29 @@ async fn lent(State(files): State<Files>, home: FromHome) -> Reply<List<Lent>> {
 
 async fn lent_photos(
     State(files): State<Files>,
-    home: FromHome,
+    who: Outsider,
     Path(album): Path<Uuid>,
     Query(q): Query<AfterQuery>,
 ) -> Reply<List<LentPhoto>> {
-    Ok(Json(files.lent_photos(home.id, album, q.after).await?))
+    Ok(Json(files.lent_photos(who, album, q.after).await?))
 }
 
 async fn lent_file(
     State(files): State<Files>,
-    home: FromHome,
+    who: Outsider,
     Path((thing, id)): Path<(Uuid, Uuid)>,
 ) -> Reply<LentPhoto> {
-    let (guest, item) = files.lent_file(home.id, thing, id).await?;
+    let (guest, item) = files.lent_file(who, thing, id).await?;
     Ok(Json(LentPhoto::new(item, &guest.viewer)))
 }
 
 async fn lent_inside(
     State(files): State<Files>,
-    home: FromHome,
+    who: Outsider,
     Path((thing, folder)): Path<(Uuid, Uuid)>,
     Query(q): Query<AfterQuery>,
 ) -> Reply<List<LentPhoto>> {
-    Ok(Json(files.lent_inside(home.id, thing, folder, q.after).await?))
+    Ok(Json(files.lent_inside(who, thing, folder, q.after).await?))
 }
 
 async fn lent_change(
@@ -594,11 +628,11 @@ async fn lent_upload(
 
 async fn lent_content(
     State(files): State<Files>,
-    home: FromHome,
+    who: Outsider,
     Path((thing, id)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let (guest, item) = files.lent_content(home.id, thing, id).await?;
+    let (guest, item) = files.lent_content(who, thing, id).await?;
     let is_picture = matches!(item.kind.as_str(), "photo" | "video");
     let size = item.len.unwrap_or_default() as u64;
     send(&item.mime, 0..size, &headers, async |range| match is_picture {
@@ -610,21 +644,21 @@ async fn lent_content(
 
 async fn lent_motion(
     State(files): State<Files>,
-    home: FromHome,
+    who: Outsider,
     Path((thing, id)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let (guest, _) = files.lent_content(home.id, thing, id).await?;
+    let (guest, _) = files.lent_content(who, thing, id).await?;
     let motion = files.motion(&guest.viewer, id).await?;
     send(&motion.mime, motion.within, &headers, |range| files.unplaced(&guest.viewer, motion.item, range)).await
 }
 
 async fn lent_preview(
     State(files): State<Files>,
-    home: FromHome,
+    who: Outsider,
     Path((thing, id, size)): Path<(Uuid, Uuid, PreviewSize)>,
 ) -> Result<Response, ApiError> {
-    let (guest, _) = files.lent_content(home.id, thing, id).await?;
+    let (guest, _) = files.lent_content(who, thing, id).await?;
     Ok(picture(files.preview(&guest.viewer, id, size).await?))
 }
 

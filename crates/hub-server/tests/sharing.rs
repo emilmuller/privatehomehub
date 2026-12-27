@@ -7,14 +7,13 @@ use std::time::Duration;
 use common::{
     TestHub,
     friends::{Friends, friends, until, upload},
-    hears, refusal,
+    hears, refusal, set_field,
 };
 use hub_client::{
     Error, Session,
     protocol::{
         Audience, ChangeFile, Destination, File, FileKind, NewAlbum, NewFolder, NewUpload, PreviewSize, ProblemCode,
-        Replaces, UploadState,
-        about::Fact,
+        Replaces, SameName, UploadState,
         activity::{By, Filter, Item as ActivityItem},
         calendar::*,
         homes::{ALBUMS, Access, FILES, OtherHome, Received, SCREENS},
@@ -75,7 +74,6 @@ fn event(calendar: Uuid, title: &str, day: Date) -> EventDetails {
         reminders: vec![45],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     }
 }
@@ -123,7 +121,14 @@ async fn change(session: &Session, id: Uuid, change: impl FnOnce(&mut EventDetai
     let event = session.event(id).await.unwrap();
     let mut details = event.details;
     change(&mut details);
-    let edit = EditEvent { version: event.version, scope: Scope::All, original: None, undo: None, details };
+    let edit = EditEvent {
+        version: event.version,
+        scope: Scope::All,
+        original: None,
+        undo: None,
+        details,
+        attachments: Default::default(),
+    };
     session.change_event(id, &edit).await.unwrap()
 }
 
@@ -376,7 +381,8 @@ async fn a_folder_of_one_home_is_open_to_another() {
     let (their_plans, their_photo) = (called(&files, "Plans"), called(&files, "placed.jpg"));
     assert_eq!((their_photo.place, their_photo.parent), (None, Some(theirs.id)));
     assert_eq!(&kari.content(called(&files, "keys.txt").id, 0..100).await.unwrap()[..], b"Under the red stone");
-    assert!(!kari.preview(their_photo.id, PreviewSize::Small).await.unwrap().is_empty());
+    // The other hub makes it while it goes on with something else.
+    until("the small version", || async { kari.preview(their_photo.id, PreviewSize::Small).await.ok() }).await;
     let deeper = holds(kari, Some(their_plans.id), &["map.txt"]).await;
     assert_eq!(&kari.content(deeper[0].id, 0..100).await.unwrap()[..], b"Left at the lake");
 
@@ -424,6 +430,7 @@ async fn a_folder_of_one_home_is_open_to_another() {
             replaces: Some(Replaces { file: file.id, content: was.into() }),
             history: None,
             unsorted: false,
+            same_name: SameName::Both,
         };
         let mut file = tempfile::tempfile().unwrap();
         std::io::Write::write_all(&mut file, content).unwrap();
@@ -657,10 +664,10 @@ async fn a_page_that_shows_more_waits_for_a_new_yes() {
         format!("{plain}, list(sql(['select id::text as name from cal' + 'endars']).map(p => p.name)), text('Hi')");
     build(hub, wish, &hidden).await;
     assert!(waits(&look().await));
-    // What was changed lately says what is in other tables.
+    // What was changed lately says what is in other tables, so no page can read it.
     build(hub, wish, &format!("{plain}, list(sql`select became::text as name from hub.changes`.map(c => c.name))"))
         .await;
-    assert!(waits(&look().await));
+    assert!(kari.screen(id, &Touch::default()).await.is_err());
     let caught =
         "(() => { try { sql(['select 1 / (count(*) - count(*)) from cal' + 'endars']); } catch { return 'No'; } })()";
     build(hub, wish, &format!("{plain}, {caught}")).await;
@@ -675,15 +682,7 @@ async fn details_about_people_never_leave_the_home() {
     let friends = friends().await;
     let Friends { hub, emil, kari, kari_home, .. } = &friends;
     let me = emil.me().await.unwrap().person.id;
-    let shoes = Fact {
-        id: Uuid::now_v7(),
-        audience: Audience::Home,
-        about: me,
-        name: "Shoe size".into(),
-        value: "44".into(),
-        category: String::new(),
-    };
-    emil.save_fact(&shoes).await.unwrap();
+    set_field(emil, me, Audience::Home, "Shoe size", "44").await;
     let wish = Uuid::now_v7();
     let item = wish.to_string();
     let plain = "list(things().map(t => t.name))";
@@ -694,7 +693,7 @@ async fn details_about_people_never_leave_the_home() {
     };
 
     // A page that shows them is for this home only, also if it is shared already.
-    let telling = format!("{plain}, list(sql`select value from facts`.map(f => f.value))");
+    let telling = format!("{plain}, list(sql`select shoe_size from people_details`.map(f => f.shoe_size))");
     build(hub, wish, &telling).await;
     refused(share().await);
     let sharing = emil.sharing(SCREENS, &item).await.unwrap();
@@ -704,7 +703,12 @@ async fn details_about_people_never_leave_the_home() {
     let id = gets(kari, "Wishes").await.id;
     let look = async || kari.screen(id, &Touch::default()).await.map(of_newer_home);
     assert_eq!(look().await.unwrap().parts.len(), 1);
-    build(hub, wish, &format!("{plain}, list(sql(['select value from fac' + 'ts']).map(f => f.value))")).await;
+    build(
+        hub,
+        wish,
+        &format!("{plain}, list(sql(['select shoe_size from people_det' + 'ails']).map(f => f.shoe_size))"),
+    )
+    .await;
     for _ in 0..2 {
         assert!(matches!(&look().await.unwrap().parts[..], [Part::Empty { button: None, .. }]));
         // Agreeing to it changes nothing.
@@ -717,10 +721,10 @@ async fn details_about_people_never_leave_the_home() {
         .await;
 
     // A calendar can be made of anything, too.
-    let view = "create view calendar_facts as
-        select f.id, e.name || ' ' || f.value as title, current_date as day from facts f join entities e using (id)";
-    sqlx::raw_sql(view).execute(&mut hub.home().await).await.unwrap();
-    let content = CalendarContent::Live { view: "calendar_facts".into() };
+    let view = "create view calendar_sizes as
+        select id, name || ' ' || shoe_size as title, current_date as day from people_details join entities using (id)";
+    hub.assists(None, view).await;
+    let content = CalendarContent::Live { view: "calendar_sizes".into() };
     let live = fill_calendar(emil, "Details", Audience::Home, content).await;
     let content = CalendarContent::Combined { calendars: vec![live.id] };
     let both = fill_calendar(emil, "Everything", Audience::Home, content).await;

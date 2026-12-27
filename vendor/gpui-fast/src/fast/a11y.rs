@@ -446,7 +446,8 @@ fn replay(window: &mut Window, source: &Source, delta: Point<Pixels>) {
             }
             Op::Focusable(node, focus) => {
                 window.a11y.set_focusable(node, focus);
-                if focus.is_focused(window) {
+                // Not a read of the view around it, as asking the handle would be.
+                if window.focus == Some(focus) {
                     window.a11y.set_focus(node);
                 }
             }

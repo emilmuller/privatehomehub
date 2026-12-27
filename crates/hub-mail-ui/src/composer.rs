@@ -20,9 +20,10 @@ use hub_client::{
         mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, Mailbox, ReplyIdea, SendDraft, Wish},
     },
 };
+use hub_files_ui::{AttachFrom, attach_menu, choose_to_attach};
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Notice, Picked, StyledText, Tone, high, menu,
-    progress_ring, shortcut, smooth,
+    ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Menu, Notice, Picked, Reachable, StyledText,
+    Tone, high, menu, progress_ring, shortcut, smooth,
 };
 use hub_views::mail;
 use jiff::Timestamp;
@@ -468,6 +469,25 @@ impl Composer {
 
     // Files
 
+    fn attach_button(&self, cx: &mut Context<Self>) -> Menu {
+        let this = cx.weak_entity();
+        let attach = Button::icon_only("attach-button", Icon::Attach, "Attach photos or files");
+        attach_menu("attach", attach, Anchor::BottomLeft, move |from, window, cx| {
+            let _ = this.update(cx, |this, cx| match from {
+                AttachFrom::Photos => this.choose_photos(window, cx),
+                AttachFrom::ThisComputer => this.choose_files(window, cx),
+            });
+        })
+    }
+
+    fn choose_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let take = move |files: &DraggedFiles, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.drop_from_hub(files, cx));
+        };
+        choose_to_attach(take, window, cx);
+    }
+
     fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = ask_files("Attach files", None, window);
         cx.spawn(async move |this, cx| {
@@ -776,6 +796,7 @@ impl Composer {
                 .p(px(4.))
                 .hover(|this| this.bg(c.subtle_pressed))
                 .child(Icon::Close.size(px(10.)))
+                .reachable(cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.remove_file(index, cx)));
             chip()
                 .child(FileIcon::of(&file.name).size(px(18.)))
@@ -855,10 +876,7 @@ impl Render for Composer {
                         cx.notify();
                     })),
             )
-            .child(
-                Button::icon_only("attach", Icon::Attach, "Attach files")
-                    .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
-            )
+            .child(self.attach_button(cx))
             .child(self.templates_button(cx))
             .child(self.remind_button(cx))
             .child(
@@ -880,10 +898,15 @@ impl Render for Composer {
                     .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
             );
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
+        // Where it has a page to itself. A click there goes on writing as well.
+        let rest = div().id("rest").flex_grow(1.).cursor_text().on_click(cx.listener(|this, _, window, cx| {
+            this.text.update(cx, |text, cx| text.focus(window, cx));
+        }));
         div()
             .id("composer")
             .flex()
             .flex_col()
+            .flex_grow(1.)
             .gap(px(12.))
             .w_full()
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
@@ -894,6 +917,7 @@ impl Render for Composer {
             .children(self.helper(cx))
             .child(self.with_format_keys(text, cx))
             .child(smooth("signature").in_gap(px(12.)).children(self.signature(cx)))
+            .child(rest.mt(px(-12.)))
             .child(smooth("original").in_gap(px(12.)).children(self.original(cx)))
             .child(smooth("left-out").in_gap(px(12.)).children(self.left_out(cx)))
             .child(smooth("styled").in_gap(px(12.)).children(styled))

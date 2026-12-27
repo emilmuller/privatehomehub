@@ -117,8 +117,8 @@ impl Live {
             | Act::Ask(_)
             | Act::Screen(_)
             | Act::Link(_)
-            | Act::LinkOf { .. }
             | Act::Open(_)
+            | Act::Copy(_)
             | Act::Share { .. } => true,
         }
     }

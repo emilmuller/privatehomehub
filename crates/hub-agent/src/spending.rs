@@ -177,9 +177,15 @@ pub fn what_for(job: &str) -> AiUse {
         "task" | "whether it waits for this" | "whether it has to happen by itself" => AiUse::Tasks,
         "idea" | "search for an idea" | "whether there is something to do" => AiUse::Suggestions,
         "tidying" | "folders of pages" | "what is worth keeping" | "whether it was said" => AiUse::Wiki,
-        "part of the hub" | "few words" | "whether an email says too much" | "what to do about it" => AiUse::Reading,
+        "whether a document is worth reading"
+        | "what a document says"
+        | "part of the hub"
+        | "few words"
+        | "whether an email says too much"
+        | "what to do about it" => AiUse::Reading,
         "photos" => AiUse::Photos,
         "title"
+        | "what a page needs to know"
         | "whether it was done"
         | "whether it was requested before"
         | "whether they want to share it"

@@ -9,7 +9,7 @@ use hub_client::{
         AiChoice, AiInChat, AiUse, AiUseNow, AiUses, ChooseForUse, ConversationChange, MODELS, ScheduleChange,
     },
 };
-use hub_ui::{Button, Icon, Kind, Picked, Tools, menu};
+use hub_ui::{Button, Icon, Kind, Picked, Shown, Tools, menu};
 use hub_views::models::{
     picker::{OWN, Offer, Own, Pick, Picker, Place, about_chat},
     sources::OWN_COMPUTER,
@@ -42,7 +42,8 @@ pub fn icon_of_model(model: &AiChoice) -> Icon {
     if is_near { Icon::Home } else { Icon::Cloud }
 }
 
-/// Small and quiet. For the tools of a page, or with [`ModelPicker::in_row`] for the end of a row.
+/// Small and quiet, for the tools of a page. At the end of a row it looks like every other choice there, with
+/// [`ModelPicker::in_row`].
 pub struct ModelPicker {
     place: Place,
     /// What the assistant does there.
@@ -55,10 +56,18 @@ pub struct ModelPicker {
     chat: Loaded<AiInChat>,
     /// Shown at once, until the hub has answered.
     picked: Option<Pick>,
-    in_row: bool,
+    stands: Stands,
     /// The corner of the button that the menu begins at.
     corner: Anchor,
     is_small: bool,
+}
+
+/// Where it is, which decides what it looks like.
+#[derive(Clone, Copy, PartialEq)]
+enum Stands {
+    InToolbar,
+    InRow,
+    Alone,
 }
 
 /// What the hub says after a choice.
@@ -90,20 +99,25 @@ impl ModelPicker {
             models,
             chat: Loaded::Loading,
             picked: None,
-            in_row: false,
+            stands: Stands::InToolbar,
             corner: Anchor::TopRight,
             is_small: false,
         }
     }
 
-    pub fn in_row(mut self) -> Self {
-        self.in_row = true;
-        self
+    /// For the end of a row that says what the model does.
+    pub fn in_row(self) -> Self {
+        Self { stands: Stands::InRow, ..self }
+    }
+
+    /// Where no toolbar is around it.
+    pub fn alone(self) -> Self {
+        Self { stands: Stands::Alone, ..self }
     }
 
     /// The same for the beginning of a line of text, as low as that.
     pub fn first_in_line(self) -> Self {
-        Self { corner: Anchor::TopLeft, ..self.in_row() }
+        Self { corner: Anchor::TopLeft, ..self.alone() }
     }
 
     /// Only the icon, where there is little room. The name of the model shows when somebody points at it.
@@ -231,12 +245,12 @@ impl Render for ModelPicker {
         };
         let trigger = if self.corner == Anchor::TopLeft { trigger.small() } else { trigger };
         if picker.offers.is_empty() {
-            return if self.in_row {
-                trigger.into_any_element()
-            } else {
-                Tools::new().tool(trigger).into_any_element()
+            return match self.stands {
+                Stands::InToolbar => Tools::new().tool(trigger).into_any_element(),
+                Stands::InRow | Stands::Alone => trigger.into_any_element(),
             };
         }
+        let shown = Shown::new("model", "Model", picker.label()).explained(picker.hint.clone());
         let options = picker.offers.iter().enumerate().map(|(index, offer)| option(offer, index)).collect();
         let picks: Vec<Pick> = picker.offers.into_iter().map(|offer| offer.pick).collect();
         let this = cx.weak_entity();
@@ -245,7 +259,12 @@ impl Render for ModelPicker {
                 let _ = this.update(cx, |this, cx| this.choose(pick, cx));
             }
         };
-        let menu = menu("models", trigger.opens_menu(), self.corner, options, pick);
-        if self.in_row { menu.into_any_element() } else { Tools::new().tool(menu).into_any_element() }
+        match self.stands {
+            Stands::InRow => menu("models", shown, self.corner, options, pick).into_any_element(),
+            Stands::Alone => menu("models", trigger.opens_menu(), self.corner, options, pick).into_any_element(),
+            Stands::InToolbar => {
+                Tools::new().tool(menu("models", trigger.opens_menu(), self.corner, options, pick)).into_any_element()
+            }
+        }
     }
 }

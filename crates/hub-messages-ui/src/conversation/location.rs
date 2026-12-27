@@ -69,7 +69,7 @@ impl Conversation {
         let now = ZonedDateTime::now();
         let whose: SharedString = match message.is_mine {
             true => "Your live location".into(),
-            false => format!("{}’s live location", first_name(&message.name)).into(),
+            false => format!("{}'s live location", first_name(&message.name)).into(),
         };
         let words = |title: SharedString, more: SharedString| {
             div()

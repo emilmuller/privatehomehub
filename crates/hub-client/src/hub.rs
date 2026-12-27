@@ -1,5 +1,6 @@
 use std::{net::IpAddr, sync::Arc, time::Duration};
 
+#[cfg(not(target_family = "wasm"))]
 use hub_away::Flow;
 use hub_crypto::{
     account::AccountKey,
@@ -18,6 +19,7 @@ use tokio::sync::watch;
 
 use crate::{
     Error, SavedSession, Session,
+    password::is_strong,
     phone::device_name,
     road::{Road, Whereabouts, key_at},
 };
@@ -49,6 +51,22 @@ pub struct SignUp {
     pub password: String,
     /// Name for the hub, when setting it up.
     pub hub_name: Option<String>,
+}
+
+/// What somebody already has when they choose a password with a link.
+pub(crate) struct Registering {
+    pub device_key: DeviceKey,
+    /// The one that a recovery code has opened.
+    pub account_key: Option<AccountKey>,
+    /// See [`Session::choose_code`].
+    pub code: Option<Bytes>,
+    pub sign_out_others: bool,
+}
+
+impl Registering {
+    pub fn new(device_key: DeviceKey) -> Self {
+        Self { device_key, account_key: None, code: None, sign_out_others: false }
+    }
 }
 
 impl Hub {
@@ -102,6 +120,7 @@ impl Hub {
     }
 
     /// Packets that may get lost, to the hub and back, while this device is not at home.
+    #[cfg(not(target_family = "wasm"))]
     pub fn flow(&self, number: u64) -> Option<Flow> {
         self.road.flow(number)
     }
@@ -166,15 +185,21 @@ impl Hub {
 
     /// Creates an account with a link, or chooses a new password with a recovery link.
     pub async fn sign_up(&self, link: &HubLink, form: SignUp) -> Result<Session, Error> {
+        self.register(link, form, Registering::new(DeviceKey::generate())).await
+    }
+
+    pub(crate) async fn register(&self, link: &HubLink, form: SignUp, with: Registering) -> Result<Session, Error> {
         let password = form.password;
+        let is_strong = is_strong(&password, &[&form.username, &form.name]);
         let (registration, request) = Registration::start(&password).map_err(|_| Error::Protocol)?;
         let started: RegisterStarted = self
             .post("/auth/register/start", &RegisterStart { secret: link.secret.clone(), request: request.into() })
             .await?;
         let result = slow(move || registration.finish(&started.response.0)).await?;
 
-        let account_key = AccountKey::generate();
-        let device_key = DeviceKey::generate();
+        let keeps_account_key = with.account_key.is_some();
+        let account_key = with.account_key.unwrap_or_else(AccountKey::generate);
+        let device_key = with.device_key;
         let away_key = AwayKey::of_device(&device_key);
         let hub_name = form.hub_name.as_deref().and_then(|name| clean_name(name).ok());
         let request = RegisterFinish {
@@ -184,7 +209,10 @@ impl Hub {
             hub_name: form.hub_name,
             upload: result.upload.into(),
             wrapped_account_key: account_key.wrap(&result.export_key).into(),
+            is_strong,
             device: this_device(&device_key, &away_key),
+            keeps_account_key,
+            sign_out_others: with.sign_out_others,
         };
         let signed_in: SignedIn = self.post("/auth/register/finish", &request).await?;
         let mut hub = self.known_as(away_key).await?;
@@ -192,7 +220,7 @@ impl Hub {
         if let Some(name) = hub_name {
             (hub.info.name, hub.info.claimed) = (name, true);
         }
-        Ok(Session::new(hub, signed_in, device_key, account_key, None))
+        Ok(Session::new(hub, signed_in, device_key, account_key, with.code))
     }
 
     pub async fn sign_in(&self, username: &str, password: &str) -> Result<Session, Error> {
@@ -214,10 +242,11 @@ impl Hub {
         password: &str,
         code: Option<Bytes>,
     ) -> Result<Session, Error> {
+        let is_strong = is_strong(password, &[username]);
         let (login, request) = Login::start(password).map_err(|_| Error::Protocol)?;
         let request = login_start(username, request, &device_key);
         let started: LoginStarted = self.post("/auth/login/start", &request).await?;
-        let (signed_in, export_key) = self.finish(login, started, &device_key).await?;
+        let (signed_in, export_key) = self.finish(login, started, &device_key, Some(is_strong)).await?;
         let account_key =
             AccountKey::unwrap(&signed_in.wrapped_account_key.0, &export_key).map_err(|_| Error::Protocol)?;
         self.come_in(signed_in, device_key, account_key, code).await
@@ -229,10 +258,11 @@ impl Hub {
         let (login, request) = Login::start(code).map_err(|_| Error::Protocol)?;
         let request = login_start(saved.username(), request, &device_key);
         let CodeLoginStarted { login: started, left } = self.post("/auth/login/code", &request).await?;
-        let (signed_in, export_key) = self.finish(login, started, &device_key).await.map_err(|error| match error {
-            Error::WrongPassword => Error::WrongCode { left },
-            other => other,
-        })?;
+        let (signed_in, export_key) =
+            self.finish(login, started, &device_key, None).await.map_err(|error| match error {
+                Error::WrongPassword => Error::WrongCode { left },
+                other => other,
+            })?;
         let account_key = AccountKey::unwrap(&sealed.0, &export_key).map_err(|_| Error::NoCode)?;
         let session = self.come_in(signed_in, device_key, account_key, Some(sealed.clone())).await?;
         session.uses_passkey_of(saved);
@@ -244,11 +274,36 @@ impl Hub {
         login: Login,
         started: LoginStarted,
         device_key: &DeviceKey,
+        is_strong: Option<bool>,
     ) -> Result<(SignedIn, ExportKey), Error> {
+        let (finish, export_key) = self.prove(login, started, device_key, is_strong).await?;
+        Ok((self.post("/auth/login/finish", &finish).await?, export_key))
+    }
+
+    /// Only somebody who knows the password can say this.
+    async fn prove(
+        &self,
+        login: Login,
+        started: LoginStarted,
+        device_key: &DeviceKey,
+        is_strong: Option<bool>,
+    ) -> Result<(LoginFinish, ExportKey), Error> {
         let (hub, device) = (self.key(), device_key.public_key());
         let result = slow(move || login.finish(&started.response.0, &hub, &device)).await?;
-        let finish = LoginFinish { login_id: started.login_id, finalization: result.finalization.into() };
-        Ok((self.post("/auth/login/finish", &finish).await?, result.export_key))
+        let finish = LoginFinish { login_id: started.login_id, finalization: result.finalization.into(), is_strong };
+        Ok((finish, result.export_key))
+    }
+
+    /// The same for somebody who is signed in already.
+    pub(crate) async fn prove_password(
+        &self,
+        username: &str,
+        password: &str,
+        device_key: &DeviceKey,
+    ) -> Result<LoginFinish, Error> {
+        let (login, request) = Login::start(password).map_err(|_| Error::Protocol)?;
+        let started: LoginStarted = self.post("/auth/login/start", &login_start(username, request, device_key)).await?;
+        Ok(self.prove(login, started, device_key, None).await?.0)
     }
 
     pub(crate) async fn come_in(
@@ -258,7 +313,8 @@ impl Hub {
         account_key: AccountKey,
         code: Option<Bytes>,
     ) -> Result<Session, Error> {
-        let hub = self.known_as(AwayKey::of_device(&device_key)).await?;
+        let mut hub = self.known_as(AwayKey::of_device(&device_key)).await?;
+        hub.info = signed_in.me.hub.clone();
         Ok(Session::new(hub, signed_in, device_key, account_key, code))
     }
 

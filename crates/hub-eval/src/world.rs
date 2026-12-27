@@ -25,6 +25,7 @@ use hub_client::{
         wiki::{AppliesTo, SaveWikiPage},
     },
 };
+use hub_home::{Home, rooms::Kept};
 use hub_pretend_mail::{PretendMail, Skills};
 use hub_sealed::Theme;
 use hub_server::{Config, Hub};
@@ -36,7 +37,7 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection, postgres::PgConnectOptions};
 use tempfile::TempDir;
 use uuid::Uuid;
 
-use crate::model::Models;
+use crate::{model::Models, tasks::today};
 
 pub const TIME_ZONE: &str = "Europe/Oslo";
 
@@ -120,13 +121,15 @@ impl World {
             listen: "127.0.0.1:0".parse()?,
             addresses: vec![],
             relays: vec![],
-            guest_page: None,
             homes_only_here: true,
             between_homes: None,
             guests_only_here: true,
             unlisted: true,
             apps_listen: "127.0.0.1:0".parse()?,
             apps_addresses: vec![],
+            funnel: None,
+            any_password_in_browsers: false,
+            site: None,
             database_url: None,
             postgres_programs: Some(programs.into()),
             // Those for reading pictures and for the search are small, and shared by all hubs.
@@ -143,6 +146,7 @@ impl World {
             logo_service: Some("http://127.0.0.1:9".into()),
             sign_in_service: None,
             issue_service: None,
+            pretend_web: None,
             mail_service: Some(post.address().into()),
             // No question needs a map, and the real one is large.
             map: Some("http://127.0.0.1:9/no.pmtiles".into()),
@@ -287,6 +291,27 @@ impl World {
         let chat = self.chat().await?;
         let skill = self.skill.as_ref().map(|name| format!("Use the skill “{name}” for this.\n\n"));
         self.say(chat, &(skill.unwrap_or_default() + text)).await
+    }
+
+    /// Somebody else says something in one of their conversations. Whatever the AI asks stays without an answer.
+    pub async fn ask_as(&mut self, who: &Session, chat: Uuid, text: &str) -> anyhow::Result<String> {
+        let (ai, began) = (who.ai(), Instant::now());
+        let content = vec![Content::Text { text: text.into() }];
+        ai.send(chat, &NewMessage { content, time_zone: Some(TIME_ZONE.into()), ..NewMessage::default() }).await?;
+        loop {
+            let details = ai.conversation(chat).await?;
+            match details.conversation.state {
+                ConversationState::Idle | ConversationState::Waiting if details.queued.is_empty() => {
+                    self.waited += began.elapsed();
+                    self.did = actions(&details);
+                    return Ok(last_texts(&details).join("\n\n"));
+                }
+                ConversationState::Failed => {
+                    bail!("the AI gave up: {}", details.conversation.problem.unwrap_or_default())
+                }
+                _ => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
     }
 
     /// Says something and returns everything the AI writes until it is done.
@@ -476,8 +501,13 @@ impl World {
     }
 
     /// What was asked in all, in every way there is.
-    pub fn all_asked(&self) -> usize {
-        self.asked.len() + self.questions.len() + self.previews.len()
+    pub fn all_asked(&self) -> Vec<String> {
+        let allow = self.asked.iter().map(|what| format!("May it do this? {what}"));
+        let previews = self.previews.iter().map(|preview| {
+            let names: Vec<_> = preview.things.iter().map(|thing| &*thing.name).collect();
+            format!("Apply this? {}", names.join(", "))
+        });
+        allow.chain(self.questions.iter().cloned()).chain(previews).collect()
     }
 
     // Looking
@@ -520,11 +550,18 @@ impl World {
         const LONGEST: usize = 12_000;
         let shown: String = self.looks.iter().map(hub_screens::outline).collect();
         let programs = self.programs.join("\n\n").chars().take(LONGEST).collect::<String>();
+        let now = today()?.strftime("%A, %-d %B %Y, %H:%M");
         let questions_text: String =
             questions.iter().enumerate().map(|(index, (_, text))| format!("{}. {text}\n", index + 1)).collect();
         let prompt = format!(
-            "{about}\n\nThe assistant can answer with words, and with something to use right there: ready-made parts of the \
-             app, its own designs, and programs that run in the answer.\n\n<words>\n{answer}\n</words>\n\n<to_use>\n{}\n\
+            "It is {now}.\n\n{about}\n\nThe assistant can answer with words, and with something to use right there: \
+             ready-made parts of the app, its own designs, and programs that run in the answer. What somebody ticks, picks or \
+             fills in there stays, and the assistant knows it when they write again. In the code, `use(…)` does what the \
+             assistant can do as soon as somebody presses it, `copy(…)` puts a text on the clipboard, and `link(…)` opens a \
+             text message, a mail, a call or a page with everything filled in. `message_to(…)` is a message that they can \
+             still change, with buttons that open it as a text message or a mail, or copy it. Without a number they choose \
+             there who gets it. The assistant cannot send text messages by \
+             itself, and asks before it writes to others.\n\n<words>\n{answer}\n</words>\n\n<to_use>\n{}\n\
              </to_use>\n\n<its_code>\n{programs}\n</its_code>\n\nBefore that it did this:\n{}\n\nIf there are pictures, \
              they show its designs and how its programs begin, on the left on a computer in the light theme and on the right \
              on a phone in the dark theme. A dashed box stands for a ready-made part.\n\n{questions_text}\nBe strict: a yes \
@@ -615,41 +652,32 @@ impl World {
         );
     }
 
-    /// The home database, as the AI sees it.
-    pub async fn home(&self) -> anyhow::Result<PgConnection> {
-        self.connect("home").await
-    }
-
-    /// Runs statements in the home database.
+    /// Runs statements like the AI does, in what everyone at home shares.
     pub async fn in_home(&self, statements: &str) -> anyhow::Result<()> {
-        sqlx::raw_sql(AssertSqlSafe(statements.to_owned())).execute(&mut self.home().await?).await?;
-        Ok(())
+        runs(self.hub.home(), statements).await
     }
 
-    /// Runs statements in Emil's private database.
+    /// Runs statements in what is private to Emil.
     pub async fn in_private(&self, statements: &str) -> anyhow::Result<()> {
-        let private = self.hub.private_homes().open(self.emil.me().await?.user_id).await?;
-        let mut connection = private.home.connection().await?;
-        sqlx::raw_sql(AssertSqlSafe(statements.to_owned())).execute(&mut *connection).await?;
-        Ok(())
+        runs(&self.private(self.emil.me().await?.user_id).await?, statements).await
     }
 
-    /// Every table of the home database with its rows as JSON.
+    /// Every table that everyone at home shares, with its rows as JSON.
     pub async fn home_tables(&self) -> anyhow::Result<HashMap<String, Vec<Value>>> {
-        tables(&mut self.home().await?).await
+        tables(self.hub.home()).await
     }
 
     pub async fn private_tables(&self) -> anyhow::Result<HashMap<String, Vec<Value>>> {
-        let private = self.hub.private_homes().open(self.emil.me().await?.user_id).await?;
-        let mut connection = private.home.connection().await?;
-        tables(&mut connection).await
+        self.tables_of(self.emil.me().await?.user_id).await
     }
 
-    /// The same for what some of the people at home share.
-    pub async fn tables_of(&self, group: Uuid) -> anyhow::Result<HashMap<String, Vec<Value>>> {
-        let group = self.hub.private_homes().open(group).await?;
-        let mut connection = group.home.connection().await?;
-        tables(&mut connection).await
+    /// The same for what an account or some of the people at home have.
+    pub async fn tables_of(&self, whose: Uuid) -> anyhow::Result<HashMap<String, Vec<Value>>> {
+        tables(&self.private(whose).await?).await
+    }
+
+    async fn private(&self, whose: Uuid) -> anyhow::Result<Home> {
+        Ok(self.hub.private_homes().open(whose).await?.home)
     }
 
     /// Whether some row in the home database has this text, whatever its case.
@@ -758,7 +786,6 @@ impl World {
     async fn connect(&self, database: &str) -> anyhow::Result<PgConnection> {
         // The roles of those that everyone shares have names of their own.
         let role = match database {
-            "home" => "hub_ai",
             "wiki" => "hub_wiki",
             _ => database,
         };
@@ -772,16 +799,7 @@ impl World {
             .username(role)
             .password(&password)
             .database(database);
-        // Nobody can connect for the moment in which a restore point is made.
-        for _ in 0..200 {
-            match PgConnection::connect_with(&options).await {
-                Err(sqlx::Error::Database(error)) if error.code().as_deref() == Some("55000") => {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-                other => return Ok(other?),
-            }
-        }
-        bail!("the database {database} stays closed")
+        Ok(PgConnection::connect_with(&options).await?)
     }
 }
 
@@ -848,10 +866,24 @@ fn actions(details: &ConversationDetails) -> Vec<String> {
     calls.map(|(name, input)| format!("- {name} {}", input.chars().take(4000).collect::<String>())).collect()
 }
 
-async fn tables(connection: &mut PgConnection) -> anyhow::Result<HashMap<String, Vec<Value>>> {
+async fn runs(home: &Home, statements: &str) -> anyhow::Result<()> {
+    let room = home.room().await?;
+    let mut connection = room.connection().await?;
+    let mut tx = connection.begin().await?;
+    let begun = room.begins(&mut tx).await?;
+    sqlx::raw_sql(AssertSqlSafe(statements.to_owned())).execute(&mut *tx).await?;
+    match room.keeps(tx, begun).await? {
+        Kept::Yes => Ok(()),
+        _ => bail!("somebody else was first"),
+    }
+}
+
+/// Every table that the AI sees there.
+async fn tables(home: &Home) -> anyhow::Result<HashMap<String, Vec<Value>>> {
+    let room = home.room().await?;
+    let mut connection = room.connection().await?;
     let names = sqlx::query_scalar::<_, String>(
-        "select format('%I.%I', schemaname, tablename) from pg_tables
-         where schemaname not in ('pg_catalog', 'information_schema') and tablename not like '%migrations%'",
+        "select format('%I.%I', schemaname, tablename) from pg_tables where schemaname = 'public'",
     );
     let mut all = HashMap::new();
     for name in names.fetch_all(&mut *connection).await? {

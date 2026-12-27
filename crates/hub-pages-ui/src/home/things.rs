@@ -50,7 +50,7 @@ impl Home {
             cx.new(|cx| Face::new(kind.clone(), room, cx).on_home(show_notices))
         };
         let face = self.faces.entry(kind.clone()).or_insert_with(make).clone();
-        face.update(cx, |face, cx| face.fit(room, cx));
+        face.aside(cx, |face, cx| face.fit(room, cx));
         face
     }
 

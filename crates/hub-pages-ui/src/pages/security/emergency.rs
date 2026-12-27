@@ -1,7 +1,7 @@
 //! Whom somebody trusts with a copy of their things in an emergency, and who trusts them.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, WeakEntity, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, ElementId, Entity, SharedString, WeakEntity, Window, div, px};
 use hub_app::{
     Account, AskHub, Loaded, failure,
     words::{day, explain},
@@ -15,9 +15,11 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, Card, Choice, FormGroup, Icon, Notice, Picked, StyledText, Sure, Tone, close_dialog,
-    dialog_buttons, open_dialog, row, section_with, smooth,
+    dialog_buttons, in_order, open_dialog, row, section_with, smooth,
 };
 use uuid::Uuid;
+
+use crate::confirm::confirm_first;
 
 /// What is suggested: long enough to come back from a holiday.
 const USUAL: u16 = 14;
@@ -210,16 +212,18 @@ impl Render for Emergency {
                 let EmergencyAccess { contacts, chosen_by } = &known.access;
                 let mut rows = Vec::new();
                 for contact in contacts {
-                    rows.push(self.contact(known, contact, rows.is_empty(), cx));
+                    let row = self.contact(known, contact, rows.is_empty(), cx);
+                    rows.push((ElementId::from(("contact", contact.person.as_u64_pair().1)), row));
                 }
                 for by in chosen_by {
-                    rows.push(self.chosen_by(known, by, rows.is_empty(), cx));
+                    let row = self.chosen_by(known, by, rows.is_empty(), cx);
+                    rows.push((ElementId::from(("chosen-by", by.person.as_u64_pair().1)), row));
                 }
                 match rows.is_empty() {
                     true => Card::new().child(
                         div().text_body(&style).text_color(style.colors.text_secondary).child("No emergency contacts"),
                     ),
-                    false => Card::new().flush().children(rows),
+                    false => Card::new().flush().child(in_order("contacts", px(0.), rows)),
                 }
                 .into_any_element()
             }
@@ -232,13 +236,11 @@ impl Render for Emergency {
             let this = cx.weak_entity();
             Button::new("add-contact", "Add contact").icon(Icon::Add).on_click(move |_, window, cx| {
                 let (this, others) = (this.clone(), others.clone());
-                open_dialog(
-                    "Add emergency contact",
-                    px(440.),
-                    move |_, cx| cx.new(|_| Add::new(this, others)),
-                    window,
-                    cx,
-                );
+                let add = move |_: &mut Window, cx: &mut App| cx.new(|_| Add::new(this, others));
+                let open = move |window: &mut Window, cx: &mut App| {
+                    open_dialog("Add emergency contact", px(440.), add, window, cx);
+                };
+                confirm_first("add an emergency contact", open, window, cx);
             })
         });
         let words = "Choose someone who can export your private data if something happens to you.";

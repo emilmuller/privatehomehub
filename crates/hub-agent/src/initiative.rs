@@ -32,10 +32,12 @@ use uuid::Uuid;
 use crate::{
     account::{Account, WorksFor},
     backs,
-    books::{Books, NewLetter, Origin, from_word},
+    books::{Books, NewLetter, Origin, Talk, from_word},
     chat, clock, handling, ideas, knowledge,
+    named_days::{self, Text},
     questions::QUESTIONS,
-    tasks, timer, tools,
+    tasks, timer,
+    tools::{self, ComingUp},
     written::{self, Heard},
 };
 
@@ -132,8 +134,8 @@ It has to be something that
 - they would be glad to find done a moment later. What is missing or used up belongs on the list where they keep such \
 things, and what has to be done, by nobody in particular, on their list of chores or tasks. A day or a time that they name \
 belongs in the calendar, with a reminder if they want to be reminded. What has changed, such as the time of an appointment, \
-is corrected where it stands. The number or the address of someone they need \
-belongs in their contacts, a birthday or a size with the person whose it is. A question for everyone that the hub or the web \
+is corrected where it stands. The number or the address of someone they need, or of an \
+organization such as a plumber or a school, belongs in their contacts, a birthday or a size with the person whose it is. A question for everyone that the hub or the web \
 can answer has an answer. These are examples. Think of what it means for the people in this home, and of everything that the \
 hub keeps for them,
 - the assistant can do with what it has,
@@ -165,9 +167,10 @@ nothing that is private.";
 /// Small things only count when it can simply do them.
 const SMALL_THINGS: &str = "\
 The assistant may do what can be undone without asking, and tells them afterwards. So something small counts too, if \
-they would obviously want it: what is missing, forgotten or clearly wrong in what they keep track of, a list that \
-someone needs tomorrow, or what cannot be done on its day because of something else and could as well be done on another \
-one. Leave alone what they do as they like it, and what they may have left out on purpose.
+they would obviously want it: what is missing, forgotten or clearly wrong in what they keep track of, such as a day that \
+stands in a note, a post or a letter and not in the calendar, a list that someone needs tomorrow, or what cannot be done on \
+its day because of something else and could as well be done on another one. Leave alone what they do as they like it, and \
+what they may have left out on purpose.
 ";
 
 const ONLY_THEIRS: &str = "\
@@ -189,7 +192,14 @@ is closed or a deadline that is nearer than it seems changes what is best.
 
 {ends}";
 
-const ONLY_LOOKS: &str = "You can read everything, but change nothing and write to nobody.";
+const ONLY_LOOKS: &str = "\
+Until someone says yes, you can read everything, but change nothing and write to nobody. That is no reason to give up: \
+what you would do goes on a button, with suggest.";
+
+/// The tools for it only come with the yes, so nothing else tells the AI that it can offer this.
+const ONCE_WANTED: &str = "\
+As soon as someone presses the button of a suggestion, you go on here and carry out your plan. You then get the tools for \
+all of this, so you can promise it, although you don't have them yet:";
 
 const MAY_ACT: &str = "\
 You may also act here, with the tools that you have. {limit} What {person} would obviously want, do right away and never \
@@ -212,9 +222,9 @@ You can also delete, move and replace what is there when it is clearly wrong or 
 have meant that way.";
 
 const ENDS_WITH_A_SUGGESTION: &str = "\
-If it is worth {person}'s time, finish with suggest: one thing they can have with one press, ready to be done. If it is \
-not, because it is settled, uncertain or trivial, finish with one short sentence about why. Nobody hears of it then, and \
-that is fine.";
+If it is worth {person}'s time, finish with suggest: one thing they can have with one press, ready to be done. Something \
+small is worth it if it saves them doing it themselves. If it is not, because it is settled, too uncertain or of no use to \
+anyone, finish with one short sentence about why. Nobody hears of it then, and that is fine.";
 
 const ENDS_WITH_A_REPORT: &str = "\
 When you have changed something, finish with report. When it takes a yes, finish with suggest: one thing they can have \
@@ -223,13 +233,17 @@ later. If it is none of that, because it is settled, uncertain or trivial, chang
 sentence about why. Nobody hears of it then, and that is fine.";
 
 /// What the AI has to know when it does something that nobody has asked for.
-pub fn instructions(account: &Account, person: &str) -> String {
+pub fn instructions(account: &Account, talk: &Talk, person: &str) -> String {
     let (may, ends) = match account.autonomy().acts() {
         false => (ONLY_LOOKS, ENDS_WITH_A_SUGGESTION),
         true => (MAY_ACT, ENDS_WITH_A_REPORT),
     };
     let limit = limits(|area| account.autonomy_in_some(area), areas(account));
-    let text = NOBODY_ASKED.replace("{may}", may).replace("{limit}", &limit).replace("{ends}", ends);
+    let may = match &tools::once_wanted(account, talk)[..] {
+        [] => may.to_owned(),
+        later => format!("{may}\n\n{ONCE_WANTED}\n- {}", later.join("\n- ")),
+    };
+    let text = NOBODY_ASKED.replace("{may}", &may).replace("{limit}", &limit).replace("{ends}", ends);
     // Nobody in particular has no place and no time.
     let text = if matches!(account.works_for, WorksFor::Home) { text.replace("{person}'s", "their") } else { text };
     text.replace("{person}", person)
@@ -441,7 +455,7 @@ pub async fn look_around(account: &Arc<Account>) -> anyhow::Result<bool> {
 
 async fn find_something(account: &Arc<Account>) -> anyhow::Result<bool> {
     let now = Timestamp::now();
-    let facts = facts(account, now).await?;
+    let facts = facts(account, now, None).await?;
     let line = account.line_for(AiUse::Suggestions).await?;
     let occasion = account.occasion("initiative", "Looked for something to help with").because(why(account.pace()));
     let job = "whether there is something to do";
@@ -475,7 +489,8 @@ pub async fn heard(account: &Arc<Account>, heard: &Heard) -> anyhow::Result<bool
         "" => String::new(),
         some => format!("What they want done with such things:\n{some}\n\n"),
     };
-    let facts = format!("{}\n{wishes}{written}\n\nDoes something follow from it?", facts(account, now).await?);
+    let facts = facts(account, now, Some(&heard.news().text)).await?;
+    let facts = format!("{facts}\n{wishes}{written}\n\nDoes something follow from it?");
     let line = account.line_for(AiUse::Suggestions).await?;
     let occasion =
         account.occasion("initiative", format!("Read a new {}", heard.called())).because(why(account.pace()));
@@ -520,8 +535,9 @@ fn lead(answer: &str) -> Option<&str> {
     (!is_nothing).then_some(answer)
 }
 
-/// Everything that can be a reason to do something, as whoever it is for may see it.
-async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
+/// Everything that can be a reason to do something, as whoever it is for may see it. `written` is what somebody has just
+/// written, if that is why it looks.
+async fn facts(account: &Account, now: Timestamp, written: Option<&str>) -> anyhow::Result<String> {
     let pool = &account.books.pool;
     let zone = clock::zone(&account.time_zone().await?);
     let today = zone.to_datetime(now).date();
@@ -545,13 +561,13 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
     // Somebody can have taken it back since.
     let seen = account.still_sees(news.iter().filter_map(|(.., thing)| *thing)).await;
     news.retain(|(.., thing)| thing.is_none_or(|thing| seen.contains(&thing)));
-    let news = news.iter().map(|(at, text, _)| {
+    let new_lines = news.iter().map(|(at, text, _)| {
         format!("- {}: {}\n", clock::written(at.to_jiff(), &zone), tools::cut(text, LONGEST_NEWS).replace('\n', "\n  "))
     });
 
     let (soon, later) = (today.checked_add(SOON.days())?, today.checked_add(LATER.days())?);
     let agenda = tools::coming_up(account, today, soon, later).await;
-    let [agenda, after] = agenda.unwrap_or_else(|problem| [problem.0, String::new()]);
+    let agenda = agenda.unwrap_or_else(|problem| ComingUp { soon: problem.0, ..Default::default() });
     let mut dates = Vec::new();
     let mut homes = match account.works_for {
         // There is only one for whoever works for everyone.
@@ -566,6 +582,19 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
         dates.extend(hub_index::ahead(home, (today, later), &zone, &["events"]).await?);
     }
     dates.sort_by_key(|date| date.on);
+
+    let mut texts: Vec<_> = written.map(|text| Text { about: text, text, known: vec![] }).into_iter().collect();
+    texts.extend(agenda.notes.iter().map(|(_, title, notes)| Text { about: title, text: notes, known: vec![] }));
+    for (_, text, thing) in &news {
+        let is_same = |date: &&Ahead| thing.is_some_and(|thing| date.thing.key.id == thing);
+        let known = dates.iter().filter(is_same).map(|date| date.on).collect();
+        // The notes of an event are among them already.
+        if !agenda.notes.iter().any(|(event, ..)| Some(*event) == *thing) {
+            texts.push(Text { about: text, text, known });
+        }
+    }
+    let named = agenda.on.as_ref().map(|on| named_days::beside_the_calendar(&texts, on, today, later));
+
     let dates = dates.iter().map(|Ahead { on, what, thing }| {
         let more = shortened(&thing.parts.iter().map(|part| part.text.as_str()).collect::<String>(), 200);
         format!("- {on} {what}: “{}” ({}). {more}\n", thing.title, thing.kind)
@@ -602,9 +631,12 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
         let lines = if lines.trim().is_empty() { "Nothing." } else { lines.trim() };
         text.push_str(&format!("\n## {title}\n{lines}\n"));
     };
-    section("What is new", news.collect());
-    section("What is on in the next four weeks", tools::cut(&agenda, LONGEST_AGENDA));
-    section("What is on in the months after that", tools::cut(&after, LONGEST_LATER));
+    section("What is new", new_lines.collect());
+    section("What is on in the next four weeks", tools::cut(&agenda.soon, LONGEST_AGENDA));
+    section("What is on in the months after that", tools::cut(&agenda.later, LONGEST_LATER));
+    if let Some(named) = named.filter(|named| !named.is_empty()) {
+        section("Texts that name days without anything in the calendar", tools::cut(&named, LONGEST_LATER));
+    }
     section("Dates in what they keep track of", tools::cut(&dates.collect::<String>(), LONGEST_LATER));
     section("What the hub tells them already", noticed.collect());
     section("What is planned already", planned.collect());

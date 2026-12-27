@@ -16,7 +16,7 @@ use crate::{
     choose::{floats, is_menu_open},
     focus::KeyboardFocus,
     in_front::foremost,
-    motion::{Appears, INSPECTOR, Moving, Opener, SIDEBAR, follow},
+    motion::{Appears, INSPECTOR, Moving, SIDEBAR, follow},
     page_bounds, page_width, side_width,
     style::wide,
 };
@@ -67,7 +67,7 @@ pub(crate) fn list_shown(window: &Window, cx: &App) -> f32 {
 
 fn show(is_shown: bool, window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
-    let mut shown = cx.default_global::<Shown>().0.get(&id).copied().unwrap_or(Moving::at_rest(1.));
+    let mut shown = cx.default_global::<Shown>().0.get(&id).cloned().unwrap_or(Moving::at_rest(1.));
     shown.send(if is_shown { 1. } else { 0. }, SIDEBAR, cx);
     cx.default_global::<Shown>().0.insert(id, shown);
     window.draw_changed();
@@ -266,7 +266,7 @@ pub fn with_list(content: Side, page: impl IntoElement, after: AfterClick, windo
             }
         })
         .child(content)
-        .pops_out_of(Opener::at(under), "list-opens");
+        .fades_out("list-opens");
     let list = at(beside, list.into_any_element()).snap_to_window_with_margin(px(AROUND));
     let both = div().child(at(rail, behind.into_any_element())).child(list);
     whole.child(page).child(foremost(both, 1))

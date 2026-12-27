@@ -30,6 +30,7 @@ fn day_of(what: &Suggested) -> Option<Date> {
     match what {
         Suggested::Event(details) => Some(details.when.start().date()),
         Suggested::Task(task) => task.due,
+        Suggested::Contact(_) => None,
     }
 }
 

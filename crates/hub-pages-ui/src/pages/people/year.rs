@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, FontWeight, Role, SharedString, Window, div, px, relative};
 use hub_app::{HomePeople, words::capital};
 use hub_client::Birthday;
-use hub_ui::{ActiveStyle, Avatar, CARD_EDGE, Card, StyledText, heading};
+use hub_ui::{ActiveStyle, Avatar, CARD_EDGE, Card, Reachable, StyledText, heading};
 use jiff::civil::{Date, date};
 use uuid::Uuid;
 
@@ -56,6 +56,7 @@ pub fn draw<Open: Fn(Uuid, &mut App) + Clone + 'static>(
                     .gap(px(3.))
                     .hover(|this| this.opacity(0.85))
                     .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+                    .reachable(cx)
                     .on_click(open)
                     .child(
                         div()

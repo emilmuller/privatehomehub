@@ -22,7 +22,7 @@ use crate::{
     account::Account,
     chat::Member,
     ideas, initiative,
-    minutes::Talking,
+    minutes::{self, Talking},
     to_dos,
     tools::{self, consent::plain},
 };
@@ -96,7 +96,7 @@ impl Agents {
     pub async fn heard(&self, heard: Heard) -> anyhow::Result<()> {
         // What it does not say any more is forgotten.
         let Wrote { id, text, .. } = heard.news();
-        self.0.shared.wikis.message_says(*id, text).await?;
+        let others = self.0.shared.wikis.message_says(*id, text).await?;
         if !self.is_ready() {
             return Ok(());
         }
@@ -110,9 +110,10 @@ impl Agents {
             return Ok(());
         }
         write_down(&keeper, &heard).await?;
+        minutes::look_again(&keeper, &others).await?;
         keeper.somebody_spoke.notify_one();
         if !heard.is_back {
-            tokio::spawn(async move {
+            keeper.clone().beside(async move {
                 if let Err(error) = initiative::heard(&keeper, &heard).await {
                     tracing::warn!("The AI does not know what follows from what somebody has written: {error:#}");
                 }
@@ -139,8 +140,12 @@ impl Agents {
 
     /// The same for a single comment.
     pub async fn comment_is_taken_back(&self, comment: Uuid) -> anyhow::Result<()> {
-        self.0.shared.wikis.forget_message(comment).await?;
-        self.lose("delete from heard where message = $1 returning message", comment).await
+        let others = self.0.shared.wikis.forget_message(comment).await?;
+        self.lose("delete from heard where message = $1 returning message", comment).await?;
+        if !others.is_empty() && self.is_ready() && self.reads_along() {
+            minutes::look_again(&*self.keeper().await?, &others).await?;
+        }
+        Ok(())
     }
 
     async fn lose(&self, query: &'static str, id: Uuid) -> anyhow::Result<()> {
@@ -210,8 +215,10 @@ pub async fn still_says(account: &Account, heard: &Heard) -> sqlx::Result<bool> 
     sqlx::query_scalar(query).bind(id).bind(text.replace('\0', "")).fetch_one(&account.books.pool).await
 }
 
-/// Somebody can have changed or deleted what a model was reading. `read` is what it said then.
-pub async fn agree(account: &Account, read: &[(Uuid, String)]) -> anyhow::Result<()> {
+/// Somebody can have changed or deleted what a model was reading. `read` is what it said then. Returns what has to be looked
+/// at again because of that.
+pub async fn agree(account: &Account, read: &[(Uuid, String)]) -> anyhow::Result<Vec<Uuid>> {
+    let mut others = Vec::new();
     let ids: Vec<Uuid> = read.iter().map(|(id, _)| *id).collect();
     let now: Vec<(Uuid, String)> = sqlx::query_as("select message, text from heard where message = any($1)")
         .bind(&ids)
@@ -221,14 +228,14 @@ pub async fn agree(account: &Account, read: &[(Uuid, String)]) -> anyhow::Result
     for (id, then) in read {
         match now.get(id) {
             Some(text) if text == then => {}
-            Some(text) => account.hub.wikis.message_says(*id, text).await?,
+            Some(text) => others.extend(account.hub.wikis.message_says(*id, text).await?),
             None => {
-                account.hub.wikis.forget_message(*id).await?;
+                others.extend(account.hub.wikis.forget_message(*id).await?);
                 to_dos::lose(account, &[*id]).await?;
             }
         }
     }
-    Ok(())
+    Ok(others)
 }
 
 /// A post with the comments about it. Everyone at home reads along.

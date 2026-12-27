@@ -1,14 +1,26 @@
 //! Who gets to the door of the hub from outside, and whether there is one.
 
 use hub_live::To;
-use hub_protocol::{AWAY, FromAnywhere};
-use sqlx::{Postgres, Transaction};
+use hub_protocol::{AWAY, FromAnywhere, web_address::AddressFrom};
+use jiff::Timestamp;
+use jiff_sqlx::Timestamp as SqlTimestamp;
+use sqlx::{Postgres, Transaction, types::Json};
 use uuid::Uuid;
 
 use crate::{BROWSER_HOURS, BROWSER_IDLE_MINUTES, DEVICE_IDLE_DAYS, Result, SignedInDevice, Vault};
 
 /// More than anybody has. The ones that came last count.
 const MOST: i32 = 50;
+
+/// What the hub knows about its address on the internet.
+#[derive(Debug, Clone, Default)]
+pub struct KnownAddress {
+    pub from: Option<AddressFrom>,
+    /// The last one there was.
+    pub now: Option<String>,
+    /// The one before that, and when it changed.
+    pub before: Option<(String, Timestamp)>,
+}
 
 impl Vault {
     /// Who the owner wants to reach the hub when they are not at home.
@@ -34,15 +46,54 @@ impl Vault {
         Ok(())
     }
 
+    pub async fn web_address(&self) -> Result<KnownAddress> {
+        let (from, now, before, changed_at): (Option<Json<AddressFrom>>, _, Option<String>, Option<SqlTimestamp>) =
+            sqlx::query_as("select web_from, web_known, web_before, web_changed_at from hub")
+                .fetch_one(&self.pool)
+                .await?;
+        let before = before.zip(changed_at.map(SqlTimestamp::to_jiff));
+        Ok(KnownAddress { from: from.map(|Json(from)| from), now, before })
+    }
+
+    /// The hub gets its address from somewhere else now.
+    pub async fn set_web_address(&self, from: Option<&AddressFrom>) -> Result<()> {
+        sqlx::query("update hub set web_from = $1").bind(from.map(Json)).execute(&self.pool).await?;
+        self.live.tell(To::Everyone, AWAY);
+        Ok(())
+    }
+
+    /// This address leads to the hub. Remembers the one from before if it is another one.
+    pub async fn found_web_address(&self, address: &str) -> Result<()> {
+        let changed = sqlx::query(
+            "update hub set web_before = web_known, web_changed_at = now(), web_known = $1
+             where web_known is distinct from $1",
+        );
+        changed.bind(address).execute(&self.pool).await?;
+        self.live.tell(To::Everyone, AWAY);
+        Ok(())
+    }
+
     /// Whether somebody who is called this on the network may come to the door.
     pub async fn knows(&self, endpoint: &[u8; 32]) -> Result<bool> {
         Ok(sqlx::query_scalar(
             "select exists (select from known_devices
                             where endpoint = $1 and came_at > now() - make_interval(days => $2))
-                 or exists (select from links where endpoint = $1 and expires_at > now())",
+                 or exists (select from links where endpoint = $1 and expires_at > now())
+                 or exists (select from recovery_codes where endpoint = $1)",
         )
         .bind(endpoint.as_slice())
         .bind(DEVICE_IDLE_DAYS)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// Whether a browser that is called this is signed in.
+    pub async fn knows_browser(&self, endpoint: &[u8; 32]) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "select exists (select from known_devices k join devices d using (user_id, key_thumbprint)
+                            where k.endpoint = $1 and d.kind = 'browser')",
+        )
+        .bind(endpoint.as_slice())
         .fetch_one(&self.pool)
         .await?)
     }

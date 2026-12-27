@@ -18,6 +18,7 @@ use futures::future::join_all;
 use hub_home::{Home, HomeError, PrivateHomes};
 use hub_live::{Live, To};
 use hub_protocol::notices::{Does, NOTICES, Notice, NoticeKind, PressNotice, Pressed, TakeBack, WantNotices};
+use hub_web::SignedIn;
 use jiff::civil::Date;
 use parking_lot::RwLock;
 use serde_json::Value;
@@ -41,6 +42,12 @@ pub type Answer<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send +
 pub trait Lookout: Send + Sync + 'static {
     /// Never changes, because people's choices remember it. Such as `letters`.
     fn id(&self) -> &'static str;
+
+    /// Whether people can see what it says in a browser, and do something about it there or with the assistant. Not if it
+    /// is about who got into their account, because that may be whoever sits at the browser.
+    fn speaks_in_browsers(&self) -> bool {
+        true
+    }
 
     /// Everything that is the matter for one person now. It may only use what they can see themselves. It is asked again
     /// at every change, so it should be quick, and it never asks a model.
@@ -104,10 +111,12 @@ pub struct Notices {
     memory: Memory,
 }
 
-/// Puts the tables of this feature into a private database. Whoever opens one does this before the AI can use it.
-pub async fn furnish(home: Home) -> Result<()> {
-    Store::open(home.clone()).await?;
-    Ok(home.leave_out_of_changes(&["notices", "notice_kinds"]).await?)
+/// Puts the tables of this feature into the hub's database.
+pub async fn furnish(home: &Home) -> Result<()> {
+    store::TABLES.furnish(home).await?;
+    home.leave_out_of_changes(&["notices", "notice_kinds"]).await?;
+    // Going back to a restore point does not tell anybody again what they have read.
+    Ok(home.follows_elsewhere(&["notices"], &[]).await?)
 }
 
 impl Notices {
@@ -221,7 +230,17 @@ impl Notices {
     }
 
     async fn store(&self, user: Uuid) -> Result<Store> {
-        Store::open(self.private.open(user).await?.home).await
+        Ok(Store::new(self.private.open(user).await?.home))
+    }
+
+    /// Leaves out what is not for somebody on this device. Every route that answers with notices does this.
+    pub fn keep_for(&self, me: &SignedIn, notices: &mut Vec<Notice>) {
+        notices.retain(|notice| self.is_for(me, &notice.id));
+    }
+
+    /// Whether this one, or this kind, is for somebody on this device.
+    fn is_for(&self, me: &SignedIn, id: &str) -> bool {
+        me.is_on_own_device() || self.lookout_of(id).is_none_or(|lookout| lookout.speaks_in_browsers())
     }
 
     fn lookout_of(&self, id: &str) -> Option<Arc<dyn Lookout>> {

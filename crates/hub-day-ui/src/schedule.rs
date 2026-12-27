@@ -1,6 +1,8 @@
 //! When everybody at home is busy, as a widget: who that is, and what they have on from when to when. Those with the same
 //! plans share a row, so that the faces are large enough to know them from a step away.
 
+use std::ops::RangeInclusive;
+
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -14,7 +16,7 @@ use hub_calendar_ui::{
 use hub_client::protocol::Person;
 use hub_ui::{
     ActiveStyle, Avatar, HomeTile, Icon, LEAST_FACE, StyledText, faces_wide, high, region, tile_faces, tile_more,
-    tile_name, tile_words,
+    tile_name,
 };
 use hub_views::{
     calendar::{
@@ -88,8 +90,7 @@ pub fn schedule(today: &Today, room: Size<Pixels>, cx: &App) -> Option<AnyElemen
         div().flex().flex_none().h(row).child(faces).child(page.track(its, cx))
     });
     let busy_rows: Vec<_> = busy_rows.collect();
-    let behind = div().absolute().top_0().bottom_0().left(aside).right_0();
-    let behind = behind.children(lines(scale, cx)).children(page.mark(cx));
+    let behind = div().absolute().top_0().bottom_0().left(aside).right_0().children(page.mark(cx));
     let busy_rows = (!busy.is_empty()).then(|| {
         let rows = div().relative().flex().flex_col().child(behind).children(busy_rows);
         div().flex().flex_col().flex_none().child(rows).child(below(scale, cx).ml(aside))
@@ -97,7 +98,10 @@ pub fn schedule(today: &Today, room: Size<Pixels>, cx: &App) -> Option<AnyElemen
     let free = free.into_iter().map(|its| {
         let most = ((inside.width - px(80.)) / (faces_wide(2, face) - face)).floor().max(1.) as usize;
         let words = if row >= high(TWO_LINES) {
-            tile_words(names(&its.people), "No events", cx).into_any_element()
+            // Who it is, their faces say as well. That they have nothing on is only here.
+            let names = div().truncate().text_strong(&cx.style()).child(SharedString::from(names(&its.people)));
+            let words = div().flex().flex_col().flex_1().min_w_0().child(names);
+            words.child(div().truncate().text_caption(&cx.style()).child("No events")).into_any_element()
         } else {
             div().text_note(&cx.style()).child("No events").into_any_element()
         };
@@ -154,12 +158,34 @@ impl Page<'_> {
             (span(self.date, &plan.occurrence, self.now.time_zone()), Words { name: wide, with_time: wide })
         });
         let (all, taken) = arrange_within(lanes, &things.collect::<Vec<_>>(), self.scale);
-        let all = all.iter().flat_map(|together| self.together(row, together, taken, cx));
-        div().relative().flex_1().min_w_0().children(all.collect::<Vec<_>>())
+        let mut words = Vec::new();
+        let all = all.iter().flat_map(|together| self.together(row, together, taken, &mut words, cx));
+        let all: Vec<_> = all.collect();
+        div().relative().flex_1().min_w_0().children(self.lines(taken, &words, cx)).children(all)
     }
 
-    /// Bars as long as it takes, and the names in them or beside them.
-    fn together(&self, row: &Row, all: &Together, lanes: usize, cx: &App) -> Vec<Stateful<Div>> {
+    /// From the hours up through the row, so that one can see when something is, and where it is now, as in the calendar.
+    /// None goes through `words`, each with its lane and from where to where it is.
+    fn lines(&self, lanes: usize, words: &[(usize, RangeInclusive<f32>)], cx: &App) -> Vec<Div> {
+        let (c, lane) = (&cx.style().colors, self.row / lanes as f32);
+        let hours = written(self.scale).map(|(_, at)| (at, c.text.opacity(0.12)));
+        let across: Vec<_> = hours.chain(self.now_at().map(|at| (at, c.today))).collect();
+        let all = (0..lanes).flat_map(|its| across.iter().map(move |(at, color)| (its, *at, *color)));
+        let free = all.filter(|(its, at, _)| !words.iter().any(|(lane, words)| lane == its && words.contains(at)));
+        let line =
+            |(its, at, color)| div().absolute().top(lane * its as f32).h(lane).left(px(at - 0.5)).w(px(1.)).bg(color);
+        free.map(line).collect()
+    }
+
+    /// Bars as long as it takes, and the names in them or beside them. `taken` gets where those beside them are.
+    fn together(
+        &self,
+        row: &Row,
+        all: &Together,
+        lanes: usize,
+        taken: &mut Vec<(usize, RangeInclusive<f32>)>,
+        cx: &App,
+    ) -> Vec<Stateful<Div>> {
         const BESIDE: Pixels = px(5.);
         /// Less of a name than this says nothing.
         const SHORTEST: f32 = 40.;
@@ -177,8 +203,10 @@ impl Page<'_> {
         let is_within = place.words == Side::Within;
         let has_words = !coming.is_empty() && lane >= high(16.) && (!is_within || place.width >= SHORTEST);
         let has_words = has_words && (!is_within || all.bars.len() == 1);
+        let title = coming.iter().map(|plan| plan.title.as_str()).collect::<Vec<_>>().join(", ");
+        let time = if has_time { coming.first().map_or(0., |plan| letters(&self.time(plan))) } else { 0. };
+        let wide = letters(&title).max(time).min(place.room);
         let words = has_words.then(|| {
-            let title = coming.iter().map(|plan| plan.title.as_str()).collect::<Vec<_>>().join(", ");
             let name = div().font_weight(FontWeight::SEMIBOLD).child(SharedString::from(title));
             let has_wrap = has_time && !is_within && self.row >= high(THREE_LINES);
             let name = if has_wrap { name.line_clamp(2).text_ellipsis() } else { name.truncate() };
@@ -206,6 +234,8 @@ impl Page<'_> {
             let is_before = place.words == Side::Before;
             let left =
                 if is_before { px(place.left - place.room) - BESIDE } else { px(place.left + place.width) + BESIDE };
+            let from = f32::from(left) + if is_before { place.room - wide } else { 0. };
+            taken.push((place.lane, from - 2.0..=from + wide + 2.0));
             let words = div()
                 .absolute()
                 .left(left)
@@ -239,17 +269,17 @@ impl Page<'_> {
         }
     }
 
-    /// Where it is now, as in the calendar. What is on lies over it.
+    fn now_at(&self) -> Option<f32> {
+        let at = hour_on(self.date, self.now.timestamp(), self.now.time_zone());
+        let is_there = (f32::from(self.scale.first)..=f32::from(self.scale.last)).contains(&at);
+        (is_there && self.date == self.now.date()).then(|| self.scale.x(at))
+    }
+
+    /// The dot at the end of the line where it is now. It is at the hours, because words can be in the way of the line.
     fn mark(&self, cx: &App) -> Option<Div> {
         const DOT: Pixels = px(8.);
-        let at = hour_on(self.date, self.now.timestamp(), self.now.time_zone());
-        let is_there = self.date == self.now.date();
-        let is_there = is_there && (f32::from(self.scale.first)..=f32::from(self.scale.last)).contains(&at);
-        let color = cx.style().colors.today;
-        let dot = div().absolute().top_0().left_0().size(DOT).rounded_full().bg(color);
-        let line = div().absolute().top_0().bottom_0().left((DOT - px(1.)) / 2.).w(px(1.)).bg(color);
-        let mark = div().absolute().left(px(self.scale.x(at)) - DOT / 2.).top(-DOT / 2.).bottom_0().w(DOT);
-        is_there.then(|| mark.child(line).child(dot))
+        let dot = div().absolute().bottom(-DOT / 2.).size(DOT).rounded_full().bg(cx.style().colors.today);
+        Some(dot.left(px(self.now_at()?) - DOT / 2.))
     }
 }
 
@@ -260,13 +290,6 @@ fn opens(this: Stateful<Div>, plan: &Plan) -> Stateful<Div> {
         cx.stop_propagation();
         open_event(it.clone(), window, cx);
     })
-}
-
-/// From the hours up through all rows, so that one can see when something is.
-fn lines(scale: Scale, cx: &App) -> Vec<Div> {
-    let color = cx.style().colors.text.opacity(0.12);
-    let line = |at: f32| div().absolute().top_0().bottom_0().left(px(at)).w(px(1.)).bg(color);
-    written(scale).map(|(_, at)| line(at)).collect()
 }
 
 /// The hours, below where they are in the rows.

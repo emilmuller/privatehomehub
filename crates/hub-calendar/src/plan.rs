@@ -1,10 +1,11 @@
 //! Changes to events for whoever makes them in their own way, such as the AI. It asks first who may see something, looks
 //! at what a change leads to, and writes down how to undo it. So this only says what would change, as statements.
 
-use hub_contacts::Ties;
 use hub_home::Home;
+use hub_index::Reader;
 use hub_protocol::{
     Audience,
+    attachments::ChangeAttachments,
     calendar::{Calendar, EventDetails, Guest, Scope},
     contacts::Contact,
 };
@@ -12,7 +13,7 @@ use jiff::{civil::DateTime, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
-    Providers, Result, Stores, check_event, invalid,
+    Linked, Providers, Result, Stores, check_event, invalid,
     series::Edit,
     series_of,
     store::{Change, Row, Store, written},
@@ -30,7 +31,7 @@ pub struct Which {
     pub scope: Scope,
 }
 
-/// What would change in one of the databases.
+/// What would change for those who see a calendar.
 #[derive(Debug)]
 pub struct Planned {
     pub calendar: Calendar,
@@ -50,11 +51,9 @@ impl Planned {
 }
 
 impl Planner {
-    pub async fn new(family: Home, own: Vec<(Audience, Home)>, ties: Ties) -> Result<Self> {
-        let own = own.into_iter().map(|(audience, home)| Store::open(home, audience));
-        let family = Store::open(family, Audience::Home).await?;
-        let own = futures::future::try_join_all(own).await?;
-        Ok(Self(Stores { family, own, providers: Providers::default(), ties }))
+    pub fn new(family: Home, own: Vec<(Audience, Home)>, linked: Linked) -> Self {
+        let own = own.into_iter().map(|(audience, home)| Store::new(home, audience)).collect();
+        Self(Stores { family: Store::new(family, Audience::Home), own, providers: Providers::default(), linked })
     }
 
     /// The contacts that they can see.
@@ -117,16 +116,27 @@ impl Planner {
         Ok(Planned::new(calendar, id, details, &series.delete(scope, original, zone)?))
     }
 
-    /// Makes sure that the people in it are known where it goes, and says which contacts come, for `by`. Call it before the
-    /// statements run.
+    /// Says which contacts come, for `by`. Call it before the statements run.
     pub async fn prepare(&self, planned: &Planned, by: Option<Uuid>) -> Result<()> {
         let by = by.unwrap_or_default();
         for (from, to, is_part) in &planned.apart {
-            self.0.bring_guests(by, *from, *to, *is_part).await?;
+            self.0.bring_linked(by, *from, *to, *is_part).await?;
         }
         let guests: Vec<Uuid> = planned.details.guests.iter().flatten().map(|guest: &Guest| guest.contact).collect();
-        self.0.ties.change(planned.event, &guests, &[], by).await?;
-        let people: Vec<Uuid> = planned.details.people.iter().map(|one| one.person).collect();
-        self.0.of(planned.calendar.audience)?.know_people(&self.0.family.home, &people).await
+        Ok(self.0.linked.ties.change(planned.event, &guests, &[], by).await?)
+    }
+
+    /// Attaches something to an event and removes something from it, also for those times of it that are different. The event
+    /// is there by now, so this comes after the statements. Returns what undoes it, for each event that is different now.
+    pub async fn attach(
+        &self,
+        reader: &Reader,
+        user: Option<Uuid>,
+        event: Uuid,
+        change: &ChangeAttachments,
+    ) -> Result<Vec<(Uuid, ChangeAttachments)>> {
+        let mut attached = self.0.attach(reader, user, event, change).await?;
+        attached.retain(|(_, back)| !back.is_empty());
+        Ok(attached)
     }
 }

@@ -96,6 +96,18 @@ pub struct File {
     pub uploaded_by: Uuid,
     pub added_at: Timestamp,
     pub trashed_at: Option<Timestamp>,
+    /// Set if it is in the trash because another file has its content now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub became: Option<Became>,
+}
+
+/// The file that something turned out to be a newer version of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Became {
+    pub file: Uuid,
+    /// That one held the same already.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub was_same: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -130,6 +142,28 @@ pub struct NewUpload {
     /// `parent`, and apps choose [`Audience::Private`] there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unsorted: bool,
+    /// What happens if there is a file of this name in the folder already.
+    #[serde(default, skip_serializing_if = "SameName::is_usual")]
+    pub same_name: SameName,
+}
+
+/// See [`NewUpload::same_name`]. Upper and lower case don't matter.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SameName {
+    /// Both have it. Cameras use the same names again and again.
+    #[default]
+    Both,
+    /// The new one gets a number, such as `Menu (2).pdf`.
+    Number,
+    /// The file that is there gets the new content. What it held is in its version history.
+    Replace,
+}
+
+impl SameName {
+    pub fn is_usual(&self) -> bool {
+        *self == Self::Both
+    }
 }
 
 /// Where something goes that is in the hub already but not among the files, such as a file from an email.
@@ -294,7 +328,7 @@ pub struct ChangeFile {
     pub unsorted: Option<bool>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Destination {
     pub space: Audience,
     pub parent: Option<Uuid>,
@@ -453,6 +487,9 @@ pub struct FileDetails {
     pub edited: Option<Edited>,
     #[serde(default)]
     pub parts: Vec<File>,
+    /// What it held before, the newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<FileVersion>,
     /// The pictures, charts and files in a document, in its order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inside: Vec<File>,
@@ -461,11 +498,20 @@ pub struct FileDetails {
     pub talk: Talk,
 }
 
+/// What a file held before it got new content. `GET /files/{id}/content` has it, like that of any other file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileVersion {
+    pub id: Uuid,
+    pub size: u64,
+    /// When something else took its place.
+    pub until: Timestamp,
+}
+
 impl FileDetails {
     /// For a file about which only this is known.
     pub fn only(file: File, talk: Talk) -> Self {
-        let (parts, inside, tags, albums) = Default::default();
-        Self { file, edited: None, parts, inside, tags, albums, talk }
+        let (parts, versions, inside, tags, albums) = Default::default();
+        Self { file, edited: None, parts, versions, inside, tags, albums, talk }
     }
 }
 

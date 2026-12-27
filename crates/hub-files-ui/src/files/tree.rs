@@ -251,7 +251,8 @@ impl Explorer {
                 self.tree_keys.item_with(id, FileIcon::folder(), name, None, is_here, cx).children(sign)
             }
             Where::Top(Audience::Circle(id_of_circle)) if let Some(circle) = Circles::get(id_of_circle, cx) => {
-                self.tree_keys.item_with(id, group_face(circle, px(18.), cx), name, None, is_here, cx)
+                let face = div().text_color(c.accent_sign).child(group_face(circle, px(18.), cx));
+                self.tree_keys.item_with(id, face, name, None, is_here, cx)
             }
             _ => self.tree_keys.item(id, icon(&place), name, is_here, cx),
         };
@@ -290,8 +291,8 @@ impl Explorer {
             .on_drop(
                 cx.listener(move |this, dragged: &DraggedFiles, window, cx| this.drop_on(dragged, target, window, cx)),
             )
-            .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
-                this.bring(paths.paths().to_vec(), target, cx);
+            .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                this.bring(paths.paths().to_vec(), target, window, cx);
             }))
     }
 
@@ -355,7 +356,7 @@ impl Explorer {
                     page.go(place.clone(), window, cx);
                     page.make_folder(cx);
                 }
-                Act::Paste(target) => page.paste(target, cx),
+                Act::Paste(target) => page.paste(target, window, cx),
                 Act::Share(thing) => share(thing, window, cx),
                 Act::Rename => page.rename_place(&place, window, cx),
                 Act::Trash => page.trash_place(&place, window, cx),

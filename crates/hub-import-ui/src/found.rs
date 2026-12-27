@@ -6,8 +6,8 @@ use hub_app::words;
 use hub_client::protocol::Audience;
 use hub_import::{Chat, Choices, Data, Found, Unreadable};
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Icon, Kind, Notice, Picked, StyledText, Tone, motion::Appears, row, smooth,
-    switch,
+    ActiveStyle, Button, Card, Choice, Icon, Kind, Notice, Picked, StyledText, Tone, motion::Appears, row, row_icon,
+    smooth, switch,
 };
 
 use crate::importer::{Importer, ask};
@@ -129,7 +129,7 @@ impl Rows<'_> {
             };
             controls.push(switch(("take", index), "", on, self.cx, turn).into_any_element());
         }
-        let front = icon.size(px(24.)).text_color(self.cx.style().colors.accent_text);
+        let front = row_icon(icon, self.cx);
         self.all.push(row(front, name, text, controls, index == 0, self.cx).into_any_element());
     }
 }
@@ -213,6 +213,26 @@ fn from_a_hub(found: &Found, choices: &Choices, rows: &mut Rows) {
             "You can continue them here",
             None,
             Some((!choices.without_assistant, Box::new(|choices, on| choices.without_assistant = !on))),
+        );
+    }
+    let tasks: usize = things.tasks.iter().map(|tasks| tasks.count).sum();
+    if tasks > 0 {
+        rows.add(
+            Icon::Clock,
+            words::many(tasks, "scheduled task", "scheduled tasks"),
+            "They're paused here until you turn them on",
+            None,
+            Some((!choices.without_tasks, Box::new(|choices, on| choices.without_tasks = !on))),
+        );
+    }
+    let mail: usize = things.mail.iter().map(|mail| mail.count).sum();
+    if mail > 0 {
+        rows.add(
+            Icon::Named("mail"),
+            words::many(mail, "label, rule or template for email", "labels, rules and templates for email"),
+            "Rules for a single mailbox can only be imported after you connect it in Mail",
+            None,
+            Some((!choices.without_mail, Box::new(|choices, on| choices.without_mail = !on))),
         );
     }
     let posts: usize = things.posts.iter().map(|posts| posts.count).sum();

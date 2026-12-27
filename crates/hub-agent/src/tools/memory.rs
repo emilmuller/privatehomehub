@@ -1,3 +1,4 @@
+use hub_home::Asking;
 use hub_protocol::Audience;
 use hub_wiki::{For, NewMemo};
 use jiff::Timestamp;
@@ -17,7 +18,6 @@ pub struct RememberInput {
     /// One sentence that says everything by itself, with names instead of I and she.
     text: String,
     /// Their words that say so, copied exactly.
-    #[serde(default)]
     quote: String,
     /// Who may know it. Only the people of this conversation when left out.
     #[serde(default)]
@@ -51,8 +51,9 @@ impl Job for Remember {
     type Input = RememberInput;
     const NAME: &'static str = "remember";
     const ABOUT: &'static str = "Keeps a fact, wish, habit, plan or decision that a person told you and that will matter again, one \
-        for each call. Not for appointments, lists and other data, not for details of someone at home such as a \
-        personal number or a shoe size (facts.add in the group people), and not for what you found out or think yourself.";
+        for each call. Not for appointments, lists and other data, not for a detail of someone or something that \
+        people look up (save_field), not for passwords, codes and the numbers of cards, and not for what you found \
+        out or think yourself.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
@@ -151,8 +152,9 @@ pub struct Forget;
 impl Job for Forget {
     type Input = ForgetInput;
     const NAME: &'static str = "forget";
-    const ABOUT: &'static str = "Removes a memo, with everything in the wiki that rests on it, because the person asked \
-        for that or it was never true. When something has changed, remember what is true now instead.";
+    const ABOUT: &'static str = "Deletes a memo, with everything in the wiki and the tables that only rests on it, because \
+        the person asked for that or it was never true. changes.undo restores it for 30 days. When something has changed, \
+        remember what is true now instead.";
     const CHANGES: bool = true;
 
     fn title(_: &Self::Input) -> String {
@@ -162,7 +164,12 @@ impl Job for Forget {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let known = work.account.memo(input.id).await?;
         let (memo, secrecy) = known.ok_or_else(|| Failure("There is no such memo".into()))?;
-        work.account.hub.wikis.forget_memo(memo.id).await?;
+        let wikis = &work.account.hub.wikis;
+        match work.account.works_for {
+            WorksFor::Person { user, person } => wikis.delete_everywhere(Asking { user, person }, memo.id).await?,
+            // Everybody there can see what was said, and the note about it goes away in the chat.
+            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => wikis.forget_memo(memo.id).await?,
+        }
         Ok(Output::new("Removed from memory.", secrecy))
     }
 }

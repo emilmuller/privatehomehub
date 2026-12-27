@@ -75,6 +75,10 @@ pub struct Chat {
     /// can be sent.
     #[serde(default)]
     pub away: Vec<HubKey>,
+    /// Whoever asks is a child and needs permission to be in a chat with everybody in here. Until then, the hub says
+    /// nothing else about it and takes nothing for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_locked: bool,
     /// Everybody in the chat, with what they have read.
     pub members: Vec<ChatMember>,
     /// What whoever asks wants with it.

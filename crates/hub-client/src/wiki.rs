@@ -1,16 +1,17 @@
 use hub_protocol::{
     Audience,
+    changes::DeletedBy,
     screens::{Look, Touch},
-    tables::{RowOrigin, TableCard, TableChange, TableChanged, TableRows, TableView},
+    tables::{RowOrigin, TableChange, TableChanged},
     wiki::{
-        AppliesTo, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage, SettleWiki,
-        WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
+        AppliesTo, BringWikiPage, Instruction, NewInstruction, NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage,
+        SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion, WikiSource, WikiTopic,
     },
 };
 use reqwest::Method;
 use uuid::Uuid;
 
-use crate::{Error, Session, calendar::here, time_zone};
+use crate::{Error, Session, calendar::here, hub::read, time_zone};
 
 impl Session {
     /// All pages of the family's wiki and of this person's own.
@@ -25,18 +26,6 @@ impl Session {
     /// A page for whoever only reads text: what its blocks of data show is written in the lines.
     pub async fn wiki_page_as_text(&self, of: Audience, id: Uuid) -> Result<WikiPage, Error> {
         self.get(&format!("{}&as_text=true", here(&format!("/wiki/{of}/pages/{id}")))).await
-    }
-
-    /// The tables of all databases that this person can see.
-    pub async fn wiki_tables(&self) -> Result<Vec<TableCard>, Error> {
-        self.get("/wiki/tables").await
-    }
-
-    /// A part of one of them.
-    pub async fn wiki_table(&self, of: Audience, name: &str, view: &TableView) -> Result<TableRows, Error> {
-        let address = here(&format!("/wiki/{of}/table"));
-        let response = self.send(Method::GET, &address, |request| request.query(&[("name", name)]).query(view)).await?;
-        Ok(response.json().await?)
     }
 
     /// Where the values of a row are from. `key` tells it from all others, as it stands beside the row.
@@ -80,6 +69,11 @@ impl Session {
     /// Makes a page, or changes one. What others did at the same time stays.
     pub async fn save_wiki_page(&self, change: &SaveWikiPage) -> Result<SavedWikiPage, Error> {
         self.post(&here("/wiki/pages"), change).await
+    }
+
+    /// Adds a page from another hub, with everything that belongs to it.
+    pub async fn bring_wiki_page(&self, page: &BringWikiPage) -> Result<SavedWikiPage, Error> {
+        self.post(&here("/wiki/pages/bring"), page).await
     }
 
     /// For the next change of a page, which names it by its id. The hub keeps what a page on the web says now.
@@ -135,9 +129,10 @@ impl Session {
         self.post("/wiki/memos", memo).await
     }
 
-    /// Everything goes that rests on it.
-    pub async fn forget_wiki_memo(&self, of: Audience, id: Uuid) -> Result<(), Error> {
-        self.gone(&format!("/wiki/{of}/memos/{id}")).await
+    /// Everything goes that rests on it. Undoing the change that comes back restores it.
+    pub async fn delete_wiki_memo(&self, of: Audience, id: Uuid) -> Result<DeletedBy, Error> {
+        let path = format!("/wiki/{of}/memos/{id}");
+        read(self.send(Method::DELETE, &path, |request| request).await?).await
     }
 
     /// What nobody knows yet.

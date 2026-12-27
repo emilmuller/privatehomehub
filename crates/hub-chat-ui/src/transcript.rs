@@ -19,9 +19,7 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, ObjectFit, SharedString, Subscription, Task,
     Transformation, Window, div, img, percentage, px, svg,
 };
-use hub_app::{
-    AI_MODELS, Account, AskHub, Loaded, failure, go_to_part, go_to_screen_called, online, show, words::many,
-};
+use hub_app::{AI_MODELS, Account, AskHub, Loaded, failure, go_to_part, go_to_screen_called, online, words::many};
 use hub_client::{
     Session,
     protocol::{
@@ -41,12 +39,12 @@ use hub_files_ui::open_by_id;
 use hub_papers_ui::Suggestions;
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Scrolls, StyledText, Tone, high, in_message,
-    motion::{Moves as _, ROOM},
+    ActiveStyle, Button, DetailRows, Icon, Kind, Notice, Reachable, Scrolls, StyledText, Tone, high, in_message,
+    motion::{Appears, Moves as _, ROOM, SHINES, again_after},
     paper, smooth,
 };
 use hub_views::conversation::{
-    Built, Changed, Doing, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn,
+    Built, Changed, Doing, Effect, Row, Said, Shown, Since, Step, StepKind, StepState, Talk, Turn,
     acts::{self as did, Headline},
     asks::CONFIRMS,
     awaited,
@@ -66,8 +64,7 @@ use crate::{
     how::How,
     look,
     model_input::Of,
-    motion::{FOLDING, appear},
-    page::thing_of,
+    motion::{FOLDING, appear, is_new},
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
     saved::{self, SavedCard},
@@ -81,9 +78,6 @@ use crate::{
 
 /// As wide as lines can be and still be easy to read.
 pub const WIDTH: f32 = 744.;
-
-/// How long a place that was found is lit up.
-const SHINING: Duration = Duration::from_millis(1600);
 
 /// An answer of the AI in a chat between people. It is drawn like every other one, and only gets what is behind it from
 /// another place.
@@ -228,6 +222,28 @@ pub enum Moved {
 }
 
 impl EventEmitter<Moved> for Transcript {}
+
+/// Somebody wants to write this message of theirs again.
+pub struct Edits {
+    pub entry: Uuid,
+    pub said: Said,
+}
+
+impl EventEmitter<Edits> for Transcript {}
+
+/// What somebody wrote, which did not get to the hub. They get it back, so that they don't have to write it again.
+pub struct NotSent {
+    pub content: Vec<Content>,
+    /// The message whose place it should take.
+    pub replaces: Option<Uuid>,
+}
+
+impl EventEmitter<NotSent> for Transcript {}
+
+/// Somebody wants to see the chat of this helper.
+pub struct ShowsHelper(pub Uuid);
+
+impl EventEmitter<ShowsHelper> for Transcript {}
 
 impl Transcript {
     pub fn open(id: Uuid, cx: &mut Context<Self>) -> Self {
@@ -411,6 +427,7 @@ impl Transcript {
         self.shining = Some((row, Instant::now()));
         cx.emit(Moved::Found(row));
         cx.notify();
+        again_after(SHINES, cx);
     }
 
     pub fn show_trouble(&mut self, words: SharedString, cx: &mut Context<Self>) {
@@ -476,8 +493,14 @@ impl Transcript {
             self.since.push(event.clone());
         }
         let Loaded::Ready(talk) = &mut self.talk else { return };
+        let is_replaced = matches!(event, AiEvent::Replaced { .. });
         match talk.apply(event) {
-            Effect::Changed => self.arrange(true, cx),
+            Effect::Changed => {
+                self.arrange(true, cx);
+                if is_replaced {
+                    self.close_what_is_gone();
+                }
+            }
             Effect::Stale if self.loads == 0 => self.load(cx),
             Effect::Nothing | Effect::Stale => {}
         }
@@ -496,8 +519,51 @@ impl Transcript {
         }
     }
 
+    /// Writes a message again, or asks for another answer to it if there is no content. Everything after it goes away.
+    pub fn replace(&mut self, entry: Uuid, content: Vec<Content>, undo: bool, cx: &mut Context<Self>) {
+        let (Some(id), Loaded::Ready(talk)) = (self.id, &mut self.talk) else { return };
+        self.trouble = None;
+        talk.replacing(entry, &content);
+        self.arrange(true, cx);
+        self.close_what_is_gone();
+        cx.emit(Moved::End);
+        self.post(id, NewMessage { replaces: Some(entry), undo, ..message(content) }, cx);
+    }
+
+    /// The next rows get the numbers of those that are gone, and begin closed.
+    fn close_what_is_gone(&mut self) {
+        let (mut works, mut turns) = (HashSet::new(), HashSet::new());
+        for row in &self.rows {
+            match row {
+                Row::Work { number, .. } => works.insert(*number),
+                Row::Foot { number, .. } => turns.insert(*number),
+                _ => false,
+            };
+        }
+        self.opened.retain(|fold| match fold {
+            Fold::Work(number) | Fold::Step(number, _) | Fold::Pages((false, number, _), _) => works.contains(number),
+            Fold::Turn(number) | Fold::TurnStep(number, _) | Fold::Pages((true, number, _), _) => {
+                turns.contains(number)
+            }
+            Fold::Asked(_) => true,
+        });
+    }
+
+    /// What the assistant did after this message.
+    pub fn since(&self, entry: Uuid) -> Since {
+        self.talk.ready().map(|talk| talk.since(entry)).unwrap_or_default()
+    }
+
+    /// Whether a message here can be written again. What a helper or a task was asked is not up to the person.
+    fn can_replace(&self) -> bool {
+        self.within.is_none() && self.conversation().is_some_and(|chat| chat.kind == ConversationKind::Chat)
+    }
+
     fn post(&self, id: Uuid, words: NewMessage, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
+        // The words of a button are not theirs, and the button is still there.
+        let not_sent = NotSent { content: words.content.clone(), replaces: words.replaces };
+        let not_sent = Some(not_sent).filter(|it| words.pressed.is_none() && !it.content.is_empty());
         cx.ask(async move { ai.send(id, &words).await }, |this, answer, cx| match answer {
             Ok(queued) => {
                 if let Loaded::Ready(talk) = &mut this.talk {
@@ -505,7 +571,10 @@ impl Transcript {
                 }
                 this.arrange(true, cx);
             }
-            Err(error) => this.did_not_send(&error, cx),
+            Err(error) => {
+                not_sent.into_iter().for_each(|it| cx.emit(it));
+                this.did_not_send(&error, cx);
+            }
         })
         .detach();
     }
@@ -524,15 +593,41 @@ impl Transcript {
             talk.sent(None);
         }
         self.arrange(true, cx);
+        self.show_all_again(cx);
+    }
+
+    /// What was about to be replaced is still there if nothing came of it.
+    fn show_all_again(&mut self, cx: &mut Context<Self>) {
+        if self.talk.ready().is_some_and(Talk::is_replacing) {
+            self.load(cx);
+        }
     }
 
     pub fn answer(&mut self, call: Uuid, answer: Answer, cx: &mut Context<Self>) {
+        self.give(call, answer, None, cx);
+    }
+
+    /// The same in words that somebody wrote themselves.
+    pub fn answer_in_words(&mut self, call: Uuid, text: String, cx: &mut Context<Self>) {
+        let theirs = NotSent { content: vec![Content::Text { text: text.clone() }], replaces: None };
+        self.give(call, Answer::Text { text }, Some(theirs), cx);
+    }
+
+    fn give(&mut self, call: Uuid, answer: Answer, theirs: Option<NotSent>, cx: &mut Context<Self>) {
         if let Loaded::Ready(talk) = &mut self.talk {
             talk.answered(call);
         }
         self.arrange(true, cx);
         let ai = Account::session(cx).ai();
-        self.ask(async move { ai.answer(call, &answer).await }, cx);
+        cx.ask(async move { ai.answer(call, &answer).await }, |this, given, cx| {
+            if let Err(error) = given {
+                theirs.into_iter().for_each(|it| cx.emit(it));
+                this.trouble = Some(failure(&error, cx));
+                this.load(cx);
+                cx.notify();
+            }
+        })
+        .detach();
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
@@ -580,7 +675,15 @@ impl Transcript {
 
     fn take_back(&mut self, queued: Uuid, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        self.ask(async move { ai.take_back(queued).await.map(drop) }, cx);
+        cx.ask(async move { ai.take_back(queued).await }, |this, answer, cx| match answer {
+            Ok(_) => this.show_all_again(cx),
+            Err(error) => {
+                this.trouble = Some(failure(&error, cx));
+                this.load(cx);
+                cx.notify();
+            }
+        })
+        .detach();
     }
 
     /// Asks the hub for something whose result comes as an event.
@@ -814,7 +917,8 @@ impl Transcript {
             if is_foot(this) {
                 all.extend(reactions.take());
             }
-            all.push(div().w_full().pt(px(gap)).child(self.row(index, shape, window, cx)).into_any_element());
+            let line = div().w_full().pt(px(gap)).child(self.row(index, shape, window, cx));
+            all.push(smooth(("line", index)).as_list().opens(self.is_new(index)).child(line).into_any_element());
         }
         all.extend(reactions);
         if self.is_working() {
@@ -885,22 +989,20 @@ impl Transcript {
             Row::Shortened => shortened(cx).into_any_element(),
             Row::Problem(problem) => div().max_w(px(WIDTH)).child(self.problem(problem.into(), cx)).into_any_element(),
         };
-        let born = self.born.get(&index).copied();
-        let lit = match self.shining {
-            Some((row, since)) if row == index && since.elapsed() < SHINING => {
-                window.request_animation_frame();
-                1. - since.elapsed().as_secs_f32() / SHINING.as_secs_f32()
-            }
-            _ => 0.,
-        };
+        let is_shining = self.shining.is_some_and(|(row, since)| row == index && since.elapsed() < SHINES);
         let block = div().relative().w_full();
         let block = block
-            .when(lit > 0., |this| {
-                let glow = cx.style().colors.selected.opacity(lit);
-                this.child(div().absolute().inset(px(-10.)).rounded(px(18.)).bg(glow))
+            .when(is_shining, |this| {
+                let light = div().absolute().inset_0().rounded(px(18.)).bg(cx.style().colors.selected);
+                this.child(div().absolute().inset(px(-10.)).child(light.shines("light", cx)))
             })
             .child(content);
-        appear(block, born, window, cx).into_any_element()
+        appear(index as u64, block, self.born.get(&index).copied()).into_any_element()
+    }
+
+    /// Whether it has only just come.
+    pub fn is_new(&self, index: usize) -> bool {
+        is_new(self.born.get(&index).copied())
     }
 
     /// Something of an answer that people can use. It runs on the hub from when it comes into view for the first time.
@@ -1128,12 +1230,25 @@ impl Transcript {
             None => time.filter(|_| shape.ends).map(IntoElement::into_any_element),
         };
         let bubble = said_bubble(index as u64, &said, shape, is_faint, &mut self.writings, cx);
+        let group = SharedString::from(format!("said-{}-{index}", cx.entity_id()));
+        let edit = said.entry.filter(|_| self.can_replace()).map(|entry| {
+            let edit = move |_: &mut Self, _: &_, _: &mut Window, cx: &mut Context<Self>| {
+                cx.emit(Edits { entry, said: said.clone() });
+            };
+            div()
+                .flex_none()
+                .text_color(cx.style().colors.text_secondary)
+                .opacity(0.)
+                .group_hover(group.clone(), |this| this.opacity(1.))
+                .child(Button::icon_only(("edit", index), Icon::Edit, "Edit message").on_click(cx.listener(edit)))
+        });
         div()
+            .group(group)
             .w_full()
             .flex()
             .flex_col()
             .items_end()
-            .child(bubble)
+            .child(div().w_full().flex().items_center().justify_end().gap(px(6.)).children(edit).child(bubble))
             .children(note.map(|note| under(note, cx)))
             .into_any_element()
     }
@@ -1172,6 +1287,8 @@ impl Transcript {
         };
         let words =
             view.selectable(true).stream_fade(is_writing).style(look::markdown(&style, cx)).text_reading(&style);
+        // The bubble gets higher with each line.
+        let lines = smooth(("lines", number)).as_list().child(words);
         let copied = self.is_copied(&Copied::Answer(number));
         let copy = Button::icon_only(
             ("copy", number),
@@ -1200,8 +1317,8 @@ impl Transcript {
                             .relative()
                             .min_w_0()
                             .max_w(bubble::widest(&style))
-                            .child(bubble::background(Side::Ai, corners, 0., cx))
-                            .child(div().relative().px(bubble::BESIDE).py(px(11.)).child(words)),
+                            .child(bubble::background(Side::Ai, corners, cx))
+                            .child(div().relative().px(bubble::BESIDE).py(px(11.)).child(lines)),
                     )
                     // There from the start, so that the text does not get narrower when it is done.
                     .when(self.within.is_none(), |this| {
@@ -1253,6 +1370,8 @@ impl Transcript {
                 .text_caption(&style)
                 .text_color(c.text_tertiary)
                 .hover(|this| this.bg(c.subtle_hover).text_color(c.text_secondary))
+                .as_button("Details", cx)
+                .aria_expanded(is_open)
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle(fold, index, cx)))
                 .child(words.join(" · "))
         });
@@ -1272,6 +1391,7 @@ impl Transcript {
         let how = (!turn.deeds.is_empty()).then(|| self.how(number, turn, cx));
         let back = how.as_ref().and_then(|how| how.update(cx, |how, cx| how.way_back(cx)));
         let said = how.as_ref().and_then(|how| how.read(cx).said());
+        let again = self.again(index, how.as_ref(), cx);
         let sources = acts::draw_sources(&format!("turn-{}-{number}", cx.entity_id()), &turn.sources, cx);
         div()
             // Each has a button to undo it, and a click is only for one of them.
@@ -1281,10 +1401,32 @@ impl Transcript {
             .flex_col()
             .items_start()
             .children(sources.map(|sources| div().w_full().max_w(px(WIDTH)).pl(px(8.)).pt(px(6.)).child(sources)))
-            .child(div().ml(px(8.)).flex().flex_wrap().items_center().gap(px(4.)).children(words).children(back))
+            .child(
+                div()
+                    .ml(px(8.))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(4.))
+                    .children(words)
+                    .children(back)
+                    .children(again),
+            )
             .child(smooth(("said", number)).children(said.map(|said| div().pl(px(8.)).py(px(4.)).child(said))))
             .children(more)
             .into_any_element()
+    }
+
+    /// Under the last answer: another one to the same message.
+    fn again(&self, index: usize, how: Option<&Entity<How>>, cx: &mut Context<Self>) -> Option<Button> {
+        let is_last = index + 1 == self.rows.len();
+        let is_idle = self.conversation().is_some_and(|chat| chat.state == ConversationState::Idle);
+        let entry = self.talk.ready()?.last_question().filter(|_| is_last && is_idle && self.can_replace())?;
+        // It would do the same thing twice otherwise.
+        let undoes = how.is_some_and(|how| how.read(cx).can_undo()) || self.since(entry).files > 0;
+        let words = if undoes { "Undo and try again" } else { "Try again" };
+        let again = cx.listener(move |this, _, _, cx| this.replace(entry, Vec::new(), true, cx));
+        Some(Button::new("again", words).icon(Icon::Refresh).kind(Kind::Subtle).small().on_click(again))
     }
 
     fn how(&mut self, number: usize, turn: &Arc<Turn>, cx: &mut Context<Self>) -> Entity<How> {
@@ -1378,6 +1520,8 @@ impl Transcript {
             .rounded(px(10.))
             .hover(|this| this.bg(c.subtle_hover))
             .text_color(c.text_secondary)
+            .as_button(words.clone(), cx)
+            .aria_expanded(is_open)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(call) = alone.clone() {
                     this.look_into(call, cx);
@@ -1442,13 +1586,13 @@ impl Transcript {
             .into_any_element()
     }
 
-    /// The chat of a helper, in a window of its own.
+    /// The chat of a helper, beside this one.
     fn show_helper(&mut self, call: &str, cx: &mut Context<Self>) {
         let is_it = |one: &&Conversation| one.parent == self.id && one.calls.iter().any(|one| one == call);
         let listening = Assistant::listening(cx);
         let found = listening.read(cx).conversations().iter().find(is_it);
-        match found.map(|helper| (helper.id, helper.title.clone())) {
-            Some((id, title)) => show(thing_of(id, title.into()), cx),
+        match found.map(|helper| helper.id) {
+            Some(id) => cx.emit(ShowsHelper(id)),
             None => self.show_trouble("This helper is no longer available.".into(), cx),
         }
     }
@@ -1807,7 +1951,7 @@ pub fn said_bubble(
         .min_w_0()
         .max_w(bubble::widest(&cx.style()))
         .when(is_faint, |this| this.opacity(0.7))
-        .child(bubble::background(Side::Mine, bubble::corners(Side::Mine, shape.opens, shape.closes), 0., cx))
+        .child(bubble::background(Side::Mine, bubble::corners(Side::Mine, shape.opens, shape.closes), cx))
         .child(div().relative().px(bubble::BESIDE).py(px(8.)).child(says))
 }
 
@@ -1856,6 +2000,7 @@ fn what_it_says(id: u64, said: &Said, writings: &mut Writings, cx: &mut App) -> 
             .text_body(&style)
             .child(Icon::File.size(px(16.)).flex_none())
             .child(div().min_w_0().truncate().child(SharedString::from(name.clone())))
+            .reachable(cx)
             .on_click(move |_, _, cx| open_by_id(file, cx))
     });
     let files = (!said.files.is_empty()).then(|| {
@@ -1935,6 +2080,7 @@ fn screen_card(index: usize, built: Built, cx: &App) -> impl IntoElement + use<>
         .rounded(radius)
         .child(paper(radius))
         .hover(|this| this.bg(c.subtle_hover))
+        .as_button(format!("Open {title}"), cx)
         .on_click(move |_, _, cx| go_to_screen_called(name.clone(), cx))
         .child(
             div()

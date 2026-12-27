@@ -1,5 +1,6 @@
 //! Deletes what belonged to an account or a group for good. Only a backup brings it back.
 
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::app::App;
@@ -13,7 +14,13 @@ pub async fn account(app: &App, user: Uuid) -> anyhow::Result<()> {
     app.mail.forget(user).await?;
     app.messages.forget(user).await?;
     belongings(app, user).await?;
+    let circles = app.private_homes.circles();
+    circles.account_deleted(user).await?;
     app.vault.finish_deleting(user).await?;
+    // Nobody could ever get to what is in these again.
+    for circle in circles.expired(Timestamp::now()) {
+        group(app, circle).await?;
+    }
     Ok(())
 }
 
@@ -42,6 +49,7 @@ pub async fn group(app: &App, id: Uuid) -> anyhow::Result<()> {
 async fn belongings(app: &App, owner: Uuid) -> anyhow::Result<()> {
     // Which contacts only they could see is in the databases that go last.
     app.contacts.forget_owner(owner).await?;
+    app.attachments.forget_owner(owner).await?;
     app.files.forget_owner(owner).await?;
     app.agents.forget_all_of(owner).await
 }

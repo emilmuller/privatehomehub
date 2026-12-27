@@ -520,21 +520,24 @@ pub(crate) struct FocusRef {
 impl FocusId {
     /// Obtains whether the element associated with this handle is currently focused.
     pub fn is_focused(&self, window: &Window) -> bool {
+        crate::fast::focus_reads::has(window, *self);
         window.focus == Some(*self)
     }
 
     /// Obtains whether the element associated with this handle contains the focused
     /// element or is itself focused.
     pub fn contains_focused(&self, window: &Window, cx: &App) -> bool {
+        crate::fast::focus_reads::contains(window, *self);
         window
-            .focused(cx)
+            .focused_handle(cx)
             .is_some_and(|focused| self.contains(focused.id, window))
     }
 
     /// Obtains whether the element associated with this handle is contained within the
     /// focused element or is itself focused.
     pub fn within_focused(&self, window: &Window, cx: &App) -> bool {
-        let focused = window.focused(cx);
+        crate::fast::focus_reads::within(window);
+        let focused = window.focused_handle(cx);
         focused.is_some_and(|focused| focused.id.contains(*self, window))
     }
 
@@ -3150,6 +3153,12 @@ impl Window {
 
     /// Obtain the currently focused [`FocusHandle`]. If no elements are focused, returns `None`.
     pub fn focused(&self, cx: &App) -> Option<FocusHandle> {
+        crate::fast::focus_reads::which(self);
+        self.focused_handle(cx)
+    }
+
+    /// The same, but the view that is drawn doesn't depend on it.
+    fn focused_handle(&self, cx: &App) -> Option<FocusHandle> {
         self.focus
             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
     }
@@ -3172,12 +3181,10 @@ impl Window {
         }
 
         self.end_composition_before_focusing_native_view(handle.id, cx);
-        self.focus = Some(handle.id);
+        crate::fast::focus_reads::go(self, Some(handle.id));
         self.sync_native_view_focus();
         self.focus_generation = self.focus_generation.wrapping_add(1);
         self.clear_pending_keystrokes(cx);
-
-        self.refresh();
     }
 
     /// Remove focus from all elements within this context's window.
@@ -3191,9 +3198,8 @@ impl Window {
         if self.focus.is_some() {
             self.focus_generation = self.focus_generation.wrapping_add(1);
         }
-        self.focus = None;
+        crate::fast::focus_reads::go(self, None);
         self.sync_native_view_focus();
-        self.refresh();
     }
 
     /// Blur the window and don't allow anything in it to be focused again.
@@ -3284,6 +3290,7 @@ impl Window {
     /// Return the `WindowBounds` to indicate that how a window should be opened
     /// after it has been closed
     pub fn window_bounds(&self) -> WindowBounds {
+        crate::fast::dependencies::read_place(self);
         self.platform_window.window_bounds()
     }
 
@@ -3293,6 +3300,7 @@ impl Window {
 
     /// Return the `WindowBounds` excluding insets (Wayland and X11)
     pub fn inner_window_bounds(&self) -> WindowBounds {
+        crate::fast::dependencies::read_place(self);
         self.platform_window.inner_window_bounds()
     }
 
@@ -3563,6 +3571,7 @@ impl Window {
     /// the platform window, then notifies observers. Normally called automatically
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
+        let before = (self.scale_factor, self.viewport_size);
         let scale_factor = self.platform_window.scale_factor();
         if self.scale_factor != scale_factor {
             self.scale_factor = scale_factor;
@@ -3574,7 +3583,13 @@ impl Window {
         cx.sync_window_update_display(self);
         self.mouse_position = self.platform_window.mouse_position();
 
-        self.refresh();
+        // A window that somebody drags looks the same everywhere, except for what asked where it is.
+        cx.ambient_changed::<crate::fast::dependencies::ambient::Place>();
+        if (self.scale_factor, self.viewport_size) == before {
+            self.draw_changed();
+        } else {
+            self.refresh();
+        }
 
         self.bounds_observers
             .clone()
@@ -3649,6 +3664,7 @@ impl Window {
 
     /// Returns the bounds of the current window in the global coordinate space, which could span across multiple displays.
     pub fn bounds(&self) -> Bounds<Pixels> {
+        crate::fast::dependencies::read_place(self);
         self.platform_window.bounds()
     }
 
@@ -3915,6 +3931,7 @@ impl Window {
 
     /// Determine the display on which the window is visible.
     pub fn display(&self, cx: &App) -> Option<Rc<dyn PlatformDisplay>> {
+        crate::fast::dependencies::read_place(self);
         cx.platform
             .displays()
             .into_iter()
@@ -3984,6 +4001,24 @@ impl Window {
         self.element_id_stack.push(element_id.into());
         let result = f(self);
         self.element_id_stack.pop();
+        result
+    }
+
+    /// Calls the provided closure under an ID next to the element's own, and not inside it.
+    ///
+    /// It is for what an element draws around what it holds, such as the bar of a box that scrolls. What happens there
+    /// then doesn't count as something that happens in the box.
+    pub fn with_id_beside<R>(
+        &mut self,
+        name: impl Into<SharedString>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let Some(own) = self.element_id_stack.pop() else {
+            return self.with_id(ElementId::Name(name.into()), f);
+        };
+        let beside = ElementId::NamedChild(Arc::new(own.clone()), name.into());
+        let result = self.with_id(beside, f);
+        self.element_id_stack.push(own);
         result
     }
 
@@ -4445,7 +4480,7 @@ impl Window {
         crate::fast::layout_key::WindowLayout::end_frame(&mut self.fast_layout);
         self.text_system().finish_frame();
         crate::fast::global_id::GlobalIdCache::finish_frame(&mut self.global_ids);
-        crate::fast::retained::finish_retained_frame(self);
+        crate::fast::retained::finish_retained_frame(self, cx);
         crate::fast::hover_look::present(self);
         self.next_frame.finish(&mut self.rendered_frame);
 
@@ -4463,6 +4498,7 @@ impl Window {
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
         let mut focus_before_listeners = self.focus;
+        let is_new_path = crate::fast::focus_reads::follow(self); // fast
 
         if previous_focus_path != current_focus_path
             || previous_window_active != current_window_active
@@ -4507,8 +4543,8 @@ impl Window {
         // panel). `Window::focus` suppresses `refresh` while a draw is in progress, so
         // schedule another frame here to render the new focus state and dispatch the
         // resulting focus events.
-        if self.focus != focus_before_listeners {
-            self.refresh();
+        if is_new_path || self.focus != focus_before_listeners {
+            crate::fast::focus_reads::draw(self);
         }
         self.needs_present.set(true);
 
@@ -6089,7 +6125,13 @@ impl Window {
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
-        crate::fast::texts::note(self, "icon", if path.is_empty() { "icon" } else { &path }, bounds, color);
+        crate::fast::texts::note(
+            self,
+            "icon",
+            if path.is_empty() { "icon" } else { &path },
+            bounds,
+            color,
+        );
         let element_opacity = self.element_opacity();
         let bounds = self.snap_bounds(bounds);
 
@@ -7285,7 +7327,9 @@ impl Window {
         // special purposes, such as detecting events outside of a given Bounds.
         for listener in &mut mouse_listeners {
             let listener = listener.as_mut().unwrap();
-            listener(event, DispatchPhase::Capture, self, cx);
+            crate::fast::dependencies::listen(self, cx, |window, cx| {
+                listener(event, DispatchPhase::Capture, window, cx)
+            });
             if !cx.propagate_event {
                 break;
             }
@@ -7295,7 +7339,9 @@ impl Window {
         if crate::fast::composition::bubble_mouse(self, event, cx) {
             for listener in mouse_listeners.iter_mut().rev() {
                 let listener = listener.as_mut().unwrap();
-                listener(event, DispatchPhase::Bubble, self, cx);
+                crate::fast::dependencies::listen(self, cx, |window, cx| {
+                    listener(event, DispatchPhase::Bubble, window, cx)
+                });
                 if !cx.propagate_event {
                     break;
                 }
@@ -8084,6 +8130,7 @@ impl Window {
 
     /// Returns the current context stack.
     pub fn context_stack(&self) -> Vec<KeyContext> {
+        crate::fast::focus_reads::which(self); // fast
         let node_id = self.focus_node_id_in_rendered_frame(self.focus);
         let dispatch_tree = &self.rendered_frame.dispatch_tree;
         dispatch_tree
@@ -8095,6 +8142,7 @@ impl Window {
 
     /// Returns all available actions for the focused element.
     pub fn available_actions(&self, cx: &App) -> Vec<Box<dyn Action>> {
+        crate::fast::focus_reads::which(self); // fast
         let node_id = self.focus_node_id_in_rendered_frame(self.focus);
         let mut actions = self.rendered_frame.dispatch_tree.available_actions(node_id);
         for action_type in cx.global_action_listeners.keys() {

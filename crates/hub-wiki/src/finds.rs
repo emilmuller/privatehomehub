@@ -11,7 +11,7 @@ use std::{
 use anyhow::Context;
 use futures::future::BoxFuture;
 use hub_index::{Audience, Index, Key, OPEN, OUTSIDE, Part, Rooms, Source, Thing, version_from};
-use hub_protocol::{wiki::AppliesTo, wiki_data::LiveBlock};
+use hub_protocol::{wiki::private_lines, wiki_data::LiveBlock};
 use parking_lot::Mutex;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -25,7 +25,7 @@ use crate::{
 pub const PAGES: &str = "wiki";
 pub const MEMOS: &str = "memos";
 /// Another one has all pages read again, after a change to [`Found::thing`].
-const VERSION: &str = "4";
+const VERSION: &str = "5";
 
 /// Lets everything be found that is in one of the wikis.
 pub fn add_to(index: &Index, wikis: &Wikis) {
@@ -35,11 +35,9 @@ pub fn add_to(index: &Index, wikis: &Wikis) {
     index.add(Arc::new(Memos(library)));
 }
 
-/// What the search calls the private lines of a page.
-pub(crate) fn private_part(page: Uuid) -> Uuid {
-    let hash = blake3::derive_key("Private Home Hub: the private lines of a page of the wiki", page.as_bytes());
-    let bytes = hash.first_chunk().copied().unwrap_or_default();
-    uuid::Builder::from_custom_bytes(bytes).into_uuid()
+/// These pages, as the search knows them.
+pub(crate) fn with_private_lines(pages: &[Uuid]) -> impl Iterator<Item = Uuid> {
+    pages.iter().flat_map(|page| [*page, private_lines(*page)])
 }
 
 /// The index belongs to the wikis and not the other way round.
@@ -84,15 +82,15 @@ struct Found {
 
 impl Found {
     fn id(&self) -> Uuid {
-        if self.is_private { private_part(self.row.id) } else { self.row.id }
+        if self.is_private { private_lines(self.row.id) } else { self.row.id }
     }
 
     /// The lines never change, so their names are enough.
     fn version(&self) -> u64 {
         let lines = self.lines.iter().map(|line| line.id.to_string());
-        version_from(
-            [VERSION.into(), self.row.cover.folder.clone(), self.row.cover.name.clone()].into_iter().chain(lines),
-        )
+        let cover = &self.row.cover;
+        let what = [VERSION.into(), cover.kind().into(), cover.place().into(), cover.name.clone()];
+        version_from(what.into_iter().chain(lines))
     }
 
     fn thing(&self, seen: &Seen) -> Thing {
@@ -126,13 +124,12 @@ impl Found {
         let sources =
             self.lines.iter().flat_map(|line| &line.cites.0).filter_map(|cite| seen.sources.get(&cite.source));
         let rests_on: BTreeSet<Uuid> = sources.filter_map(|source| source.thing).collect();
-        let is_skill = self.row.cover.applies_to() == Some(AppliesTo::WhenItFits);
         Thing {
             key: Key::new(PAGES, self.id()),
             version: self.version(),
-            kind: if is_skill { "skill" } else { "wiki" }.into(),
+            kind: self.row.cover.kind().into(),
             title: self.row.cover.name.clone(),
-            within: self.row.cover.folder.clone(),
+            within: self.row.cover.place().into(),
             parts,
             at: self.lines.iter().map(|line| line.made_at.to_jiff()).max(),
             labels,
@@ -147,7 +144,7 @@ impl Pages {
         let Some(wiki) = self.library.wiki(audience).await? else { return Ok((Vec::new(), None)) };
         let mut rows = wiki.rows().await?;
         if let Some(only) = only {
-            rows.retain(|row| only.contains(&row.id) || only.contains(&private_part(row.id)));
+            rows.retain(|row| only.contains(&row.id) || only.contains(&private_lines(row.id)));
         }
         let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
         let seen = wiki.seen(wiki.lines_on(&ids).await?, Sight::All, false).await?;

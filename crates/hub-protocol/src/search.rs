@@ -90,8 +90,17 @@ pub struct Found {
     pub score: f32,
 }
 
+/// Asks how well each of these things fits to what somebody looks for. The hub does not keep them: an app looks through its
+/// own pages with that. The answers can be compared with [`Found::score`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Closest {
+    pub text: String,
+    /// All that each of them is called.
+    pub among: Vec<Vec<String>>,
+}
+
 /// Asks for one thing, which another part of the hub or a search has named.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Named {
     /// The part of the hub that keeps it, as in [`Found::source`].
     pub source: String,

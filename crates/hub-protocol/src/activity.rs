@@ -42,13 +42,24 @@ pub enum Area {
     Files,
     Posts,
     Wiki,
+    /// What the assistant goes by: the instructions and the skills.
+    Assistant,
     /// The app itself: its pages, and those that the assistant made.
     App,
 }
 
 impl Area {
-    pub const ALL: [Self; 8] =
-        [Self::Calendar, Self::ToDo, Self::People, Self::Mail, Self::Files, Self::Posts, Self::Wiki, Self::App];
+    pub const ALL: [Self; 9] = [
+        Self::Calendar,
+        Self::ToDo,
+        Self::People,
+        Self::Mail,
+        Self::Files,
+        Self::Posts,
+        Self::Wiki,
+        Self::Assistant,
+        Self::App,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -59,6 +70,7 @@ impl Area {
             Self::Files => "Files and photos",
             Self::Posts => "Posts",
             Self::Wiki => "Wiki",
+            Self::Assistant => "Instructions and skills",
             Self::App => "Pages of the app",
         }
     }
@@ -73,6 +85,7 @@ impl Area {
             Self::Files => "files",
             Self::Posts => "posts",
             Self::Wiki => "wiki",
+            Self::Assistant => "assistant",
             Self::App => "app",
         }
     }

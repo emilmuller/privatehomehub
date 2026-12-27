@@ -51,6 +51,10 @@ pub struct Circle {
     /// things that others would see, but not which group that is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub can_grow: bool,
+    /// Those who are in it again once they can sign in to the account that they had, or once somebody else in here has said
+    /// that a new one is theirs. Until then, they see nothing of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<Uuid>,
     /// When somebody last gave it another name or other people. Its chat follows whatever is newest.
     #[serde(default)]
     pub changed: Timestamp,
@@ -69,14 +73,24 @@ impl Audience {
         self == other || self == Self::Private || other == Self::Home
     }
 
+    /// Who can see something that says something about two things, such as that a contact comes to an event. Of two circles,
+    /// nobody outside of the first.
+    pub fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Home, other) => other,
+            (_, Self::Private) => Self::Private,
+            (one, _) => one,
+        }
+    }
+
     /// The same for whoever knows the circles that they are in. Everyone at home is more than all who are here now.
     pub fn is_within_as_known(self, other: Self, circles: &[Circle]) -> bool {
-        let people = |id| circles.iter().find(|circle| circle.id == id).map(|circle| &circle.people);
+        let find = |id| circles.iter().find(|circle| circle.id == id);
         self.is_within(other)
             || match (self, other) {
-                (Self::Circle(one), Self::Circle(other)) => people(one)
-                    .zip(people(other))
-                    .is_some_and(|(one, other)| one.iter().all(|person| other.contains(person))),
+                (Self::Circle(one), Self::Circle(other)) => find(one).zip(find(other)).is_some_and(|(one, other)| {
+                    one.people.iter().chain(&one.waiting).all(|person| other.people.contains(person))
+                }),
                 _ => false,
             }
     }
@@ -107,6 +121,7 @@ impl Circle {
             groups: Vec::new(),
             besides: Vec::new(),
             can_grow: false,
+            waiting: Vec::new(),
             changed: Timestamp::default(),
             changed_by: None,
             chat_by: None,
@@ -123,8 +138,8 @@ impl Circle {
         NewChat::id_of(home, &Self::chat_seed(id))
     }
 
-    /// Its name, what it is made of, or who is in it: "Parents", "Football and Emma", "You and Kari", or "Everyone except
-    /// Leo". `circles` are those that `me` is in.
+    /// Its name, what it is made of, or who is in it: "Parents", "Football and Emma", "You and Kari", or "Everyone at
+    /// home except Leo". `circles` are those that `me` is in.
     pub fn label(&self, me: Uuid, home: &[(Uuid, String)], circles: &[Self]) -> String {
         if let Some(name) = &self.name {
             return name.clone();
@@ -142,7 +157,7 @@ impl Circle {
         if self.people.len() >= 3
             && let (Some((_, name)), None) = (without.next(), without.next())
         {
-            return format!("Everyone except {}", first_name(name));
+            return format!("Everyone at home except {}", first_name(name));
         }
         let mut names = in_short(self.people.iter().filter(|id| **id != me), home);
         let is_in = self.people.contains(&me);
@@ -307,6 +322,23 @@ mod tests {
     }
 
     #[test]
+    fn only_those_who_see_both() {
+        let (one, other) = (Audience::Circle(Uuid::from_u128(1)), Audience::Circle(Uuid::from_u128(2)));
+        for (event, file, seen_by) in [
+            (Audience::Home, Audience::Home, Audience::Home),
+            (Audience::Home, Audience::Private, Audience::Private),
+            (Audience::Private, Audience::Home, Audience::Private),
+            (Audience::Home, one, one),
+            (one, Audience::Home, one),
+            (one, Audience::Private, Audience::Private),
+            (Audience::Private, one, Audience::Private),
+            (one, other, one),
+        ] {
+            assert_eq!(event.and(file), seen_by, "{event:?} and {file:?}");
+        }
+    }
+
+    #[test]
     fn circles_are_called_after_who_is_in_them() {
         let ids: Vec<Uuid> = (1..=6).map(Uuid::from_u128).collect();
         let names = ["Emil Berg", "Kari Berg", "Leo", "Ida", "Ola", "Åse"];
@@ -317,7 +349,7 @@ mod tests {
         };
         assert_eq!(label(&[0, 1], &home), "You and Kari");
         assert_eq!(label(&[0, 1, 2], &home), "You, Kari and Leo");
-        assert_eq!(label(&[0, 1, 3, 4, 5], &home), "Everyone except Leo");
+        assert_eq!(label(&[0, 1, 3, 4, 5], &home), "Everyone at home except Leo");
         assert_eq!(label(&[0, 1, 2, 3, 4], &home[..5]), "You, Ida, Kari and 2 others");
         assert_eq!(label(&[0, 1], &home[..3]), "You and Kari", "it says who is in it as long as that is short");
         assert_eq!(label(&[0], &home), "Only you", "the others are gone");
@@ -345,7 +377,7 @@ mod tests {
         assert_eq!(label(&[11, 12], &[4]), "Football, Parents and Ida");
         assert_eq!(label(&[12], &[1]), "Football and you", "nobody mistakes it for the group");
         assert_eq!(label(&[12], &[2, 3, 4, 5]), "Football, Ida, Kari and 2 others");
-        assert_eq!(label(&[13], &[2]), "Everyone except Ola", "this group is not known here any more");
+        assert_eq!(label(&[13], &[2]), "Everyone at home except Ola", "this group is not known here any more");
     }
 
     #[test]

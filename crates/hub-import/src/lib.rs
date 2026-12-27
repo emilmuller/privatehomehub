@@ -21,9 +21,12 @@ mod run;
 mod whatsapp;
 mod words;
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
-use hub_client::protocol::{Bytes, History};
+use hub_client::protocol::{Bytes, History, data::MessagesCopy};
 use jiff::{Timestamp, civil::Date, civil::DateTime, tz::TimeZone};
 use uuid::Uuid;
 
@@ -76,10 +79,20 @@ pub struct Things {
     /// With those around them first.
     pub folders: Vec<Folder>,
     pub wiki: Vec<Several>,
+    /// What another hub says about its files with messages. They are among the chats.
+    messages: HashMap<Id, MessagesCopy>,
+    /// What belongs to pages of the wiki, by the id of the page.
+    pub wiki_files: HashMap<Uuid, Id>,
     /// Chats with the assistant, one in each file.
     pub assistant: Vec<Id>,
+    /// Scheduled tasks of the assistant.
+    pub tasks: Vec<Several>,
+    /// Labels, rules and templates for email.
+    pub mail: Vec<Several>,
     /// Those that the person wrote.
     pub posts: Vec<Several>,
+    /// What was attached to something. They only say so, and what they are about is among the others.
+    pub attachments: Vec<Several>,
     /// Photos that were in the trash there. They stay behind.
     pub in_trash: usize,
     pub unreadable: Vec<Unreadable>,
@@ -100,6 +113,8 @@ impl Things {
             && self.files.is_empty()
             && self.wiki.is_empty()
             && self.assistant.is_empty()
+            && self.tasks.is_empty()
+            && self.mail.is_empty()
             && self.posts.is_empty()
     }
 
@@ -134,7 +149,7 @@ pub struct CalendarFile {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chat {
-    pub service: &'static str,
+    pub service: String,
     pub title: String,
     pub is_group: bool,
     pub people: Vec<String>,

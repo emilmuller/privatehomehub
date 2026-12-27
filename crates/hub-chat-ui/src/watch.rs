@@ -12,7 +12,7 @@ use gpui_kit::{
 use hub_app::{Account, online};
 use hub_client::protocol::ai::browser::{BrowserNews, Glimpse, PasskeyAsk, SignInState};
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Icon, StyledText, dialog_content, high,
+    ActiveStyle, AssistantIcon, Icon, Reachable, StyledText, dialog_content, high,
     motion::{MOVES, Moves as _},
     open_beside,
 };
@@ -281,6 +281,7 @@ fn card(watch: &Entity<Watch>, wide: f32, cx: &mut App) -> Stateful<Div> {
         .hover(|this| this.border_color(c.text_tertiary))
         .role(gpui_kit::Role::Button)
         .aria_label(name.clone())
+        .reachable(cx)
         .on_click(move |_, window, cx| {
             let make = move |_: &mut Window, cx: &mut App| {
                 let watch = cx.new(|cx| Watch::new(id, cx));

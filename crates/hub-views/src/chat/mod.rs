@@ -16,18 +16,19 @@ pub use assistants::{
     called, homes_of, is_there_from_the_start, label, other_homes, readers, requests, who_reads,
 };
 pub use deeds::{Deed, LEAVE, MUTE, Quiet, deeds, has_own_title, muted_until};
-pub use found::{Friend, address_of, direct, find_words, friends, newest, title_of_news};
+pub use found::{Mention, address_of, direct, find_chat, find_said, has_member, newest, title_of_news};
 pub use old::{OldRow, old_rows};
-pub use people::{Writer, cut_off, first_name, names_in, others, silence};
+pub use people::{Writer, cut_off, first_name, locked, names_in, others, silence};
 pub use rows::{
-    QUICK, Row, SAME_BREATH, Said, call_in_words, find, in_short, is_same_day, last_words, rows, same_memos, writer_of,
+    QUICK, Row, SAME_BREATH, Said, call_in_words, find, in_short, is_same_day, last_words, rows, same_memos, speaker,
+    writer_of,
 };
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use hub_messenger::{Address, ChatKind, ChatView, Emblem, MemberRole, MemberView, Message, Reach};
+    use hub_messenger::{Address, Body, ChatKind, ChatView, Delivery, Emblem, MemberRole, MemberView, Message, Reach};
     use hub_protocol::HubKey;
-    use jiff::Timestamp;
+    use jiff::{Timestamp, ZonedDateTime};
     use uuid::Uuid;
 
     pub fn key(number: u8) -> HubKey {
@@ -50,7 +51,6 @@ pub(crate) mod tests {
             reach: Reach::Here,
             is_me: number == 0,
             read: 0,
-            identity: hub_protocol::chats::PublicIdentity { signing: vec![].into(), sealing: vec![].into() },
         };
         ChatView {
             id: Uuid::nil(),
@@ -74,7 +74,41 @@ pub(crate) mod tests {
             has_other_rules: false,
             keeper: address(0).home,
             waits_for: None,
+            locked: None,
             at: Timestamp::UNIX_EPOCH,
+        }
+    }
+
+    /// Something by Bob or Alice, on a day and a time in December, such as `24T20:00`.
+    pub fn message(number: i64, from: u128, at: &str, body: Body) -> Message {
+        Message {
+            id: Uuid::from_u128(number as u128),
+            number: Some(number),
+            at: format!("2026-12-{at}[Europe/Oslo]").parse::<ZonedDateTime>().unwrap().timestamp(),
+            from: address(from),
+            person: None,
+            name: ["Bob Berg", "Alice Berg"][from as usize].into(),
+            is_mine: from == 0,
+            home: None,
+            is_ai: false,
+            again: false,
+            body,
+        }
+    }
+
+    pub fn text(words: &str) -> Body {
+        Body::Text {
+            text: words.into(),
+            edited: false,
+            answers: None,
+            files: vec![],
+            answer: None,
+            reactions: vec![],
+            poll: None,
+            kept: vec![],
+            heard: vec![],
+            unknown: vec![],
+            delivery: Delivery::Read,
         }
     }
 }

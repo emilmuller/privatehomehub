@@ -14,12 +14,16 @@ use crate::look::{Look, UNFOLDS};
 
 /// While it stands still, for the sun.
 const STILL: Duration = Duration::from_secs(60);
-/// So many pictures one after the other make the clouds of a still one fine.
-const TO_SETTLE: u32 = 10;
+/// So many pictures one after the other make the clouds of a still one fine: the first is there soon, and each of the
+/// others has so many rounds.
+const TO_SETTLE: u32 = 3;
+const ROUNDS: u32 = 4;
 /// How many times faster than real ones clouds move, because nobody has the patience for real ones.
 const HURRY: f32 = 4.;
 /// How far they come while somebody goes through an hour, in kilometres for each metre in a second of wind.
 const IN_AN_HOUR: f32 = 0.11;
+/// How far what is said about now reaches from the left, in points.
+const WORDS: f32 = 380.;
 
 pub struct LivingSky {
     shown: Rc<RefCell<Shown>>,
@@ -105,7 +109,8 @@ impl Shown {
             drift: self.drift,
             horizon: self.look.horizon,
             glass: Glass::default(),
-            words: Some([0.6, 0.55]),
+            words: Some([(WORDS * 2. * scale / size.0 as f32).max(0.6), 0.55]),
+            rounds: if moves || self.to_settle == TO_SETTLE { 1 } else { ROUNDS },
         };
         if moves {
             let wind = shot.wind();

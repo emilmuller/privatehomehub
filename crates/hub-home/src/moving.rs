@@ -1,17 +1,15 @@
-//! Moves things from the database of some people into that of others: whole tables that the AI made, and single things
-//! with everything that belongs to them.
+//! Moves things from some people to others: whole tables that the AI made, and single things with everything that belongs to
+//! them. It happens in the [rooms](crate::rooms) of both, and the hub then keeps it all at once.
 //!
-//! What belongs to what is in the database already. Whatever would be deleted together with a thing goes along with it.
-//! What only refers to something that stays is empty afterwards, and people are known everywhere. A table that the others
-//! don't have yet is made there the way it is here. Either all of it arrives, or nothing changes.
+//! What belongs to what is in the database already. Whatever would be deleted together with a thing goes along with it,
+//! unless it should go [alone](Moving::alone). What only refers to something that stays is empty afterwards, and whoever
+//! everyone at home knows is known everywhere. A table that the others don't have yet is made there the way it is here.
+//! Either all of it arrives, or nothing changes.
 //!
 //! What it was before stays with nobody: whoever cannot see something any more doesn't find it among the last changes
 //! either, and whoever sees it from now on doesn't learn what it said earlier.
 
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    time::Duration,
-};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use futures::TryStreamExt;
 use hub_protocol::{Audience, activity::ACTIVITY};
@@ -19,11 +17,11 @@ use sqlx::{AssertSqlSafe, Connection, FromRow, PgConnection};
 use uuid::Uuid;
 
 use crate::{
-    Home, HomeError, Result,
+    Circles, Home, HomeError, Result,
     activity::forget_requests,
-    announce,
     changes::CHANGES,
     reads::{Named, named_in},
+    rooms::{Kept, keep_moved, move_alone, unless_overtaken, until_kept},
 };
 
 /// What should be with other people.
@@ -33,31 +31,40 @@ pub struct Moving<'a> {
     pub tables: BTreeSet<String>,
     /// Rows of tables that both have: the table, one of its columns, and what stands there.
     pub rows: Vec<(&'a str, &'a str, Uuid)>,
+    /// Only these rows go, and what belongs to them stays with those who know it, such as what somebody wrote for
+    /// themselves about a person whom they now show to others.
+    pub alone: bool,
     /// A program that works with it. The views and functions that it names go along.
     pub code: &'a str,
 }
 
-/// Whether `me` can let `to` see something instead of `now`. Everyone sees what somebody shows to all of them. Anything
-/// else takes it away from someone, and only whoever added it can do that.
-pub fn may_move(added_by: Option<Uuid>, me: Uuid, now: Audience, to: Audience) -> Result<()> {
-    if to == Audience::Home || now == Audience::Private || added_by == Some(me) {
-        return Ok(());
+/// Whether `me` can let `to` see something instead of `now`. Only whoever added it can take it away from someone.
+pub fn may_move(circles: &Circles, added_by: Option<Uuid>, me: Uuid, now: Audience, to: Audience) -> Result<()> {
+    match why_stays(added_by, me).filter(|_| circles.takes_away(me, now, to)) {
+        Some(why) => Err(stays(why)),
+        None => Ok(()),
     }
-    Err(stays("Only the person who added this can hide it from others"))
+}
+
+/// Why `me` can't hide something from anyone who sees it now.
+pub fn why_stays(added_by: Option<Uuid>, me: Uuid) -> Option<&'static str> {
+    (added_by != Some(me)).then_some("Only the person who added this can hide it from others")
 }
 
 /// The tables that a program works with and that only exist for that, because the AI made them. Those that they are
-/// connected with belong to them. What every database has from the hub is not among them.
+/// connected with belong to them. What every database has from the hub is not among them, and neither is what somebody has added to that.
 pub async fn own_tables(home: &Home, code: &str) -> Result<BTreeSet<String>> {
+    let home = home.room().await?;
     let mut connection = home.connection().await?;
     let mut own = named_in(&mut connection, code).await?.tables;
-    own.retain(|table| !home.is_from_hub(table));
+    let is_own = |table: &String| !home.is_from_hub(table) && home.says_more_about(table).is_none();
+    own.retain(is_own);
     let ties = ties(&mut connection).await?;
     loop {
         let before = own.len();
         for Tie { child, parent, .. } in &ties {
             if own.contains(child) || own.contains(parent) {
-                own.extend([child, parent].into_iter().filter(|table| !home.is_from_hub(table)).cloned());
+                own.extend([child, parent].into_iter().filter(|table| is_own(table)).cloned());
             }
         }
         if own.len() == before {
@@ -74,7 +81,7 @@ pub(crate) struct Tie {
     pub(crate) columns: Vec<String>,
     keys: Vec<String>,
     /// The row is deleted together with what it refers to.
-    goes_along: bool,
+    pub(crate) goes_along: bool,
     /// Both rows are about the same thing.
     pub(crate) is_itself: bool,
     pub(crate) can_be_empty: bool,
@@ -135,7 +142,7 @@ fn stays(why: impl Into<String>) -> HomeError {
 const UNUSUAL: &str = "This can't be moved automatically. Ask the assistant to do it";
 
 /// Whatever goes wrong because of how something is made is a no, and everything else a mistake of ours.
-fn in_words(error: sqlx::Error) -> HomeError {
+pub(crate) fn in_words(error: sqlx::Error) -> HomeError {
     let code = error.as_database_error().and_then(|error| error.code()).unwrap_or_default().into_owned();
     match code.as_str() {
         // It exists already, or other rows have the same key.
@@ -156,43 +163,35 @@ pub(crate) async fn run(connection: &mut PgConnection, statement: String) -> Res
     Ok(done.rows_affected())
 }
 
-/// How often it begins again when something else changes the same at that moment.
-const TRIES: u32 = 6;
-
-/// Moves it from one database to another. `family` is the database that knows everyone who lives here.
-pub async fn move_between(from: &Home, to: &Home, family: &Home, what: &Moving<'_>) -> Result<()> {
-    for tried in 1..=TRIES {
-        match move_once(from, to, family, what).await {
-            Err(HomeError::Database(error)) if is_overtaken(&error) => {
-                tracing::debug!(tried, "Moves it again: {error}")
-            }
-            done => return done,
-        }
-        tokio::time::sleep(Duration::from_millis(20) * tried * tried).await;
+/// Moves it from those who see it now to others.
+pub async fn move_between(from: &Home, to: &Home, what: &Moving<'_>) -> Result<()> {
+    if what.alone {
+        return move_alone(from, to, &what.rows).await;
     }
-    Err(stays("Someone is changing this right now. Try again"))
+    let (from, to) = (from.room().await?, to.room().await?);
+    until_kept(|| async { Ok((unless_overtaken(move_once(&from, &to, what).await)?, ())) }).await
 }
 
+pub(crate) const BUSY: &str = "Someone is changing this right now. Try again";
+
 /// Whether PostgreSQL has stopped this only because of what somebody else did at the same time.
-fn is_overtaken(error: &sqlx::Error) -> bool {
+pub(crate) fn is_overtaken(error: &sqlx::Error) -> bool {
     error.as_database_error().and_then(|error| error.code()).is_some_and(|code| code == "40001" || code == "40P01")
 }
 
-async fn move_once(from: &Home, to: &Home, family: &Home, what: &Moving<'_>) -> Result<()> {
-    let everyone: BTreeSet<Uuid> = family.people().await?.into_iter().map(|person| person.id).collect();
+async fn move_once(from: &Home, to: &Home, what: &Moving<'_>) -> Result<Kept> {
     let (mut here, mut there) = (from.connection().await?, to.connection().await?);
     let mut here = here.begin_with("begin isolation level repeatable read").await?;
     let mut there = there.begin().await?;
+    let (begun, begins) = (from.begins(&mut here).await?, to.begins(&mut there).await?);
     for side in [&mut *here, &mut *there] {
-        // Row by row, it would look as if somebody had deleted all of it. And JSON shows times in the zone of the
-        // connection.
-        let alone = "set local hub.doer = ''; set local timezone = 'UTC'; set local check_function_bodies = off";
-        run(side, alone.into()).await?;
+        // JSON shows times in the zone of the connection.
+        run(side, "set local timezone = 'UTC'; set local check_function_bodies = off".into()).await?;
     }
 
     let ties = ties(&mut here).await?;
     choose(&mut here, what, &ties).await?;
-    let emptied = cut_loose(&mut here, &mut there, what, &ties, &everyone).await?;
+    let emptied = cut_loose(&mut here, &mut there, what, &ties).await?;
 
     let mut tables: Vec<String> =
         sqlx::query_scalar("select distinct tab from pg_temp.hub_moving").fetch_all(&mut *here).await?;
@@ -215,19 +214,21 @@ async fn move_once(from: &Home, to: &Home, family: &Home, what: &Moving<'_>) -> 
         add_columns(&mut here, &mut there, table).await?;
     }
     for table in &tables {
-        carry(&mut here, &mut there, table, emptied.get(table).map_or(&[], Vec::as_slice)).await?;
+        let says_more = to.says_more_about(table).is_some();
+        carry(&mut here, &mut there, table, says_more, emptied.get(table).map_or(&[], Vec::as_slice)).await?;
     }
     let views = definitions(&mut here, &mut there, &helpers.views, VIEWS).await?;
     for statement in views.into_iter().chain(plan.triggers) {
         run(&mut there, statement).await?;
     }
-    announce::give_voice(&mut there).await?;
+    to.announce_new_tables(&mut there).await?;
 
-    forget(&mut here, what, &tables).await?;
     take_away(&mut here, what, &helpers, &tables).await?;
-    // An interruption between these two leaves it twice, but never loses it.
-    there.commit().await.map_err(in_words)?;
-    here.commit().await.map_err(in_words)
+    let gone: Vec<String> = what.tables.iter().cloned().collect();
+    let kept = keep_moved((from, &mut here, begun), (to, &mut there, begins), &gone).await?;
+    here.rollback().await?;
+    there.rollback().await?;
+    Ok(kept)
 }
 
 /// Notes the rows that go along.
@@ -249,7 +250,7 @@ async fn choose(here: &mut PgConnection, what: &Moving<'_>, ties: &[Tie]) -> Res
     }
     loop {
         let mut found = 0;
-        for tie in ties.iter().filter(|tie| tie.parent != PEOPLE) {
+        for tie in ties {
             let (child, parent, on) = (quoted(&tie.child), quoted(&tie.parent), tie.on());
             if tie.goes_along {
                 let query = format!(
@@ -259,9 +260,9 @@ async fn choose(here: &mut PgConnection, what: &Moving<'_>, ties: &[Tie]) -> Res
                 let query = sqlx::query(AssertSqlSafe(query)).bind(&tie.child).bind(&tie.parent);
                 found += query.execute(&mut *here).await.map_err(in_words)?.rows_affected();
             }
-            if tie.is_itself {
-                // Somebody's shoe size can go somewhere else, but they can't.
-                let but = if tie.parent == ENTITIES { "where p.kind <> 'person'" } else { "" };
+            // Somebody's shoe size can go somewhere else without them.
+            if tie.is_itself && (tie.parent == ENTITIES || !WHO.contains(&tie.parent.as_str())) {
+                let but = if tie.parent == ENTITIES { "where p.kind not in ('person', 'organization')" } else { "" };
                 let query = format!(
                     "insert into pg_temp.hub_moving select $2, p.ctid from public.{child} c join public.{parent} p on {on}
                      join pg_temp.hub_moving m on m.tab = $1 and m.at = c.ctid {but} on conflict do nothing"
@@ -271,22 +272,23 @@ async fn choose(here: &mut PgConnection, what: &Moving<'_>, ties: &[Tie]) -> Res
             }
         }
         if found == 0 {
-            return Ok(());
+            break;
         }
     }
+    Ok(())
 }
 
 const ENTITIES: &str = "entities";
-const PEOPLE: &str = "people";
+/// The tables that say who somebody is. Some of them only stand in there, because others have added them.
+pub(crate) const WHO: [&str; 3] = [ENTITIES, "people", "organizations"];
 
-/// Looks at everything that refers to something that stays. People get to know those who live here. What can be empty
+/// Looks at everything that refers to something that stays. Everybody knows whom everyone at home knows. What can be empty
 /// will be. What only connects two things ends here, as if one of them were deleted. And everything else has to stay.
 async fn cut_loose(
     here: &mut PgConnection,
     there: &mut PgConnection,
     what: &Moving<'_>,
     ties: &[Tie],
-    everyone: &BTreeSet<Uuid>,
 ) -> Result<HashMap<String, Vec<Emptied>>> {
     let known = tables_of(there).await?;
     let mut emptied: HashMap<String, Vec<Emptied>> = HashMap::new();
@@ -296,24 +298,21 @@ async fn cut_loose(
         for tie in ties {
             let (child, parent) = (quoted(&tie.child), quoted(&tie.parent));
             let left = format!(
-                "select distinct {key}, {id} from public.{child} c join pg_temp.hub_moving m on m.tab = $1 and m.at = c.ctid
+                "select distinct {key} from public.{child} c join pg_temp.hub_moving m on m.tab = $1 and m.at = c.ctid
                  where {refers} and not exists (select from public.{parent} p
                      join pg_temp.hub_moving o on o.tab = $2 and o.at = p.ctid where {on})",
                 key = Tie::key("c", &tie.columns),
-                id = if tie.columns.len() == 1 { format!("c.{}::text", quoted(&tie.columns[0])) } else { "null".into() },
                 refers = tie.refers(),
                 on = tie.on(),
             );
-            let left: Vec<(String, Option<String>)> =
-                sqlx::query_as(AssertSqlSafe(left)).bind(&tie.child).bind(&tie.parent).fetch_all(&mut *here).await?;
+            let mut left: Vec<String> = sqlx::query_scalar(AssertSqlSafe(left))
+                .bind(&tie.child)
+                .bind(&tie.parent)
+                .fetch_all(&mut *here)
+                .await?;
             if left.is_empty() {
                 continue;
             }
-            if tie.parent == ENTITIES || tie.parent == PEOPLE {
-                let ids = left.iter().filter_map(|(_, id)| id.as_ref()?.parse().ok());
-                introduce(here, there, ids.filter(|id| everyone.contains(id)).collect()).await?;
-            }
-            let mut left: Vec<String> = left.into_iter().map(|(key, _)| key).collect();
             if known.contains(&tie.parent) {
                 let missing = format!(
                     "select k.key from unnest($1::text[]) k (key)
@@ -346,19 +345,6 @@ async fn cut_loose(
             return Ok(emptied);
         }
     }
-}
-
-/// Makes sure that a database knows these people.
-async fn introduce(here: &mut PgConnection, there: &mut PgConnection, people: Vec<Uuid>) -> Result<()> {
-    let names = "select id, name from entities where id = any($1)";
-    let known: Vec<(Uuid, String)> = sqlx::query_as(names).bind(people).fetch_all(here).await?;
-    let (ids, names): (Vec<Uuid>, Vec<String>) = known.into_iter().unzip();
-    let entities = "insert into entities (id, kind, name) select id, 'person', name from unnest($1::uuid[], $2::text[]) n (id, name)
-         on conflict (id) do nothing";
-    sqlx::query(entities).bind(&ids).bind(names).execute(&mut *there).await?;
-    let people = "insert into people (id) select unnest($1::uuid[]) on conflict (id) do nothing";
-    sqlx::query(people).bind(ids).execute(there).await?;
-    Ok(())
 }
 
 pub(crate) async fn tables_of(connection: &mut PgConnection) -> Result<BTreeSet<String>> {
@@ -569,7 +555,13 @@ async fn columns(connection: &mut PgConnection, table: &str) -> Result<Vec<Strin
 }
 
 /// Brings the rows of one table over.
-async fn carry(here: &mut PgConnection, there: &mut PgConnection, table: &str, emptied: &[Emptied]) -> Result<()> {
+async fn carry(
+    here: &mut PgConnection,
+    there: &mut PgConnection,
+    table: &str,
+    says_more: bool,
+    emptied: &[Emptied],
+) -> Result<()> {
     const AT_ONCE: usize = 500;
     let written = "select attname::text from pg_attribute where attrelid = to_regclass(format('public.%I', $1::text))
         and attnum > 0 and not attisdropped and attgenerated = '' order by attnum";
@@ -598,16 +590,46 @@ async fn carry(here: &mut PgConnection, there: &mut PgConnection, table: &str, e
         let note = "insert into pg_temp.hub_arriving select it::jsonb from unnest($1::text[]) n (it)";
         sqlx::query(note).bind(some).execute(&mut *there).await?;
     }
-    let written = written.iter().map(|column| quoted(column)).collect::<Vec<_>>().join(", ");
+    let written = written.iter().map(|column| quoted(column)).collect::<Vec<_>>();
+    // Until now, somebody may have stood in there for whoever comes.
+    let takes_over = if WHO.contains(&table) {
+        let same: Vec<String> = written.iter().map(|column| format!("{column} = excluded.{column}")).collect();
+        let stands_in = if table == ENTITIES {
+            "exists (select from public.people p where p.id = entities.id and p.stands_in)
+             or exists (select from public.organizations o where o.id = entities.id and o.stands_in)"
+                .to_owned()
+        } else {
+            format!("{name}.stands_in")
+        };
+        format!("on conflict (id) do update set {} where {stands_in}", same.join(", "))
+    } else if says_more {
+        // They can have noted something about the same thing before they had it. Both stay, unless they say different things.
+        let (both, fit): (Vec<String>, Vec<String>) = written
+            .iter()
+            .map(|column| {
+                let (theirs, new) = (format!("{name}.{column}"), format!("excluded.{column}"));
+                let fits = format!("coalesce(to_jsonb({theirs}) = to_jsonb({new}), true)");
+                (format!("{column} = coalesce({theirs}, {new})"), fits)
+            })
+            .unzip();
+        format!("on conflict (id) do update set {} where {}", both.join(", "), fit.join(" and "))
+    } else {
+        String::new()
+    };
+    let written = written.join(", ");
+    let coming: i64 = sqlx::query_scalar("select count(*) from pg_temp.hub_arriving").fetch_one(&mut *there).await?;
     // All at once, because they can refer to each other.
-    run(
+    let arrived = run(
         there,
         format!(
             "insert into public.{name} ({written}) overriding system value
-             select {written} from pg_temp.hub_arriving a, jsonb_populate_record(null::public.{name}, a.it)"
+             select {written} from pg_temp.hub_arriving a, jsonb_populate_record(null::public.{name}, a.it) {takes_over}"
         ),
     )
     .await?;
+    if arrived != u64::try_from(coming).unwrap_or_default() {
+        return Err(stays(HAS_ONE));
+    }
     run(there, "truncate pg_temp.hub_arriving".into()).await?;
     count_on(there, table).await
 }
@@ -631,30 +653,19 @@ pub(crate) async fn count_on(there: &mut PgConnection, table: &str) -> Result<()
     Ok(())
 }
 
-/// Leaves nothing about it among the last changes.
-async fn forget(here: &mut PgConnection, what: &Moving<'_>, tables: &[String]) -> Result<()> {
-    let mut ids: Vec<String> = Vec::new();
-    for table in tables.iter().filter(|table| !what.tables.contains(*table)) {
-        let query = format!(
-            "with moved as (
-                 select to_jsonb(t) as it from public.{} t join pg_temp.hub_moving m on m.tab = $1 and m.at = t.ctid
-             ), gone as (
-                 delete from hub.changes c using moved
-                 where c.tab = $1 and (c.became = moved.it or coalesce(c.became, c.was) ->> 'id' = moved.it ->> 'id')
-             ), known as (
-                 delete from hub.origins o using moved where o.tab = $1 and o.key = hub.key_of($1, moved.it)
-             ) select it ->> 'id' from moved where it ->> 'id' is not null",
-            quoted(table)
-        );
-        ids.extend(sqlx::query_scalar::<_, String>(AssertSqlSafe(query)).bind(table).fetch_all(&mut *here).await?);
+/// The same for rows that went [alone](Moving::alone). What was changed about them can still be undone by whoever has that.
+pub(crate) async fn forget_moved(here: &mut PgConnection, moved: &BTreeMap<&str, Vec<Uuid>>) -> Result<()> {
+    for (table, ids) in moved {
+        let names: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+        for query in [
+            "delete from hub.changes where seen_by = hub.writes() and tab = $1 and coalesce(became, was) ->> 'id' = any($2)",
+            "delete from hub.origins where seen_by = hub.writes() and tab = $1 and key ->> 'id' = any($2)",
+        ] {
+            sqlx::query(query).bind(table).bind(&names).execute(&mut *here).await?;
+        }
     }
-    // Also what belonged to it once and is gone. Only an id that nothing else can have says so.
-    let ids: Vec<Uuid> = ids.iter().filter_map(|id| id.parse().ok()).collect();
-    let tables: Vec<String> = what.tables.iter().cloned().collect();
-    for query in ["delete from hub.changes where tab = any($1)", "delete from hub.origins where tab = any($1)"] {
-        sqlx::query(query).bind(&tables).execute(&mut *here).await?;
-    }
-    forget_about(here, &ids).await
+    let ids: Vec<Uuid> = moved.values().flatten().copied().collect();
+    forget_mentions(here, &ids).await
 }
 
 /// Leaves nothing about these among the last changes, in Activity or among what values are from, for whoever takes
@@ -664,29 +675,65 @@ pub async fn forget_about(here: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
     let names: Vec<String> = ids.iter().map(Uuid::to_string).collect();
     sqlx::query(
         "delete from hub.changes c
-         where exists (select from jsonb_each_text(coalesce(c.became, c.was)) field where field.value = any($1))",
+         where c.seen_by = hub.writes() and exists (
+             select from jsonb_each_text(coalesce(c.became, c.was)) field where field.value = any($1)
+             union all
+             select from jsonb_each_text(case c.tab when 'hub.made_rows' then coalesce(c.became, c.was) -> 'row' end) field
+             where field.value = any($1))",
     )
     .bind(&names)
     .execute(&mut *here)
     .await?;
     sqlx::query(
         "delete from hub.origins o
-         where exists (select from jsonb_each_text(o.key || o.says) field where field.value = any($1))",
+         where o.seen_by = hub.writes() and exists (select from jsonb_each_text(o.key || o.says) field where field.value = any($1))",
     )
     .bind(&names)
     .execute(&mut *here)
     .await?;
+    forget_mentions(here, ids).await
+}
+
+/// What the assistant has noted about something in its own tables goes a moment after that, see
+/// [`let_go`](crate::rooms). It leaves nothing either, if these people should not see that thing any more. This belongs into
+/// the same transaction.
+pub(crate) async fn forget_notes(there: &mut PgConnection) -> Result<()> {
+    sqlx::query(
+        "delete from hub.changes c
+         where c.seen_by = hub.writes() and c.tx = pg_current_xact_id() and c.tab = 'hub.made_rows' and exists (
+             select from jsonb_each_text(c.was -> 'row') field
+             join hub.forgotten f on f.seen_by = hub.writes() and f.thing::text = field.value)",
+    )
+    .execute(there)
+    .await?;
+    Ok(())
+}
+
+impl Home {
+    /// Which of these things were not only deleted, but are something that these people should not see any more, see
+    /// [`forget_about`].
+    pub async fn forgotten(&self, ids: &[Uuid]) -> Result<Vec<Uuid>> {
+        let forgotten = "select thing from hub.forgotten where seen_by = hub.writes() and thing = any($1)";
+        Ok(sqlx::query_scalar(forgotten).bind(ids).fetch_all(&mut *self.connection().await?).await?)
+    }
+}
+
+async fn forget_mentions(here: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
+    let names: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+    let forgotten = "insert into hub.forgotten (thing) select distinct unnest($1::uuid[])
+        on conflict (seen_by, thing) do update set at = now()";
+    sqlx::query(forgotten).bind(ids).execute(&mut *here).await?;
     // An entry says in its key what it is about.
     sqlx::query(
         "delete from hub.activity a
-         where exists (select from regexp_matches(a.key, '[0-9a-f-]{36}', 'g') found where found[1] = any($1))",
+         where a.seen_by = hub.writes() and exists (select from regexp_matches(a.key, '[0-9a-f-]{36}', 'g') found where found[1] = any($1))",
     )
     .bind(&names)
     .execute(&mut *here)
     .await?;
     forget_requests(here, ids).await?;
     for topic in [CHANGES, ACTIVITY] {
-        sqlx::query("select pg_notify('hub', $1)").bind(topic).execute(&mut *here).await?;
+        sqlx::query("select hub.say(hub.writes(), $1)").bind(topic).execute(&mut *here).await?;
     }
     Ok(())
 }

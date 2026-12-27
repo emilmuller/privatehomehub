@@ -412,6 +412,7 @@ impl WebWindow {
                     })
                 },
             );
+            inner.keep_caret_in_view();
         })
     }
 }
@@ -875,6 +876,7 @@ impl PlatformWindow for WebWindow {
                 TextInputStateChange::FocusLost => self.hide_soft_keyboard(),
                 TextInputStateChange::SelectionChanged | TextInputStateChange::ContentChanged => {}
             }
+            self.inner.keep_caret_in_view();
             return;
         }
         match change {

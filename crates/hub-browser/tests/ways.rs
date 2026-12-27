@@ -295,6 +295,14 @@ async fn nothing_is_asked_where_they_are_still_known() {
 }
 
 #[tokio::test]
+async fn what_they_do_counts_before_the_hub_looks_again() {
+    needs_a_browser!();
+    let all = sites("known", page).await;
+    let way = all.first().await.is_in_at_once(0).await;
+    assert_eq!(steps(&way), [("Continue with ID", &Press)]);
+}
+
+#[tokio::test]
 async fn without_them_the_hub_only_does_what_was_enough_the_last_time() {
     needs_a_browser!();
     let all = sites("known", page).await;

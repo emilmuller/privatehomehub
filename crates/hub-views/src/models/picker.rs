@@ -32,7 +32,7 @@ impl Place {
         match self {
             Self::Mine(AiUse::Assistant) => "Model for all your chats",
             Self::Mine(AiUse::Coding) => "Model for all your coding chats",
-            Self::Mine(AiUse::Tasks) => "Model for all your tasks",
+            Self::Mine(AiUse::Tasks) => "Model for your scheduled tasks",
             Self::Mine(AiUse::Suggestions) => "Model for all your suggestions",
             Self::Mine(AiUse::Reading) => "Model for your email and documents",
             Self::Mine(AiUse::Photos) => "Model for your private photos",
@@ -51,7 +51,7 @@ impl Place {
     fn effort_heading(self) -> Option<&'static str> {
         match self {
             // It is one choice for everything that somebody asks for.
-            Self::Mine(AiUse::Assistant | AiUse::Coding) => Some("Effort for all your chats and tasks"),
+            Self::Mine(AiUse::Assistant | AiUse::Coding) => Some("Effort for all your chats and scheduled tasks"),
             Self::Conversation(_) | Self::Chat(_) => Some("Effort for this chat"),
             Self::Mine(_) | Self::Home(_) | Self::Task(_) => None,
         }
@@ -307,8 +307,8 @@ pub fn about_chat(uses: &AiInChat, is_between_homes: bool) -> String {
         }
     }
     all.push(match is_between_homes {
-        true => "Anyone from your home in this chat can change the model, and everyone sees who did.".into(),
-        false => "Anyone in this chat can change the model, and everyone sees who did.".into(),
+        true => "Anyone from your home in this chat can change the model. The chat shows who did.".into(),
+        false => "Anyone in this chat can change the model. The chat shows who did.".into(),
     });
     all.join(" ")
 }
@@ -342,6 +342,7 @@ mod tests {
             models: vec![opus, qwen, mine],
             effort: AiEffort::High,
             instead: BTreeMap::new(),
+            too_small_for: BTreeMap::new(),
         }
     }
 
@@ -425,7 +426,7 @@ mod tests {
             about_chat(&chat, true),
             "What your home's assistant reads is sent to Claude, where the assistant's models run. Your home pays for this. \
              Qwen decides whether to reply, and Opus writes the reply. Anyone from your home in this chat can change the \
-             model, and everyone sees who did."
+             model. The chat shows who did."
         );
         let picker = Picker::in_chat(Uuid::nil(), &chat, false).unwrap();
         assert_eq!((picker.label().as_str(), chosen(&picker)), ("Opus", vec!["Default: Opus", "Medium"]));
@@ -435,7 +436,7 @@ mod tests {
         assert_eq!(
             about_chat(&chat, false),
             "What you write here stays at home, because the assistant's models run there. Anyone in this chat can change the \
-             model, and everyone sees who did."
+             model. The chat shows who did."
         );
         (chat.now.model, chat.gone) = (None, Some("Gemma".into()));
         assert!(about_chat(&chat, false).starts_with("Gemma is no longer available. The assistant can't reply"));

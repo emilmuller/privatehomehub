@@ -16,7 +16,7 @@ use std::{
 };
 
 use futures::future::BoxFuture;
-use hub_home::{Draft, Home, HomeError, Preview, PrivateHomes, changes::Deed};
+use hub_home::{Draft, Home, HomeError, Preview, PrivateHomes, changes::Deed, undo::NewTable};
 use hub_homes::Homes;
 use hub_protocol::{
     Audience, Person, Role,
@@ -28,7 +28,7 @@ use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 pub use routes::router;
-pub use trash::{Deleted, Trash, who_deletes};
+pub use trash::{Deleted, Trash, who_deletes, who_deletes_for};
 use words::{Names, Row};
 
 /// How many people get at once.
@@ -57,6 +57,13 @@ pub enum ChangesError {
     Elsewhere(anyhow::Error),
 }
 
+impl ChangesError {
+    /// What a feature says no to with one of these stays that.
+    fn from_elsewhere(error: anyhow::Error) -> Self {
+        error.downcast().unwrap_or_else(Self::Elsewhere)
+    }
+}
+
 pub type Result<T, E = ChangesError> = std::result::Result<T, E>;
 
 /// Who asks.
@@ -77,13 +84,13 @@ impl Viewer {
     /// What people did themselves, or the assistant for them, is theirs to undo. Whoever takes care of the hub can undo
     /// everything that everyone sees, and only a child cannot undo what the assistant did for the whole family. A group
     /// belongs to all who are in it, so the grown-ups among them can undo everything there.
-    fn may_undo(&self, deed: &Deed, audience: Audience) -> bool {
+    fn may_undo(&self, person: Option<Uuid>, by_assistant: bool, audience: Audience) -> bool {
         let is_child = self.role == Role::Child;
-        deed.person == Some(self.person)
+        person == Some(self.person)
             || match audience {
                 Audience::Private => true,
                 Audience::Circle(_) => !is_child,
-                Audience::Home => self.role.is_in_charge() || deed.by_assistant && deed.person.is_none() && !is_child,
+                Audience::Home => self.role.is_in_charge() || by_assistant && person.is_none() && !is_child,
             }
     }
 }
@@ -143,7 +150,7 @@ impl History {
     async fn elsewhere(&self, viewer: Viewer, asked: Asked<'_>, next: &mut Option<Timestamp>) -> Result<Vec<Change>> {
         let mut found = Vec::new();
         for elsewhere in self.elsewhere.iter() {
-            let changes = elsewhere.changes(viewer, asked).await.map_err(ChangesError::Elsewhere)?;
+            let changes = elsewhere.changes(viewer, asked).await.map_err(ChangesError::from_elsewhere)?;
             if matches!(asked, Asked::Newest { most, .. } if changes.len() >= most) {
                 *next = (*next).max(changes.last().map(|change| change.at));
             }
@@ -234,7 +241,8 @@ impl History {
             if things.is_empty() {
                 continue;
             }
-            let can_undo = viewer.may_undo(&deed, audience) && deed.how_many <= hub_home::changes::MOST_ROWS;
+            let can_undo = viewer.may_undo(deed.person, deed.by_assistant, audience)
+                && deed.how_many <= hub_home::changes::MOST_ROWS;
             // Something that moved from one database to another is a single change. It says who sees it or saw it, if that
             // is more than one person.
             if let Some(known) = changes.iter_mut().find(|change| change.id == deed.id) {
@@ -296,7 +304,7 @@ impl History {
         let mut found = Vec::new();
         for (audience, home) in self.homes(viewer).await? {
             if let Some(deed) = home.deed(id).await? {
-                if !viewer.may_undo(&deed, audience) {
+                if !viewer.may_undo(deed.person, deed.by_assistant, audience) {
                     return Err(ChangesError::NotAllowed);
                 }
                 if deed.how_many > hub_home::changes::MOST_ROWS {
@@ -319,7 +327,7 @@ impl History {
             all += deed.how_many;
         }
         for elsewhere in self.elsewhere.iter() {
-            if let Some(turned) = elsewhere.turn_back(viewer, id, again).await.map_err(ChangesError::Elsewhere)? {
+            if let Some(turned) = elsewhere.turn_back(viewer, id, again).await.map_err(ChangesError::from_elsewhere)? {
                 is_done = true;
                 stayed += turned.stayed;
                 all += turned.stayed + turned.went_back;
@@ -419,10 +427,13 @@ fn joined(mut changes: Vec<Change>, elsewhere: Vec<Change>, most: usize) -> Vec<
             known.audience = other.audience;
         }
         known.more += other.more;
-        // One part of something can be in the home and another one elsewhere.
-        let is_known = |thing: &ChangedThing| thing.id.is_some() && known.things.iter().any(|one| one.id == thing.id);
-        let others: Vec<ChangedThing> = other.things.into_iter().filter(|thing| !is_known(thing)).collect();
-        known.things.extend(others);
+        for thing in other.things {
+            // One part of something can be in the home and another one elsewhere.
+            match known.things.iter_mut().find(|one| one.id.is_some() && one.id == thing.id) {
+                Some(there) => there.fields.extend(thing.fields),
+                None => known.things.push(thing),
+            }
+        }
         known.more += known.things.len().saturating_sub(most);
         known.things.truncate(most);
     }
@@ -459,6 +470,17 @@ pub async fn told(homes: &[(Audience, Home)], draft: &Draft, preview: &Preview, 
         days.extend(preview.shows(days_of_events(home, &mentioned)).await?);
     }
     Ok(Told { things, more, days: days.into_iter().collect() })
+}
+
+/// Says what would be in tables that nobody has made yet, and what each of them is for. `homes` as for [`told`].
+pub async fn told_of_new_tables(homes: &[(Audience, Home)], tables: &[NewTable], zone: &TimeZone) -> Result<Told> {
+    let rows: Vec<Vec<Row>> = tables.iter().map(|table| table.rows.iter().map(Row::read).collect()).collect();
+    let names = names(homes, &rows).await?;
+    let mut things: Vec<ChangedThing> =
+        tables.iter().zip(&rows).flat_map(|(table, rows)| words::new_table(table, rows, &names, zone)).collect();
+    let all = tables.iter().map(|table| 1 + table.how_many).sum::<usize>();
+    things.truncate(THINGS);
+    Ok(Told { more: all - things.len(), things, days: Vec::new() })
 }
 
 async fn days_of_events(home: &Home, ids: &[Uuid]) -> Result<Vec<Date>> {

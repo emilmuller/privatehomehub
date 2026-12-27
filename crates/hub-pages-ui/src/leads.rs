@@ -3,8 +3,8 @@
 
 use gpui_kit::{App, Window};
 use hub_app::{
-    Account, Destination, Goal, Opens, Section, Things, Ways, follow_arrangement, keep_in, open::ShowText, own_section,
-    show, show_and, shown_in,
+    Account, Destination, Goal, Opens, Section, Sections, Things, Ways, follow_arrangement, keep_in, open::ShowText,
+    own_section, show, show_and, shown_in,
 };
 use hub_screens_ui::{Screens, section_thing};
 use hub_ui::scroll_to_place;
@@ -20,8 +20,9 @@ use crate::{
 type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 pub(crate) fn init(cx: &mut App) {
+    cx.set_global(Sections(|| sections().collect()));
     cx.set_global(Things(sections::thing));
-    cx.set_global(Ways(sections::way));
+    cx.set_global(Ways { way: sections::way, shown: sections::shown });
     cx.set_global(Opens { here: hub_day_ui::open, from_afar: hub_day_ui::open_from_afar });
     cx.set_global(ShowText(hub_files_ui::show_sent));
     cx.observe_global::<Destination>(|cx| {

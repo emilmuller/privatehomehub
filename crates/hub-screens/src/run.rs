@@ -16,6 +16,7 @@ use std::{
 use futures::future::try_join_all;
 use hub_home::{
     Home, HomeConnection,
+    rooms::Kept,
     sql::{self, Trouble},
 };
 use hub_plugins::Plugins;
@@ -34,24 +35,26 @@ use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::{
-    Brings, Guest, ScreenError,
+    Brings, ScreenError,
     brings::Offered,
     check, dates,
     elements::{self, is_element},
     handed::{There, ask_before_telling, texts_in},
-    homes::only_harmless,
     uses::{Asked, Found, Use, Uses},
 };
 
 /// People wait for it, so a screen that takes longer is broken.
 const LONGEST: Duration = Duration::from_secs(10);
 const TOO_LONG: &str = "It took too long";
+const OVERTAKEN: &str = "Someone else changed this at the same time. Try again";
 const LONGEST_STATEMENT: Duration = Duration::from_secs(5);
 const MEMORY: usize = 64 * 1024 * 1024;
-/// How many tabs are tried out before a screen is saved.
-const MOST_TABS: usize = 12;
+/// So much of what somebody can pick is tried out before anybody sees a program, and so many of its widgets.
+const MOST_PICKS: usize = 16;
+const MOST_WIDGETS: usize = 12;
 const MOST_ROWS: usize = 5000;
-/// Making a restore point disconnects everybody for a moment. Nothing has happened then, so it is done again.
+/// Somebody else can change the same in the meantime, or the room can be closed. Nothing has happened then, so it is done
+/// again.
 const TRIES: u32 = 4;
 
 /// The databases a screen works with.
@@ -72,8 +75,6 @@ pub struct Reach<'a> {
     /// Where else this person has a program with its name, if it shows [everything](Brings::everything). It can only read
     /// there. What somebody does with something from there is up to the program that it belongs to.
     pub elsewhere: &'a [Elsewhere],
-    /// What the program gets to instead of all this, if another home has made it.
-    pub guest: Option<&'a Guest>,
     /// What it can do with the app, for whoever looks. Nothing where nobody in particular does, or somebody from another home.
     pub uses: Option<&'a dyn Uses>,
 }
@@ -92,26 +93,7 @@ impl<'a> Reach<'a> {
     /// What a program gets to that is kept in `own`, the database of this audience.
     pub fn new(audience: Audience, own: &'a Home, family: &'a Home, house: Option<&'a Plugins>) -> Self {
         let family = (audience != Audience::Home).then_some(family);
-        Self { audience, own, family, house, knows: audience, elsewhere: &[], guest: None, uses: None }
-    }
-
-    /// The database that it works with, the way it gets to it.
-    pub(crate) fn runs_in(&self) -> &'a Home {
-        self.guest.map_or(self.own, |guest| &guest.own)
-    }
-
-    /// What it can read as well.
-    pub(crate) fn reads_in(&self) -> Option<&'a Home> {
-        self.guest.map_or(self.family, |guest| guest.family.as_ref())
-    }
-
-    /// A guest has no devices.
-    fn house(&self) -> Option<&'a Plugins> {
-        self.house.filter(|_| self.guest.is_none())
-    }
-
-    fn uses(&self) -> Option<&'a dyn Uses> {
-        self.uses.filter(|_| self.guest.is_none())
+        Self { audience, own, family, house, knows: audience, elsewhere: &[], uses: None }
     }
 }
 
@@ -203,7 +185,7 @@ pub async fn run(
 
 /// Runs it once, and has PostgreSQL say which tables it used. That is so whatever the program looks like: it can put the
 /// name of a table together from pieces, or have a function read it.
-pub(crate) async fn run_watched(
+pub async fn run_watched(
     reach: Reach<'_>,
     code: &str,
     viewer: &Viewer,
@@ -227,9 +209,12 @@ async fn go(
     loop {
         tries += 1;
         match once(reach, code, &about, &viewer.zone, &task, watched).await {
-            Err(Failure::Home(problem)) if problem.is_disconnect() && tries < TRIES => {}
+            Err(Failure::Home(problem)) if problem.can_go_again() && tries < TRIES => {}
+            // It does the same with what is there now.
+            Err(Failure::Overtaken) if tries < TRIES => {}
+            Err(Failure::Overtaken) => return Err(ScreenError::Refused(OVERTAKEN.into())),
             Err(Failure::Home(problem)) => {
-                let is_away = problem.is_disconnect();
+                let is_away = problem.can_go_again();
                 return Err(match problem {
                     // Nothing is wrong with the program.
                     Trouble::Home(error) => ScreenError::Home(error),
@@ -265,10 +250,7 @@ async fn go(
                         ran = now;
                     }
                 }
-                return Ok(match reach.guest {
-                    Some(guest) => only_harmless(ran, guest),
-                    None => ran,
-                });
+                return Ok(ran);
             }
         }
     }
@@ -281,6 +263,8 @@ pub(crate) enum Failure {
     Program(String),
     /// Words for people.
     Refused(String),
+    /// Somebody has changed the same in the meantime, so nothing has happened.
+    Overtaken,
 }
 
 impl<E: Into<Trouble>> From<E> for Failure {
@@ -301,7 +285,7 @@ pub struct Seen {
     pub refused: Option<String>,
     /// Somebody has to say yes to this first, so nothing has happened.
     pub question: Option<Question>,
-    /// What is behind the tabs. It only has to work.
+    /// What it looks like once somebody has picked something. It only has to work.
     pub behind: Vec<Value>,
     /// Events, photos and files that it shows and that are not there.
     pub missing: Vec<Uuid>,
@@ -352,9 +336,14 @@ async fn once(
 ) -> std::result::Result<Seen, Failure> {
     let (changes, is_trial) = (task.changes(), matches!(**task, Task::Try(_)));
     let clocks = zone.iana_name().unwrap_or("UTC");
-    let mut own = open(reach.runs_in(), clocks).await?;
-    let mut family = match reach.reads_in() {
-        Some(home) => Some(open(home, clocks).await?),
+    let own_room = reach.own.room().await?;
+    let mut own = open(&own_room, clocks).await?;
+    let family_room = match reach.family {
+        Some(home) => Some(home.room().await?),
+        None => None,
+    };
+    let mut family = match &family_room {
+        Some(room) => Some(open(room, clocks).await?),
         None => None,
     };
     let others = reach.elsewhere.iter().filter(|one| one.audience != Audience::Home);
@@ -370,11 +359,16 @@ async fn once(
     for other in &mut others {
         others_tx.push(other.begin_with("begin read only").await?);
     }
+    let begun = if changes { Some(own_room.begins(&mut own_tx).await?) } else { None };
+    let family_begun = match (&mut family_tx, &family_room) {
+        (Some(tx), Some(room)) if can_change_family => Some(room.begins(tx).await?),
+        _ => None,
+    };
     let mut before = Vec::new();
     if watched {
-        before.push(looks_at_tables(&mut own_tx).await?);
+        before.push(touched(&mut own_tx).await?);
         if let Some(family) = family_tx.as_deref_mut() {
-            before.push(looks_at_tables(family).await?);
+            before.push(touched(family).await?);
         }
     }
     let mut links = Links::new(&mut own_tx, family_tx.as_deref_mut(), reach, changes);
@@ -394,7 +388,7 @@ async fn once(
         seen.used.extend(used(connection, before).await?);
     }
     let is_through = seen.refused.is_none() && seen.unshown.is_none();
-    if let Some(uses) = reach.uses().filter(|_| is_through && !asked.is_empty()) {
+    if let Some(uses) = reach.uses.filter(|_| is_through && !asked.is_empty()) {
         let question = uses.question(&asked).await;
         if is_trial {
             question.map_err(Failure::Program)?;
@@ -403,13 +397,14 @@ async fn once(
         }
     }
     if changes && !is_trial && is_through {
+        let can_go_again = orders.is_empty() && asked.is_empty();
         // First, because if a door is blocked nothing else should look as if it were open.
         for (device, command) in orders {
-            let Some(house) = reach.house() else { continue };
+            let Some(house) = reach.house else { continue };
             house.use_device(device, command, false).await.map_err(|error| Failure::Refused(error.to_string()))?;
         }
         for asked in &asked {
-            let Some(uses) = reach.uses() else { continue };
+            let Some(uses) = reach.uses else { continue };
             uses.go(asked).await.map_err(|problem| match seen.has_used {
                 true => Failure::Refused(format!("Part of this is done already. {problem}")),
                 false => Failure::Refused(problem),
@@ -418,9 +413,21 @@ async fn once(
             // Somebody who has pressed something wants to know that it is done.
             seen.said.get_or_insert_with(|| "Done".into());
         }
-        own_tx.commit().await?;
-        if let Some(family) = family_tx.filter(|_| can_change_family) {
-            family.commit().await?;
+        if let Some(begun) = begun {
+            match own_room.keeps(own_tx, begun).await? {
+                Kept::Yes => {}
+                Kept::No if can_go_again => return Err(Failure::Overtaken),
+                Kept::No => return Err(Failure::Refused(OVERTAKEN.into())),
+                Kept::Refused(why) => return Err(Failure::Refused(why)),
+            }
+        }
+        if let (Some(tx), Some(room), Some(begun)) = (family_tx, &family_room, family_begun) {
+            match room.keeps(tx, begun).await? {
+                Kept::Yes => {}
+                // Not again, because then the first part would happen twice.
+                Kept::No => return Err(Failure::Refused(OVERTAKEN.into())),
+                Kept::Refused(why) => return Err(Failure::Refused(why)),
+            }
         }
     }
     Ok(seen)
@@ -452,7 +459,7 @@ pub(crate) async fn still_works(
     match answer {
         Ok(seen) => check::read(seen, false).map(drop),
         // Something outside of the database did not answer.
-        Err(Failure::Refused(_)) => Ok(()),
+        Err(Failure::Refused(_) | Failure::Overtaken) => Ok(()),
         Err(Failure::Program(problem)) => Err(trouble(problem)),
         Err(Failure::Home(Trouble::Database(error))) => Err(ScreenError::Database(error)),
         Err(Failure::Home(problem)) => Err(trouble(problem.to_string())),
@@ -554,8 +561,8 @@ impl<'c> Links<'c> {
         Self {
             own,
             family,
-            house: reach.house(),
-            uses: reach.uses(),
+            house: reach.house,
+            uses: reach.uses,
             written_by: reach.knows,
             changes,
             orders: vec![],
@@ -588,7 +595,7 @@ impl<'c> Links<'c> {
                 Some(query) = incoming.recv() => {
                     let answer = self.answer(&query).await.map_err(|trouble| {
                         let words = trouble.to_string();
-                        if trouble.is_disconnect() {
+                        if trouble.can_go_again() {
                             lost = Some(trouble);
                         }
                         words
@@ -669,7 +676,7 @@ impl<'c> Links<'c> {
                 Ok(rows)
             }
             Err(trouble) => {
-                if !trouble.is_disconnect() {
+                if !trouble.can_go_again() {
                     sqlx::raw_sql(DRAWS_AGAIN).execute(connection).await?;
                 }
                 Err(trouble)
@@ -744,6 +751,18 @@ impl<'c> Links<'c> {
     }
 }
 
+/// Takes apart what somebody wants to buy or to pack. Without a text, it tells which words it knows.
+fn things(input: &str) -> std::result::Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Ask {
+        text: Option<String>,
+        words: Vec<String>,
+    }
+    let Ask { text, words } = serde_json::from_str(input).map_err(|error| error.to_string())?;
+    let found = text.map_or_else(hub_dates::task::words_to_buy, |text| hub_dates::task::things(&text, &words));
+    Ok(json!(found).to_string())
+}
+
 /// How a program on its thread asks for something, and waits for the answer.
 #[derive(Clone)]
 pub(crate) struct Ask {
@@ -754,8 +773,10 @@ pub(crate) struct Ask {
 impl Ask {
     pub fn for_program(&self, place: String, input: String) -> std::result::Result<String, String> {
         // Nobody has to be asked for these.
-        if place == "dates" {
-            return dates::answer(&input);
+        match &*place {
+            "dates" => return dates::answer(&input),
+            "things" => return things(&input),
+            _ => {}
         }
         let (reply, answer) = oneshot::channel();
         let sent = self.queries.send(Query { place, input, reply });
@@ -880,46 +901,52 @@ async fn things_to_try(connection: &mut PgConnection, place: &str) -> std::resul
     Ok(found)
 }
 
-/// How often this connection has looked at each table. It counts on until PostgreSQL has written down what was before.
-async fn looks_at_tables(connection: &mut PgConnection) -> std::result::Result<HashMap<Oid, i64>, Trouble> {
+/// What this connection has done with each table so far.
+struct Touched {
+    /// How often it has looked at it. PostgreSQL counts on until it has written down what was before.
+    looks: HashMap<Oid, i64>,
+    /// The tables with a lock, which stays until the end of the transaction.
+    locked: Vec<Oid>,
+}
+
+async fn touched(connection: &mut PgConnection) -> std::result::Result<Touched, Trouble> {
     const LOOKS: &str = "
         select relid, coalesce(seq_scan, 0) + coalesce(idx_scan, 0) from pg_stat_xact_user_tables
         where seq_scan > 0 or idx_scan > 0";
-    Ok(sqlx::query_as(LOOKS).fetch_all(connection).await?.into_iter().collect())
+    const LOCKED: &str = "
+        select distinct relation from pg_locks
+        where pid = pg_backend_pid() and locktype = 'relation' and relation is not null";
+    let looks = sqlx::query_as(LOOKS).fetch_all(&mut *connection).await?.into_iter().collect();
+    Ok(Touched { looks, locked: sqlx::query_scalar(LOCKED).fetch_all(connection).await? })
 }
 
-/// The tables that were used since the beginning of the transaction. A lock on each of them stays until the end. What
-/// went wrong and was taken back leaves none, but still counts as a look.
-async fn used(
-    connection: &mut PgConnection,
-    before: &HashMap<Oid, i64>,
-) -> std::result::Result<BTreeSet<String>, Trouble> {
-    // Those of PostgreSQL itself at the end say how tables look, and not what is in them. This query needs some. And
-    // whenever a row changes, the hub looks up whether to write that down, and does. Whoever reads what is written there
-    // holds another lock on it.
+/// The tables that were used since then. What went wrong and was taken back leaves no lock, but still counts as a look.
+async fn used(connection: &mut PgConnection, before: &Touched) -> std::result::Result<BTreeSet<String>, Trouble> {
+    // Those of PostgreSQL itself at the end say how tables look, and not what is in them. This query needs some. And the
+    // hub writes down for a moment which rows change.
     const USED: &str = "
         select distinct case when c.relnamespace <> 'public'::regnamespace then c.oid::regclass::text
             else coalesce(root.relname, c.relname)::text end
         from pg_class c left join pg_class root on root.oid = pg_partition_root(c.oid)
-        where c.relkind in ('r', 'p', 'f', 'm') and (
-            c.oid = any($1)
-            or c.oid in (
-                select l.relation from pg_locks l where l.pid = pg_backend_pid() and l.locktype = 'relation'
-                and (l.relation, l.mode) is distinct from (to_regclass('hub.changes')::oid, 'RowExclusiveLock'))
-        ) and c.relnamespace <> 'pg_toast'::regnamespace
-        and c.oid is distinct from to_regclass('hub.unsearched') and c.oid is distinct from to_regclass('hub.unkept')
+        where c.relkind in ('r', 'p', 'f', 'm') and c.oid = any($1) and c.relnamespace not in ('pg_toast'::regnamespace, pg_my_temp_schema())
         and not (c.relnamespace = 'pg_catalog'::regnamespace and c.relname in (
             'pg_class', 'pg_namespace', 'pg_index', 'pg_attribute', 'pg_type', 'pg_enum', 'pg_range', 'pg_database'))";
-    let now = looks_at_tables(connection).await?;
-    let looked: Vec<Oid> =
-        now.iter().filter(|(table, looks)| before.get(table) != Some(looks)).map(|(t, _)| *t).collect();
-    Ok(sqlx::query_scalar(USED).bind(looked).fetch_all(connection).await?.into_iter().collect())
+    let now = touched(connection).await?;
+    let looked = now.looks.iter().filter(|(table, looks)| before.looks.get(table) != Some(looks)).map(|(it, _)| *it);
+    let locked = now.locked.iter().filter(|table| !before.locked.contains(table)).copied();
+    Ok(sqlx::query_scalar(USED)
+        .bind(Vec::from_iter(looked.chain(locked)))
+        .fetch_all(connection)
+        .await?
+        .into_iter()
+        .collect())
 }
 
-/// How many rows were written since the beginning of the transaction.
+/// How many rows were written since the beginning of the transaction. A question to the assistant puts nothing right yet.
 async fn changed_rows(connection: &mut PgConnection) -> std::result::Result<String, Trouble> {
     const COUNT: &str =
-        "select coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)::bigint from pg_stat_xact_user_tables";
+        "select coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)::bigint from pg_stat_xact_user_tables
+         where (schemaname, relname) <> ('public', 'judgments')";
     let count: i64 = sqlx::query_scalar(COUNT).fetch_one(connection).await?;
     Ok(count.to_string())
 }
@@ -1230,14 +1257,15 @@ fn start<'js>(
                     )));
                 }
             }
-            let mut tabs = Vec::new();
-            choices(&seen.looks[0]["parts"], &mut tabs);
-            for (name, value) in tabs.into_iter().take(MOST_TABS) {
-                let change = json!({ name.as_str(): value });
-                let peek = format!("__hub.peek({change}, view)");
+            let mut picks = Vec::new();
+            choices(&seen.looks[0]["parts"], &mut picks);
+            for Pick { to, forget } in picks.into_iter().take(MOST_PICKS) {
+                let forget: String = forget.iter().map(|name| format!(", {}: undefined", json!(name))).collect();
+                let to = Value::Object(to);
+                let peek = format!("__hub.peek({{ ...{to}{forget} }}, view)");
                 let behind = evaluate::<String>(ctx, "hub", &peek)
                     .catch(ctx)
-                    .map_err(|error| Exception::throw_message(ctx, &format!("When {name} is “{value}”: {error}")))?;
+                    .map_err(|error| no(&format!("When someone picks {to}: {error}")))?;
                 seen.behind.push(serde_json::from_str(&behind).unwrap_or_default());
             }
             // Only to see that it works, with days that have something in them.
@@ -1246,7 +1274,7 @@ fn start<'js>(
             seen.noticed = notices()?;
             let _: String = evaluate(ctx, "hub", "typeof glance === 'function' ? __hub.glance(glance) : 'null'")?;
             seen.offers = widgets()?;
-            for one in seen.offers.iter().filter_map(Value::as_array).flatten().take(MOST_TABS) {
+            for one in seen.offers.iter().filter_map(Value::as_array).flatten().take(MOST_WIDGETS) {
                 let id = one["id"].as_str().unwrap_or_default();
                 let name = one["name"].as_str().map(|name| format!("“{name}”")).unwrap_or_default();
                 let shown = widget(id).catch(ctx);
@@ -1391,17 +1419,49 @@ fn offered(shown: &Value, action: &str) -> Option<Map<String, Value>> {
     }
 }
 
-/// Every tab that can be picked. The AI only sees the first one, and mistakes hide behind the others.
-fn choices(parts: &Value, found: &mut Vec<(String, String)>) {
-    for part in parts.as_array().into_iter().flatten() {
-        choices(&part["parts"], found);
-        choices(&part["inside"], found);
-        let (Some("tabs"), Some(name)) = (part["part"].as_str(), part["name"].as_str()) else { continue };
-        for option in part["options"].as_array().into_iter().flatten() {
-            if let Some(value) = option.as_str().or(option["value"].as_str()).or(option["label"].as_str()) {
-                found.push((name.to_owned(), value.to_owned()));
-            }
+/// What a program remembers once somebody has picked something.
+#[derive(Debug, PartialEq)]
+struct Pick {
+    to: Map<String, Value>,
+    forget: Vec<String>,
+}
+
+/// Everything that somebody can pick there: each tab, both ends of a slider, and whatever a press sets. The AI only sees how
+/// it begins, and mistakes hide behind the rest.
+fn choices(shown: &Value, found: &mut Vec<Pick>) {
+    let mut add = |to: Value, forget: Vec<String>| {
+        let Value::Object(to) = to else { return };
+        let pick = Pick { to, forget };
+        if !found.contains(&pick) {
+            found.push(pick);
         }
+    };
+    match shown {
+        Value::Array(all) => all.iter().for_each(|one| choices(one, found)),
+        Value::Object(all) => {
+            let name = || shown["name"].as_str().unwrap_or_default();
+            match shown["part"].as_str() {
+                Some("tabs") => {
+                    for option in shown["options"].as_array().into_iter().flatten() {
+                        if let Some(value) = option.as_str().or(option["value"].as_str()).or(option["label"].as_str()) {
+                            add(json!({ name(): value }), vec![]);
+                        }
+                    }
+                }
+                Some("slider") => {
+                    for end in ["least", "most"] {
+                        add(json!({ name(): shown[end] }), vec![]);
+                    }
+                }
+                _ => {}
+            }
+            if let Some(set) = shown.get("set").filter(|set| set["to"].is_object()) {
+                let forget = set["forget"].as_array().into_iter().flatten().filter_map(Value::as_str);
+                add(set["to"].clone(), forget.map(str::to_owned).collect());
+            }
+            all.values().for_each(|one| choices(one, found));
+        }
+        _ => {}
     }
 }
 
@@ -1734,13 +1794,69 @@ mod tests {
         // Nobody said what it returns.
         assert_eq!(title("const n = 2;\nconst many = () => { return n };\n[`${many()} of them`]"), ["2 of them"]);
         assert_eq!(title("const n = 2;\nif (n > 3) return ['many'];"), Vec::<String>::new());
+        // Data is no part, and whoever wrote it has to hear how to make one.
+        let wrong = alone(r#"{ "items": [{ "category": "Light", "items": ["Torch"] }] }"#, "{}", &Task::Look);
+        let wrong = wrong.map(|seen| seen.looks).unwrap_err();
+        assert!(wrong.contains("{ items } is data and not a part") && wrong.contains("list(["), "{wrong}");
+    }
+
+    #[test]
+    fn a_press_that_does_nothing_says_what_it_has_to_be() {
+        let draw = |code: &str| alone(code, "{}", &Task::Look).map(|seen| seen.looks[0]["parts"][0].clone());
+        for (code, is) in [
+            ("form([field('name')], ({ name }) => sql`insert into t (name) values (${name})`)", "a function"),
+            ("button('Add', () => add())", "a function"),
+            ("button('Add')", "nothing"),
+            ("list([{ title: 'Milk', check: () => 1 }])", "a function"),
+            ("button('Add', [act('add')])", r#"[{"run":{"action":"add","with":{}}}]"#),
+        ] {
+            let wrong = draw(code).unwrap_err();
+            assert!(wrong.contains("A press takes an action, such as act(\"add\", { id: 1 })"), "{wrong}");
+            assert!(wrong.contains(&format!("this is {is}")), "{wrong}");
+        }
+        let item = draw("list([{ title: 'Milk', press: 1 > 2 && act('add') }])").unwrap();
+        assert_eq!(item["items"][0], json!({ "title": "Milk" }));
+        assert_eq!(draw("button('Add', 'add')").unwrap()["press"]["run"]["action"], "add");
+    }
+
+    #[test]
+    fn a_message_goes_out_the_way_people_changed_it() {
+        let card = |text: &str, more: &str, state: Value| {
+            let about = json!({ "state": state }).to_string();
+            let seen = alone(&format!("message_to('Kari', {text:?}, {{ {more} }})"), &about, &Task::Look).unwrap();
+            seen.looks[0]["parts"][0].clone()
+        };
+        let ways = |card: &Value| {
+            let buttons = card["parts"][1]["parts"].as_array().unwrap();
+            buttons.iter().map(|button| (button["label"].clone(), button["press"].clone())).collect::<Vec<_>>()
+        };
+        let first = card("Can you come? 😀", "", json!({}));
+        assert_eq!(first["title"], "To Kari");
+        let link = json!({ "link": "sms:?body=Can%20you%20come%3F%20%F0%9F%98%80" });
+        assert_eq!(
+            ways(&first),
+            [("Text message".into(), link), ("Copy".into(), json!({ "copy": "Can you come? 😀" }))]
+        );
+
+        let field = &first["parts"][0]["fields"][0];
+        assert_eq!(field["value"], "Can you come? 😀");
+        let changed = json!({ field["name"].as_str().unwrap(): "Come at six" });
+        let phone = "phone: '+47 00 00 02 31'";
+        let link = json!({ "link": "sms:+4700000231?body=Come%20at%20six" });
+        assert_eq!(ways(&card("Can you come? 😀", phone, changed.clone()))[0].1, link);
+        // Something else was picked since then, so the message says something else.
+        let other = ways(&card("Can Tom come?", "email: 'kari@friends.example', subject: 'Friday'", changed));
+        let link = json!({ "link": "mailto:kari@friends.example?subject=Friday&body=Can%20Tom%20come%3F" });
+        assert_eq!((other.len(), &other[0]), (2, &("Email".into(), link)));
+        let own = ways(&card("Hi", "send: text => act('tell', { text })", json!({})));
+        assert_eq!((&own[0].0, &own[0].1["run"]["with"]["text"], own.len()), (&json!("Send"), &json!("Hi"), 2));
     }
 
     #[test]
     fn a_program_makes_parts_and_runs_actions() {
         let looks = look(
             "const view = state => [`Hi ${me.name}`, null, [list(sql`select`.map(r => ({ title: r.name, press: 'say' })))],
-                day(today), day('2026-12-26'), day('2027-02-01'), state.said];
+                day(today), day('2026-12-26'), day('2027-02-01'), day('2027-08-01'), state.said];
              const actions = { say(input, state) { state.said = 'yes'; return 'Done' } };",
         )
         .unwrap();
@@ -1748,7 +1864,7 @@ mod tests {
             let parts = look["parts"].as_array().unwrap().iter();
             parts.filter_map(|part| part["text"].as_str().map(str::to_owned)).collect::<Vec<_>>()
         };
-        assert_eq!(texts(&looks[0]), ["Hi Emil", "Today", "Saturday", "1 Feb 2027"]);
+        assert_eq!(texts(&looks[0]), ["Hi Emil", "Today", "Saturday", "1 Feb", "1 Aug 2027"]);
         assert_eq!(texts(&looks[1]).last().unwrap(), "yes");
         assert_eq!(looks[1]["say"], "Done");
         assert_eq!(looks[0]["parts"][1]["items"][0]["press"]["run"]["action"], "say");
@@ -1758,7 +1874,18 @@ mod tests {
         let tabs = "const view = s => [tabs('look', ['A', 'B']), s.look === 'B' ? oops() : 'fine'];
                     const actions = { say() { throw new Error('Not today') } };";
         let wrong = look(tabs).unwrap_err();
-        assert!(wrong.contains("“B”") && wrong.contains("oops"), "{wrong}");
+        assert!(wrong.contains(r#"picks {"look":"B"}"#) && wrong.contains("oops"), "{wrong}");
+        for (pick, way) in [
+            ("slider('look', { least: 1, most: 9 })", r#"{"look":9}"#),
+            ("row(button('More', set({ look: 'all', page: undefined })))", r#"{"look":"all"}"#),
+        ] {
+            let program = format!(
+                "const view = s => [{pick}, s.look === 9 || s.look === 'all' ? oops() : 'fine'];
+                const actions = {{ say() {{}} }};"
+            );
+            let wrong = look(&program).unwrap_err();
+            assert!(wrong.contains(way) && wrong.contains("oops"), "{wrong}");
+        }
         // What a program says on purpose is not a mistake.
         let no = look(&tabs.replace("oops()", "(1234567.5).toLocaleString('en')")).unwrap();
         assert_eq!(no[1]["say"], "Not today");

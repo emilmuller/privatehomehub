@@ -13,8 +13,8 @@ publish = false
 [workspace.dependencies]
 hub-protocol = { path = "crates/hub-protocol" }
 hub-accounts = { path = "crates/hub-accounts" }
-hub-add-ons = { path = "crates/hub-add-ons" }
-hub-add-ons-ui = { path = "crates/hub-add-ons-ui" }
+hub-attachments = { path = "crates/hub-attachments" }
+hub-attachments-ui = { path = "crates/hub-attachments-ui" }
 hub-accounts-ui = { path = "crates/hub-accounts-ui" }
 hub-activity-ui = { path = "crates/hub-activity-ui" }
 hub-agent-files = { path = "crates/hub-agent-files" }
@@ -26,6 +26,7 @@ hub-relay = { path = "crates/hub-relay" }
 hub-licenses = { path = "crates/hub-licenses" }
 hub-libraries = { path = "crates/hub-libraries" }
 hub-line = { path = "crates/hub-line" }
+hub-links = { path = "crates/hub-links" }
 hub-call = { path = "crates/hub-call" }
 hub-calendar = { path = "crates/hub-calendar" }
 hub-calendar-ui = { path = "crates/hub-calendar-ui" }
@@ -57,7 +58,6 @@ hub-connectors = { path = "crates/hub-connectors" }
 hub-connections-ui = { path = "crates/hub-connections-ui" }
 hub-connectors-ui = { path = "crates/hub-connectors-ui" }
 hub-contacts = { path = "crates/hub-contacts" }
-hub-facts = { path = "crates/hub-facts" }
 hub-features = { path = "crates/hub-features" }
 hub-features-ui = { path = "crates/hub-features-ui" }
 hub-mail = { path = "crates/hub-mail" }
@@ -89,6 +89,7 @@ hub-position = { path = "crates/hub-position" }
 hub-atlas = { path = "crates/hub-atlas" }
 hub-atlas-ui = { path = "crates/hub-atlas-ui" }
 hub-live = { path = "crates/hub-live" }
+hub-jobs = { path = "crates/hub-jobs" }
 hub-logos = { path = "crates/hub-logos" }
 hub-looks = { path = "crates/hub-looks" }
 hub-elements-ui = { path = "crates/hub-elements-ui" }
@@ -111,8 +112,13 @@ hub-local = { path = "crates/hub-local" }
 hub-browser = { path = "crates/hub-browser" }
 hub-vision = { path = "crates/hub-vision" }
 hub-web = { path = "crates/hub-web" }
+hub-web-address = { path = "crates/hub-web-address" }
+hub-web-pages = { path = "crates/hub-web-pages" }
+hub-web-way = { path = "crates/hub-web-way" }
 hub-wiki = { path = "crates/hub-wiki" }
 hub-written = { path = "crates/hub-written" }
+hub-zones = { path = "crates/hub-zones" }
+hub-adult-sites = { path = "crates/hub-adult-sites" }
 hub-ai = { path = "crates/hub-ai" }
 hub-agent = { path = "crates/hub-agent" }
 hub-apps-ui = { path = "crates/hub-apps-ui" }
@@ -149,6 +155,7 @@ hub-shell = { path = "crates/hub-shell" }
 hub-sites = { path = "crates/hub-sites" }
 hub-skills = { path = "crates/hub-skills" }
 hub-sound = { path = "crates/hub-sound" }
+hub-source-code = { path = "crates/hub-source-code" }
 hub-sources = { path = "crates/hub-sources" }
 hub-server = { path = "crates/hub-server" }
 hub-service = { path = "crates/hub-service" }
@@ -168,15 +175,17 @@ hub-release = { path = "crates/hub-release" }
 hub-updates = { path = "crates/hub-updates" }
 hub-setup = { path = "crates/hub-setup" }
 hub-stamp = { path = "crates/hub-stamp" }
+hub-migrations = { path = "crates/hub-migrations" }
 hub-keeper = { path = "crates/hub-keeper" }
 hub-plugins = { path = "crates/hub-plugins" }
 hub-chat-ui = { path = "crates/hub-chat-ui" }
 hub-app = { path = "crates/hub-app" }
-hub-approval = { path = "crates/hub-approval" }
 hub-files-ui = { path = "crates/hub-files-ui" }
+hub-fields-ui = { path = "crates/hub-fields-ui" }
 hub-viewer-ui = { path = "crates/hub-viewer-ui" }
 hub-find-ui = { path = "crates/hub-find-ui" }
 
+aho-corasick = "1.1.5"
 ammonia = "4.2.7"
 anthropic = { version = "0.5.0", default-features = false, features = ["rustls", "http2"] }
 anyhow = "1.0.105"
@@ -404,6 +413,8 @@ windows-registry = "0.101.0"
 windows-service = "0.8.1"
 # The version that gpui brings along.
 x11rb = { version = "0.13.2", default-features = false, features = ["shape"] }
+# Many streams over one WebSocket.
+yamux = "0.14.1"
 zeroize = { version = "1.9.2", features = ["zeroize_derive"] }
 zxcvbn = "3.1.2"
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
@@ -418,6 +429,8 @@ gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+# A dropped `Task` is cancelled and a dropped `Result` says nothing, and neither shows when somebody tries it.
+unused_must_use = "deny"
 
 # Development builds are tuned for a quick edit, build, run loop: our own crates are compiled as fast as
 # possible, dependencies are compiled once with light optimisation so the app still feels like the real thing.
@@ -452,6 +465,10 @@ opt-level = 3
 [profile.dev.package.stylo]
 opt-level = 2
 [profile.dev.package.taffy]
+opt-level = 3
+
+# The assistant waits while it goes through all of the source code.
+[profile.dev.package.hub-source-code]
 opt-level = 3
 
 # The night sky of a whole year.
@@ -613,7 +630,8 @@ hub-desktop = { debug-assertions = true }
 [profile.web]
 inherits = "app"
 opt-level = "s"
-lto = "fat"
+# All of it at once would be a little smaller, and takes more memory than most computers have.
+lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"

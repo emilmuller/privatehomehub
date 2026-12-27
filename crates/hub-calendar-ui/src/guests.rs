@@ -15,12 +15,14 @@ use hub_client::protocol::{
     mail::{EventGuest, News},
     search::Named,
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, Kind, Notice, Picked, StyledText, Tone, close_dialog, menu};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Icon, Kind, LEAST_FACE, Notice, Picked, StyledText, Tone, close_dialog, menu,
+};
 use hub_views::calendar::guests::{given_away, hidden, said};
 use uuid::Uuid;
 
 /// The picture, the name and who can see them. What a click does is up to whoever draws it.
-pub fn chip(guest: &Guest, face: f32, cx: &App) -> Stateful<Div> {
+pub fn chip(guest: &Guest, cx: &App) -> Stateful<Div> {
     let style = cx.style();
     let seen_by = format!("Visible to: {}", seen_by_whom(guest.audience, cx));
     let icon = seen_by_icon(guest.audience).size(px(13.)).text_color(style.colors.text_secondary);
@@ -30,7 +32,7 @@ pub fn chip(guest: &Guest, face: f32, cx: &App) -> Stateful<Div> {
         .items_center()
         .rounded_full()
         .text_body(&style)
-        .child(Avatar::new(guest.name.clone()).of(guest.contact).size(px(face)))
+        .child(Avatar::new(guest.name.clone()).of(guest.contact).size(LEAST_FACE))
         .child(guest.name.clone())
         .child(icon)
         .tooltip(move |window, cx| Tooltip::new(seen_by.clone()).build(window, cx))
@@ -54,7 +56,7 @@ pub fn row(guest: &Guest, known: Option<&EventGuest>, event: Option<Uuid>, cx: &
             .justify_center()
             .child(icon.size(px(12.)).text_color(color))
     });
-    let face = Avatar::new(guest.name.clone()).of(guest.contact).size(px(28.));
+    let face = Avatar::new(guest.name.clone()).of(guest.contact).size(LEAST_FACE);
     let face = div().relative().flex_none().child(face).children(mark);
     let more = known.and_then(|known| match known.news.filter(|_| known.is_on_its_way) {
         Some(News::Invite) => Some("Sending the invitation…".to_owned()),
@@ -140,10 +142,10 @@ fn say_for(guest: &Guest, event: Uuid, now: Option<&'static str>) -> impl IntoEl
     })
 }
 
-/// Opens the contact, if the app can.
+/// Opens the page about somebody who doesn't live here, if the app can.
 pub fn way_to(guest: &Guest, cx: &App) -> Option<Go> {
-    let (source, kind) = ("home".into(), "contact".into());
-    Reference { source, id: guest.contact, kind, part: None, at: None, audience: guest.audience }.way(cx)
+    let (source, kind) = ("home".into(), "person".into());
+    Reference { source, id: guest.contact, kind, part: None, at: None, audience: guest.audience, spot: None }.way(cx)
 }
 
 /// What somebody should know before they save an event in this calendar: who of those who see it does not see everybody in
@@ -160,7 +162,7 @@ pub fn hints(guests: &[Guest], title: &str, calendar: Option<&Calendar>, cx: &Ap
             audience => seen_by(audience, cx),
         };
         let words = format!("{whom} can read “{name}” in the title.");
-        let more = "Choose a private calendar or change the title to keep this contact private.";
+        let more = "Choose a private calendar or change the title to keep this private.";
         hints.push(Notice::new(Tone::Caution, words).text(more).into_any_element());
     }
     let mut audiences: Vec<Audience> = Vec::new();

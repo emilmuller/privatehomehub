@@ -18,16 +18,20 @@ mod computers;
 mod consents;
 mod context;
 mod copies;
+pub mod decisions;
 mod deeds;
 mod deleted;
 mod devices;
+mod documents;
 mod doubts;
 mod engines;
+mod few_words;
 mod filing;
 mod finds;
 mod folder;
 mod groups;
 mod guides;
+mod halfway;
 mod handling;
 mod happenings;
 mod helpers;
@@ -37,13 +41,16 @@ mod impersonal;
 mod initiative;
 mod instructions;
 mod journal;
+mod judging;
 mod knowledge;
+mod language;
 mod lending;
 mod lessons;
 mod lookback;
 mod mcp;
 mod minutes;
 mod moving;
+mod named_days;
 mod notes;
 mod on_the_hub;
 mod own;
@@ -57,7 +64,9 @@ mod programs;
 mod projects;
 mod put_away;
 mod questions;
+mod ready;
 mod recorder;
+mod replaced;
 mod routes;
 mod saved;
 mod secrecy;
@@ -68,6 +77,7 @@ mod standing;
 mod standins;
 mod taken_back;
 mod tasks;
+mod team;
 mod tidy;
 mod timer;
 mod to_dos;
@@ -82,6 +92,7 @@ mod writing;
 mod written;
 
 pub use chat::{Kind, Member, OtherAi, Room, RoomWish, Said, Spoken, TouchError, calls};
+pub use children::{Carers, CarersSay, ForAChild};
 pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};
 pub use handling::Arrival;
 pub use happenings::Happening;
@@ -91,6 +102,7 @@ pub use minutes::{Amends, Minute, Shown};
 pub use on_the_hub::{HubLine, Workroom};
 pub use post::{Chats, Line, Listener, Neighbour, SentFile, SharedChat};
 pub use routes::{outside_router, router};
+pub use tools::Danger;
 pub use whereabouts::Located;
 pub use written::{Heard, Wrote};
 
@@ -101,20 +113,21 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use futures::future::BoxFuture;
 use hub_accounts::Accounts;
-use hub_ai::{Effort, Message, Model, Piece, Price, Reply, Request, Stop, ToolDefinition};
+use hub_ai::{Effort, Message, Model, Piece, Price, Reply, Request, ToolDefinition};
 use hub_atlas::Atlas;
-use hub_browser::{Browsers, Reach};
+use hub_browser::{Browsers, Reach, ThisComputer};
 use hub_connectors::Connectors;
 use hub_files::Files;
 use hub_home::{Home, Journal, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
+use hub_jobs::Crashes;
 use hub_libraries::Libraries;
 use hub_live::Live;
 use hub_notice::Notices;
@@ -126,16 +139,18 @@ use hub_protocol::{
 };
 use hub_safe::Safe;
 use hub_screens::Screens;
+use hub_source_code::Source;
 use hub_to_dos::ToDos;
 use hub_wiki::Wikis;
 use parking_lot::Mutex;
-use tokio::sync::{OnceCell, broadcast, watch};
+use tokio::sync::{OnceCell, Semaphore, broadcast, watch};
 use uuid::Uuid;
 
 use account::{Account, Space, WorksFor};
 use books::Books;
 use consents::{Consents, Whose};
 use engines::Engines;
+use few_words::{Asks, Trial};
 use groups::{Group, Groups};
 use lending::Lending;
 use post::Post;
@@ -164,12 +179,14 @@ pub struct Setup {
     pub journal: Journal,
     /// False lets the AI open web pages on this computer and in the network at home. Only for tests.
     pub only_public_web: bool,
+    /// The port of this computer with made-up websites, which the AI may open in any case.
+    pub pretend_web: Option<u16>,
     /// Where browsers may leave their things while they run. It is emptied.
     pub browser_folder: PathBuf,
     /// The parts of the hub that fill calendars.
     pub calendar_providers: hub_calendar::Providers,
-    /// Which contacts come to events.
-    pub ties: hub_calendar::Ties,
+    /// Which contacts come to events, and what is attached to them and to anything else.
+    pub linked: hub_calendar::Linked,
     /// What the AI looks into for the person it works for.
     pub files: Files,
     /// Says in words where something is.
@@ -184,6 +201,8 @@ pub struct Setup {
     pub owners: Owners,
     /// Everybody whom the home knows, and who looks after whom.
     pub people: People,
+    /// Those who manage children, and decide some things for them.
+    pub carers: Arc<dyn Carers>,
     /// The devices of the house, and whatever else plugins can do.
     pub plugins: Plugins,
     /// Servers outside of the home that people let their assistant use.
@@ -198,12 +217,16 @@ pub struct Setup {
     pub workroom: Option<Arc<dyn Workroom>>,
     /// Everything that can be found.
     pub index: Index,
+    /// How the hub and the app work, for whoever asks.
+    pub source_code: Source,
     /// What everybody knows. The AI writes it, and asks it before every conversation.
     pub wikis: Wikis,
     /// What all parts of the hub noticed for somebody.
     pub notices: Notices,
     /// The lists of what people have to do.
     pub to_dos: ToDos,
+    /// Where it says which part of it crashes again and again.
+    pub crashes: Crashes,
 }
 
 /// Stands for everybody at home where an account would. It is not one, so nobody can sign in with it.
@@ -243,9 +266,13 @@ pub struct Shared {
     spending: Spending,
     /// What the AI may look at without being asked to.
     consents: Consents,
+    /// Whoever wants to see what a change leads to waits for a turn, see [`previews`].
+    previews: Semaphore,
     /// The models that people brought for themselves.
     own: own::Shelf,
     standins: Standins,
+    ready: ready::Ready,
+    trials: few_words::Trials,
     internet: Internet,
     engines: Engines,
     browsers: Browsers,
@@ -253,7 +280,7 @@ pub struct Shared {
     seal: Seal,
     home: Space,
     calendar_providers: hub_calendar::Providers,
-    ties: hub_calendar::Ties,
+    linked: hub_calendar::Linked,
     files: Files,
     has_mail: HasMail,
     /// Hears when somebody has chosen how much the AI does by itself.
@@ -263,6 +290,7 @@ pub struct Shared {
     /// Who may use computers of others.
     lending: Lending,
     people: People,
+    carers: Arc<dyn Carers>,
     atlas: Atlas,
     plugins: Plugins,
     connectors: Connectors,
@@ -270,6 +298,7 @@ pub struct Shared {
     screens: Screens,
     workroom: Option<Arc<dyn Workroom>>,
     index: Index,
+    source_code: Source,
     wikis: Wikis,
     notices: Notices,
     to_dos: ToDos,
@@ -282,6 +311,7 @@ pub struct Shared {
     live: Live,
     /// Deeds that somebody has undone since the hub was started. What is done after that belongs to another one.
     undone: Mutex<HashSet<Uuid>>,
+    crashes: Crashes,
     stopping: AtomicBool,
 }
 
@@ -293,6 +323,10 @@ impl Shared {
         request: &Request<'_>,
         mut on_piece: impl FnMut(Piece) + Send,
     ) -> hub_ai::Result<Reply> {
+        let _needed = match who.model.is_at_home() {
+            true => Some(self.ready.needs(who, request).await),
+            false => None,
+        };
         // People can see what a step asks a model for, and what that model does.
         let mut recorded = recorder::Request::begin(&who.choice);
         let began = Instant::now();
@@ -366,7 +400,8 @@ impl Shared {
     }
 
     /// Asks one after the other until somebody answers, for jobs that nobody watches. When none of them is there, the
-    /// first one says what is wrong. People can read what it was for, and exactly what was asked.
+    /// first one says what is wrong, after a second try if that usually passes. People can read what it was for, and exactly
+    /// what was asked.
     async fn reply_in_turn(
         &self,
         line: &[Candidate],
@@ -375,6 +410,7 @@ impl Shared {
     ) -> Result<(Candidate, Reply, Uuid), AskError> {
         let mut failed = HashSet::new();
         let mut problem = AskError::NoModel;
+        let mut has_waited = false;
         loop {
             let absence = |candidate: &Candidate| match failed.contains(&candidate.choice.name) {
                 true => Some(Absence::Failed),
@@ -384,6 +420,12 @@ impl Shared {
                 Some(turn) => turn.who,
                 None if failed.is_empty() && !line.is_empty() => &line[0],
                 None => {
+                    if let Some(moment) = a_moment(&problem).filter(|_| !has_waited) {
+                        tokio::time::sleep(moment).await;
+                        has_waited = true;
+                        failed.clear();
+                        continue;
+                    }
                     // Without any model, nothing was tried.
                     if !line.is_empty() {
                         self.note_problem(occasion, problem.to_string()).await;
@@ -413,40 +455,6 @@ impl Shared {
         Ok((reply, id))
     }
 
-    /// One short answer. A model that thinks for so long that nothing comes of it has to answer without thinking. If it still
-    /// finds no end, it has not answered, and that must never pass for “no” or for “nothing”.
-    async fn few_words(
-        &self,
-        line: &[Candidate],
-        job: &'static str,
-        occasion: &Occasion,
-        system: &str,
-        question: Message,
-    ) -> Result<String, AskError> {
-        const MOST: u32 = 6000;
-        const MOST_THINKING: u32 = 3000;
-        let messages = [question];
-        let request = |max_thinking| Request {
-            system,
-            messages: &messages,
-            job,
-            max_output: Some(MOST),
-            max_thinking: Some(max_thinking),
-            ..Request::default()
-        };
-        let (who, mut reply, _) = self.reply_in_turn(line, occasion, &request(MOST_THINKING)).await?;
-        // The others stop by themselves, and asking them again would only cost the same once more.
-        if reply.stop == Stop::Length && who.model.endpoint.is_at_home() {
-            tracing::info!(model = who.model.name, job, "The model thought for too long, so it answers without");
-            (reply, _) = self.reply_and_note(&who, occasion, &request(0)).await?;
-        }
-        if reply.stop == Stop::Length {
-            tracing::warn!(model = who.model.name, job, "The answer was cut off, because the model wrote too much");
-            return Err(AskError::CutOff);
-        }
-        Ok(reply.text().trim().to_owned())
-    }
-
     /// None until the hub has started.
     fn hands(&self) -> Option<Arc<dyn Hands>> {
         self.hands.read().clone()
@@ -468,6 +476,12 @@ pub enum AskError {
     CutOff,
 }
 
+/// How long to wait before the second try. None if that would be no use, or takes too long for a short answer.
+fn a_moment(problem: &AskError) -> Option<Duration> {
+    let AskError::Ai(hub_ai::Error::Unavailable { retry_after, .. }) = problem else { return None };
+    Some(retry_after.unwrap_or(Duration::from_secs(2))).filter(|moment| *moment <= Duration::from_secs(10))
+}
+
 /// The AI of the hub, for everybody. Cheap to clone.
 #[derive(Clone)]
 pub struct Agents(Arc<Inner>);
@@ -486,8 +500,12 @@ struct Inner {
 impl Agents {
     pub fn new(setup: Setup) -> anyhow::Result<Self> {
         let folder = setup.settings_file.parent().unwrap_or(Path::new("."));
-        // Tests run their web server on the same computer.
-        let reach = Reach { this_computer: !setup.only_public_web, ..Reach::PUBLIC };
+        let this_computer = match (setup.only_public_web, setup.pretend_web) {
+            (false, _) => ThisComputer::Everything,
+            (true, Some(port)) => ThisComputer::Port(port),
+            (true, None) => ThisComputer::Nothing,
+        };
+        let reach = Reach { this_computer, ..Reach::PUBLIC };
         let browsers = Browsers::new(setup.browser_folder, reach);
         let shared = Shared {
             era: setup.era,
@@ -497,6 +515,8 @@ impl Agents {
             own: own::Shelf::new(folder, setup.safe.clone(), setup.accounts, !setup.only_public_web)?,
             settings: Settings::open(setup.settings_file.clone(), setup.safe, settings::OF_THE_HOME)?,
             standins: Standins::default(),
+            ready: ready::Ready::default(),
+            trials: few_words::Trials::default(),
             internet: Internet::new(setup.only_public_web)?,
             engines: Engines::new()?,
             programs: programs::Programs::new(browsers.clone(), setup.libraries),
@@ -504,7 +524,7 @@ impl Agents {
             journal: setup.journal,
             home: Space { home: setup.home, restore_points: setup.restore_points },
             calendar_providers: setup.calendar_providers,
-            ties: setup.ties,
+            linked: setup.linked,
             files: setup.files,
             atlas: setup.atlas,
             has_mail: setup.has_mail,
@@ -516,12 +536,16 @@ impl Agents {
                 setup.private_homes.circles().clone(),
             ),
             people: setup.people,
+            carers: setup.carers,
             plugins: setup.plugins,
             connectors: setup.connectors,
             homes: setup.homes,
             screens: setup.screens,
             workroom: setup.workroom,
+            crashes: setup.crashes,
+            previews: Semaphore::new(previews::AT_ONCE),
             index: setup.index,
+            source_code: setup.source_code,
             wikis: setup.wikis,
             to_dos: setup.to_dos,
             notices: setup.notices,
@@ -551,6 +575,7 @@ impl Agents {
     /// account and of the person it belongs to.
     pub async fn resume(self, accounts: Vec<(Uuid, Uuid)>) {
         let mut profiles = Vec::new();
+        let mut knows_all = true;
         for (user, person) in accounts {
             let resumed = async {
                 // Whoever never used the AI has nothing to go on with.
@@ -561,9 +586,13 @@ impl Agents {
             };
             if let Err(error) = resumed.await {
                 tracing::error!("The AI cannot go on with the work for an account: {error:#}");
+                knows_all = false;
             }
         }
-        self.0.shared.browsers.tidy(&profiles).await;
+        // Otherwise, somebody would have to sign in to their websites again.
+        if knows_all {
+            self.0.shared.browsers.tidy(&profiles).await;
+        }
         self.start_keepers().await;
     }
 
@@ -820,12 +849,11 @@ impl Agents {
             WorksFor::Person { person, .. } => Some(person),
             WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
         };
-        let [news, news_of_connectors] = [(); 2].map(|()| self.0.shared.live.listen(id, person));
         let groups = Groups::new(&works_for, self.0.shared.home.home.clone(), self.0.private_homes.clone());
         let own = person.map(|person| self.0.shared.own.open(id, person)).transpose()?;
-        let account =
-            Account::new(works_for, self.0.shared.clone(), books, private, groups, own, news, news_of_connectors);
+        let account = Account::new((id, person), works_for, self.0.shared.clone(), books, private, groups, own);
         account.load_autonomy().await?;
+        account.is_a_childs.store(account.is_for_a_child().await?, Ordering::Relaxed);
         account.note_the_hub().await?;
         account.resume().await?;
         Ok(account)

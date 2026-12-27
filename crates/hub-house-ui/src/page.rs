@@ -7,11 +7,11 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, Pixels, Role, SharedString, Task,
     Window, div, px,
 };
-use hub_app::{Account, CONNECTIONS, Hit, Loaded, could_not_load, go_to, keep_in};
+use hub_app::{Account, CONNECTIONS, Hit, Loaded, Reference, could_not_load, go_to, keep_in, kept};
 use hub_client::protocol::house::{Device, DeviceKind};
 use hub_ui::{
     ActiveStyle, AfterClick, AppIcon, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, PAGE_EDGE, Picture,
-    Reachable, Scrolls, Side, StyledText, Toolbar, Tools, Turn, cheer, fitting_icon, high, list_room, motion::Appears,
+    Reachable, Scrolls, Side, StyledText, Toolbar, Tools, Turn, apart, cheer, fitting_icon, high, list_room, motion::Appears,
     page_width, paper, progress_ring, region, screen, side, side_heading, side_icon, side_item, side_title, smooth,
     wide, with_list,
 };
@@ -48,6 +48,15 @@ pub struct HousePage {
     /// Where somebody wanted to see the rest too.
     unfolded: HashSet<Option<String>>,
     keys: ListKeys,
+}
+
+/// What the page shows, and in how much room.
+#[derive(Clone, PartialEq)]
+struct Seen {
+    /// None for all rooms.
+    here: Option<String>,
+    warmth: String,
+    room: f32,
 }
 
 impl HousePage {
@@ -256,6 +265,7 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
             .rounded_full()
             .hover(|this| this.bg(c.subtle_hover))
             .when(!device.reachable, |this| this.opacity(0.55))
+            .reachable(cx)
             .on_click(move |_: &ClickEvent, window, cx| controls::open(&of, window, cx))
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 cx.stop_propagation();
@@ -438,22 +448,33 @@ impl Render for HousePage {
         // A room can go away while somebody looks at it, and then this is the whole house again.
         let here = self.room.clone().filter(|here| rooms.iter().any(|room| room.name == Some(here)));
         let turn = Turn::to("here", here, window, cx);
-        let page = turn.draw(|here| self.page_of(here.as_deref(), &all, &rooms, window, cx));
+        let room_left = page_width(window, cx).as_f32() - list_room(LIST, WIDE, window, cx);
+        let page = turn.draw(|here| {
+            let room = rooms.iter().find(|room| here.is_some() && room.name == here.as_deref());
+            let warmth = room.and_then(|room| room.warmth.as_ref());
+            let warmth = warmth.map(|(value, unit)| house::measure(*value, Some(unit), region())).unwrap_or_default();
+            let seen = Seen { here: here.clone(), warmth, room: room_left };
+            apart("page", seen, window, cx, Self::page).into_any_element()
+        });
         let list = self.list(&rooms, hidden, window, cx);
         with_list(list, page, AfterClick::Goes, window, cx).into_any_element()
     }
 }
 
 impl HousePage {
-    /// One room, or all of them.
-    fn page_of(
-        &self,
-        here: Option<&str>,
-        all: &Rc<Vec<Device>>,
-        rooms: &[Room<'_>],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// What is seen of the house. Scrolling only draws the toolbar and moves the rest, which is drawn apart.
+    fn page(&mut self, seen: &Seen, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let title: SharedString = seen.here.clone().unwrap_or_else(|| "All devices".into()).into();
+        let devices = apart("devices", seen.clone(), window, cx, Self::devices);
+        let content = div().id("house").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(32.)).child(devices);
+        screen(Toolbar::new(title).detail(seen.warmth.clone()).inner(), content, cx).into_any_element()
+    }
+
+    /// The devices of one room, or of all of them.
+    fn devices(&mut self, seen: &Seen, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let all = Rc::new(self.house.read(cx).devices().unwrap_or_default());
+        let rooms = rooms(&all, self.with_hidden);
+        let here = seen.here.as_deref();
         let is_alone = here.is_some();
         let here_now: Vec<Device> = match here {
             Some(_) => all.iter().filter(|device| device.room.as_deref() == here).cloned().collect(),
@@ -464,15 +485,11 @@ impl HousePage {
             .iter()
             .filter(|room| if is_alone { room.name == here } else { room.name.is_some() || has_any(room) })
             .collect();
-        let title: SharedString = here.unwrap_or("All devices").to_owned().into();
-        let detail = shown.first().filter(|_| is_alone).and_then(|room| room.warmth.as_ref());
-        let detail = detail.map(|(value, unit)| house::measure(*value, Some(unit), region())).unwrap_or_default();
         let scenes = rooms.iter().find(|room| room.name.is_none() && !is_alone).and_then(|room| scenes(&room.scenes));
         // Rooms with little in them share a line, or most of the page would be empty.
         let is_small = |room: &Room<'_>| room.tiles.len() <= 2;
-        let room = page_width(window, cx).as_f32() - list_room(LIST, WIDE, window, cx);
-        let room_for_two = room > wide(740.).as_f32();
-        let width = (room - 2. * PAGE_EDGE.as_f32()).min(WIDEST);
+        let room_for_two = seen.room > wide(740.).as_f32();
+        let width = (seen.room - 2. * PAGE_EDGE.as_f32()).min(WIDEST);
         let mut sections: Vec<AnyElement> = Vec::new();
         let mut left = shown.as_slice();
         while let [first, rest @ ..] = left {
@@ -492,22 +509,20 @@ impl HousePage {
                 }
             }
         }
-        let known = known(notes(&here_now, region()), all, cx);
-        let content = div().id("house").size_full().scrolls().px(PAGE_EDGE).pt(px(18.)).pb(px(32.)).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(26.))
-                .max_w(px(WIDEST))
-                .mx_auto()
-                .child(smooth("known").in_gap(px(26.)).children(known))
-                .children(scenes.map(|scenes| {
-                    let heading = div().text_subtitle(&cx.style()).child("Scenes");
-                    div().flex().flex_col().gap(px(10.)).child(heading).child(scenes)
-                }))
-                .children(sections),
-        );
-        screen(Toolbar::new(title).detail(detail).inner(), content, cx).into_any_element()
+        let known = known(notes(&here_now, region()), &all, cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(26.))
+            .max_w(px(WIDEST))
+            .mx_auto()
+            .child(smooth("known").in_gap(px(26.)).children(known))
+            .children(scenes.map(|scenes| {
+                let heading = div().text_subtitle(&cx.style()).child("Scenes");
+                div().flex().flex_col().gap(px(10.)).child(heading).child(scenes)
+            }))
+            .children(sections)
+            .into_any_element()
     }
 }
 
@@ -524,13 +539,20 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
         }
     }
     found.sort_by_key(|(is_far, device)| (*is_far, device.kind, device.name.to_lowercase()));
-    let hits = found.into_iter().take(6).map(|(_, device)| {
-        let how = house::how(&device, region());
-        let note: Vec<String> =
-            device.room.clone().into_iter().chain(Some(how).filter(|how| !how.is_empty())).collect();
-        Hit::new(signs::icon(&device), device.name.clone(), note.join(" · "), move |window, cx| {
-            controls::open(&device, window, cx);
-        })
-    });
-    Task::ready(hits.collect())
+    Task::ready(found.into_iter().take(6).map(|(_, device)| hit(device)).collect())
+}
+
+/// A device with its room and how it is now.
+fn hit(device: Device) -> Hit {
+    let how = house::how(&device, region());
+    let note: Vec<String> = device.room.clone().into_iter().chain(Some(how).filter(|how| !how.is_empty())).collect();
+    Hit::new(signs::icon(&device), device.name.clone(), note.join(" · "), move |window, cx| {
+        controls::open(&device, window, cx);
+    })
+}
+
+/// The same for one that the hub has found.
+pub fn shown(thing: &Reference, cx: &App) -> Option<Hit> {
+    let id = thing.is("home", "device")?;
+    kept::<House>(cx)?.read(cx).device(id).map(hit)
 }

@@ -16,7 +16,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, AskName, Asked, AssistantIcon, Button, Field, FileIcon, FormGroup, Icon, IconChoice, Labeled,
-    LongField, Notice, PAGE_EDGE, Picked, Picture, Scrolls, Segmented, StyledText, Sure, Tone, close_dialog,
+    LongField, Notice, PAGE_EDGE, Picked, Picture, Reachable, Scrolls, Segmented, StyledText, Sure, Tone, close_dialog,
     dialog_buttons, dialog_content, form_name, form_row, form_words, high, in_order, menu, open_dialog, open_menu,
     smooth,
 };
@@ -74,7 +74,7 @@ pub(crate) fn ask_other_name(
         act(name, cx);
         Task::ready(Ok(()))
     };
-    AskName::new(title, "Name", "Save").now(now).ask(save, |(), _, _| {}, window, cx);
+    AskName::new(title, "Name", "Rename").now(now).ask(save, |(), _, _| {}, window, cx);
 }
 
 impl Page {
@@ -263,6 +263,7 @@ impl Page {
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(c.subtle_hover))
             .text_title(&style)
+            .as_button(format!("Rename {}", project.name), cx)
             .on_click(cx.listener(move |this, _, window, cx| this.rename_project(id, window, cx)))
             .child(project.name.clone());
         let more =
@@ -415,6 +416,7 @@ impl Page {
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(c.subtle_hover))
             .active(|this| this.bg(c.subtle_pressed))
+            .reachable(cx)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.show(id, cx);
                 this.write(window, cx);
@@ -506,7 +508,7 @@ impl NewProjectForm {
         })
         .detach();
         let about = cx.new(|cx| {
-            TextareaState::new(window, cx).placeholder("For example: We travel with two kids and don't eat fish.")
+            TextareaState::new(window, cx).placeholder("Such as: We travel with two kids and don't eat fish.")
         });
         cx.subscribe(&assistant, |this, _, Trouble(words), cx| {
             if this.is_busy {

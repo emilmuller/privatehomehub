@@ -7,23 +7,23 @@
 use std::{collections::HashSet, sync::Arc};
 
 use futures::future::BoxFuture;
+use hub_attachments::key;
 use hub_changes::{Asked, Elsewhere, Turned, Viewer};
 use hub_files::FilesError;
-use hub_home::{
-    Doer, HomeError,
-    undo::{self, Recorded},
-};
+use hub_home::{Doer, HomeError, undo::Recorded};
 use hub_protocol::{
     Audience, ChangeFile, Destination, Role,
     ai::Undone,
+    attachments::ChangeAttachments,
     changes::{Change, ChangedThing, UndoneBy},
     house::Command,
     mail::{ChangeThreads, NewRule, RuleDetails},
+    search::Named,
 };
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize};
-use sqlx::{Connection, FromRow, types::Json};
+use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
 
 use crate::{
@@ -101,6 +101,18 @@ pub enum Back {
     FromTrash {
         id: Uuid,
     },
+    /// Two files again, where one had become a newer version of the other. `version` is what that one held before.
+    PartFiles {
+        new: Uuid,
+        old: Uuid,
+        #[serde(default)]
+        version: Option<Uuid>,
+    },
+    /// The other way round.
+    JoinFiles {
+        new: Uuid,
+        old: Uuid,
+    },
     /// Into the trash with a new folder, unless somebody has put something into it.
     RemoveFolder {
         id: Uuid,
@@ -131,6 +143,10 @@ pub enum Back {
         id: Uuid,
         commands: Vec<Command>,
     },
+    Attachments {
+        to: Named,
+        change: ChangeAttachments,
+    },
 }
 
 impl Back {
@@ -143,9 +159,11 @@ impl Back {
             Self::RenameFile { id, .. } | Self::MoveFile { id, .. } => vec![*id],
             Self::DescribeFile { id, .. } | Self::RemoveFolder { id } => vec![*id],
             Self::ToTrash { id } | Self::FromTrash { id } | Self::Device { id, .. } => vec![*id],
+            Self::PartFiles { new, old, .. } | Self::JoinFiles { new, old } => vec![*old, *new],
             Self::RemoveAlbum { id } | Self::RestoreAlbum { id } | Self::RenameAlbum { id, .. } => vec![*id],
             Self::AddToAlbum { album, .. } | Self::RemoveFromAlbum { album, .. } => vec![*album],
             Self::AlbumCover { album, .. } => vec![*album],
+            Self::Attachments { to, .. } => vec![to.id],
             // Nothing about the mail itself is different, and the search does not know the pages of the app.
             Self::Mail { .. } | Self::NewMailRule { .. } | Self::Invitation { .. } | Self::Screen { .. } => vec![],
         }
@@ -287,10 +305,7 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
     let mut stayed = 0;
     let the_other_way = match back {
         Back::Rows { place, recorded } => {
-            let mut connection = account.space(place).await?.home.connection().await?;
-            let mut tx = connection.begin().await?;
-            stayed = undo::undo(&mut tx, &recorded).await?;
-            tx.commit().await?;
+            stayed = account.space(place).await?.home.put_back(&recorded).await?;
             None
         }
         Back::Screen { place, version } => {
@@ -372,6 +387,22 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
             files.bring_back(&viewer, id).await?;
             Some(Back::ToTrash { id })
         }
+        Back::PartFiles { new, old, version } => {
+            // Somebody may have changed it since. Then it stays as they left it.
+            if !files.are_the_same(&viewer, new, old).await? {
+                return Ok((1, None));
+            }
+            files.part_again(&viewer, new, old, version).await?;
+            let (back, stays) = (Named::file(new), Named::file(old));
+            account.hub.linked.attachments.apart(&key(&back), &key(&stays)).await?;
+            Some(Back::JoinFiles { new, old })
+        }
+        Back::JoinFiles { new, old } => {
+            let (_, version) = files.become_version(&viewer, new, old).await?;
+            let (gone, stays) = (Named::file(new), Named::file(old));
+            account.hub.linked.attachments.became(&key(&gone), &key(&stays)).await?;
+            Some(Back::PartFiles { new, old, version })
+        }
         Back::RemoveFolder { id } => {
             let folder = files.file(&viewer, id).await?;
             if !files.list(&viewer, folder.space, Some(id), 0).await?.is_empty() {
@@ -417,6 +448,12 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<(usize, O
                 account.hub.plugins.use_device(id, command, false).await?;
             }
             None
+        }
+        Back::Attachments { to, change } => {
+            let (attachments, thing) = (&account.hub.linked.attachments, key(&to));
+            let done = attachments.change(&account.reader(), account.user(), &thing, &change).await?;
+            stayed = usize::from(done.is_empty());
+            Some(Back::Attachments { to, change: done.back() })
         }
     };
     Ok((stayed, the_other_way))
@@ -486,7 +523,10 @@ impl Agents {
         if self.0.books.is_there(FAMILY).await? {
             accounts.push(self.keeper().await?);
         }
-        let chats = self.0.shared.post.chats().map(|chats| chats.shared_with(viewer.user)).unwrap_or_default();
+        let chats = match self.0.shared.post.chats() {
+            Some(chats) => chats.shared_with(viewer.user).await,
+            None => vec![],
+        };
         let chats: HashSet<Uuid> = chats.into_iter().map(|chat| chat.id).collect();
         let is_theirs = |account: &Arc<Account>| account.chat().is_some_and(|chat| chats.contains(&chat.room().chat));
         accounts.extend(self.opened().into_iter().filter(is_theirs));

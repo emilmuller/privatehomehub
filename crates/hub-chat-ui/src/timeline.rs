@@ -8,15 +8,17 @@ use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerStat
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, ElementId, Entity, EntityId, FontWeight, Pixels, StyleRefinement, Subscription, Window, div,
-    px,
+    AnyElement, Context, ElementId, Entity, EntityId, FontWeight, Pixels, SharedString, StyleRefinement, Subscription,
+    Window, div, px,
 };
 use hub_app::{HomeAssistant, words::day_name};
 use hub_client::protocol::ai::Notification;
 use hub_elements_ui::{ready, with_figures};
+use hub_tasks::Instant;
 use hub_ui::{
     ActiveStyle, AssistantLight, Notice, StyledText, Tone, floats_below, high, messages,
     motion::{Moves as _, USUAL},
+    smooth,
 };
 use hub_views::conversation::{Row, listening};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
@@ -27,7 +29,7 @@ use crate::{
     composer::WIDEST,
     days::between,
     look,
-    motion::Held,
+    motion::{Held, is_new},
     signs::mood,
     transcript::{self, Moved, Shape, Transcript, under},
 };
@@ -43,6 +45,8 @@ pub struct Timeline {
     items: Vec<Item>,
     scroller: Entity<MessageScrollerState>,
     held: Held,
+    /// When something came that isn't a row, which know that themselves.
+    born: HashMap<Item, Instant>,
     /// How high the items are that were drawn.
     heights: Rc<RefCell<HashMap<Item, Pixels>>>,
     _moves: Subscription,
@@ -53,7 +57,7 @@ struct Note {
     text: Option<Entity<TextViewState>>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Item {
     Day(Date),
     Row(usize),
@@ -93,6 +97,7 @@ impl Timeline {
             items: Vec::new(),
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
             held: Held::default(),
+            born: HashMap::new(),
             heights: Rc::default(),
             _moves: moves,
         };
@@ -166,6 +171,11 @@ impl Timeline {
         let rest = items.len().min(self.items.len()) - start;
         let end = items.iter().rev().zip(self.items.iter().rev()).take(rest).take_while(same).count();
         let (old, new) = (self.items.len() - end, items.len() - end);
+        if !self.items.is_empty() {
+            self.born.retain(|_, born| is_new(Some(*born)));
+            let came = items[start..new].iter().filter(|item| !self.items.contains(item));
+            self.born.extend(came.map(|item| (*item, Instant::now())));
+        }
         self.items = items;
         if start < old || start < new {
             self.scroller.update(cx, |scroller, cx| scroller.splice(start..old, new - start, cx));
@@ -251,7 +261,11 @@ impl Timeline {
             .when(is_last, |this| this.pb(px(18.)))
             .child(div().w_full().max_w(px(WIDEST)).child(content));
         let (this, heights) = (cx.weak_entity(), self.heights.clone());
-        div()
+        let is_new = match item {
+            Item::Row(row) => self.transcript.read(cx).is_new(row),
+            _ => is_new(self.born.get(&item).copied()),
+        };
+        let line = div()
             .w_full()
             .on_children_prepainted(move |rows, _, cx| {
                 let Some(height) = rows.first().map(|row| row.size.height) else { return };
@@ -260,8 +274,9 @@ impl Timeline {
                     cx.defer(move |cx| drop(this.update(cx, |_, cx| cx.notify())));
                 }
             })
-            .child(row)
-            .into_any_element()
+            .child(row);
+        let id = ElementId::from(SharedString::from(format!("{item:?}")));
+        smooth(id).as_list().opens(is_new).child(line).into_any_element()
     }
 
     /// What its icon is called, for the light in it. Each chat has one of its own.
@@ -310,7 +325,7 @@ impl Timeline {
                     .relative()
                     .min_w_0()
                     .max_w(bubble::widest(&style))
-                    .child(bubble::background(Side::Ai, bubble::corners(Side::Ai, shape.opens, shape.closes), 0., cx))
+                    .child(bubble::background(Side::Ai, bubble::corners(Side::Ai, shape.opens, shape.closes), cx))
                     .child(
                         div()
                             .relative()

@@ -3,6 +3,7 @@
 //! Every line keeps its own place, because people change, move and settle single lines.
 
 pub mod detail;
+pub mod edits;
 pub mod subjects;
 pub mod tree;
 pub mod writing;
@@ -18,7 +19,10 @@ use hub_words::{Region, capital};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
-use crate::wiki_sources::{details, short, title};
+use crate::{
+    paper::Sheet,
+    wiki_sources::{details, short, title},
+};
 
 /// Where a click in the text leads. The text has only the place of it in a list, see [`target`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,19 +75,57 @@ pub fn target<'a>(url: &str, targets: &'a [Target]) -> Option<&'a Target> {
 /// A page while it is taken apart.
 struct Work<'a> {
     page: &'a WikiPage,
-    /// What each of its sources is called for whoever reads it. Nothing if one person wrote the whole page, because then a
-    /// number at every line would say nothing.
+    /// What each of its sources is called for whoever reads it. Nothing if the page [`speaks_for_itself`].
     numbers: Option<&'a [u32]>,
     targets: Vec<Target>,
 }
 
 /// `numbers` are those of [`crate::wiki_sources::numbers`].
 pub fn pieces(page: &WikiPage, numbers: &[u32]) -> (Vec<Piece>, Vec<Target>) {
-    let is_by_one = page
-        .sources
-        .first()
-        .is_some_and(|first| page.sources.iter().all(|source| source.kind == "hand" && source.by == first.by));
-    let mut work = Work { page, numbers: (!is_by_one).then_some(numbers), targets: Vec::new() };
+    take_apart(page, (!speaks_for_itself(page)).then_some(numbers))
+}
+
+/// Whether a number at every line would say nothing, because the page rests only on whoever wrote it. That is so if one
+/// person did, and always on a page for the assistant, since what somebody wants is nothing to look up.
+fn speaks_for_itself(page: &WikiPage) -> bool {
+    let is_by_one = || page.sources.iter().all(|source| source.by == page.sources[0].by);
+    page.sources.iter().all(|source| source.kind == "hand") && (page.card.tells_the_assistant() || is_by_one())
+}
+
+/// Pages about the same thing, the first of which gives them their name. Nobody can follow a source on paper, so only
+/// what is written is there. Data that the app draws is left out, and so is a heading that has nothing else below it.
+pub fn on_paper(pages: &[WikiPage]) -> Sheet {
+    let mut text = String::new();
+    for page in pages {
+        let mut was_item = false;
+        let blocks = take_apart(page, None).0.into_iter().flat_map(|piece| match piece {
+            Piece::Block(block) => vec![block],
+            Piece::Conflict(sides) => sides,
+        });
+        let mut blocks = blocks.peekable();
+        while let Some(block) = blocks.next() {
+            let had_data = std::iter::from_fn(|| blocks.next_if(|next| next.data.is_some())).count() > 0;
+            let is_over = blocks.peek().is_none_or(|next| next.heading.is_some_and(|size| Some(size) <= block.heading));
+            if block.data.is_some() || block.heading.is_some() && had_data && is_over {
+                continue;
+            }
+            let is_item = is_item(&block.markdown);
+            text += if text.is_empty() {
+                ""
+            } else if was_item && is_item && !block.gap {
+                "\n"
+            } else {
+                "\n\n"
+            };
+            text += block.markdown.trim_end();
+            was_item = is_item;
+        }
+    }
+    Sheet::markdown(pages.first().map_or("", |page| &page.card.name), &text).titled()
+}
+
+fn take_apart(page: &WikiPage, numbers: Option<&[u32]>) -> (Vec<Piece>, Vec<Target>) {
+    let mut work = Work { page, numbers, targets: Vec::new() };
     let conflicts = conflicts(&page.lines);
     let mut told: BTreeSet<u32> = BTreeSet::new();
     let mut pieces = Vec::new();
@@ -101,7 +143,7 @@ pub fn pieces(page: &WikiPage, numbers: &[u32]) -> (Vec<Piece>, Vec<Target>) {
         let mut together = vec![line];
         while let Some((_, next)) = lines.next_if(|(_, next)| {
             let is_free = !conflicts.iter().any(|conflict| conflict.contains(&next.number));
-            is_free && !next.gap && goes_on(&page.lines[at], next)
+            is_free && goes_on(&page.lines[at], next)
         }) {
             together.push(next);
         }
@@ -133,7 +175,7 @@ fn conflicts(lines: &[WikiLine]) -> Vec<BTreeSet<u32>> {
 /// Whether a line belongs to what begins with `first`: another row of the table, or something under the item of a list.
 fn goes_on(first: &WikiLine, next: &WikiLine) -> bool {
     let is_row = |line: &WikiLine| line.text.trim_start().starts_with('|');
-    (is_row(first) && is_row(next)) || (is_item(&first.text) && next.text.starts_with([' ', '\t']))
+    (is_row(first) && is_row(next) && !next.gap) || (is_item(&first.text) && next.text.starts_with([' ', '\t']))
 }
 
 fn is_item(text: &str) -> bool {
@@ -187,8 +229,12 @@ impl Work<'_> {
         let lines_to_read = if data.is_some() { &[] } else { lines };
         let mut markdown = String::new();
         let mut later = String::new();
-        for line in lines_to_read {
+        for (at, line) in lines_to_read.iter().enumerate() {
             let notes = self.notes(line);
+            if at > 0 && line.gap {
+                // A paragraph of its own under the item of a list.
+                markdown.push('\n');
+            }
             if is_code {
                 // Nothing in it is a link, and the sources stand under it.
                 markdown += &line.text;
@@ -293,13 +339,7 @@ fn as_words(words: &str) -> String {
 /// Without a line, the new ones come first.
 pub fn rewritten(page: &WikiPage, change: &Change) -> String {
     let mut text = String::new();
-    let mut put = |line: &str, gap: bool| {
-        if gap && !text.is_empty() {
-            text.push('\n');
-        }
-        text += line;
-        text.push('\n');
-    };
+    let mut put = |line: &str, gap: bool| put(&mut text, line, gap);
     if let Change::Add { after: None, text } = change {
         put(text, false);
     }
@@ -319,6 +359,14 @@ pub fn rewritten(page: &WikiPage, change: &Change) -> String {
         }
     }
     text
+}
+
+fn put(text: &mut String, line: &str, gap: bool) {
+    if gap && !text.is_empty() {
+        text.push('\n');
+    }
+    *text += line;
+    text.push('\n');
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -353,10 +401,13 @@ pub fn memory(memo: &WikiMemo, now: &ZonedDateTime, region: &Region) -> String {
     if memo.private {
         about.push("Not used in shared chats".into());
     }
-    if !memo.pages.is_empty() {
-        about.push(format!("Used in {}", memo.pages.join(", ")));
-    }
+    about.extend(used_in(memo));
     capital(&about.join(" · "))
+}
+
+/// The pages and tables that rest on it.
+pub fn used_in(memo: &WikiMemo) -> Option<String> {
+    (!memo.pages.is_empty()).then(|| format!("Used in {}", memo.pages.join(", ")))
 }
 
 /// The words that it was taken from, if they are others.
@@ -447,6 +498,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_page_goes_on_paper_without_its_sources() {
+        let recipe = page(&[
+            ("Makes *twelve*.", &[1], None),
+            ("", &[], None),
+            ("## You need", &[], None),
+            ("- milk", &[1], None),
+            ("- flour", &[2], None),
+            // The app draws this, so there would be nothing below it.
+            ("## How often", &[], None),
+            ("```live\nselect day from meals\n```", &[], None),
+        ]);
+        let paper = on_paper(&[recipe]).page();
+        assert!(!paper.contains("How often") && !paper.contains("select day"), "{paper}");
+        let body = "<p>Makes <em>twelve</em>.</p>\n<h2>You need</h2>\n<ul>\n<li>milk</li>\n<li>flour</li>\n</ul>";
+        assert!(paper.contains(body), "{paper}");
+    }
+
+    #[test]
     fn lines_that_belong_together_are_one_block() {
         let page = page(&[
             ("## School", &[], None),
@@ -454,6 +523,8 @@ pub(crate) mod tests {
             ("- one", &[], None),
             ("  - under it", &[1], None),
             ("- two", &[], None),
+            ("", &[], None),
+            ("  More about it", &[], None),
             ("", &[], None),
             ("| day | what |", &[], None),
             ("|---|---|", &[], None),
@@ -467,7 +538,7 @@ pub(crate) mod tests {
                 "## School\n",
                 "Starts at 8 with [the club](wiki:2) and [Maths](wiki:3)<sup>\u{a0}[1](wiki:0)\u{a0}[2](wiki:1)</sup>\n",
                 "- one\n  - under it<sup>\u{a0}[1](wiki:4)</sup>\n",
-                "- two\n",
+                "- two\n\n  More about it\n",
                 "| day | what |\n|---|---|\n| Monday | gym<sup>\u{a0}[3](wiki:5)</sup> |\n",
                 "```\n[[not a link]]\n```\n\n<sup>\u{a0}[2](wiki:6)</sup>\n",
             ]
@@ -476,7 +547,7 @@ pub(crate) mod tests {
         assert_eq!(target("wiki:3", &targets), Some(&Target::NewPage("Maths".into())));
         assert_eq!(target("https://example.com", &targets), None);
         let Piece::Block(table) = &pieces[4] else { panic!() };
-        assert!(table.gap && table.lines == [6, 7, 8]);
+        assert!(table.gap && table.lines == [7, 8, 9]);
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! What the field adds: an event or a task. If it says when that is, all that was understood stands first, and Enter saves
-//! it. Otherwise it is one line, and whoever chooses it sees the rest before anything is saved.
+//! What the field adds: an event or a task. If it is clear that somebody wants that, all that was understood stands first,
+//! and Enter saves it. Otherwise it is one line, and whoever chooses it sees the rest before anything is saved.
 
 use std::time::Duration;
 
@@ -38,9 +38,12 @@ impl Finder {
         let (place, day) = match added {
             Added::Event(event) => (event.details.calendar, Some(event.details.when.start().date())),
             Added::Planned { calendar, day } => (*calendar, Some(*day)),
-            Added::Task { list, .. } => (*list, None),
+            Added::Tasks { list, .. } => (*list, None),
             Added::Edit(details) => {
                 let details = *details.clone();
+                if self.stays() {
+                    self.begin_again(window, cx);
+                }
                 self.leave()(window, cx);
                 return fill_in(details, cx);
             }
@@ -54,8 +57,7 @@ impl Finder {
         }
         let stays = self.stays();
         if stays {
-            self.words.update(cx, |words, cx| words.set_value("", window, cx));
-            self.look(cx);
+            self.begin_again(window, cx);
         }
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(if stays { SAID_LONGER } else { SAID }).await;

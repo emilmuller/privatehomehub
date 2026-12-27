@@ -23,6 +23,7 @@ static LEADS: LazyLock<Vec<Lead>> = LazyLock::new(|| {
         link: format!("{INCLUDED}{folder}"),
         publisher: PUBLISHER.into(),
         is_collection: false,
+        is_added: false,
     };
     ALL.into_iter().map(lead).collect()
 });

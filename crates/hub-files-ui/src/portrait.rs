@@ -1,6 +1,6 @@
-//! Choosing the picture that stands for a person, a contact or a group everywhere: from this computer or from the photos in
-//! the hub, and then which part of it others see. A contact can also be somebody from a connected home, who has a picture
-//! already, and the assistant can look for one online.
+//! Choosing the picture that stands for a person, an organization or a group everywhere: from this computer or from the
+//! photos in the hub, and then which part of it others see. Somebody who doesn't live here can also be somebody from a
+//! connected home, who has a picture already, and the assistant can look for one online.
 
 use std::{fs, io, path::PathBuf, rc::Rc, sync::Arc};
 
@@ -22,8 +22,8 @@ use hub_client::{
 };
 use hub_tasks::Instant;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Faces, Icon, Notice, Scrolls, StyledText, Tone, close_dialog, dialog_buttons,
-    for_screen, open_dialog, progress_ring_on, smooth,
+    ActiveStyle, Avatar, Button, Faces, Icon, Notice, Reachable, Scrolls, StyledText, Tone, close_dialog,
+    dialog_buttons, for_screen, open_dialog, progress_ring_on, smooth,
 };
 use hub_viewer_ui::framed;
 use hub_views::photos::portrait::Cut;
@@ -633,7 +633,7 @@ impl Choosing {
             tile("online".into(), "Ask your assistant to find a picture online".into())
                 .on_click(move |_, window, cx| {
                     close_dialog(window, cx);
-                    hub_elements_ui::ask(format!("Find a profile picture for my contact {name}"), cx);
+                    hub_elements_ui::ask(format!("Find a profile picture for {name}"), cx);
                 })
                 .child(Icon::Globe.size(px(22.)))
                 .child(div().text_caption(&style).child("Find online"))
@@ -666,6 +666,7 @@ impl Choosing {
                     .size(SMALL)
                     .rounded(radius)
                     .hover(|this| this.opacity(0.88))
+                    .reachable(cx)
                     .on_click(cx.listener(move |this, _, window, cx| this.open(source.clone(), window, cx)))
                     .child(photo(it, false, radius, &self.pictures, window, cx))
                     .when(is_current, |this| this.child(ring()))

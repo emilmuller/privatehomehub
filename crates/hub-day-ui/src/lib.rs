@@ -16,7 +16,9 @@ mod words;
 
 pub use front::{Front, opened};
 pub use locate::locate;
-pub use matters::{Columns, danger, notice_alone, notice_choices, notice_row, noticed_by, offered, offered_about};
+pub use matters::{
+    Columns, danger, danger_alone, notice_alone, notice_choices, notice_row, noticed_by, offered, offered_about,
+};
 pub use open::{open, open_from_afar, open_paper};
 pub use schedule::schedule;
 pub use tell::tell_what_cannot_wait;

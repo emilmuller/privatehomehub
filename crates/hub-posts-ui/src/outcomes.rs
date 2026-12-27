@@ -5,8 +5,10 @@ use std::collections::HashSet;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Reference, TasksOf, did_not_work, keep, online};
-use hub_client::protocol::{Audience, homes::WIKI, notices::ThingKind, to_dos::Listed, wiki::WikiMemo};
+use hub_app::{Account, Loaded, Reference, TasksOf, can_restore, did_not_work, keep, online};
+use hub_client::protocol::{
+    Audience, changes::DeletedBy, homes::WIKI, notices::ThingKind, to_dos::Listed, wiki::WikiMemo,
+};
 use hub_ui::{ActiveStyle, Button, Icon, Nearby, StyledText, motion::Appears};
 use uuid::Uuid;
 
@@ -72,13 +74,16 @@ impl Outcomes {
         // Nobody waits for the hub to see it go.
         self.gone.insert(memo);
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.forget_wiki_memo(OF, memo).await });
+        let answer = online(cx, async move { session.delete_wiki_memo(OF, memo).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| {
-                if let Err(error) = answer {
-                    this.gone.remove(&memo);
-                    did_not_work("Couldn't delete the memory.", &error, cx);
+                match answer {
+                    Ok(DeletedBy { change }) => can_restore("Memory deleted", change, cx),
+                    Err(error) => {
+                        this.gone.remove(&memo);
+                        did_not_work("Couldn't delete the memory.", &error, cx);
+                    }
                 }
                 cx.notify();
             })
@@ -94,7 +99,8 @@ fn line(this: &Entity<Outcomes>, memo: &WikiMemo, cx: &App) -> AnyElement {
     let c = &style.colors;
     let (id, key) = (memo.id, memo.id.as_u64_pair().1);
     let group = SharedString::from(format!("memo-{id}"));
-    let there = Reference { source: "memos".into(), id, kind: "memo".into(), part: None, at: None, audience: OF };
+    let there =
+        Reference { source: "memos".into(), id, kind: "memo".into(), part: None, at: None, audience: OF, spot: None };
     let open = there.way(cx);
     let words = div()
         .id(("memo", key))

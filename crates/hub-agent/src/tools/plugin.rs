@@ -3,8 +3,9 @@
 use std::time::Duration;
 
 use hub_plugins::{Ability, GUIDE};
-use hub_protocol::plugins::{
-    About, BuildPlugin, ChangePlugin, Given, PluginProgram, PluginState, Plugins, SettingKind, Step,
+use hub_protocol::{
+    children::ChildArea,
+    plugins::{About, BuildPlugin, ChangePlugin, Given, PluginProgram, PluginState, Plugins, SettingKind, Step},
 };
 use hub_words::shortened;
 use schemars::JsonSchema;
@@ -191,6 +192,11 @@ impl Job for SavePlugin {
         be read. You get to know how its first run went, so correct it until it works, and look at the rows it wrote.";
     const CHANGES: bool = true;
 
+    /// It goes on running, with whatever it reaches.
+    fn is_lasting(_: &Self::Input) -> bool {
+        true
+    }
+
     fn title(input: &Self::Input) -> String {
         match &input.plugin {
             Some(name) => format!("Updating the plugin “{name}”"),
@@ -279,6 +285,7 @@ impl Job for UsePlugin {
     const ABOUT: &'static str = "Does one of the actions that plugins offer, see “Plugins” in what you know. What they \
         bring into the home is in tables, so look there first, and use_devices is for devices.";
     const CHANGES: bool = true;
+    const CARE: Option<ChildArea> = Some(ChildArea::Devices);
 
     fn title(input: &Self::Input) -> String {
         input.what.clone()
@@ -300,6 +307,11 @@ impl Job for UsePlugin {
             can_always: !careful,
             ..Request::default()
         }))
+    }
+
+    async fn care(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
+        let careful = ability(&work.account, input)?.actions[&input.action].careful;
+        if careful { Self::permission(work, input).await } else { Ok(None) }
     }
 
     async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {

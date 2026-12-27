@@ -22,6 +22,7 @@ hub-runner-ui.workspace = true
 hub-sealed.workspace = true
 hub-ui.workspace = true
 hub-views.workspace = true
+hub-words.workspace = true
 hub-written.workspace = true
 image.workspace = true
 jiff.workspace = true

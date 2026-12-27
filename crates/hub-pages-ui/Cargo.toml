@@ -7,12 +7,11 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-futures.workspace = true
 gpui-kit.workspace = true
 hub-activity-ui.workspace = true
-hub-add-ons-ui.workspace = true
 hub-app.workspace = true
 hub-atlas-ui.workspace = true
+hub-attachments-ui.workspace = true
 hub-calendar-ui.workspace = true
 hub-chat-ui.workspace = true
 hub-client.workspace = true
@@ -22,6 +21,7 @@ hub-day-ui.workspace = true
 hub-disk.workspace = true
 hub-elements-ui.workspace = true
 hub-features-ui.workspace = true
+hub-fields-ui.workspace = true
 hub-files-ui.workspace = true
 hub-find-ui.workspace = true
 hub-homes-ui.workspace = true

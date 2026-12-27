@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Window, div, px};
 use hub_app::{seen_sign, words::capital};
 use hub_client::protocol::Person;
-use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, Tile, plate, region, words_below};
+use hub_ui::{ActiveStyle, Avatar, Icon, LEAST_FACE, Picture, StyledText, Tile, plate, region, words_below};
 use hub_views::calendar::ahead::{self, Found};
 use jiff::ZonedDateTime;
 
@@ -18,7 +18,7 @@ pub(crate) fn line(index: usize, strong: bool, found: Found, now: &ZonedDateTime
     let it = occurrence.clone();
     let go = move |_: &ClickEvent, window: &mut Window, cx: &mut App| open_event(it.clone(), window, cx);
     let when = capital(&ahead::when(&occurrence, now.timestamp(), now.time_zone(), region()));
-    let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id).size(px(22.));
+    let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id).size(LEAST_FACE);
     let faces: Vec<_> = people.iter().take(4).map(face).collect();
     let sign = match icon {
         Some(icon) => Picture::new(&icon).size(px(20.)).into_any_element(),

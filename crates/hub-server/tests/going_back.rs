@@ -7,7 +7,7 @@ use std::{pin::pin, time::Duration};
 
 use common::{
     TestHub, back_up, connect, family,
-    friends::{Friends, friends, upload},
+    friends::{Friends, friends, until, upload},
     people::Person,
     role,
 };
@@ -193,8 +193,13 @@ async fn folders_notice_that_the_hub_went_back() {
     assert!(now.complete, "the folder would go on thinking that {} is safe on the hub", after.name);
     assert!(now.items.iter().any(|item| item.id == before.id));
     assert!(!now.items.iter().any(|item| item.id == after.id));
-    let same = emil.tree(Some(&now.cursor)).await.unwrap();
-    assert!(!same.complete && same.items.is_empty());
+    // It says some of it twice while anything else in the hub is still being written.
+    until("a folder that knows everything", async || {
+        let same = emil.tree(Some(&now.cursor)).await.unwrap();
+        assert!(!same.complete);
+        emil.tree(Some(&same.cursor)).await.unwrap().items.is_empty().then_some(())
+    })
+    .await;
     hub.running.stop().await.unwrap();
 }
 

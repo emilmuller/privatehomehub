@@ -88,6 +88,7 @@ impl Now {
             part: None,
             at: None,
             audience,
+            spot: None,
         };
         let way = about.way(cx).filter(|_| !is_gone);
         Self { name: now.map_or_else(|| one.name.clone(), |now| now.name), audience, is_gone, way }

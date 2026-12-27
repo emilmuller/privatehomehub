@@ -1,7 +1,8 @@
 use std::path::Path;
 
 use hub_protocol::{
-    Destination,
+    ChangeFile, Destination, File,
+    changes::DeletedBy,
     notices::Thing,
     papers::{Accept, NewPaper, Page, Paper},
 };
@@ -41,6 +42,12 @@ impl Session {
         Ok(self.upload(path, place.space, place.parent, |_| {}).await?.id)
     }
 
+    /// A file that was brought for a message has gone out with it, so it is there to stay. The assistant finds the folder
+    /// where it belongs.
+    pub async fn attached_file_was_sent(&self, id: Uuid) -> Result<File, Error> {
+        self.change_file(id, &ChangeFile { unsorted: Some(true), ..ChangeFile::default() }).await
+    }
+
     /// Has the hub read files that belong together, such as photos of the pages of one letter.
     pub async fn hand_in(&self, files: &[Uuid]) -> Result<Paper, Error> {
         self.post("/papers", &NewPaper { files: files.to_vec(), place: None }).await
@@ -68,8 +75,8 @@ impl Session {
         self.post(&format!("/papers/{paper}/{proposal}/take-back"), &()).await
     }
 
-    /// Forgets a paper. What was added because of it stays.
-    pub async fn remove_paper(&self, id: Uuid) -> Result<(), Error> {
-        self.send(Method::DELETE, &format!("/papers/{id}"), |request| request).await.map(drop)
+    /// What was added because of it stays. Undoing the change that comes back restores it.
+    pub async fn delete_paper(&self, id: Uuid) -> Result<DeletedBy, Error> {
+        read(self.send(Method::DELETE, &format!("/papers/{id}"), |request| request).await?).await
     }
 }

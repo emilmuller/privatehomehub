@@ -1,5 +1,4 @@
-//! What is different on each device. The program that shows these pages says it once, before anything else, see
-//! [`crate::init`].
+//! What is different on each device. The program that shows these pages says it once, before anything else, see [`is`].
 
 use std::{rc::Rc, sync::OnceLock};
 
@@ -44,8 +43,9 @@ pub struct HubHere {
 
 static DEVICE: OnceLock<Device> = OnceLock::new();
 
-/// Says which device this is. Only the first one counts.
-pub(crate) fn is(device: Device) {
+/// Says which device this is. Only the first one counts. The app does it before it knows what somebody opened it for:
+/// already while it installs itself, it asks which pages there are.
+pub fn is(device: Device) {
     if DEVICE.set(device).is_err() {
         tracing::error!("this program is on one device already");
     }

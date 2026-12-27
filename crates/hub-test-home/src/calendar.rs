@@ -1,5 +1,7 @@
 //! A calendar that looks like a family lives with it, around whatever day it is today.
 
+use std::net::SocketAddr;
+
 use anyhow::Context;
 use hub_client::{
     Session,
@@ -10,7 +12,10 @@ use jiff::{ToSpan, ZonedDateTime, civil::Date};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{family::Family, to_do};
+use crate::{
+    family::{Family, sign_in},
+    to_do,
+};
 
 /// What a calendar is filled with: in which week from this one, and what somebody would type on the Monday of it.
 pub type Plans = &'static [(i32, &'static str)];
@@ -189,6 +194,14 @@ async fn soon(session: &Session, calendar: Uuid, today: Date, plans: Plans, repl
     Ok(())
 }
 
+/// Bob has something in ten minutes.
+pub async fn start_soon(hub: SocketAddr) -> anyhow::Result<()> {
+    let bob = sign_in(hub, "bob").await?;
+    let starts = &ZonedDateTime::now() + 10.minutes();
+    put(&bob, "Family", starts.date(), &starts.strftime("Coffee with Alice at %H:%M").to_string()).await?;
+    Ok(bob.sign_out().await?)
+}
+
 /// Somebody types `text` on `day` into the calendar with this name.
 pub async fn put(session: &Session, calendar: &str, day: Date, text: &str) -> anyhow::Result<()> {
     let all = session.calendars().await?;
@@ -216,7 +229,6 @@ async fn write_down(session: &Session, calendar: Uuid, day: Date, text: &str, re
         reminders,
         people,
         guests: Some(draft.guests),
-        about: vec![],
         meeting: None,
     };
     session.add_event(&event).await?;

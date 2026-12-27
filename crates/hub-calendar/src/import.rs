@@ -17,6 +17,7 @@ use crate::{
     follow::{by_name, changes},
     ics,
     items::checked,
+    linked::{Linked, with_new},
     store::{Change, Row, Store},
 };
 
@@ -42,7 +43,7 @@ impl Calendars {
         let calendar = stores.writable(calendar).await?;
         let file = ics::read(file, calendar.id, viewer.person, zone)?;
         let elsewhere = stores.names_from_elsewhere().await?;
-        take_in(stores.of(calendar.audience)?, calendar.id, file, &elsewhere).await
+        take_in(stores.of(calendar.audience)?, &self.linked, calendar.id, file, &elsewhere).await
     }
 
     /// Takes out what somebody imported before they connected the calendar it is in, so that it is not there twice.
@@ -50,7 +51,7 @@ impl Calendars {
     pub(crate) async fn drop_copies(&self, viewer: Uuid, connected: &Store, calendar: Uuid) -> Result<()> {
         let rows = connected.events_of(calendar).await?;
         let names: HashSet<String> = rows.iter().filter(|row| row.series_id.is_none()).map(ics::uid).collect();
-        let mut stores = vec![Store::open(self.private.open(viewer).await?.home, Audience::Private).await?];
+        let mut stores = vec![Store::new(self.private.open(viewer).await?.home, Audience::Private)];
         if connected.audience != Audience::Private {
             stores.push(connected.clone());
         }
@@ -100,7 +101,7 @@ impl Calendars {
         for row in &mut file.rows {
             row.calendar_id = calendar;
         }
-        take_in(&store, calendar, file, &elsewhere).await
+        take_in(&store, &self.linked, calendar, file, &elsewhere).await
     }
 }
 
@@ -164,8 +165,14 @@ fn plan(calendar: Uuid, stored: Vec<Row>, read: Vec<Row>, marks: &HashMap<String
 }
 
 /// `elsewhere` are events that get here on their own already, so that a copy would show them twice.
-async fn take_in(store: &Store, calendar: Uuid, file: ics::File, elsewhere: &HashSet<String>) -> Result<Imported> {
-    let ics::File { rows, mut skipped, .. } = file;
+async fn take_in(
+    store: &Store,
+    linked: &Linked,
+    calendar: Uuid,
+    file: ics::File,
+    elsewhere: &HashSet<String>,
+) -> Result<Imported> {
+    let ics::File { rows, attached, mut skipped, .. } = file;
     let mut read = vec![];
     for row in rows {
         let title = row.title.clone();
@@ -178,6 +185,7 @@ async fn take_in(store: &Store, calendar: Uuid, file: ics::File, elsewhere: &Has
     let read =
         grouped(read).into_iter().filter(|(name, _)| !elsewhere.contains(name)).flat_map(|(_, rows)| rows).collect();
     let plan = plan(calendar, store.events_of(calendar).await?, read, &store.marks(calendar).await?);
+    linked.follow(&with_new(&plan.changes, &attached)).await?;
     store.take_in(calendar, plan.changes, &plan.marks).await?;
     Ok(Imported { calendar: Some(calendar), events, new: plan.new, skipped })
 }

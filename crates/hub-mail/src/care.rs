@@ -40,7 +40,7 @@ fn is_color(text: &str) -> bool {
     text.strip_prefix('#').is_some_and(|digits| digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-fn name_of(new: &NewLabel) -> Result<&str> {
+pub fn name_of(new: &NewLabel) -> Result<&str> {
     let name = new.name.trim().trim_matches('/');
     if name.is_empty() {
         return invalid("Enter a name");
@@ -428,9 +428,6 @@ impl Store {
 
 impl Mail {
     pub async fn labels(&self, reader: Reader) -> Result<Vec<Label>> {
-        if !self.is_used_by(reader.user) {
-            return Ok(vec![]);
-        }
         self.open(reader).await?.labels().await
     }
 

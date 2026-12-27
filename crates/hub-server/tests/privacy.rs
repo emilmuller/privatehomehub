@@ -33,6 +33,8 @@ use hub_client::{
         Audience, Folder, HubLink, NewBackup, PlaceConfig,
         accounts::NewAccount,
         apps::{Access, Allowed},
+        children::{ChildArea, ChildRule},
+        tables::MOST_TABLE_ROWS,
     },
 };
 use hub_pretend_mail::{PretendMail, Skills};
@@ -41,6 +43,7 @@ use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use parking_lot::Mutex;
 use reqwest::{Method, RequestBuilder};
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 /// Whoever lives here.
@@ -139,16 +142,23 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) -> Shareable {
         "notes": format!("Bring {word}"), "reminders": [10], "people": [{ "person": child }],
         "when": { "type": "times", "start": soon(1), "end": soon(2), "time_zone": ZONE },
     });
-    who.does("POST", &format!("/calendar/events?time_zone={ZONE}"), event).await;
+    let event = id(&who.does("POST", &format!("/calendar/events?time_zone={ZONE}"), event).await);
+    let (person, organization) = (Uuid::now_v7(), Uuid::now_v7());
     let contact = json!({
-        "id": Uuid::now_v7(), "audience": of, "name": format!("Contact {word}"), "about": format!("Knows {word}"),
+        "id": person, "audience": of, "name": format!("Contact {word}"), "about": format!("Knows {word}"),
         "phones": [{ "value": format!("+47 {word}") }],
         "emails": [{ "value": format!("{word}@people.example") }], "addresses": [], "links": [],
     });
-    who.does("POST", "/contacts", contact).await;
-    let fact =
-        json!({ "audience": of, "about": child, "name": format!("Fact {word}"), "value": format!("It is {word}") });
-    who.does("POST", "/facts", fact).await;
+    who.does("PUT", &format!("/contacts/{person}"), contact).await;
+    let clinic = json!({
+        "id": organization, "is": "organization", "audience": of, "name": format!("Clinic {word}"),
+        "hours": format!("Monday {word}"), "phones": [], "emails": [], "addresses": [], "links": [],
+    });
+    who.does("PUT", &format!("/contacts/{organization}"), clinic).await;
+    let belongs = format!("/contacts/{organization}/people/{person}");
+    who.does("PUT", &belongs, json!({ "role": format!("Doctor {word}") })).await;
+    let field = json!({ "of": of, "title": format!("Field {word}"), "is": format!("It is {word}") });
+    who.does("PUT", &format!("/things/{child}/fields"), field).await;
     let place = json!({
         "audience": of, "name": format!("Place {word}"), "address": format!("Road {word}"),
         "latitude": 59.9, "longitude": 10.7,
@@ -161,6 +171,11 @@ async fn keeps(who: &Somebody, of: &str, word: &str, child: &str) -> Shareable {
     let inside = upload(&who.session, space, &format!("Inside {word}.txt"), format!("In it: {word}").as_bytes()).await;
     let there = json!({ "move_to": { "space": of, "parent": folder } });
     who.does("PATCH", &format!("/files/{}", inside.id), there).await;
+    let attached = json!({ "add": [
+        { "type": "thing", "source": "files", "id": inside.id },
+        { "type": "web", "address": format!("https://{word}.example/"), "title": format!("Website {word}") },
+    ] });
+    who.does("POST", &format!("/attachments/home/{event}"), attached).await;
     let diary = format!("The diary says {word}.");
     let diary = upload(&who.session, space, &format!("Diary {word}.txt"), diary.as_bytes()).await;
     let seed = word.bytes().fold(7, |sum: u8, letter| sum.wrapping_mul(31).wrapping_add(letter));
@@ -303,6 +318,19 @@ async fn hands_out_a_task(who: &Somebody, word: &str) {
     who.does("POST", "/to-dos", json!({ "name": "Water the plants", "list": list, "source": source })).await;
 }
 
+/// Everybody at home sees this event, and nobody else that a file of one's own is attached to it.
+async fn attaches_to_what_everybody_sees(who: &Somebody, word: &str) {
+    let ticket = upload(&who.session, Audience::Private, &format!("Ticket {word}.txt"), word.as_bytes()).await;
+    let calendars: Vec<Value> = serde_json::from_slice(&who.ask("GET", "/calendars", None).await.unwrap()).unwrap();
+    let is_it = |one: &&Value| one["audience"] == "home" && one["content"]["type"] == "events";
+    let calendar = calendars.iter().find(is_it).map(id).expect("a calendar for the family");
+    let event = json!({
+        "calendar": calendar, "title": "Holiday", "when": { "type": "days", "first": today(), "last": today() },
+        "attachments": [{ "type": "thing", "source": "files", "id": ticket.id }],
+    });
+    who.does("POST", &format!("/calendar/events?time_zone={ZONE}"), event).await;
+}
+
 /// Emil and Anna talk where Leo is not: in a chat with only the two of them, and in one that the assistant is in as well.
 /// Leo talks with Emil.
 struct Talks {
@@ -428,6 +456,7 @@ const IS_SMALL: &[&str] = &[
     "size",
     "sort",
     "area",
+    "source",
     "part",
     "x",
     "y",
@@ -447,6 +476,7 @@ fn small_words(who: &Somebody, blank: &str) -> Option<Vec<String>> {
         "size" => vec!["small", "large"],
         "sort" => vec!["screenshot", "document", "receipt"],
         "area" => vec!["calendars", "files", "albums", "screens", "things", "contacts", "wiki"],
+        "source" => vec!["home", "files", "mail", "posts", "wiki", "memos", "conversations"],
         "part" => vec!["mail", "calendar"],
         blank if IS_SMALL.contains(&blank) => vec![],
         _ => return None,
@@ -533,7 +563,20 @@ async fn looks_again(who: &Somebody, ways: &[Way], child: &str, before: Option<&
             seen.add(name, area, answer);
         }
     }
+    // These go by name, and a table can have the same name for several people.
+    let tables: Value = serde_json::from_slice(&who.ask("GET", "/tables", None).await.unwrap()).unwrap();
+    let paths = tables.as_array().unwrap().iter().map(|table| table_called(table["name"].as_str().unwrap()));
+    let answers = futures::stream::iter(paths.collect::<Vec<_>>()).map(async |path| {
+        let answer = who.ask("GET", &path, None).await.unwrap();
+        (path, answer)
+    });
+    seen.answers.extend(answers.buffer_unordered(AT_ONCE).collect::<Vec<_>>().await);
     seen
+}
+
+/// With as many rows as the hub gives at once, because the newest come first and a lot is made here.
+fn table_called(name: &str) -> String {
+    format!("/tables/rows?time_zone={ZONE}&most={MOST_TABLE_ROWS}&name={name}")
 }
 
 /// Adds the ids of what somebody can see by now and could not when they looked, such as what the hub has done for everyone.
@@ -608,6 +651,9 @@ async fn household(hub: &TestHub) -> [Somebody; 3] {
     }
     let [anna, leo] = others.try_into().ok().unwrap();
     let both = [emil.me().await.unwrap().person.id, anna.me().await.unwrap().person.id];
+    // Without that, Leo would have no mailbox and no app that anybody could get at.
+    let child = leo.me().await.unwrap().person.id;
+    emil.set_child_rule(child, ChildArea::Connections, ChildRule::Allow).await.unwrap();
     let parents = emil.add_group("Parents".into(), both.to_vec()).await.unwrap().id.to_string();
     let everyone = |more: &[&String]| {
         ["private", "home"].map(str::to_owned).into_iter().chain(more.iter().map(|it| it.to_string())).collect()
@@ -626,7 +672,8 @@ const WORDS: [&str; 4] = ["quokkaemil", "quokkaanna", "quokkaleo", SHARED];
 const SAID: &str = "quokkasaid";
 
 /// What a request has to say to get anywhere. `$id` is one of the ids of somebody else, from the areas that are named, or a
-/// group that somebody is not in. A request without anything here is tried without a body and with an empty one.
+/// group that somebody is not in. `$child` is somebody whom everyone at home knows. A request without anything here is
+/// tried without a body and with an empty one.
 const TRIES: &[(&str, &str, &[&str], &str)] = &[
     // Making it visible to more people, or taking it over.
     ("PUT", "/ai/autonomy/area", &["mail/mailboxes"], r#"{"topic":"mail/$id","level":"helps_out"}"#),
@@ -638,6 +685,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("PUT", "/files/{id}/sort", &[], r#""screenshot""#),
     ("PATCH", "/albums/{id}", &[], r#"{"name":"mine"}"#),
     ("POST", "/folders", &["files", "folders"], r#"{"space":"private","parent":"$id","name":"in yours"}"#),
+    ("PUT", "/folders", &["files", "folders"], r#"{"space":"private","parent":"$id","name":"in yours"}"#),
     ("PUT", "/photos/home", &["files"], r#"{"photo":"$id"}"#),
     ("PUT", "/photos/facts", &["files"], r#"[{"id":"$id","place":{"at":[1.0,2.0]}}]"#),
     ("POST", "/papers", &["files"], r#"{"files":["$id"]}"#),
@@ -647,6 +695,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("PUT", "/calendars/{id}", &[], r##"{"version":1,"name":"mine","color":"#000000"}"##),
     ("POST", "/calendars/{id}/share", &[], r#"{"audience":"home"}"#),
     ("POST", "/to-dos", &["to-dos"], r#"{"name":"in yours","list":"$id"}"#),
+    ("POST", "/to-dos/lists", &["calendar/events"], r#"{"audience":"private","name":"mine","event":"$id"}"#),
     ("POST", "/to-dos/{id}/tick", &[], r#"{"is_done":true}"#),
     ("POST", "/to-dos/{id}/judge", &[], r#"{"is_wrong":true}"#),
     ("POST", "/calendars/{id}/import?time_zone=UTC", &[], r#""BEGIN:VCALENDAR""#),
@@ -676,6 +725,18 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         r#"{"from":"2020-01-01","to":"2030-01-01","time_zone":"UTC","calendars":["$id"]}"#,
     ),
     (
+        "POST",
+        "/attachments/{source}/{id}",
+        &["calendar/events", "files", "contacts", "mail/threads", "posts"],
+        r#"{"add":[{"type":"web","address":"https://mine.example/"}]}"#,
+    ),
+    (
+        "POST",
+        "/attachments/{source}/{id}",
+        &["calendar/events", "files"],
+        r#"{"remove":[{"type":"thing","source":"files","id":"$id"}]}"#,
+    ),
+    (
         "PUT",
         "/contacts/{id}",
         &[],
@@ -687,8 +748,10 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         &["contacts"],
         r#"{"id":"$id","audience":"home","name":"mine","phones":[],"emails":[],"addresses":[],"links":[]}"#,
     ),
+    ("PUT", "/contacts/{id}/people/{person}", &[], r#"{"role":"mine"}"#),
+    ("PUT", "/people/{id}/at-home", &["contacts"], r#"{"at_home":true}"#),
+    ("PUT", "/things/{id}/fields", &[], r#"{"of":"home","title":"mine","is":"mine"}"#),
     ("PUT", "/contacts/{id}/picture/found", &[], r#"{"page":"https://quokka.example/team"}"#),
-    ("PUT", "/facts/{id}", &[], r#"{"id":"$id","audience":"home","about":"$child","name":"mine","value":"mine"}"#),
     ("PUT", "/places/{id}/shown", &[], r#"{"clock":true,"weather":true}"#),
     ("POST", "/connectors/{id}", &[], r#"{"name":"mine","audience":"home","rights":{"read":"allow"}}"#),
     ("POST", "/connectors/{id}/begin", &[], r#"{"port":47653}"#),
@@ -760,6 +823,8 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         r#"{"conversation":{"project":"$id"},"message":{"content":[{"type":"text","text":"What is it about?"}]}}"#,
     ),
     ("PUT", "/ai/in-view", &["ai/conversations"], r#"{"conversation":"$id"}"#),
+    ("PUT", "/ai/ready", &["ai/conversations"], r#"{"conversation":"$id"}"#),
+    ("PUT", "/ai/ready", &["ai/projects"], r#"{"project":"$id"}"#),
     ("POST", "/ai/notifications/read", &["ai/notifications"], r#"{"ids":["$id"]}"#),
     ("POST", "/ai/calls/{id}/answer", &[], r#"{"type":"allow_once"}"#),
     ("POST", "/ai/ideas/{id}/answer", &[], r#"{"type":"allow_once"}"#),
@@ -783,17 +848,6 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("POST", "/notices/take-back", &["mail/threads"], r#"{"id":"mail:a","with":{"needs_no_answer":"$id"}}"#),
     ("POST", "/notices/take-back", &["mail/drafts"], r#"{"id":"mail:a","with":{"send_again":"$id"}}"#),
     ("POST", "/notices/take-back", &["calendar/events"], r#"{"id":"day:a","with":"$id"}"#),
-    // Sending what somebody else has to another home, and what other homes have sent.
-    ("POST", "/add-ons/send", &["screens"], r#"{"screen":"$id","home":"$id","note":"","mark":""}"#),
-    (
-        "POST",
-        "/add-ons/requests",
-        &["features"],
-        r#"{"home":"$id","request":"$id","title":"mine","missing":"mine","idea":"mine"}"#,
-    ),
-    ("PUT", "/add-ons/requests/{id}", &[], r#"{"is_dismissed":true}"#),
-    ("POST", "/add-ons/{id}/try", &[], r#"{"audience":"home"}"#),
-    ("POST", "/add-ons/{id}/add", &[], r#"{"audience":"home"}"#),
     // What people want the hub to be able to do.
     ("PUT", "/features/{id}", &[], r#"{"title":"mine","missing":"mine","idea":"mine","audience":"home"}"#),
     (
@@ -836,7 +890,6 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         &["contacts"],
         r#"{"address":"$id@people.example","who":{"known":"$id"},"relation":null}"#,
     ),
-    ("POST", "/facts", &["facts"], r#"{"id":"$id","audience":"home","about":"$child","name":"mine","value":"mine"}"#),
     ("POST", "/wiki/settle", &["wiki", "wiki/pages"], r#"{"of":"private","page":"$id","right":0,"wrong":1}"#),
     ("POST", "/home/page/opened", &["files"], r#"{"thing":{"kind":"photo","id":"$id"}}"#),
     (
@@ -859,6 +912,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
     ("GET", "/to-dos?kind=mail&id=$id", &["mail/threads", "mail/mails"], ""),
     // Putting something into a group that they are not in.
     ("POST", "/folders", &["circles"], r#"{"space":"$id","parent":null,"name":"in yours"}"#),
+    ("PUT", "/folders", &["circles"], r#"{"space":"$id","parent":null,"name":"in yours"}"#),
     ("POST", "/albums", &["circles"], r#"{"space":"$id","name":"in yours"}"#),
     (
         "POST",
@@ -874,7 +928,7 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         &["circles"],
         r#"{"id":"01a2b377-85a7-7019-b641-6827c3826a79","audience":"$id","name":"in yours","phones":[],"emails":[],"addresses":[],"links":[]}"#,
     ),
-    ("POST", "/facts", &["circles"], r#"{"audience":"$id","about":"$child","name":"in yours","value":"mine"}"#),
+    ("PUT", "/things/$child/fields", &["circles"], r#"{"of":"$id","title":"in yours","is":"mine"}"#),
     (
         "POST",
         "/places",
@@ -887,6 +941,12 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
         "/wiki/pages",
         &["circles"],
         r#"{"of":"$id","id":null,"folder":"","name":"in yours","about":"","always":true,"private":false,"text":"mine"}"#,
+    ),
+    (
+        "POST",
+        "/wiki/pages/bring",
+        &["circles"],
+        r#"{"page":{"of":"$id","id":null,"folder":"","name":"in yours","about":"","always":true,"private":false,"text":"mine"},"files":[]}"#,
     ),
     ("POST", "/ai/projects", &["circles"], r#"{"name":"in yours","audience":"$id"}"#),
     ("POST", "/features", &["circles"], r#"{"title":"in yours","missing":"mine","idea":"mine","audience":"$id"}"#),
@@ -908,8 +968,11 @@ const TRIES: &[(&str, &str, &[&str], &str)] = &[
 ];
 
 /// People look after others, let them in and out and choose who is in a group, so these change something of somebody
-/// else on purpose. Other tests look at who may.
+/// else on purpose. Other tests look at who may. Only whoever sees somebody can say that they belong to this home.
 fn is_about_people(way: &Way) -> bool {
+    if way.path == "/people/{id}/at-home" {
+        return false;
+    }
     ["/people", "/auth", "/circles", "/setup", "/emergency-access", "/restore-points", "/hub", "/backups", "/devices"]
         .iter()
         .any(|start| way.path.starts_with(start))
@@ -944,9 +1007,7 @@ async fn tries_everything(
     // The method, the path and the body, with `$id` where an id of somebody else goes, and `$2` for another one.
     let mut tries: BTreeMap<(String, String, Option<String>), Vec<(String, String)>> = BTreeMap::new();
     for way in ways.iter().filter(|way| !is_about_people(way) && !way.path.contains("/map/")) {
-        let with_body = TRIES
-            .iter()
-            .filter(|(method, path, ..)| *method == way.method && path.split('?').next() == Some(way.path.as_str()));
+        let with_body = TRIES.iter().filter(|(method, path, ..)| *method == way.method && is_at(path, way));
         let mut bodies: Vec<(&str, &[&str], Option<&str>)> =
             with_body.map(|(_, path, areas, body)| (*path, *areas, Some(*body))).collect();
         let for_ids = way.blanks().iter().filter(|blank| small_words(who, blank).is_none()).count();
@@ -997,6 +1058,7 @@ async fn tries_everything(
                     paths = paths.iter().flat_map(filled).collect();
                 }
                 for path in paths {
+                    let path = path.replace("$child", child);
                     let body = body.filter(|body| !body.is_empty()).map(|body| body.replace("$child", child));
                     tries.entry((way.method.into(), path, body)).or_default().extend(ids.iter().cloned());
                 }
@@ -1006,11 +1068,15 @@ async fn tries_everything(
     let count: usize = tries.values().map(Vec::len).sum();
     println!("{} tries {count} requests, {} of them different", who.name, tries.len());
     let queries = &queries(who, child)[0];
+    // For some, the hub waits a moment whether it hears of them yet. So the last ones all wait at once.
+    let turns = Semaphore::new(AT_ONCE);
     let ask = async |method: &str, path: &str, body: &Option<String>, (id, second): &(String, String)| {
         let path = path.replace("$id", id).replace("$2", second);
         let path = if method == "GET" && !path.contains('?') { format!("{path}?{queries}") } else { path };
         let body = body.as_ref().map(|body| serde_json::from_str::<Value>(&body.replace("$id", id)).unwrap());
+        let turn = turns.acquire().await.unwrap();
         let answer = who.ask(method, &path, body.as_ref()).await;
+        drop(turn);
         let same = |text: &str| match second.as_str() {
             "" => text.replace(id, "ID"),
             second => text.replace(id, "ID").replace(second, "ID"),
@@ -1032,8 +1098,11 @@ async fn tries_everything(
             if makes_something != making {
                 return found;
             }
-            for id in BTreeSet::from_iter(ids) {
-                let answer = ask(&method, &path, &body, &id).await;
+            // What makes something is only tried one after the other.
+            let answers = futures::stream::iter(BTreeSet::from_iter(ids))
+                .map(async |id| (ask(&method, &path, &body, &id).await, id))
+                .buffered(if making { 1 } else { AT_ONCE });
+            for (answer, id) in answers.collect::<Vec<_>>().await {
                 let is_same = match (&answer, &nothing) {
                     (Ok(answer), Ok(nothing)) => {
                         let new = |answer: &str| {
@@ -1258,7 +1327,8 @@ async fn asks_the_databases(app: &TheirApp<'_>, words: &[&str], ids: &[String], 
         }
         answer
     };
-    for database in ["home", "private", "Emil", "Anna", "Leo", "Parents", "vault", "mail", "chats", "files", "postgres"]
+    for database in
+        ["home", "private", "Emil", "Anna", "Leo", "Parents", "hub", "vault", "mail", "chats", "files", "postgres"]
     {
         let is_theirs = database == "private" || database == app.who.name;
         let but =
@@ -1374,6 +1444,10 @@ impl Lived {
             hands_out_a_task(who, who.words[0]).await;
         }
         nothing_was(found);
+        // The hub looks at new events of the family for a while, which the others hear of.
+        for who in &people {
+            attaches_to_what_everybody_sees(who, who.words[0]).await;
+        }
         keeps(anna, &anna.audiences[2], SHARED, &child).await;
         let talks = Talks::begin(&people, devices.path()).await;
         tokio::time::sleep(Duration::from_secs(3)).await;
@@ -1437,6 +1511,7 @@ const WITHOUT_IDS: &[&str] = &[
     "/passkeys",
     "/passkeys/finish",
     "/ready",
+    "/recovery/code",
     // What one person has chosen for themselves, or whoever runs the hub for everyone.
     "/ai/autonomy",
     "/ai/autonomy/household",
@@ -1467,6 +1542,8 @@ const WITHOUT_IDS: &[&str] = &[
     // Text and files that come along with the request.
     "/ai/conversations/bring",
     "/ai/schedules",
+    "/ai/schedules/bring",
+    "/mail/bring",
     "/connectors",
     "/connectors/look",
     "/packages/look",
@@ -1494,6 +1571,8 @@ const WITHOUT_IDS: &[&str] = &[
     "/papers/place",
     "/photos/order/waiting/{space}",
     "/posts/looked",
+    // It only compares the words that somebody sends.
+    "/search/closest",
     // The notices of somebody else are in `tries_their_notices`.
     "/notices/bring-back",
     "/notices/press",
@@ -1507,9 +1586,9 @@ const WITHOUT_IDS: &[&str] = &[
     // Only devices understand what is in a chat, and they choose the ids of their own.
     "/chats",
     "/chats/archive",
+    "/chats/contacts/ask",
     "/chats/identity",
     // Other homes ask for these, see `another_hub_asks`.
-    "/add-ons",
     "/card",
     "/changed",
     "/goodbye",
@@ -1518,23 +1597,25 @@ const WITHOUT_IDS: &[&str] = &[
     "/meet",
 ];
 
+/// Whether what somebody could send goes to this address of the hub.
+fn is_at(path: &str, way: &Way) -> bool {
+    path.split('?').next().is_some_and(|path| path.replace("$child", "{id}") == way.path)
+}
+
 /// Otherwise something new would look as if nobody could get at it.
 #[test]
 fn all_that_people_can_send_is_tried() {
     let ways = ways();
     let has_id = |way: &Way| way.blanks().iter().any(|blank| !IS_SMALL.contains(blank));
-    let is_tried = |way: &Way| {
-        TRIES.iter().any(|(method, path, ..)| *method == way.method && path.split('?').next() == Some(&way.path))
-    };
+    let is_tried = |way: &Way| TRIES.iter().any(|(method, path, ..)| *method == way.method && is_at(path, way));
     let sent = ways.iter().filter(|way| !["GET", "DELETE"].contains(&way.method) && !is_about_people(way));
     let left: Vec<_> = sent
         .filter(|way| !has_id(way) && !is_tried(way) && !WITHOUT_IDS.contains(&&*way.path))
         .map(|way| format!("{} {}", way.method, way.path))
         .collect();
     assert!(left.is_empty(), "Say in TRIES what somebody could send to get at the things of others: {left:#?}");
-    let gone = TRIES.iter().filter(|(method, path, ..)| {
-        !ways.iter().any(|way| *method == way.method && path.split('?').next() == Some(&way.path))
-    });
+    let gone =
+        TRIES.iter().filter(|(method, path, ..)| !ways.iter().any(|way| *method == way.method && is_at(path, way)));
     let gone: Vec<_> = gone.map(|(method, path, ..)| format!("{method} {path}")).collect();
     assert!(gone.is_empty(), "The hub has another address for these by now: {gone:#?}");
 }
@@ -1782,6 +1863,15 @@ async fn nothing_is_left_with_others_once_something_is_private_again() {
             }
         }
     }
+    // Whoever changes for whom a field is says where it was until now.
+    let fields = format!("/things/{child}/fields");
+    let all: Value = serde_json::from_slice(&anna.ask("GET", &fields, None).await.unwrap()).unwrap();
+    for field in all["fields"].as_array().unwrap().iter().filter(|field| says(&field.to_string(), WORD)) {
+        let (title, is) = (&field["column"]["title"], &field["is"]["is"]);
+        let before = json!({ "of": field["of"], "table": field["table"], "column": field["column"]["name"], "is": is });
+        anna.does("PUT", &fields, json!({ "of": "private", "title": title, "is": is, "before": before })).await;
+        moved.insert(title.as_str().unwrap().to_owned());
+    }
     // A post is always for somebody. It can be for fewer people, or for nobody any more.
     let posts = anna.ask("GET", "/posts", None).await.unwrap();
     let posts: Value = serde_json::from_slice(&posts).unwrap();
@@ -1807,12 +1897,13 @@ async fn nothing_is_left_with_others_once_something_is_private_again() {
             // What their own assistant was asked while they could see it stays in their own activity for a month, and the
             // page about privacy says so. In the activity of everyone, both of them would find the same.
             let is_past = path.starts_with("/activity/") && path.ends_with("/requests");
-            if !is_past || !past.insert(path.to_owned()) {
+            // The words for their own day are thrown away after some days, too.
+            let is_of_their_day = path == table_called("day_words");
+            if !is_of_their_day && (!is_past || !past.insert(path.to_owned())) {
                 found.push(format!("{} still sees it at {path}: {}", who.name, seen.around(path, word)));
             }
         }
         let app = TheirApp::new(&hub, who).await;
-        // The words for their own day are thrown away after some days, too.
         let their_past = ["hub.activity_requests", "public.day_words"];
         found.extend(asks_the_databases(&app, words, &[], &their_past).await);
     }
@@ -1959,8 +2050,8 @@ async fn another_home_sees_nothing_but_what_is_shared_with_it() {
     }
     tokio::time::sleep(Duration::from_secs(3)).await;
     let mut found: Vec<String> = look().await.into_iter().map(as_text).collect();
-    let copies = plain_in(other.folder(), lent);
-    found.extend(copies.into_iter().map(|file| format!("{file} of the other home still says {lent}")));
+    let copies = common::stands_in(other.folder(), lent).await;
+    found.extend(copies.into_iter().map(|place| format!("{place} of the other home still says {lent}")));
     nothing_was(found);
     hub.running.stop().await.unwrap();
     other.stop().await;

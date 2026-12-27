@@ -16,7 +16,7 @@ use crate::{
     shelf::{Card, read_with},
     shown::{LONG, SHORT, Text, Wanted, around},
     suggest::Vocabulary,
-    words::words,
+    words,
 };
 
 /// What counts how much. The numbers come from trying them on questions whose answers are known.
@@ -81,7 +81,7 @@ pub async fn search_with(
     models: &[Arc<dyn Model>],
 ) -> Result<Hits> {
     let mut asked = Vec::new();
-    for word in words(question.text) {
+    for word in words::asked(question.text) {
         if !asked.contains(&word) && asked.len() < MOST_WORDS {
             asked.push(word);
         }
@@ -275,6 +275,13 @@ fn how_close(weights: &Weights, close: f32) -> f32 {
         return ((close - low) / (high - low)).max(0.0) * SAME;
     }
     SAME + (1.0 - SAME) * ((close - high) / (1.0 - high)).min(1.0)
+}
+
+/// How good something is that a model finds so close to a question, on the same scale as [`Hit::score`]. For what stands on
+/// no shelf and wants to be compared with what does.
+pub fn how_good(close: f32) -> f32 {
+    let weights = Weights::default();
+    together(&weights, 0.0, how_close(&weights, close), None)
 }
 
 /// How much of the question the words of a piece answer, from 0 to 1, with and without where it belongs.

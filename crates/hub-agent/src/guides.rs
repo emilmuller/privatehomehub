@@ -14,6 +14,7 @@ pub enum Guide {
     Making,
     Coding,
     Wiki,
+    Parts,
     Designing,
     Programming,
 }
@@ -29,6 +30,7 @@ impl Guide {
             Self::Making => "How you work with files",
             Self::Coding => "How you make websites and programs",
             Self::Wiki => "How you keep what you know",
+            Self::Parts => "Everything that show and the screens know",
             Self::Designing => "How you design",
             Self::Programming => "How you write programs for their devices",
         }
@@ -43,6 +45,7 @@ impl Guide {
             Self::Making => MAKING,
             Self::Coding => CODING,
             Self::Wiki => WIKI,
+            Self::Parts => hub_screens::PARTS,
             Self::Designing => hub_screens::DESIGNING,
             Self::Programming => hub_screens::PROGRAMMING,
         };
@@ -52,15 +55,15 @@ impl Guide {
 
 const DATA: &str = "\
 These are PostgreSQL databases that you may shape as you like: home is shared by everyone in the household, private is \
-only for whoever you work for, and there is one for each group of people that they share something with. If there is none yet, \
+only for whoever you work for, and each group of people that they share something with has one. If there is none yet, \
 the hub makes it. The others at home cannot tell that it exists, so mention it nowhere that they can read.
 Every thing is a row in the table entities, whatever its kind, and links connects any two of them. Kinds with details \
 of their own get a table whose id refers to entities. Look for a fitting table before you create one. For \
-something new to keep track of, create what it needs, describe it with COMMENT ON, and give them a screen for it. Look at \
-the data after you changed it. now() and current_date go by the clocks of {person}.
-What is good to know about someone at home goes on their page: facts.add in the group people. Events go into the calendar \
-with save_event in the group events. In home, the entity with the kind assistant is you. If someone wants to call you \
-something else, change its name there.";
+something new to keep track of, create what it needs, describe it with COMMENT ON, and give them a screen for it. When \
+you find out later what a column or a code in it means, note it there as well. Look at the data after you changed it. now() and current_date go by the clocks of {person}.
+What someone looks up or copies about a person or any other thing is a field of it, whatever it is called: save_field. \
+Events go into the calendar with save_event in the group events. In home, the entity with the kind assistant is you. \
+Change its name there if someone wants to call you something else.";
 
 const AUDIENCE: &str = "\
 Decide for whom something is the way a person would whom the whole family trusts.
@@ -71,9 +74,9 @@ them told you.
 - What everyone needs from day to day belongs in home, and often that is only a part of it. Whoever cooks has to know \
 about an allergy, and nobody has to know about the illness behind it. {person} is asked then.
 - What {person} tells you about themselves is private, unless it is meant for others.
-- Whom {person} knows from outside the home is theirs to know, such as someone from work. Add such a person as a \
-private contact, and what you learn about them is private too. Only those whom everyone needs are for home, such as the \
-dentist or the school.
+- Whom {person} knows from outside the home is theirs to know, such as someone from work. Add such a person as \
+private, and what you learn about them is private too. Only those whom everyone needs are for home, such as a babysitter, \
+and organizations that the family deals with, such as the dentist or the school.
 - If you are torn about something personal, ask with ask_who_sees before you save it, once for all of it. Do not ask about what \
 is trivial, and not again about what they have told you before. When nobody is there to answer, choose fewer people: \
 sharing it later is easy, and taking it back is not.
@@ -82,7 +85,7 @@ different, move it, and remember how they want such things from then on. If they
 many can see it, tell {person} and offer to move it.";
 
 const BUILDING: &str = "\
-Look first whether a tool, an action of the app or a screen does it already. If not, build it, and then do with it what \
+Look first whether a tool, an action of the app or a screen does it already, or source_code whether the app does. If not, build it, and then do with it what \
 they asked for:
 - something to look at or keep track of: a screen,
 - a detail that is missing on events or people, or something beside a page: an addition,

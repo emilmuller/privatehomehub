@@ -5,15 +5,17 @@
 
 use std::{
     collections::HashSet,
+    panic::AssertUnwindSafe,
     sync::Arc,
     time::{Duration, Instant},
 };
 
+use futures::FutureExt;
 use hub_ai::{Error, Message, Model, Part, Piece, Reply, Request, Stop, Usage};
 use hub_connectors::{Said, Then};
-use hub_home::{Applied, Entry as Happened};
+use hub_home::{Applied, Entry as Happened, HomeError};
 use hub_protocol::ai::{
-    Absence, AiEvent, AiUse, Answer, Computer, Conversation, ConversationKind, ConversationState, Effects, Instead,
+    Absence, AiEvent, AiUse, Answer, Computer, Conversation, ConversationKind, ConversationState, Instead,
     LIMIT_REACHED, Made, RunsOn, STOPPED, WaitsFor,
     computers::{ComputerCall, ComputerEvent, ComputerResult, THE_HUB},
     record::Record,
@@ -34,13 +36,14 @@ use crate::{
         self, Body, Books, CallState, Entry, Extras, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk,
         text_of,
     },
+    children::{self, key_of_call},
     claims,
     context::{self, Notes, Scene, Seen},
     finds::CONVERSATIONS,
-    handling, hidden, ideas, initiative, journal,
+    halfway, handling, hidden, ideas, initiative, journal,
     previews::consequences,
     recorder::Recorder,
-    saved,
+    replaced, saved,
     secrecy::Secrecy,
     show::{self, Ending},
     spending,
@@ -60,6 +63,10 @@ const MOST_STEPS: i32 = 300;
 
 /// The same call with the same result this many times means that the model is stuck.
 const MOST_REPEATS: usize = 3;
+/// After so many failures in a row, a provider has not been there for four minutes.
+const A_FEW_MINUTES: i32 = 7;
+/// How often a call is started that never comes to an end, because the hub stops.
+const MOST_STARTS: i16 = 3;
 /// What it is told then. If that does not help either, the work ends, because every further step costs money.
 const STUCK: &str = "You have made exactly this call several times already with the same result. Do something else.";
 
@@ -75,8 +82,9 @@ const LONGEST_ALLOWED: usize = 1_500;
 
 const CALL_CUT_OFF: &str = "Your answer became too long while you were writing this call, so it did not run. Do it in \
                             smaller steps.";
-const CUT_OFF: &str = "Your last answer was cut off because it was too long. Go on exactly where it stopped.";
-const SAID_NOTHING: &str = "Your last answer was empty. Finish what you were doing, then tell the person the result.";
+pub const CUT_OFF: &str = "Your last answer was cut off because it was too long. Go on exactly where it stopped.";
+pub const SAID_NOTHING: &str =
+    "Your last answer was empty. Finish what you were doing, then tell the person the result.";
 
 type Result<T> = anyhow::Result<T>;
 
@@ -89,27 +97,60 @@ enum Next {
 
 /// Works on a conversation until there is nothing left to do.
 pub async fn work(account: &Arc<Account>, id: Uuid, news: &mut watch::Receiver<()>) {
-    let mut thread = Thread { account: account.clone(), path: None, told: None, shift: Shift::default() };
+    /// How often it looks for a database that has gone away, which is a few minutes in all.
+    const MOST_LOOKS: u32 = 10;
+    let anew = || Thread { account: account.clone(), path: None, told: None, replaced: None, shift: Shift::default() };
+    let mut thread = anew();
+    let mut looks = 0;
     loop {
         if account.hub.is_stopping() {
             return;
         }
         news.mark_unchanged();
-        match thread.step(id, news).await {
-            Ok(Next::Again) => {}
-            Ok(Next::Rest) => return,
-            Err(error) => {
-                if account.hub.is_stopping() {
-                    return;
-                }
-                tracing::error!("The AI's work was interrupted by a problem: {error:#}");
-                if let Err(error) = thread.give_up(id, "Something went wrong on the hub").await {
-                    tracing::error!("That could not be written down either: {error:#}");
-                }
-                return;
+        let error = match AssertUnwindSafe(thread.step(id, news)).catch_unwind().await {
+            Ok(Ok(Next::Again)) => {
+                looks = 0;
+                continue;
             }
+            Ok(Ok(Next::Rest)) => return,
+            Ok(Err(error)) => error,
+            Err(_) => anyhow::anyhow!("a step crashed, see above"),
+        };
+        if account.hub.is_stopping() {
+            return;
         }
+        // It may have written down more than it knows.
+        thread = anew();
+        if is_without_database(&error) && looks < MOST_LOOKS {
+            tracing::warn!("The AI's work waits for the database: {error:#}");
+            tokio::time::sleep(Duration::from_secs(1 << looks.min(6))).await;
+            looks += 1;
+            continue;
+        }
+        tracing::error!("The AI's work was interrupted by a problem: {error:#}");
+        if let Err(error) = thread.give_up(id, "Something went wrong on the hub").await {
+            tracing::error!("That could not be written down either: {error:#}");
+        }
+        return;
     }
+}
+
+/// Whether the database has gone away in the middle of something. It comes back by itself, and knows everything that was
+/// written down until then.
+fn is_without_database(error: &anyhow::Error) -> bool {
+    let of_the_home = error.chain().filter_map(|cause| match cause.downcast_ref()? {
+        HomeError::Database(error) => Some(error),
+        _ => None,
+    });
+    let mut all = error.chain().filter_map(|cause| cause.downcast_ref()).chain(of_the_home);
+    all.any(|error| match error {
+        sqlx::Error::Io(_) | sqlx::Error::PoolTimedOut => true,
+        // It stops, begins or has no room for more.
+        sqlx::Error::Database(error) => {
+            error.code().is_some_and(|code| ["08", "53", "57P"].iter().any(|class| code.starts_with(class)))
+        }
+        _ => false,
+    })
 }
 
 struct Thread {
@@ -118,6 +159,8 @@ struct Thread {
     path: Option<Vec<Entry>>,
     /// Who may know the conversation and which tools were open when the AI last heard what it should have in mind.
     told: Option<(Secrecy, HashSet<String>)>,
+    /// What the next entries replace, with everything after it.
+    replaced: Option<Uuid>,
     shift: Shift,
 }
 
@@ -131,6 +174,8 @@ struct Shift {
     failed: HashSet<String>,
     /// Those who only hear that there is a picture, because nobody could be asked who can look at it.
     blind: HashSet<String>,
+    /// Those whose service refused the conversation, so that they get it in words.
+    in_words: HashSet<String>,
     /// See [`Thread::deed`].
     deed: Option<Uuid>,
 }
@@ -186,8 +231,12 @@ impl Thread {
             return Ok(Next::Again);
         }
         if !is_my_turn {
-            if let Some(text) = claims::remark(&self.account, &talk, self.path()).await {
-                let remark = Body::Notice { text, note: String::new(), effects: Effects::default() };
+            let remark = match halfway::remark(&self.account, &talk, self.path()).await {
+                Some(text) => Some(text),
+                None => claims::remark(&self.account, &talk, self.path()).await,
+            };
+            if let Some(text) = remark {
+                let remark = Body::from_the_hub(text, String::new());
                 self.append(&talk, vec![remark], async |_| Ok(())).await?;
                 return Ok(Next::Again);
             }
@@ -237,6 +286,9 @@ impl Thread {
         let entries = Books::append(&mut tx, talk.shown.id, self.head(), bodies).await?;
         also(&mut tx).await?;
         tx.commit().await?;
+        if let Some(entry) = self.replaced.take() {
+            self.account.emit(AiEvent::Replaced { conversation: talk.shown.id, entry });
+        }
         for entry in &entries {
             if let Some(entry) = show::entry(entry) {
                 self.account.emit(AiEvent::Entry { conversation: talk.shown.id, entry });
@@ -253,13 +305,17 @@ impl Thread {
         let id = talk.shown.id;
         // Everything up to a message that replaces an earlier one is replaced with it.
         let replacing = letters.iter().rposition(|letter| letter.replaces.is_some());
-        if let Some(replaced) = replacing.and_then(|at| letters[at].replaces) {
+        let letters = &letters[replacing.unwrap_or(0)..];
+        let (mut what_it_did, mut gone) = (None, None);
+        if let Some(replaced) = letters.first().and_then(|letter| letter.replaces) {
             let path = self.path.get_or_insert_default();
             if let Some(at) = path.iter().position(|entry| entry.id == replaced) {
+                gone = path.last().map(|last| (replaced, last.id));
                 path.truncate(at);
+                what_it_did = replaced::settle(&account, id, replaced, path, letters[0].undo).await?;
+                self.replaced = Some(replaced);
             }
         }
-        let letters = &letters[replacing.unwrap_or(0)..];
         let ids: Vec<_> = letters.iter().map(|letter| letter.id).collect();
         let last = ids.last().copied();
         let scene = Scene::of(&account, talk).await?;
@@ -279,26 +335,47 @@ impl Thread {
             true => account.names_of_devices().await?,
             false => Default::default(),
         };
+        bodies.extend(what_it_did.map(|text| Body::from_the_hub(text, context::note(now, &zone, None))));
+        let is_helper = talk.shown.kind == ConversationKind::Helper;
         bodies.extend(letters.iter().map(|letter| {
             let written_on = letter.written_on.and_then(|device| devices.get(&device));
             let (note, content) = (context::note(now, &zone, written_on), &letter.content);
             match letter.notice {
-                true => Body::Notice { text: text_of(content), note, effects: letter.effects() },
-                false => Body::Person { content: content.clone(), note, pressed: letter.pressed.clone() },
+                true => Body::Notice {
+                    text: text_of(content),
+                    note,
+                    effects: letter.effects(),
+                    written_by: letter.written_by,
+                },
+                false => {
+                    let note = if is_helper { format!("{note}\n{}", show::WRITTEN_TO_A_HELPER) } else { note };
+                    Body::Person { content: content.clone(), note, pressed: letter.pressed.clone() }
+                }
             }
         }));
         // From here on somebody is waiting for the answer.
         let for_person = letters.iter().any(|letter| letter.origin() == Origin::Person);
-        let title =
-            letters.iter().find(|letter| !letter.notice).map(|letter| provisional_title(&text_of(&letter.content)));
-        self.append(talk, bodies, async |tx| {
-            sqlx::query("delete from inbox where conversation_id = $1 and (id = any($2) or ($3 and id < $4))")
+        // Anybody near the screen can read the list of chats, and a child may not think of that when it writes.
+        let title = match account.is_for_a_child().await? {
+            true => None,
+            false => letters.iter().find(|letter| !letter.notice).map(|one| provisional_title(&text_of(&one.content))),
+        };
+        let mut is_taken_back = false;
+        let added = self.append(talk, bodies, async |tx| {
+            let query =
+                "delete from inbox where conversation_id = $1 and (id = any($2) or ($3 and id < $4)) returning id";
+            let opened: Vec<Uuid> = sqlx::query_scalar(query)
                 .bind(id)
                 .bind(&ids)
                 .bind(replacing.is_some())
                 .bind(last)
-                .execute(&mut *tx)
+                .fetch_all(&mut *tx)
                 .await?;
+            // Whoever took one back a moment ago has it in front of them again, so it must not be here as well.
+            is_taken_back = !ids.iter().all(|id| opened.contains(id));
+            if is_taken_back {
+                return Err(sqlx::Error::RowNotFound);
+            }
             sqlx::query(
                 "update runs set retry_at = null, failures = 0, origin = case when $2 then 'person' else origin end
                  where id = $1",
@@ -307,6 +384,14 @@ impl Thread {
             .bind(for_person)
             .execute(&mut *tx)
             .await?;
+            if let Some((first, last)) = gone {
+                sqlx::query("update entries set replaced = true where conversation_id = $1 and id between $2 and $3")
+                    .bind(id)
+                    .bind(first)
+                    .bind(last)
+                    .execute(&mut *tx)
+                    .await?;
+            }
             books::mark(tx, id, &secrecy).await?;
             sqlx::query(
                 "update conversations set problem = null,
@@ -317,8 +402,13 @@ impl Thread {
             .execute(&mut *tx)
             .await?;
             Ok(())
-        })
-        .await?;
+        });
+        let added = added.await;
+        if is_taken_back {
+            (self.path, self.told, self.replaced) = (None, None, None);
+            return Ok(Next::Again);
+        }
+        added?;
         account.show_queue(id).await?;
         if let Some(talk) = account.books.talk(id).await? {
             let mut entry = account.work_in(&talk.shown).running();
@@ -342,6 +432,8 @@ impl Thread {
             }
             ConversationKind::Tidying => Some("Runs automatically when there is something new to remember".into()),
             _ => match is_from(Origin::Person) {
+                // Activity is a list like that of the chats, so it keeps the words of a child to itself as well.
+                Some(_) if self.account.is_for_a_child().await? => Some("You asked".into()),
                 Some(letter) => {
                     let words = shortened(&hidden::text(&text_of(&letter.content)), 200);
                     Some(if words.is_empty() { "You asked".into() } else { format!("You asked: “{words}”") })
@@ -397,6 +489,10 @@ impl Thread {
             self.told = Some(now);
         }
 
+        if let Some(team) = context::team(&account, talk, self.path()).await? {
+            self.append(talk, vec![team], async |_| Ok(())).await?;
+        }
+
         let pause = context::pause(self.path(), Timestamp::now());
         let after_a_pause = pause.is_some();
         if let Some(pause) = pause {
@@ -407,10 +503,14 @@ impl Thread {
         if self.shift.blind.contains(&who.choice.name) {
             seen.leave_out_pictures();
         }
+        if self.shift.in_words.contains(&who.choice.name) {
+            seen.put_in_words();
+        }
         let just_shortened = context::is_just_shortened(self.path());
         // There is a tool for it. With the provider's own, everything else would have to carry that along.
         let who = Candidate { model: Model { web_search: false, ..model.clone() }, ..who.clone() };
-        let conversation = id.to_string();
+        // The provider finds the beginning of a helper that knows everything where it has that of the other one.
+        let conversation = talk.shown.parent.filter(|_| talk.knows_until.is_some()).unwrap_or(id).to_string();
         if seen.size() > context::most(model, after_a_pause) && !just_shortened {
             let how = if after_a_pause || self.shift.blind.contains(&who.choice.name) {
                 Notes::Told { in_short: after_a_pause }
@@ -494,6 +594,7 @@ impl Thread {
         match answer {
             Some(Ok(mut reply)) => {
                 tell_apart(self.path(), &mut reply);
+                understand(&request, &mut reply);
                 let made = made(reply.usage);
                 self.take_answer(talk, run, reply, made).await?;
             }
@@ -533,18 +634,22 @@ impl Thread {
         let cut_off = reply.cut_off().map(|call| call.id.clone());
         let calls: Vec<_> = reply.calls().cloned().collect();
         let (stop, spent) = (reply.stop, spent(reply.usage));
-        let is_empty = reply.text().trim().is_empty() && calls.is_empty();
+        // Its answer was complete already, and it has seen what else there was.
+        let may_be_empty = tools::has_ended(self.path())
+            || context::is_only_told(self.path())
+            || matches!(context::last_said(self.path()), Some(Body::Notice { text, .. }) if show::is_remark(text));
+        let is_silent = reply.is_empty() && !may_be_empty;
         self.account.note(Happened { models: vec![made.clone()], ..self.account.work_in(&talk.shown).running() }).await;
         let mut bodies = vec![Body::Ai { reply, made: Some(made) }];
         // Once is enough. If it happens again, going on would not help.
         let told = |text: &str| matches!(context::last_said(self.path()), Some(Body::Notice { text: last, .. }) if last == text);
         let remark = match stop {
             Stop::Length if calls.is_empty() && !told(CUT_OFF) => Some(CUT_OFF),
-            Stop::Done if is_empty && !told(SAID_NOTHING) => Some(SAID_NOTHING),
+            Stop::Done if is_silent && !told(SAID_NOTHING) => Some(SAID_NOTHING),
             _ => None,
         };
         if let Some(text) = remark {
-            bodies.push(Body::Notice { text: text.into(), note: String::new(), effects: Effects::default() });
+            bodies.push(Body::from_the_hub(text.into(), String::new()));
         }
         let id = talk.shown.id;
         self.append(talk, bodies, async |tx| {
@@ -574,6 +679,9 @@ impl Thread {
         .await?;
         // The finished entry has replaced it in the apps.
         self.account.forget_draft(id);
+        if talk.shown.problem.is_some() {
+            self.account.show(self.account.books.set_state(id, ConversationState::Working, None).await?.shown);
+        }
         if stop == Stop::Refused {
             self.fail(talk, run, "The AI provider declined to answer this").await?;
         }
@@ -611,6 +719,15 @@ impl Thread {
             self.shift.blind.extend(self.shift.failed.drain());
             return Ok(Next::Again);
         }
+        // Or about something in what was said before. That stays there, so nobody could ever go on with it.
+        if matches!(error, Error::Rejected(_))
+            && !self.shift.in_words.contains(&who.choice.name)
+            && Seen::of(self.path()).has_answers()
+        {
+            tracing::warn!(model = who.choice.name, "The conversation was refused, so it is tried in words: {error}");
+            self.shift.in_words.extend(self.shift.failed.drain());
+            return Ok(Next::Again);
+        }
         let provider = &who.choice.provider;
         let (problem, pause) = match error {
             Error::TooLong => return self.fail(talk, run, "The message is too long for this AI model").await,
@@ -626,29 +743,23 @@ impl Thread {
                 (format!("{} isn't responding: {message}", who.choice.name), Some(retry_after))
             }
         };
-        let is_awaited = run.origin() == Origin::Person;
-        // Somebody who waits wants to know after a few minutes, or at once if waiting is no use. Work in the background
-        // can wait for a day.
-        let patience = match pause {
-            None if is_awaited => 0,
-            _ if is_awaited => 7,
-            _ => 60,
-        };
-        if run.failures >= patience {
+        let (is_awaited, in_a_chat) = (run.origin() == Origin::Person, self.account.chat().is_some());
+        let Some(pause) = next_try(run.failures, pause, is_awaited, in_a_chat) else {
             return self.fail(talk, run, &problem).await;
-        }
-        let pause = match pause {
-            None => Duration::from_secs(30 * 60),
-            Some(wish) => wish.unwrap_or(Duration::from_secs(2 << run.failures.clamp(0, 9))),
         };
-        let pause = pause.clamp(Duration::from_secs(1), Duration::from_secs(60 * 60));
         let at = Timestamp::now() + SignedDuration::try_from(pause)?;
         self.account.books.try_again_at(run.id, at, true).await?;
         if run.failures >= 1 || !is_awaited {
             self.account.note(self.account.work_in(&talk.shown).waiting(&problem).next(at)).await;
-            let problem = format!("{problem}. Trying again.");
-            let talk = self.account.books.set_state(talk.shown.id, ConversationState::Working, Some(&problem)).await?;
+            let trying = format!("{problem}. Trying again.");
+            let talk = self.account.books.set_state(talk.shown.id, ConversationState::Working, Some(&trying)).await?;
             self.account.show(talk.shown);
+        }
+        // Whoever waits wants to know after a few minutes.
+        let id = talk.shown.parent.unwrap_or(talk.shown.id);
+        if run.failures == A_FEW_MINUTES && is_awaited && !in_a_chat && !self.account.is_in_view(id) {
+            let text = format!("{problem}. The assistant will continue automatically.");
+            self.account.point_to(id, &about_a_problem(&talk.shown.title), &text, false).await?;
         }
         Ok(Next::Again)
     }
@@ -692,6 +803,7 @@ impl Thread {
         let scene = Scene::of(&self.account, talk).await?;
         let in_use = context::in_use(self.path());
         bodies.extend(context::news(&self.account, talk, &talk.secrecy, &scene, &[], &in_use).await?);
+        bodies.extend(context::plan(self.path()));
         let id = run.id;
         self.append(talk, bodies, async |tx| {
             sqlx::query("update runs set tokens = tokens + $2 where id = $1")
@@ -721,7 +833,12 @@ impl Thread {
             entry.title = format!("Read new messages in {}", chat.called());
         }
         account.note(entry).await;
-        self.report(talk, run, Ending::Finished, &context::report(self.path())).await?;
+        let is_beside = self.is_beside(talk, run).await?;
+        // Another helper has told it something, and it stays with the answer that it has given.
+        let has_reported = answer.trim().is_empty() && context::is_only_told(self.path());
+        if !has_reported {
+            self.report(talk, run, Ending::Finished, &context::report(self.path())).await?;
+        }
         if talk.shown.kind == ConversationKind::Idea {
             ideas::finished(&account, talk.shown.id, &answer).await?;
         }
@@ -747,14 +864,29 @@ impl Thread {
             }
             return Ok(Next::Again);
         }
-        if is_chat && run.origin() == Origin::Person && !account.is_in_view(talk.shown.id) && !answer.is_empty() {
+        // Another chat wanted something here and got its answer. The person waits for that one.
+        let is_awaited = match talk.shown.kind {
+            ConversationKind::Chat => !context::is_only_told(self.path()) || tools::has_told(self.path()),
+            // Nobody waits for a helper, unless a person has asked it something.
+            ConversationKind::Helper => is_beside,
+            _ => false,
+        };
+        if is_awaited && run.origin() == Origin::Person && !account.is_in_view(talk.shown.id) && !answer.is_empty() {
             // It gets its name from the first answer.
-            let title = if talk.shown.title.is_empty() { "New answer" } else { &talk.shown.title };
-            account.point_to(talk.shown.id, title, &shortened(&answer, 240), false).await?;
+            let (title, text) = match talk.shown.title.as_str() {
+                _ if self.is_about_danger() => ("New answer", "Open the chat to read it.".into()),
+                "" => ("New answer", shortened(&answer, 240)),
+                title => (title, shortened(&answer, 240)),
+            };
+            account.point_to(talk.shown.id, title, &text, false).await?;
         }
         let answers = self.path().iter().filter(|entry| matches!(entry.body, Body::Person { .. })).count();
-        if is_chat && answers == 1 {
-            tokio::spawn(find_title(account.clone(), talk.shown.id, self.shortened()));
+        if is_chat && answers == 1 && !self.is_about_danger() {
+            let said = self.path().iter().find_map(|entry| match &entry.body {
+                Body::Person { content, .. } => Some(text_of(content)),
+                _ => None,
+            });
+            account.beside(find_title(account.clone(), talk.shown.id, said.unwrap_or_default(), self.shortened()));
         }
         Ok(Next::Again)
     }
@@ -788,10 +920,7 @@ impl Thread {
         // A chat between people is no place for problems of the hub.
         let matters = matters && self.account.chat().is_none();
         if matters && !self.account.is_in_view(talk.shown.id) {
-            let title = match &talk.shown.title {
-                none if none.is_empty() => "The assistant ran into a problem".to_owned(),
-                title => format!("Problem with “{title}”"),
-            };
+            let title = about_a_problem(&talk.shown.title);
             match talk.shown.kind {
                 ConversationKind::Chat => self.account.point_to(talk.shown.id, &title, problem, false).await?,
                 // Nobody looks at the work itself.
@@ -819,23 +948,45 @@ impl Thread {
         if said.len() != answer.len() {
             said += "\nIf the rest matters, give the same helper the task to say it in parts.";
         }
-        let text = show::report(&talk.shown.title, ending, &said);
+        let words = context::said_since(self.path(), run.started_at);
+        let is_beside = self.is_beside(talk, run).await?;
+        let text = match (is_beside, words.is_empty()) {
+            (true, _) => show::beside(&talk.shown.title, &words, &said),
+            (false, true) => show::report(&talk.shown.title, ending, &said),
+            (false, false) => show::report(&talk.shown.title, ending, &show::with_words(&words, &said)),
+        };
         let secrecy = self.account.books.talk(talk.shown.id).await?.map_or(Secrecy::Own, |talk| talk.secrecy);
         self.account.books.mark(parent, &secrecy).await?;
         let effects = saved::effects(&self.account.books, run.id).await?;
-        let letter = NewLetter { effects, ..NewLetter::notice(run.origin(), text, secrecy == Secrecy::Own) };
+        let letter = NewLetter::notice(run.origin(), text, secrecy == Secrecy::Own).written_by(talk.shown.id);
+        let letter = NewLetter { effects, quiet: is_beside, ..letter };
         Books::post(&mut *self.account.books.pool.acquire().await?, parent, &letter).await?;
         self.account.nudge(parent);
         Ok(())
+    }
+
+    /// Whether this is only between a person and a helper whose task was done already. Whoever it works for doesn't wait for
+    /// this, and hears of it when it goes on.
+    async fn is_beside(&self, talk: &Talk, run: &Run) -> Result<bool> {
+        if talk.shown.kind != ConversationKind::Helper || !context::is_from_people(self.path(), run.started_at) {
+            return Ok(false);
+        }
+        let is_order = |entry: &&Entry| matches!(&entry.body, Body::Notice { written_by: Some(by), .. } if Some(*by) == talk.shown.parent);
+        let order = self.path().iter().rfind(is_order).map_or(talk.shown.created_at, |order| order.created_at);
+        Ok(self.account.books.was_done_since(talk.shown.id, order).await?)
     }
 
     /// Somebody asked to stop.
     async fn stop(&mut self, talk: &Talk, run: &Run) -> Result<Next> {
         let account = self.account.clone();
         let (books, id) = (&account.books, talk.shown.id);
+        if self.path.is_none() {
+            self.path = Some(books.path(talk.head).await?);
+        }
         for call in books.calls(id).await?.iter().filter(|call| call.state != CallState::Done) {
             self.cancel(call);
             books.call_done(call.id, STOPPED, true, &Extras::default()).await?;
+            self.is_over_for_carers(call).await;
         }
         self.file_results(talk).await?;
         account.hub.browsers.take_back(id).await;
@@ -860,6 +1011,13 @@ impl Thread {
         Ok(Next::Again)
     }
 
+    /// Nobody has to say yes to this call any more, and a yes doesn't count for another one.
+    async fn is_over_for_carers(&self, call: &StoredCall) {
+        if let Some(area) = tools::find(&self.account, &call.call.name).and_then(|tool| tool.care_area()) {
+            self.account.is_over_for_carers(area, &key_of_call(call.id)).await;
+        }
+    }
+
     fn cancel(&self, call: &StoredCall) {
         // A server that waits for an answer hears that there is none.
         self.account.open_calls.lock().remove(&call.id);
@@ -882,6 +1040,7 @@ impl Thread {
         let plan = wanted.map(|call| ideas::plan(self.path(), &call.call.input));
         let mut rules = Vec::new();
         let results = calls.into_iter().map(|mut call| {
+            call.extras.record.waited = Some(call.waited).filter(|waited| *waited > 0);
             let place = tools::place_of(&talk.shown, &call.call.input);
             rules.extend(call.extras.rules.drain(..).map(|rules| workspace::rules(&talk.shown, place, &rules)));
             Body::Result {
@@ -1106,6 +1265,8 @@ impl Thread {
         let mut problem = None;
         let mut away = None;
         let mut question = None;
+        // The hub asks whoever manages a child, and the child has nothing to do.
+        let mut for_carers = None;
         let mut sign_in = None;
         for waits_for in waiting {
             match waits_for {
@@ -1114,13 +1275,16 @@ impl Thread {
                     away = Some(*device_id);
                 }
                 waits_for => {
-                    question = question.or(waits_for.asks());
+                    let question = if waits_for.decided_by().is_empty() { &mut question } else { &mut for_carers };
+                    *question = question.take().or(waits_for.asks());
                     if let WaitsFor::SignIn(asked) = waits_for {
                         sign_in.get_or_insert(asked);
                     }
                 }
             }
         }
+        let is_theirs = question.is_some();
+        let question = question.or(for_carers);
         // As long as the computer is busy, nobody has to do anything.
         let state = match problem.is_none() && question.is_none() {
             true => ConversationState::Working,
@@ -1160,8 +1324,9 @@ impl Thread {
             }
             None => false,
         };
-        if let Some(question) = question.as_deref().filter(|_| !is_seen && !is_asked) {
-            let has_a_name = for_another || talk.shown.task.is_some();
+        if let Some(question) = question.as_deref().filter(|_| !is_seen && !is_asked && is_theirs) {
+            let is_helper = talk.shown.kind == ConversationKind::Helper;
+            let has_a_name = for_another || is_helper || talk.shown.task.is_some();
             let title = match sign_in {
                 Some(sign_in) => sign_in.question(),
                 None if has_a_name => talk.shown.title.clone(),
@@ -1294,7 +1459,13 @@ impl Thread {
                 if tools::find(&self.account, &call.call.name)
                     .map_or(is_served(&call.call.name), |it| it.changes()) =>
             {
-                let text = "The hub was switched off while this was running. Check whether it took effect.";
+                let text = "The hub was interrupted while this was running. Check whether it took effect.";
+                Err(Failure(text.into()))
+            }
+            // Perhaps this is what brings the hub down, such as something that takes all of its memory.
+            (CallState::Started, ..) if call.starts >= MOST_STARTS => {
+                let text = "The hub stopped each time while this was running, so it was not started again. Try another way, \
+                            such as a smaller part of it.";
                 Err(Failure(text.into()))
             }
             _ => match self.perform(work, call, false, &mut record).await? {
@@ -1327,6 +1498,7 @@ impl Thread {
                 Some(books.keep(call.conversation, "text/plain; charset=utf-8", whole.as_bytes()).await?);
         }
         books.call_done(call.id, &cut, failed, &extras).await?;
+        self.is_over_for_carers(call).await;
         let result = Some(show::result(&call.call.id, &cut, failed, &extras));
         let (conversation, call) = (work.talk.shown.id, call.call.id.clone());
         self.account.emit(AiEvent::CallDone { conversation, call, result });
@@ -1338,7 +1510,9 @@ impl Thread {
     }
 
     fn makes_sense(&self, work: &Work, call: &StoredCall) -> bool {
-        self.tool(work, call).is_some() && !call.call.input.is_string()
+        let input = &call.call.input;
+        let is_clear = |tool: tools::Found| !tool.changes() || tool.not_known(input).is_none();
+        !input.is_string() && self.tool(work, call).is_some_and(is_clear)
     }
 
     fn tool(&self, work: &Work, call: &StoredCall) -> Option<tools::Found> {
@@ -1354,6 +1528,13 @@ impl Thread {
         let Some(tool) = self.tool(work, call) else { return Ok(None) };
         let Some(request) = tools::missing_permission(&*tool, work, &call.call.input).await? else { return Ok(None) };
         self.can_be_asked(work)?;
+        let decided_by = match request.for_carers {
+            Some(area) => match self.account.who_allows(area, &key_of_call(call.id), &request).await? {
+                nobody if nobody.is_empty() => return Ok(None),
+                names => names,
+            },
+            None => vec![],
+        };
         let look = tool.look(work, &call.call.input).await?.map(Box::new);
         Ok(Some(WaitsFor::Approval {
             question: request.question,
@@ -1364,6 +1545,7 @@ impl Thread {
             always: request.always,
             can_repeat: !request.keys.is_empty(),
             look,
+            decided_by,
         }))
     }
 
@@ -1454,10 +1636,14 @@ impl Thread {
             return Ok(Some(Err(Failure(STUCK.into()))));
         }
         let Some(tool) = self.tool(work, call) else {
-            return Ok(Some(Err(Failure(format!("There is no tool called {}", call.call.name)))));
+            return Ok(Some(Err(Failure(tools::missing(&call.call.name, &work.talk)))));
         };
-        if input.is_string() {
-            return Ok(Some(Err(Failure("The input is not valid JSON".into()))));
+        if let Err(failure) = tools::not_json(input) {
+            return Ok(Some(Err(failure)));
+        }
+        let ignored = tool.not_known(input);
+        if let Some(problem) = ignored.as_ref().filter(|_| tool.changes()) {
+            return Ok(Some(Err(Failure(format!("Nothing was done. {problem}")))));
         }
         if work.is_unasked() {
             let calls = self.account.books.calls(call.conversation).await?;
@@ -1473,9 +1659,15 @@ impl Thread {
                 return Ok(Some(Err(Failure(initiative::ENOUGH.into()))));
             }
         }
-        if !is_allowed {
+        // Whoever manages a child decides some things for it, so the yes of the child is not enough there.
+        let is_enough = match (tool.care_area(), &self.account.works_for) {
+            (Some(area), WorksFor::Person { .. }) => self.account.decide_themselves(area).await?,
+            _ => true,
+        };
+        if !is_allowed || !is_enough {
             match self.question(work, call).await {
                 Ok(None) => {}
+                Ok(Some(question)) if is_allowed && question.decided_by().is_empty() => {}
                 Ok(Some(question)) => {
                     self.wait_for(work, call, question).await?;
                     return Ok(None);
@@ -1499,7 +1691,12 @@ impl Thread {
             Ok(true) => return Ok(None),
             Err(failure) => return Ok(Some(Err(failure))),
         }
-        self.run(work, call, tools::run(&*tool, work, input), record).await
+        let result = self.run(work, call, tools::run(&*tool, work, input), record).await?;
+        // Looking at something without it does no harm, as long as the AI knows that this is not what it asked for.
+        Ok(match (result, ignored) {
+            (Some(Ok(text)), Some(problem)) => Some(Ok(format!("[{problem}. It was ignored]\n{text}"))),
+            (result, _) => result,
+        })
     }
 
     /// Waits until a call has come to something. None when it has to wait for somebody in the middle.
@@ -1516,7 +1713,7 @@ impl Thread {
         self.account.emit(AiEvent::Call { call: shown.clone() });
         let recorder = Recorder::new(self.account.clone(), shown);
         // Some tools are large, and this is deep inside of the turn already.
-        let running = Box::pin(tools::CALL.scope(call.call.id.clone(), running));
+        let running = Box::pin(tools::CALL.scope(call.call.id.clone(), or_crashed(running)));
         let result = tokio::time::timeout(LONGEST, recorder.during(running)).await;
         *record = recorder.finish();
         let waits = match result {
@@ -1657,6 +1854,15 @@ impl Thread {
         count
     }
 
+    /// Whether a child has told the AI about a danger here. Then nothing outside of the chat may say what it is about: the
+    /// danger can be somebody who sees the screen.
+    fn is_about_danger(&self) -> bool {
+        self.path().iter().any(|entry| match &entry.body {
+            Body::Ai { reply, .. } => reply.calls().any(|call| call.name == tools::ALERT_PARENTS),
+            _ => false,
+        })
+    }
+
     /// The beginning of the conversation, to find a title for it.
     fn shortened(&self) -> String {
         let said = self.path().iter().filter_map(|entry| match &entry.body {
@@ -1700,6 +1906,41 @@ pub fn runs_on(talk: &Conversation, call: &StoredCall, waits_for: Option<&WaitsF
         _ => return None,
     };
     place.map(|place| RunsOn { device_id: place.device_id, name: place.name.clone(), in_sandbox })
+}
+
+/// The title of a notification.
+fn about_a_problem(title: &str) -> String {
+    match title {
+        "" => "The assistant ran into a problem".into(),
+        title => format!("Problem with “{title}”"),
+    }
+}
+
+/// How long to wait after so many failures in a row, if waiting may help and perhaps as long as the provider said. None
+/// when it gives up.
+fn next_try(failures: i32, pause: Option<Option<Duration>>, is_awaited: bool, in_a_chat: bool) -> Option<Duration> {
+    // What somebody has asked for goes on as soon as it can, also if that takes most of a day. In a chat between people,
+    // an answer would come too late by then. Whoever has to do something first, such as pay, hears of it at once.
+    let (patience, longest) = match pause {
+        None if is_awaited => (0, 0),
+        _ if is_awaited && in_a_chat => (A_FEW_MINUTES, 7),
+        _ if is_awaited => (300, 7),
+        _ => (60, 9),
+    };
+    let pause = match pause {
+        None => Duration::from_secs(30 * 60),
+        Some(wish) => wish.unwrap_or(Duration::from_secs(2 << failures.clamp(0, longest))),
+    };
+    (failures < patience).then(|| pause.clamp(Duration::from_secs(1), Duration::from_secs(60 * 60)))
+}
+
+/// A mistake in one tool is no reason to give up everything else.
+async fn or_crashed<T>(
+    running: impl Future<Output = std::result::Result<T, Failure>>,
+) -> std::result::Result<T, Failure> {
+    const CRASHED: &str = "This tool crashed, which is a mistake in the hub and not in what you asked for. Check whether \
+                           anything was changed, and try another way.";
+    AssertUnwindSafe(running).catch_unwind().await.unwrap_or_else(|_| Err(Failure(CRASHED.into())))
 }
 
 /// Which calls have to wait for earlier ones. What changes something runs alone in its place, and whatever the model wrote
@@ -1801,16 +2042,27 @@ You name conversations. Answer with a title of two to six words that says plainl
 appointment for Leo”, without quotes, a colon or a full stop. Write it in the language they wrote in: an English message \
 gets an English title, whatever the names in it.";
 
-async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
+/// `said` is what the person began with, and `beginning` the same with the answer.
+async fn find_title(account: Arc<Account>, id: Uuid, said: String, beginning: String) {
     let Ok(Some(talk)) = account.books.talk(id).await else { return };
     let Ok(line) = account.small_line(&talk.shown).await else { return };
     let question = format!("<conversation>\n{beginning}\n</conversation>\n\nWrite its title.");
     let occasion = account.part_of(&talk.shown, "Named a chat");
+    // Better no title than one that tells others what a child has only told the AI.
+    let Ok(is_for_a_child) = account.is_for_a_child().await else { return };
+    if is_for_a_child {
+        let (system, asks) = children::is_it_private(&said);
+        let answer = account.hub.few_words(&line, "whether a title is private", &occasion, system, asks).await;
+        if !matches!(answer.as_deref(), Ok("open")) {
+            return;
+        }
+    }
     let title = match account.hub.few_words(&line, "title", &occasion, NAMES_IT, Message::user(question)).await {
         Ok(title) => title,
         Err(error) => return tracing::debug!("No title for a conversation: {error}"),
     };
-    let title = title.lines().last().unwrap_or_default().trim_matches(['"', '“', '”', '*', '#', ' ', '.']).to_owned();
+    let title = title.lines().last().unwrap_or_default().trim_matches(['"', '“', '”', '*', '#', ' ', '.']);
+    let title = title.strip_prefix("Title:").unwrap_or(title).trim_matches(['"', '“', '”', '*', ' ']).to_owned();
     if title.is_empty() || title.chars().count() > 80 {
         return;
     }
@@ -1852,5 +2104,66 @@ fn tell_apart<'a>(path: impl IntoIterator<Item = &'a Entry>, reply: &mut Reply) 
         }
         taken.insert(id.clone());
         call.id = id;
+    }
+}
+
+/// Brings calls into the form that their tools ask for, where it is clear what they mean. The original stays the way the
+/// model wrote it.
+fn understand(request: &Request<'_>, reply: &mut Reply) {
+    for part in &mut reply.parts {
+        let Part::Call(call) = part else { continue };
+        let plain = |name: &str| name.rsplit('.').next().unwrap_or(name).trim().replace('-', "_").to_lowercase();
+        let is_named = |name: &str| request.tools.iter().any(|tool| tool.name == name);
+        if !is_named(&call.name)
+            && let Some(meant) = request.tools.iter().find(|tool| plain(&tool.name) == plain(&call.name))
+        {
+            call.name = meant.name.clone();
+        }
+        if let Some(tool) = request.tools.iter().find(|tool| tool.name == call.name) {
+            tools::fit(&mut call.input, &tool.input);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_tool_that_crashes_only_fails() {
+        let crashes = async { if true { panic!("on purpose") } else { Ok(()) } };
+        assert!(or_crashed(crashes).await.unwrap_err().0.contains("crashed"));
+        assert_eq!(or_crashed(async { Ok(7) }).await.ok(), Some(7));
+    }
+
+    #[test]
+    fn it_waits_for_a_provider_as_long_as_that_is_of_use() {
+        let secs = Duration::from_secs;
+        // How long it waits in all, with the longest pause.
+        let waits = |pause, is_awaited, in_a_chat| {
+            let pauses: Vec<_> = (0..).map_while(|failures| next_try(failures, pause, is_awaited, in_a_chat)).collect();
+            (pauses.iter().sum::<Duration>().as_secs() / 60, pauses.into_iter().max().unwrap_or_default())
+        };
+        let (awaited, longest) = waits(Some(None), true, false);
+        assert!((12 * 60..24 * 60).contains(&awaited) && longest <= secs(5 * 60), "{awaited} {longest:?}");
+        assert_eq!(waits(Some(None), true, true), (4, secs(128)));
+        assert!(waits(Some(None), false, false).0 > 12 * 60);
+        // Somebody has to pay first.
+        assert_eq!(waits(None, true, false).0, 0);
+        assert_eq!(next_try(0, None, false, false), Some(secs(30 * 60)));
+        // As long as the provider says, but never for days.
+        assert_eq!(next_try(3, Some(Some(secs(20))), true, false), Some(secs(20)));
+        assert_eq!(next_try(3, Some(Some(secs(1 << 30))), true, false), Some(secs(60 * 60)));
+    }
+
+    #[test]
+    fn a_database_that_is_away_is_told_from_a_mistake() {
+        let away = [
+            anyhow::Error::from(sqlx::Error::PoolTimedOut),
+            HomeError::from(sqlx::Error::PoolTimedOut).into(),
+            anyhow::Error::from(sqlx::Error::Io(std::io::ErrorKind::ConnectionReset.into())).context("on the way"),
+        ];
+        assert!(away.iter().all(is_without_database));
+        assert!(!is_without_database(&sqlx::Error::RowNotFound.into()) && !is_without_database(&anyhow::anyhow!("no")));
     }
 }

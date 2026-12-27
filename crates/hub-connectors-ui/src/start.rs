@@ -37,6 +37,12 @@ pub fn add_skill(window: &mut Window, cx: &mut App) {
     open_dialog("Add skill", px(WIDTH), make, window, cx);
 }
 
+/// Shows one that the hub has already found, before somebody adds it.
+pub fn review_skill(package: Package, window: &mut Window, cx: &mut App) {
+    let make = |_: &mut Window, cx: &mut App| cx.new(|cx| Review::new(package, cx));
+    open_dialog("Add skill", px(WIDTH), make, window, cx);
+}
+
 impl Start {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let finder = cx.new(|cx| Finder::for_skills(window, cx));

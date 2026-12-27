@@ -1,8 +1,8 @@
 // What this guest and the hub know of each other. Both always say everything that is true now and count what they say.
-// They say it again until the other one has heard it, because a relay may lose something.
+// They say it again until the other one has heard it, because a connection can break at any moment.
 
+import { Line } from "./line.js";
 import { guestId, openForMe, pack, readGuest, toBytes, toText, unpack } from "./link.js";
-import { Relay } from "./relay.js";
 
 const VERSION = 1;
 const AGAIN = 900;
@@ -16,7 +16,7 @@ const isSame = (one, other) => one.length === other.length && one.every((byte, i
 export class Door extends EventTarget {
   #link;
   #guest;
-  #relay;
+  #line;
   #id;
   #says = { number: 1, heard: 0 };
   /** The last of ours that the hub has heard. */
@@ -33,11 +33,11 @@ export class Door extends EventTarget {
     const door = new Door();
     door.#link = link;
     door.#guest = await readGuest(link, seed);
-    door.#relay = new Relay(link.relay, door.#guest.identity, {
-      heard: (from, data) => isSame(from, link.door) && door.#heard(data).catch(() => {}),
+    door.#line = new Line(door.#guest.identity, {
+      heard: (data) => door.#heard(data).catch(() => {}),
       opened: () => door.#say(),
     });
-    door.#id = await guestId(link, door.#relay.me);
+    door.#id = await guestId(link, door.#line.me);
     door.#clock.onmessage = () => door.#look();
     return door;
   }
@@ -58,13 +58,13 @@ export class Door extends EventTarget {
 
   async #seal(says) {
     const { id, keys } = this.#link;
-    const sealed = await keys.door.seal(["to the hub", this.#relay.me], await pack(says));
+    const sealed = await keys.door.seal(["to the hub", this.#line.me], await pack(says));
     return new Uint8Array([VERSION, ...id, ...sealed]);
   }
 
   async #say() {
     this.#saidAt = performance.now();
-    this.#relay.send(this.#link.door, await this.#seal(this.#says));
+    this.#line.send(await this.#seal(this.#says));
     // Sealing takes a moment, and a page that is closed does not have one. So this is ready before.
     const { heard, number } = this.#says;
     if (this.#goodbye.after === number) return;
@@ -72,9 +72,11 @@ export class Door extends EventTarget {
   }
 
   async #heard(packet) {
+    // The hub does not know this link, or has forgotten it.
+    if (packet.length === 1) return this.#tell("stage", { stage: "expired" });
     if (packet[0] !== VERSION || !isSame(packet.subarray(1, 17), this.#link.id)) return;
     const { door, room } = this.#link.keys;
-    const says = await unpack(await door.open(["to the guest", this.#relay.me], packet.subarray(17)));
+    const says = await unpack(await door.open(["to the guest", this.#line.me], packet.subarray(17)));
     this.#heardAt = performance.now();
     this.#reach(true);
     this.#known = Math.max(this.#known, says.heard);
@@ -121,8 +123,8 @@ export class Door extends EventTarget {
 
   /** The page is about to be closed. */
   close() {
-    if (this.#goodbye.packet) this.#relay.send(this.#link.door, this.#goodbye.packet);
+    if (this.#goodbye.packet) this.#line.send(this.#goodbye.packet);
     this.#clock.terminate();
-    this.#relay.close();
+    this.#line.close();
   }
 }

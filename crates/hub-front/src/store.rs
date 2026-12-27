@@ -1,4 +1,4 @@
-//! What is remembered about somebody's Home, in their private database.
+//! What is remembered about somebody's Home, which only they see.
 
 use std::collections::HashMap;
 
@@ -17,7 +17,7 @@ use crate::{
     part::Part,
 };
 
-static TABLES: Tables = Tables::new(
+pub static TABLES: Tables = Tables::new(
     || sqlx::migrate!(),
     "_home_page_migrations",
     &[
@@ -71,15 +71,8 @@ pub struct Look {
 }
 
 impl Store {
-    /// Gets the database ready. Cheap after the first time, so it is done for every request: going back to an old
-    /// restore point can take the tables away while the hub runs.
-    pub async fn open(home: Home) -> Result<Self> {
-        if let Some(missing) = TABLES.missing(&home).await? {
-            missing.bring().await?;
-            let tables = ["home_pages", "home_wishes", "home_looks", "home_opened"];
-            home.leave_out_of_search(&tables.map(|table| (table, ["*"].as_slice()))).await?;
-        }
-        Ok(Self(home))
+    pub fn new(home: Home) -> Self {
+        Self(home)
     }
 
     async fn connection(&self) -> Result<HomeConnection> {
@@ -143,7 +136,7 @@ impl Store {
             .await?;
         sqlx::query(
             "insert into home_pages (situation, things, worth, day, shown_at) values ($1, $2, $3, $4, $5)
-             on conflict (situation) do update set things = excluded.things, worth = excluded.worth, day = excluded.day,
+             on conflict (seen_by, situation) do update set things = excluded.things, worth = excluded.worth, day = excluded.day,
                  shown_at = excluded.shown_at",
         )
         .bind(situation)
@@ -176,7 +169,7 @@ impl Store {
         let before = self.wishes().await?.remove(&key(&new.thing)).map(|(wish, _)| wish).unwrap_or_default();
         sqlx::query(
             "insert into home_wishes (kind, id, show, size) values ($1, $2, $3, $4)
-             on conflict (kind, id) do update set show = excluded.show, size = excluded.size, at = excluded.at",
+             on conflict (seen_by, kind, id) do update set show = excluded.show, size = excluded.size, at = excluded.at",
         )
         .bind(kind_name(new.thing.kind))
         .bind(&new.thing.id)
@@ -203,7 +196,7 @@ impl Store {
     pub async fn looked(&self, asked: &Asked) -> Result<()> {
         sqlx::query(
             "insert into home_looks (looked_at, time_zone, clock_24) values ($1, $2, $3)
-             on conflict (only_one) do update set looked_at = excluded.looked_at, time_zone = excluded.time_zone,
+             on conflict (seen_by, only_one) do update set looked_at = excluded.looked_at, time_zone = excluded.time_zone,
                  clock_24 = excluded.clock_24",
         )
         .bind(asked.now.to_sqlx())
@@ -217,7 +210,7 @@ impl Store {
     /// Says what stays on Home from now on. With nothing, it is chosen for them again.
     pub async fn keep(&self, kept: Option<&[Pick]>) -> Result<()> {
         sqlx::query(
-            "insert into home_looks (kept) values ($1) on conflict (only_one) do update set kept = excluded.kept",
+            "insert into home_looks (kept) values ($1) on conflict (seen_by, only_one) do update set kept = excluded.kept",
         )
         .bind(kept.map(Json))
         .execute(&mut *self.connection().await?)
@@ -233,7 +226,7 @@ impl Store {
             .await?;
         sqlx::query(
             "insert into home_opened (kind, id, part, day) values ($1, $2, $3, $4)
-             on conflict (kind, id, part, day) do update set times = home_opened.times + 1",
+             on conflict (seen_by, kind, id, part, day) do update set times = home_opened.times + 1",
         )
         .bind(kind_name(thing.kind))
         .bind(&thing.id)

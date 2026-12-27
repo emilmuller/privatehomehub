@@ -45,6 +45,7 @@ mod tree;
 mod unsorted;
 mod upkeep;
 mod uploads;
+mod versions;
 mod wall;
 
 use std::{collections::HashSet, panic::AssertUnwindSafe, path::PathBuf, sync::Arc, time::Duration};
@@ -68,11 +69,12 @@ pub use drive::{AREA, outside_router};
 pub use elsewhere::LentPhoto;
 pub use error::{FilesError, Result};
 pub use heard::is_sound;
+pub use homes::furnish;
 pub use hub_reader::Glance;
 pub use lending::{Reach, SharedAlbums, SharedFiles};
 pub use order::{Diary, DiaryDay, FREELY, Form, Judge, Judging, Look, Shown, Verdict};
 pub use reader::FileReader;
-pub use routes::{between_homes, router};
+pub use routes::{between_homes, for_links, router};
 pub use seen::{Closely, Loose, Seen, Shows};
 pub use texts::{FileText, LooseText, TextPage, can_read};
 pub use unsorted::{Shelf, Unsorted};
@@ -154,7 +156,7 @@ impl Files {
         journal: Journal,
         era: Uuid,
     ) -> anyhow::Result<Self> {
-        sqlx::migrate!().run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!(), &pool).await?;
         tree::begin_era(&pool, era).await?;
         let said = Books::open(pool.clone(), homes.clone(), live.clone(), ALBUMS).await?;
         Ok(Self(Arc::new(Inner {

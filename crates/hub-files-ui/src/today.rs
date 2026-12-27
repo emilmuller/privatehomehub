@@ -12,7 +12,7 @@ use hub_client::{
     Session,
     protocol::{HomePhoto, HomePhotos, HomeReason, PreviewSize, background::Background},
 };
-use hub_ui::{ActiveStyle, BackdropPhoto, Button, Icon, Kind, Picked, StyledText, TILE_RADIUS, menu};
+use hub_ui::{ActiveStyle, BackdropPhoto, Button, Icon, Kind, Picked, Reachable, StyledText, TILE_RADIUS, menu};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -362,6 +362,7 @@ impl PhotoOfTheDay {
                 .aria_label("Open photo")
                 .relative()
                 .size_full()
+                .reachable(cx)
                 .on_click(open)
                 .child(picture.absolute().inset_0())
                 .children(caption)

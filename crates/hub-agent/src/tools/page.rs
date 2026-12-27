@@ -9,7 +9,7 @@ use hub_protocol::{
     wiki_data::{LiveBlock, fence},
 };
 use hub_screens::{Reach, Task};
-use hub_wiki::{Ask, Cite, Evidence, PageFile, Place, Step, WikiError, Write, has_id};
+use hub_wiki::{Ask, Cite, Evidence, Other, PageFile, Place, Step, WikiError, Write, has_id};
 use hub_words::shortened;
 use jiff::{civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
@@ -120,7 +120,7 @@ async fn find(work: &Work, which: Which<'_>, asked: &Asked<'_>) -> Result<Option
             As::History => history(&shelf, &page, &zone).await?,
             _ => shown(account, &shelf, &page, &zone).await,
         });
-        let doing = if is_skill(&page) { "Reading a skill" } else { "Reading a wiki page" };
+        let doing = if page.card.is_skill() { "Reading a skill" } else { "Reading a wiki page" };
         called.get_or_insert((doing, page.card.name));
         secrecy = secrecy.and(shelf.secrecy());
     }
@@ -138,11 +138,6 @@ async fn find(work: &Work, which: Which<'_>, asked: &Asked<'_>) -> Result<Option
         None => part(&text, asked)?,
     };
     Ok(Some(Opened::new(text, secrecy).titled(doing, name)))
-}
-
-/// Whether the page says how to do something, for when it is needed.
-fn is_skill(page: &WikiPage) -> bool {
-    page.card.applies_to == Some(AppliesTo::WhenItFits)
 }
 
 /// Long pages come in parts.
@@ -168,16 +163,30 @@ fn parts(text: &str, room: usize) -> Vec<String> {
     parts
 }
 
+/// How the notes behind a line begin, see [`shown`].
+const NOTES: [&str; 5] = [BY, "line ", CHECK_ON, HAS_CHANGED, PRIVATE];
+const BY: &str = "written by ";
+const CHECK_ON: &str = "look again on ";
+const HAS_CHANGED: &str = "its source says something else by now";
+const PRIVATE: &str = "private";
+
 /// A page with the numbers of its lines, and everything that is worth knowing about them.
 async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZone) -> String {
     let card = &page.card;
     let mut text = format!("“{}” ({}", card.name, shelf.whose());
-    if !card.folder.is_empty() {
+    // People see skills in a list of their own, where nothing has a folder.
+    if !card.folder.is_empty() && !card.is_skill() {
         let _ = write!(text, ", in {}", card.folder);
     }
-    let is_always = card.always || card.applies_to == Some(AppliesTo::Everything);
-    let kind = if is_skill(page) { ", a skill" } else { "" };
-    let _ = writeln!(text, "{kind}{}, id {})", if is_always { ", always in mind" } else { "" }, card.id);
+    let kind = match card.applies_to {
+        Some(AppliesTo::WhenItFits) => ", a skill",
+        Some(AppliesTo::WhenAsked) => ", a skill for when the person asks for it by name",
+        Some(AppliesTo::Never) => ", a skill that somebody turned off. Don't use it, unless they turn it on again",
+        Some(AppliesTo::Everything) => ", always in mind",
+        _ if card.always => ", always in mind",
+        _ => "",
+    };
+    let _ = writeln!(text, "{kind}, id {})", card.id);
     if !card.about.is_empty() {
         let _ = writeln!(text, "{}", card.about);
     }
@@ -199,14 +208,14 @@ async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZon
             let _ = write!(text, "\nShows now: {now}");
         }
         let mut notes = Vec::new();
-        notes.extend(line.by.as_ref().map(|by| format!("written by {by}")));
+        notes.extend(line.by.as_ref().map(|by| format!("{BY}{by}")));
         notes.extend(line.against.map(|other| format!("line {other} says something else, and nobody has decided yet")));
-        notes.extend(line.check_on.map(|day| format!("look again on {day}")));
+        notes.extend(line.check_on.map(|day| format!("{CHECK_ON}{day}")));
         if line.sources.iter().any(|cite| cite.changed) {
-            notes.push("its source says something else by now".into());
+            notes.push(HAS_CHANGED.into());
         }
         if line.private {
-            notes.push("private".into());
+            notes.push(PRIVATE.into());
         }
         if !notes.is_empty() {
             let _ = write!(text, " ({})", notes.join("; "));
@@ -220,7 +229,12 @@ async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZon
         }
     }
     if let Some(origin) = &page.origin {
-        let _ = writeln!(text, "\nBrought in from {}, version {}", origin.from, origin.version);
+        if let Some(needs) = origin.needs() {
+            let _ = writeln!(text, "\nIt needs: {needs}");
+        }
+        if !origin.from.is_empty() {
+            let _ = writeln!(text, "\nBrought in from {}, version {}", origin.from, origin.version);
+        }
     }
     if !page.files.is_empty() {
         let files: Vec<&str> = page.files.iter().map(|file| file.path.as_str()).collect();
@@ -355,16 +369,53 @@ pub struct StepInput {
     /// True to leave an empty line before it.
     #[serde(default)]
     space_before: bool,
-    /// Where the line is known from. No statement does without.
+    /// Where each part of the line is known from. No statement does without.
     #[serde(default)]
     sources: Vec<SourceInput>,
-    /// The number of a line that says something else, if it is not clear which one is right.
+    /// The line that says something else, if it is not clear which one is right: its number, or all of its words if this
+    /// call adds it as well.
     #[serde(default)]
-    against: Option<u32>,
+    against: Option<OtherLine>,
     /// The day on which the line may not be true any more, such as when something expires, as 2027-03-01.
     #[serde(default)]
     #[schemars(with = "Option<String>")]
     look_again_on: Option<Date>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
+#[serde(untagged)]
+enum OtherLine {
+    Number(u32),
+    Words(String),
+}
+
+impl OtherLine {
+    /// Nothing for a 0 and for no words, which is how some models leave it out.
+    fn named(self) -> Option<Other> {
+        match self {
+            Self::Number(number) => Some(Other::Number(number)),
+            Self::Words(words) => match words.trim().parse() {
+                Ok(number) => Some(Other::Number(number)),
+                Err(_) => Some(Other::Words(without_marks(&without_ids(&words)).trim().to_owned())),
+            },
+        }
+        .filter(|other| !matches!(other, Other::Number(0)) && *other != Other::Words(String::new()))
+    }
+}
+
+/// A 0 in every step means nothing. In only some of them, it is about the first line, and nobody would be asked which one is
+/// right.
+fn contradicts_a_line(steps: &[StepInput]) -> Result<(), Failure> {
+    let mut added = steps.iter().filter(|step| step.r#do == Do::Add && !step.text.trim().is_empty());
+    let is_zero = |step: &&StepInput| step.against == Some(OtherLine::Number(0));
+    if steps.iter().any(|step| is_zero(&step)) && added.any(|step| step.against.is_none()) {
+        return Err(Failure(
+            "Nothing is written yet. against is 0, and there is no line 0. Name the line that says something else by all \
+             of its words, or leave against out"
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize, JsonSchema)]
@@ -377,11 +428,11 @@ enum Do {
 
 #[derive(Clone, Deserialize, JsonSchema)]
 pub(super) struct SourceInput {
-    /// The id of a memo, a document, a mail or anything else that search or open show, or the address of a web page
-    /// that you opened in this conversation.
-    id: String,
+    /// The id that search or open show, such as of a memo or an email, or the address of a web page that you opened in
+    /// this conversation.
+    pub id: String,
     /// The words there that say so, copied exactly.
-    quote: String,
+    pub quote: String,
 }
 
 /// Whether a page tells the AI how to work, or is in mind whatever it does. Then somebody from outside could want to have
@@ -478,6 +529,10 @@ impl Job for WritePage {
         };
         let known = page.as_ref().map(|page| page.card.id);
         let now = page.as_ref().and_then(|page| page.card.applies_to.clone());
+        if input.always.is_some() && matches!(now, Some(AppliesTo::WhenAsked | AppliesTo::Never)) {
+            let why = "People chose when this skill is used, so that stays as it is. Leave always out";
+            return Err(Failure(why.into()));
+        }
         let applies_to = match used {
             Some(topic) => Some(AppliesTo::Topic(topic)),
             None => applies_to(now.clone(), page.is_none(), input.how_to.is_some(), input.always),
@@ -503,6 +558,7 @@ impl Job for WritePage {
         let listed = page.map(|page| page.sources).unwrap_or_default();
         let folder = input.folder.filter(|folder| !folder.trim().is_empty());
         let mut steps = Vec::new();
+        contradicts_a_line(&input.steps)?;
         for step in cleared(input.steps, known.is_none()) {
             let cites = cites(work, &shelf, step.sources, &listed).await?;
             let number = || step.line.ok_or_else(|| Failure("Say which line, by its number".into()));
@@ -517,7 +573,7 @@ impl Job for WritePage {
                     text: step.text,
                     gap: step.space_before,
                     cites,
-                    against: step.against,
+                    against: step.against.and_then(OtherLine::named),
                     check_on: step.look_again_on,
                 },
                 Do::Replace => {
@@ -527,6 +583,7 @@ impl Job for WritePage {
             });
         }
         try_out(work, audience, &steps).await?;
+        let is_empty = steps.is_empty();
         let about = match input.about {
             Some(About { text, sources }) => Some((text, cites(work, &shelf, sources, &listed).await?)),
             None => None,
@@ -554,14 +611,20 @@ impl Job for WritePage {
             zone: account.zone().await?,
         };
         let written = shelf.wiki.write(write).await?;
+        let asked = input.questions.len();
         for question in input.questions {
             let ask = Ask { question, page: Some(written.page), private: shelf.is_private, ..Ask::default() };
             shelf.wiki.ask(&ask).await?;
         }
-        let mut text = match written.has_changed {
-            true => format!("Written ({}).", shelf.whose()),
-            false => "Nothing is different, because the page says all of that already.".into(),
+        let mut text = match (written.has_changed, asked) {
+            (true, _) => format!("Written ({}).", shelf.whose()),
+            (false, 0) if is_empty => "Nothing is different, because the steps had no text.".into(),
+            (false, 0) => "Nothing is different, because the page says all of that already.".into(),
+            (false, _) => "The page is as it was.".into(),
         };
+        if asked > 0 {
+            text += " The question is saved, and people see it.";
+        }
         if !written.lines.is_empty() {
             let lines: Vec<String> = written.lines.iter().map(u32::to_string).collect();
             let _ = write!(text, " New lines: {}.", lines.join(", "));
@@ -617,6 +680,8 @@ fn applies_to(now: Option<AppliesTo>, is_new: bool, is_how_to: bool, always: Opt
     match now {
         // It stays what it is about, and what applies to their mail or a project of theirs is for people to decide.
         Some(AppliesTo::Topic(_)) => None,
+        // Whoever turned it off, or asks for it themselves, has decided that.
+        Some(AppliesTo::WhenAsked | AppliesTo::Never) => None,
         None if !is_how_to || !is_new => None,
         now => match always {
             Some(true) => Some(AppliesTo::Everything),
@@ -674,12 +739,11 @@ async fn try_out(work: &Work, audience: Audience, steps: &[Step]) -> Result<(), 
 }
 
 /// The steps without what models put into them besides: empty lines, headings that have no step of their own, the signs that
-/// [`shown`] adds to a line, and what nothing can stand against or be replaced: a line 0, or any line of a new page.
+/// [`shown`] adds to a line, and lines of a new page that would be replaced.
 fn cleared(steps: Vec<StepInput>, is_new: bool) -> Vec<StepInput> {
     let mut space_before = false;
     let mut cleared = Vec::new();
     for mut step in steps {
-        step.against = step.against.filter(|line| *line > 0);
         if is_new && matches!(step.r#do, Do::Replace) {
             (step.r#do, step.line) = (Do::Add, None);
         }
@@ -736,9 +800,15 @@ fn without_ids(line: &str) -> String {
     clean + rest
 }
 
-/// Without the numbers of sources at the end, as in `Allergic to nuts [1][2]`.
+/// Without what [`shown`] writes behind a line, as in `Allergic to nuts [1][2] (written by Emma)`.
 fn without_marks(line: &str) -> &str {
     let mut rest = line.trim_end();
+    if let Some((before, notes)) = rest.strip_suffix(')').and_then(|rest| rest.rsplit_once(" (")) {
+        let is_note = |note: &str| NOTES.iter().any(|beginning| note.starts_with(beginning));
+        if notes.split("; ").all(is_note) {
+            rest = before.trim_end();
+        }
+    }
     while let Some((before, number)) = rest.strip_suffix(']').and_then(|rest| rest.rsplit_once('[')) {
         let is_mark = (1..=3).contains(&number.len()) && number.bytes().all(|letter| letter.is_ascii_digit());
         if !is_mark || before.trim().is_empty() {
@@ -787,7 +857,7 @@ pub(super) async fn cites(
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
 
@@ -800,6 +870,9 @@ mod tests {
             ("See [[2027]]", "See [[2027]]"),
             ("The list [a]", "The list [a]"),
             ("[1]", "[1]"),
+            ("Starts at 9:15 [1] (written by Emma Berg; look again on 2027-08-01)", "Starts at 9:15"),
+            ("Starts at 9:15 (private)", "Starts at 9:15"),
+            ("Starts at 9:15 (not on Fridays)", "Starts at 9:15 (not on Fridays)"),
         ] {
             assert_eq!(without_marks(line), clean);
         }
@@ -859,7 +932,31 @@ mod tests {
         let WriteInput { steps, .. } = serde_json::from_value(input).unwrap();
         let steps = cleared(steps, true);
         assert!(steps.iter().all(|step| matches!(step.r#do, Do::Add) && step.line.is_none()));
-        assert_eq!(steps.iter().map(|step| step.against).collect::<Vec<_>>(), [None, Some(1)]);
+    }
+
+    #[test]
+    fn a_line_contradicts_another_by_its_number_or_its_words() {
+        let steps = |against: Value| {
+            let add = |text: &str| json!({ "do": "add", "text": text });
+            let mut second = add("Serviced in April");
+            second["against"] = against;
+            let input =
+                json!({ "name": "The boiler", "why": "It is new", "steps": [add("Serviced in March"), second] });
+            serde_json::from_value::<WriteInput>(input).unwrap().steps
+        };
+        let named = |against: Value| steps(against).pop().unwrap().against.and_then(OtherLine::named);
+        assert_eq!(named(json!(1)), Some(Other::Number(1)));
+        assert_eq!(named(json!("1")), Some(Other::Number(1)));
+        assert_eq!(named(json!("Serviced in March [1]")), Some(Other::Words("Serviced in March".into())));
+        for nothing in [json!(0), json!(""), json!(null)] {
+            assert_eq!(named(nothing), None);
+        }
+        assert!(contradicts_a_line(&steps(json!(0))).is_err());
+        let mut both = steps(json!(0));
+        both[0].against = Some(OtherLine::Number(0));
+        for fine in [both, steps(json!(1)), steps(json!(null))] {
+            contradicts_a_line(&fine).map_err(|failure| failure.0).unwrap();
+        }
     }
 
     #[test]

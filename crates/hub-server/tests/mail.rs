@@ -1592,7 +1592,14 @@ async fn invitations_are_answered_and_followed() {
 
     // Whoever invited them moves it. What the person wrote themselves stays.
     let mine = EventDetails { notes: "Bring the paint".into(), ..event.details.clone() };
-    let edit = EditEvent { version: event.version, scope: Scope::All, original: None, details: mine, undo: None };
+    let edit = EditEvent {
+        version: event.version,
+        scope: Scope::All,
+        original: None,
+        details: mine,
+        undo: None,
+        attachments: Default::default(),
+    };
     emil.change_event(event.id, &edit).await.unwrap();
     service.deliver(EMIL, &invitation("two", "REQUEST", 1, day, 18));
     let (newer, boat) = invited(&emil, "asking again", |one| one.was.is_some()).await;
@@ -1641,7 +1648,14 @@ async fn nobody_else_can_change_what_somebody_has_agreed_to() {
         .into_iter()
         .find(|one| one.audience == Audience::Home && one.details.content == CalendarContent::Events);
     let shown = EventDetails { calendar: family.unwrap().id, notes: String::new(), ..event.details.clone() };
-    let edit = EditEvent { version: event.version, scope: Scope::All, original: None, details: shown, undo: None };
+    let edit = EditEvent {
+        version: event.version,
+        scope: Scope::All,
+        original: None,
+        details: shown,
+        undo: None,
+        attachments: Default::default(),
+    };
     let shown = emil.change_event(event.id, &edit).await.unwrap();
     service.deliver(EMIL, &invitation("three", "REQUEST", 6, day, 18));
     let (_, later) = invited(&emil, "moving it", |one| one.was.is_some() && one.state == InvitationState::Asks).await;
@@ -1686,7 +1700,8 @@ fn of(list: &GuestList, contact: Uuid) -> &EventGuest {
 
 async fn change(session: &Session, event: &Event, details: EventDetails) -> Event {
     let version = session.event(event.id).await.unwrap().version;
-    let edit = EditEvent { version, scope: Scope::All, original: None, details, undo: None };
+    let edit =
+        EditEvent { version, scope: Scope::All, original: None, details, undo: None, attachments: Default::default() };
     session.change_event(event.id, &edit).await.unwrap()
 }
 

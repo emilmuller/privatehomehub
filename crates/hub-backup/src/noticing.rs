@@ -3,16 +3,20 @@
 
 use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::{
-    Backup,
+    Backup, KeyCopy, Role,
     notices::{Notice, Thing, ThingKind, Weight},
 };
 use hub_vault::Vault;
+use hub_words::listed;
 use jiff::{SignedDuration, fmt::strtime};
 
-use crate::Backups;
+use crate::{Backups, settings::Target};
 
 /// Nobody thinks of backups on the first evening. After that, there is something to lose.
 const SETTLED: SignedDuration = SignedDuration::from_hours(3 * 24);
+
+/// Whoever adds a backup is asked right away. This is for those who said "Later", and for backups that someone else added.
+const LATER: SignedDuration = SignedDuration::from_hours(24);
 
 /// A disk that is taken along for a weekend, or a night without internet, is nothing to talk about.
 const PATIENCE: SignedDuration = SignedDuration::from_hours(3 * 24);
@@ -30,9 +34,33 @@ fn failing(backup: &Backup, asked: &Asked) -> Option<Notice> {
     Some(notice(format!("failing:{}", backup.id), "failing", title, format!("{problem}.")))
 }
 
+/// After several tries, because each time the hub makes a new one.
+fn unusable(target: &Target) -> Option<Notice> {
+    let problem = target.state.tested.as_ref()?.problem.as_ref()?;
+    let title = format!("The backup to {} can't be restored", target.name);
+    let text = format!("{problem}. New backups don't work either. Back up to another disk or a cloud service.");
+    (target.failed_tests >= 3).then(|| notice(format!("unusable:{}", target.id), "unusable", title, text))
+}
+
 fn missing() -> Notice {
     let text = "If the hub breaks, everything on it is lost. Back it up to another disk or a cloud service.";
     notice("none".into(), "none", "There is no backup of your home".into(), text.into())
+}
+
+/// Without the recovery key, all backups are worth nothing.
+fn unsaved(copy: &KeyCopy) -> Notice {
+    let (title, text) = match copy.saved_at {
+        None => (
+            "Save the recovery key for your backups",
+            "If the hub breaks, nobody can open the backups without it. Print it or save it in a password manager."
+                .to_owned(),
+        ),
+        Some(_) => (
+            "Your copy of the recovery key is out of date",
+            format!("It doesn't have the sign-in details for {}. Print it or save it again.", listed(&copy.lacks)),
+        ),
+    };
+    notice("recovery-key".into(), "recovery-key", title.into(), text)
 }
 
 fn lost(files: u64) -> Notice {
@@ -84,6 +112,17 @@ impl Watch {
         }
         if overview.lost > 0 && overview.returning.is_none() {
             found.push(lost(overview.lost));
+        }
+        let (copy, since) = {
+            let settings = self.backups.settings();
+            found.extend(settings.targets.iter().filter_map(unusable));
+            (settings.key_copy(), settings.unsaved_since())
+        };
+        // Only the owner may see the key.
+        if since.is_some_and(|since| asked.now.duration_since(since) > LATER)
+            && self.vault.account_of(asked.person).await?.is_some_and(|account| account.role == Role::Owner)
+        {
+            found.push(unsaved(&copy));
         }
         Ok(found)
     }

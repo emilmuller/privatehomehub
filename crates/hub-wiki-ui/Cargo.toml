@@ -11,14 +11,17 @@ futures.workspace = true
 gpui-kit.workspace = true
 hub-activity-ui.workspace = true
 hub-app.workspace = true
+hub-chat-ui.workspace = true
 hub-client.workspace = true
 hub-disk.workspace = true
 hub-connectors-ui.workspace = true
 hub-elements-ui.workspace = true
+hub-fields-ui.workspace = true
 hub-find-ui.workspace = true
 hub-instructions-ui.workspace = true
 hub-ui.workspace = true
 hub-views.workspace = true
+hub-words.workspace = true
 jiff.workspace = true
 uuid.workspace = true
 
