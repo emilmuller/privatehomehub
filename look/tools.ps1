@@ -196,6 +196,6 @@ function Says($words = '', $title = '') { [Hub]::Find($words, $title, $true) }
 function Press($name, $title = '') { $p = [Hub]::At($name, $title); if (!$p) { "nothing is called $name"; return }; "press $name at $p"; [Win]::Click($p[0], $p[1]) }
 $env:HOMEHUB_SIGN_IN = 'bob:123'
 
-function Type($words) { [System.Windows.Forms.SendKeys]::SendWait($words); Wait 0.4 }
+function Keys($words) { [System.Windows.Forms.SendKeys]::SendWait($words); Wait 0.4 }
 function Page($name) { $env:HOMEHUB_APP_DATA = "$env:RUNNER_TEMP\app"; Start-Process "$PWD\target\debug\homehub.exe" -ArgumentList "--open $name"; Wait 4 }
 function Log($lines = 15) { "--- log"; Get-Content "$env:RUNNER_TEMP\app.txt" -Tail $lines; "--- errors"; Get-Content "$env:RUNNER_TEMP\app-errors.txt" -Tail 8 }
