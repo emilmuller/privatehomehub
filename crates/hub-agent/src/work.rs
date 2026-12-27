@@ -39,6 +39,7 @@ use crate::{
     children::{self, key_of_call},
     claims,
     context::{self, Notes, Scene, Seen},
+    danger,
     finds::CONVERSATIONS,
     halfway, handling, hidden, ideas, initiative, journal,
     previews::consequences,
@@ -231,10 +232,13 @@ impl Thread {
             return Ok(Next::Again);
         }
         if !is_my_turn {
-            let remark = match halfway::remark(&self.account, &talk, self.path()).await {
-                Some(text) => Some(text),
-                None => claims::remark(&self.account, &talk, self.path()).await,
-            };
+            let mut remark = danger::remark(&self.account, &talk, self.path()).await;
+            if remark.is_none() {
+                remark = halfway::remark(&self.account, &talk, self.path()).await;
+            }
+            if remark.is_none() {
+                remark = claims::remark(&self.account, &talk, self.path()).await;
+            }
             if let Some(text) = remark {
                 let remark = Body::from_the_hub(text, String::new());
                 self.append(&talk, vec![remark], async |_| Ok(())).await?;

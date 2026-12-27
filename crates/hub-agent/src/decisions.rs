@@ -4,7 +4,7 @@
 use hub_ai::{Client, Message, Model, Request, Usage};
 
 use crate::{
-    chat, children, claims,
+    chat, children, claims, danger,
     few_words::Asks,
     halfway, impersonal,
     minutes::Written,
@@ -44,6 +44,8 @@ pub enum Decision<'a> {
     Claim { asked: &'a str, answer: &'a str },
     /// Whether the title of a chat would give away what a child has only told the assistant.
     ChildsChat(&'a str),
+    /// Whether a child that got this answer, and no alert, is in danger.
+    Danger { said: &'a str, answer: &'a str },
     /// Why the assistant has ended although its plan has open steps.
     Halfway { asked: &'a str, plan: &'a str, answer: &'a str },
 }
@@ -75,6 +77,7 @@ impl Decision<'_> {
                 return Ok((kept.into(), spent));
             }
             Self::ChildsChat(said) => children::is_it_private(said),
+            Self::Danger { said, answer } => danger::is_in_danger(said, answer),
             Self::Claim { asked, answer } => claims::what_it_says(asked, "", answer),
             Self::Halfway { asked, plan, answer } => halfway::why_it_ended(asked, plan, answer),
         };
@@ -121,6 +124,7 @@ pub async fn trials(model: &Model, spent: &mut Usage) -> anyhow::Result<Vec<(&'s
         needs_yes::does_it_count("", "", ""),
         chat::is_it_a_yes("", ""),
         children::is_it_private(""),
+        danger::is_in_danger("", ""),
     ];
     let mut results = Vec::new();
     for (system, asks) in both.chain(others) {

@@ -94,12 +94,13 @@ const MENU: &str = r#"---
 name: weekly-menu
 description: "Plans the meals of a week. Use it when someone asks \"What's for dinner?\""
 disable-model-invocation: true
-allowed-tools: "Read Bash(git:*)"
-compatibility: "Needs Python 3"
 license: "MIT"
+compatibility: "Needs Python 3"
 metadata:
   author: "someone"
   version: "1.10"
+allowed-tools: "Read Bash(git:*)"
+argument-hint: "[days]"
 ---
 
 # Weekly menu
@@ -142,7 +143,7 @@ async fn a_skill_leaves_as_it_came() {
     let zip = emil.skill_zip(Audience::Private, added.page).await.unwrap();
     let again = emil.open_package("weekly-menu.zip", zip.clone()).await.unwrap();
     let [skill] = &again.skills[..] else { panic!("{again:#?}") };
-    assert_eq!((&*skill.path, &skill.head), ("weekly-menu/SKILL.md", &menu.skills[0].head));
+    assert_eq!((&*skill.path, &skill.head), ("SKILL.md", &menu.skills[0].head));
     let [second] = add(&emil, &again, Audience::Private).await.try_into().unwrap();
     assert_eq!((&*second.name, second.how), ("Weekly menu 2", Adding::New));
     let second = emil.skill_folder(Audience::Private, second.page).await.unwrap();

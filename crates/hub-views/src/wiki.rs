@@ -72,6 +72,12 @@ pub fn target<'a>(url: &str, targets: &'a [Target]) -> Option<&'a Target> {
     targets.get(url.strip_prefix(SCHEME)?.parse::<usize>().ok()?)
 }
 
+/// The file of the page that a link in its text names by the path, as in a `SKILL.md`.
+pub fn linked_file<'a>(page: &'a WikiPage, url: &str) -> Option<&'a str> {
+    let path = url.split('#').next()?.trim_start_matches("./").replace("%20", " ");
+    page.files.iter().map(|file| file.path.as_str()).find(|known| *known == path)
+}
+
 /// A page while it is taken apart.
 struct Work<'a> {
     page: &'a WikiPage,
@@ -434,7 +440,7 @@ pub fn plain_links(text: &str) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use hub_protocol::wiki::{WikiCard, WikiCite, WikiLink, WikiMention, WikiValue};
+    use hub_protocol::wiki::{WikiCard, WikiCite, WikiFile, WikiLink, WikiMention, WikiValue};
     use jiff::Timestamp;
 
     use super::*;
@@ -548,6 +554,14 @@ pub(crate) mod tests {
         assert_eq!(target("https://example.com", &targets), None);
         let Piece::Block(table) = &pieces[4] else { panic!() };
         assert!(table.gap && table.lines == [7, 8, 9]);
+    }
+
+    #[test]
+    fn a_link_leads_to_a_file_of_the_page() {
+        let file = |path: &str| WikiFile { path: path.into(), size: 1 };
+        let page = WikiPage { files: vec![file("references/all dishes.md"), file("plan.py")], ..page(&[]) };
+        assert_eq!(linked_file(&page, "./references/all%20dishes.md#fish"), Some("references/all dishes.md"));
+        assert_eq!((linked_file(&page, "plan.py"), linked_file(&page, "other.py")), (Some("plan.py"), None));
     }
 
     #[test]

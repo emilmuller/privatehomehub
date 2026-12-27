@@ -18,6 +18,7 @@ mod computers;
 mod consents;
 mod context;
 mod copies;
+mod danger;
 pub mod decisions;
 mod deeds;
 mod deleted;

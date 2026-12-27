@@ -34,8 +34,8 @@ use crate::{
     words,
 };
 
-/// As high as all of its fields, so that it opens where there is room for them.
-const HEIGHT: Pixels = px(800.);
+/// As high as all of its fields, also those for the time zones, so that it opens where there is room for them.
+const HEIGHT: Pixels = px(880.);
 
 /// The form for an event, new or not.
 pub struct Editor {

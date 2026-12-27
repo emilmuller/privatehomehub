@@ -46,6 +46,8 @@ const PLACES: [&str; 4] = [".agents/skills", ".claude/skills", ".github/skills",
 const COMMANDS: [(&str, &str); 2] = [(".claude/commands", ".md"), (".github/prompts", ".prompt.md")];
 /// What [`write`] says itself.
 const OWN: [&str; 4] = ["name", "description", WHEN, ON_REQUEST];
+/// The rest of what the format knows, in its order.
+const IN_ORDER: [&str; 4] = ["license", "compatibility", "metadata", "allowed-tools"];
 const WHEN: &str = "when_to_use";
 const ON_REQUEST: &str = "disable-model-invocation";
 /// The format allows no more characters.
@@ -129,10 +131,15 @@ pub fn write(skill: &Skill) -> String {
     if skill.is_only_on_request {
         head += &format!("{ON_REQUEST}: true\n");
     }
-    // Everything in JSON is YAML, too.
-    for (name, value) in &skill.head {
+    // Everything in JSON is YAML, too. The hub's database doesn't keep the order that the author chose.
+    let place = |name: &str| IN_ORDER.iter().position(|known| *known == name).unwrap_or(IN_ORDER.len());
+    let mut all: Vec<(&String, &Value)> = skill.head.iter().collect();
+    all.sort_by_key(|(name, _)| (place(name), *name));
+    for (name, value) in all {
         head += &match value {
             Value::Object(all) if !all.is_empty() => {
+                let mut all: Vec<(&String, &Value)> = all.iter().collect();
+                all.sort_by_key(|(name, _)| *name);
                 let all: String = all.iter().map(|(name, value)| format!("  {}: {value}\n", key(name))).collect();
                 format!("{}:\n{all}", key(name))
             }
@@ -246,8 +253,8 @@ mod tests {
         assert_eq!(
             written,
             "---\nname: weekly-menu\ndescription: \"Plans: meals. Use it on \\\"Sundays\\\".\"\n\
-             disable-model-invocation: true\nallowed-tools: \"Read Bash(git:*)\"\ncompatibility: \"Needs Python\"\n\
-             license: \"MIT\"\nmetadata:\n  \"odd: key\": true\n  version: \"1.10\"\n---\n\n# Steps\n\n1. Look.\n---\n\
+             disable-model-invocation: true\nlicense: \"MIT\"\ncompatibility: \"Needs Python\"\nmetadata:\n  \
+             \"odd: key\": true\n  version: \"1.10\"\nallowed-tools: \"Read Bash(git:*)\"\n---\n\n# Steps\n\n1. Look.\n---\n\
              2. Ask.\n"
         );
     }

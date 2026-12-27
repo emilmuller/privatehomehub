@@ -1150,6 +1150,9 @@ impl Window {
                 (id, layout, layout_dependencies)
                 && crate::fast::layers::paint::inside_layer(self)
             {
+                // The view was built while what is around it was laid out, before the
+                // layer began to note what its content reads.
+                cx.replay_dependencies(&layout_dependencies.all);
                 crate::fast::layers::reuse::keep_view_layout(
                     self,
                     id,
