@@ -1,0 +1,73 @@
+press Organizations at 118 543
+press Nordvang School at 377 427
+--- school
+[People]
+TitleBar "People" at 8,252 1080x23
+MenuBar "System Menu Bar" at 8,252 22x22
+MenuItem "System" at 8,252 22x22
+Button "Menu" at 21,255 30x30
+Button "Hide sidebar" at 184,252 36x36
+ListItem "Everyone" at 16,296 204x32
+ListItem "Alice Berg" at 16,329 204x32
+ListItem "Bob Berg" at 16,362 204x32
+ListItem "Emma Berg" at 16,395 204x32
+ListItem "Leo Berg" at 16,428 204x32
+ListItem "Rose Hill" at 16,461 204x32
+ListItem "Other people" at 16,494 204x32
+ListItem "Organizations" at 16,527 204x32
+ListItem "Family" at 16,597 204x32
+ListItem "Parents" at 16,630 204x32
+ListItem "Rose's birthday" at 16,663 204x32
+ListItem "Summer house" at 16,696 204x32
+ListItem "New group" at 16,729 204x32
+ListItem "Connect a home" at 16,799 204x32
+Button "More" at 442,252 36x36
+Button "Add organization" at 481,252 36x36
+Edit "Search organizations" at 275,309 229x28
+ListItem "Nordvang Medical Center" at 234,346 287x54
+CheckBox "Select Nordvang Medical Center" at 244,356 34x34
+Image "Visible to: Everyone at home" at 498,366 13x13
+ListItem "Nordvang School" at 234,400 287x54
+CheckBox "Select Nordvang School" at 244,410 34x34
+Image "Visible to: Everyone at home" at 498,420 13x13
+ListItem "Vestby Plumbing" at 234,454 287x54
+CheckBox "Select Vestby Plumbing" at 244,464 34x34
+Image "Visible to: Everyone at home" at 498,474 13x13
+Button "Change picture" at 556,304 76x76
+Button "Call: +47 00 00 02 10" at 549,446 484x46
+Button "Copy" at 1037,454 30x30
+Button "Call: +47 00 00 02 15" at 549,498 484x46
+Button "Copy" at 1037,506 30x30
+Button "Send an email: office@nordvang-school.example" at 549,550 484x46
+Button "Copy" at 1037,558 30x30
+Button "Show on the map: Stasjonsveien 14, Oslo" at 549,602 484x46
+Button "Copy" at 1037,610 30x30
+Button "Open: https://nordvang-school.example" at 549,654 484x46
+Button "Copy" at 1037,662 30x30
+Hyperlink "Add person" at 974,795 89x26
+Button "Emma Berg" at 549,831 518x48
+Button "Options for Emma Berg" at 999,840 30x30
+Button "Leo Berg" at 549,885 518x48
+Button "Options for Leo Berg" at 999,894 30x30
+Button "Hanne Dahl" at 549,939 518x48
+Button "Options for Hanne Dahl" at 999,948 30x30
+Hyperlink "Add detail" at 984,1010 79x26
+Button "Visible to: Everyone at home" at 937,1115 120x16
+Hyperlink "Logo from nordvang-school.example" at 806,1150 257x26
+Button "Share" at 721,255 90x30
+Button "Edit" at 819,255 77x30
+Button "Delete" at 904,252 36x36
+Button "Minimize" at 950,244 46x52
+Button "Maximize" at 996,244 46x52
+Button "Close" at 1042,244 46x52
+
+press Add person at 1018 808
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\{ESC}' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\13-others.ps1:4 char:58
++ Press 'Add person' 'People'; Wait 2; Shot 13-add-person; Type '{ESC}'
++                                                          ~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehomehub\privatehomehub\{ESC}:String) [Get-Content], ItemNot 
+   FoundException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
+press Other people at 118 510
