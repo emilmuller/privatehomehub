@@ -9,6 +9,7 @@ use hub_client::{
 };
 use hub_words::listed;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::pretend_ai::Say;
 
@@ -34,16 +35,21 @@ const UPLOADED: &[(&str, &str)] = &[
 /// Bob uploads two bills, so that there is something to see where the hub says what it has put away.
 pub async fn fill(bob: &Session, scratch: &Path) -> anyhow::Result<()> {
     fs::create_dir_all(scratch)?;
+    let mut bills = Vec::new();
     for (name, text) in UPLOADED {
         let path = scratch.join(name);
         fs::write(&path, text)?;
-        bob.upload_unsorted(&path, |_| {}).await?;
+        bills.push(bob.upload_unsorted(&path, |_| {}).await?.id);
         fs::remove_file(&path)?;
     }
-    for _ in 0..60 {
+    // Other files may be on their way as well, such as those that came with an email.
+    for _ in 0..240 {
         let handling = bob.ai().handling(&Topic::files()).await?;
-        let runs: Vec<_> = handling.handled.iter().filter_map(|one| one.run.as_ref()).collect();
-        if runs.len() == UPLOADED.len() && runs.iter().all(|run| run.state != ConversationState::Working) {
+        let is_done = |bill: &Uuid| {
+            let one = handling.handled.iter().find(|one| one.id == *bill);
+            one.and_then(|one| one.run.as_ref()).is_some_and(|run| run.state != ConversationState::Working)
+        };
+        if bills.iter().all(is_done) {
             return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
