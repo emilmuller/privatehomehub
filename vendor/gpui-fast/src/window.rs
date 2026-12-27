@@ -4004,6 +4004,24 @@ impl Window {
         result
     }
 
+    /// Calls the provided closure under an ID next to the element's own, and not inside it.
+    ///
+    /// It is for what an element draws around what it holds, such as the bar of a box that scrolls. What happens there
+    /// then doesn't count as something that happens in the box.
+    pub fn with_id_beside<R>(
+        &mut self,
+        name: impl Into<SharedString>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let Some(own) = self.element_id_stack.pop() else {
+            return self.with_id(ElementId::Name(name.into()), f);
+        };
+        let beside = ElementId::NamedChild(Arc::new(own.clone()), name.into());
+        let result = self.with_id(beside, f);
+        self.element_id_stack.push(own);
+        result
+    }
+
     /// Executes the provided function with the specified rem size.
     ///
     /// This method must only be called as part of element drawing.
