@@ -7,9 +7,10 @@ use futures::future::BoxFuture;
 use hub_changes::Trash;
 use hub_live::To;
 use hub_postgres::trash::Thrown;
-use hub_protocol::changes::CHANGES;
+use hub_protocol::{Audience, changes::CHANGES};
 use hub_talk::{COMMENT, Me, say_again, unsay_again};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use crate::{Files, FilesError, Result, Viewer, albums::ALBUM};
 
@@ -18,9 +19,14 @@ impl Files {
         self.viewer(viewer.user, viewer.person, viewer.role.is_in_charge()).await
     }
 
-    /// Activity says something else about what this person deleted.
-    pub(crate) fn show_deleted(&self, viewer: &Viewer) {
-        self.0.live.tell(To::User(viewer.user), CHANGES);
+    /// Activity says something else about what was deleted there, for everyone who sees that.
+    pub(crate) fn show_deleted(&self, viewer: &Viewer, audience: Uuid) {
+        let to = match viewer.space(audience) {
+            Audience::Home => To::Everyone,
+            Audience::Private => To::User(viewer.user),
+            Audience::Circle(circle) => To::User(circle),
+        };
+        self.0.live.tell(to, CHANGES);
     }
 }
 

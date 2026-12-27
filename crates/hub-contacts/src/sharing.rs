@@ -32,6 +32,13 @@ impl Shareable for Contacts {
         })
     }
 
+    fn why_stays<'a>(&'a self, sharer: Sharer, item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+        Box::pin(async move {
+            let Ok(id) = item.parse() else { return Ok(None) };
+            Ok(Contacts::why_stays(self, asking(sharer), id).await?.map(str::to_owned))
+        })
+    }
+
     fn show_to<'a>(
         &'a self,
         sharer: Sharer,

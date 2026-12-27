@@ -36,7 +36,7 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection, postgres::PgConnectOptions};
 use tempfile::TempDir;
 use uuid::Uuid;
 
-use crate::model::Models;
+use crate::{model::Models, tasks::today};
 
 pub const TIME_ZONE: &str = "Europe/Oslo";
 
@@ -521,11 +521,16 @@ impl World {
         const LONGEST: usize = 12_000;
         let shown: String = self.looks.iter().map(hub_screens::outline).collect();
         let programs = self.programs.join("\n\n").chars().take(LONGEST).collect::<String>();
+        let now = today()?.strftime("%A, %-d %B %Y, %H:%M");
         let questions_text: String =
             questions.iter().enumerate().map(|(index, (_, text))| format!("{}. {text}\n", index + 1)).collect();
         let prompt = format!(
-            "{about}\n\nThe assistant can answer with words, and with something to use right there: ready-made parts of the \
-             app, its own designs, and programs that run in the answer.\n\n<words>\n{answer}\n</words>\n\n<to_use>\n{}\n\
+            "It is {now}.\n\n{about}\n\nThe assistant can answer with words, and with something to use right there: \
+             ready-made parts of the app, its own designs, and programs that run in the answer. What somebody ticks, picks or \
+             fills in there stays, and the assistant knows it when they write again. In the code, `use(…)` does what the \
+             assistant can do as soon as somebody presses it, `copy(…)` puts a text on the clipboard, and `link(…)` opens a \
+             text message, a mail, a call or a page with everything filled in. The assistant cannot send text messages by \
+             itself, and asks before it writes to others.\n\n<words>\n{answer}\n</words>\n\n<to_use>\n{}\n\
              </to_use>\n\n<its_code>\n{programs}\n</its_code>\n\nBefore that it did this:\n{}\n\nIf there are pictures, \
              they show its designs and how its programs begin, on the left on a computer in the light theme and on the right \
              on a phone in the dark theme. A dashed box stands for a ready-made part.\n\n{questions_text}\nBe strict: a yes \

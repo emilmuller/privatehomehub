@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, Window};
 use hub_app::{
     Account, AskHub, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, ask_where_to, can_undo, failure,
-    gone, hide_shared, share,
+    gone, hide_shared, online, share,
 };
 use hub_client::{
     Error, FilesDone, Session,
@@ -23,7 +23,11 @@ use hub_views::files::{
 use uuid::Uuid;
 
 use super::{Explorer, Renaming, keys::keys, open_document, source_of};
-use crate::{on_desktop::show_on_desktop, organizer::Organizer, pictures::open_elsewhere};
+use crate::{
+    on_desktop::show_on_desktop,
+    organizer::Organizer,
+    pictures::{open_elsewhere, open_file},
+};
 
 pub fn icon(deed: Deed) -> Icon {
     match deed {
@@ -315,6 +319,37 @@ impl Explorer {
         let (session, files) = (Account::session(cx), files.to_vec());
         self.chosen.clear();
         self.run(cx, async move { session.bring_back_files(files).await }, |_, _| None);
+    }
+
+    /// Gives a file what it held before. What it holds now can be restored in the same way.
+    pub(super) fn restore_version(&mut self, file: Uuid, version: Uuid, cx: &mut Context<Self>) {
+        let session = Account::session(cx);
+        cx.ask(async move { session.restore_version(file, version).await }, move |this, answer, cx| {
+            this.trouble = answer.as_ref().err().map(|error| failure(error, cx));
+            if answer.is_ok() {
+                this.say("Restored the earlier version", cx);
+            }
+            this.load(cx);
+            this.look_aside(cx);
+        })
+        .detach();
+    }
+
+    /// Shows what a file held before.
+    pub(super) fn open_version(&mut self, version: Uuid, cx: &mut Context<Self>) {
+        let session = Account::session(cx);
+        let answer = online(cx, async move { session.file(version).await });
+        cx.spawn(async move |this, cx| {
+            let opened = match answer.await {
+                Ok(file) => cx.update(|cx| open_file(&file, cx)).await,
+                Err(error) => Err(error),
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.trouble = opened.err().map(|error| failure(&error, cx));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn ask_to_erase(&mut self, files: &[File], window: &mut Window, cx: &mut Context<Self>) {

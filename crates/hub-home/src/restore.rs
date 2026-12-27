@@ -1,15 +1,16 @@
 use std::{sync::Arc, time::Duration};
 
+use futures::future::BoxFuture;
 use hub_live::{Live, To};
-use hub_postgres::{Database, quote_name, quote_text};
+use hub_postgres::{Database, quote_name};
 use hub_protocol::{RestorePoint, RestorePointReason};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
-use sqlx::{AssertSqlSafe, Connection, PgConnection, postgres::PgConnectOptions};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool, postgres::PgConnectOptions};
 use tokio::sync::{OwnedRwLockWriteGuard, RwLock};
 use uuid::Uuid;
 
-use crate::{HomeError, Result};
+use crate::{Home, HomeError, Result};
 
 /// Automatic restore points beyond this many are removed, oldest first. Ones made by people are never removed.
 const KEEP_AUTOMATIC: usize = 14;
@@ -24,13 +25,43 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// What apps hear when there is a new restore point or one is gone.
 const RESTORE_POINTS: &str = "restore_points";
 
+/// The restore points of all databases. Only the administrator can connect to `postgres`, where this is. A label can say
+/// what somebody has changed in private, so it must not be the comment of the copy: every role of every database can read
+/// the names and comments of all databases.
+///
+/// Labels made by earlier versions are such comments. They move here.
+const LIST: &str = "
+    begin;
+    select pg_advisory_xact_lock(hashtextextended('hub: restore points', 0));
+    create table if not exists restore_points (copy text primary key, facts jsonb not null);
+    revoke all on restore_points from public;
+    insert into restore_points (copy, facts)
+        select datname, shobj_description(oid, 'pg_database')::jsonb from pg_database
+        where datname ~ '_restore_[0-9a-f]{32}$' and shobj_description(oid, 'pg_database') is json object
+        on conflict (copy) do nothing;
+    do $$
+    declare copy text;
+    begin
+        for copy in select datname from pg_database
+            where datname ~ '_restore_[0-9a-f]{32}$' and shobj_description(oid, 'pg_database') is not null
+        loop
+            execute format('comment on database %I is null', copy);
+        end loop;
+    end
+    $$;
+    delete from restore_points where copy not in (select datname from pg_database);
+    commit";
+
 /// Everybody using the database holds this for reading, and whoever needs it for themselves holds it for writing.
 pub(crate) type Gate = Arc<RwLock<()>>;
 
+/// Gives a database the tables that the features of this version need.
+type Update = Arc<dyn Fn(Home) -> BoxFuture<'static, anyhow::Result<()>> + Send + Sync>;
+
 /// Restore points of the home database.
 ///
-/// Each one is a complete copy of the database inside the same PostgreSQL. The facts about it are stored as the copy's
-/// comment, so a copy and its description can never get out of step, and a copy without one was interrupted halfway.
+/// Each one is a complete copy of the database inside the same PostgreSQL. What it is called and when it was made is in the
+/// `postgres` database, see [`LIST`]. A copy that is not in that list was interrupted halfway.
 ///
 /// The administrator only ever connects to the `postgres` database here, never to the home database or a copy of it.
 /// The AI could have left functions there that would then run with full rights.
@@ -39,9 +70,11 @@ pub struct RestorePoints {
     admin: PgConnectOptions,
     database: String,
     role: String,
+    password: String,
     live: Live,
     /// Who hears of its restore points.
     to: To,
+    update: Update,
     pub(crate) in_use: Gate,
 }
 
@@ -56,8 +89,25 @@ struct Facts {
 
 impl RestorePoints {
     pub fn new(admin: PgConnectOptions, home: &Database<'_>, live: &Live, to: To) -> Self {
-        let (database, role) = (home.name.into(), home.role.into());
-        Self { admin, database, role, live: live.clone(), to, in_use: Arc::default() }
+        let (database, role, password) = (home.name.into(), home.role.into(), home.password.into());
+        let update: Update = Arc::new(|_| Box::pin(async { Ok(()) }));
+        Self { admin, database, role, password, live: live.clone(), to, update, in_use: Arc::default() }
+    }
+
+    /// `update` gives the database the tables of the features when it is opened, and a restore point before it is restored,
+    /// because it can be older than this version of the hub.
+    pub fn with_update(
+        self,
+        update: impl Fn(Home) -> BoxFuture<'static, anyhow::Result<()>> + Send + Sync + 'static,
+    ) -> Self {
+        Self { update: Arc::new(update), ..self }
+    }
+
+    /// Opens the database with everything that belongs into it.
+    pub async fn open(&self, pool: PgPool) -> Result<Home> {
+        let home = Home::open(pool, self, &self.live, self.to).await?;
+        (self.update)(home.clone()).await.map_err(HomeError::Feature)?;
+        Ok(home)
     }
 
     fn prefix(&self) -> String {
@@ -91,9 +141,10 @@ impl RestorePoints {
     /// Removes what an interrupted copy or restore left behind. Call once at start, before the database is used.
     pub async fn clean_up(&self) -> Result<()> {
         let mut admin = self.connect().await?;
+        run(&mut admin, LIST.into()).await?;
         let unfinished: Vec<String> = sqlx::query_scalar(
             "select datname::text from pg_database
-             where datname = $1 or (starts_with(datname, $2) and shobj_description(oid, 'pg_database') is null)",
+             where datname = $1 or (starts_with(datname, $2) and datname not in (select copy from restore_points))",
         )
         .bind(self.staging_name())
         .bind(self.prefix())
@@ -114,9 +165,9 @@ impl RestorePoints {
 
     async fn read(&self, admin: &mut PgConnection) -> Result<Vec<(RestorePoint, Facts)>> {
         let rows: Vec<(String, String, i64)> = sqlx::query_as(
-            "select substr(datname, length($1) + 1), shobj_description(oid, 'pg_database'), pg_database_size(oid)
-             from pg_database
-             where starts_with(datname, $1) and shobj_description(oid, 'pg_database') is not null",
+            "select substr(datname, length($1) + 1), facts::text, pg_database_size(oid)
+             from pg_database join restore_points on copy = datname
+             where starts_with(datname, $1)",
         )
         .bind(self.prefix())
         .fetch_all(admin)
@@ -191,7 +242,18 @@ impl RestorePoints {
     }
 
     /// Brings back an earlier version. The version it replaces becomes a restore point itself, which is returned.
+    ///
+    /// Goes on when whoever asked for it does not wait, because nobody can use the database halfway through. That also makes
+    /// it the hub that updates the tables, and not the one who asked.
     pub async fn restore(&self, id: Uuid) -> Result<RestorePoint> {
+        let this = self.clone();
+        match tokio::spawn(async move { this.swap_in(id).await }).await {
+            Ok(replaced) => replaced,
+            Err(error) => std::panic::resume_unwind(error.into_panic()),
+        }
+    }
+
+    async fn swap_in(&self, id: Uuid) -> Result<RestorePoint> {
         let mut admin = self.connect().await?;
         let source = self.copy_name(id);
         let points = self.read(&mut admin).await?;
@@ -205,6 +267,11 @@ impl RestorePoints {
         let staging = self.staging_name();
         drop_database(&mut admin, &staging).await?;
         self.copy(&mut admin, &source, &staging).await?;
+        if let Err(error) = self.bring_up_to_date(&mut admin, &staging).await {
+            tracing::error!("A restore point cannot be updated: {error}");
+            drop_database(&mut admin, &staging).await?;
+            return Err(HomeError::OldRestorePoint);
+        }
 
         let facts = Facts {
             label,
@@ -223,12 +290,30 @@ impl RestorePoints {
         points.into_iter().map(|(point, _)| point).find(|p| p.id == replaced).ok_or(HomeError::NoSuchRestorePoint)
     }
 
+    /// Does with a copy what happens to the database itself when the hub starts. So nobody meets tables that this version
+    /// does not know, and an update that fails harms nothing.
+    async fn bring_up_to_date(&self, admin: &mut PgConnection, copy: &str) -> Result<()> {
+        run(admin, format!("alter database {} owner to {}", quote_name(copy), quote_name(&self.role))).await?;
+        allow_connections(admin, copy, true).await?;
+        // The database itself is still in use, with the same role. This is as many as that leaves free.
+        let database = Database { name: copy, role: &self.role, password: &self.password, max_connections: 8 };
+        let pool = database.pool(&self.admin);
+        // The apps look again once it is in its place.
+        let points = Self { in_use: Arc::default(), live: Live::default(), ..self.clone() };
+        let updated = points.open(pool.clone()).await.map(drop);
+        // Whatever still runs in there is of no use to anybody.
+        let _ = tokio::time::timeout(PATIENCE, pool.close()).await;
+        allow_connections(admin, copy, false).await?;
+        disconnect_everyone(admin, copy).await?;
+        updated
+    }
+
     pub async fn delete(&self, id: Uuid) -> Result<()> {
         let mut admin = self.connect().await?;
         if !self.read(&mut admin).await?.iter().any(|(point, _)| point.id == id) {
             return Err(HomeError::NoSuchRestorePoint);
         }
-        drop_database(&mut admin, &self.copy_name(id)).await?;
+        drop_copy(&mut admin, &self.copy_name(id)).await?;
         self.live.tell(self.to, RESTORE_POINTS);
         Ok(())
     }
@@ -280,7 +365,7 @@ impl RestorePoints {
             (RestorePointReason::BeforeAiChange, KEEP_BEFORE_AI_CHANGE),
         ] {
             for (point, _) in points.iter().filter(|(point, _)| point.reason == reason).skip(keep) {
-                drop_database(admin, &self.copy_name(point.id)).await?;
+                drop_copy(admin, &self.copy_name(point.id)).await?;
             }
         }
         Ok(())
@@ -306,7 +391,19 @@ async fn run(admin: &mut PgConnection, statement: String) -> Result<()> {
 
 async fn describe(admin: &mut PgConnection, database: &str, facts: &Facts) -> Result<()> {
     let facts = serde_json::to_string(facts).map_err(|e| sqlx::Error::Encode(e.into()))?;
-    run(admin, format!("comment on database {} is {}", quote_name(database), quote_text(&facts))).await
+    sqlx::query("insert into restore_points (copy, facts) values ($1, $2::jsonb)")
+        .bind(database)
+        .bind(facts)
+        .execute(admin)
+        .await?;
+    Ok(())
+}
+
+/// Deletes a restore point, and what it was called.
+async fn drop_copy(admin: &mut PgConnection, copy: &str) -> Result<()> {
+    drop_database(admin, copy).await?;
+    sqlx::query("delete from restore_points where copy = $1").bind(copy).execute(admin).await?;
+    Ok(())
 }
 
 async fn allow_connections(admin: &mut PgConnection, database: &str, allow: bool) -> Result<()> {

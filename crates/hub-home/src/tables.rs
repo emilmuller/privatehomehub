@@ -1,6 +1,6 @@
 use std::{collections::HashSet, iter::Peekable};
 
-use sqlx::{AssertSqlSafe, migrate::Migrator};
+use sqlx::migrate::Migrator;
 use tokio::sync::{Mutex, MutexGuard};
 
 use crate::{Home, Part, Result};
@@ -44,17 +44,7 @@ impl Tables {
 
     async fn are_there(&self, home: &Home) -> Result<bool> {
         let mut connection = home.connection().await?;
-        let is_known: bool = sqlx::query_scalar("select to_regclass($1) is not null")
-            .bind(self.list)
-            .fetch_one(&mut *connection)
-            .await?;
-        if !is_known {
-            return Ok(false);
-        }
-        // Each of them, because parts of a feature that grow at the same time can get theirs out of order.
-        let done = format!("select version from {} where success", self.list);
-        let done: Vec<i64> = sqlx::query_scalar(AssertSqlSafe(done)).fetch_all(&mut *connection).await?;
-        Ok((self.migrations)().iter().all(|migration| done.contains(&migration.version)))
+        Ok(hub_migrations::is_done(&(self.migrations)(), self.list, &mut connection).await?)
     }
 }
 

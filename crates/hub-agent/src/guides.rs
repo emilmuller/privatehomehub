@@ -14,6 +14,7 @@ pub enum Guide {
     Making,
     Coding,
     Wiki,
+    Parts,
     Designing,
     Programming,
 }
@@ -29,6 +30,7 @@ impl Guide {
             Self::Making => "How you work with files",
             Self::Coding => "How you make websites and programs",
             Self::Wiki => "How you keep what you know",
+            Self::Parts => "Everything that show and the screens know",
             Self::Designing => "How you design",
             Self::Programming => "How you write programs for their devices",
         }
@@ -43,6 +45,7 @@ impl Guide {
             Self::Making => MAKING,
             Self::Coding => CODING,
             Self::Wiki => WIKI,
+            Self::Parts => hub_screens::PARTS,
             Self::Designing => hub_screens::DESIGNING,
             Self::Programming => hub_screens::PROGRAMMING,
         };
@@ -82,7 +85,7 @@ different, move it, and remember how they want such things from then on. If they
 many can see it, tell {person} and offer to move it.";
 
 const BUILDING: &str = "\
-Look first whether a tool, an action of the app or a screen does it already. If not, build it, and then do with it what \
+Look first whether a tool, an action of the app or a screen does it already, or source_code whether the app does. If not, build it, and then do with it what \
 they asked for:
 - something to look at or keep track of: a screen,
 - a detail that is missing on events or people, or something beside a page: an addition,

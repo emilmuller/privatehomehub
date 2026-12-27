@@ -190,6 +190,37 @@ pub struct Recording {
     tables: Vec<String>,
 }
 
+/// A table that a transaction has made, for telling people about it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewTable {
+    pub name: String,
+    /// What it is for, if whoever made it has written that down.
+    pub about: Option<String>,
+    /// The first rows in it, as if somebody had added them one by one.
+    pub rows: Vec<Change>,
+    /// How many there are.
+    pub how_many: usize,
+}
+
+/// Looks into tables that this transaction has made, such as [`Recorded::tables`]. Of each, it takes at most so many rows.
+pub async fn new_tables(tx: &mut PgConnection, names: &[String], most: usize) -> sqlx::Result<Vec<NewTable>> {
+    let mut all = Vec::new();
+    for name in names {
+        let (quoted, about): (String, Option<String>) =
+            sqlx::query_as("select quote_ident($1), obj_description(quote_ident($1)::regclass, 'pg_class')")
+                .bind(name)
+                .fetch_one(&mut *tx)
+                .await?;
+        let how_many: i64 =
+            sqlx::query_scalar(AssertSqlSafe(format!("select count(*) from {quoted}"))).fetch_one(&mut *tx).await?;
+        let rows = format!("select to_jsonb(one)::text from {quoted} one limit $1");
+        let rows: Vec<String> = sqlx::query_scalar(AssertSqlSafe(rows)).bind(most as i64).fetch_all(&mut *tx).await?;
+        let rows = rows.into_iter().map(|row| Change { table: name.clone(), was: None, became: Some(row) });
+        all.push(NewTable { name: name.clone(), about, rows: rows.collect(), how_many: how_many as usize });
+    }
+    Ok(all)
+}
+
 /// Whether these changes can be undone row by row. What changes the shape of the database cannot, except for new tables,
 /// and neither can programs, because nobody knows what they do.
 pub fn can_undo(statement: &str) -> bool {

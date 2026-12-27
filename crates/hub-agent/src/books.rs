@@ -696,7 +696,7 @@ async fn letters(from: impl PgExecutor<'_>, talk: Uuid) -> Result<Vec<Letter>> {
 impl Books {
     pub async fn open(database: &AccountDatabase<'_>) -> anyhow::Result<Self> {
         let pool = database.pool();
-        sqlx::migrate!().run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!(), &pool).await?;
         sqlx::raw_sql(hub_postgres::trash::TABLES).execute(&pool).await?;
         Ok(Self { pool })
     }
@@ -1470,6 +1470,17 @@ impl Books {
             .bind(place)
             .fetch_all(&self.pool)
             .await?;
+        Ok(kept.into_iter().collect())
+    }
+
+    /// What this program keeps in each of these places, if it does.
+    pub async fn kept_in(&self, places: &[&str], program: &str) -> Result<HashMap<String, String>> {
+        let kept: Vec<(String, String)> =
+            sqlx::query_as("select place, value from programs_keep where place = any($1) and program = $2")
+                .bind(places)
+                .bind(program)
+                .fetch_all(&self.pool)
+                .await?;
         Ok(kept.into_iter().collect())
     }
 

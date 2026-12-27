@@ -11,14 +11,14 @@ use common::{
 };
 use futures::{Stream, StreamExt};
 use hub_client::{
-    Hub as FoundHub, Session,
+    Error, Hub as FoundHub, Session,
     protocol::{
         Audience, ChangeFile, Changed, Chosen, Circle, Destination, HubLink, NewAlbum, NewFolder, NewPlace,
         ProblemCode, SavePlace,
         calendar::*,
         changes::Change,
         contacts::Contact,
-        homes::{ALBUMS, CALENDARS, FILES, SCREENS, THINGS},
+        homes::{ALBUMS, CALENDARS, CONTACTS, FILES, SCREENS, THINGS, WIKI},
         screens::{Doing, Look, Part, Touch},
         search::Find,
         wiki::{NewWikiMemo, SaveWikiPage},
@@ -629,4 +629,63 @@ async fn a_single_list_can_be_shared() {
     let anna = person(&anna).await.to_string();
     assert_eq!(refusal(emil.sharing(THINGS, &anna).await.unwrap_err()), ProblemCode::NotFound);
     assert_eq!(refusal(emil.show_to(THINGS, &anna, of).await.unwrap_err()), ProblemCode::NotFound);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_says_beforehand_what_it_would_refuse() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let [annas, leos] = [person(&anna).await, person(&leo).await];
+    let both = Audience::Circle(emil.choose_people(None, vec![annas]).await.unwrap().id);
+    let all_three = Audience::Circle(anna.choose_people(None, vec![person(&emil).await, leos]).await.unwrap().id);
+    let without_emil = Audience::Circle(anna.choose_people(None, vec![leos]).await.unwrap().id);
+
+    let folder = NewFolder { space: both, parent: None, name: "Party".into(), keep_out_of_photos: false };
+    let folder = emil.create_folder(&folder).await.unwrap().id;
+    let cake = upload(&emil, both, "cake.txt", b"Three eggs").await.id;
+    let into = Destination { space: both, parent: Some(folder) };
+    emil.change_file(cake, &ChangeFile { move_to: Some(into), ..ChangeFile::default() }).await.unwrap();
+    let album = emil.create_album(&NewAlbum { space: both, name: "Cakes".into() }).await.unwrap().id;
+    let photo = upload(&emil, both, "cake.png", &picture([200, 40, 40])).await.id;
+    emil.add_to_album(album, photo).await.unwrap();
+    let baker = Contact { audience: both, name: "Baker Olsen".into(), ..Contact::new() };
+    emil.save_contact(&baker).await.unwrap();
+    let page = SaveWikiPage {
+        of: both,
+        id: None,
+        folder: "Leo".into(),
+        name: "What Leo wants".into(),
+        about: "Ideas for presents".into(),
+        always: false,
+        applies_to: None,
+        private: false,
+        text: "A kite.".into(),
+        version: 0,
+        shown: vec![],
+        sources: vec![],
+    };
+    let page = emil.save_wiki_page(&page).await.unwrap().page.card.id;
+
+    for (area, item) in [(FILES, folder), (ALBUMS, album), (CONTACTS, baker.id), (WIKI, page)] {
+        let item = item.to_string();
+        let own = emil.sharing(area, &item).await.unwrap();
+        assert_eq!((own.can_move, own.why_stays), (true, None), "{area}: Emil added it");
+        let sharing = anna.sharing(area, &item).await.unwrap();
+        let why = sharing.why_stays.unwrap_or_else(|| panic!("{area}: Anna did not add it"));
+        assert!(sharing.can_move, "{area}: Leo could see it as well");
+        for fewer in [Audience::Private, without_emil] {
+            match anna.show_to(area, &item, fewer).await.unwrap_err() {
+                Error::Refused(problem) => assert_eq!((problem.code, &problem.title), (ProblemCode::Refused, &why)),
+                other => panic!("{area}: {other:?}"),
+            }
+        }
+        // With more people, nobody loses it.
+        anna.show_to(area, &item, all_three).await.unwrap_or_else(|error| panic!("{area}: {error:?}"));
+        assert_eq!(leo.sharing(area, &item).await.unwrap().audience, all_three);
+        anna.show_to(area, &item, Audience::Home).await.unwrap();
+        let sharing = anna.sharing(area, &item).await.unwrap();
+        assert!(!sharing.can_move && sharing.why_stays.is_some(), "{area}: everyone sees it already");
+        emil.show_to(area, &item, Audience::Private).await.unwrap();
+        assert_eq!(emil.sharing(area, &item).await.unwrap().why_stays, None, "{area}: there is nobody to hide it from");
+    }
 }

@@ -97,16 +97,23 @@ impl PrivateHomes {
 
     async fn prepare(&self, user: Uuid, database: &AccountDatabase<'_>) -> Result<PrivateHome> {
         let (its, admin) = database.with_admin();
-        let restore_points = RestorePoints::new(admin.clone(), its, &self.live, To::User(user));
-        restore_points.clean_up().await?;
-        let home = Home::open(database.pool(), &restore_points, &self.live, To::User(user)).await?;
         let audience = if self.circles.is_known(user) { Audience::Circle(user) } else { Audience::Private };
-        for furnish in self.furnish.iter() {
-            // The feature tries again when somebody uses it. Until then the rest of the database is still good.
-            if let Err(error) = furnish(home.clone(), audience).await {
-                tracing::error!("A private database is missing the tables of a feature: {error:#}");
-            }
-        }
+        let furnish = self.furnish.clone();
+        let restore_points =
+            RestorePoints::new(admin.clone(), its, &self.live, To::User(user)).with_update(move |home| {
+                let furnish = furnish.clone();
+                Box::pin(async move {
+                    for furnish in furnish.iter() {
+                        // The feature tries again when somebody uses it. Until then the rest of the database is still good.
+                        if let Err(error) = furnish(home.clone(), audience).await {
+                            tracing::error!("A private database is missing the tables of a feature: {error:#}");
+                        }
+                    }
+                    Ok(())
+                })
+            });
+        restore_points.clean_up().await?;
+        let home = restore_points.open(database.pool()).await?;
         Ok(PrivateHome { home, restore_points })
     }
 

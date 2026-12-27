@@ -410,14 +410,16 @@ impl Share {
                 .child(seen_by_icon(audience).size(px(16.)).text_color(style.colors.text_secondary))
                 .child(seen_by(audience, cx));
             let label = div().text_label(&style).child("Visible to");
-            return div().flex().flex_col().gap(px(5.)).child(label).child(line).into_any_element();
+            let why = sharing.why_stays.as_ref().map(|why| quiet(format!("{why}.").into()));
+            return div().flex().flex_col().gap(px(5.)).child(label).child(line).children(why).into_any_element();
         }
         let this = cx.weak_entity();
         let homes: Vec<Uuid> = match self.sharing.ready() {
             Some(sharing) => sharing.with.iter().map(|with| with.home).collect(),
             None => Vec::new(),
         };
-        let list = whom_list(now, &homes, cx, move |audience, window, cx| {
+        let why_stays = self.sharing.ready().and_then(|sharing| sharing.why_stays.clone());
+        let list = whom_list(now, &homes, why_stays, cx, move |audience, window, cx| {
             _ = this.update(cx, |this, cx| this.choose_people(audience, window, cx));
         });
         let words: Option<SharedString> = match now {

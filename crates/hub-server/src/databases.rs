@@ -34,7 +34,7 @@ pub struct Databases {
 }
 
 /// What every private database starts with. A feature that keeps private things adds itself here, and to
-/// [`Databases::prepare`] when it also keeps things for the family.
+/// [`furnish_family`] when it also keeps things for the family.
 fn features(family: &Home) -> Vec<Furnish> {
     let family = family.clone();
     vec![
@@ -56,6 +56,21 @@ fn features(family: &Home) -> Vec<Furnish> {
         Arc::new(|home, audience| Box::pin(hub_day::furnish(home, audience))),
         Arc::new(|home, _| Box::pin(async { Ok(hub_projects::furnish(home).await?) })),
     ]
+}
+
+/// The same for the database of the family. The hub does not start without them.
+async fn furnish_family(home: Home) -> anyhow::Result<()> {
+    home.ensure_assistant().await?;
+    hub_calendar::furnish(home.clone(), Audience::Home).await?;
+    hub_contacts::furnish(home.clone()).await?;
+    hub_facts::furnish(&home).await?;
+    hub_features::furnish(&home).await?;
+    hub_to_dos::furnish(home.clone()).await?;
+    if let Err(error) = hub_screens::move_in(&home, Audience::Home).await {
+        tracing::warn!(%error, "the home begins without the screens every home has");
+    }
+    hub_day::furnish(home.clone(), Audience::Home).await?;
+    Ok(hub_projects::furnish(home).await?)
 }
 
 /// Opens the databases of the parts, and creates those that are missing.
@@ -140,18 +155,10 @@ impl Databases {
         let password = secrets.database_password("home")?;
         let home = Database { name: "home", role: "hub_ai", password: &password, max_connections: 20 };
         home.ensure(&opener.administrator).await?;
-        let restore_points = RestorePoints::new(admin.clone(), &home, live, To::Everyone);
+        let restore_points = RestorePoints::new(admin.clone(), &home, live, To::Everyone)
+            .with_update(|home| Box::pin(furnish_family(home)));
         restore_points.clean_up().await?;
-        let home = Home::open(home.pool(admin), &restore_points, live, To::Everyone).await?;
-        home.ensure_assistant().await?;
-        hub_calendar::furnish(home.clone(), Audience::Home).await?;
-        hub_contacts::furnish(home.clone()).await?;
-        hub_facts::furnish(&home).await?;
-        hub_features::furnish(&home).await?;
-        hub_to_dos::furnish(home.clone()).await?;
-        hub_screens::furnish(&home).await?;
-        hub_day::furnish(home.clone(), Audience::Home).await?;
-        hub_projects::furnish(home.clone()).await?;
+        let home = restore_points.open(home.pool(admin)).await?;
 
         let passwords = secrets.clone();
         let accounts = AccountDatabases::new(admin.clone(), move |role| {
