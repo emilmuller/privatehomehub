@@ -286,7 +286,8 @@ async fn a_browser_gets_in_with_approval_on_another_device_and_not_for_long() {
     let notices = anna.notices().await.unwrap();
     let new = notices.iter().find(|notice| notice.title == "New sign-in: Chrome on Windows").unwrap();
     let Does::Touch(with) = new.presses[0].does.clone() else { panic!("{new:?}") };
-    assert!(page.notices().await.unwrap().iter().all(|notice| notice.id != new.id));
+    let on_the_page = [page.notices().await.unwrap(), page.day(true).await.unwrap().notices].concat();
+    assert!(on_the_page.iter().all(|notice| notice.id != new.id));
     assert_eq!(refusal(page.wave_off_notice(&new.id).await.unwrap_err()), ProblemCode::NotFound);
     anna.press_notice(&PressNotice { id: new.id.clone(), with: Some(with) }).await.unwrap();
     assert!(page.me().await.is_err());

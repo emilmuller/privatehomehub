@@ -46,7 +46,7 @@ fn is_for(notices: &Notices, me: &SignedIn, id: &str) -> Result<(), NoticeError>
 
 async fn all_notices(State(notices): State<Notices>, me: SignedIn, Query(here): Query<Here>) -> Reply<Vec<Notice>> {
     let mut all = notices.of(&here.asked(&me)?).await?;
-    all.retain(|notice| notices.is_for(&me, &notice.id));
+    notices.keep_for(&me, &mut all);
     Ok(Json(all))
 }
 

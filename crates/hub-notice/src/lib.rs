@@ -234,6 +234,11 @@ impl Notices {
         Store::open(self.private.open(user).await?.home).await
     }
 
+    /// Leaves out what is not for somebody on this device. Every route that answers with notices does this.
+    pub fn keep_for(&self, me: &SignedIn, notices: &mut Vec<Notice>) {
+        notices.retain(|notice| self.is_for(me, &notice.id));
+    }
+
     /// Whether this one is for somebody on this device.
     fn is_for(&self, me: &SignedIn, id: &str) -> bool {
         me.kind != DeviceKind::Browser || self.lookout_of(id).is_none_or(|lookout| lookout.speaks_in_browsers())
