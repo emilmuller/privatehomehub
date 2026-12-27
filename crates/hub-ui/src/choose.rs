@@ -151,7 +151,7 @@ impl Picked {
         self
     }
 
-    /// With the keys that do the same, such as `Ctrl+N`.
+    /// With the keys that do the same, such as `Ctrl+N`, or with whatever else tells it from others at the end of its line.
     pub fn keys(mut self, keys: impl Into<SharedString>) -> Self {
         self.keys = Some(keys.into());
         self

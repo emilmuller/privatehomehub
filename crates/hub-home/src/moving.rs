@@ -260,7 +260,10 @@ async fn choose(here: &mut PgConnection, what: &Moving<'_>, ties: &[Tie]) -> Res
         );
         sqlx::query(AssertSqlSafe(some)).bind(table).bind(value).execute(&mut *here).await.map_err(in_words)?;
     }
-    while !what.alone {
+    loop {
+        if what.alone {
+            break;
+        }
         let mut found = 0;
         for tie in ties {
             let (child, parent, on) = (quoted(&tie.child), quoted(&tie.parent), tie.on());
@@ -684,6 +687,8 @@ async fn forget(here: &mut PgConnection, what: &Moving<'_>, tables: &[String]) -
 /// This belongs into the transaction that does so, at the end of it. Otherwise it would be a change itself.
 pub async fn forget_about(here: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
     let names: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+    let forgotten = "insert into hub.forgotten (thing) select unnest($1::uuid[]) on conflict do nothing";
+    sqlx::query(forgotten).bind(ids).execute(&mut *here).await?;
     sqlx::query(
         "delete from hub.changes c
          where exists (select from jsonb_each_text(coalesce(c.became, c.was)) field where field.value = any($1))",
@@ -711,6 +716,15 @@ pub async fn forget_about(here: &mut PgConnection, ids: &[Uuid]) -> Result<()> {
         sqlx::query("select pg_notify('hub', $1)").bind(topic).execute(&mut *here).await?;
     }
     Ok(())
+}
+
+impl Home {
+    /// Which of these things were not only deleted, but are something that these people should not see any more, see
+    /// [`forget_about`].
+    pub async fn forgotten(&self, ids: &[Uuid]) -> Result<Vec<Uuid>> {
+        let forgotten = "select thing from hub.forgotten where thing = any($1)";
+        Ok(sqlx::query_scalar(forgotten).bind(ids).fetch_all(&mut *self.connection().await?).await?)
+    }
 }
 
 /// Where something stays that is about somebody who goes, only their name stays with it.

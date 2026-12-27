@@ -7,7 +7,7 @@ use gpui_kit::{
     AnyElement, App, Bounds, Context, Div, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
     RenderImage, ScrollEvent, SharedString, Size, Stateful, Window, canvas, div, point, px, size,
 };
-use hub_app::keep_clear;
+use hub_app::{Print, keep_clear};
 use hub_client::protocol::{PreviewSize, WallPhoto};
 use hub_ui::{
     ActiveStyle, OnGlass, StyledText, glass,
@@ -84,6 +84,7 @@ impl Viewer {
             .size_full()
             .overflow_hidden()
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &Print, _, cx| this.print(cx)))
             .on_key_down(cx.listener(Self::on_key))
             .cursor(self.zoom.cursor())
             .child(dark_room(self.lights(&places, cx), light))

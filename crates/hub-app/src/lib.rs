@@ -32,6 +32,7 @@
 //! - [`stay_on`] keeps the screen on, and the app open, while people only look or talk.
 //! - [`Reference::way`] opens anything that the search found or the wiki names, and [`open_thing`] what a notice or a task
 //!   is about.
+//! - [`AttachmentsOf`] knows what is attached to something, and what it is attached to.
 //! - [`open`] shows a file in the program somebody likes to use for it.
 //! - [`PlaceSearch`] is a field for a place on the map, and [`SavedPlaces`] offers those that people saved there.
 //! - [`ModelPicker`] says which model the assistant uses at a place, and lets people choose another one. It belongs wherever
@@ -45,6 +46,7 @@ mod ai_sees;
 mod arranged;
 #[cfg_attr(target_family = "wasm", path = "ask_files_in_browser.rs")]
 mod ask_files;
+mod attachments;
 mod audience;
 #[cfg_attr(target_family = "wasm", path = "awake_in_browser.rs")]
 mod awake;
@@ -79,10 +81,11 @@ mod on_desktop;
 mod online;
 pub mod open;
 mod own;
-mod password_meter;
 pub mod passkeys;
+mod password_meter;
 mod people_and_groups;
 mod place_search;
+mod print;
 mod reference;
 mod relation;
 mod saved_places;
@@ -107,6 +110,7 @@ pub use ai_news::on_ai_news;
 pub use ai_sees::{AiSeesRows, AskAiSees};
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders, ask_where_to};
+pub use attachments::AttachmentsOf;
 pub use audience::{
     Circles, audiences, faces, name_of_chosen, named_group, seen_by, seen_by_icon, seen_by_means, seen_by_members,
     seen_by_picture, seen_by_whom, things_for, who_can_see, who_can_see_and_change,
@@ -157,6 +161,7 @@ pub use own::{copies_of, folder_of, forget_account, own_folder};
 pub use password_meter::password_meter;
 pub use people_and_groups::choose_people_and_groups;
 pub use place_search::{PlacePicked, PlaceSearch};
+pub use print::{Print, print, print_when};
 pub use reference::{Go, Opens, Reference, Spot, Ways, icon_of_kind, open_thing, open_thing_from_afar};
 pub use relation::{Entered, Relation, ask_relation};
 pub use saved_places::{PLACE_TOPICS, SavedPicked, SavedPlaces, icon_of, says_nothing};
@@ -164,7 +169,8 @@ pub use search_field::{OpenSearch, SEARCH_ADD_ASK, search_field};
 pub use section::{
     AI_MODELS, ASSISTANT_MAY, BRING, Badges, CONNECTIONS, Create, Destination, Find, Goal, Hit, INVITE, MODELS_BY_TASK,
     OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Seen, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,
-    go_to_screen, go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
+    go_to_screen, go_to_screen_called, go_to_screen_called_and, invite, offer_access, on_badges, set_badge, set_badges,
+    when_badges,
 };
 pub use send::{SendFiles, can_send_files, send_files};
 pub use share::{ToShare, hide_shared, share};
@@ -172,7 +178,8 @@ pub use standing::{Standing, StandingKind, StandingState, Standings, ThereFor, o
 pub use takes::Taker;
 pub use taskbar::{OPEN, QUIET, Quick, app_id_of, fill_taskbar_menus, icon_path, keep_icons, when_icon_style};
 pub use to_dos::{
-    TaskEntered, TaskForm, TasksOf, add_to_do, add_to_do_button, color_of_due, go_to_to_do, task_line, tick_task,
+    TO_DO, TaskEntered, TaskForm, TasksOf, add_to_do, add_to_do_button, color_of_due, go_to_to_do, new_task, task_line,
+    tick_task,
 };
 pub use told::Told;
 pub use undo::{

@@ -263,13 +263,17 @@ pub fn screen_of(calendar: &Calendar) -> Option<Uuid> {
     }
 }
 
-/// Whether one of them is filled by something that the AI made. That can show anything the hub knows, so nobody can say
-/// which changes matter to it.
+/// Whether one of them is filled by something that the AI made.
 pub fn shows_what_ai_made(calendars: &[Calendar]) -> bool {
-    calendars.iter().any(|calendar| match &calendar.details.content {
+    calendars.iter().any(is_made_by_ai)
+}
+
+/// That can show anything the hub knows, so nobody can say which changes matter to it. To-do is a program as well.
+pub fn is_made_by_ai(calendar: &Calendar) -> bool {
+    match &calendar.details.content {
         CalendarContent::Live { view } => view != "calendar_birthdays",
         _ => screen_of(calendar).is_some(),
-    })
+    }
 }
 
 #[cfg(test)]

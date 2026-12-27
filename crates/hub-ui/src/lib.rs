@@ -188,8 +188,8 @@ pub use on_photo::{OnPhoto, by_night, in_danger, in_message, main_row, on_glass,
 pub use order::{Branch, Order, branches, in_order};
 pub use outside::{Backdrop, BackdropPhoto, Place, Sky, Weather, expect_scene, set_scene};
 pub use page::{
-    CARD_EDGE, LineAbove, PAGE_EDGE, PAGE_WIDTH, empty_page, empty_page_with, heading, heading_with, intro, note_width,
-    offer, leads_to, page, page_column, row, row_icon, row_within, section, section_with, short_row, signed_section,
+    CARD_EDGE, LineAbove, PAGE_EDGE, PAGE_WIDTH, empty_page, empty_page_with, heading, heading_with, intro, leads_to,
+    note_width, offer, page, page_column, row, row_icon, row_within, section, section_with, short_row, signed_section,
 };
 pub use painting::Painting;
 pub use parts::{
@@ -207,7 +207,7 @@ pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene_preview::ScenePreview;
-pub use scroll::{Scrolls, place, scroll_to_place, with_bar};
+pub use scroll::{Scrolls, place, scroll_to_opened, scroll_to_place, with_bar};
 pub use settle::{Settles, Settling, settling};
 pub use shelf::{Shelf, Wide, shelf, stand};
 pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
@@ -226,7 +226,7 @@ pub use taskbar::{
     set_taskbar_group, set_taskbar_marks, set_taskbar_tasks,
 };
 pub use taskbar_field::{FieldDeed, FieldLook, TaskbarField};
-pub use tick::Tick;
+pub use tick::{CheckBox, Tick};
 pub use tools::Tools;
 pub use travel::{Travels, travels};
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
@@ -235,7 +235,7 @@ pub use window::{
     CAN_STAY_ON_TOP, TitleBar, WindowMenuArea, app_window_options, before_closing, buttons_without_maximize,
     come_back_to_front, floating_options, hide_from_captures, is_screen_taken, keep_on_top, left_of_window,
     let_others_come_to_front, mark_windows, never_take_keys, number_of, remove_system_shadow, screen_in_use,
-    see_through, set_title, take_clicks_in, unused_for, window_buttons, window_options,
+    see_through, set_size, set_title, take_clicks_in, unused_for, window_buttons, window_options,
 };
 pub use window_glass::{Transparency, can_see_through_windows, page_fill, remember_glass_in};
 pub use window_icon::{IconFile, IconPainter, keep_icon_file, set_window_emoji, set_window_face, set_window_icon};

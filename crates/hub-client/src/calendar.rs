@@ -152,6 +152,11 @@ impl Session {
         self.post(&here("/calendar/events"), event).await
     }
 
+    /// The same with something that is attached to it from the start.
+    pub async fn add_event_with(&self, event: &NewEvent) -> Result<Event, Error> {
+        self.post(&here("/calendar/events"), event).await
+    }
+
     /// Fails with [`ProblemCode::Conflict`](hub_protocol::ProblemCode::Conflict) if somebody else was faster.
     pub async fn change_event(&self, id: Uuid, edit: &EditEvent) -> Result<Event, Error> {
         self.put(&here(&format!("/calendar/events/{id}")), edit).await

@@ -1,16 +1,16 @@
 //! The tasks in one database, and where they came from.
 
-use hub_home::{Home, HomeConnection, Tables};
+use hub_home::{Home, HomeConnection, Tables, keep_all};
 use hub_protocol::{
     notices::{Thing, ThingKind},
-    to_dos::{ListKind, NewTask, Task},
+    to_dos::{ListKind, NewList, NewTask, Task},
 };
 use jiff::civil::Date;
 use jiff_sqlx::{Date as SqlDate, ToSqlx};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use uuid::Uuid;
 
-use crate::{Found, Result, State};
+use crate::{Found, Result, State, ToDoError};
 
 static TABLES: Tables = Tables::new(
     || sqlx::migrate!(),
@@ -75,6 +75,13 @@ pub struct List {
     pub id: Uuid,
     pub name: String,
     pub kind: ListKind,
+    pub is_for_packing: bool,
+    /// The page that shows it.
+    pub page: Option<Uuid>,
+    /// The names of what is or was on it, in lower case and the newest first, because people do and buy the same again.
+    pub names: Vec<String>,
+    /// Those that are not done yet.
+    pub open: Vec<String>,
 }
 
 /// A task with its list, and with everyone who has to do it.
@@ -87,7 +94,11 @@ pub struct Row {
 
 /// The word for it in the database, which is the one that apps use too.
 fn word(kind: ThingKind) -> String {
-    serde_json::to_value(kind).ok().and_then(|word| word.as_str().map(str::to_owned)).unwrap_or_default()
+    word_of(&kind)
+}
+
+fn word_of(value: &impl serde::Serialize) -> String {
+    serde_json::to_value(value).ok().and_then(|word| word.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
 impl Store {
@@ -144,25 +155,85 @@ impl Store {
         Ok(rows.into_iter().map(row).collect())
     }
 
-    /// What somebody can add to. A packing list is about one trip, so it is not among them.
+    pub async fn has_list(&self, list: Uuid) -> Result<bool> {
+        let is_there = "select exists (select from to_do_lists where id = $1)";
+        Ok(sqlx::query_scalar(is_there).bind(list).fetch_one(&mut *self.connection().await?).await?)
+    }
+
+    /// What somebody can add to. Nobody goes on packing for a trip of long ago.
     pub async fn lists(&self) -> Result<Vec<List>> {
-        let rows: Vec<(Uuid, String, bool)> = sqlx::query_as(
-            "select l.id, e.name, l.kind = 'shopping' from to_do_lists l join entities e using (id)
-             where l.kind in ('tasks', 'shopping') order by 3, e.created_at, l.id",
+        // The page is the one that works with these lists, whatever somebody calls it.
+        let page: Option<Uuid> = sqlx::query_scalar(
+            "select screen from (
+                 select distinct on (screen) screen, code, removed from screens where screen is not null order by screen, id desc
+             ) newest where not removed and code like '%to_do_lists%' order by screen limit 1",
+        )
+        .fetch_optional(&mut *self.connection().await?)
+        .await?;
+        let rows: Vec<(Uuid, String, String, Vec<String>, Vec<String>)> = sqlx::query_as(
+            "select l.id, e.name, l.kind, array(
+                 select lower(i.name) from to_dos i where i.list = l.id group by 1 order by max(i.created_at) desc limit 500
+             ), array(
+                 select lower(i.name) from to_dos i where i.list = l.id and i.done_at is null
+                 group by 1 order by max(i.created_at) desc limit 500
+             )
+             from to_do_lists l join entities e using (id)
+             where l.kind in ('tasks', 'shopping') or l.kind = 'packing' and e.created_at > now() - interval '1 year'
+             order by l.kind = 'packing', l.kind = 'shopping', e.created_at, l.id",
         )
         .fetch_all(&mut *self.connection().await?)
         .await?;
-        let list = |(id, name, is_shopping)| List {
+        let list = |(id, name, kind, names, open): (_, _, String, _, _)| List {
             id,
             name,
-            kind: if is_shopping { ListKind::Shopping } else { ListKind::Tasks },
+            kind: if kind == "shopping" { ListKind::Shopping } else { ListKind::Tasks },
+            is_for_packing: kind == "packing",
+            page,
+            names,
+            open,
         };
         Ok(rows.into_iter().map(list).collect())
     }
 
-    /// Puts it on this list, or on the first one, and makes one if there is none. `origin` is only for what everyone who
-    /// sees this database may know.
-    pub async fn add(&self, id: Uuid, new: &NewTask, origin: Option<&Origin<'_>>) -> Result<()> {
+    /// The day they leave and the day they come back.
+    pub async fn trip(&self, event: Uuid) -> Result<Option<(Date, Date)>> {
+        let days: Option<(SqlDate, SqlDate)> =
+            sqlx::query_as("select starts::date, ends::date from events where id = $1")
+                .bind(event)
+                .fetch_optional(&mut *self.connection().await?)
+                .await?;
+        Ok(days.map(|(starts, ends)| (starts.to_jiff(), ends.to_jiff())))
+    }
+
+    /// Makes a list with everything on it, or nothing at all.
+    pub async fn make(&self, new: &NewList) -> Result<Uuid> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        let has_one = "select exists (select from to_do_lists where event = $1)";
+        if sqlx::query_scalar(has_one).bind(new.event).fetch_one(&mut *tx).await? {
+            return Err(ToDoError::Invalid("This trip has a packing list already, so add to that one"));
+        }
+        let id = sqlx::query_scalar(
+            "with made as (insert into entities (kind, name) values ('list', $1) returning id)
+             insert into to_do_lists (id, kind, event, starts, ends) select id, $2, $3, $4, $5 from made returning id",
+        )
+        .bind(new.name.trim())
+        .bind(word_of(&new.kind))
+        .bind(new.event)
+        .bind(new.starts.map(|day| day.to_sqlx()))
+        .bind(new.ends.map(|day| day.to_sqlx()))
+        .fetch_one(&mut *tx)
+        .await?;
+        for task in &new.tasks {
+            put(&mut tx, Uuid::now_v7(), id, task).await?;
+        }
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// Puts it on this list, or on the first one, and makes one if there is none. What was bought before is needed again.
+    /// `origin` is only for what everyone who sees this database may know.
+    pub async fn add(&self, id: Uuid, new: &NewTask, origin: Option<&Origin<'_>>) -> Result<Uuid> {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
         let list = match new.list {
@@ -180,23 +251,12 @@ impl Store {
                 .await?
             }
         };
-        sqlx::query(
-            "insert into to_dos (id, list, name, due, notes, who)
-             values ($1, $2, $3, $4, $5, (select id from people where id = $6)) on conflict (id) do nothing",
-        )
-        .bind(id)
-        .bind(list)
-        .bind(&new.name)
-        .bind(new.due.map(|due| due.to_sqlx()))
-        .bind(&new.notes)
-        .bind(new.who)
-        .execute(&mut *tx)
-        .await?;
+        put(&mut tx, id, list, new).await?;
         if let Some(origin) = origin {
             note(&mut tx, id, origin).await?;
         }
         tx.commit().await?;
-        Ok(())
+        Ok(id)
     }
 
     pub async fn change(&self, id: Uuid, task: &Task) -> Result<()> {
@@ -342,7 +402,12 @@ impl Store {
     /// Nobody can open this any more. What came from it stays on its list.
     pub async fn lose(&self, thing: &Thing) -> Result<()> {
         let ids: Vec<Uuid> = self.from(thing).await?.into_iter().map(|(id, ..)| id).collect();
-        self.forget(&ids).await
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        // Whoever brings it back wants to get there from the tasks again.
+        keep_all(&mut tx).await?;
+        sqlx::query("delete from to_do_sources where id = any($1)").bind(ids).execute(&mut *tx).await?;
+        Ok(tx.commit().await?)
     }
 
     pub async fn mistakes(&self) -> Result<Vec<String>> {
@@ -355,6 +420,65 @@ impl Store {
         .fetch_all(&mut *self.connection().await?)
         .await?)
     }
+}
+
+/// Puts it on the list. What was bought before is needed again.
+async fn put(connection: &mut PgConnection, id: Uuid, list: Uuid, new: &NewTask) -> Result<()> {
+    let known: Option<bool> = sqlx::query_scalar(
+        "select bool_or(i.done_at is null) from to_dos i join to_do_lists l on l.id = i.list
+         where l.id = $1 and l.kind = 'shopping' and lower(i.name) = lower($2)",
+    )
+    .bind(list)
+    .bind(&new.name)
+    .fetch_one(&mut *connection)
+    .await?;
+    match known {
+        Some(true) => return Err(ToDoError::Invalid("This is already on the list")),
+        Some(false) => {
+            let bought = "delete from to_dos where list = $1 and lower(name) = lower($2)";
+            sqlx::query(bought).bind(list).bind(&new.name).execute(&mut *connection).await?;
+        }
+        None => {}
+    }
+    // Whoever plans something for a day of a trip that is known already means that day, such as cleaning the cabin.
+    let knows_trips: bool =
+        sqlx::query_scalar("select to_regclass('absences') is not null").fetch_one(&mut *connection).await?;
+    let is_on_a_trip = match new.due.filter(|_| knows_trips && new.repeat.is_none()) {
+        Some(due) => {
+            sqlx::query_scalar("select exists (select from absences where counts and starts_on <= $1 and back_on > $1)")
+                .bind(due.to_sqlx())
+                .fetch_one(&mut *connection)
+                .await?
+        }
+        None => false,
+    };
+    // Something that repeats gets its first day from the page, which also knows whose turn it is.
+    sqlx::query(
+        "insert into to_dos (id, list, name, due, notes, who, time, repeat, people, turns, by_hand)
+         select $1, $2, $3, $4, $5,
+             case when cardinality(chosen.people) < 2 or $8::jsonb is not null and $10::text <> 'together'
+                 then coalesce((select id from people where id = $6 and at_home), chosen.people[1]) end,
+             $7, $8, case when cardinality(chosen.people) > 1 then chosen.people end, $10, $11
+         from (select array(
+             select id from people join unnest($9::uuid[]) with ordinality as wanted (id, place) using (id)
+             where at_home order by place
+         ) as people) chosen
+         on conflict (id) do nothing",
+    )
+    .bind(id)
+    .bind(list)
+    .bind(&new.name)
+    .bind(new.due.map(|due| due.to_sqlx()))
+    .bind(&new.notes)
+    .bind(new.who)
+    .bind(new.time.map(|time| time.to_sqlx()))
+    .bind(new.repeat.as_ref().map(sqlx::types::Json))
+    .bind(&new.people)
+    .bind(word_of(&new.turns.unwrap_or_default()))
+    .bind(is_on_a_trip)
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
 }
 
 async fn note(connection: &mut PgConnection, id: Uuid, origin: &Origin<'_>) -> Result<()> {

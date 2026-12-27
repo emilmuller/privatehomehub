@@ -159,3 +159,6 @@ default mail app | Default apps
 weather in fahrenheit | Weather
 time zone | World clock
 recipe | New page, Wiki
+new document | New text file, Upload files
+write a letter | New text file, New email
+new note | New note

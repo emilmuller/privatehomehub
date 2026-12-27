@@ -274,6 +274,9 @@ struct Saved {
     place: Option<Place>,
     #[serde(default)]
     on_top: bool,
+    /// Which tabs have the page of a whole section, such as Files, and not only what it shows there, such as a folder.
+    #[serde(default)]
+    whole: Vec<usize>,
 }
 
 /// Windows that somebody wants to have open together, such as in the morning.
@@ -975,8 +978,11 @@ impl Opening {
     /// One that somebody had open before.
     fn saved(saved: &Saved, cx: &mut App) -> Option<Self> {
         // What has become a part of something else by now is there already, wherever that is open.
-        let things: Vec<_> =
-            saved.tabs.iter().filter_map(|key| thing(key, cx).filter(|thing| thing.key == *key)).collect();
+        let make = |(at, key): (usize, &String)| {
+            let thing = thing(key, cx).filter(|thing| thing.key == *key)?;
+            Some(if saved.whole.contains(&at) { thing.whole() } else { thing })
+        };
+        let things: Vec<_> = saved.tabs.iter().enumerate().filter_map(make).collect();
         let first = things.first()?;
         let place = saved.place.and_then(|place| place.bounds(cx)).unwrap_or_else(|| place_for(first, cx));
         Self::new(things, saved.active, place, saved.on_top, cx)
@@ -1279,8 +1285,9 @@ pub fn open_window_set(name: &str, cx: &mut App) {
         .windows
         .iter()
         .map(|saved| {
-            let is_whole = |key: &str, cx: &mut App| thing(key, cx).is_some_and(|thing| thing.whole);
-            saved.tabs.iter().map(|key| same_as(key, is_whole(key, cx))).collect()
+            let mut is_whole =
+                |at, key: &str| saved.whole.contains(&at) || thing(key, cx).is_some_and(|thing| thing.whole);
+            saved.tabs.iter().enumerate().map(|(at, key)| same_as(key, is_whole(at, key))).collect()
         })
         .collect();
     let same: Vec<_> = cx
@@ -1501,7 +1508,8 @@ impl HubWindow {
 
     fn saved(&self) -> Saved {
         let tabs = self.tabs.iter().map(|tab| tab.key.to_string()).collect();
-        Saved { tabs, active: self.active, place: self.place, on_top: self.on_top }
+        let whole = (0..self.tabs.len()).filter(|at| self.tabs[*at].made.whole).collect();
+        Saved { tabs, active: self.active, place: self.place, on_top: self.on_top, whole }
     }
 
     /// Has the page draw the tabs as they are now. As on a Mac, a single one isn't shown.
@@ -1528,6 +1536,8 @@ impl HubWindow {
         // As programs do it: what is open, and then in what.
         let Tab { key, title, .. } = self.shown();
         let title = match thing(section_of(key), cx).filter(|whole| whole.title != *title) {
+            // What it is called may not be known yet.
+            Some(whole) if title.is_empty() => whole.title.to_string(),
             Some(whole) => format!("{title} - {}", whole.title),
             None => title.to_string(),
         };
@@ -1678,7 +1688,9 @@ impl HubWindow {
             window.remove_window();
             return;
         }
-        was_closed(Saved { tabs: vec![self.tabs[at].key.to_string()], active: 0, place: None, on_top: false }, cx);
+        let Tab { key, made, .. } = &self.tabs[at];
+        let whole = if made.whole { vec![0] } else { Vec::new() };
+        was_closed(Saved { tabs: vec![key.to_string()], active: 0, place: None, on_top: false, whole }, cx);
         self.remove(at, window, cx);
     }
 

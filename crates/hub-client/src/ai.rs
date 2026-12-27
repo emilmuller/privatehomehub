@@ -3,11 +3,12 @@ use hub_protocol::{
     RestorePoint,
     activity::ModelRequest,
     ai::{
-        AiEffort, AiEvent, AiInChat, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble,
-        AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChatStep, ChooseEffort,
-        ChooseForUse, ChooseLevel, ChooseModel, Content, Conversation, ConversationChange, ConversationDetails,
-        FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround, MyAiSpending, NewConversation,
-        NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Undone, Website,
+        AboutToWrite, AiEffort, AiEvent, AiInChat, AiMaySee, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus,
+        AiTrouble, AiUses, Answer, Autonomy, AutonomySettings, BeginSignIn, Begun, ChangeWebsite, ChatStep,
+        ChooseEffort, ChooseForUse, ChooseLevel, ChooseModel, Content, Conversation, ConversationChange,
+        ConversationDetails, FirstWords, Helper, HouseholdAutonomy, Ideas, InView, LetAiSee, LookedAround,
+        MyAiSpending, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule,
+        ScheduleChange, Undone, Website,
         browser::{BrowserNews, Glimpse, Hand, Unpack},
         handling::{Handled, Handling},
     },
@@ -16,7 +17,7 @@ use hub_protocol::{
     notices::Thing,
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{Look, Touch},
-    wiki::Topic,
+    wiki::{Topic, WikiMemo},
 };
 use jiff::Timestamp;
 use reqwest::Method;
@@ -255,9 +256,14 @@ impl Ai {
         self.with(Method::PATCH, &format!("/conversations/{id}"), change).await
     }
 
-    /// Undoing the change that comes back restores it.
-    pub async fn delete(&self, id: Uuid) -> Result<DeletedBy, Error> {
-        self.with(Method::DELETE, &format!("/conversations/{id}"), &()).await
+    /// What the wiki keeps from what somebody said there.
+    pub async fn memories(&self, id: Uuid) -> Result<Vec<WikiMemo>, Error> {
+        self.get(&format!("/conversations/{id}/memories")).await
+    }
+
+    /// `with_memories` also deletes what the wiki keeps from it. Undoing the change that comes back restores all of it.
+    pub async fn delete(&self, id: Uuid, with_memories: bool) -> Result<DeletedBy, Error> {
+        self.with(Method::DELETE, &format!("/conversations/{id}?with_memories={with_memories}"), &()).await
     }
 
     /// Writes to the AI. It interrupts what the AI is saying, unless the message says that it can wait.
@@ -269,6 +275,11 @@ impl Ai {
         let content = vec![Content::Text { text: text.into() }];
         let time_zone = Some(time_zone());
         self.send(conversation, &NewMessage { content, time_zone, ..Default::default() }).await
+    }
+
+    /// Lets a model that runs at home read what it needs for the next answer while someone is still writing.
+    pub async fn get_ready(&self, about: AboutToWrite) -> Result<(), Error> {
+        self.with(Method::PUT, "/ready", &about).await
     }
 
     /// Begins a new conversation with a message.

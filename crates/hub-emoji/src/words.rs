@@ -263,8 +263,8 @@ fn is_plain(emoji: &Emoji) -> bool {
 
 /// Small words that some emoji are found by, such as an egg that is fried "over easy". They say nothing about an event,
 /// and are the beginning of many words in other languages.
-const SMALL: [&str; 12] =
-    ["over", "under", "with", "from", "down", "into", "onto", "after", "before", "about", "that", "this"];
+const SMALL: [&str; 13] =
+    ["over", "under", "with", "from", "down", "into", "onto", "after", "before", "about", "that", "this", "empty"];
 
 /// How well a word stands for a text it is in, from 0 to 1.
 fn fits(text: &str, word: &str) -> f64 {
@@ -348,6 +348,15 @@ mod tests {
             ("Beekeeping", &["🐝"]),
             ("Fishing", &["🎣"]),
             ("Museum", &["🏛️", "🖼️"]),
+            ("Empty the dishwasher", &["🧽"]),
+            ("Water the plants", &["🌱"]),
+            ("Milk", &["🥛"]),
+            ("Cheese", &["🧀"]),
+            ("Ice cream", &["🍨"]),
+            ("Take out the bins", &["🗑️"]),
+            ("Vacuum the stairs", &["🧹"]),
+            ("Mow the lawn", &["🌱"]),
+            ("Change the sheets", &["🛏️"]),
             ("Sleepover", &["🛏️"]),
             ("Overnatting", &["🛏️"]),
             ("Undertegning", &[]),

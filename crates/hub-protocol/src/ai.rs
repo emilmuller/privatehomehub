@@ -463,6 +463,10 @@ pub struct AiProvider {
     /// Somebody signed in there instead, so that their subscription pays. Only for what they bring for themselves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<AiAccount>,
+    /// It is at home, but passes what it gets on to a service outside, as LiteLLM can. The hub knows by itself which models
+    /// Ollama runs in its cloud.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub passes_on: bool,
 }
 
 /// An account with a provider that has a subscription.
@@ -979,6 +983,15 @@ pub enum Freedom {
 pub struct NewConversation {
     pub title: Option<String>,
     pub model: Option<String>,
+    pub project: Option<Uuid>,
+}
+
+/// Someone begins to write, in this conversation or in a new one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AboutToWrite {
+    pub conversation: Option<Uuid>,
+    /// Where a new one belongs.
     pub project: Option<Uuid>,
 }
 

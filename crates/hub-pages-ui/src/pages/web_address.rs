@@ -26,11 +26,13 @@ pub fn web_address(setup: &WebAddressSetup, cx: &App) -> impl IntoElement + use<
     let address = setup.address.as_deref().map(plain);
     let (words, action, is_wrong) = match (&setup.state, address) {
         (AddressState::Works, Some(address)) => {
-            (format!("Browsers, meeting links and connected apps reach your home at {address}."), "Change", false)
+            (format!("Links you share, browsers and connected apps reach your home at {address}."), "Change", false)
         }
-        (AddressState::Off, _) => {
-            ("Needed for signing in with a browser, meeting links and connected apps.".into(), "Set up", false)
-        }
+        (AddressState::Off, _) => (
+            "Needed for links to albums and meetings, signing in with a browser, and connected apps.".into(),
+            "Set up",
+            false,
+        ),
         (AddressState::SignIn { .. } | AddressState::Approve { .. } | AddressState::Allow { .. }, _) => {
             ("Continue at Tailscale to finish the setup.".into(), "Continue", false)
         }
@@ -251,8 +253,8 @@ impl SettingUp {
 impl Render for SettingUp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let about = "With a web address, people in your home can sign in with a browser, and anyone you invite can join a \
-                     meeting with a link. The assistants and calendar programs you connect can use it as well.";
+        let about = "With a web address, you can send anyone a link to an album, a file or a meeting, and people in your \
+                     home can sign in with a browser. The assistants and calendar programs you connect can use it as well.";
         let setup = self.setup.ready().cloned();
         let is_choosing = self.changes || setup.as_ref().is_some_and(|setup| setup.from.is_none());
         let content = match &setup {

@@ -160,7 +160,7 @@ impl Page {
             ListKey::Open(_) => self.write(window, cx),
             ListKey::Rename(Row::Chat(id)) => self.rename(*id, window, cx),
             ListKey::Rename(Row::Project(id)) => self.rename_project(*id, window, cx),
-            ListKey::Delete(Row::Chat(id)) => self.assistant.update(cx, |assistant, cx| assistant.delete(*id, cx)),
+            ListKey::Delete(Row::Chat(id)) => self.delete(*id, window, cx),
             ListKey::Delete(Row::Project(id)) => self.delete_project(*id, window, cx),
             ListKey::Unfold(Row::Project(id)) => {
                 self.list.unfolded.insert(*id);
@@ -562,6 +562,10 @@ impl Page {
 
     // What people do with a chat
 
+    fn delete(&self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        self.assistant.update(cx, |assistant, cx| assistant.ask_to_delete(id, window, cx));
+    }
+
     pub(crate) fn chat_menu(&self, id: Uuid, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let assistant = self.assistant.read(cx);
         let Some(chat) = assistant.conversation(id).cloned() else { return };
@@ -600,7 +604,7 @@ impl Page {
                 Deed::Move => this.choose_project(id, projects.clone(), at, window, cx),
                 Deed::TakeOut => this.move_chat(id, None, cx),
                 Deed::Archive(archived) => this.archive(id, archived, cx),
-                Deed::Delete => this.assistant.update(cx, |assistant, cx| assistant.delete(id, cx)),
+                Deed::Delete => this.delete(id, window, cx),
             });
         };
         open_menu(at, options, on_pick, window, cx);

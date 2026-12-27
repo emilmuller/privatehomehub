@@ -19,6 +19,7 @@ use hub_app::{
     AccessChip, Account, AskHub, HomePeople, Loaded, Offer, OtherHomes, ToShare, ask_files, did_not_work, each,
     each_of, failure, gone, keep_in, online, open_address, picture_of_contact, seen_sign, share,
 };
+use hub_attachments_ui::AttachmentList;
 use hub_calendar_ui::{With, next_with};
 use hub_client::{
     Session,
@@ -116,6 +117,7 @@ struct Beside {
     photos: Entity<Shown>,
     belonging: Entity<Belonging>,
     details: Entity<Details>,
+    attachments: Entity<AttachmentList>,
 }
 
 impl ContactsPage {
@@ -566,7 +568,11 @@ impl ContactsPage {
             cx.observe(&photos, |_, _, cx| cx.notify()).detach();
             let belonging = cx.new(|cx| Belonging::new(contact.id, contact.is, window, cx));
             let details = cx.new(|cx| Details::new(contact.id, contact.name.clone(), cx));
-            self.with = Some(Beside { id: contact.id, events, photos, belonging, details });
+            let attachments = AttachmentList::for_group(Named::thing(contact.id), contact.audience, cx);
+            self.with = Some(Beside { id: contact.id, events, photos, belonging, details, attachments });
+        }
+        if let Some(with) = &self.with {
+            with.attachments.update(cx, |attachments, cx| attachments.is_for(contact.audience, cx));
         }
         let toolbar = match self.has_both {
             true => bare(),
@@ -672,6 +678,7 @@ impl ContactsPage {
         let sees = if let Some(words) = added_by { sees.note(words) } else { sees };
         // Most of them are in neither, so these come only with something in them.
         let details = self.with.as_ref().map(|with| with.details.clone());
+        let attachments = self.with.as_ref().map(|with| AttachmentList::group(&with.attachments, cx));
         let (events, photos) = match &self.with {
             Some(Beside { events, photos, .. }) => {
                 let shown = photos.clone();
@@ -695,6 +702,7 @@ impl ContactsPage {
             .children(belonging)
             .children(details)
             .children(wiki::pages(&contact.name, self.wiki.ready(), cx))
+            .children(attachments)
             .child(sees)
             .child(smooth("upcoming").in_gap(GAP).children(events))
             .child(smooth("photos").in_gap(GAP).children(photos))

@@ -21,6 +21,7 @@ hub-written.workspace = true
 imagesize = "0.15.0"
 imara-diff.workspace = true
 jiff.workspace = true
+markdown.workspace = true
 nucleo-matcher.workspace = true
 percent-encoding.workspace = true
 regex-lite.workspace = true
@@ -30,6 +31,9 @@ unicode-segmentation = "1.14.0"
 url.workspace = true
 uuid.workspace = true
 web-time.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
 
 [lints]
 workspace = true

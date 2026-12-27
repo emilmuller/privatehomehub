@@ -112,6 +112,7 @@ fn bar(
 /// The part of a page that somebody looks for by its name.
 struct Wanted {
     name: SharedString,
+    lights_up: bool,
     /// Since when a page shows it.
     since: Option<Instant>,
     /// Where it is, until the box around it has moved there.
@@ -139,7 +140,13 @@ const ABOVE: Pixels = px(12.);
 
 /// Scrolls to the [`place`] with this name as soon as a page shows it.
 pub fn scroll_to_place(name: impl Into<SharedString>, cx: &mut App) {
-    cx.set_global(Wanted { name: name.into(), since: None, top: None });
+    cx.set_global(Wanted { name: name.into(), lights_up: true, since: None, top: None });
+    cx.draw_changed();
+}
+
+/// The same for what somebody just opened there. They look at it already, so it does not light up.
+pub fn scroll_to_opened(name: impl Into<SharedString>, cx: &mut App) {
+    cx.set_global(Wanted { name: name.into(), lights_up: false, since: None, top: None });
     cx.draw_changed();
 }
 
@@ -153,7 +160,9 @@ pub fn place(name: SharedString) -> impl IntoElement {
             wanted.top = Some(bounds.top());
             if wanted.since.is_none() {
                 wanted.since = Some(Instant::now());
-                cx.set_global(Lit { name: name.clone(), since: Instant::now() });
+                if wanted.lights_up {
+                    cx.set_global(Lit { name: name.clone(), since: Instant::now() });
+                }
             }
         }
     };

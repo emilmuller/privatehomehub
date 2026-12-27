@@ -9,18 +9,19 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, ScrollAnchor, ScrollHandle, SharedString, Subscription, Window, div, px};
 use hub_app::{
-    AccessChip, Account, AskHub, Loaded, ToShare, audiences, every_minute, failure, on_change, seen_by_means,
-    seen_by_option, share, visible_to, words::shortened,
+    AccessChip, Account, AskHub, Loaded, ToShare, audiences, can_restore, every_minute, failure, on_change,
+    seen_by_means, seen_by_option, share, visible_to, words::shortened,
 };
 use hub_client::protocol::{
     Audience,
+    changes::DeletedBy,
     homes::WIKI,
     search::Named,
     wiki::{NewWikiMemo, SaidIn, WikiMemo},
 };
 use hub_ui::{
     ActiveStyle, Button, CARD_EDGE, Card, Choice, Field, Icon, Kind, LineAbove, Notice, PAGE_EDGE, Picked, Scrolls,
-    StyledText, Sure, Tone, Toolbar, in_order, intro, page_column, region, screen, smooth,
+    StyledText, Tone, Toolbar, in_order, intro, page_column, region, screen, smooth,
 };
 use hub_views::wiki::{memory, quote};
 use jiff::ZonedDateTime;
@@ -162,13 +163,14 @@ impl Memories {
     fn remove(&mut self, of: Audience, id: Uuid, cx: &mut Context<Self>) {
         self.gone.insert(id);
         let session = Account::session(cx);
-        cx.ask(async move { session.forget_wiki_memo(of, id).await }, move |this, answer, cx| {
+        cx.ask(async move { session.delete_wiki_memo(of, id).await }, move |this, answer, cx| {
             this.gone.remove(&id);
             match answer {
-                Ok(()) => {
+                Ok(DeletedBy { change }) => {
                     if let Loaded::Ready(memos) = &mut this.memos {
                         memos.retain(|memo| memo.id != id);
                     }
+                    can_restore("Memory deleted", change, cx);
                 }
                 Err(error) => this.trouble = Some(failure(&error, cx)),
             }
@@ -226,13 +228,10 @@ impl Memories {
             )
             .children(origin)
             .children(share)
-            .child(Button::icon_only(("remove", id.as_u64_pair().1), Icon::Delete, "Delete memory").on_click(
-                cx.listener(move |_, _, window, cx| {
-                    let words = "The assistant won't know this any more. You can't undo this.";
-                    let then = Sure::then(move |this: &mut Self, _, cx| this.remove(of, id, cx), window, cx);
-                    Sure::lose("Delete this memory?", words, "Delete", then, window, cx);
-                }),
-            ))
+            .child(
+                Button::icon_only(("remove", id.as_u64_pair().1), Icon::Delete, "Delete memory")
+                    .on_click(cx.listener(move |this, _, _, cx| this.remove(of, id, cx))),
+            )
             .into_any_element()
     }
 

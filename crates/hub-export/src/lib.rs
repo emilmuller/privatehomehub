@@ -4,6 +4,7 @@
 //! - `texts` are the calendars, the contacts, what was said with the assistant, and what it does by itself.
 //! - `data` are the tables: lists, projects, details about people, and whatever the assistant made.
 //! - `posts` are the posts, with what others said about them.
+//! - `attachments` say which of all these belong together.
 //! - `wiki` are the pages of the wiki, in a format that other programs and AI agents read.
 //! - `mail` is what somebody has set up for their email: labels, rules and templates.
 //! - `chats` are the messages. Only the app can read those, so all of this runs there and not on the hub.
@@ -15,6 +16,7 @@
 //!
 //! What is complete from an earlier try stays. So an export that was interrupted goes on where it was.
 
+mod attachments;
 mod chats;
 mod data;
 mod files;
@@ -114,6 +116,7 @@ pub async fn export(
     let mut known = export.about_files(files, &wanted.folder.join(&data)).await?;
     export.posts(&wanted.folder, &posts, &exact, &mut known).await?;
     export.write(exact.join(FILES), json(&known)?).await?;
+    export.attachments(&wanted.folder.join(&data), &exact, &known).await?;
     export.data(&wanted.folder.join(&data), &exact, &layout).await?;
     Ok(export.outcome)
 }

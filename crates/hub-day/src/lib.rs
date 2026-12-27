@@ -419,7 +419,14 @@ impl Days {
         let undo = Uuid::now_v7();
         // An invitation is for all of them, but somebody who takes a child only does so this time.
         let scope = if reply.is_none() { Scope::This } else { Scope::All };
-        let edit = EditEvent { version: known.version, scope, original, undo: Some(undo), details };
+        let edit = EditEvent {
+            version: known.version,
+            scope,
+            original,
+            undo: Some(undo),
+            details,
+            attachments: Default::default(),
+        };
         calendars.change_event(viewer, event, edit, &asked.zone).await?;
         let said = match reply {
             None => format!("You're taking part in {title}"),
@@ -438,7 +445,14 @@ impl Days {
         let said = format!("Saved who is going to {}", details.title);
         let undo = Uuid::now_v7();
         // Whoever goes on a journey that repeats does so each time.
-        let edit = EditEvent { version: known.version, scope: Scope::All, original: None, undo: Some(undo), details };
+        let edit = EditEvent {
+            version: known.version,
+            scope: Scope::All,
+            original: None,
+            undo: Some(undo),
+            details,
+            attachments: Default::default(),
+        };
         calendars.change_event(viewer, event, edit, &asked.zone).await?;
         Ok(Pressed { said: Some(said), back: Some(json!(undo)) })
     }

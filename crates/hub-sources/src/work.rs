@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use futures::{StreamExt, TryStreamExt, stream};
 use hub_files::{FilesError, Viewer};
-use hub_protocol::{Audience, History, NewUpload};
+use hub_protocol::{Audience, History, NewUpload, SameName};
 use serde_json::Value;
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -175,6 +175,7 @@ impl Sources {
             replaces: None,
             history: Some(history),
             unsorted: false,
+            same_name: SameName::Both,
         };
         let mut arrived = 0;
         let expected = content.size;

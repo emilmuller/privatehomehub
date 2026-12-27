@@ -1,5 +1,6 @@
 use hub_protocol::{
     Audience,
+    changes::DeletedBy,
     screens::{Look, Touch},
     tables::{RowOrigin, TableChange, TableChanged},
     wiki::{
@@ -10,7 +11,7 @@ use hub_protocol::{
 use reqwest::Method;
 use uuid::Uuid;
 
-use crate::{Error, Session, calendar::here, time_zone};
+use crate::{Error, Session, calendar::here, hub::read, time_zone};
 
 impl Session {
     /// All pages of the family's wiki and of this person's own.
@@ -128,9 +129,10 @@ impl Session {
         self.post("/wiki/memos", memo).await
     }
 
-    /// Everything goes that rests on it.
-    pub async fn forget_wiki_memo(&self, of: Audience, id: Uuid) -> Result<(), Error> {
-        self.gone(&format!("/wiki/{of}/memos/{id}")).await
+    /// Everything goes that rests on it. Undoing the change that comes back restores it.
+    pub async fn delete_wiki_memo(&self, of: Audience, id: Uuid) -> Result<DeletedBy, Error> {
+        let path = format!("/wiki/{of}/memos/{id}");
+        read(self.send(Method::DELETE, &path, |request| request).await?).await
     }
 
     /// What nobody knows yet.

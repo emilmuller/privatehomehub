@@ -18,7 +18,11 @@ const ADMIN: &str = "hub_admin";
 /// Windows could not be restored on a computer with Linux. This one is part of every PostgreSQL.
 const COMPRESSION: &str = "pglz";
 
+/// How often the hub looks whether PostgreSQL is still there.
+const LOOKS: Duration = Duration::from_secs(5);
+
 /// A running PostgreSQL that belongs to this hub.
+#[derive(Clone)]
 pub struct Engine {
     home: PathBuf,
     data: PathBuf,
@@ -72,6 +76,28 @@ impl Engine {
     /// one to need it.
     pub fn take_charge(&mut self) {
         self.stops = true;
+    }
+
+    /// Starts PostgreSQL again whenever it has ended by itself, for as long as this runs. A small device that has run out
+    /// of memory ends whatever takes the most of it, and without this, nothing would work until somebody restarts the hub.
+    pub async fn keep_running(self) {
+        loop {
+            tokio::time::sleep(LOOKS).await;
+            if TcpStream::connect((Ipv4Addr::LOCALHOST, self.admin.get_port())).await.is_ok() {
+                continue;
+            }
+            let begins_again = async {
+                if self.running_port().await?.is_none() {
+                    tracing::error!("PostgreSQL has ended by itself. It begins again");
+                    // Everybody who uses it knows its port, so its settings stay as they are.
+                    self.begin().await?;
+                }
+                anyhow::Ok(())
+            };
+            if let Err(error) = begins_again.await {
+                tracing::error!("PostgreSQL is gone: {error:#}");
+            }
+        }
     }
 
     /// Stops PostgreSQL if this process started it, or took charge of it.
@@ -159,6 +185,12 @@ impl Engine {
              password_encryption = 'scram-sha-256'\n"
         );
         fs::write(self.data.join("postgresql.conf"), config)?;
+        self.begin().await?;
+        self.stops = true;
+        Ok(port)
+    }
+
+    async fn begin(&self) -> anyhow::Result<()> {
         let log = self.data.with_extension("log");
         // Checked before starting: pg_ctl appends, and the log would otherwise grow for years.
         if fs::metadata(&log).is_ok_and(|file| file.len() > 10_000_000) {
@@ -167,9 +199,7 @@ impl Engine {
         let log_path = log.to_str().context("the data folder has an unusual name")?;
         self.pg_ctl(&["start", "--wait", "--timeout=120", "--log", log_path])
             .await
-            .with_context(|| format!("PostgreSQL did not start, see {log_path}"))?;
-        self.stops = true;
-        Ok(port)
+            .with_context(|| format!("PostgreSQL did not start, see {log_path}"))
     }
 
     /// The port of a PostgreSQL that is already running on our data.

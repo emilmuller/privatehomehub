@@ -29,15 +29,24 @@ use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
-    Account, AskHub, HomePeople, Loaded, can_undo, did_not_work, failure, go_to_screen_called, gone, online, seen_by,
-    seen_by_means,
+    Account, AskHub, HomePeople, Loaded, can_undo, did_not_work, failure, go_to_screen_called, go_to_screen_called_and,
+    gone, online, seen_by, seen_by_means,
 };
 
 const TOPICS: &[&str] = &["to_dos", "to_do_lists", "to_do_sources"];
 
+/// The page with all of them, which the assistant can change like any other that it made.
+pub const TO_DO: &str = "To-do";
+
 /// Shows all of them.
 pub fn go_to_to_do(cx: &mut App) {
-    go_to_screen_called("To-do".into(), cx);
+    go_to_screen_called(TO_DO.into(), cx);
+}
+
+/// Shows all of them, and asks there for a new one.
+pub fn new_task(cx: &mut App) {
+    let ask = |window: &mut Window, cx: &mut App| ask_for(NewTask::default(), "New task", window, cx);
+    go_to_screen_called_and(TO_DO.into(), ask, cx);
 }
 
 /// Everything about a new task. It belongs into a dialog or a card, which has the buttons.
@@ -165,13 +174,16 @@ fn name_of(list: &TaskList, cx: &App) -> String {
 
 /// Asks what somebody has to do because of a thing, and puts it on a list. `name` is what they probably mean.
 pub fn add_to_do(source: Source, name: impl Into<String>, window: &mut Window, cx: &mut App) {
-    let task = NewTask { name: name.into(), source: Some(source), ..NewTask::default() };
+    ask_for(NewTask { name: name.into(), source: Some(source), ..NewTask::default() }, "Add to To-do", window, cx);
+}
+
+fn ask_for(task: NewTask, title: &'static str, window: &mut Window, cx: &mut App) {
     let make = move |window: &mut Window, cx: &mut App| {
         let adding = cx.new(|cx| Adding::new(task, window, cx));
         let name = adding.read(cx).form.focus_handle(cx);
         Asked::focused(adding, name)
     };
-    open_dialog("Add to To-do", px(420.), make, window, cx);
+    open_dialog(title, px(420.), make, window, cx);
 }
 
 struct Adding {

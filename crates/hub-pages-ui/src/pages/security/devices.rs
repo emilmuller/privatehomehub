@@ -2,9 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Window, div, px};
 use hub_app::{Account, AskHub, Loaded, ask_to_sign_out, failure, rename_device_button, words::ago};
 use hub_client::protocol::{AWAY, Device, RemoteAccess};
-use hub_ui::{
-    Button, Card, Details, Icon, Kind, Notice, Sure, Tone, in_order, row, row_icon, section_with, smooth,
-};
+use hub_ui::{Button, Card, Details, Icon, Kind, Notice, Sure, Tone, in_order, row, row_icon, section_with, smooth};
 use uuid::Uuid;
 
 use super::browser::sign_in_on_browser;

@@ -65,7 +65,7 @@ pub struct Deed {
     pub name: &'static str,
     pub method: &'static str,
     /// Names in braces, and those after a question mark, are taken from what the AI gives. The ones in braces are ids, or
-    /// a plain word if they say so, as in `{area:word}`. `time_zone` is known.
+    /// a plain word if they say so, as in `{area:word}`. `time_zone` is known, and `packing=true` is always the same.
     pub path: &'static str,
     /// What it does and how to take it back, for the AI.
     pub about: &'static str,
@@ -293,7 +293,11 @@ pub const PARTS: [Part; 15] = [
         about: "single photos, how photos are organized, reading documents for the wiki, and the trash",
         names: &["photos", "photo_sources", "files"],
     },
-    Part { tool: "use_sharing", about: "what others see, at home and in other homes", names: &["share", "homes"] },
+    Part {
+        tool: "use_sharing",
+        about: "what others see, at home, in other homes and with a link",
+        names: &["share", "homes"],
+    },
     Part { tool: "use_places", about: "the weather and addresses", names: &["weather", "places"] },
     Part {
         tool: "use_history",
@@ -747,11 +751,11 @@ pub static DEEDS: &[Deed] = &[
     deed(
         "conversations.delete",
         "DELETE",
-        "/ai/conversations/{id}",
+        "/ai/conversations/{id}?with_memories",
         Mine,
-        "{ id }",
-        "Deletes a conversation of the person with the assistant. What was made in it stays. Undo it with changes.undo \
-         within 30 days.",
+        "{ id, with_memories?: boolean }",
+        "Deletes a conversation of the person with the assistant. What was made in it stays, and so does what you remember \
+         from it, unless with_memories is true. Undo it with changes.undo within 30 days.",
     ),
     deed(
         "websites.list",
@@ -1043,8 +1047,27 @@ pub static DEEDS: &[Deed] = &[
         "Whether the person wants to hear of a sort of notice at all. Only when they say so.",
     ),
     // To-dos. The tables behind the page To-do are also there for change_data.
-    deed("to_dos.lists", "GET", "/to-dos/lists", Looks, "", "The lists that the person can add to, and who can see each.")
-        .says_who(),
+    deed(
+        "to_dos.lists",
+        "GET",
+        "/to-dos/lists?packing=true",
+        Looks,
+        "",
+        "The lists that the person can add to, what is open on each, and who can see it.",
+    )
+    .says_who()
+    .shortened(lists),
+    deed(
+        "to_dos.make_list",
+        "POST",
+        "/to-dos/lists",
+        Shared,
+        "{ audience: \"home\" | \"private\" | names of the others, name: string, kind?: \"tasks\" | \"shopping\" | \"packing\", \
+         tasks?: (string | { name: string, due?, notes?, who? } as to_dos.add takes them)[], event?: id of the trip in the \
+         calendar, for a packing list, starts?: \"2027-01-14\", ends?: the days of a trip that is not in the calendar }",
+        "Makes a list with everything that is on it, for whatever they tick off. Undo it with changes.undo.",
+    )
+    .adds(),
     deed(
         "to_dos.list",
         "GET",
@@ -1124,7 +1147,14 @@ pub static DEEDS: &[Deed] = &[
         "Reads a letter again and proposes again what to add, such as when something was wrong the first time.",
     )
     .harmless(),
-    deed("letters.remove", "DELETE", "/papers/{id}", Final, "{ id }", "Its files go to the trash. What was added because of it stays."),
+    deed(
+        "letters.delete",
+        "DELETE",
+        "/papers/{id}",
+        Mine,
+        "{ id }",
+        "Deletes a letter with its files. What was added because of it stays. Undo it with changes.undo within 30 days.",
+    ),
     deed(
         "mail.mailboxes",
         "GET",
@@ -1786,8 +1816,8 @@ pub static DEEDS: &[Deed] = &[
         "/hub/web-address",
         Looks,
         "",
-        "The web address of the home, for signing in with a browser, for meeting links and for connected apps, and \
-         whether it works. Administrators set it up in Settings > Your home. Only for administrators.",
+        "The web address of the home, for links to albums, files and meetings, for signing in with a browser and for \
+         connected apps, and whether it works. Administrators set it up in Settings > Your home. Only for administrators.",
     ),
     deed(
         "hub.start_with_computer",
@@ -1944,7 +1974,7 @@ pub static DEEDS: &[Deed] = &[
         "/shares/{area:word}/{item}",
         Looks,
         "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\", item: string /* the id of a calendar, an album, a folder or file, or a screen */ }",
-        "Which homes see something, and what they can be allowed to do with it (`ways`).",
+        "Which homes see something, what they can be allowed to do with it (`ways`), and whether anyone can open it with a link.",
     ),
     deed(
         "homes.share",
@@ -1953,6 +1983,22 @@ pub static DEEDS: &[Deed] = &[
         Final,
         "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\", item: string /* the id of a calendar, an album, a folder or file, or a screen */, home: string, access: \"busy\" | \"read\" | \"edit\" }",
         "Lets another home see something, with everything that is added later, or changes what it may do. \"busy\" is for calendars and says only when there is something. \"edit\" lets everyone there change it too. Where photos were taken is never shared. A screen is shared with what it shows, but without events, photos, files and devices on it. homes.list knows the homes.",
+    ),
+    deed(
+        "share.create_link",
+        "PUT",
+        "/shares/{area:word}/{item}/link",
+        Final,
+        "{ area: \"photos\" | \"files\", item: string /* the id of an album, a folder or a file */, until: string | null /* such as 2026-08-01T00:00:00Z */ }",
+        "Makes a link that opens an album, a folder or a file in any browser, for people without an account. Everyone who gets the link can view and download all of it, also what is added later, but not where photos were taken. Says what the link is. If there is one already, it is that one, and only until when it works can be different. Give it to whoever asked for it as it is. homes.shared_with says whether there is a link.",
+    ),
+    deed(
+        "share.turn_off_link",
+        "DELETE",
+        "/shares/{area:word}/{item}/link",
+        Shared,
+        "{ area: \"photos\" | \"files\", item: string }",
+        "The link to something doesn't work any more. A new one is another link.",
     ),
     deed(
         "homes.stop_sharing",
@@ -2015,7 +2061,9 @@ impl Deed {
                 Some(name) => {
                     let given = input.remove(name).and_then(|given| given.as_str()?.trim().parse::<Uuid>().ok());
                     whole.push_str(
-                        &given.ok_or_else(|| format!("{} needs {name}, which is an id", self.name))?.to_string(),
+                        &given
+                            .ok_or_else(|| format!("{} needs {name}, which is an id and not a name", self.name))?
+                            .to_string(),
                     );
                 }
                 None => whole.push_str(part),
@@ -2023,6 +2071,10 @@ impl Deed {
         }
         let mut query = Vec::new();
         for name in asked.split('&').filter(|name| !name.is_empty()) {
+            if name.contains('=') {
+                query.push(name.to_owned());
+                continue;
+            }
             let given = if name == "time_zone" { Some(json!(time_zone)) } else { input.remove(name) };
             let given = given.and_then(|given| match given {
                 Value::Null => None,
@@ -2057,6 +2109,14 @@ fn mailboxes(mut all: Value) -> Value {
             mailbox["folders"].as_array().into_iter().flatten().map(|folder| folder["name"].clone()).collect();
         mailbox["folders"] = Value::Array(folders);
         mailbox["service"] = mailbox["service"]["name"].clone();
+    }
+    all
+}
+
+/// Without the words by which the app recognizes what belongs on a list.
+fn lists(mut all: Value) -> Value {
+    for list in all.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        list.retain(|name, _| !["words", "tasks", "page"].contains(&name.as_str()));
     }
     all
 }
@@ -2175,7 +2235,13 @@ mod tests {
                     }
                     let source = fs::read_to_string(&path).unwrap_or_default();
                     // What a test answers by itself, such as in place of a website, is none of it.
-                    let source = source.split("#[cfg(test)]").next().unwrap_or_default();
+                    let source = source
+                        .split(
+                            "#[cfg(test)]
+mod ",
+                        )
+                        .next()
+                        .unwrap_or_default();
                     // Everything about the AI is under one path, which the file itself says.
                     let within = if source.contains(".nest(\"/ai\", ") { "/ai" } else { "" };
                     for call in source.split(".route(").skip(1) {
@@ -2193,8 +2259,8 @@ mod tests {
         let start = call.trim_start();
         let start = start.strip_prefix("&format!(").unwrap_or(start);
         let Some((path, rest)) = start.strip_prefix('"').and_then(|start| start.split_once('"')) else { return vec![] };
-        // The page for the guests of a meeting is no part of what people do in the app.
-        if path.starts_with("{PATH}") {
+        // The pages for the guests of a meeting and for links are no part of what people do in the app.
+        if path.starts_with("{PATH}") || path.starts_with("{PAGE}") {
             return vec![];
         }
         let mut open = 1;
@@ -2291,7 +2357,7 @@ mod tests {
             .partition(|deed| deed.is_lasting());
         let names = |deeds: Vec<&Deed>| deeds.iter().map(|deed| deed.name).collect::<Vec<_>>();
         let lasting = names(lasting);
-        for name in ["people.invite", "homes.connect", "apps.change", "hub.switch_from_anywhere"] {
+        for name in ["people.invite", "homes.connect", "share.create_link", "apps.change", "hub.switch_from_anywhere"] {
             assert!(lasting.contains(&name), "{name}");
         }
         // They let nobody in. The hub keeps notices about sign-ins from the assistant.

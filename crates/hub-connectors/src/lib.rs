@@ -493,7 +493,9 @@ impl Connectors {
         let mut added = self.get(who, id)?;
         let is_for_all = change.name.is_some() || change.audience.is_some() || change.is_access_shared.is_some();
         if is_for_all && added.owner != who.user {
-            return Err(Error::Refused("Only the person who added a connector can change it for everyone who uses it".into()));
+            return Err(Error::Refused(
+                "Only the person who added a connector can change it for everyone who uses it".into(),
+            ));
         }
         let before = added.clone();
         if let Some(new) = &change.name {

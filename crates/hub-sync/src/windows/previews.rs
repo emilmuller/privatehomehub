@@ -17,6 +17,7 @@ use hub_client::{
     Error as HubError, Session, Source as Local,
     protocol::{FileKind, PreviewSize},
 };
+use hub_tasks::wait_here;
 use image::{DynamicImage, ImageFormat, RgbaImage};
 use parking_lot::Mutex;
 use tokio::{
@@ -224,18 +225,18 @@ impl Preview {
                 jpeg => jpeg.map(Ok),
             }
         };
-        let jpeg = match self.source.runtime.block_on(async { timeout(PATIENCE, ask).await }) {
-            Ok(Ok(Ok(jpeg))) => jpeg,
-            Ok(Ok(Err(true))) => {
+        let jpeg = match wait_here(&self.source.runtime, async { timeout(PATIENCE, ask).await }) {
+            Some(Ok(Ok(Ok(jpeg)))) => jpeg,
+            Some(Ok(Ok(Err(true)))) => {
                 self.source.wait_for(id, path.into());
                 return Err(WTS_E_EXTRACTIONPENDING.into());
             }
-            Ok(Ok(Err(false)) | Err(HubError::Refused(_))) => return Err(WTS_E_FAILEDEXTRACTION.into()),
-            Ok(Err(error)) => {
+            Some(Ok(Ok(Err(false)) | Err(HubError::Refused(_)))) => return Err(WTS_E_FAILEDEXTRACTION.into()),
+            Some(Ok(Err(error))) => {
                 tracing::debug!(%id, %error, "a preview does not arrive");
                 return Err(WTS_E_EXTRACTIONPENDING.into());
             }
-            Err(_) => return Err(WTS_E_EXTRACTIONPENDING.into()),
+            Some(Err(_)) | None => return Err(WTS_E_EXTRACTIONPENDING.into()),
         };
         image::load_from_memory_with_format(&jpeg, ImageFormat::Jpeg).map_err(|error| {
             tracing::debug!(%id, %error, "a preview makes no sense");

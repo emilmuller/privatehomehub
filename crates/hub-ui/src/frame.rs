@@ -248,7 +248,7 @@ const AROUND_NAME: Pixels = px(28.);
 /// Between a title and [how it goes on](Toolbar::goes_on).
 const GOES_ON: Pixels = px(7.);
 /// What is between the title, the tools and the buttons of the window.
-const AROUND_TOOLS: Pixels = px(18.);
+const AROUND_TOOLS: Pixels = px(26.);
 /// A toolbar with less room than this leaves its quieter words out where its title opens the list.
 const ROOM_FOR_ONE_LINE: f32 = 560.;
 /// A list that hangs under its name is a little wider than most are beside a page.
@@ -464,7 +464,9 @@ impl RenderOnce for Toolbar {
         let (height, tabs) = (cx.style().metrics.title_bar_height, tab_row(window, cx));
         // A list beside the page, or a window that somebody made narrow, leaves it less room than anybody can know before.
         let tools = InRoom::new(|room, window, cx| self.in_room(room, window, cx).into_any_element());
-        let bar = div().id("title-bar").relative().flex_none().w_full().h(height).child(drag_area()).child(tools);
+        let bar = div().id("title-bar").relative().flex_none().w_full().h(height);
+        // The page goes on behind it when somebody scrolls, and a press between the tools is not for what lies there.
+        let bar = bar.block_mouse_except_scroll().child(drag_area()).child(tools);
         div().flex().flex_col().flex_none().w_full().child(bar).children(tabs)
     }
 }
@@ -515,7 +517,9 @@ impl Toolbar {
         let taken = [&before, &lead].into_iter().flatten().fold(px(0.), |sum, part| sum + part.width() + GAP);
         let taken = taken + edge + takes * (1. - shown);
         let sign_takes = if sign.is_some() { MENU_BUTTON } else { px(0.) };
-        let taken = taken + sign_takes + AROUND_TOOLS + width_of_buttons(window, cx);
+        let mut beside = has_words.then(|| Drawn::new(TitleSign, window, cx));
+        let beside_takes = beside.as_ref().map_or(px(0.), Drawn::width);
+        let taken = taken + sign_takes + beside_takes + AROUND_TOOLS + width_of_buttons(window, cx);
         let for_tools = room - taken - least;
         let mut left =
             for_tools - fit([&mut self.left, &mut self.middle, &mut self.right], for_tools, window, cx) + least;
@@ -530,6 +534,11 @@ impl Toolbar {
         if left < least.min(READABLE) && menu.take().is_some() {
             takes -= menu_takes;
             left += menu_takes;
+        }
+        // And then what stands beside it.
+        if left < least.min(READABLE) && beside_takes > px(0.) {
+            beside = None;
+            left += beside_takes;
         }
         let is_short = words > left && self.shorter.is_some();
         if is_short && let Some(shorter) = self.shorter {
@@ -627,10 +636,7 @@ impl Toolbar {
                 self.across.map(|content| div().flex_grow(1000.).flex_basis(px(0.)).min_w_0().occlude().child(content)),
             )
             // Something else can be in its place, such as a path.
-            .children(has_title.then(|| {
-                let sign = has_words.then_some(TitleSign);
-                div().flex().items_center().min_w_0().pr(px(8.)).child(title).children(sign)
-            }))
+            .children(has_title.then(|| div().flex().items_center().min_w_0().pr(px(8.)).child(title).children(beside)))
             .children(on_the_bar(self.left));
         let right = on_the_bar(self.right);
         let bar = div().flex().size_full();

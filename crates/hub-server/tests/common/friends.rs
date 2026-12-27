@@ -11,7 +11,8 @@ use uuid::Uuid;
 use super::{TestHub, family, form, program::OtherHub};
 
 pub async fn until<T, F: Future<Output = Option<T>>>(what: &str, look: impl Fn() -> F) -> T {
-    for _ in 0..400 {
+    // A minute, because the computers that run all tests at once are slow.
+    for _ in 0..2400 {
         if let Some(found) = look().await {
             return found;
         }

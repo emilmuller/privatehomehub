@@ -33,7 +33,7 @@ pub fn before_sharing(
     go: impl FnOnce(Settled, &mut Window, &mut App) + 'static,
 ) {
     let as_it_was = Settled { reach: what.reach.clone(), instead: None };
-    if what.reach.audience == Audience::Private && what.reach.homes.is_empty() {
+    if what.reach == Reach::at_home(Audience::Private) {
         return go(as_it_was, window, cx);
     }
     let session = Account::session(cx);
@@ -104,6 +104,7 @@ fn homes(reach: &Reach, cx: &App) -> Option<String> {
 
 fn question(reach: &Reach, cx: &App) -> SharedString {
     match (homes(reach, cx), reach.audience) {
+        _ if reach.by_link => "Share with anyone who has the link?".into(),
         (Some(homes), _) => format!("Share with {homes}?"),
         (None, Audience::Home) => "Share with everyone at home?".into(),
         (None, audience) => format!("Share with {}?", seen_by(audience, cx)),

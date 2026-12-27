@@ -11,7 +11,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use futures::future::BoxFuture;
 use hub_ai::ToolDefinition;
 use hub_connectors::{Error, Offered, OfferedTool, Outcome, Said, Then, Who, words};
-use hub_live::{Changed, Listening};
+use hub_live::Changed;
 use hub_protocol::{
     Audience,
     activity::Sent,
@@ -466,15 +466,19 @@ impl Tool for Served {
 }
 
 /// Lets conversations go on that wait for a sign-in, as soon as the hub gets in again.
-pub async fn run(account: Arc<Account>, mut news: Listening) {
+pub async fn run(account: Arc<Account>) {
     let Some(who) = who(&account) else { return };
-    while let Some(changed) = news.next().await {
-        let is_about_us = match &changed {
-            Changed::Everything => true,
-            Changed::Topics(topics) => topics.contains(CONNECTORS),
-        };
-        if is_about_us && let Err(error) = go_on_after_sign_in(&account, who).await {
+    let mut news = account.news();
+    loop {
+        if let Err(error) = go_on_after_sign_in(&account, who).await {
             tracing::error!("Nobody knows which conversations wait for a sign-in: {error:#}");
+        }
+        loop {
+            match news.next().await {
+                Some(Changed::Topics(topics)) if !topics.contains(CONNECTORS) => {}
+                Some(_) => break,
+                None => return, // The hub stops.
+            }
         }
     }
 }

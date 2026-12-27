@@ -53,7 +53,10 @@ fn what_can_be_clicked_is_announced() {
             }
         }
     }
-    assert!(report.is_empty(), "Say what these do when they are clicked, and let people get there with Tab, with `as_button`:\n\n{report}");
+    assert!(
+        report.is_empty(),
+        "Say what these do when they are clicked, and let people get there with Tab, with `as_button`:\n\n{report}"
+    );
 }
 
 /// Whether it has a role itself.

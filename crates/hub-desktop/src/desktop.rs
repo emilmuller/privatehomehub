@@ -84,8 +84,9 @@ impl Desktop {
         let Inside(account) = inside;
         account.clone().enter(cx);
         drives::settle(&account.session, cx);
-        let stays = desk::come_in(cx);
+        // First, or their windows would open dark for a moment.
         set_night(false, cx);
+        let stays = desk::come_in(cx);
         if !stays {
             return;
         }

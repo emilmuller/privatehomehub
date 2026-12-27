@@ -3,7 +3,8 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Div, Entity, Focusable, Pixels, Role, SharedString, Window, div, px};
 use hub_app::{Account, AddWho, AskHub, Circles, SavedPicked, SavedPlaces, WhoPicked, failure, seen_by, who};
-use hub_client::protocol::{Audience, calendar::*};
+use hub_attachments_ui::AttachmentList;
+use hub_client::protocol::{Audience, attachments::ChangeAttachments, calendar::*, search::Named};
 use hub_repeat_ui::{RepeatChoice, RepeatEvent};
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, DateField, Field, FormGroup, Icon, IconChoice, Kind, LongField, Notice,
@@ -63,6 +64,8 @@ pub struct Editor {
     has_own_time: bool,
     has_meeting: bool,
     inviting: Entity<Inviting>,
+    /// Files and whatever else belongs to it. They are uploaded and saved with the rest.
+    attachments: Entity<AttachmentList>,
     saving: bool,
     trouble: Option<SharedString>,
 }
@@ -211,6 +214,10 @@ impl Editor {
         cx.observe(&location, |this, _, cx| this.follow_guests(cx)).detach();
         cx.observe(&notes, |this, _, cx| this.follow_guests(cx)).detach();
 
+        let audience = known.calendars.iter().find(|calendar| calendar.id == details.calendar);
+        let audience = audience.map_or(Audience::Private, |calendar| calendar.audience);
+        let attachments = AttachmentList::for_form(event.map(Named::thing), audience, cx);
+
         let is_new = existing.is_none();
         let icon = cx.new(|cx| {
             let choice = IconChoice::new(details.icon.as_deref(), window, cx);
@@ -239,6 +246,7 @@ impl Editor {
             repeat,
             add_who,
             inviting,
+            attachments,
             saving: false,
             trouble: None,
         };
@@ -460,11 +468,29 @@ impl Editor {
         self.details.meeting.is_some() == self.has_meeting
     }
 
+    /// Files that somebody attached here go first, because nothing should be saved without them.
     fn save_for(&mut self, scope: Scope, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving {
             return;
         }
-        self.trouble = None;
+        (self.saving, self.trouble) = (true, None);
+        let attached = self.attachments.update(cx, |attachments, cx| attachments.upload_all(cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let attached = attached.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.saving = false;
+                match attached {
+                    Ok(attachments) => this.save_all(scope, attachments, window, cx),
+                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn save_all(&mut self, scope: Scope, attachments: ChangeAttachments, window: &mut Window, cx: &mut Context<Self>) {
         let title = self.name(cx);
         let is_new_meeting = self.has_meeting && self.details.meeting.is_none();
         if !self.arrange_meeting(&title, cx) {
@@ -492,10 +518,13 @@ impl Editor {
                 let saved = match existing {
                     Some((id, version, original)) => {
                         session
-                            .change_event(id, &EditEvent { version, scope, original, undo: Some(undo), details })
+                            .change_event(
+                                id,
+                                &EditEvent { version, scope, original, undo: Some(undo), details, attachments },
+                            )
                             .await?
                     }
-                    None => session.add_event(&details).await?,
+                    None => session.add_event_with(&NewEvent { details, attachments: attachments.add }).await?,
                 };
                 // What became of a part of a series is an event of its own.
                 let mut events: Vec<Uuid> = existing.map(|(id, ..)| id).into_iter().collect();
@@ -648,6 +677,10 @@ impl Editor {
         let selected = ids.iter().position(|id| *id == self.details.calendar);
         let pick_calendar = cx.listener(move |this, index: &usize, _, cx| {
             this.details.calendar = ids[*index];
+            if let Some(calendar) = this.known.calendar(ids[*index]) {
+                let audience = calendar.audience;
+                this.attachments.update(cx, |attachments, cx| attachments.is_for(audience, cx));
+            }
             this.name_icon(cx);
             cx.notify();
         });
@@ -688,7 +721,11 @@ impl Editor {
                             .on_pick(move |index, window, cx| pick_reminder(&index, window, cx)),
                     ),
             )
-            .child(FormGroup::new().child(LongField::new(&self.notes, "Notes").height(px(64.))))
+            .child(
+                FormGroup::new()
+                    .child(LongField::new(&self.notes, "Notes").height(px(64.)))
+                    .child(form_block().py(px(4.)).child(self.attachments.clone())),
+            )
             .into_any_element()
     }
 }
@@ -702,7 +739,7 @@ impl Render for Editor {
             .busy(self.saving)
             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));
         let cancel = Button::cancel("cancel").on_click(|_, window, cx| close_dialog(window, cx));
-        div()
+        AttachmentList::takes_drops(&self.attachments, div().id("event-form"), cx)
             .flex()
             .flex_col()
             .gap(px(12.))

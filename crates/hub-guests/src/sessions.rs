@@ -453,8 +453,7 @@ mod tests {
             let (keys, chat) = (Keys::of(&new_secret()), Uuid::new_v4());
             let now = Now { instant: Instant::now(), clock: 1000 };
             let mut sessions = Sessions::default();
-            let link =
-                Link { id: keys.id, chat, key: keys.door.clone(), card: vec![1].into(), works };
+            let link = Link { id: keys.id, chat, key: keys.door.clone(), card: vec![1].into(), works };
             sessions.keep(now, vec![link]);
             Self { sessions, keys, chat, now, says: ToHub::default(), knows: ToGuest::default() }
         }

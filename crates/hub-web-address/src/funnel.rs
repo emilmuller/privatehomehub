@@ -29,13 +29,21 @@ pub enum FunnelState {
     #[default]
     Starting,
     /// Somebody has to sign in to Tailscale on this page.
-    SignIn { url: String },
+    SignIn {
+        url: String,
+    },
     /// An administrator of the Tailscale network has to approve new devices.
-    Approve { url: String },
+    Approve {
+        url: String,
+    },
     /// Somebody has to allow Funnel for the Tailscale network.
-    Allow { url: String },
+    Allow {
+        url: String,
+    },
     /// Tailscale is asking for the certificate of the address.
-    Certificate { address: String },
+    Certificate {
+        address: String,
+    },
     /// The internet gets to the hub.
     Open {
         address: String,
@@ -43,7 +51,9 @@ pub enum FunnelState {
         #[serde(default)]
         expires: Option<Timestamp>,
     },
-    Failed { error: String },
+    Failed {
+        error: String,
+    },
 }
 
 /// Leads the internet to the hub with Tailscale Funnel, for as long as this exists.

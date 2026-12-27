@@ -129,6 +129,7 @@ impl ModelArgs {
                 has_key: key.is_some(),
                 key: key.clone(),
                 account: None,
+                passes_on: false,
             }],
             // By their own names, because the assistant reads them when it chooses one for a helper.
             models: names
@@ -163,7 +164,13 @@ impl ModelArgs {
             price: self.price(&self.model)?,
             judge_price: self.price(judge)?,
             judge: Model {
-                endpoint: Endpoint { protocol: asks, base_url: self.address.clone(), api_key: key, plan: false },
+                endpoint: Endpoint {
+                    protocol: asks,
+                    base_url: self.address.clone(),
+                    api_key: key,
+                    plan: false,
+                    passes_on: false,
+                },
                 name: judge.clone(),
                 context_window: self.window,
                 max_output: 4000,

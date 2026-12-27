@@ -102,6 +102,12 @@ pub trait Source: Send + Sync {
     /// These things as they are now. Whatever is missing in the answer is gone, for these people at least.
     fn read<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>>;
 
+    /// The same without what is written in them, for whoever only wants to know what they are called and what they are. A
+    /// source with long texts leaves them alone here.
+    fn name_them<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>> {
+        self.read(audience, ids)
+    }
+
     /// One of them for somebody who reads it, piece by piece. A source only needs this if a piece is more than one
     /// [`Part`](hub_search::Part) for the search, such as a row of a table with its columns.
     fn read_out(&self, audience: Audience, id: Uuid) -> BoxFuture<'_, anyhow::Result<Option<Thing>>> {

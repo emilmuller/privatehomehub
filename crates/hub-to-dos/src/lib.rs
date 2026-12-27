@@ -24,13 +24,14 @@ use std::{
     sync::Arc,
 };
 
+use hub_dates::task::words_to_buy;
 use hub_home::{Asking, Home, HomeError, PrivateHomes};
 use hub_live::Live;
 pub use hub_protocol::to_dos::Task;
 use hub_protocol::{
     Audience,
     notices::{Thing, ThingKind},
-    to_dos::{Listed, NewTask, TaskList},
+    to_dos::{ListKind, Listed, NewList, NewTask, TaskList},
 };
 use jiff::civil::Date;
 use parking_lot::{Mutex, MutexGuard};
@@ -296,12 +297,25 @@ impl ToDos {
         unless_missing(done.await).map(Option::unwrap_or_default)
     }
 
-    /// Every list that this person can add to, their own ones first.
+    /// The lists for whatever comes up, their own ones first. A packing list is about one trip, so it is not among them.
     pub async fn lists(&self, asking: Asking) -> Result<Vec<TaskList>> {
+        let mut lists = self.every_list(asking).await?;
+        lists.retain(|list| !list.is_for_packing);
+        Ok(lists)
+    }
+
+    /// Every list that this person can add to, their own ones first.
+    pub async fn every_list(&self, asking: Asking) -> Result<Vec<TaskList>> {
         let mut all = vec![];
         for (audience, store) in self.all(asking).await? {
             let lists = unless_missing(store.lists().await)?.unwrap_or_default().into_iter();
-            let list = |store::List { id, name, kind }| TaskList { id, name, kind, audience };
+            let list = |store::List { id, name, kind, is_for_packing, page, names, open }| {
+                let (words, tasks) = match kind {
+                    ListKind::Shopping => (words_to_buy().into_iter().chain(names).collect(), vec![]),
+                    ListKind::Tasks => (vec![], names),
+                };
+                TaskList { id, name, kind, audience, page, words, tasks, open, is_for_packing }
+            };
             all.extend(lists.map(list));
         }
         all.sort_by_key(|list| match list.audience {
@@ -321,8 +335,7 @@ impl ToDos {
     /// Adds what a person has decided to do. What it is about stays with them, unless everyone who sees the list can open
     /// it too.
     pub async fn add(&self, asking: Asking, new: &NewTask) -> Result<Uuid> {
-        let name = new.name.trim();
-        if name.is_empty() {
+        if new.name.trim().is_empty() {
             return Err(ToDoError::Invalid("The task needs a name"));
         }
         let all = self.all(asking).await?;
@@ -330,10 +343,7 @@ impl ToDos {
         for (audience, store) in &all {
             let is_here = match new.list {
                 None => *audience == Audience::Private,
-                Some(list) => {
-                    let lists = unless_missing(store.lists().await)?.unwrap_or_default();
-                    lists.iter().any(|one| one.id == list)
-                }
+                Some(list) => unless_missing(store.has_list(list).await)?.unwrap_or_default(),
             };
             if is_here {
                 place = Some((*audience, store));
@@ -353,9 +363,34 @@ impl ToDos {
         if let Some(origin) = own {
             self.own(asking).await?.note(id, origin).await?;
         }
-        // A private list is for one person anyway, and a group does not know everyone at home.
-        let who = new.who.filter(|_| audience == Audience::Home);
-        store.add(id, &NewTask { name: name.to_owned(), who, ..new.clone() }, with_it).await.map(|()| id)
+        store.add(id, &for_list_of(audience, new), with_it).await
+    }
+
+    /// Makes a list with everything that is on it from the beginning.
+    pub async fn make(&self, asking: Asking, new: &NewList) -> Result<Uuid> {
+        if new.name.trim().is_empty() {
+            return Err(ToDoError::Invalid("The list needs a name"));
+        }
+        let all = self.all(asking).await?;
+        let (_, store) = all.iter().find(|(audience, _)| *audience == new.audience).ok_or(ToDoError::NotFound)?;
+        let mut days = (new.starts, new.ends.or(new.starts));
+        if let Some(event) = new.event {
+            let mut trip = None;
+            for (audience, store) in &all {
+                // A list in private can be for a trip of everyone at home.
+                let is_near =
+                    *audience == new.audience || (*audience, new.audience) == (Audience::Home, Audience::Private);
+                if is_near && trip.is_none() {
+                    trip = unless_missing(store.trip(event).await)?.flatten();
+                }
+            }
+            let (starts, ends) = trip.ok_or(ToDoError::Invalid("There is no such trip in the calendar"))?;
+            days = (Some(starts), Some(ends));
+        }
+        let tasks = new.tasks.iter().map(|task| for_list_of(new.audience, task));
+        let tasks: Vec<_> = tasks.filter(|task| !task.name.is_empty()).collect();
+        let list = NewList { tasks, starts: days.0.min(days.1), ends: days.1.max(days.0), ..new.clone() };
+        unless_missing(store.make(&list).await)?.ok_or(ToDoError::Invalid("These people have no page To-do"))
     }
 
     /// What is on any list because of this, for whoever may see that list.
@@ -463,6 +498,13 @@ struct Place {
 }
 
 /// `None` if the lists are not there, which is no mistake.
+/// A private list is for one person anyway, and a group does not know everyone at home.
+fn for_list_of(audience: Audience, new: &NewTask) -> NewTask {
+    let is_home = audience == Audience::Home;
+    let people = if is_home { new.people.clone() } else { vec![] };
+    NewTask { name: new.name.trim().into(), who: new.who.filter(|_| is_home), people, ..new.clone() }
+}
+
 fn unless_missing<T>(done: Result<T>) -> Result<Option<T>> {
     match done {
         Err(error) if error.is_missing() => Ok(None),

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Role, SharedString, Window, div, px};
-use hub_app::{AccessChip, Account, TasksOf, online, seen_by_whom, words};
+use hub_app::{AccessChip, Account, AttachmentsOf, TasksOf, online, seen_by_whom, words};
 use hub_client::protocol::{File, FileKind, PreviewSize, homes::Access, search::Named};
 use hub_ui::{
     ActiveStyle, Button, Edge, FileIcon, Kind, Reachable, Scrolls, Side, StyledText, high, region, side, side_width,
@@ -40,6 +40,7 @@ impl Explorer {
         }
         let Some(file) = self.all_chosen().pop() else { return };
         TasksOf::turn_to(&mut self.tasks, about(file.id), cx);
+        AttachmentsOf::turn_to(&mut self.attachments, Named::file(file.id), cx);
         self.look_into(&file, cx);
         let version = (file.id, file.size, file.taken_at);
         if !order::is_text(&file) || self.lines.as_ref().is_some_and(|(known, _)| *known == version) {
@@ -230,7 +231,7 @@ impl Explorer {
             files => {
                 let files = if files.is_empty() { self.files() } else { files };
                 let (name, count) = match chosen.len() {
-                    0 => (self.folders.read(cx).name(&self.here), things(files.len())),
+                    0 => (self.folders.read(cx).name(&self.here), self.how_many()),
                     count => (format!("{count} selected").into(), String::new()),
                 };
                 let bytes: u64 = files.iter().map(|file| file.size).sum();
@@ -345,10 +346,15 @@ impl Explorer {
         let of = about(file.id);
         let tasks = self.tasks.as_ref().filter(|tasks| tasks.read(cx).is_about(&of));
         let tasks = tasks.map(|tasks| TasksOf::lines(tasks, |_| true, cx)).filter(|lines| !lines.is_empty());
-        let tasks = tasks.map(|lines| {
-            let title = div().text_caption(&style).text_color(c.text_tertiary).child("To-do");
+        let part = |title: &'static str, lines: Vec<AnyElement>| {
+            let title = div().text_caption(&style).text_color(c.text_tertiary).child(title);
             div().w_full().flex().flex_col().gap(px(8.)).pt(px(16.)).child(title).children(lines)
-        });
+        };
+        let tasks = tasks.map(|lines| part("To-do", lines));
+        let around = self.attachments.as_ref().map(|around| around.read(cx));
+        let around =
+            around.filter(|around| around.is_about(&Named::file(file.id))).map(|around| around.attached_to(cx));
+        let attached_to = around.filter(|lines| !lines.is_empty()).map(|lines| part("Attached to", lines));
         div()
             .flex()
             .flex_col()
@@ -360,6 +366,7 @@ impl Explorer {
                 words.child(file.about.clone())
             }))
             .child(facts_of(facts, access, cx))
+            .children(attached_to)
             .children(tasks)
             .children(versions)
             .children(enclosed)

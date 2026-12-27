@@ -15,7 +15,7 @@ use hub_colors::Hue;
 use hub_ui::{
     ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Faces, Follows, GROUP, Icon, Link, OnGlass, Picked, Reachable, Sign,
     Style, StyledText, TitleBar, app_window_options, by_night, colors_of, glass, high, keep_on_top, motion::Appears,
-    open_menu, pt, set_corner, set_title, smooth,
+    open_menu, pt, set_corner, set_size, set_title, smooth,
 };
 use hub_views::calls::Other;
 use hub_words::playback_time;
@@ -340,9 +340,9 @@ impl CallWindow {
                 window.toggle_fullscreen();
             }
             self.before = Some(window.viewport_size());
-            window.resize(SMALL);
+            set_size(SMALL, window, cx);
         } else if let Some(before) = self.before.take() {
-            window.resize(before);
+            set_size(before, window, cx);
         }
         keep_on_top(self.is_small, window);
         cx.notify();

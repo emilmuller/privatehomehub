@@ -13,6 +13,8 @@ publish = false
 [workspace.dependencies]
 hub-protocol = { path = "crates/hub-protocol" }
 hub-accounts = { path = "crates/hub-accounts" }
+hub-attachments = { path = "crates/hub-attachments" }
+hub-attachments-ui = { path = "crates/hub-attachments-ui" }
 hub-accounts-ui = { path = "crates/hub-accounts-ui" }
 hub-activity-ui = { path = "crates/hub-activity-ui" }
 hub-agent-files = { path = "crates/hub-agent-files" }
@@ -24,6 +26,7 @@ hub-relay = { path = "crates/hub-relay" }
 hub-licenses = { path = "crates/hub-licenses" }
 hub-libraries = { path = "crates/hub-libraries" }
 hub-line = { path = "crates/hub-line" }
+hub-links = { path = "crates/hub-links" }
 hub-call = { path = "crates/hub-call" }
 hub-calendar = { path = "crates/hub-calendar" }
 hub-calendar-ui = { path = "crates/hub-calendar-ui" }
@@ -86,6 +89,7 @@ hub-position = { path = "crates/hub-position" }
 hub-atlas = { path = "crates/hub-atlas" }
 hub-atlas-ui = { path = "crates/hub-atlas-ui" }
 hub-live = { path = "crates/hub-live" }
+hub-jobs = { path = "crates/hub-jobs" }
 hub-logos = { path = "crates/hub-logos" }
 hub-looks = { path = "crates/hub-looks" }
 hub-elements-ui = { path = "crates/hub-elements-ui" }
@@ -423,6 +427,8 @@ gpui-fast-wgpu = { path = "vendor/gpui-fast-wgpu" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+# A dropped `Task` is cancelled and a dropped `Result` says nothing, and neither shows when somebody tries it.
+unused_must_use = "deny"
 
 # Development builds are tuned for a quick edit, build, run loop: our own crates are compiled as fast as
 # possible, dependencies are compiled once with light optimisation so the app still feels like the real thing.

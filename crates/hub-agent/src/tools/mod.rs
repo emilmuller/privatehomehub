@@ -5,6 +5,7 @@
 //! it out of it.
 
 mod ask;
+mod attach;
 mod browser;
 mod calendar;
 mod carry;
@@ -21,6 +22,7 @@ mod event;
 mod feature;
 mod field;
 mod find;
+mod fit;
 mod given;
 mod house;
 mod hub;
@@ -67,6 +69,7 @@ pub use computer::{got as got_place, place_of, runs_by_itself, wanted as wanted_
 pub use copy::places_of;
 pub use data::{look, shape, tables};
 pub use element::{known as known_elements, tag_of as element_tag};
+pub use fit::fit;
 pub use given::{INSIDE, in_words};
 pub use house::{USE_DEVICES, known as known_devices};
 pub use hub::{answer as answer_of_deed, described as described_deed};
@@ -74,7 +77,7 @@ pub use message::is_person;
 pub use needs_yes::Counts;
 pub use open::{addresses as opened_addresses, places};
 pub use page::known_things;
-pub use piece::{SHOW, is_end, picked, title as shown_title, touch, words as shown_words};
+pub use piece::{SHOW, has_ended, is_end, picked, title as shown_title, touch, words as shown_words};
 pub use place::{NOTHING_YET, Place, Spot};
 pub use plugin::known as known_plugins;
 pub use stranger::came_in;
@@ -111,12 +114,13 @@ use hub_protocol::{
 };
 use hub_words::{capital, listed, shortened};
 use schemars::JsonSchema;
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
     account::{Account, WorksFor},
+    begun,
     books::{Extras, Origin, Talk},
     context, deeds, hidden, presses,
     previews::Planned,
@@ -452,6 +456,10 @@ pub trait Tool: Send + Sync {
     fn longest(&self) -> usize;
     fn is_offered(&self, talk: &Talk) -> bool;
     fn definition(&self) -> ToolDefinition;
+    /// What the model wrote that this tool would not notice. A connector says that itself.
+    fn not_known(&self, _input: &Value) -> Option<String> {
+        None
+    }
     /// Empty when the input makes no sense.
     fn title(&self, input: &Value) -> String;
     fn permission<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>>;
@@ -580,14 +588,47 @@ fn near<'a>(text: &'a str, error: &serde_json::Error) -> &'a str {
     &text[text.floor_char_boundary(at.saturating_sub(40))..text.ceil_char_boundary((at + 20).min(text.len()))]
 }
 
-fn read<T: DeserializeOwned>(input: &Value) -> Result<T, Failure> {
-    if let Some(text) = input.as_str()
-        && let Err(error) = serde_json::from_str::<Value>(text)
-    {
-        let place = near(text, &error);
-        return Err(Failure(format!("The input isn't valid JSON, so nothing was done. Near “{place}”: {error}")));
+/// What a model wrote stays a text if nobody can read it.
+pub fn not_json(input: &Value) -> Result<(), Failure> {
+    let Some(text) = input.as_str() else { return Ok(()) };
+    let Err(error) = serde_json::from_str::<Value>(text) else { return Ok(()) };
+    let place = near(text, &error);
+    Err(Failure(format!("The input isn't valid JSON, so nothing was done. Near “{place}”: {error}")))
+}
+
+fn schema<J: Job>() -> Value {
+    // Models get along best with schemas that do not refer to other parts of themselves.
+    let settings = schemars::generate::SchemaSettings::draft2020_12().with(|s| s.inline_subschemas = true);
+    in_short(settings.into_generator().into_root_schema_for::<J::Input>().to_value())
+}
+
+fn read<J: Job>(input: &Value) -> Result<J::Input, Failure> {
+    not_json(input)?;
+    let error = match J::Input::deserialize(input) {
+        Ok(input) => return Ok(input),
+        Err(error) => error,
+    };
+    // A model has read what belongs there. A press or an older conversation comes here as it is.
+    let schema = schema::<J>();
+    let mut fitted = without_null(input.clone());
+    fit(&mut fitted, &schema);
+    J::Input::deserialize(&fitted).map_err(|_| {
+        let problem = fit::wrong(&fitted, &schema).unwrap_or_else(|| error.to_string());
+        Failure(format!("The input is invalid, so nothing was done. {problem}"))
+    })
+}
+
+/// Many write null for everything that they leave out.
+fn without_null(mut value: Value) -> Value {
+    match &mut value {
+        Value::Object(all) => {
+            all.retain(|_, one| !one.is_null());
+            all.values_mut().for_each(|one| *one = without_null(one.take()));
+        }
+        Value::Array(all) => all.iter_mut().for_each(|one| *one = without_null(one.take())),
+        _ => {}
     }
-    T::deserialize(input).map_err(|error| Failure(format!("The input is invalid: {error}")))
+    value
 }
 
 impl<J: Job> Tool for Hidden<J> {
@@ -616,23 +657,25 @@ impl<J: Job> Tool for Hidden<J> {
     }
 
     fn definition(&self) -> ToolDefinition {
-        // Models get along best with schemas that do not refer to other parts of themselves.
-        let settings = schemars::generate::SchemaSettings::draft2020_12().with(|s| s.inline_subschemas = true);
-        let schema = settings.into_generator().into_root_schema_for::<J::Input>();
-        let input = in_short(schema.to_value());
-        ToolDefinition { name: J::NAME.into(), description: J::about(), input, on_request: false }
+        ToolDefinition { name: J::NAME.into(), description: J::about(), input: schema::<J>(), on_request: false }
+    }
+
+    fn not_known(&self, input: &Value) -> Option<String> {
+        let mut input = input.clone();
+        input.as_object_mut().and_then(|all| all.remove(begun::UNFINISHED));
+        fit::not_known(&input, &schema::<J>(), "")
     }
 
     fn title(&self, input: &Value) -> String {
-        read(input).map(|input| J::title(&input)).unwrap_or_default()
+        read::<J>(input).map(|input| J::title(&input)).unwrap_or_default()
     }
 
     fn permission<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>> {
-        Box::pin(async move { J::permission(work, &read(input)?).await })
+        Box::pin(async move { J::permission(work, &read::<J>(input)?).await })
     }
 
     fn look<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Look>, Failure>> {
-        Box::pin(async move { J::look(work, &read(input)?).await })
+        Box::pin(async move { J::look(work, &read::<J>(input)?).await })
     }
 
     fn unasked(&self) -> Option<Area> {
@@ -640,27 +683,27 @@ impl<J: Job> Tool for Hidden<J> {
     }
 
     fn cannot_undo(&self, work: &Work, input: &Value) -> Result<Option<String>, Failure> {
-        Ok(J::cannot_undo(work, &read(input)?))
+        Ok(J::cannot_undo(work, &read::<J>(input)?))
     }
 
     fn is_lasting(&self, input: &Value) -> bool {
-        read(input).is_ok_and(|input| J::is_lasting(&input))
+        read::<J>(input).is_ok_and(|input| J::is_lasting(&input))
     }
 
     fn waits_for<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<WaitsFor>, Failure>> {
-        Box::pin(async move { J::waits_for(work, &read(input)?).await })
+        Box::pin(async move { J::waits_for(work, &read::<J>(input)?).await })
     }
 
     fn preview<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Shown>, Failure>> {
-        Box::pin(async move { J::preview(work, &read(input)?).await })
+        Box::pin(async move { J::preview(work, &read::<J>(input)?).await })
     }
 
     fn sent<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Vec<Sent>, Failure>> {
-        Box::pin(async move { J::sent(work, &read(input)?).await })
+        Box::pin(async move { J::sent(work, &read::<J>(input)?).await })
     }
 
     fn run<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Output, Failure>> {
-        Box::pin(async move { J::run(work, read(input)?).await })
+        Box::pin(async move { J::run(work, read::<J>(input)?).await })
     }
 }
 
@@ -678,6 +721,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<calendar::LookAtAgenda>(),
         hidden::<event::SaveEvent>(),
         hidden::<event::DeleteEvent>(),
+        hidden::<attach::Attach>(),
         hidden::<whereabouts::WhereAreThey>(),
         hidden::<map::FindPlaces>(),
         hidden::<loose::KeepFile>(),
@@ -1252,9 +1296,9 @@ pub fn cut(text: &str, longest: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Value;
+    use serde_json::json;
 
-    use super::{TOOLS, read};
+    use super::{TOOLS, not_json, own, read, toolbox};
 
     /// What a conversation knows can leave it with these, so each of them asks before it does once that is private.
     const REACH_OTHERS: &[&str] = &[
@@ -1283,6 +1327,7 @@ mod tests {
         "change_schedule",
         "save_event",
         "delete_event",
+        "attach",
         "use_people",
         "use_groups",
         "use_calendars",
@@ -1367,7 +1412,7 @@ mod tests {
         }
         let event = TOOLS.iter().find(|tool| tool.name() == "save_event").unwrap().definition().input;
         let mode = &event["properties"]["mode"];
-        assert_eq!(mode["enum"], serde_json::json!(["now", "try", "preview"]));
+        assert_eq!(mode["enum"], json!(["now", "try", "preview"]));
         assert!(mode["description"].as_str().unwrap().contains("- try: Changes nothing"), "{mode}");
     }
 
@@ -1382,8 +1427,28 @@ mod tests {
     #[test]
     fn broken_inputs_say_where() {
         let broken = "{\"path\": \"æøå.md\", \"statements\": [\"insert into notes values ('He said \"hi\"')\"]}";
-        let failure = read::<Value>(&broken.into()).unwrap_err().0;
+        let failure = not_json(&broken.into()).unwrap_err().0;
         assert!(failure.contains("values ('He said \"hi\"')") && failure.contains("Near “"), "{failure}");
-        assert!(read::<Value>(&"{\"path\": \"æ".into()).unwrap_err().0.contains("“{\"path\": \"æ”"));
+        assert!(not_json(&"{\"path\": \"æ".into()).unwrap_err().0.contains("“{\"path\": \"æ”"));
+    }
+
+    #[test]
+    fn inputs_can_be_a_little_wrong() {
+        let tool = own("open_tools").unwrap();
+        let clean = tool.title(&json!({ "groups": ["events"] }));
+        assert!(!clean.is_empty());
+        assert_eq!(tool.title(&json!({ "groups": "events" })), clean);
+        assert_eq!(tool.title(&json!({ "groups": ["events"], "why": null })), clean);
+        let wrong = read::<toolbox::OpenTools>(&json!({ "group": ["events"] })).err().unwrap().0;
+        assert!(wrong.contains("“groups” is missing"), "{wrong}");
+        let tool = own("agenda").unwrap();
+        let lost = tool.not_known(&json!({ "database": "home", "from": "2026-12-24", "to": "2026-12-26" }));
+        assert!(lost.unwrap().contains("There is no field “to”. The fields are: "));
+        // Those without any field have nothing to say about it.
+        let open = TOOLS.iter().filter(|tool| tool.not_known(&json!({ "no_such_field": 1 })).is_none());
+        let has_fields =
+            |schema: &serde_json::Value| schema["properties"].as_object().is_some_and(|all| !all.is_empty());
+        let open: Vec<_> = open.filter(|tool| has_fields(&tool.definition().input)).map(|tool| tool.name()).collect();
+        assert_eq!(open, Vec::<&str>::new());
     }
 }

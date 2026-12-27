@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use hub_calendar::{Answer, Asked, Provided, Provider, Touched, Viewer};
 use hub_protocol::{
     calendar::{Look, ProviderAbout, When},
-    screens::{Act, Dated, Doing, Screen},
+    screens::{Act, Dated, Doing, FILLS, Screen, fills},
 };
 use jiff::{ToSpan, tz::TimeZone};
 use serde_json::{Map, Value, json};
@@ -14,13 +14,12 @@ use uuid::Uuid;
 
 use crate::{ScreenError, Screens};
 
-const PART: &str = "screen";
 /// For something at a time that does not say how long it takes.
 const MINUTES: u32 = 30;
 
 impl Provider for Screens {
     fn id(&self) -> &'static str {
-        PART
+        FILLS
     }
 
     fn about(&self, viewer: Viewer) -> Answer<'_, Vec<ProviderAbout>> {
@@ -100,7 +99,7 @@ fn about(screen: Screen, plans: bool) -> ProviderAbout {
     let icon = hub_emoji::best(&screen.name);
     let icon = icon.or_else(|| emoji(&screen.icon)).map(|emoji| emoji.as_str().to_owned());
     ProviderAbout {
-        id: format!("{PART}:{}", screen.id),
+        id: fills(screen.id),
         name: screen.name,
         about: screen.about,
         icon: icon.unwrap_or_default(),
@@ -135,6 +134,7 @@ fn provided(dated: Dated, zone: &TimeZone, people: &HashMap<String, Uuid>) -> Pr
         location: item.text.unwrap_or_default(),
         look: item.checked.map_or(Look::Event, |done| Look::Task { done }),
         people: item.person.iter().chain(&item.people).filter_map(|name| people.get(name).copied()).collect(),
+        reminders: dated.remind.filter(|_| dated.time.is_some()).map(i32::from).into_iter().collect(),
         check: handle(item.check),
         to_move: handle(dated.to_move),
         ..Provided::new(item.title, when)

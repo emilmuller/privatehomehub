@@ -18,6 +18,7 @@ futures.workspace = true
 hub-accounts.workspace = true
 hub-ai.workspace = true
 hub-atlas.workspace = true
+hub-attachments.workspace = true
 hub-browser.workspace = true
 hub-calendar.workspace = true
 hub-connectors.workspace = true
@@ -33,6 +34,7 @@ hub-emoji = { workspace = true, features = ["pictures"] }
 hub-index.workspace = true
 hub-internet.workspace = true
 hub-libraries.workspace = true
+hub-jobs.workspace = true
 hub-live.workspace = true
 hub-migrations.workspace = true
 hub-plugins.workspace = true

@@ -17,8 +17,8 @@ use hub_protocol::{ai::computers::THE_HUB, wiki::Topic};
 use serde_json::Value;
 
 use super::{
-    Failure, Job, Request, Tool, Work, ask, browser, consent, data, delegate, event, given::in_words, house, hub,
-    library, loose, mail, memory, message, page, place_of, schedule, script, visit,
+    Failure, Job, Request, Tool, Work, ask, attach, browser, consent, data, delegate, event, given::in_words, house,
+    hub, library, loose, mail, memory, message, page, place_of, schedule, script, visit,
 };
 use crate::{account::Account, chat, deeds, handling};
 
@@ -35,6 +35,7 @@ const GO_ON: &[&str] = &[
     <data::ChangeData as Job>::NAME,
     <event::SaveEvent as Job>::NAME,
     <event::DeleteEvent as Job>::NAME,
+    <attach::Attach as Job>::NAME,
     <message::SendMessage as Job>::NAME,
     <page::WritePage as Job>::NAME,
     // Only takes what the person has said themselves.

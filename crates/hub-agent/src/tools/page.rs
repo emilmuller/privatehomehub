@@ -362,7 +362,7 @@ pub struct StepInput {
     /// True to leave an empty line before it.
     #[serde(default)]
     space_before: bool,
-    /// Where the line is known from. No statement does without.
+    /// Where each part of the line is known from. No statement does without.
     #[serde(default)]
     sources: Vec<SourceInput>,
     /// The number of a line that says something else, if it is not clear which one is right.
@@ -384,8 +384,8 @@ enum Do {
 
 #[derive(Clone, Deserialize, JsonSchema)]
 pub(super) struct SourceInput {
-    /// The id of a memo, a document, a mail or anything else that search or open show, or the address of a web page
-    /// that you opened in this conversation.
+    /// The id that search or open show, such as of a memo or an email, or the address of a web page that you opened in
+    /// this conversation.
     pub id: String,
     /// The words there that say so, copied exactly.
     pub quote: String,

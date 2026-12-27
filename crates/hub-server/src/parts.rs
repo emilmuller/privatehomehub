@@ -11,8 +11,9 @@ use hub_accounts::{Accounts, Connections, PartOfHub};
 use hub_agent::Agents;
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
+use hub_attachments::Attachments;
 use hub_backup::Backups;
-use hub_calendar::Calendars;
+use hub_calendar::{Calendars, Linked};
 use hub_changes::{Deleted, Elsewhere, History, Trash};
 use hub_chat_ai::ChatAi;
 use hub_connectors::Connectors;
@@ -25,6 +26,7 @@ use hub_home::{Asking, Journal};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
+use hub_jobs::Crashes;
 use hub_keeper::Update;
 use hub_libraries::Libraries;
 use hub_live::{Live, To};
@@ -61,7 +63,7 @@ use crate::{
     databases::Databases,
     diary::{HomeDiary, PhotoJudge},
     emergency,
-    jobs::{CrashNotices, Crashes},
+    jobs::CrashNotices,
     manage, passkeys, place, programs,
     relay::Relay,
     restore::Restore,
@@ -104,11 +106,15 @@ impl App {
         let door = Door::new(address.clone(), &config.apps_addresses, ground.apps_address)?;
         let era = hub_backup::era(data)?;
         let relay = Relay::open(config, databases.vault.clone(), live.clone(), secrets.relay()?).await?;
-        let homes = ground.homes(about.listen.port(), &relay).await?;
+        let homes = ground.homes(about.listen.port(), &relay, address.clone()).await?;
         // What earlier versions kept outside of PostgreSQL to search in.
         let _ = tokio::fs::remove_dir_all(data.join("index")).await;
         let index = Index::new();
+        let attachments = databases.attachments.clone();
+        let attachments = Attachments::open(attachments, index.clone(), databases.home.clone(), live.clone()).await?;
         let ties = Ties::open(databases.contacts.clone()).await?;
+        // What belongs to events, wherever they are.
+        let linked = Linked { ties: ties.clone(), attachments: attachments.clone() };
         let only_public = !config.allow_local_web;
         let internet = Internet::new(only_public)?;
         let logos = match &config.logo_service {
@@ -181,6 +187,7 @@ impl App {
         let to_dos = ToDos::new(databases.home.clone(), databases.private_homes.clone(), live.clone());
         // Mail reads what is new with the help of the assistant, so it comes later.
         let mail_there: Arc<OnceLock<Mail>> = Arc::default();
+        let crashes = Crashes::new(live.clone());
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
             era: era.clone(),
@@ -196,7 +203,7 @@ impl App {
             pretend_web: config.pretend_web,
             browser_folder: data.join("browser"),
             calendar_providers: calendar_providers.clone(),
-            ties: contacts.ties().clone(),
+            linked: linked.clone(),
             files: files.clone(),
             atlas: atlas.clone(),
             has_mail: {
@@ -245,13 +252,14 @@ impl App {
             wikis: wikis.clone(),
             to_dos: to_dos.clone(),
             notices: notices.clone(),
+            crashes: crashes.clone(),
         })?;
         files.set_diary(Arc::new(HomeDiary {
             home: databases.home.clone(),
             private_homes: databases.private_homes.clone(),
             vault: databases.vault.clone(),
             providers: calendar_providers.clone(),
-            ties: contacts.ties().clone(),
+            linked: linked.clone(),
         }));
         files.set_judge(Arc::new(PhotoJudge {
             agents: agents.clone(),
@@ -295,7 +303,7 @@ impl App {
             databases.private_homes.clone(),
             homes.clone(),
             internet.clone(),
-            (calendar_providers, contacts.ties().clone()),
+            (calendar_providers, linked),
             accounts.clone(),
             live.clone(),
             journal.clone(),
@@ -306,6 +314,7 @@ impl App {
             files.clone(),
             calendars.clone(),
             to_dos.clone(),
+            attachments.clone(),
             contacts.clone(),
             with_ai::letter_reader(agents.clone()),
         );
@@ -384,6 +393,7 @@ impl App {
                     Arc::new(agents.clone()),
                     Arc::new(mail.clone()),
                     Arc::new(files.clone()),
+                    Arc::new(attachments.clone()),
                     Arc::new(hub_wiki::Edited {
                         wikis: wikis.clone(),
                         family: databases.home.clone(),
@@ -393,9 +403,11 @@ impl App {
                     deleted(posts.clone(), databases),
                     deleted(files.clone(), databases),
                     deleted(mail.clone(), databases),
+                    deleted(wikis.clone(), databases),
                 ],
                 homes.clone(),
             ),
+            attachments,
             things: hub_tables::Things::new(databases.home.clone(), databases.private_homes.clone()),
             skills: Skills::new(internet, connectors.clone())?,
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), only_public)?,
@@ -404,7 +416,7 @@ impl App {
             passwords: Arc::new(secrets.passwords(identity)?),
             passkeys: Arc::new(passkeys::Passkeys::new(&identity.key())?),
             restore: Arc::new(Restore::new(data.to_owned())),
-            crashes: Crashes::new(live.clone()),
+            crashes,
             logins: Arc::default(),
             arrivals: Arc::default(),
             approvals: Arc::default(),
@@ -518,6 +530,7 @@ impl App {
 
         index.add(Arc::new(self.files.clone()));
         index.add(Arc::new(self.posts.clone()));
+        index.add(Arc::new(self.attachments.clone()));
         // Last, because it leaves out what the others tell about.
         index.add(Arc::new(self.mail.clone()));
         let across = Arc::new(ThroughContacts(self.contacts.clone()));
@@ -526,7 +539,7 @@ impl App {
 }
 
 impl Ground<'_> {
-    async fn homes(&self, port: u16, relay: &Relay) -> anyhow::Result<Homes> {
+    async fn homes(&self, port: u16, relay: &Relay, address: WebAddress) -> anyhow::Result<Homes> {
         let databases = self.databases;
         let homes = Homes::open(
             databases.homes.clone(),
@@ -536,6 +549,7 @@ impl Ground<'_> {
             self.secrets.identity()?,
             self.secrets.bridge()?,
             self.config.how_far(port, relay.chosen()),
+            address,
         );
         Ok(homes.await?)
     }

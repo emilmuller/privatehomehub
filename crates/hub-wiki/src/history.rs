@@ -112,7 +112,15 @@ impl Wiki {
             Which::Among(changes) => (None, None, Some(changes)),
         };
         Ok(sqlx::query_as(
-            "select e.page, p.name, e.version, e.by_person, e.by_name, e.why, e.at, p.gone_at is not null as is_gone,
+            // The reason for a change may say what somebody has deleted.
+            "select e.page, p.name, e.version, e.by_person, e.by_name, e.at, p.gone_at is not null as is_gone,
+                    case when not exists (
+                        select from sources d where d.deleted_at is not null and (
+                            exists (select from edit_sources s
+                                    where s.source = d.id and s.page = e.page and s.version = e.version)
+                            or exists (select from line_sources s join lines l on l.id = s.line
+                                       where s.source = d.id and l.page = e.page and e.version in (l.made_in, l.gone_in)))
+                    ) then e.why else '' end as why,
                     p.moved_to, nullif(b.name, e.name) as former_name, nullif(b.folder, e.folder) as former_folder,
                     e.name as new_name, e.folder as new_folder, e.change, e.person, e.is_assistant, e.is_move,
                     e.undone_by, e.undone_at, b.page is null as is_first,

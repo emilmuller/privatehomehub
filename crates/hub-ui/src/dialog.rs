@@ -17,7 +17,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    ActiveStyle, Button, Kind, Scrolls, Style, StyledText, Tick, cancel,
+    ActiveStyle, Button, CheckBox, Kind, Scrolls, Style, StyledText, cancel,
     choose::menu_layer,
     frame::{Says, drag_area},
     glide::glides,
@@ -28,8 +28,7 @@ use crate::{
     style::Follows,
     style::wide,
     taskbar::share_taskbar_group,
-    window::close_button,
-    window::number_of,
+    window::{close_button, number_of, set_size},
     window_icon::share_icon,
     window_options,
 };
@@ -411,7 +410,7 @@ impl Render for DialogWindow {
                     let heights = &mut cx.default_global::<Heights>().0;
                     let height = heights.entry(title).or_insert(Height { now: wanted, most: wanted });
                     *height = Height { now: wanted, most: height.most.max(wanted) };
-                    window.defer(cx, move |window, _| window.resize(size(now.width, wanted)));
+                    window.defer(cx, move |window, cx| set_size(size(now.width, wanted), window, cx));
                 }
                 if !is_shown.replace(true) {
                     window.defer(cx, |window, _| window.activate_window());
@@ -726,26 +725,14 @@ impl Render for Sure {
                     .child(div().px(px(7.)).text_body(&style).child(self.words.clone())),
             )
             .children(never_again.map(|is_on| {
-                let turn = Rc::new(cx.listener(|this, is_on: &bool, _, cx| {
+                let turn = cx.listener(|this, is_on: &bool, _, cx| {
                     this.never_again = Some(*is_on);
                     cx.notify();
-                }));
-                let tick = Tick::new("never-again", "Don't ask again", is_on).square().on_change({
-                    let turn = turn.clone();
-                    move |is_on, window, cx| turn(&is_on, window, cx)
                 });
-                // The words count as well. Without `occlude`, a press on them would move the window.
-                div().flex().px(px(7.)).pt(px(6.)).child(
-                    div()
-                        .id("never-again-words")
-                        .occlude()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .on_click(move |_, window, cx| turn(&!is_on, window, cx))
-                        .child(tick)
-                        .child(div().text_body(&style).child("Don't ask again")),
-                )
+                let ask = CheckBox::new("never-again", "Don't ask again", is_on, move |is_on, window, cx| {
+                    turn(&is_on, window, cx)
+                });
+                div().px(px(7.)).pt(px(6.)).child(ask)
             }))
             .child(buttons.pt(px(10.)))
     }

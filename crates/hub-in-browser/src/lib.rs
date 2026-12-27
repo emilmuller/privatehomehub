@@ -63,8 +63,7 @@ fn open(cx: &mut App) {
     hub_ui::init(cx);
     hub_app::init(cx);
     device::init(cx);
-    let opening =
-        gpui_kit::open_window(hub_ui::window_options(), cx, |window, cx| cx.new(|cx| Whole::new(window, cx)));
+    let opening = gpui_kit::open_window(hub_ui::window_options(), cx, |window, cx| cx.new(|cx| Whole::new(window, cx)));
     cx.spawn(async move |_| opening.await.map(drop)).detach_and_log_err(cx);
 }
 

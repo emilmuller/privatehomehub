@@ -1,6 +1,7 @@
 //! The wiki with a real database, and a drawer of papers that stands for the rest of the hub.
 
 mod data;
+mod deleted;
 mod filing;
 mod history;
 mod instructions;

@@ -112,7 +112,7 @@ impl Agents {
         write_down(&keeper, &heard).await?;
         keeper.somebody_spoke.notify_one();
         if !heard.is_back {
-            tokio::spawn(async move {
+            keeper.clone().beside(async move {
                 if let Err(error) = initiative::heard(&keeper, &heard).await {
                     tracing::warn!("The AI does not know what follows from what somebody has written: {error:#}");
                 }

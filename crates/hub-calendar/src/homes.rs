@@ -19,7 +19,7 @@ use axum::{
     routing::any,
 };
 use futures::future::BoxFuture;
-use hub_homes::{FromHome, Gave, HomeNews, Homes, HomesError, Shareable, Sharer, Thing};
+use hub_homes::{FromHome, Gave, HomeNews, Homes, HomesError, Outsider, Shareable, Sharer, Thing};
 use hub_protocol::{
     Audience,
     calendar::{Calendar, CalendarContent, CalendarDetails, EventStatus},
@@ -140,7 +140,6 @@ pub(crate) fn shown(item: Item, access: Access) -> Vec<Item> {
         for row in std::iter::once(&mut item.event).chain(&mut item.changed) {
             row.reminders.clear();
             row.people.clear();
-            row.about.clear();
             row.meeting = None;
         }
     }
@@ -197,9 +196,13 @@ async fn lent(
     body: Bytes,
 ) -> std::result::Result<Response, ApiError> {
     let (id, place) = dav::one_calendar(uri.path()).ok_or_else(ApiError::not_found)?;
-    let given = calendars.homes.given(home.id, CALENDARS, &id.to_string()).await?.ok_or_else(ApiError::not_found)?;
+    let given = calendars
+        .homes
+        .given(Outsider::Home(home.id), CALENDARS, &id.to_string())
+        .await?
+        .ok_or_else(ApiError::not_found)?;
     let shelf = calendars.lent(given.by.into(), id, given.access).await?;
-    calendars.homes.gave(home.id, CALENDARS, &id.to_string(), Gave::ItsState);
+    calendars.homes.gave(Outsider::Home(home.id), CALENDARS, &id.to_string(), Gave::ItsState);
     dav::lent(shelf, given.access == Access::Edit, place, &method, &headers, &body).await
 }
 
@@ -248,7 +251,7 @@ impl Calendars {
         let here: Vec<&Calendar> = there.iter().filter(is_shared).collect();
         for calendar in here.iter().filter(|calendar| !got.iter().any(|got| got.id == calendar.id)) {
             let _turn = self.worker.turn(calendar.id).await;
-            store.delete_calendar(calendar.id).await?;
+            store.forget_calendar(calendar.id).await?;
         }
         for got in got {
             let content = CalendarContent::Shared { home: got.home, name: got.name.clone(), access: got.access() };
@@ -326,7 +329,6 @@ mod tests {
                 reminders: vec![10],
                 people: vec![Participant { person: Uuid::max(), reply: Default::default() }],
                 guests: None,
-                about: vec![Uuid::max()],
                 meeting: Some(Uuid::max()),
             },
             None,

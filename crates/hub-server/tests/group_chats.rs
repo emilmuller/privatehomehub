@@ -227,7 +227,6 @@ async fn the_ai_in_the_chat_of_a_group_knows_what_the_group_has() {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     };
     emil.add_event(&cake).await.unwrap();
@@ -299,6 +298,8 @@ async fn the_ai_in_a_chat_knows_how_everybody_has_voted() {
     let vote = |place| Content::Vote { message, options: vec![place], text: String::new() };
     anna.chats.say(chat, vote(0)).unwrap();
     emil.chats.say(chat, vote(1)).unwrap();
+    // Whoever votes first is named first.
+    anna.sees("the vote of Emil", |view| (votes(view)?.1 == [1, 1]).then_some(())).await;
     anna.chats.say(chat, vote(1)).unwrap();
     for person in [&emil, &anna] {
         person.sees("both votes", |view| (votes(view)?.1 == [0, 2]).then_some(())).await;
@@ -307,7 +308,8 @@ async fn the_ai_in_a_chat_knows_how_everybody_has_voted() {
     emil.reads(chat, "Tacos.").await;
     let is_told =
         |request: &String| request.contains("What did we choose?") && request.contains("Tacos: Emil Müller, Anna");
-    assert!(seen.lock().iter().any(is_told));
+    let asked: Vec<_> = seen.lock().iter().filter(|seen| seen.contains("What did we choose?")).cloned().collect();
+    assert!(asked.iter().any(is_told), "{asked:#?}");
     drop((emil, anna));
     hub.running.stop().await.unwrap();
 }

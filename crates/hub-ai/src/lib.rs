@@ -11,11 +11,14 @@ mod embed;
 mod error;
 mod form;
 mod http;
+mod lm_studio;
 mod lookup;
+mod ollama;
 mod price;
 mod rerank;
 mod responses;
 mod types;
+mod wants;
 
 pub use error::Error;
 pub use form::{Filled, Unfilled, fill_in, left_out};

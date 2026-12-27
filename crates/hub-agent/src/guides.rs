@@ -55,16 +55,15 @@ impl Guide {
 
 const DATA: &str = "\
 These are PostgreSQL databases that you may shape as you like: home is shared by everyone in the household, private is \
-only for whoever you work for, and there is one for each group of people that they share something with. If there is none yet, \
+only for whoever you work for, and each group of people that they share something with has one. If there is none yet, \
 the hub makes it. The others at home cannot tell that it exists, so mention it nowhere that they can read.
 Every thing is a row in the table entities, whatever its kind, and links connects any two of them. Kinds with details \
 of their own get a table whose id refers to entities. Look for a fitting table before you create one. For \
-something new to keep track of, create what it needs, describe it with COMMENT ON, and give them a screen for it. Look at \
-the data after you changed it. now() and current_date go by the clocks of {person}.
-What someone looks up or copies about a person or any other thing is a field of it: save_field, whatever it is about and \
-whatever it is called. The app shows it wherever it shows the thing, so it needs no screen. Events go into the calendar \
-with save_event in the group events. In home, the entity with the kind assistant is you. If someone wants to call you \
-something else, change its name there.";
+something new to keep track of, create what it needs, describe it with COMMENT ON, and give them a screen for it. When \
+you find out later what a column or a code in it means, note it there as well. Look at the data after you changed it. now() and current_date go by the clocks of {person}.
+What someone looks up or copies about a person or any other thing is a field of it, whatever it is called: save_field. \
+Events go into the calendar with save_event in the group events. In home, the entity with the kind assistant is you. \
+Change its name there if someone wants to call you something else.";
 
 const AUDIENCE: &str = "\
 Decide for whom something is the way a person would whom the whole family trusts.

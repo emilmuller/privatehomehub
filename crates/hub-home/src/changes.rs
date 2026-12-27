@@ -61,7 +61,9 @@ pub(crate) const FUNCTIONS: &str = "
         was jsonb := case when tg_op <> 'INSERT' then to_jsonb(old) end;
         became jsonb := case when tg_op <> 'DELETE' then to_jsonb(new) end;
     begin
-        if was = became or exists (select from hub.unkept u where u.tab = tg_table_name) then
+        if was = became or coalesce(current_setting('hub.keeps_all', true), '') <> 'on'
+            and exists (select from hub.unkept u where u.tab = tg_table_name)
+        then
             return null;
         end if;
         insert into hub.changes (deed, person, by_assistant, home, tab, was, became)
@@ -278,6 +280,7 @@ impl Home {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
         tell_who(&mut tx, Some(doer.clone())).await?;
+        keep_all(&mut tx).await?;
         // Two at once would undo it twice.
         sqlx::query("select pg_advisory_xact_lock(hashtextextended($1::text, 0))").bind(id).execute(&mut *tx).await?;
         let by: Option<Uuid> = sqlx::query_scalar("select by_deed from hub.undone where deed = $1")
@@ -326,6 +329,12 @@ impl Home {
     }
 }
 
+/// Writes down what happens to every table for the rest of a transaction, also to those that are left out. For something
+/// that somebody deletes with all that belongs to it, and may want back.
+pub async fn keep_all(tx: &mut PgConnection) -> sqlx::Result<()> {
+    sqlx::query("select set_config('hub.keeps_all', 'on', true)").execute(tx).await.map(drop)
+}
+
 pub(crate) async fn leave_out(connection: &mut PgConnection, tables: &[&str]) -> Result<()> {
     sqlx::query("insert into hub.unkept (tab) select unnest($1::text[]) on conflict do nothing")
         .bind(tables)
@@ -359,8 +368,9 @@ pub(crate) async fn forget(pool: PgPool, in_use: Gate) {
     const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
     loop {
         let using = in_use.clone().read_owned().await;
-        for table in ["hub.changes", "hub.undone", "hub.activity"] {
-            let forget = format!("delete from {table} where at < now() - interval '{KEPT} days'");
+        for (table, days) in [("hub.changes", KEPT), ("hub.undone", KEPT), ("hub.activity", KEPT), ("hub.forgotten", 1)]
+        {
+            let forget = format!("delete from {table} where at < now() - interval '{days} days'");
             match sqlx::query(sqlx::AssertSqlSafe(forget)).execute(&pool).await {
                 Err(sqlx::Error::PoolClosed) => return,
                 Err(error) => tracing::warn!("Old changes cannot be forgotten yet: {error}"),

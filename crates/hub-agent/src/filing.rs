@@ -61,12 +61,7 @@ pub async fn run(account: Arc<Account>) {
 }
 
 async fn keep_filing(account: &Arc<Account>, again: &mut Duration) -> anyhow::Result<()> {
-    let mut events = account.listen();
-    while account.models().is_empty() {
-        // Everybody hears when somebody has chosen one.
-        let _ = tokio::time::timeout(AGAIN, events.recv()).await;
-    }
-    drop(events);
+    account.until_there_is_a_model(AGAIN).await;
     let shelf = account.own_shelf(true).await?;
     let mut changes = shelf.wiki.hear_changes();
     // The pages for which no folder was found. Nobody asks about them again until they are different.
@@ -86,13 +81,7 @@ async fn file(account: &Account, shelf: &Shelf, without: &mut HashSet<(Uuid, u32
     if folders.unfiled.is_empty() {
         return Ok(());
     }
-    let line = match &account.works_for {
-        WorksFor::Group(group) => match tidy::at_home_for(account, &group.people()).await? {
-            Some(model) => account.line_of(AiUse::Wiki, model),
-            None => account.line_for(AiUse::Wiki).await?,
-        },
-        _ => account.line_for(AiUse::Wiki).await?,
-    };
+    let line = tidy::line_for_all(account, AiUse::Wiki).await?;
     let occasion = account.occasion("filing", "Chose folders for pages of the wiki").because("They were in no folder");
     let answer = chat::ask(account, &line, "folders of pages", &occasion, WHERE_IT_BELONGS, asked(&folders)).await?;
     let chosen = read(&answer, &folders);

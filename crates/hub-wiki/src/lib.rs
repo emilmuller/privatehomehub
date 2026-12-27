@@ -27,6 +27,7 @@ mod activity;
 mod care;
 mod check;
 mod data;
+mod deleted;
 mod edit;
 mod files;
 mod filing;
@@ -65,12 +66,12 @@ use hub_postgres::{AccountDatabase, AccountDatabases, PerAccount};
 use hub_protocol::{self as protocol, changes::CHANGES};
 use parking_lot::RwLock;
 use sqlx::PgPool;
-use tokio::sync::broadcast;
+use tokio::{sync::broadcast, time::Instant};
 use uuid::Uuid;
 
 pub use activity::Edited;
 pub use care::Alike;
-pub use check::{has_id, has_its_numbers, says};
+pub use check::{has_id, numbers_not_in, says};
 pub use data::{Data, OnPage, Viewing, Visit, Wrong};
 pub use files::{Brought, Known, PageFile};
 pub use filing::{Changes, Folders, Unfiled, repeats};
@@ -112,6 +113,12 @@ pub type Result<T, E = WikiError> = std::result::Result<T, E>;
 
 fn refused(words: impl Into<String>) -> WikiError {
     WikiError::Refused(words.into())
+}
+
+async fn set_up(pool: &PgPool) -> Result<()> {
+    hub_migrations::update(sqlx::migrate!(), pool).await?;
+    sqlx::raw_sql(hub_postgres::trash::TABLES).execute(pool).await?;
+    Ok(())
 }
 
 /// All wikis of the hub. Cheap to clone.
@@ -168,7 +175,7 @@ struct Own {
 impl Own {
     async fn open(whose: Uuid, database: &AccountDatabase<'_>) -> Result<Self> {
         let pool = database.pool();
-        hub_migrations::update(sqlx::migrate!(), &pool).await?;
+        set_up(&pool).await?;
         let query = "select sees_home, person from this_wiki";
         let (sees_home, person): (bool, Option<Uuid>) = sqlx::query_as(query).fetch_one(&pool).await?;
         Ok(Self { whose, pool, sees_home: Arc::new(sees_home.into()), person: Arc::new(person.into()) })
@@ -197,7 +204,7 @@ impl Wikis {
         internet: Internet,
         live: Live,
     ) -> Result<Self> {
-        hub_migrations::update(sqlx::migrate!(), &home).await?;
+        set_up(&home).await?;
         let (own, kept, changed_pages) = (databases.each("wiki"), broadcast::channel(256).0, broadcast::channel(256).0);
         let topics = RwLock::default();
         let data = OnceLock::new();
@@ -335,11 +342,14 @@ impl Wikis {
         Wiki { all: self.clone(), pool: own.pool, audience, reader, sees_home, person: None, is_shared }
     }
 
-    /// Lets go of what nobody has any more, every night.
+    /// Lets go of what nobody has any more, once a day. It begins soon after the start, because a hub on a computer that is
+    /// off at night never runs for a whole day.
     pub async fn work(self) {
-        const NIGHT: Duration = Duration::from_hours(24);
+        const DAY: Duration = Duration::from_hours(24);
+        const AFTER_THE_START: Duration = Duration::from_mins(10);
+        let mut next = tokio::time::interval_at(Instant::now() + AFTER_THE_START, DAY);
         loop {
-            tokio::time::sleep(NIGHT).await;
+            next.tick().await;
             let own = self.0.own.opened().into_iter().map(|own| self.wiki_of(own));
             for wiki in std::iter::once(self.home()).chain(own) {
                 if let Err(error) = wiki.forget_what_is_gone().await {

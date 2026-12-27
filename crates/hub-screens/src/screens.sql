@@ -34,3 +34,18 @@ create index if not exists screens_screen_idx on screens (screen, id desc);
 
 comment on table screens is
     'Screens the AI made, which appear in all apps. Use the tools for screens to change them, they check the code and keep earlier versions.';
+
+-- What programs want to know about things that only an AI can tell, and what it said. See judging.rs in hub-agent.
+create table if not exists judgments (
+    question text not null,
+    thing text not null,
+    primary key (question, thing)
+);
+alter table judgments add column if not exists title text not null default '';
+alter table judgments add column if not exists answers text[] not null default '{}';
+alter table judgments add column if not exists answer text;
+alter table judgments add column if not exists asked_at timestamptz;
+alter table judgments add column if not exists wanted_on date not null default current_date;
+
+comment on table judgments is
+    'Questions that programs ask about the words of things, such as whether a task can wait while everyone is away. The hub answers them with an AI, and forgets those that no program has asked for a month. If an answer is wrong, change it here.';

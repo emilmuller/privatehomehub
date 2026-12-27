@@ -4,13 +4,16 @@
 //! describing all of that to the AI costs more than everything else about most requests. What it does goes the same way as
 //! SQL that the AI writes: the same people are asked, the same things can be undone, and it hears what a change leads to.
 
+use hub_attachments::thing;
 use hub_calendar::{
     plan::{Planned, Planner, Which},
     special_days,
 };
+use hub_index::{Key, Reader};
 use hub_protocol::{
     Audience,
     ai::Area,
+    attachments::ChangeAttachments,
     calendar::{Calendar, EventDetails, EventStatus, Guest, Participant, Repeat, Reply, Scope, When},
     contacts::Contact,
 };
@@ -25,9 +28,10 @@ use uuid::Uuid;
 
 use super::{
     Failure, Job, Output, Request, Shown, Work,
+    attach::{self, Wanted, What},
     calendar::in_reach,
     data::{Change, Mode},
-    place,
+    find, place,
 };
 use crate::{
     account::{Account, WorksFor},
@@ -73,6 +77,11 @@ pub struct EventInput {
     /// Not certain yet.
     #[serde(default)]
     tentative: Option<bool>,
+    /// What belongs to it, such as the ticket, the email or the web page that you have it from, in addition to what is
+    /// attached already. Each is an id from another tool, also of a file in an email or a chat, or a web address, which can
+    /// have a name: [Check in](https://…).
+    #[serde(default)]
+    attachments: Vec<What>,
     #[serde(default)]
     mode: Mode,
 }
@@ -114,7 +123,8 @@ impl Job for SaveEvent {
     type Input = EventInput;
     const NAME: &'static str = "save_event";
     const ABOUT: &'static str = "Adds an event to a calendar, or changes one. It tells you what that leads to, such as \
-        that someone is somewhere else then.";
+        that someone is somewhere else then. If the event comes from a document, an email or a web page, attach that, so \
+        that they have it at hand when they need it.";
     const CHANGES: bool = true;
     const UNASKED: Option<Area> = Some(Area::Plans);
 
@@ -186,6 +196,7 @@ struct Plan {
     planner: Planner,
     planned: Planned,
     change: Change,
+    attach: Wanted,
 }
 
 impl Plan {
@@ -209,19 +220,73 @@ impl Plan {
             is_small: true,
             is_newer: false,
         };
-        Ok(Self { planner, planned, change })
+        Ok(Self { planner, planned, change, attach: Wanted::default() })
+    }
+
+    /// The same with these attached to the event as well.
+    fn attaching(mut self, attach: Wanted) -> Self {
+        // A yes is about what others see, and they do not see these.
+        let seen = attach.seen_by_others(self.planned.calendar.audience);
+        if !seen.is_empty() {
+            self.change.details += &format!("\nAttachments: {}", seen.join(", "));
+        }
+        Self { attach, ..self }
     }
 
     async fn run(self, work: &Work) -> Result<Output, Failure> {
-        if self.change.mode == Mode::Now {
-            self.planner.prepare(&self.planned, author(&work.account)).await?;
-        }
+        let Self { planner, planned, change, attach } = self;
+        let is_now = change.mode == Mode::Now;
         // Whoever sees the event may not know of everybody who comes.
-        let known_to: Vec<Audience> =
-            self.planned.details.guests.iter().flatten().map(|guest| guest.audience).collect();
-        let Output { text, secrecy, .. } = self.change.run(work).await?;
-        Ok(Output::new(text, secrecy.and(known_to.into_iter().collect())))
+        let known_to = planned.details.guests.iter().flatten().map(|guest| guest.audience).collect();
+        let mut attached = Vec::new();
+        if !is_now {
+            if !attach.is_empty() {
+                attached.push(format!("It would have these attachments: {}", attach.names().join(", ")));
+            }
+            let Output { text, secrecy, .. } = change.run(work).await?;
+            attached.insert(0, text);
+            return Ok(Output::new(attached.join("\n"), secrecy.and(known_to)));
+        }
+        // If one of them cannot be saved, there is no event without it either.
+        let (attach, saved) = attach.saved(work).await?;
+        attached.extend(saved);
+        planner.prepare(&planned, author(&work.account)).await?;
+        let Output { text, secrecy, .. } = change.run(work).await?;
+        attached.insert(0, text);
+        let mut secrecy = secrecy.and(known_to);
+        if !attach.is_empty() {
+            let reader = find::reader(work).await?;
+            let back = attach_to(work, &planner, &reader, planned.event, &attach).await?;
+            attach::can_go_back(work, back).await?;
+            let there = work.account.hub.linked.attachments.to(&reader, &thing(planned.event)).await?;
+            let (lines, known_to) = attach::listed(&there, &work.account.groups.names().await?);
+            attached.push(format!("Attached to it now:\n- {}", lines.join("\n- ")));
+            secrecy = secrecy.and(known_to);
+        }
+        Ok(Output::new(attached.join("\n"), secrecy))
     }
+}
+
+/// Attaches something to an event and removes something from it. Returns what undoes it.
+pub(super) async fn change_attachments(
+    work: &Work,
+    reader: &Reader,
+    event: Uuid,
+    change: &ChangeAttachments,
+) -> Result<Vec<(Key, ChangeAttachments)>, Failure> {
+    let (planner, _) = planner(work).await?;
+    attach_to(work, &planner, reader, event, change).await
+}
+
+async fn attach_to(
+    work: &Work,
+    planner: &Planner,
+    reader: &Reader,
+    event: Uuid,
+    change: &ChangeAttachments,
+) -> Result<Vec<(Key, ChangeAttachments)>, Failure> {
+    let back = planner.attach(reader, work.account.user(), event, change).await?;
+    Ok(back.into_iter().map(|(event, back)| (thing(event), back)).collect())
 }
 
 const SAVED: &str = "Saved:";
@@ -232,7 +297,7 @@ async fn planner(work: &Work) -> Result<(Planner, TimeZone), Failure> {
     let account = &work.account;
     let own = in_reach(account, if work.is_outside { Audience::Home } else { Audience::Private }).await?;
     let zone = clock::zone(&account.time_zone().await?);
-    Ok((Planner::new(account.home.home.clone(), own, account.hub.ties.clone()).await?, zone))
+    Ok((Planner::new(account.home.home.clone(), own, account.hub.linked.clone()).await?, zone))
 }
 
 /// Who adds something, if it is a person.
@@ -356,7 +421,12 @@ async fn save(work: &Work, input: &EventInput) -> Result<Plan, Failure> {
             says.push_str(&format!("\nIt is over already: now it is {}.", clock::written(now, &zone)));
         }
     }
-    Ok(plan)
+    let attach = Wanted::find(work, &input.attachments).await?;
+    if input.mode == Mode::Preview && !attach.is_empty() {
+        let why = "A preview can't show attachments. Leave them out, and add them with attach once the event is there";
+        return Err(Failure(why.into()));
+    }
+    Ok(plan.attaching(attach))
 }
 
 /// Whether all of it was before now, as clocks show it. What repeats goes on.
@@ -416,7 +486,6 @@ fn blank(calendar: Uuid) -> EventDetails {
         reminders: vec![],
         people: vec![],
         guests: None,
-        about: vec![],
         meeting: None,
     }
 }

@@ -18,8 +18,8 @@ use hub_app::{
 use hub_client::protocol::{
     Audience,
     ai::{
-        AiEvent, AiUse, Answer, Begun, Computer, Content, Conversation, ConversationChange, ConversationKind,
-        ConversationState, NewConversation, NewMessage, Notification, computer::RunningCommand,
+        AboutToWrite, AiEvent, AiUse, Answer, Begun, Computer, Content, Conversation, ConversationChange,
+        ConversationKind, ConversationState, NewConversation, NewMessage, Notification, computer::RunningCommand,
     },
     projects::{Project, ProjectChange},
 };
@@ -888,12 +888,26 @@ impl Page {
             open.timeline.update(cx, |timeline, cx| timeline.hear(written, cx));
         }
         if self.written != written {
+            if self.written == 0 {
+                self.get_ready(cx);
+            }
             self.written = written;
             // The icon that hears it stands over the field then.
             if matches!(self.shown, Shown::Start(_)) {
                 cx.notify();
             }
         }
+    }
+
+    /// Nobody notices if this fails, because the answer only begins a little later then.
+    fn get_ready(&self, cx: &mut Context<Self>) {
+        let about = match &self.shown {
+            Shown::Chat(open) if open.shows.id.is_some() => AboutToWrite { conversation: open.shows.id, project: None },
+            Shown::Start(project) => AboutToWrite { conversation: None, project: *project },
+            _ => return,
+        };
+        let ai = Account::session(cx).ai();
+        cx.ask(async move { ai.get_ready(about).await }, |_, _, _| {}).detach();
     }
 
     fn set_up(&mut self, cx: &mut Context<Self>) {

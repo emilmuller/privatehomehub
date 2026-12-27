@@ -4,7 +4,7 @@
 //! The rules below find what always looks the same, such as numbers and names. Whether a sentence tells something about
 //! somebody is for an AI to say, the one that may read the site. If nobody can say it, nothing is noted.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, net::Ipv4Addr};
 
 use anyhow::Result;
 use hub_protocol::ai::Conversation;
@@ -54,13 +54,23 @@ fn looks_private(note: &str, names: &HashSet<String>) -> Option<String> {
             return Some(format!("“{word}” is the address of one thing. Say how to get there instead"));
         }
     }
-    if let Some(number) = long_number(note) {
+    let without_places: Vec<&str> = note.split_whitespace().map(without_place).collect();
+    if let Some(number) = long_number(&without_places.join(" ")) {
         return Some(format!("“{number}” could be a number of somebody"));
     }
     // A name at the beginning of a sentence could be a word, but then another word is easy to find.
     let is_name = |word: &&str| word.starts_with(char::is_uppercase) && names.contains(&word.to_lowercase());
     let name = note.split(|c: char| !c.is_alphabetic()).find(is_name)?;
     Some(format!("it mentions {name}"))
+}
+
+/// Where a site is, such as `https://192.168.1.20:8080`, is not a number of somebody. What comes after it could be.
+fn without_place(word: &str) -> &str {
+    let (is_link, rest) = word.split_once("://").map_or((false, word), |(_, rest)| (true, rest));
+    let place = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = place.trim_matches(|c: char| !c.is_alphanumeric()).split(':').next().unwrap_or_default();
+    let is_at_home = host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_private() || ip.is_loopback() || ip.is_link_local());
+    if is_link || is_at_home { &rest[place.len()..] } else { word }
 }
 
 fn long_number(text: &str) -> Option<&str> {
@@ -100,6 +110,8 @@ mod tests {
             "Open https://clinic.example/letters directly. Last worked 2026.",
             "1. “Sign in”\n2. “Letters”\n3. The newest is at the top",
             "The bold ones are new.",
+            "The router is at http://192.168.1.1:8080/admin. Sign in, then “Wireless”",
+            "Open 127.0.0.1:47110, then “Readings”.",
         ] {
             assert_eq!(found(fine), None, "{fine}");
         }
@@ -114,6 +126,8 @@ mod tests {
             ("Call 22 33 44 55 if it fails", "22 33 44 55"),
             ("The visit on 12.01.2027 is under “Visits”", "12.01.2027"),
             ("Go to https://clinic.example/letters?id=ab", "one thing"),
+            ("Go to https://clinic.example/letters/1203851", "1203851"),
+            ("Call 22.33.44.55 if it fails", "22.33.44.55"),
         ] {
             assert!(found(private).is_some_and(|found| found.contains(why)), "{private}: {:?}", found(private));
         }

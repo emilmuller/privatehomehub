@@ -7,15 +7,16 @@
 //! What is watched in a database is looked at as soon as the database says that something in it has changed. What the
 //! AI waits for in words comes from [`happenings`](crate::happenings).
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, pin::pin, sync::Arc, time::Duration};
 
 use anyhow::{Context, bail, ensure};
 use hub_index::{Touch, gone, touched};
-use hub_live::Listening;
+use hub_live::Changed;
 use hub_postgres::trash;
 use hub_protocol::{
     Audience,
     ai::{AiEvent, ConversationKind, GroupWatch, PersonWatch, Schedule, ScheduleChange, TaskRun, Watch, When},
+    chats::POSITIONS,
 };
 use hub_words::shortened;
 use jiff::{SignedDuration, Timestamp};
@@ -454,8 +455,9 @@ fn first(when: &When, watches: bool, time_zone: &str) -> anyhow::Result<Timestam
     clock::next(when, &zone, now).map_err(anyhow::Error::msg)?.context("This time is in the past")
 }
 
-/// Runs for as long as the hub does. `news` tells about changes in the databases that this account can read.
-pub async fn run(account: Arc<Account>, mut news: Listening) {
+/// Runs for as long as the hub does.
+pub async fn run(account: Arc<Account>) {
+    let mut news = account.news();
     let mut whereabouts = account.hub.whereabouts.listen();
     loop {
         let wait = match fire_due(&account).await {
@@ -470,32 +472,35 @@ pub async fn run(account: Arc<Account>, mut news: Listening) {
             Duration::MAX
         }));
         // The clock of a computer that was asleep jumps, so never trust a long wait.
-        tokio::select! {
-            () = tokio::time::sleep(wait.min(Duration::from_secs(60))) => {}
-            () = account.schedules_changed.notified() => {}
-            changed = news.next() => {
-                if changed.is_none() {
-                    return; // The hub stops.
-                }
-                if let Err(error) = look_at_data(&account, &["home", "private", "group"]).await {
-                    tracing::error!("Looking at what is watched failed: {error:#}");
-                }
-            }
-            Ok(()) = whereabouts.changed() => {
-                if let Err(error) = look_at_data(&account, &["person"]).await {
-                    tracing::error!("Looking at where people are failed: {error:#}");
-                }
+        let mut over = pin!(tokio::time::sleep(wait.min(Duration::from_secs(60))));
+        // Somebody on the way or a sensor brings news every few seconds, and mostly nobody waits for it.
+        loop {
+            let is_due = tokio::select! {
+                () = &mut over => break,
+                () = account.schedules_changed.notified() => break,
+                changed = news.next() => match changed {
+                    None => return, // The hub stops.
+                    // That is no table, and `whereabouts` says it too.
+                    Some(Changed::Topics(topics)) if topics.iter().all(|topic| **topic == *POSITIONS) => continue,
+                    Some(_) => look_at_data(&account, &["home", "private", "group"]).await,
+                },
+                Ok(()) = whereabouts.changed() => look_at_data(&account, &["person"]).await,
+            };
+            match is_due {
+                Ok(true) => break,
+                Ok(false) => {}
+                Err(error) => tracing::error!("Looking at what is watched failed: {error:#}"),
             }
         }
     }
 }
 
-/// Makes the schedules due that watch data which is different now.
+/// Makes the schedules due that watch data which is different now, and returns whether there are any.
 ///
 /// Only those that look every few minutes, because that means as soon as possible. Whoever chose eight in the morning
 /// wants to hear about it at eight. The AI may well change what it watches, so it is never woken up like this twice
 /// within [`SHORTEST_GAP`], but as soon as that is over.
-async fn look_at_data(account: &Account, sorts: &[&str]) -> anyhow::Result<()> {
+async fn look_at_data(account: &Account, sorts: &[&str]) -> anyhow::Result<bool> {
     let pool = &account.books.pool;
     let watching: Vec<Row> = sqlx::query_as(
         "select * from schedules where enabled and rule::jsonb ? 'every_minutes' and watches::jsonb ?| $1",
@@ -503,6 +508,7 @@ async fn look_at_data(account: &Account, sorts: &[&str]) -> anyhow::Result<()> {
     .bind(sorts)
     .fetch_all(pool)
     .await?;
+    let mut is_due = false;
     for row in watching {
         let Some(watch) = &row.watches else { continue };
         // A look that fails is counted and reported when it is due anyway.
@@ -516,9 +522,10 @@ async fn look_at_data(account: &Account, sorts: &[&str]) -> anyhow::Result<()> {
             .bind(SHORTEST_GAP.as_secs_f64())
             .execute(pool)
             .await?;
+            is_due = true;
         }
     }
-    Ok(())
+    Ok(is_due)
 }
 
 /// Does everything that is due and returns how long there is nothing to do.

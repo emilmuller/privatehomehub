@@ -14,9 +14,9 @@ use hub_ai::ToolDefinition;
 use hub_protocol::{ai::ConversationKind, wiki::Topic};
 
 use super::{
-    ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, browser, computer, copy, data, delegate, element,
-    event, feature, field, house, is_offered, kits, letter, library, loose, map, memory, message, offered, own, page,
-    places, plugin, project, schedule, screen, script, served, visit, whereabouts,
+    ASK_WHO_SEES, Failure, Job, Kit, OPEN, Output, Tool, Work, ask, attach, browser, computer, copy, data, delegate,
+    element, event, feature, field, house, is_offered, kits, letter, library, loose, map, memory, message, offered,
+    own, page, places, plugin, project, schedule, screen, script, served, visit, whereabouts,
 };
 use crate::{account::Account, books::Talk, deeds, guides::Guide};
 
@@ -31,11 +31,26 @@ struct Group {
     kinds: &'static [&'static str],
 }
 
+/// The groups that this tool comes with.
+fn with(tool: &str) -> impl Iterator<Item = &'static Group> {
+    GROUPS.iter().filter(move |group| group.tools.contains(&tool))
+}
+
 impl Group {
-    /// Everything that is there once it is open. Whoever is told how to choose for whom something is can also ask.
+    /// Everything that is there once it is open. Whoever is told how to choose for whom something is can also ask, and
+    /// whoever changes something that people attach files to can do that as well.
     fn opens(&self) -> impl Iterator<Item = &'static str> + use<> {
         let asks = self.guides.contains(&Guide::Audience).then_some(ASK_WHO_SEES);
-        self.tools.iter().copied().chain(asks)
+        let attaches = [EVENTS, TO_DOS, PEOPLE, FILES, WIKI].contains(&self.name).then_some(ATTACH);
+        self.tools.iter().copied().chain(asks).chain(attaches)
+    }
+
+    /// Whether somebody who uses these tools has it open. A tool that comes with several groups only counts for the first of
+    /// them if none of them has a tool of its own in use, so that opening one does not bring what the others need.
+    fn is_opened_by(&self, is_used: impl Fn(&str) -> bool) -> bool {
+        let has_own = |group: &Group| group.tools.iter().any(|tool| is_used(tool) && with(tool).count() == 1);
+        let is_first = |tool: &str| with(tool).next().is_some_and(|first| first.name == self.name);
+        has_own(self) || self.tools.iter().any(|tool| is_used(tool) && !with(tool).any(has_own) && is_first(tool))
     }
 
     fn is_open(&self, talk: &Talk) -> bool {
@@ -43,8 +58,8 @@ impl Group {
         // Whatever it noticed is somewhere in the data, also once people want what it suggested.
         let is_idea =
             talk.shown.task.is_none() && matches!(talk.shown.kind, ConversationKind::Idea | ConversationKind::Task);
-        let was_used = |tool: &&str| talk.used.iter().any(|one| one == tool);
-        talk.is_run() && (self.kinds.iter().any(is_about) || self.tools.iter().any(was_used))
+        let was_used = |tool: &str| talk.used.iter().any(|one| one == tool);
+        talk.is_run() && (self.kinds.iter().any(is_about) || self.is_opened_by(was_used))
             // Most of what comes in belongs into one of these. What somebody uploads is only put away.
             || talk.source.as_ref().is_some_and(|topic| match *topic == Topic::files() {
                 true => self.name == FILES,
@@ -69,6 +84,8 @@ pub const BROWSER: &str = "browser";
 pub const HELPERS: &str = "helpers";
 pub const FEATURES: &str = "feature_requests";
 const EVENTS: &str = "events";
+const TO_DOS: &str = "to_dos";
+const PEOPLE: &str = "people";
 const FILES: &str = "files";
 const TASKS: &str = "tasks";
 const PROJECTS: &str = "projects";
@@ -122,14 +139,14 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: EVENTS,
-        about: "add, change, move and delete calendar events",
+        about: "add, change, move and delete calendar events, and attach files to them",
         tools: &[<event::SaveEvent as Job>::NAME, <event::DeleteEvent as Job>::NAME],
         guides: &[],
         kinds: &["event"],
     },
     Group {
-        name: "to_dos",
-        about: "lists on the page To-do, such as chores and shopping: add, assign, change, tick off",
+        name: TO_DOS,
+        about: "any list, such as chores, shopping or packing, on the page To-do: add, assign, change, tick off",
         tools: &[of(deeds::TO_DOS)],
         guides: &[],
         kinds: &["to_dos"],
@@ -142,7 +159,7 @@ const GROUPS: &[Group] = &[
         kinds: &[],
     },
     Group {
-        name: "people",
+        name: PEOPLE,
         about: "whoever people know, at home and elsewhere, organizations and groups, with any detail about them",
         tools: &[of(deeds::PEOPLE), of(deeds::GROUPS), <field::SaveField as Job>::NAME],
         guides: &[Guide::Audience],
@@ -236,7 +253,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: FILES,
-        about: "organize, rename, save and like photos, videos and files, also those from emails and chats",
+        about: "organize, rename, save, attach and like photos, videos and files, also those from emails and chats",
         tools: &[
             <library::ChangeFiles as Job>::NAME,
             <library::ArrangePhotos as Job>::NAME,
@@ -269,7 +286,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: SCREENS,
-        about: "build new screens for the app: lists, trackers, plans, boards",
+        about: "build new screens for the app: trackers, plans, boards",
         tools: &[
             <screen::OpenScreen as Job>::NAME,
             <screen::SaveScreen as Job>::NAME,
@@ -332,10 +349,11 @@ const GROUPS: &[Group] = &[
 ];
 
 pub const OPEN_TOOLS: &str = <OpenTools as Job>::NAME;
+const ATTACH: &str = <attach::Attach as Job>::NAME;
 
 /// The tools of this conversation, and which of them are only there on request.
 pub fn definitions(account: &Account, talk: &Talk) -> Vec<ToolDefinition> {
-    let groups = closed(account, talk);
+    let (groups, open) = (closed(account, talk), Open::now(account, talk, &HashSet::new()));
     let kits = kits(account, talk);
     let define = |tool: &'static dyn Tool| {
         let mut definition = tool.definition();
@@ -353,11 +371,8 @@ pub fn definitions(account: &Account, talk: &Talk) -> Vec<ToolDefinition> {
             definition.description.push_str(&places(account, talk));
         }
         let comes_with = |group: &Group| group.opens().any(|name| name == tool.name());
-        definition.on_request = match tool.name() {
-            // It comes with several groups, and one of them is enough.
-            ASK_WHO_SEES => !Open::now(account, talk, &HashSet::new()).groups.into_iter().any(comes_with),
-            _ => groups.iter().copied().any(comes_with),
-        };
+        // Some come with several groups, and one of them is enough.
+        definition.on_request = groups.iter().copied().any(comes_with) && !open.groups.iter().copied().any(comes_with);
         definition
     };
     let served = kits.iter().flat_map(|kit| {
@@ -388,12 +403,10 @@ impl Open {
     /// `in_use` are the tools that were opened or used in it so far.
     pub fn now(account: &Account, talk: &Talk, in_use: &HashSet<String>) -> Self {
         let closed = closed(account, talk);
-        // A tool that comes with several groups doesn't say which of them was opened.
-        let tells = |tool: &&&str| GROUPS.iter().filter(|group| group.tools.contains(tool)).count() == 1;
         let is_open = |group: &&Group| {
             let is_closed = closed.iter().any(|one| one.name == group.name);
             !in_group(group, account, talk).is_empty()
-                && (!is_closed || group.tools.iter().filter(tells).any(|tool| in_use.contains(*tool)))
+                && (!is_closed || group.is_opened_by(|tool| in_use.contains(tool)))
         };
         let groups = GROUPS.iter().filter(is_open).collect();
         let mut connectors = kits(account, talk);

@@ -13,9 +13,7 @@ use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
-    CalendarError, Calendars, Result, Stores, Viewer, agenda, check_event,
-    guests::come_along,
-    homes, ics, invalid,
+    CalendarError, Calendars, Result, Stores, Viewer, agenda, check_event, homes, ics, invalid,
     store::{Change, Row, Store},
 };
 
@@ -310,7 +308,7 @@ impl Shelf<'_> {
         for row in events {
             changes.push(Change::Add(checked(Row { uid: None, ..like(row, &event) })?));
         }
-        come_along(&self.stores.ties, &changes).await?;
+        self.stores.linked.come_along(&changes).await?;
         self.calendars.save(self.stores.of(calendar.audience)?, changes).await.map(drop)
     }
 
@@ -360,7 +358,6 @@ pub(crate) fn like(row: Row, other: &Row) -> Row {
         color: other.color.clone(),
         icon: other.icon.clone(),
         people: other.people.clone(),
-        about: other.about.clone(),
         meeting: other.meeting,
         ..row
     }
@@ -385,7 +382,6 @@ fn found_day(day: Occurrence) -> Row {
             reminders: vec![],
             people: vec![],
             guests: None,
-            about: vec![],
             meeting: None,
         },
         None,

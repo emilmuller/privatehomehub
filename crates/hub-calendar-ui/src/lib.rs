@@ -95,7 +95,12 @@ pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calenda
 })
 .parts(&[Part::of("Family schedule", Icon::People)
     .also("who is where, who does what, everyone's week, ukeplan")
-    .entered(|window, cx| page::enter_family(ZonedDateTime::now().date(), window, cx))])
+    .entered(|window, cx| page::enter_family(ZonedDateTime::now().date(), window, cx)),
+    Part::of("Print calendar", page::PRINTER)
+        .also("print the month, print the week, paper, on the fridge, pdf, skriv ut kalender")
+        .entered(|window, cx| {
+            page::CalendarPage::of(window, cx).update(cx, |page, cx| page.print_soon(cx));
+        })])
 .handles(file::HANDLES)
 .creates(
     Create::of("New event", |window, cx| {
