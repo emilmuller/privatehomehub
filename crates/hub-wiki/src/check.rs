@@ -143,8 +143,9 @@ pub fn proven(line: &str, grounds: &[Ground]) -> Result<(), String> {
             return Err("There is an id in the text. Ids only belong into sources".into());
         }
         return Err(format!(
-            "The number {number} is in none of the sources. Write numbers and days as they were said. A day that you \
-             worked out from them goes in brackets behind the words, such as “next Friday (6 March 2026)”"
+            "The number {number} is in none of the sources that you named. If you read it somewhere else, name that too. \
+             Write numbers and days as they were said. A day that you worked out from them goes in brackets behind the \
+             words, such as “next Friday (6 March 2026)”"
         ));
     }
     Ok(())

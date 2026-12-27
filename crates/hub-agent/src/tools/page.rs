@@ -362,7 +362,7 @@ pub struct StepInput {
     /// True to leave an empty line before it.
     #[serde(default)]
     space_before: bool,
-    /// Where the line is known from. No statement does without.
+    /// Where each part of the line is known from. No statement does without.
     #[serde(default)]
     sources: Vec<SourceInput>,
     /// The number of a line that says something else, if it is not clear which one is right.
