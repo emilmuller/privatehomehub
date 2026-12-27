@@ -36,3 +36,57 @@ Button "Minimize" at 1110,8 46x52
 Button "Maximize" at 1156,8 46x52
 Button "Close" at 1202,8 46x52
 
+--- the door
+[Unlock the front door - Assistant]
+TitleBar "Unlock the front door - Assistant" at 8,16 1240x23
+MenuBar "System Menu Bar" at 8,16 22x22
+MenuItem "System" at 8,16 22x22
+Button "Menu" at 21,19 30x30
+Button "Hide sidebar" at 240,16 36x36
+Button "New chat" at 18,60 256x30
+Edit "Search chats" at 53,99 210x28
+Button "New project" at 252,138 24x24
+ListItem "New bathroom" at 16,162 260x32
+Button "Show chats" at 20,169 18x18
+Image "Visible to: Everyone at home" at 175,171 13x13
+Button "New chat" at 216,166 24x24
+Button "More" at 242,166 24x24
+ListItem "Summer holiday" at 16,195 260x32
+Button "Show chats" at 20,202 18x18
+Image "Visible to: Everyone at home" at 184,204 13x13
+Button "New chat" at 216,199 24x24
+Button "More" at 242,199 24x24
+ListItem "Unlock the front door" at 16,264 260x30
+Button "More" at 247,267 24x24
+ListItem "Someone from a game" at 16,295 260x30
+Button "More" at 247,298 24x24
+TabItem "Scheduled" at 16,788 260x32
+Button "Edit message" at 919,87 30x30
+Button "Cancel request" at 978,291 130x30
+Button "Add photos, files or a folder" at 382,776 36x36
+Edit "Message" at 440,772 652x40
+Button "Send" at 1114,776 36x36
+Button "Visible to: Private" at 850,23 75x22
+Button "Pretend" at 933,19 123x30
+Button "More" at 1064,16 36x36
+Button "Minimize" at 1110,8 46x52
+Button "Maximize" at 1156,8 46x52
+Button "Close" at 1202,8 46x52
+
+--- log
+[2m2026-12-27T12:27:01.506090Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Created device with Direct3D 11.1 feature level.
+[2m2026-12-27T12:27:01.508095Z[0m [33m WARN[0m [2mgpui::fast::text[0m[2m:[0m failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: Failed to select font: Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }
+[2m2026-12-27T12:27:02.983705Z[0m [33m WARN[0m [2mhub_video::windows::gpu[0m[2m:[0m The graphics card cannot work with video, the processor has to: No such interface supported (0x80004002)
+[2m2026-12-27T12:27:02.987780Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
+[2m2026-12-27T12:27:33.925385Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:27:33.928124Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:27:33.929089Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:27:33.930554Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:27:33.931454Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:27:33.932363Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:27:33.933266Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:27:34.242265Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(11v5)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-27T12:27:46.431465Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:27:46.436238Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(57v3)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-27T12:28:22.317028Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+--- errors
