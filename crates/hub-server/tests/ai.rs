@@ -11980,8 +11980,11 @@ async fn what_somebody_does_for_work_stays_their_own() {
     }
     assert_eq!(anna.wiki().await.unwrap(), []);
     let seen: Vec<Seen> = model.seen.lock().iter().cloned().map(Seen).collect();
-    let of_others = seen.iter().filter(|seen| !seen.is_title() && !seen.all().contains("Emil Müller"));
-    for seen in of_others {
+    // Before something of his is saved, a question that names nobody asks whether it is a password.
+    let is_his = |seen: &Seen| {
+        seen.is_title() || ["Emil Müller", "You sort sentences"].iter().any(|words| seen.all().contains(words))
+    };
+    for seen in seen.iter().filter(|seen| !is_his(seen)) {
         assert!(!seen.all().contains(PLAN) && !seen.all().contains(CUSTOMER), "{}", seen.all());
     }
     hub.running.stop().await.unwrap();
