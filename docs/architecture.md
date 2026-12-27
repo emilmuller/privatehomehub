@@ -1277,7 +1277,7 @@ Whatever somebody has to do is a task in To-do, no matter who found it: they wro
 **A sentence can say all of it** (`task::read` in `hub-dates`): what it is, who does it, when, how often and on which list, such as “Emma empties the dishwasher today” or “buy milk”. It also tells what there is to do from what happens, such as “Emma plays football on Saturday”. The form of To-do and [the field for everything](#the-desktop-app) read with it, and whoever types sees at once what was understood.
 
 - `ToDo` in `hub-views/src/to_add.rs` picks the list: the one that is named or has such things on it, one that everyone sees if somebody else has to do it, and otherwise a private one. On a private list, the names of others stay part of what the task is called.
-- What families buy is in `languages/to_buy.txt`. A shopping list adds what has been on it (`TaskList::words`).
+- What families buy is in `languages/to_buy.txt`. A shopping list adds what has been on it (`TaskList::words`). The other lists know the names of their tasks (`TaskList::tasks`), so the same task goes where it was before, unless it is for someone who can't see that list. What is still open (`TaskList::open`) is marked “Already on the list”.
 - A task can have a time. That is when whoever does it gets a reminder, from the calendar like any other (`Dated::remind`).
 
 **My tasks** is the first tab of To-do. It is the private program, which says `const everything = "My tasks"` and so gets the lists of the family and of every group the person is in (`Reach::elsewhere`), only to read. What somebody presses there runs in the program that the task belongs to (`Doing::at`), so the shared list is only ever changed by its own program. What a press hands over has to come from there as well. If a program puts anything else into it, people are asked first (`ask_before_telling`), because it could be private.
@@ -1317,6 +1317,8 @@ The calendar is the only place where people say that they are away or ill. `hub-
 - Which of these it is, the assistant says once for each name (`KIND_OF_TASK`, a judgment, like those that any program can ask for), and people can choose it at the task (`when_away`). Until it has said so, and in a home without an AI, single words in the name tell.
 
 `due` and `who` of a task are always what holds now, so the calendar, widgets and notices need to know nothing about trips. `away` says why, and has what was planned as `was`. When the trip moves or is deleted, everything is worked out again from there, so nothing can be left behind. Whoever changes the day or the person themselves is right for that time (`by_hand`).
+
+Every trip and illness has a page in To-do (`trip` in its state). It has all the tasks that are different because of it, whatever list they are on, and one button that puts them all back. A trip has its packing list there as well, which only begins with the first thing on it.
 
 ## Letters
 

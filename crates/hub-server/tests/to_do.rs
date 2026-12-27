@@ -10,7 +10,7 @@ use hub_client::{
         calendar::{self, AgendaRequest, EventDetails, EventStatus, TaskRepeat, When},
         notices::{Does, Notice, PressNotice, TakeBack, Thing, ThingKind, Weight},
         screens::{Act, Doing, Form, Item, Look, Part, Screen, Touch, Widget},
-        to_dos::{Listed, NewTask, Source},
+        to_dos::{Listed, NewTask, Source, TaskList},
     },
 };
 use jiff::{ToSpan, ZonedDateTime, civil::Time};
@@ -136,12 +136,19 @@ async fn each_trip_has_a_list() {
     let offered = look(&anna, screen).await;
     let trips = below(&offered, "Trips");
     assert_eq!(names(&trips), ["Lisbon", "Skiing", "Kyoto"], "a dinner is not a trip");
-    assert_eq!(trips[1].end.as_deref(), Some("Create packing list"));
-    let begin = with(trips[1].press.as_ref());
-    act(&anna, screen, &nothing, "begin", begin.clone()).await;
-    let skiing = act(&emil, screen, &nothing, "begin", begin.clone()).await.state;
-    let both = json!({ "list": skiing["list"], "like": kyoto.state["list"] });
-    assert_eq!(titles(&act(&emil, screen, &skiing, "copy", both).await), ["Passports", "Sun cream", "Passports"]);
+    assert_eq!(trips[1].end.as_deref(), Some("No packing list"));
+    // Looking at it changes nothing. The first thing that somebody adds begins the list.
+    let Some(Act::Set { to: opened, .. }) = trips[1].press.clone() else { panic!("{trips:?}") };
+    let skiing = opened["trip"].clone();
+    for _ in 0..2 {
+        let seen = emil.screen(screen, &Touch { state: opened.clone(), ..Touch::default() }).await.unwrap();
+        assert!(items(&seen).is_empty() && format!("{:?}", seen.parts).contains("Skiing"), "{seen:?}");
+    }
+    assert_eq!(below(&look(&anna, screen).await, "Trips")[1].end.as_deref(), Some("No packing list"));
+    let both = json!({ "event": skiing, "like": kyoto.state["list"] });
+    assert_eq!(titles(&act(&emil, screen, &opened, "copy", both).await), ["Passports", "Sun cream", "Passports"]);
+    let seen = act(&anna, screen, &opened, "add", json!({ "event": skiing, "name": "Skis" })).await;
+    assert_eq!(items(&seen).len(), 4, "the same list, also for whoever had the trip open without one: {seen:?}");
     let seen = look(&emil, screen).await;
     let trips = below(&seen, "Trips");
     assert_eq!(names(&trips), ["Lisbon", "Skiing", "Kyoto"], "one list for each trip, the next one first");
@@ -151,8 +158,8 @@ async fn each_trip_has_a_list() {
     let mine = async |session: &Session| to_do(session).await.mine().unwrap();
     let (hers, his) = (mine(&anna).await, mine(&emil).await);
     assert_ne!(hers, his);
-    let own = act(&anna, hers, &nothing, "begin", begin).await.state;
-    act(&anna, hers, &own, "add", json!({ "list": own["list"], "name": "A present for Emil" })).await;
+    let own = act(&anna, hers, &nothing, "add", json!({ "event": skiing, "name": "A present for Emil" })).await.state;
+    assert!(own["list"].is_string(), "{own:?}");
     let with_whom = |look: &Look, over: &str| -> Vec<String> {
         let line = |item: &&Item| format!("{}: {}", item.title, item.text.clone().unwrap_or_default());
         below(look, over).iter().map(line).collect()
@@ -651,6 +658,18 @@ async fn a_task_has_a_time_and_a_reminder() {
     let lists = emil.task_lists().await.unwrap();
     let words = &lists.iter().find(|list| list.id == shopping).unwrap().words;
     assert!(["buy ", "milk", "oat milk"].iter().all(|word| words.iter().any(|known| known == word)));
+
+    // Every list knows what was on it, so that the same task goes there again. Nobody hears that of a list that they
+    // can't see.
+    let has = |lists: &[TaskList], name: &str| {
+        let on = |names: &[String]| names.iter().any(|known| known == name);
+        let list = lists.iter().find(|list| on(&list.tasks) || on(&list.words))?;
+        Some((list.name.clone(), on(&list.open)))
+    };
+    emil.tick_task(id, true).await.unwrap();
+    let (his, hers) = (emil.task_lists().await.unwrap(), anna.task_lists().await.unwrap());
+    assert_eq!((has(&his, "call the clinic"), has(&hers, "call the clinic")), (Some(("Tasks".into(), false)), None));
+    assert_eq!(has(&hers, "oat milk"), Some(("Shopping".into(), true)));
     hub.running.stop().await.unwrap();
 }
 
@@ -1110,8 +1129,18 @@ async fn being_away_pauses_tasks_and_passes_them_on() {
     assert!(text(&seen, "Take out the bins").starts_with("Do it before you leave on "));
     let trips = below(&seen, "Trips");
     assert_eq!(names(&trips), ["Holiday in Spain"]);
-    assert_eq!(trips[0].end.as_deref(), Some("Create packing list"));
+    assert_eq!(trips[0].end.as_deref(), Some("No packing list"));
     assert!(trips[0].text.as_ref().unwrap().ends_with("4 tasks paused · 2 tasks due before leaving"), "{trips:?}");
+    // The page of the trip shows which ones, and has the same buttons.
+    let Some(Act::Set { to: opened, .. }) = trips[0].press.clone() else { panic!("{trips:?}") };
+    for (session, page) in [(&anna, her_own), (&emil, screen)] {
+        let of_trip = session.screen(page, &Touch { state: opened.clone(), ..Touch::default() }).await.unwrap();
+        let mut paused = names(&below(&of_trip, "Paused"));
+        paused.sort_unstable();
+        assert_eq!(paused, ["Clean the bathroom", "Clean the oven", "Tidy the room", "Vacuum"]);
+        assert_eq!(names(&below(&of_trip, "Due before leaving")), [help, "Take out the bins", "Water the plants"]);
+        assert!(format!("{:?}", of_trip.parts).contains("Keep all as planned"), "{of_trip:?}");
+    }
     let vacuum = find(&seen, "Vacuum");
     let keep = vacuum.buttons.iter().find(|button| button.label == "Keep as planned").unwrap();
     act(&anna, screen, &nothing, "keep", with(Some(&keep.press))).await;

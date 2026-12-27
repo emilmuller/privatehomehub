@@ -301,6 +301,8 @@ fn known() -> Known {
                 audience,
                 page: None,
                 words: vec![],
+                tasks: vec![],
+                open: vec![],
             })
             .into(),
         organizations: vec![],

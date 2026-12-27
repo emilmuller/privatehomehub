@@ -175,20 +175,24 @@ impl<'a> Page<'a> {
     async fn pack(&self, trip: &str, days: Option<(String, String)>, things: Things) -> anyhow::Result<()> {
         let (starts, ends) = days.unzip();
         let list = json!({ "name": trip, "kind": "packing", "starts": starts, "ends": ends });
-        self.put(self.run("create", list).await?, things).await
+        let look = self.run("create", list).await?;
+        self.put(&json!({ "list": look["state"]["list"] }), things).await
     }
 
     /// For a trip that is in the calendar, if there is one with this word.
     async fn pack_for(&self, trip: &str, things: Things) -> anyhow::Result<()> {
-        let offered = item(&self.look().await?, &|title| title.contains(trip), "/press/run/with");
-        let Some(begin) = offered else { return Ok(()) };
-        self.put(self.run("begin", begin).await?, things).await
+        // The first thing begins the list.
+        let event = item(&self.look().await?, &|title| title.contains(trip), "/press/set/to/trip");
+        let Some(event) = event else { return Ok(()) };
+        self.put(&json!({ "event": event }), things).await
     }
 
-    async fn put(&self, look: Value, things: Things) -> anyhow::Result<()> {
-        let list = &look["state"]["list"];
+    /// `into` says which list.
+    async fn put(&self, into: &Value, things: Things) -> anyhow::Result<()> {
         for (names, who, packed) in things {
-            let look = self.add(list, names, self.id_of(who)).await?;
+            let mut thing = into.clone();
+            (thing["name"], thing["who"]) = (json!(names), json!(self.id_of(who)));
+            let look = self.run("add", thing).await?;
             for name in names.split(", ").filter(|_| *packed) {
                 if let Some(tick) = find(&look["parts"], name, TICK) {
                     self.run("tick", tick).await?;

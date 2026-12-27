@@ -317,13 +317,20 @@ function list_in({ list, task }) {
 
 function view(state) {
     const all = everywhere.flatMap(lists), planned = in_the_calendar(all.map(l => l.event));
-    const id = list_in(state), open = all.find(l => l.id === id);
+    const id = list_in(state), open = all.find(l => l.id === id) || state.trip && trip_in(state.trip, all, planned);
     if (open && state.past) return history(open, state);
     // With a single list there is nothing to choose.
     const is_enough = all.length === 1 && is_plain(all[0]) && !planned.length;
     if (is_enough && state.past) return history(all[0], state);
     if (is_enough) return [content(all[0], all, state, true), new_lists(all)];
-    return open ? content(open, all, state) : overview(all, planned, state);
+    if (!open) return overview(all, planned, state);
+    // Only a list has things.
+    return "things" in open ? content(open, all, state) : changed_by(open, all);
+}
+// A trip in the calendar, whose packing list begins with the first thing on it, or an illness.
+function trip_in(event, all, planned) {
+    const trip = planned.find(e => e.id === event);
+    return all.find(l => l.event === event) || trip && { ...trip, id: null, event, kind: "packing", things: 0, done: 0 } || away_now().find(a => a.event === event);
 }
 
 function overview(all, planned, state) {
@@ -382,7 +389,7 @@ function away_now() {
     return all.filter(a => a.did.length || !a.counts).map(a => {
         const change = counts => act_on(a, "during", { event: a.event, original: a.original, counts });
         return {
-            event: a.event, kind: a.kind, title: a.title, starts: a.starts, about: when({ starts: a.starts, ends: add_days(a.back, -1) }),
+            event: a.event, kind: a.kind, title: a.title, counts: a.counts, starts: a.starts, about: when({ starts: a.starts, ends: add_days(a.back, -1) }),
             changes: a.counts ? [
                 says(sum(a, ["waits"]), "paused", "paused"), says(sum(a, ["before"]), "due before leaving", "due before leaving"),
                 says(sum(a, ["passed", "open"]), "for someone else", "for someone else"),
@@ -391,6 +398,26 @@ function away_now() {
         };
     });
 }
+const open_trip = trip => set({ trip, list: null, who: "" });
+const in_calendar = event => button("Show in calendar", open_thing("event", event), { icon: "calendar" });
+// Every task that is different because somebody is away or ill, whatever list it is on.
+function changes(event, all) {
+    const some = with_sources(everywhere.flatMap(place => place.sql`
+        select i.*, p.name as person, false as done from to_dos i left join entities p on p.id = i.who
+        where i.away->>'event' = ${event} and i.done_at is null order by i.created_at, i.id`.map(i => ({ ...i, place })))).sort(by_day);
+    const those = (title, ...which) => {
+        const rows = some.filter(i => which.includes(i.away.did)).map(i => row_for(i, all, { with_list: true }));
+        return rows.length > 0 && list(rows, { title });
+    };
+    return [those("Due before leaving", "ask", "before"), those("For someone else", "passed", "open"), those("Paused", "waits")];
+}
+// The same without a packing list, such as for an illness.
+const changed_by = (away, all) => [
+    row(button("All lists", set({ list: null, trip: null }), { icon: "back" }), away.button, in_calendar(away.event)),
+    heading(away.title),
+    text([away.about, ...away.changes].join(" · "), { size: "small" }),
+    changes(away.event, all),
+];
 // Each trip once, with what is packed and what else changes because of it. `line` shows a list.
 function all_trips(coming, planned, line) {
     const away = away_now(), of = trip => trip.event && away.find(a => a.event === trip.event), with_changes = (item, a) => a ? {
@@ -399,10 +426,10 @@ function all_trips(coming, planned, line) {
     const rows = [
         ...coming.map(l => ({ ...l, item: with_changes(line(l), of(l)) })),
         ...planned.sort(soonest).slice(0, 4).map(e => ({ ...e, event: e.id, item: with_changes({
-            title: e.name, text: about(e), icon: "suitcase", end: "Create packing list", press: act_on(e, "begin", { event: e.id }), buttons: [],
+            title: e.name, text: about(e), icon: "suitcase", end: "No packing list", press: open_trip(e.id), buttons: [],
         }, of({ event: e.id })) })),
     ];
-    const alone = a => ({ ...a, item: with_changes({ title: a.title, text: a.about, icon: a.kind === "away" ? "suitcase" : "medicine", press: open_thing("event", a.event), buttons: [] }, a) });
+    const alone = a => ({ ...a, item: with_changes({ title: a.title, text: a.about, icon: a.kind === "away" ? "suitcase" : "medicine", press: open_trip(a.event), buttons: [] }, a) });
     const others = away.filter(a => !rows.some(trip => trip.event === a.event)).map(alone);
     const [trips, ill] = [[...rows, ...others.filter(a => a.kind === "away")].sort(soonest), others.filter(a => a.kind !== "away").sort(soonest)];
     return [
@@ -482,20 +509,20 @@ const DOERS = (() => {
         field("turns", "", { kind: "turns", value: "fair" }),
     ] : [];
 })();
-// The lists to add something to, beginning with where it goes if nobody chooses. What was on a shopping list before belongs
-// there again. The first task for everyone at home, or for somebody alone, makes a list for it.
+// The lists to add something to, beginning with where it goes if nobody chooses. What was on a list before belongs there
+// again. The first task for everyone at home, or for somebody alone, makes a list for it.
 const FIRST = "first", MY_FIRST = "my first";
 function choose_list(some) {
     const choices = some.map(l => ({
         value: l.id, label: is_everything ? `${l.name} (${l.place.name})` : l.name, at: l.place.at,
-        ...(l.kind === "shopping" && { words: [...words_to_buy(), ...bought(l)] }),
+        ...(l.kind === "shopping" ? { words: [...words_to_buy(), ...names_on(l)] } : { tasks: names_on(l) }),
     }));
     const has = place => some.some(l => l.place === place && l.kind === "tasks"), first = (value, place) => ({ value, label: `Tasks (${place.name})`, at: place.at });
     if (is_everything && !has(own)) choices.unshift(first(MY_FIRST, own));
     if (is_everything && family_at && !has(family_at)) choices.push(first(FIRST, family_at));
     return choices.length > 1 && field("list", "", { kind: "choice", value: choices[0].value, options: choices });
 }
-const bought = l => l.place.sql`select distinct lower(name) as name from to_dos where list = ${l.id}::uuid order by 1 limit 500`.map(i => i.name);
+const names_on = l => l.place.sql`select lower(name) as name from to_dos where list = ${l.id}::uuid group by 1 order by max(created_at) desc limit 500`.map(i => i.name);
 // Everything that has to be done can be added here, wherever it goes then.
 const add_anywhere = some => [field("name", "", { placeholder: KINDS.tasks.add, reads: true }), choose_list(some), ...DOERS, ...DAYS];
 // When something is due, in the line where it is added.
@@ -592,13 +619,14 @@ function content(l, all, state, is_only = false) {
     const seen = every.filter(i => !who || i.who === who), done = seen.filter(i => i.done);
     const is_later = i => i.repeat && i.due > today;
     const open = seen.filter(i => !i.done && !is_later(i)), upcoming = seen.filter(i => !i.done && is_later(i));
+    const into = l.id ? { list: l.id } : { event: l.event }, away = is_trip(l) && l.event && away_now().find(a => a.event === l.event);
     const like = earlier(all.filter(other => other.place === l.place), l.id), details = [when(l), l.location].filter(Boolean).join(", ");
     // Somebody can only do what they can see, so a new task can go to another list from here.
     const elsewhere = l.kind === "tasks" && l.place === own && is_everything
         && choose_list([l, ...all.filter(other => other.place === family_at && other.kind === "tasks")]);
     return [
         row(
-            !is_only && button("All lists", set({ list: null }), { icon: "back" }),
+            !is_only && button("All lists", set({ list: null, trip: null }), { icon: "back" }),
             is_trip(l) && button("Suggest items", ask(
                 `Suggest what to pack for “${l.name}”${details && ` (${details})`} and put it on ${whom.packing}. `
                 + "Consider the destination, the weather there, who is coming and what we took on past trips."), { icon: "assistant" }),
@@ -606,13 +634,15 @@ function content(l, all, state, is_only = false) {
                 `Suggest tasks that come up regularly for ${whom.tasks} “${l.name}”, such as cleaning and maintenance. `
                 + "Consider our home and what is on our lists already, and say how often each should repeat. Add the ones I choose."), { icon: "assistant" }),
             l.kind === "tasks" && l.done > 0 && button("History", set({ past: true }), { icon: "history" }),
-            button("Edit", dialog([
+            away?.button,
+            l.id && button("Edit", dialog([
                 field("name", is_trip(l) ? "Destination" : "Name", { value: l.name }),
                 // The calendar says when it is, for a trip that is there.
                 is_trip(l) && !l.event && field("starts", "From", { kind: "date", value: l.starts, optional: true }),
                 is_trip(l) && !l.event && field("ends", "Until", { kind: "date", value: l.ends, optional: true }),
             ], act_on(l, "rename", { id: l.id }), { title: "Edit list", button: "Save" }), { icon: "edit" }),
-            button("Share", share(l.id, l.name), { icon: "share" }),
+            l.id && button("Share", share(l.id, l.name), { icon: "share" }),
+            is_trip(l) && l.event && in_calendar(l.event),
         ),
         is_trip(l) ? progress(l.things ? l.done / l.things : 0, {
             label: [l.name, when(l)].filter(Boolean).join(", "), end: l.things ? `${l.done} of ${l.things} packed` : "", color: "green",
@@ -624,7 +654,7 @@ function content(l, all, state, is_only = false) {
             ...(l.kind === "tasks" && (l.place === own || l.place === family_at) ? DOERS : []),
             ...(l.kind === "tasks" ? DAYS : []),
             for_one && field("who", "", { kind: "choice", options: for_one, value: who }),
-        ], act_on(l, "add", elsewhere ? {} : { list: l.id }), { button: "Add" }),
+        ], act_on(l, "add", elsewhere ? {} : into), { button: "Add" }),
         packers.length > 0 && faces("who", packers, "All", id => {
             const some = every.filter(i => !id || i.who === id);
             return [some.filter(i => i.done).length, some.length];
@@ -635,10 +665,11 @@ function content(l, all, state, is_only = false) {
                 icon, text: is_trip(l) ? "Add items above, or let the assistant suggest some." : "",
                 button: is_trip(l) && like.length ? button("Copy from another list", dialog([
                     field("like", "List", { kind: "choice", options: like, value: like[0].value }),
-                ], act_on(l, "copy", { list: l.id }), { title: "Copy from another list", button: "Copy" }), { icon: "copy" }) : null,
+                ], act_on(l, "copy", into), { title: "Copy from another list", button: "Copy" }), { icon: "copy" }) : null,
             }),
         upcoming.length > 0 && list(upcoming.map(i => row_for(i, all, { with_last: true })), { title: "Upcoming" }),
         done.length > 0 && list(done.map(i => row_for(i, all, { with_last: true })), { title: ticked }),
+        away && [away.counts ? null : text(away.changes.join(" · "), { size: "small" }), ...changes(l.event, all)],
     ];
 }
 
@@ -819,20 +850,23 @@ function make({ name, kind = "tasks", event, starts, ends }) {
 // Whoever puts something on a day of a trip that is known already means that day, such as cleaning the cabin.
 const is_chosen = i => !i.repeat && Boolean(i.due) && !able(i, i.due);
 
+// The packing list of a trip in the calendar, which may be the first time that anybody needs one.
+function packing_for(event) {
+    const [known] = sql`select id from to_do_lists where event = ${event}::uuid`;
+    const [trip] = calendars(own).flatMap(run => run`
+        select t.name, e.starts::date as starts, e.ends::date as ends from events e join entities t using (id) where e.id = ${event}::uuid`);
+    if (!known && !trip) throw new Error("This trip is no longer in the calendar");
+    return known ? known.id : make({ ...trip, event, kind: "packing" });
+}
+
 const actions = {
     create({ name, kind, starts, ends, like }, state) {
         state.list = make({ name, kind, starts, ends: ends || starts });
         if (like) actions.copy({ list: state.list, like });
     },
-    copy({ list, like }) {
+    copy({ list, event, like }, state) {
+        if (event) list = state.list = packing_for(event);
         sql`insert into to_dos (list, name, who) select ${list}::uuid, name, who from to_dos where list = ${like}::uuid order by created_at, id`;
-    },
-    begin({ event }, state) {
-        const [known] = sql`select id from to_do_lists where event = ${event}::uuid`;
-        const [trip] = calendars(own).flatMap(run => run`
-            select t.name, e.starts::date as starts, e.ends::date as ends from events e join entities t using (id) where e.id = ${event}::uuid`);
-        if (!known && !trip) throw new Error("This trip is no longer in the calendar");
-        state.list = known ? known.id : make({ ...trip, event, kind: "packing" });
     },
     rename({ id, name, starts, ends }) {
         sql`update entities set name = ${name} where id = ${id}::uuid`;
@@ -842,10 +876,11 @@ const actions = {
     },
     drop({ id }, state) {
         sql`delete from entities where id = ${id}::uuid`;
-        state.list = state.past = null;
+        state.list = state.past = state.trip = null;
     },
     // Without a list it goes on the first one, so that something else can add what somebody has to do.
-    add({ list = null, name, who, people: chosen, turns, due, time, repeat }) {
+    add({ list = null, event, name, who, people: chosen, turns, due, time, repeat }, state) {
+        if (event) list = state.list = packing_for(event);
         if ([FIRST, MY_FIRST, ""].includes(list)) list = null;
         const [on] = sql`
             select l.id, l.kind from to_do_lists l join entities t using (id)
