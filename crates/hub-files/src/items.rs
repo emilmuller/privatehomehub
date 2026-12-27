@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use futures::StreamExt;
 use hub_blobs::{BlobId, ByteStream};
-use hub_changes::who_deletes;
+use hub_changes::who_deletes_for;
 use hub_index::Touch;
 use hub_postgres::trash::{self, Unwanted};
 use hub_protocol::{
@@ -770,7 +770,7 @@ impl Files {
 
     /// `seen` is what the person thinks they delete. If there is anything else, nothing happens.
     ///
-    /// With `whole`, a photo that moves takes its video along. Whoever deletes it sees that in Activity.
+    /// With `whole`, a photo that moves takes its video along. Everyone who saw it finds that in Activity.
     pub async fn move_to_trash(&self, viewer: &Viewer, id: Uuid, seen: Option<Seen>, whole: bool) -> Result<()> {
         self.put_in_trash(viewer, id, seen, whole, true).await
     }
@@ -813,13 +813,13 @@ impl Files {
         }
         // Nobody here did what somebody in another home does.
         if tells && !viewer.person.is_nil() && !revisions.is_empty() {
-            let by = who_deletes(viewer.person).at_once(&mut tx).await?;
+            let by = who_deletes_for(viewer.person, viewer.space(item.audience)).at_once(&mut tx).await?;
             let line = Unwanted { table: None, id, kind: &item.kind, name: &item.name, about: &Value::Null };
             trash::throw_away(&mut tx, by, line).await?;
         }
         tx.commit().await?;
         viewer.deleted(id, item.audience, (&item.kind, &item.name));
-        self.show_deleted(viewer);
+        self.show_deleted(viewer, item.audience);
         Ok(())
     }
 
@@ -854,13 +854,13 @@ impl Files {
         .bind(parent)
         .fetch_all(&mut *tx)
         .await?;
-        // Whoever deleted it sees in Activity that it was restored.
+        // Activity says that it was restored.
         trash::restore(&mut tx, id, viewer.person).await?;
         tx.commit().await?;
         // Folders in it can be shared too.
         self.0.homes.share_again(&restored, trashed_at.to_jiff()).await?;
         viewer.touched(id, item.audience, Touch::Added);
-        self.show_deleted(viewer);
+        self.show_deleted(viewer, item.audience);
         self.file(viewer, id).await
     }
 
@@ -878,7 +878,7 @@ impl Files {
         sqlx::query("delete from items where id = any($1)").bind(all).execute(&self.0.pool).await?;
         trash::lose(&self.0.pool, &inside.iter().map(|item| item.id).collect::<Vec<_>>()).await?;
         viewer.deleted(id, item.audience, (&item.kind, &item.name));
-        self.show_deleted(viewer);
+        self.show_deleted(viewer, item.audience);
         self.home_changed();
         self.remove_unused_blobs().await
     }

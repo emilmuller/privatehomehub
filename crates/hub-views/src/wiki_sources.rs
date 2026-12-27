@@ -133,6 +133,7 @@ mod tests {
             message: None,
             said_in: SaidIn::Assistant,
             outside: false,
+            version: None,
         };
         let sources = [
             source("hand", "Emma", "2026-05-04T11:00:00Z"),

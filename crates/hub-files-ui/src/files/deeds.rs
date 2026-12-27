@@ -6,8 +6,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, Window};
 use hub_app::{
-    Account, AskHub, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, ask_where_to, can_undo, failure,
-    gone, hide_shared, online, share,
+    Account, AskHub, DraggedFiles, HomeBackground, ToShare, add_to_do, ask_folder, ask_where_to, can_send_files,
+    can_undo, did_not_work, failure, gone, hide_shared, online, say_here, send_files, share,
 };
 use hub_client::{
     Error, FilesDone, Session,
@@ -23,7 +23,11 @@ use hub_views::files::{
 use uuid::Uuid;
 
 use super::{Explorer, Renaming, keys::keys, open_document, source_of};
-use crate::{on_desktop::show_on_desktop, organizer::Organizer, pictures::{open_elsewhere, open_file}};
+use crate::{
+    on_desktop::show_on_desktop,
+    organizer::Organizer,
+    pictures::{open_elsewhere, open_file},
+};
 
 pub fn icon(deed: Deed) -> Icon {
     match deed {
@@ -39,11 +43,13 @@ pub fn icon(deed: Deed) -> Icon {
         Deed::Pin | Deed::Unpin => Icon::Named("pin"),
         Deed::Rename => Icon::Named("rename"),
         Deed::Share => Icon::Named("share"),
+        Deed::Send => Icon::Send,
         Deed::Organize => Icon::Assistant,
         Deed::Dismiss | Deed::OutOfPhotos => Icon::Named("eye-off"),
         Deed::Background => Icon::Named("wallpaper"),
         Deed::OnDesktop | Deed::OnHome => Icon::Named("computer"),
         Deed::AddToDo => Icon::Named("chores"),
+        Deed::AddToWiki => Icon::Book,
         Deed::IntoPhotos => Icon::Photos,
         Deed::About => Icon::Named("properties"),
         Deed::Trash => Icon::Delete,
@@ -93,8 +99,15 @@ impl Explorer {
     pub fn deeds(&self, files: &[File], cx: &App) -> Vec<Deed> {
         let (pinned, can_paste) = (self.habits.read(cx).pinned(), || self.can_paste(cx));
         let can_organize = self.organizer.read(cx).is_there();
-        Setting { here: &self.here, pinned, has_desktop: has_place(cx), can_organize, can_paste: &can_paste }
-            .deeds(files)
+        let setting = Setting {
+            here: &self.here,
+            pinned,
+            has_desktop: has_place(cx),
+            can_organize,
+            can_send: can_send_files(cx),
+            can_paste: &can_paste,
+        };
+        setting.deeds(files)
     }
 
     pub fn act(&mut self, deed: Deed, files: &[File], window: &mut Window, cx: &mut Context<Self>) {
@@ -137,6 +150,14 @@ impl Explorer {
                 };
                 add_to_do(source, name, window, cx);
             }
+            (Deed::AddToWiki, [file, ..]) => {
+                let (session, id, name) = (Account::session(cx), file.id, file.name.clone());
+                cx.ask(async move { session.ai().read_for_the_wiki(id).await }, move |_, asked, cx| match asked {
+                    Ok(()) => say_here(format!("Adding “{name}” to the wiki. This takes a few minutes.").into(), cx),
+                    Err(error) => did_not_work("Couldn't add the file to the wiki.", &error, cx),
+                })
+                .detach();
+            }
             (Deed::Pin | Deed::Unpin, [file, ..]) => {
                 let id = file.id;
                 self.folders.update(cx, |folders, _| folders.learn(file));
@@ -152,6 +173,10 @@ impl Explorer {
             (Deed::Share, _) => {
                 let all = files.iter().map(|file| (file.id, file.space));
                 share(ToShare::all(FILES, all, things(files.len())), window, cx);
+            }
+            (Deed::Send, _) => {
+                let ids: Vec<Uuid> = files.iter().map(|file| file.id).collect();
+                send_files(DraggedFiles::new(ids, Icon::File, named(files)), cx);
             }
             (Deed::Organize, _) => {
                 let ids: Vec<Uuid> = files.iter().map(|file| file.id).collect();

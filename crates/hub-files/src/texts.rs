@@ -100,6 +100,19 @@ macro_rules! jobs {
 
 pub(crate) use jobs;
 
+/// Where folded words begin in the text of all pages.
+fn first_page(pages: &[TextPage], wanted: &str) -> Option<u32> {
+    let mut all = String::new();
+    let mut begins = Vec::new();
+    for page in pages {
+        begins.push((all.len(), page.page));
+        all += Folded::new(&page.text).text.trim();
+        all.push(' ');
+    }
+    let at = all.find(wanted.trim())?;
+    begins.iter().rev().find(|(begin, _)| *begin <= at).map(|(_, page)| *page)
+}
+
 impl Files {
     // Reading
 
@@ -218,8 +231,7 @@ impl Files {
             parts.extend(pieces.into_iter().map(|text| (number, page, text)));
         }
         let mut tx = self.0.pool.begin().await?;
-        sqlx::query("delete from text_parts where source = $1").bind(source).execute(&mut *tx).await?;
-        // The file may have been deleted meanwhile.
+        // The file may have been deleted meanwhile. If somebody else has read it at the same time, this waits for them.
         let saved = sqlx::query(
             "update texts set version = $2, is_cut = $3, unseen = $4, tries = case when $4 then tries else 0 end
              where source = $1",
@@ -233,6 +245,7 @@ impl Files {
         if saved.rows_affected() == 0 {
             return Ok(());
         }
+        sqlx::query("delete from text_parts where source = $1").bind(source).execute(&mut *tx).await?;
         for (part, (number, page, text)) in (0_i32..).zip(parts) {
             let Page { name, seen, .. } = page;
             let folded = Folded::new(text).text;
@@ -287,6 +300,16 @@ impl Files {
         .fetch_all(&self.0.pool)
         .await?;
         Ok(FileText { file: item.show(viewer), pages, is_cut: state.0, unseen: state.1 })
+    }
+
+    /// The first page of a file on which these words stand, however they are written. They can go on on the next page.
+    pub async fn page_that_says(&self, viewer: &Viewer, id: Uuid, words: &str) -> Result<Option<u32>> {
+        let wanted = Folded::new(words).text;
+        if wanted.trim().is_empty() {
+            return Ok(None);
+        }
+        let pages = self.text_of(viewer, id).await?.pages;
+        Ok(first_page(&pages, &wanted))
     }
 
     /// Everything that is written in something that is not stored among the files, such as what came with an email.
@@ -407,5 +430,16 @@ mod tests {
         assert!(all.len() > 3 && all.iter().all(|piece| piece.len() <= PART));
         assert!(all[..all.len() - 1].iter().all(|piece| piece.ends_with(' ')));
         assert_eq!(all.concat(), text);
+    }
+
+    #[test]
+    fn words_are_found_on_their_page() {
+        let page = |page, text: &str| TextPage { page, name: None, text: text.to_owned(), seen: false };
+        let pages = [page(1, "Contents"), page(2, "The roof was\nchanged in 2015 and"), page(3, "the drain in 2019.")];
+        let found = |words| first_page(&pages, &Folded::new(words).text);
+        assert_eq!(found("the roof  was changed"), Some(2));
+        assert_eq!(found("changed in 2015 and the drain"), Some(2));
+        assert_eq!(found("drain in 2019"), Some(3));
+        assert_eq!(found("the cellar"), None);
     }
 }

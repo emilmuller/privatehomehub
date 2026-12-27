@@ -192,6 +192,9 @@ pub fn thing(key: &str, cx: &mut App) -> Option<Thing> {
     if id == hub_files_ui::TEXT {
         return Some(hub_files_ui::text(rest.parse().ok()?));
     }
+    if id == hub_files_ui::DOCUMENT {
+        return Some(hub_files_ui::document(rest.parse().ok()?));
+    }
     let section = section(id).filter(|section| !section.setting && section.is_for_me(cx))?;
     if !rest.is_empty() {
         return (section.things?)(rest, cx);

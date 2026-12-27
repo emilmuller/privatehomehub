@@ -204,7 +204,7 @@ impl Home {
         let recording = undo::record(&mut tx).await?;
         // Whoever has changed something else about the same thing meanwhile is not in the way.
         let rows = draft.changes.rows.iter().cloned().map(without_stamps).collect();
-        let changes = Recorded { tables: Vec::new(), rows };
+        let changes = Recorded { rows, ..Recorded::default() };
         let misfits = undo::undo(&mut tx, &changes.turned_around()).await?;
         // If that is too much to keep here, it is still in the list of recent changes.
         let recorded = recording.end(&mut tx).await?.unwrap_or_default();
@@ -222,8 +222,9 @@ impl Home {
 }
 
 impl From<Recorded> for Draft {
-    /// What was recorded while something was tried out. New tables are not a part of it.
-    fn from(changes: Recorded) -> Self {
-        Self { changes: Recorded { tables: Vec::new(), ..changes } }
+    /// What was recorded while something was tried out. New tables are not a part of it, and neither is what is in them.
+    fn from(Recorded { tables, mut rows, columns }: Recorded) -> Self {
+        rows.retain(|row| !tables.contains(&row.table));
+        Self { changes: Recorded { tables: Vec::new(), rows, columns } }
     }
 }

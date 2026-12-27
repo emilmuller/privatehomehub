@@ -136,9 +136,11 @@ async fn look_up(account: &Account, saved: &mut [Saved]) -> anyhow::Result<()> {
     let keys = saved.iter().filter(|one| one.how != How::Deleted).map(|one| Key::new(one.source.clone(), one.id));
     let there = account.hub.index.things(&account.reader(), &keys.collect::<Vec<_>>()).await?;
     for one in saved.iter_mut().filter(|one| one.how != How::Deleted) {
-        if let Some((shelf, thing)) =
-            there.iter().find(|(_, thing)| thing.key.source == one.source && thing.key.id == one.id)
-        {
+        let mut shelves =
+            there.iter().filter(|(_, thing)| thing.key.source == one.source && thing.key.id == one.id).peekable();
+        // Something can have details that only some know, and is on several shelves then.
+        let first = shelves.peek().copied();
+        if let Some((shelf, thing)) = shelves.find(|(shelf, _)| seen_as(account, *shelf) == one.audience).or(first) {
             one.audience = seen_as(account, *shelf);
             (one.kind, one.name, one.within) = (thing.kind.to_string(), thing.title.clone(), thing.within.clone());
         } else if one.source != HomeSource::NAME {

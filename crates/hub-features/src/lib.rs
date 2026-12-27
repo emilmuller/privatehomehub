@@ -15,7 +15,7 @@ mod routes;
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
-use hub_home::{Asking, Home, HomeError, Journal, PrivateHomes, Tables};
+use hub_home::{Asking, ForPeople, Home, HomeError, Journal, PrivateHomes, Tables};
 use hub_internet::Internet;
 use hub_protocol::{
     Audience,
@@ -54,7 +54,13 @@ static TABLES: Tables = Tables::new(
         ("feature_request_reasons", "person", "uuid"),
         ("feature_request_reasons", "conversation", "uuid"),
     ],
-);
+)
+.for_people(&[ForPeople {
+    table: "feature_requests",
+    title: "Feature requests",
+    about: "What the hub should be able to do one day",
+    kind: "feature_request",
+}]);
 
 #[derive(Debug, thiserror::Error)]
 pub enum FeaturesError {
