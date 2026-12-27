@@ -1,1 +1,98 @@
 press Emma Berg at 118 189
+--- what the page says
+[People]
+TitleBar "People" at 8,16 1080x23
+MenuBar "System Menu Bar" at 8,16 22x22
+MenuItem "System" at 8,16 22x22
+Button "Menu" at 21,19 30x30
+Button "Hide sidebar" at 184,16 36x36
+ListItem "Everyone" at 16,60 204x36
+ListItem "Alice Berg" at 16,97 204x36
+ListItem "Bob Berg" at 16,134 204x36
+ListItem "Emma Berg" at 16,171 204x36
+ListItem "Leo Berg" at 16,208 204x36
+ListItem "Rose Hill" at 16,245 204x36
+ListItem "Other people" at 16,282 204x36
+ListItem "Organizations" at 16,319 204x36
+ListItem "Family" at 16,393 204x36
+ListItem "New Year's Eve" at 16,430 204x36
+ListItem "Parents" at 16,467 204x36
+ListItem "Rose's birthday" at 16,504 204x36
+ListItem "Summer house" at 16,541 204x36
+ListItem "Weekend at the cabin" at 16,578 204x36
+ListItem "New group" at 16,615 204x36
+ListItem "All homes" at 16,689 204x36
+ListItem "The Hansens" at 16,726 204x36
+Button "Change picture" at 278,68 112x112
+Button "Message" at 414,145 112x30
+Button "Share location" at 534,145 147x30
+Button "Edit Emma" at 689,145 30x30
+Text "Just now: The assistant sent this alert because someone from the internet may be trying to" at 278,208 760x64
+Button "Allow for 24 hours" at 765,342 151x30
+Button "Don't allow" at 924,342 103x30
+Button "Allow" at 851,400 65x30
+Button "Don't allow" at 924,400 103x30
+Button "Allow once" at 814,458 102x30
+Button "Don't allow" at 924,458 103x30
+Button "Emma Berg, Emma" at 629,627 46x46
+Hyperlink "OpenStreetMap and Overture Maps" at 286,723 207x18
+Button "Visible to: Everyone at home" at 402,778 138x22
+Hyperlink "Add relation" at 797,776 92x26
+Hyperlink "Add contact details" at 893,776 140x26
+Hyperlink "Add organization" at 908,877 125x26
+Button "Nordvang School" at 279,913 758x48
+Button "Options for Nordvang School" at 969,922 30x30
+Hyperlink "Add detail" at 954,992 79x26
+Button "Edit Shoe size" at 279,1028 724x46
+Button "Visible to: Everyone at home" at 351,1033 120x16
+Button "Copy" at 1007,1036 30x30
+Button "Edit Personal number" at 279,1080 724x46
+Button "Visible to: Parents" at 392,1085 60x16
+Button "Copy" at 1007,1088 30x30
+Button "Open Emma in the wiki" at 279,1187 758x34
+Hyperlink "Add attachment" at 915,1252 118x26
+Button "Don't allow" at 924,1951 103x30
+Button "Reset password" at 892,2065 135x30
+Button "Other homes" at 912,2133 115x30
+Button "Hand over" at 930,2201 97x30
+Button "Sign out" at 943,2259 84x30
+Button "Sign out" at 943,2317 84x30
+Hyperlink "Piano lesson with Emma. Tomorrow at 4 pm" at 280,2418 756x56
+Image "Visible to: Everyone at home" at 1011,2439 13x13
+Hyperlink "Swimming with Emma. Tuesday at 5 pm" at 280,2478 756x56
+Image "Visible to: Everyone at home" at 1011,2499 13x13
+Hyperlink "Water the plants. Wednesday" at 280,2538 756x56
+Image "Visible to: Everyone at home" at 1011,2559 13x13
+Hyperlink "Ice skating with Emma and Leo. Wednesday at 2 pm" at 280,2598 756x56
+Image "Visible to: Everyone at home" at 1011,2619 13x13
+Hyperlink "Take out the bins. Sunday 3 January" at 280,2658 756x56
+Image "Visible to: Everyone at home" at 1011,2679 13x13
+Button "Photo, 24 December at 9:08 pm" at 278,2772 250x168
+Button "Photo, 24 December at 5:20 pm" at 532,2772 253x168
+Button "Photo, 24 December at 12:44 pm" at 789,2772 249x168
+Button "Photo, 24 December at 11:37 am" at 278,2944 240x182
+Button "Photo, 22 December at 4:30 pm" at 522,2944 241x182
+Button "Photo, 22 December at 10:12 am" at 767,2944 271x182
+Button "Photo, 17 December at 2:03 pm" at 278,3130 227x172
+Button "Photo, 15 December at 5:25 pm" at 509,3130 269x172
+Button "Photo, 5 December at 1:37 pm" at 782,3130 256x172
+Button "Minimize" at 950,8 46x52
+Button "Maximize" at 996,8 46x52
+Button "Close" at 1042,8 46x52
+
+press Allow once at 865 473
+--- log
+[2m2026-12-27T12:45:35.531264Z[0m [32m INFO[0m [2mgpui_platform_windows::direct_write[0m[2m:[0m Use Segoe UI as UI font.
+[2m2026-12-27T12:45:35.541103Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Using GPU: Microsoft Basic Render Driver
+[2m2026-12-27T12:45:35.547026Z[0m [32m INFO[0m [2mgpui_renderer_d3d11::directx_devices[0m[2m:[0m Created device with Direct3D 11.1 feature level.
+[2m2026-12-27T12:45:35.549122Z[0m [33m WARN[0m [2mgpui::fast::text[0m[2m:[0m failed to load font Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }: Failed to select font: Font { family: "gpui-kit-font-that-is-not-installed", features: FontFeatures, fallbacks: None, weight: FontWeight(400.0), style: Normal }
+[2m2026-12-27T12:45:36.881667Z[0m [33m WARN[0m [2mhub_video::windows::gpu[0m[2m:[0m The graphics card cannot work with video, the processor has to: No such interface supported (0x80004002)
+[2m2026-12-27T12:45:36.886929Z[0m [33m WARN[0m [2mhub_calls::pictures[0m[2m:[0m This computer cannot work with video: The specified device interface or feature level is not supported on this system. (0x887A0004)
+[2m2026-12-27T12:46:09.696738Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:46:09.703852Z[0m [32m INFO[0m [2mgpui::window::a11y[0m[2m:[0m a11y: focused element (FocusId(46v1)) has no accessibility node (it has an id but no role); assistive technology will announce the whole window instead. Give it both an `.id(...)` and a `.role(...)` to expose it.
+[2m2026-12-27T12:46:09.712779Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:46:09.714029Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:46:09.715137Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:46:09.716252Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+[2m2026-12-27T12:46:09.717448Z[0m [32m INFO[0m [2mgpui::window[0m[2m:[0m Accessibility activated
+--- errors
