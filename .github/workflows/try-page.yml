@@ -39,7 +39,7 @@ jobs:
         run: |
           chmod +x "web/${{ matrix.program }}"
           # It ends when its input does.
-          sleep 60 | "web/${{ matrix.program }}" --dir "$RUNNER_TEMP/tailscale" --name home --to 127.0.0.1:7480 > said || true
+          sleep 60 | "web/${{ matrix.program }}" --dir "$RUNNER_TEMP/tailscale" --name home --to http://127.0.0.1:7480 > said || true
           cat said
           grep -q 'https://login.tailscale.com/' said
 
