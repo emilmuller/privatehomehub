@@ -55,7 +55,7 @@ use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 use crate::{
-    bring::{open_by_id, save},
+    bring::{open_at, save},
     organizer::Organizer,
     pick::ask_for_files,
     pictures::{Pictures, open_file},
@@ -65,6 +65,7 @@ use crate::{
 };
 use bar::Typing;
 use habits::{Habits, View};
+pub use pages::Pages;
 use places::{AllFolders, icon};
 use preview::Preview;
 
@@ -102,7 +103,8 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
 .also("add document, save a paper, upload pdf, scan, store a contract, last opp")])
 .opens(|thing, _| {
     let file = Some(thing.id).filter(|_| thing.source == "files" && thing.kind != "album")?;
-    Some(Rc::new(move |_, cx| open_by_id(file, cx)))
+    let spot = thing.spot.clone();
+    Some(Rc::new(move |_, cx| open_at(file, spot.clone(), cx)))
 });
 
 const SIZE: (f32, f32) = (1180., 760.);

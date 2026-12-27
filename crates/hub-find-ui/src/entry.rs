@@ -8,6 +8,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::{AccessChip, Account, Go, Loaded, Reference, go_to_screen, online, words::ago};
 use hub_client::protocol::search::{Entry, EntryPart, Find, Found, Named};
 use hub_elements_ui::Screens;
+use hub_fields_ui::Details;
 use hub_ui::{
     ActiveStyle, Button, Icon, Reachable, Region, StyledText, close_dialog, dialog_buttons, dialog_content,
     open_one_beside, region,
@@ -36,12 +37,18 @@ struct Shown {
     /// The page that shows it with everything like it, if there is one.
     screen: Option<Uuid>,
     screens: Entity<Screens>,
+    /// What somebody can change right here, for anything that the databases of the home have a row for.
+    details: Option<Entity<Details>>,
     /// Pages of the wiki that rest on it.
     pages: Vec<Found>,
 }
 
 impl Shown {
     fn new(Reference { source, id, .. }: Reference, cx: &mut Context<Self>) -> Self {
+        let details = (source == "home").then(|| cx.new(|cx| Details::new(id, "", cx)));
+        if let Some(details) = &details {
+            cx.observe(details, |_, _, cx| cx.notify()).detach();
+        }
         // It can be in any table, so any change may be one of it.
         Loaded::follow_closely(
             cx,
@@ -69,7 +76,7 @@ impl Shown {
         .detach();
         let screens = Screens::all(cx);
         cx.observe(&screens, |_, _, cx| cx.notify()).detach();
-        Self { entry: Loaded::Loading, screen: None, screens, pages: Vec::new() }
+        Self { entry: Loaded::Loading, screen: None, screens, details, pages: Vec::new() }
     }
 
     fn head(Entry { about, parts }: &Entry, cx: &App) -> AnyElement {
@@ -187,8 +194,17 @@ impl Render for Shown {
                 go_to_screen(id, cx);
             })
         });
+        if let (Some(details), Some(entry)) = (&self.details, self.entry.ready()) {
+            let title = entry.about.title.clone();
+            details.update(cx, |details, _| details.tell(title, &[]));
+        }
         let entry = self.entry.show(cx, |entry| {
-            let parts = entry.parts.iter().enumerate();
+            // What is a field stands there only once.
+            let is_field = |part: &EntryPart| {
+                let title = part.name.as_deref().map(kind_in_words);
+                title.is_some_and(|title| self.details.as_ref().is_some_and(|details| details.read(cx).has(&title)))
+            };
+            let parts = entry.parts.iter().filter(|part| !is_field(part)).enumerate();
             let parts: Vec<AnyElement> = parts.map(|(at, part)| Self::part(part, at == 0, cx)).collect();
             div()
                 .flex()
@@ -196,6 +212,7 @@ impl Render for Shown {
                 .gap(px(18.))
                 .child(Self::head(entry, cx))
                 .when(!parts.is_empty(), |this| this.child(div().flex().flex_col().children(parts)))
+                .children(self.details.clone())
                 .children(self.pages(cx))
                 .into_any_element()
         });

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use hub_home::{Home, Tables};
+use hub_home::{ForPeople, Home, Tables};
 use hub_protocol::{
     Audience,
     contacts::{Contact, ImportedContacts, KnownAs, PersonWays, Way, Ways},
@@ -27,7 +27,13 @@ static TABLES: Tables = Tables::new(
         ("known_people", "relation", "text"),
         ("known_people", "emails", "jsonb"),
     ],
-);
+)
+.for_people(&[ForPeople {
+    table: "contacts",
+    title: "Contacts",
+    about: "How to reach people and businesses, such as phone numbers and addresses",
+    kind: "contact",
+}]);
 
 /// Puts the table into a database if it needs it.
 pub async fn furnish(home: &Home) -> Result<()> {

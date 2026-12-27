@@ -400,6 +400,7 @@ impl Review {
                     part: None,
                     at: None,
                     audience,
+                    spot: None,
                 });
                 match page.and_then(|page| page.way(cx)) {
                     Some(go) => go(window, cx),

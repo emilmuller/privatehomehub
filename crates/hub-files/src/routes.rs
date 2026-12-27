@@ -67,6 +67,7 @@ pub fn router(gate: Gate, files: Files) -> Router {
         .route("/files/{id}/for-program", get(for_program))
         .route("/files/{id}/pages", get(pages))
         .route("/files/{id}/pages/{page}", get(page))
+        .route("/files/{id}/page-that-says", get(page_that_says))
         .route("/files/{id}/details", get(details))
         .route("/files/{id}/versions/{version}/restore", post(restore_version))
         .route("/files/{id}/edit", put(edit))
@@ -481,6 +482,19 @@ async fn for_program(As(files, me): As, Path(id): Path<Uuid>) -> Result<Response
 /// How large each page of a PDF is.
 async fn pages(As(files, me): As, Path(id): Path<Uuid>) -> Result<Json<Vec<(u32, u32)>>, ApiError> {
     Ok(Json(files.pages(&me, id).await?))
+}
+
+#[derive(Deserialize)]
+struct SomeWords {
+    words: String,
+}
+
+async fn page_that_says(
+    As(files, me): As,
+    Path(id): Path<Uuid>,
+    Query(SomeWords { words }): Query<SomeWords>,
+) -> Result<Json<Option<u32>>, ApiError> {
+    Ok(Json(files.page_that_says(&me, id, &words).await?))
 }
 
 async fn page(As(files, me): As, Path((id, page)): Path<(Uuid, u32)>) -> Result<Response, ApiError> {

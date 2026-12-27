@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, hash_map::Entry};
 
-use hub_home::{Home, HomeError, made_by};
+use hub_home::{ForPeople, Home, HomeError, made_by};
 use hub_protocol::{
     Audience,
     customize::{Customization, CustomizationState},
@@ -108,6 +108,15 @@ pub struct Maker {
 pub async fn furnish(home: &Home) -> Result<(), HomeError> {
     let sql = [include_str!("screens.sql"), include_str!("arrange.sql"), include_str!("to_do.sql")];
     home.brings("screens", || made_by(sql));
+    home.shows(&[
+        ForPeople { table: "to_dos", title: "Tasks", about: "The tasks on your lists", kind: "task" },
+        ForPeople {
+            table: "to_do_lists",
+            title: "Lists",
+            about: "Your to-do lists and shopping lists",
+            kind: "to_dos",
+        },
+    ]);
     // The AI can delete it like any other table. This brings it back, and does nothing when all is well.
     let mut connection = home.connection().await?;
     sqlx::raw_sql(sql[0]).execute(&mut *connection).await?;
