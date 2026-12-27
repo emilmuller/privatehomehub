@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use hub_colors::Hue;
 use hub_contacts::Tie;
 use hub_dates::read::KnownPerson;
-use hub_home::{Home, HomeConnection, Preview, Tables};
+use hub_home::{ForPeople, Home, HomeConnection, Preview, Tables};
 use hub_postgres::{quote_name, quote_text};
 use hub_protocol::{
     Audience,
@@ -86,7 +86,11 @@ static TABLES: Tables = Tables::new(
         ("links", "to_id", "uuid"),
         ("links", "attributes", "jsonb"),
     ],
-);
+)
+.for_people(&[
+    ForPeople { table: "events", title: "Events", about: "What is in your calendars", kind: "event" },
+    ForPeople { table: "calendars", title: "Calendars", about: "Your calendars, with their colors", kind: "calendar" },
+]);
 
 #[derive(Clone)]
 pub struct Store {

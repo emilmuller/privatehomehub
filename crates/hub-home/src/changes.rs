@@ -294,7 +294,8 @@ impl Home {
         if rows.is_empty() || rows.len() > MOST_ROWS {
             return Ok(None);
         }
-        let recorded = Recorded { tables: Vec::new(), rows: rows.into_iter().map(without_stamps).collect() };
+        let rows = rows.into_iter().map(without_stamps).collect();
+        let recorded = Recorded { rows, ..Recorded::default() };
         let stayed = undo::undo(&mut tx, &recorded).await?;
         if stayed == recorded.rows.len() {
             // Nothing happened, so there is nothing to do again either.

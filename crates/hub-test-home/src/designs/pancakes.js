@@ -23,6 +23,7 @@ function view(state) {
         <div class="mt-5 flex flex-wrap gap-2">
             ${button(`Add ${missing.length} to ${list.name}`, act("buy", { list: list.id, items: missing.map(one => `${one.name}, ${one.amount}`) }), { primary: true })}
             ${button("Ask Alice to buy them", use("send_message", { to: "Alice", text: `Can you buy ${names} for the pancakes on Sunday?` }, "Ask Alice to go shopping"))}
+            ${button("Copy", copy(missing.map(one => `${one.name}, ${one.amount}`).join("\n")), { icon: "copy" })}
         </div>
     </div>`;
 }

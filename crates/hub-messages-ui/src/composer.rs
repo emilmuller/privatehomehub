@@ -13,11 +13,14 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, Img,
     RenderImage, Role, SharedString, Subscription, Window, div, img, px, relative, white,
 };
-use hub_app::{Account, ask_files, failure, half_written, keep_half_written, online, words::length};
+use hub_app::{
+    Account, DraggedFiles, ask_files, did_not_work, failure, half_written, keep_half_written, online, words::length,
+};
 use hub_client::{
     Prepared, Source,
     messenger::{Attachment, Content, Text},
 };
+use hub_files_ui::{AttachFrom, attach_menu, choose_to_attach};
 use hub_ui::{
     ActiveStyle, Button, EmojiPicker, Icon, PickedEmoji, SendButton, Sends, StyledText, flyout, for_screen, go_on_with,
     writing_bar, writing_field, writing_height, writing_line, writing_tool,
@@ -81,6 +84,11 @@ enum State {
 
 fn place(chat: Uuid) -> String {
     format!("chat:{chat}")
+}
+
+/// Whether somebody has begun to write something there.
+pub fn has_draft(chat: Uuid, cx: &mut App) -> bool {
+    half_written(place(chat), cx).is_some_and(|words| !words.trim().is_empty())
 }
 
 impl Composer {
@@ -309,6 +317,27 @@ impl Composer {
             sharing
         });
         cx.notify();
+    }
+
+    /// Files in chats are locked with keys of their own, so what the hub has takes the way over this computer.
+    pub fn add_from_hub(&mut self, files: &DraggedFiles, window: &mut Window, cx: &mut Context<Self>) {
+        let brought = files.bring(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let brought = brought.await;
+            this.update_in(cx, |this, window, cx| match brought {
+                Ok(paths) => this.add(paths.into_iter().map(Source::File).collect(), window, cx),
+                Err(error) => did_not_work("Couldn't add the files.", &error, cx),
+            })
+        })
+        .detach();
+    }
+
+    fn choose_photos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let take = move |files: &DraggedFiles, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.add_from_hub(files, window, cx));
+        };
+        choose_to_attach(take, window, cx);
     }
 
     fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -540,9 +569,19 @@ impl Render for Composer {
         let is_spoken = speaking.is_some();
         let before = match is_spoken {
             true => Button::icon_only("discard-voice", Icon::Delete, "Discard")
-                .on_click(cx.listener(|this, _, window, cx| this.discard_speaking(window, cx))),
-            false => Button::icon_only("attach", Icon::Add, "Attach photos or files")
-                .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.discard_speaking(window, cx)))
+                .into_any_element(),
+            false => {
+                let this = cx.weak_entity();
+                let add = Button::icon_only("attach-button", Icon::Add, "Attach photos or files");
+                attach_menu("attach", add, Anchor::BottomLeft, move |from, window, cx| {
+                    let _ = this.update(cx, |this, cx| match from {
+                        AttachFrom::Photos => this.choose_photos(window, cx),
+                        AttachFrom::ThisComputer => this.choose_files(window, cx),
+                    });
+                })
+                .into_any_element()
+            }
         };
         let height = writing_height(&style);
         let line = speaking.unwrap_or_else(|| {

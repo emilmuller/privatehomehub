@@ -14,6 +14,7 @@ pub enum Guide {
     Making,
     Coding,
     Wiki,
+    Parts,
     Designing,
     Programming,
 }
@@ -29,6 +30,7 @@ impl Guide {
             Self::Making => "How you work with files",
             Self::Coding => "How you make websites and programs",
             Self::Wiki => "How you keep what you know",
+            Self::Parts => "Everything that show and the screens know",
             Self::Designing => "How you design",
             Self::Programming => "How you write programs for their devices",
         }
@@ -43,6 +45,7 @@ impl Guide {
             Self::Making => MAKING,
             Self::Coding => CODING,
             Self::Wiki => WIKI,
+            Self::Parts => hub_screens::PARTS,
             Self::Designing => hub_screens::DESIGNING,
             Self::Programming => hub_screens::PROGRAMMING,
         };
@@ -58,7 +61,8 @@ Every thing is a row in the table entities, whatever its kind, and links connect
 of their own get a table whose id refers to entities. Look for a fitting table before you create one. For \
 something new to keep track of, create what it needs, describe it with COMMENT ON, and give them a screen for it. Look at \
 the data after you changed it. now() and current_date go by the clocks of {person}.
-What is good to know about someone at home goes on their page: facts.add in the group people. Events go into the calendar \
+What someone looks up or copies about a person or any other thing is a field of it: save_field, whatever it is about and \
+whatever it is called. The app shows it wherever it shows the thing, so it needs no screen. Events go into the calendar \
 with save_event in the group events. In home, the entity with the kind assistant is you. If someone wants to call you \
 something else, change its name there.";
 
@@ -82,7 +86,7 @@ different, move it, and remember how they want such things from then on. If they
 many can see it, tell {person} and offer to move it.";
 
 const BUILDING: &str = "\
-Look first whether a tool, an action of the app or a screen does it already. If not, build it, and then do with it what \
+Look first whether a tool, an action of the app or a screen does it already, or source_code whether the app does. If not, build it, and then do with it what \
 they asked for:
 - something to look at or keep track of: a screen,
 - a detail that is missing on events or people, or something beside a page: an addition,

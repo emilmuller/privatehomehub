@@ -101,6 +101,8 @@ impl Subject for Files {
 impl Files {
     pub async fn details(&self, viewer: &Viewer, id: Uuid) -> Result<FileDetails> {
         let file = self.file(viewer, id).await?;
+        // It may have become another one.
+        let id = file.id;
         let me = Me { user: viewer.user, person: viewer.person, is_owner: viewer.is_owner };
         let talk = talk(self, &me, id).await?;
         if file.home.is_some() {
@@ -108,9 +110,11 @@ impl Files {
         }
         let pool = &self.0.pool;
         let albums = sqlx::query_scalar("select album from album_items where item = $1").bind(id).fetch_all(pool);
-        let parts = sqlx::query_as::<_, Item>(items!("where i.parent = $1 and i.kind = 'part' order by i.id"))
-            .bind(id)
-            .fetch_all(pool);
+        let parts = sqlx::query_as::<_, Item>(items!(
+            "where i.parent = $1 and i.kind = 'part' and i.replaced_at is null order by i.id"
+        ))
+        .bind(id)
+        .fetch_all(pool);
         let (albums, parts) = tokio::try_join!(albums, parts)?;
         let inside = match file.kind {
             FileKind::File | FileKind::Enclosed => self.enclosed_in(viewer, id).await?,
@@ -121,6 +125,7 @@ impl Files {
             tags: self.tags(viewer, id).await?,
             file,
             parts: parts.into_iter().map(|part| part.show(viewer)).collect(),
+            versions: self.versions(viewer, id).await?,
             inside,
             albums,
             talk,

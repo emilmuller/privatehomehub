@@ -45,6 +45,7 @@ mod tree;
 mod unsorted;
 mod upkeep;
 mod uploads;
+mod versions;
 mod wall;
 
 use std::{collections::HashSet, panic::AssertUnwindSafe, path::PathBuf, sync::Arc, time::Duration};
@@ -154,7 +155,7 @@ impl Files {
         journal: Journal,
         era: Uuid,
     ) -> anyhow::Result<Self> {
-        sqlx::migrate!().run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!(), &pool).await?;
         tree::begin_era(&pool, era).await?;
         let said = Books::open(pool.clone(), homes.clone(), live.clone(), ALBUMS).await?;
         Ok(Self(Arc::new(Inner {

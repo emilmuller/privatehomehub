@@ -11,7 +11,7 @@ use std::{
 
 use futures::FutureExt;
 use gpui_kit::{App, SharedString, Task};
-use hub_app::{Account, Deed, Front, Live, LiveAbout, Says, did_not_work, end_live, failure, online, show_live};
+use hub_app::{Account, Deed, Front, Live, LiveAbout, Says, Spot, did_not_work, end_live, failure, online, show_live};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -23,7 +23,7 @@ use hub_ui::Icon;
 use uuid::Uuid;
 
 use crate::{
-    files,
+    document, files,
     organizer::Organizer,
     uploads::{Goes, all_in, organized_in},
 };
@@ -240,12 +240,20 @@ async fn bring(
 
 /// Opens a file, a photo or a folder of the hub from anywhere in the app.
 pub fn open_by_id(id: Uuid, cx: &mut App) {
+    open_at(id, None, cx);
+}
+
+/// The same, at a place in it if it is a document that has pages.
+pub fn open_at(id: Uuid, spot: Option<Spot>, cx: &mut App) {
     let session = Account::session(cx);
     let answer = online(cx, async move { session.file(id).await });
     cx.spawn(async move |cx| {
         let answer = answer.await;
         cx.update(|cx| match answer {
-            Ok(file) => files::open_from_anywhere(&file, cx),
+            Ok(file) => match spot.filter(|_| document::has_pages(&file)) {
+                Some(spot) => document::show_at(&file, spot, cx),
+                None => files::open_from_anywhere(&file, cx),
+            },
             Err(error) => did_not_work("Couldn't open the file.", &error, cx),
         });
     })

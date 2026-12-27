@@ -67,7 +67,9 @@ pub fn router(gate: Gate, files: Files) -> Router {
         .route("/files/{id}/for-program", get(for_program))
         .route("/files/{id}/pages", get(pages))
         .route("/files/{id}/pages/{page}", get(page))
+        .route("/files/{id}/page-that-says", get(page_that_says))
         .route("/files/{id}/details", get(details))
+        .route("/files/{id}/versions/{version}/restore", post(restore_version))
         .route("/files/{id}/edit", put(edit))
         .route("/files/{id}/tags", get(tags).post(add_tag))
         .route("/files/{id}/tags/{tag}", axum::routing::delete(remove_tag))
@@ -184,6 +186,10 @@ struct TownQuery {
 
 async fn find_towns(As(files, me): As, Query(q): Query<TownQuery>) -> Reply<Vec<Location>> {
     Ok(Json(files.find_towns(&me, &q.q, q.near).await?))
+}
+
+async fn restore_version(As(files, me): As, Path((id, version)): Path<(Uuid, Uuid)>) -> Reply<File> {
+    Ok(Json(files.restore_version(&me, id, version).await?))
 }
 
 async fn details(As(files, me): As, Path(id): Path<Uuid>) -> Reply<FileDetails> {
@@ -476,6 +482,19 @@ async fn for_program(As(files, me): As, Path(id): Path<Uuid>) -> Result<Response
 /// How large each page of a PDF is.
 async fn pages(As(files, me): As, Path(id): Path<Uuid>) -> Result<Json<Vec<(u32, u32)>>, ApiError> {
     Ok(Json(files.pages(&me, id).await?))
+}
+
+#[derive(Deserialize)]
+struct SomeWords {
+    words: String,
+}
+
+async fn page_that_says(
+    As(files, me): As,
+    Path(id): Path<Uuid>,
+    Query(SomeWords { words }): Query<SomeWords>,
+) -> Result<Json<Option<u32>>, ApiError> {
+    Ok(Json(files.page_that_says(&me, id, &words).await?))
 }
 
 async fn page(As(files, me): As, Path((id, page)): Path<(Uuid, u32)>) -> Result<Response, ApiError> {

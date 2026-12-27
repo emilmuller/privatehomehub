@@ -220,21 +220,26 @@ async fn somebody_can_turn_out_to_be_an_organization() {
     run(
         &family,
         &format!(
-            "create table people_details (id uuid primary key references people on delete cascade, number text);
-             create table organizations_details (id uuid primary key references organizations on delete cascade, number text);
+            "create table people_details (id uuid primary key references entities on delete cascade, number text, since date, size int);
+             comment on column people_details.number is 'On every letter';
+             create table organizations_details (id uuid primary key references entities on delete cascade, since text);
              insert into entities (id, kind, name) values ('{TEACHER}', 'person', 'City Clinic');
              insert into people (id, about, phones) values ('{TEACHER}', 'Dentist', '[\"1\"]');
-             insert into people_details values ('{TEACHER}', 'A-17');"
+             insert into people_details values ('{TEACHER}', 'A-17', '2026-03-04');"
         ),
     )
     .await;
     let mut connection = family.connection().await.unwrap();
     turn_into(&mut connection, TEACHER, Is::Organization).await.unwrap();
-    let now = "select e.kind, o.about, o.phones, d.number, exists (select from people) as is_person
+    let now = "select e.kind, o.about, o.phones, d.number, d.since, exists (select from people) as is_person
         from organizations o join entities e using (id) join organizations_details d using (id)";
-    let as_expected =
-        r#"{"kind": "organization", "about": "Dentist", "number": "A-17", "phones": ["1"], "is_person": false}"#;
+    let as_expected = r#"{"kind": "organization", "about": "Dentist", "since": "2026-03-04", "number": "A-17", "phones": ["1"], "is_person": false}"#;
     assert_eq!(all(&family, now).await, [as_expected]);
+    assert!(all(&family, "select from people_details").await.is_empty());
+    let about =
+        "select col_description('organizations_details'::regclass, 3) as about, to_jsonb(d) ? 'size' as has_size
+        from organizations_details d";
+    assert_eq!(all(&family, about).await, [r#"{"about": "On every letter", "has_size": false}"#]);
     run(
         &family,
         "create table visits (at uuid references organizations); insert into visits select id from organizations",

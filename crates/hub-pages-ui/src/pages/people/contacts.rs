@@ -31,6 +31,7 @@ use hub_client::{
     },
 };
 use hub_day_ui::{Today, noticed_by};
+use hub_fields_ui::Details;
 use hub_files_ui::{Shown, choose_picture_of_contact, photos_of, show_photo};
 use hub_ui::{
     ActiveStyle, Avatar, Button, CARD_EDGE, Changeable, Chosen, Edge, Faces, Field, FormGroup, Icon, Kind, Link,
@@ -95,8 +96,7 @@ pub struct ContactsPage {
     /// Whether that one takes the place of the list, where there is no room for both.
     is_open: bool,
     has_both: bool,
-    /// The events and photos of the one that is beside the list, and whom or what they belong to.
-    with: Option<(Uuid, Entity<With>, Entity<Shown>, Entity<Belonging>)>,
+    with: Option<Beside>,
     chosen: Chosen,
     is_importing: bool,
     /// What came of a file.
@@ -108,6 +108,15 @@ pub struct ContactsPage {
 pub struct ToPeople;
 
 impl EventEmitter<ToPeople> for ContactsPage {}
+
+/// What belongs to the one that is beside the list.
+struct Beside {
+    id: Uuid,
+    events: Entity<With>,
+    photos: Entity<Shown>,
+    belonging: Entity<Belonging>,
+    details: Entity<Details>,
+}
 
 impl ContactsPage {
     pub fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
@@ -551,13 +560,13 @@ impl ContactsPage {
         let Some(contact) = self.selected(shown) else {
             return screen(bare(), div(), cx).into_any_element();
         };
-        if self.with.as_ref().is_none_or(|(id, .., belonging)| *id != contact.id || belonging.read(cx).is != contact.is)
-        {
+        if self.with.as_ref().is_none_or(|with| with.id != contact.id || with.belonging.read(cx).is != contact.is) {
             let (events, photos) = (next_with(contact.id, cx), photos_of(contact.id, cx));
             cx.observe(&events, |_, _, cx| cx.notify()).detach();
             cx.observe(&photos, |_, _, cx| cx.notify()).detach();
             let belonging = cx.new(|cx| Belonging::new(contact.id, contact.is, window, cx));
-            self.with = Some((contact.id, events, photos, belonging));
+            let details = cx.new(|cx| Details::new(contact.id, contact.name.clone(), cx));
+            self.with = Some(Beside { id: contact.id, events, photos, belonging, details });
         }
         let toolbar = match self.has_both {
             true => bare(),
@@ -644,13 +653,16 @@ impl ContactsPage {
         let hours = (!contact.hours.is_empty()).then(|| known(Icon::Clock, "Opening hours", contact.hours.clone()));
         let all = self.all.ready();
         let own = all.map(|all| ways::own_lines(contact.id, &contact.name, all, cx)).unwrap_or_default();
-        let ways = FormGroup::new()
-            .title("Contact details")
-            .children(ways::lines(&contact.name, &contact.ways, cx))
-            .children(own)
-            .children(hours)
-            .children(born);
-        let relation = all.map(|all| ways::relation_link(contact.id, contact.name.clone().into(), all));
+        let mut rows = ways::lines(&contact.name, &contact.ways, cx);
+        rows.extend(own);
+        if rows.is_empty() {
+            rows.push(ways::none_yet(cx));
+        }
+        let ways = FormGroup::new().title("Contact details").children(rows).children(hours).children(born);
+        // An organization is the same to everyone, such as the school, and that is in its description.
+        let has_relation = contact.is == Is::Person || self.relation(contact.id).is_some();
+        let all_known = all.filter(|_| has_relation);
+        let relation = all_known.map(|all| ways::relation_link(contact.id, contact.name.clone().into(), all));
         let ways = relation.into_iter().fold(ways, FormGroup::aside);
         let added_by = contact.added_by.filter(|by| *by != cx.global::<Account>().me.person.id);
         let added_by = added_by.and_then(|by| HomePeople::name(by, cx)).map(|name| format!("Added by {name}."));
@@ -658,9 +670,10 @@ impl ContactsPage {
         let sees = FormGroup::new().child(form_row("Visible to", sees, cx));
         let sees = sees.children(picture_from(contact.id, cx).map(|from| form_row("Picture", from, cx)));
         let sees = if let Some(words) = added_by { sees.note(words) } else { sees };
-        // Most contacts are in neither, so these come only with something in them.
+        // Most of them are in neither, so these come only with something in them.
+        let details = self.with.as_ref().map(|with| with.details.clone());
         let (events, photos) = match &self.with {
-            Some((_, events, photos, _)) => {
+            Some(Beside { events, photos, .. }) => {
                 let shown = photos.clone();
                 let photos = (!photos.read(cx).is_empty()).then(|| {
                     let title = div().px(CARD_EDGE).text_strong(&style).child("Photos");
@@ -670,7 +683,7 @@ impl ContactsPage {
             }
             None => (None, None),
         };
-        let belonging = self.with.as_ref().map(|(.., belonging)| belonging.clone());
+        let belonging = self.with.as_ref().map(|with| with.belonging.clone());
         let belonging = belonging.zip(all.cloned()).map(|(belonging, all)| Belonging::draw(&belonging, &all, cx));
         const GAP: Pixels = px(20.);
         div()
@@ -680,6 +693,7 @@ impl ContactsPage {
             .child(head)
             .child(ways)
             .children(belonging)
+            .children(details)
             .children(wiki::pages(&contact.name, self.wiki.ready(), cx))
             .child(sees)
             .child(smooth("upcoming").in_gap(GAP).children(events))

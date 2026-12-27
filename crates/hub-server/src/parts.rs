@@ -13,12 +13,11 @@ use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
 use hub_backup::Backups;
 use hub_calendar::Calendars;
-use hub_changes::{Deleted, History};
+use hub_changes::{Deleted, Elsewhere, History, Trash};
 use hub_chat_ai::ChatAi;
 use hub_connectors::Connectors;
 use hub_contacts::{Contacts, Ties};
 use hub_day::Days;
-use hub_facts::Facts;
 use hub_features::Features;
 use hub_files::{Files, SharedAlbums, SharedFiles};
 use hub_front::Fronts;
@@ -36,11 +35,12 @@ use hub_notice::Notices;
 use hub_papers::Papers;
 use hub_plugins::Plugins;
 use hub_posts::Posts;
-use hub_protocol::{Audience, Era, POSTS};
+use hub_protocol::{Era, POSTS};
 use hub_safe::Safe;
 use hub_screens::{Screens, Things};
 use hub_search_models::Models;
 use hub_skills::Skills;
+use hub_source_code::Source;
 use hub_sources::Sources;
 use hub_tls::HubIdentity;
 use hub_to_dos::ToDos;
@@ -236,6 +236,7 @@ impl App {
             libraries: libraries.clone(),
             workroom: workroom::OnTheHub::open(data.join("workroom")),
             index: index.clone(),
+            source_code: source_code(),
             wikis: wikis.clone(),
             to_dos: to_dos.clone(),
             notices: notices.clone(),
@@ -382,14 +383,14 @@ impl App {
                         family: databases.home.clone(),
                         vault: databases.vault.clone(),
                     }),
-                    Arc::new(Deleted { trash: agents.clone(), family: databases.home.clone() }),
-                    Arc::new(Deleted { trash: posts.clone(), family: databases.home.clone() }),
-                    Arc::new(Deleted { trash: files.clone(), family: databases.home.clone() }),
-                    Arc::new(Deleted { trash: mail.clone(), family: databases.home.clone() }),
+                    deleted(agents.clone(), databases),
+                    deleted(posts.clone(), databases),
+                    deleted(files.clone(), databases),
+                    deleted(mail.clone(), databases),
                 ],
                 homes.clone(),
             ),
-            facts: Facts::new(databases.home.clone(), databases.private_homes.clone()),
+            things: hub_tables::Things::new(databases.home.clone(), databases.private_homes.clone()),
             skills: Skills::new(internet, connectors.clone())?,
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), only_public)?,
             map: place::Map::new(journal.clone())?,
@@ -433,9 +434,6 @@ impl App {
             about,
         };
         this.introduce();
-        if let Err(error) = hub_screens::move_in(&databases.home, Audience::Home).await {
-            tracing::warn!(%error, "the home begins without the screens every home has");
-        }
         Ok(this)
     }
 
@@ -638,6 +636,16 @@ impl Ground<'_> {
     }
 }
 
+/// How the hub and the app work, in exactly this version.
+fn source_code() -> Source {
+    static PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/source-code.zst"));
+    match PACKED {
+        // See `build.rs`.
+        [] => Source::Folder(concat!(env!("CARGO_MANIFEST_DIR"), "/../..").into()),
+        packed => Source::Packed(packed),
+    }
+}
+
 /// What this program can do is in the release notes. Who builds it from source has none, but the program has an age.
 fn this_version(updates: &Updates) -> hub_features::Version {
     let name = hub_release::VERSION.into();
@@ -656,4 +664,10 @@ async fn by_charge(vault: &Vault) -> anyhow::Result<Vec<Asking>> {
     let mut all = vault.owners().await?;
     all.sort_by_key(|one| !in_charge.contains(one));
     Ok(all.into_iter().map(|(user, person)| Asking { user, person }).collect())
+}
+
+/// Shows what people deleted there in Activity.
+fn deleted(trash: impl Trash, databases: &Databases) -> Arc<dyn Elsewhere> {
+    let circles = databases.private_homes.circles().clone();
+    Arc::new(Deleted { trash, family: databases.home.clone(), circles })
 }

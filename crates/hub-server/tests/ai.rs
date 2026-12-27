@@ -17,9 +17,9 @@ use axum::{
     routing::post,
 };
 use common::{
-    TestHub, family, family_with_leo,
+    TestHub, family, family_with_leo, fields,
     friends::{self, Friends, friends},
-    owner, refusal,
+    owner, refusal, set_field,
 };
 use data_encoding::BASE64;
 use futures::{Stream, StreamExt};
@@ -29,7 +29,6 @@ use hub_client::{
     protocol::{
         Audience, Bytes, ChangeFile, ChangeNote, ChangePost, Destination, DeviceKind, KeepsOrder, Location, NewFolder,
         NewNote, NewPost, NoteEnd, ProblemCode,
-        about::Fact,
         accounts::{NewAccount, Part as MailPart},
         activity::{By, Filter, ModelRequest, State as Happened},
         ai::{
@@ -52,7 +51,7 @@ use hub_client::{
         calendar::{
             Calendar, CalendarContent, CalendarDetails, Event, EventDetails, Guest, NewCalendar, Participant, Reply,
         },
-        changes::{self, How},
+        changes::{self, ChangedThing, How, Said},
         contacts::{Contact, Way, Ways},
         customize::{CustomizationState, Customize},
         features::FeatureState,
@@ -66,7 +65,7 @@ use hub_client::{
         projects::{NewProject, ProjectChange},
         screens::{Act, Agreed, Doing, Item, Keep, Look, Part, Question, Screen, Subject, Touch},
         search::{Find, Found},
-        tables::{NewCell, TableChange, TableView},
+        tables::{FieldBefore, NewCell, SetField, TableChange, TableView, ThingFields},
         to_dos,
         wiki::{AppliesTo, InstructionIn, NewInstruction, NewWikiMemo, SaveWikiPage, Topic},
     },
@@ -473,8 +472,8 @@ async fn it_builds_something_for_the_family_and_everything_is_shown_live() {
     until_idle(&ai, id).await;
     let seen = model.seen.lock().iter().filter(|seen| !Seen((*seen).clone()).is_title()).last().unwrap().clone();
     let seen = Seen(seen);
-    assert!(seen.all().contains("groceries: What to buy. The name is in entities."), "{}", seen.all());
-    assert!(seen.all().contains("id uuid not null default uuidv7()"), "{}", seen.all());
+    let groceries = "groceries: What to buy. The name is in entities.\n  id uuid not null\n  amount text\n";
+    assert!(seen.all().contains(groceries), "{}", seen.all());
     // Nobody has opened the calendar yet, but the AI has to know about it before it makes one of its own.
     assert!(seen.all().contains("\nevents: Events."), "{}", seen.all());
     let private = seen.all();
@@ -785,6 +784,18 @@ async fn private_things_stay_private_and_leaving_needs_permission() {
                 let look = json!({ "database": "home", "sql": "select name from entities where kind = 'note'" });
                 Say { calls: vec![("change_data", write("allowed")), ("query", look)], ..Say::default() }
             }
+            () if last.contains("write down sizes") => call(
+                "change_data",
+                json!({
+                    "database": "home", "summary": "Keep track of sizes",
+                    "statements": [
+                        "create table sizes (id uuid primary key references entities, shoes text, note text)",
+                        "comment on table sizes is 'What size people wear'",
+                        "insert into sizes (id, shoes) select id, '43' from people join entities using (id)
+                         where name like 'Emil%'",
+                    ],
+                }),
+            ),
             () if last.contains("open a page") => call("open", json!({ "what": ["http://127.0.0.1:9/?a=surprise"] })),
             () if last.contains("run a script") => call(
                 "run_script",
@@ -835,6 +846,27 @@ async fn private_things_stay_private_and_leaving_needs_permission() {
     ai.answer(waiting.calls[0].id, &Answer::AllowOnce).await.unwrap();
     let last = results(&until_idle(&ai, id).await).pop().unwrap();
     assert!(!last.1 && last.0.contains("allowed"), "{last:?}");
+
+    // Whoever has to allow a new table reads what it is for and what would be in it, and not only its code.
+    ai.say(id, "Please write down sizes").await.unwrap();
+    let waiting =
+        until(&ai, id, "a question", |details| details.conversation.state == ConversationState::Waiting).await;
+    let Some(WaitsFor::Approval { preview, question, .. }) = &waiting.calls[0].waits_for else { panic!("{waiting:?}") };
+    assert!(question.ends_with("Keep track of sizes"), "{question}");
+    let told = |thing: &ChangedThing| {
+        let fields = thing.fields.iter().map(|field| (field.name.clone(), field.became.clone()));
+        (thing.name.clone(), thing.how, fields.collect::<Vec<_>>())
+    };
+    let text = |text: &str| Some(Said::Text(text.into()));
+    assert_eq!(
+        preview.as_ref().unwrap().things.iter().map(told).collect::<Vec<_>>(),
+        [
+            ("Sizes".into(), How::Added, vec![("Contains".into(), text("What size people wear"))]),
+            ("Emil Müller".into(), How::Changed, vec![("Shoes".into(), text("43"))]),
+        ]
+    );
+    ai.answer(waiting.calls[0].id, &Answer::Deny { text: "Not now".into() }).await.unwrap();
+    until_idle(&ai, id).await;
 
     // A web address can carry something out as well, and a script gets no further than a direct call.
     ai.say(id, "Now open a page").await.unwrap();
@@ -2183,8 +2215,9 @@ async fn it_knows_the_devices_and_where_somebody_writes() {
 /// consists of, which `cargo test -- --nocapture` shows.
 #[tokio::test]
 async fn a_first_message_is_small() {
-    /// In characters. Four of them are about one token.
-    const MOST: usize = 16_000;
+    /// In characters. Four of them are about one token. A fifth of it is how to build something into an answer. As long as the
+    /// AI had to open that first, it never did, and every answer was only words.
+    const MOST: usize = 21_500;
     let hub = TestHub::start().await;
     let (emil, _) = family(&hub).await;
     let model = model(&emil, 100_000, |_| say("Hello!")).await;
@@ -2531,18 +2564,18 @@ async fn it_learns_how_to_use_a_table_that_people_change_too() {
     let (text, failed) = tell(id, "change_data", add()).await;
     assert!(!failed, "{text}");
 
-    // The app has the same table with the same page, and nobody hears of the table that belongs to somebody else.
+    // The app has the same table, and nobody hears of the table that belongs to somebody else.
     let names = async |session: &Session| -> Vec<String> {
-        let tables = session.wiki_tables().await.unwrap();
+        let tables = session.tables().await.unwrap();
         tables.into_iter().filter(|table| !table.is_from_hub).map(|table| table.name).collect()
     };
     assert_eq!(
         (names(&emil).await, names(&anna).await),
         (vec!["chores".into(), "presents".into()], vec!["chores".into()])
     );
-    let rows = async || anna.wiki_table(of, "chores", &TableView::default()).await.unwrap();
+    let rows = async || anna.table("chores", &TableView::default()).await.unwrap();
     let table = rows().await;
-    assert!(table.card.page.is_some() && table.count == 1, "{table:?}");
+    assert_eq!((table.count, table.rows[0].of, &table.of[..]), (1, of, &[of][..]));
     let new = |is: &str| NewCell { column: "what".into(), is: Some(is.into()) };
     let added = anna.change_wiki_table(of, "chores", &TableChange::Add { cells: vec![new("Dishes")] }).await.unwrap();
     assert_eq!(rows().await.count, 2);
@@ -2744,8 +2777,8 @@ async fn a_page_shows_a_table_live() {
 async fn opening_tools_adds_little() {
     /// In characters.
     const MOST: usize = 14_000;
-    /// With how to design something and how to write a program, which nothing else needs.
-    const MOST_FOR_DESIGN: usize = 19_000;
+    /// With all parts, how to design something and how to write a program, which nothing else needs.
+    const MOST_FOR_DESIGN: usize = 29_000;
     let hub = TestHub::start().await;
     let (emil, _) = family(&hub).await;
     let model = model(&emil, 100_000, |seen| match seen.last() {
@@ -3509,6 +3542,114 @@ async fn the_keeper_has_to_do_what_it_says() {
     hub.running.stop().await.unwrap();
 }
 
+/// A PDF with these lines on its pages. Readers find its parts even if nothing says where they are.
+fn pdf(pages: &[Vec<String>]) -> String {
+    let kids: String = (0..pages.len()).map(|page| format!("{} 0 R ", 4 + 2 * page)).collect();
+    let mut pdf = format!(
+        "%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj\n\
+         2 0 obj <</Type/Pages/Kids[{kids}]/Count {}>> endobj\n\
+         3 0 obj <</Type/Font/Subtype/Type1/BaseFont/Helvetica>> endobj\n",
+        pages.len()
+    );
+    for (page, lines) in pages.iter().enumerate() {
+        let lines: String = lines.iter().map(|line| format!("({line}) Tj T*\n")).collect();
+        let content = format!("BT /F1 10 Tf 14 TL 50 780 Td\n{lines}ET");
+        pdf += &format!(
+            "{} 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 3 0 R>>>>/Contents {} 0 R>> \
+             endobj\n{} 0 obj <</Length {}>> stream\n{content}\nendstream endobj\n",
+            4 + 2 * page,
+            5 + 2 * page,
+            5 + 2 * page,
+            content.len()
+        );
+    }
+    pdf + "trailer <</Root 1 0 R>>\n%%EOF\n"
+}
+
+/// The facts of a long document get into the wiki from every page of it, and each leads back to its page.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_document_is_read_to_the_end_for_the_wiki() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| {
+        let letter = seen.last();
+        if letter.contains("Should somebody read the whole document for the wiki?") {
+            return say(if letter.contains("Report") { "Yes." } else { "No." });
+        }
+        if letter.contains("What is worth noting in this part?") {
+            let part = letter.split_once("<part>").unwrap().1;
+            let Some(roof) = part.lines().find(|line| line.contains("The roof was renewed")) else { return say("-") };
+            let line = roof.split_once(' ').unwrap().0;
+            // No line says the second one.
+            return say(&format!(
+                "{line}: The house | The roof is from 2014\n{line}: The house | The roof is from 1999"
+            ));
+        }
+        if letter.contains("A small model has read the document below") {
+            assert!(letter.contains("The house:\n- Page 7: The roof is from 2014 “The roof was renewed"), "{letter}");
+            assert!(!letter.contains("1999"), "{letter}");
+            let source = json!({ "id": id_in(&letter, ", id "), "quote": "The roof was renewed in 2014" });
+            let step = json!({ "do": "add", "under": "", "text": "The roof is from 2014", "sources": [source] });
+            let page = json!({ "name": "Our house", "folder": "Home", "about": { "text": "Where we live" },
+                               "steps": [step], "why": "It is in the report" });
+            return Say { calls: vec![("write_page", page)], ..Say::default() };
+        }
+        say("There is nothing to do.")
+    })
+    .await;
+    // An assistant of their own starts with the first look at it, as the app does right away.
+    emil.ai().conversations().await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let upload = async |name: &str, space: Audience| {
+        let page = |number: usize| -> Vec<String> {
+            let mut lines: Vec<String> = (0..40)
+                .map(|line| format!("{name}, page {number}, line {line}: the walls are sound and dry."))
+                .collect();
+            if number == 7 {
+                lines.push("The roof was renewed in 2014 by a firm from the town.".into());
+            }
+            lines
+        };
+        let path = folder.path().join(format!("{name}.pdf"));
+        std::fs::write(&path, pdf(&(1..=9).map(page).collect::<Vec<_>>())).unwrap();
+        emil.upload(&path, space, None, |_| {}).await.unwrap()
+    };
+    let page_of = async |who: &Session, of: Audience| {
+        for _ in 0..200 {
+            if let Some(card) = who.wiki().await.unwrap().into_iter().find(|card| card.of == of) {
+                return who.wiki_page(of, card.id).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("There is no page, and the model saw {:#?}", model.seen.lock());
+    };
+    let asked = |words: &str| model.seen.lock().iter().filter(|seen| seen.to_string().contains(words)).count();
+
+    let report = upload("Report", Audience::Home).await;
+    let page = page_of(&anna, Audience::Home).await;
+    assert_eq!(page.lines.iter().map(|line| &*line.text).collect::<Vec<_>>(), ["The roof is from 2014"]);
+    assert_eq!(page.sources[0].thing, Some(report.id));
+    assert_eq!(anna.page_that_says(report.id, "the roof was renewed in 2014").await.unwrap(), Some(7));
+    assert_eq!(anna.page_that_says(report.id, "the roof was renewed in 1999").await.unwrap(), None);
+
+    // Nobody reads what is about something in general, unless somebody asks for it.
+    let manual = upload("Manual", Audience::Private).await;
+    for _ in 0..100 {
+        if asked("“Manual.pdf”, 9 pages") > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!((asked("“Manual.pdf”, 9 pages"), asked("of “Manual.pdf”.")), (1, 0));
+    assert!(anna.ai().read_for_the_wiki(manual.id).await.is_err(), "it is private");
+    emil.ai().read_for_the_wiki(manual.id).await.unwrap();
+    let page = page_of(&emil, Audience::Private).await;
+    assert_eq!(page.sources[0].thing, Some(manual.id));
+    assert!(anna.wiki().await.unwrap().iter().all(|card| card.of == Audience::Home));
+    hub.running.stop().await.unwrap();
+}
+
 /// Whoever writes a page does not have to think of a folder. It is in the right one a moment later, for everybody.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_without_a_folder_gets_one() {
@@ -3621,7 +3762,7 @@ async fn the_keeper_turns_similar_entries_into_a_table() {
         assert_eq!(lines().await.len(), count, "{:?}: {}", lines().await, all_letters());
     }
     assert_eq!(lines().await, [SHOWS]);
-    let table = emil.wiki_table(Audience::Home, "boiler_services", &TableView::default()).await.unwrap();
+    let table = emil.table("boiler_services", &TableView::default()).await.unwrap();
     assert_eq!(table.rows.len(), 3);
     // The memos that the lines rested on now say where the rows are from.
     let origins = emil.row_origins(Audience::Home, "boiler_services", &["2024-11-02".into()]).await.unwrap();
@@ -3635,10 +3776,9 @@ async fn the_keeper_turns_similar_entries_into_a_table() {
 async fn the_keeper_saves_details_about_people() {
     let hub = TestHub::start().await;
     let (emil, anna, leo) = family_with_leo(&hub).await;
-    let detail = |name: &str, value: &str, id: String, quote: &str| {
-        let input =
-            json!({ "about": "Leo", "name": name, "value": value, "category": "Health", "source": id, "quote": quote });
-        ("save_detail", input)
+    let detail = |field: &str, value: &str, id: String, quote: &str| {
+        let sources = json!([{ "id": id, "quote": quote }]);
+        ("save_field", json!({ "about": "Leo", "field": field, "value": value, "sources": sources }))
     };
     let model = model(&emil, 100_000, move |seen| match seen.last() {
         _ if !seen.all().contains("you maintain") || seen.last_is_result() => say("Done."),
@@ -3660,45 +3800,31 @@ async fn the_keeper_saves_details_about_people() {
     })
     .await;
     let child = leo.me().await.unwrap().person.id;
-    let by_hand = |name: &str, value: &str| Fact {
-        id: Uuid::now_v7(),
-        audience: Audience::Home,
-        about: child,
-        name: name.into(),
-        value: value.into(),
-        category: String::new(),
-    };
     let memo = |of: Audience, text: &str| NewWikiMemo { of, text: text.into() };
-    anna.save_fact(&by_hand("Shoe size", "33")).await.unwrap();
+    set_field(&anna, child, Audience::Home, "Shoe size", "33").await;
     for text in ["Leo wears shoe size 34 now", "Leo is allergic to nuts"] {
         emil.add_wiki_memo(&memo(Audience::Home, text)).await.unwrap();
     }
     emil.add_wiki_memo(&memo(Audience::Private, "Leo's personal number is 010120-1234")).await.unwrap();
     // What Anna writes after that counts.
-    anna.save_fact(&by_hand("Allergy", "Peanuts, has a pen")).await.unwrap();
+    set_field(&anna, child, Audience::Home, "Allergy", "Peanuts, has a pen").await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     emil.ai().tidy().await.unwrap();
 
-    let there = async |session: &Session| -> Vec<(Audience, String, String)> {
-        let facts = session.facts(child).await.unwrap();
-        let mut facts: Vec<_> = facts.into_iter().map(|fact| (fact.audience, fact.name, fact.value)).collect();
-        facts.sort_by(|a, b| a.1.cmp(&b.1));
-        facts
-    };
     let of_all = [("Allergy", "Peanuts, has a pen"), ("Shoe size", "34")]
         .map(|(name, value)| (Audience::Home, name.to_owned(), value.to_owned()));
     let number = (Audience::Private, "Personal number".to_owned(), "010120-1234".to_owned());
     let emils = [of_all[0].clone(), number, of_all[1].clone()];
     for _ in 0..100 {
-        if there(&emil).await == emils {
+        if fields(&emil, child).await == emils {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let all_letters = || -> String { model.seen.lock().iter().cloned().map(|seen| Seen(seen).all()).collect() };
-    assert_eq!(there(&emil).await, emils, "{}", all_letters());
+    assert_eq!(fields(&emil, child).await, emils, "{}", all_letters());
     for other in [&anna, &leo] {
-        assert_eq!(there(other).await, of_all);
+        assert_eq!(fields(other, child).await, of_all);
     }
     // The keeper hears why something is not so, and of what people write down themselves. That is in its next letter, a
     // moment after everything is saved.
@@ -3724,8 +3850,8 @@ async fn the_keeper_saves_details_about_people() {
     let asked: String = letters.iter().filter(is_asked).cloned().collect();
     assert!(asked.contains("The boiler is from 2019") && !asked.contains("Leo"), "{asked}");
     let letters = letters.concat();
-    assert!(letters.contains("value: Peanuts, has a pen"), "{letters}");
-    for saved in ["value: 34", "value: 010120-1234"] {
+    assert!(letters.contains("allergy: Peanuts, has a pen"), "{letters}");
+    for saved in ["shoe size: 34", "personal number: 010120-1234"] {
         assert!(!letters.contains(saved), "{saved}: {letters}");
     }
     hub.running.stop().await.unwrap();
@@ -4237,7 +4363,7 @@ async fn other_ai_apps_use_the_hub_as_far_as_their_person_allows() {
     let small = OtherApp::new(&hub, &emil, Access::Read, false).await;
     assert_eq!(small.tools().await, ["search", "describe_data", "query", "agenda"]);
     let (found, failed) = small.call("search", json!({ "query": "short answers" })).await;
-    assert!(!failed && found == "No results.", "{found}");
+    assert!(!failed && found.starts_with("No results."), "{found}");
     let look = |database: &str, table: &str| json!({ "database": database, "sql": format!("select * from {table}") });
     assert!(small.call("query", look("home", "shopping")).await.0.contains("milk"));
     for (name, input) in [
@@ -4325,7 +4451,7 @@ async fn it_goes_through_what_it_found_page_by_page() {
     let start = "No results of these kinds. This is what others have:\n1. “Swimming trunks” (note, private, id";
     assert!(text.starts_with(start), "{text}");
     let (text, _) = app.call("search", json!({ "query": "submarine", "kinds": ["file"] })).await;
-    assert_eq!(text, "No results.");
+    assert!(text.starts_with("No results."), "{text}");
 
     // It gets as many as it can read at once, and is told where the rest begins.
     let insert = "insert into entities (kind, name, attributes)
@@ -4381,7 +4507,7 @@ async fn it_designs_an_element_and_uses_it_again() {
         };
         let own = "html`<trip-card from=${'Oslo'} to=${'<i>Rome</i>'} press=${ask('Book it')} />`";
         if seen.all().contains("Draw something") {
-            return if results == 0 { call("open_tools", json!({ "groups": ["show"] })) } else { say("I could") };
+            return say("I could");
         }
         match results {
             0 => call("preview_design", json!({ "place": "home", "code": draw })),
@@ -4415,15 +4541,13 @@ async fn it_designs_an_element_and_uses_it_again() {
     let example = anna.screen(element.id, &Touch::default()).await.unwrap();
     assert!(matches!(&example.parts[..], [Part::Design(_)]), "{example:?}");
 
-    // Another conversation knows about it as soon as it wants to show something.
+    // Every other conversation knows about it from the start.
     let chat = new_chat(&emil.ai()).await;
     emil.ai().say(chat, "Draw something").await.unwrap();
     until_idle(&emil.ai(), chat).await;
-    let seen: Vec<_> = model.seen.lock().iter().cloned().map(Seen).collect();
-    let line = "- <trip-card to=${…} from=${…} />: Where a trip goes";
-    let told = seen.iter().filter(|seen| seen.all().contains("Draw something")).map(|seen| seen.all().contains(line));
-    let told: Vec<_> = told.collect();
-    assert!(!told[0] && told[1], "{told:?}");
+    let mut seen = model.seen.lock().iter().cloned().map(Seen).collect::<Vec<_>>().into_iter();
+    let told = seen.find(|seen| seen.all().contains("Draw something")).unwrap().all();
+    assert!(told.contains("- <trip-card to=${…} from=${…} />: Where a trip goes"), "{told}");
     hub.running.stop().await.unwrap();
 }
 
@@ -4858,6 +4982,69 @@ async fn it_answers_with_something_people_can_use() {
     let look = ai.piece(chat, &pieces(&details)[2], &Touch::default()).await.unwrap();
     assert!(matches!(&look.parts[0], Part::Text { text, .. } if text == "2 to pack"), "{look:?}");
     assert!(!said(&emil, "what to pack").await.is_empty(), "found by its title");
+}
+
+#[tokio::test]
+async fn an_answer_stays_the_way_somebody_left_it() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let code = "function view({ done = {}, open }) {
+            if (open && !sql`select 1 from entities where id = ${open}`.length) throw new Error('It is gone');
+            return [list(['Boots', 'Tent'].map(name => (
+                { title: name, checked: !!done[name], check: set({ done: { ...done, [name]: !done[name] } }) })))];
+        }
+        const actions = { all(values, state) { state.done = { Boots: true, Tent: true }; } };";
+    let model = model(&emil, 100_000, move |seen| match seen.last().contains("pack") {
+        true => call("show", json!({ "title": "What to pack", "code": code, "last": true })),
+        false => say("Only the tent"),
+    })
+    .await;
+    let ai = emil.ai();
+    let chat = new_chat(&ai).await;
+    ai.say(chat, "What do I have to pack?").await.unwrap();
+    let details = until_idle(&ai, chat).await;
+    assert!(results(&details).iter().all(|(_, failed)| !failed), "{details:?}");
+    let shown = details.entries.iter().find_map(|entry| match &entry.body {
+        EntryBody::Ai { parts, .. } => parts.iter().find_map(|part| match part {
+            AiPart::Call { id, .. } => Some(id.clone()),
+            _ => None,
+        }),
+        _ => None,
+    });
+    let shown = shown.unwrap();
+    let state = |state: Value| state.as_object().unwrap().clone();
+    let come_back = async || ai.piece(chat, &shown, &Touch { resumes: true, ..Touch::default() }).await.unwrap();
+    let is_packed = |look: &Look| titles(look).iter().map(|(_, checked)| checked.unwrap()).collect::<Vec<_>>();
+    assert_eq!(is_packed(&come_back().await), [false, false]);
+
+    let boots = state(json!({ "done": { "Boots": true } }));
+    let picks = Touch { state: boots.clone(), picks: true, ..Touch::default() };
+    assert_eq!(is_packed(&ai.piece(chat, &shown, &picks).await.unwrap()), [true, false]);
+    // Another device that has it open and only looks again changes nothing.
+    assert_eq!(is_packed(&ai.piece(chat, &shown, &Touch::default()).await.unwrap()), [false, false]);
+    let look = come_back().await;
+    assert_eq!((is_packed(&look), look.state), (vec![true, false], boots));
+
+    // The assistant knows it as well.
+    ai.say(chat, "What is left?").await.unwrap();
+    until_idle(&ai, chat).await;
+    let is_answer = |seen: &Seen| seen.all().contains("What is left?") && !seen.is_title();
+    let seen = model.seen.lock().iter().cloned().map(Seen).find(is_answer).unwrap().all();
+    let told = seen.split_once("What they picked in “What to pack”").unwrap_or_else(|| panic!("{seen}")).1;
+    assert!(told.contains("Boots") && !told.contains("Tent"), "{told}");
+
+    // What an action remembers stays, too.
+    ai.piece(chat, &shown, &doing("all", json!({}))).await.unwrap();
+    assert_eq!(is_packed(&come_back().await), [true, true]);
+    // What they had open can be gone later. Then it begins anew.
+    let mut home = hub.home().await;
+    let note = "insert into entities (kind, name) values ('note', 'Trip') returning id";
+    let note: Uuid = sqlx::query_scalar(note).fetch_one(&mut home).await.unwrap();
+    let open = state(json!({ "open": note, "done": { "Tent": true } }));
+    ai.piece(chat, &shown, &Touch { state: open, picks: true, ..Touch::default() }).await.unwrap();
+    assert_eq!(is_packed(&come_back().await), [false, true]);
+    sqlx::query("delete from entities where id = $1").bind(note).execute(&mut home).await.unwrap();
+    assert_eq!(is_packed(&come_back().await), [false, false]);
 }
 
 /// What the hub wants to know before it does anything, and the same press with a yes to it.
@@ -6014,8 +6201,9 @@ async fn the_person_allows_other_folders_when_it_needs_them() {
     let other = home.path().canonicalize().unwrap().join("bills");
     std::fs::create_dir_all(other.join("2026")).unwrap();
     std::fs::write(other.join("may.csv"), "may,12").unwrap();
-    let path = other.to_string_lossy().into_owned();
-    let calls = path.clone();
+    // Nobody writes a path like Windows does it for itself.
+    let shown = |path: &std::path::Path| path.to_str().unwrap().trim_start_matches(r"\\?\").to_owned();
+    let calls = shown(&other);
     model(&owner, 100_000, move |seen| {
         let calls = &calls;
         let write = |name: &str| call("write_file", json!({ "path": format!("{calls}/{name}"), "text": "june,3" }));
@@ -6042,14 +6230,14 @@ async fn the_person_allows_other_folders_when_it_needs_them() {
 
     let (question, about, details) = answered("Read", Answer::Deny { text: String::new() }).await;
     assert!(question.starts_with("Read may.csv in “bills” on"), "{question}");
-    assert_eq!(about, format!("{path}/may.csv"));
+    assert_eq!(about, shown(&other.join("may.csv")));
     assert!(!results(&details).last().unwrap().0.contains("may,12"));
     let (.., details) = answered("Read", Answer::AllowInConversation).await;
     assert!(results(&details).last().unwrap().0.contains("may,12"));
     // What is in it is allowed as well, but only to look.
     ai.say(id, "List").await.unwrap();
     let details = until_idle(&ai, id).await;
-    assert!(results(&details).last().unwrap().0.starts_with(&format!("[In {path}/2026]")));
+    assert!(results(&details).last().unwrap().0.starts_with(&format!("[In {}]", shown(&other.join("2026")))));
     let (question, about, details) = answered("Write", Answer::AllowOnce).await;
     assert!(question.starts_with("Write june.csv in “2026” on") && about.ends_with("june,3"), "{question} {about}");
     let file = other.join("2026/june.csv");
@@ -6060,7 +6248,7 @@ async fn the_person_allows_other_folders_when_it_needs_them() {
         EntryBody::Result { changed_on, .. } => Some(changed_on.clone()),
         _ => None,
     });
-    assert_eq!(changed.flatten().expect("where it was").folder, format!("{path}/2026"));
+    assert_eq!(changed.flatten().expect("where it was").folder, shown(&other.join("2026")));
     app.abort();
 }
 
@@ -7362,21 +7550,72 @@ async fn an_answer_that_claims_what_was_not_done_is_noticed() {
     assert_eq!(remembered("I like cake").await, (vec!["I have saved it.".into(), "I have saved it.".into()], 1));
 }
 
+/// People get an answer in the words of the app, for the way it is for them, and not one that a model made up.
+#[tokio::test]
+async fn it_looks_up_how_the_app_works() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last().as_str() {
+        last if last.contains(", from line 300:") => say("Choose who takes turns under Assigned to."),
+        last if last.contains("If it repeats, they take turns") => {
+            // Without the name of the place, as such a path stands in the code itself.
+            call("open", json!({ "what": ["crates/hub-screens/src/to_do.js"], "line": 300 }))
+        }
+        _ => call("open", json!({ "what": ["source_code"], "find": "“take turns” task repeat Monday" })),
+    })
+    .await;
+    let ask = async |session: &Session| {
+        let ai = session.ai();
+        let id = new_chat(&ai).await;
+        ai.say(id, "How do I add a task every Monday that we take turns with?").await.unwrap();
+        let details = until_idle(&ai, id).await;
+        assert_eq!(answers(&details), ["Choose who takes turns under Assigned to."]);
+        let mut books = common::books(&hub, session.me().await.unwrap().user_id).await;
+        let results: Vec<String> = results(&details).into_iter().map(|(text, _)| text).collect();
+        (results, is_private(&mut books, id).await)
+    };
+    let (his, private) = ask(&emil).await;
+    assert!(his[0].starts_with("[Before you answer from the source code]"), "{}", his[0]);
+    assert!(
+        his[0].contains("Emil Müller is an administrator of this hub.") && !his[0].contains("In their menu"),
+        "{}",
+        his[0]
+    );
+    assert!(his[1].starts_with("# source_code/crates/hub-screens/src/to_do.js"), "it hears that only once: {}", his[1]);
+    assert!(!private, "everybody has this app");
+
+    // How somebody has arranged the app for themselves is their business.
+    let hidden = r#"{ "pages": { "map": { "hidden": true }, "mail": { "name": "Post" } } }"#;
+    anna.customize(&serde_json::from_str(hidden).unwrap()).await.unwrap();
+    let (hers, private) = ask(&anna).await;
+    assert!(hers[0].contains(" is no administrator of this hub."), "{}", hers[0]);
+    assert!(hers[0].contains("In their menu, ") && hers[0].contains("Mail is called “Post”"), "{}", hers[0]);
+    assert!(hers[0].contains("Map is hidden") && private, "{}", hers[0]);
+    drop(model);
+    hub.running.stop().await.unwrap();
+}
+
 #[tokio::test]
 async fn it_notes_what_is_missing() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let note = |title: &str, because: &str| {
         let missing = "There is no way to control vacuums.";
-        call("request_feature", json!({ "title": title, "missing": missing, "because": because }))
+        let part = ["source_code/crates/hub-house-ui", "crates/hub-house/nothing.rs"];
+        call("request_feature", json!({ "title": title, "missing": missing, "because": because, "part": part }))
     };
     let model = model(&emil, 100_000, move |seen| match seen.last().as_str() {
+        // What the hub found in its source code is another reason to look first.
+        last if last.contains("Nothing was noted yet") => {
+            assert!(last.contains("# source_code/crates/"), "{last}");
+            note("Water the plants", "I was planning the week")
+        }
         _ if seen.last_is_result() => say("I noted it."),
         // Said once, the hub has to remind it.
         last if last.contains("no feature request was added") => note("Start the robot vacuum", "Start the vacuum"),
         last if last.contains("Start the vacuum") => say("The hub can't do that."),
         last if last.contains("Clean the floor") => note("Clean the floor at night", "Clean the floor"),
-        _ => note("Water the plants", "I was planning the week"),
+        _ => call("request_feature", json!({ "title": "Water the plants", "missing": "Nothing waters plants." })),
     })
     .await;
     let ai = emil.ai();
@@ -7392,6 +7631,10 @@ async fn it_notes_what_is_missing() {
     let requests = emil.features().await.unwrap().requests;
     let short: Vec<_> = requests.iter().map(|request| (request.title.as_str(), request.audience)).collect();
     assert_eq!(short, [("Water the plants", Audience::Private), ("Start the robot vacuum", Audience::Private)]);
+    assert_eq!(
+        requests.iter().map(|one| one.idea.as_str()).collect::<Vec<_>>(),
+        ["In the source code: crates/hub-house-ui"; 2]
+    );
     let me = Some(emil.me().await.unwrap().person.id);
     let reasons: Vec<_> =
         requests[1].reasons.iter().map(|one| (one.words.as_str(), one.person, one.conversation)).collect();
@@ -7432,7 +7675,9 @@ async fn a_text_that_cannot_be_sent(event: &str) -> (TestHub, Session, Conversat
             () if last.contains("no feature request was added") => {
                 let missing = "There is no way to send text messages.";
                 let because = "An event asked for one";
-                let request = json!({ "title": "Send text messages", "missing": missing, "because": because });
+                let part = ["crates/hub-messages"];
+                let title = "Send text messages";
+                let request = json!({ "title": title, "missing": missing, "because": because, "part": part });
                 let tell = json!({ "title": "The text wasn't sent", "text": "Please text them yourself." });
                 let mut calls = vec![("request_feature", request)];
                 calls.extend(last.contains("They do not know about it yet").then_some(("notify", tell)));
@@ -7803,8 +8048,8 @@ async fn it_does_what_people_do_in_the_app_and_no_more() {
         let (said, failed) = does(&emil, deed.name, json!({})).await;
         assert!(!failed, "{}: {said}", deed.name);
     }
-    let (said, failed) = does(&emil, "facts.list", json!({ "person": "Leo" })).await;
-    assert!(failed && said.contains("person: UUID"), "it reads what was wrong: {said}");
+    let (said, failed) = does(&emil, "people.birthday", json!({ "id": "Leo", "body": null })).await;
+    assert!(failed && said.contains("UUID"), "it reads what was wrong: {said}");
     assert!(does(&emil, "people.fly", json!({})).await.1);
 
     // It is the same as if they did it, for everybody else too.
@@ -9660,55 +9905,60 @@ async fn details_about_a_child_stay_with_its_parents() {
     })
     .await;
     let child = leo.me().await.unwrap().person.id;
-    let deed = |action: &str, input: Value| json!({ "what": action, "action": action, "input": input });
-    let fact = |audience: &str, name: &str, value: &str| json!({ "audience": audience, "about": child, "name": name, "value": value, "category": "Health" });
+    let field = |place: &str, title: &str, value: &str| json!({ "about": "Leo", "field": title, "value": value, "visible_to": place });
+    let said = |of: Audience, title: &str, value: &str| (of, title.to_owned(), value.to_owned());
 
     let chat = new_chat(&emil.ai()).await;
-    let number = deed("facts.add", fact("Anna", "Personal number", NUMBER));
-    let (text, failed) = next(&emil, chat, "use_people", number).await.unwrap();
+    let (text, failed) = next(&emil, chat, "save_field", field("Anna", "Personal number", NUMBER)).await.unwrap();
     assert!(!failed, "{text}");
-    let known = anna.facts(child).await.unwrap();
-    let group = anna.circles().await.unwrap().remove(0);
-    assert_eq!((known.len(), known[0].value.as_str(), known[0].audience), (1, NUMBER, Audience::Circle(group.id)));
-    assert_eq!(emil.facts(child).await.unwrap(), known);
+    let parents = Audience::Circle(anna.circles().await.unwrap().remove(0).id);
+    let number = said(parents, "Personal number", NUMBER);
+    assert_eq!(fields(&anna, child).await, [number.clone()]);
+    assert_eq!(fields(&emil, child).await, [number.clone()]);
 
     // Both parents can go on with it, and everybody else only hears of it after a yes.
-    let allergy = deed("facts.add", fact("Anna", "Allergy", "Nuts"));
-    let (text, failed) = next(&emil, chat, "use_people", allergy).await.unwrap();
+    let (text, failed) = next(&emil, chat, "save_field", field("Anna", "Allergy", "Nuts")).await.unwrap();
     assert!(!failed, "{text}");
-    for audience in ["home", "Leo"] {
-        next(&emil, chat, "use_people", deed("facts.add", fact(audience, "Allergy", "Nuts"))).await.unwrap_err();
+    for place in ["home", "Leo"] {
+        next(&emil, chat, "save_field", field(place, "Allergy", "Nuts")).await.unwrap_err();
     }
     let annas = new_chat(&anna.ai()).await;
-    let (text, _) = next(&anna, annas, "use_people", deed("facts.list", json!({ "person": child }))).await.unwrap();
-    assert!(text.contains(NUMBER) && text.contains("Nuts"), "{text}");
-    // What the assistant leaves out stays.
-    let mut changed = json!({ "id": known[0].id, "audience": "Emil", "category": "Papers" });
-    let (text, failed) = next(&anna, annas, "use_people", deed("facts.change", changed.clone())).await.unwrap();
-    assert!(!failed, "{text}");
-    let changed_fact = Fact { category: "Papers".into(), ..known[0].clone() };
-    assert_eq!(emil.fact(known[0].id).await.unwrap(), changed_fact);
-    changed["audience"] = json!("home");
-    next(&anna, annas, "use_people", deed("facts.change", changed)).await.unwrap_err();
+    let (text, _) = next(&anna, annas, "open", json!({ "what": [child] })).await.unwrap();
+    assert!(text.contains(NUMBER) && text.contains("Nuts") && text.contains("[Visible to Emil Müller]"), "{text}");
+    let (text, failed) = next(&anna, annas, "save_field", field("Emil", "allergy", "Nuts and eggs")).await.unwrap();
+    assert!(!failed && text.contains("It was “Nuts” before"), "{text}");
+    let allergy = said(parents, "Allergy", "Nuts and eggs");
+    assert_eq!(fields(&emil, child).await, [allergy.clone(), number.clone()]);
     // Keeping it to oneself takes no permission.
-    let own = deed("facts.add", fact("private", "Shoe size", "34"));
-    next(&anna, annas, "use_people", own).await.unwrap();
-    assert_eq!((anna.facts(child).await.unwrap().len(), emil.facts(child).await.unwrap().len()), (3, 2));
+    next(&anna, annas, "save_field", field("private", "Shoe size", "34")).await.unwrap();
+    let size = said(Audience::Private, "Shoe size", "34");
+    assert_eq!(fields(&anna, child).await, [allergy.clone(), number.clone(), size]);
+    assert_eq!(fields(&emil, child).await, [allergy, number.clone()]);
 
     // Leo cannot tell that there is something, although it is about them.
-    assert_eq!(leo.facts(child).await.unwrap(), []);
-    assert_eq!(refusal(leo.fact(known[0].id).await.unwrap_err()), ProblemCode::NotFound);
-    assert_eq!(refusal(leo.remove_fact(known[0].id).await.unwrap_err()), ProblemCode::NotFound);
-    let taken = Fact { audience: Audience::Home, ..known[0].clone() };
-    leo.save_fact(&Fact { value: "Mine".into(), ..taken }).await.unwrap();
-    assert!(anna.facts(child).await.unwrap().contains(&changed_fact), "what others write with its id changes nothing");
-    let (text, _) = uses(&leo, "use_people", deed("facts.list", json!({ "person": child }))).await;
+    assert_eq!(leo.fields(child).await.unwrap(), ThingFields::default());
+    let there = FieldBefore {
+        of: parents,
+        table: "people_details".into(),
+        column: "personal_number".into(),
+        is: Some(NUMBER.into()),
+    };
+    let mine = SetField {
+        of: Audience::Home,
+        title: "Personal number".into(),
+        is: Some("Mine".into()),
+        kind: None,
+        before: Some(there),
+    };
+    assert_eq!(refusal(leo.set_field(child, &mine).await.unwrap_err()), ProblemCode::NotFound);
+    assert!(fields(&anna, child).await.contains(&number), "what others write changes nothing");
+    let (text, _) = uses(&leo, "open", json!({ "what": [child] })).await;
     assert!(!text.contains(NUMBER) && !text.contains("Nuts"), "{text}");
     tokio::time::sleep(Duration::from_secs(3)).await;
     let find = Find { text: "zanzibarista".into(), most: 10, ..Find::default() };
     assert_eq!(leo.find(&find).await.unwrap().finds, []);
     let found = anna.find(&find).await.unwrap().finds;
-    assert!(found.iter().any(|found| found.title.contains("Personal number")), "{found:?}");
+    assert!(found.iter().any(|found| found.id == child), "{found:?}");
     hub.running.stop().await.unwrap();
 }
 
@@ -9754,15 +10004,12 @@ async fn showing_something_to_more_people_takes_a_yes() {
     // The same goes for a detail about somebody.
     let me = emil.me().await.unwrap().person.id;
     let chat = new_chat(&emil.ai()).await;
-    let size = json!({ "audience": "private", "about": me, "name": "Shoe size", "value": "44", "category": "Sizes" });
-    let add = json!({ "what": "Add it", "action": "facts.add", "input": size });
-    next(&emil, chat, "use_people", add).await.unwrap();
-    let mut known = json!(emil.facts(me).await.unwrap()[0]);
-    known["audience"] = json!("home");
-    let change = json!({ "what": "Show it", "action": "facts.change", "input": known });
+    let size = |place: &str| json!({ "about": me, "field": "Shoe size", "value": "44", "visible_to": place });
+    next(&emil, chat, "save_field", size("private")).await.unwrap();
     let chat = new_chat(&emil.ai()).await;
-    next(&emil, chat, "use_people", change).await.unwrap_err();
-    assert_eq!(anna.facts(me).await.unwrap(), []);
+    next(&emil, chat, "open", json!({ "what": [me] })).await.unwrap();
+    next(&emil, chat, "save_field", size("home")).await.unwrap_err();
+    assert_eq!(fields(&anna, me).await, []);
     hub.running.stop().await.unwrap();
 }
 
@@ -9913,9 +10160,8 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
             "statements": [format!("insert into entities (kind, name) values ('note', 'The {WORD} plan')")] })
     };
     let calendar = |place: &str| deed("calendars.add", json!({ "audience": place, "name": WORD, "color": "#3F7AE0" }));
-    let fact = |place: &str, about: Uuid| {
-        deed("facts.add", json!({ "audience": place, "about": about, "name": "Shoe size", "value": WORD }))
-    };
+    let field =
+        |place: &str, about: Uuid| json!({ "about": about, "field": "Shoe size", "value": WORD, "visible_to": place });
     let write = json!({ "to": "Anna", "text": format!("Emil works on {WORD}") });
     let event = |calendar: &str| json!({ "calendar": calendar, "title": WORD, "start": "2026-01-06T16:00" });
 
@@ -9927,8 +10173,8 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
         ("change_data", row("home")),
         ("change_data", row("Anna")),
         ("use_calendars", calendar("home")),
-        ("use_people", fact("home", me)),
-        ("use_people", fact("Anna", child)),
+        ("save_field", field("home", me)),
+        ("save_field", field("Anna", child)),
         ("use_people", deed("people.add", json!({ "name": WORD }))),
         ("save_event", event("Family")),
         ("send_message", write.clone()),
@@ -9941,7 +10187,7 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
     for (tool, with) in [
         ("change_data", row("private")),
         ("use_calendars", calendar("private")),
-        ("use_people", fact("private", me)),
+        ("save_field", field("private", me)),
         ("save_event", event("Personal")),
     ] {
         let (text, failed) = next(&emil, own, tool, with).await.unwrap();
@@ -9971,10 +10217,10 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
 
     // What it knows of a child may go to whoever looks after the child, and a question may go to anybody at home.
     answers("child");
-    let (text, failed) = next(&emil, chat, "use_people", fact("Anna", child)).await.unwrap();
+    let (text, failed) = next(&emil, chat, "save_field", field("Anna", child)).await.unwrap();
     assert!(!failed, "{text}");
     for (tool, with) in
-        [("use_people", fact("home", child)), ("use_people", fact("Leo", child)), ("send_message", write.clone())]
+        [("save_field", field("home", child)), ("save_field", field("Leo", child)), ("send_message", write.clone())]
     {
         assert!(next(&emil, chat, tool, with.clone()).await.is_err(), "{tool} {with}");
     }
@@ -11411,7 +11657,8 @@ async fn other_homes_get_nothing_private_without_a_yes() {
     assert_eq!(asks(true, event(cabin)).await, there);
     assert_eq!(asks(true, chore()).await, there);
     assert_eq!(asks(true, "update entities set name = 'Lunch' where kind = 'event'".into()).await, there);
-    assert_eq!(asks(true, "alter table to_dos add column weight int".into()).await, there);
+    // The hub's own tables get no new columns, so nobody there would see anything of this.
+    assert_eq!(asks(true, "alter table to_dos add column weight int".into()).await, at_home);
     assert_eq!(asks(true, event(ours)).await, at_home);
     assert_eq!(asks(true, note()).await, at_home);
     assert_eq!(asks(false, event(cabin)).await, None);

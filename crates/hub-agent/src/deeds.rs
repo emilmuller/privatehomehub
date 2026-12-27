@@ -272,8 +272,8 @@ pub const TO_DOS: usize = 13;
 pub const PARTS: [Part; 14] = [
     Part {
         tool: "use_people",
-        about: "the people at home, what is good to know about them, everyone else they know, organizations and groups",
-        names: &["people", "facts", "contacts", "groups"],
+        about: "the people at home, everyone else they know, organizations and groups",
+        names: &["people", "contacts", "groups"],
     },
     Part {
         tool: "use_calendars",
@@ -283,7 +283,7 @@ pub const PARTS: [Part; 14] = [
     Part { tool: "use_posts", about: "notes on the wall and posts", names: &["wall", "posts"] },
     Part {
         tool: "use_photos",
-        about: "single photos, how photos are organized, and the trash",
+        about: "single photos, how photos are organized, reading documents for the wiki, and the trash",
         names: &["photos", "photo_sources", "files"],
     },
     Part { tool: "use_sharing", about: "what others see, at home and in other homes", names: &["share", "homes"] },
@@ -407,37 +407,6 @@ pub static DEEDS: &[Deed] = &[
         "{ id, is_child: boolean /* whether their parents go on looking after them */ }",
         "Makes a link with which someone who lives here creates their own account. Whoever has the link can use it once.",
     ),
-    deed(
-        "facts.list",
-        "GET",
-        "/facts?person",
-        Looks,
-        "{ person?: id }",
-        "What is good to know about someone at home, or about everyone, such as numbers, sizes and allergies, and who \
-         can see each.",
-    )
-    .says_who(),
-    deed(
-        "facts.add",
-        "POST",
-        "/facts",
-        Shared,
-        "{ audience: \"home\" | \"private\" | names of the others, about: id of the person, name: \"Shoe size\", value: \"34\", category?: \"Sizes\" }",
-        "Puts one on the page of that person. Only whoever may see it can tell that it exists. Undo it with facts.delete.",
-    )
-    .says_who(),
-    deed(
-        "facts.change",
-        "PUT",
-        "/facts/{id}",
-        Shared,
-        "{ id, audience, and what should be different of what facts.add takes }",
-        "Give the audience it has now, or the one it should have. What is left out stays. Undo it with the old values.",
-    )
-    .says_who()
-    .so_far("/facts/{id}")
-    .onto("/facts/{id}"),
-    deed("facts.delete", "DELETE", "/facts/{id}", Shared, "{ id }", "Undo it with changes.undo."),
     deed(
         "contacts.find",
         "GET",
@@ -1367,6 +1336,15 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Puts a note back on the wall. With the id of a post of the person, that post becomes a note, and other homes \
          don't see it any more.",
+    ),
+    deed(
+        "files.add_to_wiki",
+        "POST",
+        "/ai/documents/{id}",
+        Shared,
+        "{ id }",
+        "Has a document read from the first page to the last, and puts what people will want to know again into the wiki of \
+         those who can see it. New documents about them and what is theirs are read automatically. Takes a few minutes.",
     ),
     deed(
         "files.erase",

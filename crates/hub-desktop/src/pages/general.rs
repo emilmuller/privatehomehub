@@ -17,7 +17,7 @@ pub const GENERAL: Section = Section::new("general", "General", Icon::Settings, 
     .parts(&[
         Part::of(SHORTCUT, Icon::Named("keyboard")),
         Part::of(ON_TASKBAR, Icon::Assistant),
-        Part::of(START_WITH, Icon::Power),
+        Part::of(START_WITH, Icon::Power).also("open at startup, launch automatically, autostart, starter av seg selv"),
     ]);
 
 const SHORTCUT: &str = "Keyboard shortcut for search";

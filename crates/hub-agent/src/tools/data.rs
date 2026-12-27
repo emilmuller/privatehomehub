@@ -10,9 +10,10 @@ use std::{
 
 use hub_home::{
     Draft, Home,
+    columns::{details_of, gets_columns},
     reads::tables_in,
     sql::{self, Done, Trouble, check, is_disconnect, is_hard_to_undo, readable, starts_with},
-    undo::{self, Recorded},
+    undo::{self, NewTable, Recorded},
 };
 use hub_protocol::{
     Audience,
@@ -37,7 +38,7 @@ use super::{
 use crate::{
     account::Space,
     backs::Back,
-    context,
+    clock, context,
     notes::{self, Used},
     presses::Presses,
     previews::{Planned, consequences},
@@ -204,7 +205,8 @@ async fn rows(space: &Space, statement: &str, zone: &str) -> Result<Vec<String>,
 #[derive(Deserialize, JsonSchema)]
 pub struct ChangeInput {
     database: Place,
-    /// What this does, in a few words the person understands, such as "Add a book to the reading list".
+    /// What this does, in a few words the person understands, such as "Add a book to the reading list". For a new table, say
+    /// what it is for.
     summary: String,
     /// PostgreSQL statements with a semicolon after each, without BEGIN or COMMIT. Either all of them take effect or none.
     #[serde(deserialize_with = "statements")]
@@ -339,6 +341,7 @@ async fn change_of(work: &Work, input: &ChangeInput) -> Result<Change, Failure> 
         mode: input.mode,
         says: None,
         is_small: false,
+        is_newer: false,
     })
 }
 
@@ -357,6 +360,9 @@ pub struct Change {
     pub says: Option<String>,
     /// The history of changes is enough to undo it, so it needs no restore point.
     pub is_small: bool,
+    /// Its sources are from later than what it replaces, which whoever made it has checked. Otherwise nothing that people
+    /// have entered is replaced unless somebody has asked for it.
+    pub is_newer: bool,
 }
 
 impl Change {
@@ -468,7 +474,7 @@ impl Change {
         let mut tries = 0;
         let results = loop {
             tries += 1;
-            match change(work, (database, &space), &self.statements, &grounds, is_recorded).await {
+            match change(work, (database, &space), &self.statements, &grounds, is_recorded, self.is_newer).await {
                 Ok(Some(results)) => break results,
                 Ok(None) if is_alone => {
                     let why = "Nothing was changed. This is too much at once to do without being asked";
@@ -519,6 +525,8 @@ struct Rehearsed {
     results: Vec<String>,
     /// None if it is too much to keep.
     recorded: Option<Recorded>,
+    /// The tables that they would make.
+    made: Vec<NewTable>,
     reached: Reached,
 }
 
@@ -555,8 +563,10 @@ async fn rehearse(home: &Home, statements: &[String], elsewhere: &Elsewhere, zon
         // So much that nobody can look at all of it.
         None => elsewhere.everyone(),
     };
+    let made = recorded.as_ref().map(|recorded| recorded.tables.as_slice()).unwrap_or_default();
+    let made = undo::new_tables(&mut tx, made, hub_changes::THINGS).await?;
     tx.rollback().await?;
-    Ok(Rehearsed { results, recorded, reached })
+    Ok(Rehearsed { results, recorded, made, reached })
 }
 
 /// What statements would do, without anything of it happening.
@@ -566,8 +576,19 @@ struct Tried {
     reached: Reached,
 }
 
+const ONLY_ROWS: &str = "Only changes to rows can be tried out";
+
 async fn try_out(work: &Work, place: Audience, statements: &[String]) -> Result<Tried, Failure> {
-    const ONLY_ROWS: &str = "Only changes to rows can be tried out";
+    let (tried, made) = try_all_out(work, place, statements).await?;
+    if !made.is_empty() {
+        let tables = made.iter().map(|table| table.name.as_str()).collect::<Vec<_>>().join(", ");
+        return Err(Failure(format!("{ONLY_ROWS}, and this also makes the table {tables}")));
+    }
+    Ok(tried)
+}
+
+/// The same with the tables that they would make, which nobody can apply as a draft.
+async fn try_all_out(work: &Work, place: Audience, statements: &[String]) -> Result<(Tried, Vec<NewTable>), Failure> {
     if statements.is_empty() {
         return Err(Failure("There are no statements".into()));
     }
@@ -580,12 +601,10 @@ async fn try_out(work: &Work, place: Audience, statements: &[String]) -> Result<
     let home = work.account.space(place).await?.home;
     let elsewhere = Elsewhere::of(work, place, &home).await?;
     let zone = work.account.time_zone().await?;
-    let Rehearsed { results, recorded, reached } = rehearsed(&home, statements, &elsewhere, &zone).await?;
+    let Rehearsed { results, recorded, made, reached } = rehearsed(&home, statements, &elsewhere, &zone).await?;
     let recorded = recorded.ok_or("This is too much at once to try out. Do it in smaller parts")?;
-    if !recorded.tables.is_empty() {
-        return Err(Failure(format!("{ONLY_ROWS}, and this also makes the table {}", recorded.tables.join(", "))));
-    }
-    Ok(Tried { planned: Planned { place, draft: Draft::from(recorded) }, results: results.join("\n"), reached })
+    let planned = Planned { place, draft: Draft::from(recorded) };
+    Ok((Tried { planned, results: results.join("\n"), reached }, made))
 }
 
 /// What a change is about to lead to. Nothing if the hub cannot say, because that keeps nobody from making it.
@@ -593,7 +612,18 @@ async fn foresee(work: &Work, place: Audience, statements: &[String]) -> Option<
     if !statements.iter().all(|statement| undo::can_undo(statement)) {
         return None;
     }
-    let preview = async { try_out(work, place, statements).await?.planned.preview(&work.account).await };
+    let preview = async {
+        let (tried, made) = try_all_out(work, place, statements).await?;
+        let mut preview = tried.planned.preview(&work.account).await?;
+        if !made.is_empty() {
+            let zone = clock::zone(&work.account.time_zone().await?);
+            let mut told = hub_changes::told_of_new_tables(&work.account.databases().await?, &made, &zone).await?;
+            // What is new says what the rest is for.
+            told.things.append(&mut preview.things);
+            (preview.things, preview.more) = (told.things, preview.more + told.more);
+        }
+        Ok::<_, Failure>(preview)
+    };
     preview.await.inspect_err(|failure| tracing::debug!("Nobody knows what a change leads to: {}", failure.0)).ok()
 }
 
@@ -633,14 +663,26 @@ async fn execute(tx: &mut PgConnection, statements: &[String]) -> Result<Vec<Str
     Ok(results)
 }
 
-/// Changes nothing and returns nothing if it `is_recorded` and that would be too much to keep.
+/// Changes nothing and returns nothing if it `is_recorded` and that would be too much to keep. What people have entered
+/// themselves stays when nobody has asked for this, unless what it says `is_newer`.
 async fn change(
     work: &Work,
     (place, space): (Audience, &Space),
     statements: &[String],
     grounds: &Grounds,
     is_recorded: bool,
+    is_newer: bool,
 ) -> Result<Option<Vec<String>>, Trouble> {
+    // A newer version of the hub may bring a column of the same name.
+    if let Some(table) =
+        statements.iter().filter_map(|one| gets_columns(one)).find(|table| space.home.is_from_hub(table))
+    {
+        return Err(Trouble::Other(format!(
+            "Nothing was changed. “{table}” belongs to the hub, so it gets no new columns. What is added to its rows \
+             stands in “{}”, with the same id. save_field makes that table and its columns by itself.",
+            details_of(&table)
+        )));
+    }
     let zone = work.account.time_zone().await?;
     let mut connection = sql::connect(&space.home, LONGEST_STATEMENT, &zone).await?;
     let mut tx = connection.begin().await?;
@@ -671,6 +713,7 @@ async fn change(
             prove(grounds, &recorded, &undo::keys(&mut tx).await?)?;
         }
         if work.is_tidying()
+            && !is_newer
             && let Some(what) = recorded.replaces(&work.recorded().await?)
         {
             return Err(Trouble::Other(format!(

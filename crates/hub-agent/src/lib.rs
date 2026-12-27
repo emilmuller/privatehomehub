@@ -21,6 +21,7 @@ mod copies;
 mod deeds;
 mod deleted;
 mod devices;
+mod documents;
 mod doubts;
 mod engines;
 mod filing;
@@ -126,6 +127,7 @@ use hub_protocol::{
 };
 use hub_safe::Safe;
 use hub_screens::Screens;
+use hub_source_code::Source;
 use hub_to_dos::ToDos;
 use hub_wiki::Wikis;
 use parking_lot::Mutex;
@@ -200,6 +202,8 @@ pub struct Setup {
     pub workroom: Option<Arc<dyn Workroom>>,
     /// Everything that can be found.
     pub index: Index,
+    /// How the hub and the app work, for whoever asks.
+    pub source_code: Source,
     /// What everybody knows. The AI writes it, and asks it before every conversation.
     pub wikis: Wikis,
     /// What all parts of the hub noticed for somebody.
@@ -272,6 +276,7 @@ pub struct Shared {
     screens: Screens,
     workroom: Option<Arc<dyn Workroom>>,
     index: Index,
+    source_code: Source,
     wikis: Wikis,
     notices: Notices,
     to_dos: ToDos,
@@ -528,6 +533,7 @@ impl Agents {
             screens: setup.screens,
             workroom: setup.workroom,
             index: setup.index,
+            source_code: setup.source_code,
             wikis: setup.wikis,
             to_dos: setup.to_dos,
             notices: setup.notices,

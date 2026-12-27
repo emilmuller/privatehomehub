@@ -118,6 +118,13 @@ pub fn all(ways: &Ways) -> impl Iterator<Item = &Way> {
     Kind::ALL.into_iter().flat_map(|kind| kind.of(ways))
 }
 
+/// Stands where nobody has added anything.
+pub fn none_yet(cx: &App) -> Div {
+    let style = cx.style();
+    let words = div().text_body(&style).text_color(style.colors.text_secondary);
+    form_block().child(words.child("No phone number or email yet."))
+}
+
 /// One row of a group for each. A click uses it, and a button beside it copies it.
 pub fn lines(name: &str, ways: &Ways, cx: &App) -> Vec<Div> {
     let all = Kind::ALL.into_iter().flat_map(|kind| kind.of(ways).iter().map(move |way| (kind, way)));
@@ -284,7 +291,7 @@ impl Form {
                 words: cx.new(|cx| {
                     let example = match contact.is {
                         Is::Person => "Such as “Leo's coach” or “lives next door”",
-                        Is::Organization => "Such as “Leo's dentist” or a customer number",
+                        Is::Organization => "Such as Leo's dentist",
                     };
                     TextareaState::new(window, cx).placeholder(example).default_value(contact.about.clone())
                 }),

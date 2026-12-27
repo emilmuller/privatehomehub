@@ -10,7 +10,7 @@ use hub_protocol::{
     ai::Area,
     changes::{ChangedThing, Field, How, Said},
 };
-use hub_words::shortened;
+use hub_words::{shortened, size};
 use jiff::{civil::DateTime, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -328,7 +328,7 @@ fn path(folders: &[FolderPlace], folder: &FolderPlace) -> String {
     names.join("/")
 }
 
-/// Files that get to someone who does not see them yet: with whom, in which folder, and which ones.
+/// Files that get to someone who does not see them yet: with whom, where, and which ones.
 #[derive(Default)]
 struct Shared(Vec<(Spot, Option<String>, Vec<File>)>);
 
@@ -363,9 +363,9 @@ impl Shared {
         }
         let details = groups.into_iter().map(|(name, folder, files)| {
             let head = match (names.len() > 1, folder) {
-                (true, Some(folder)) => format!("With {name}, in {folder}:\n"),
+                (true, Some(there)) => format!("With {name}, {there}:\n"),
                 (true, None) => format!("With {name}:\n"),
-                (false, Some(folder)) => format!("In {folder}:\n"),
+                (false, Some(there)) => format!("{}:\n", capital(there)),
                 (false, None) => String::new(),
             };
             head + &listed(files)
@@ -452,6 +452,9 @@ enum FileChange {
     BringBack,
     /// Makes an empty folder at a path. Moving something to a path makes the folders by itself.
     CreateFolder,
+    /// One file is a newer version of an older one, or exactly the same once more. The older one in of gets its content,
+    /// stays where it is, and keeps what it held before in its version history.
+    NewVersion,
     /// Only says in about what a file is.
     Describe,
 }
@@ -474,6 +477,9 @@ pub struct FileStep {
     /// missing are created.
     #[serde(default)]
     path: Option<String>,
+    /// For new_version: the id of the older file.
+    #[serde(default)]
+    of: Option<Uuid>,
     /// Who sees it there. Left out, it stays with those who see it now. A new folder at the top needs it.
     #[serde(default)]
     place: Option<Place>,
@@ -490,23 +496,38 @@ impl FileStep {
         format!("{}{to}\n{}\n\n", self.title(), in_a_row(touched))
     }
 
-    /// The folder where it goes, for people, such as `House/Insurance`.
+    /// Where it goes, for people, such as `in House/Insurance`.
     async fn goes_into(&self, work: &Work, viewer: &Viewer) -> Result<Option<String>, Failure> {
+        if let Some(older) = self.older() {
+            let older = work.account.hub.files.file(viewer, older).await?;
+            return Ok(Some(format!("as a newer version of “{}”", older.name)));
+        }
         let from = match self.folder {
             Some(folder) => Some(work.account.hub.files.file(viewer, folder).await?.name),
             None => None,
         };
         let path = self.path.clone().filter(|path| !path.is_empty());
         let steps: Vec<String> = from.into_iter().chain(path).collect();
-        Ok((!steps.is_empty()).then(|| steps.join("/")))
+        Ok((!steps.is_empty()).then(|| format!("in {}", steps.join("/"))))
     }
 
     fn has_destination(&self) -> bool {
         matches!(self.change, FileChange::Move | FileChange::Copy | FileChange::CreateFolder)
     }
 
+    /// The file that gets a newer version.
+    fn older(&self) -> Option<Uuid> {
+        self.of.filter(|_| self.change == FileChange::NewVersion)
+    }
+
     /// Who sees it where it goes. `None` if it stays with those who see it now.
     async fn spot(&self, work: &Work, viewer: &Viewer) -> Result<Option<Spot>, Failure> {
+        if let (Some(older), [new]) = (self.older(), &self.ids[..]) {
+            let files = &work.account.hub.files;
+            // Nobody gets to see anything new if it holds the same.
+            let is_same = files.are_the_same(viewer, *new, older).await?;
+            return Ok(if is_same { None } else { Some(files.file(viewer, older).await?.space.into()) });
+        }
         if !self.has_destination() {
             return Ok(None);
         }
@@ -527,6 +548,7 @@ impl FileStep {
             FileChange::Trash => format!("Moving {files} to the trash"),
             FileChange::BringBack => format!("Restoring {files}"),
             FileChange::CreateFolder => format!("Creating the folder {}", name()),
+            FileChange::NewVersion => "Updating a file to a newer version".into(),
             FileChange::Describe => "Adding a description to a file".into(),
         }
     }
@@ -615,6 +637,7 @@ struct Tally {
     there: usize,
     copied: usize,
     trashed: usize,
+    updated: usize,
     restored: usize,
     described: usize,
     changed: Vec<File>,
@@ -629,6 +652,7 @@ impl Tally {
             (self.renamed, "renamed"),
             (self.copied, "copied"),
             (self.trashed, "in the trash now"),
+            (self.updated, "updated to a newer version"),
             (self.restored, "restored"),
             (self.described, "described"),
         ];
@@ -744,6 +768,26 @@ impl Files<'_> {
                 work.can_go_back(Back::ToTrash { id }, vec![Self::thing(How::Added, &back)]).await?;
                 self.tally.restored += 1;
                 back
+            }
+            FileChange::NewVersion => {
+                let older = files.file(viewer, needed(step.of, "of, the id of the older file")?).await?;
+                let to = Destination { space: older.space, parent: older.parent };
+                let was = Destination { space: file.space, parent: file.parent };
+                if spot.is_some() && was.space != to.space {
+                    // The older one can only take over what those who see it may see.
+                    work.can_go_back(Back::MoveFile { id, to: was, now: Some(to) }, vec![]).await?;
+                    let change = ChangeFile { move_to: Some(to), whole: true, ..ChangeFile::default() };
+                    files.change(viewer, id, change).await?;
+                }
+                let (updated, version) = files.become_version(viewer, id, older.id).await?;
+                let told = Self::thing(How::Changed, &updated).with(
+                    "Content",
+                    Said::from(size(older.size as i64)),
+                    Said::from(size(updated.size as i64)),
+                );
+                work.can_go_back(Back::PartFiles { new: id, old: older.id, version }, vec![told]).await?;
+                self.tally.updated += 1;
+                updated
             }
             FileChange::CreateFolder => file,
             FileChange::Describe => {
@@ -870,7 +914,7 @@ impl Job for ChangeFiles {
                 places.extend(&step.ids);
                 spots.extend(touched.iter().map(|file| Spot::from(file.space)));
             }
-            places.extend(step.folder);
+            places.extend(step.folder.into_iter().chain(step.older()));
             spots.extend(to);
         }
         if let Some(request) = shared.before(work).await? {

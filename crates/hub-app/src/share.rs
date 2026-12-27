@@ -26,8 +26,9 @@ use hub_views::sharing::{
 use uuid::Uuid;
 
 use crate::{
-    Account, AskHub, Circles, HomePeople, Loaded, audience::everyone, before_sharing, can_undo, did_not_work, failure,
-    go_to, gone, online, seen_by, seen_by_icon, visible::whom_list, words::ago,
+    Account, AskHub, Circles, DraggedFiles, HomePeople, Loaded, audience::everyone, before_sharing, can_send_files,
+    can_undo, did_not_work, failure, go_to, gone, online, seen_by, seen_by_icon, send_files, visible::whom_list,
+    words::ago,
 };
 
 /// What the other homes and the headings take in the dialog, below and above the list of who sees something at home.
@@ -410,14 +411,16 @@ impl Share {
                 .child(seen_by_icon(audience).size(px(16.)).text_color(style.colors.text_secondary))
                 .child(seen_by(audience, cx));
             let label = div().text_label(&style).child("Visible to");
-            return div().flex().flex_col().gap(px(5.)).child(label).child(line).into_any_element();
+            let why = sharing.why_stays.as_ref().map(|why| quiet(format!("{why}.").into()));
+            return div().flex().flex_col().gap(px(5.)).child(label).child(line).children(why).into_any_element();
         }
         let this = cx.weak_entity();
         let homes: Vec<Uuid> = match self.sharing.ready() {
             Some(sharing) => sharing.with.iter().map(|with| with.home).collect(),
             None => Vec::new(),
         };
-        let list = whom_list(now, &homes, cx, move |audience, window, cx| {
+        let why_stays = self.sharing.ready().and_then(|sharing| sharing.why_stays.clone());
+        let list = whom_list(now, &homes, why_stays, cx, move |audience, window, cx| {
             _ = this.update(cx, |this, cx| this.choose_people(audience, window, cx));
         });
         let words: Option<SharedString> = match now {
@@ -493,9 +496,27 @@ impl Share {
     }
 }
 
+impl Share {
+    /// Many who press Share want to give somebody a photo now, and not to change who can see it here.
+    fn send(&self, cx: &App) -> Option<Button> {
+        if *self.thing.area != *FILES || !can_send_files(cx) {
+            return None;
+        }
+        let ids: Vec<Uuid> = self.thing.items.iter().filter_map(|(item, _)| item.parse().ok()).collect();
+        let files = DraggedFiles::new(ids, Icon::File, self.thing.name.clone());
+        let send = Button::new("send", "Send in chat or email").icon(Icon::Send);
+        Some(send.on_click(move |_, window, cx| {
+            close_dialog(window, cx);
+            let files = files.clone();
+            cx.defer(move |cx| send_files(files, cx));
+        }))
+    }
+}
+
 impl Render for Share {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let done = Button::new("done", "Done").kind(Kind::Primary).on_click(|_, window, cx| close_dialog(window, cx));
+        let send = self.send(cx);
         div()
             .flex()
             .flex_col()
@@ -507,6 +528,6 @@ impl Render for Share {
                     .in_gap(px(20.))
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Caution, words))),
             )
-            .child(div().flex().justify_end().child(done))
+            .child(div().flex().items_center().children(send).child(div().flex_1()).child(done))
     }
 }

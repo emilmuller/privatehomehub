@@ -317,9 +317,13 @@ fn portrait(name: &str) -> usize {
 }
 
 pub(crate) fn initials(name: &str) -> String {
-    let mut words = name.split_whitespace().filter_map(|word| word.chars().next());
+    // What is short for a title, such as Dr., is not part of the name.
+    let is_title = |word: &&str| word.find('.').is_some_and(|dot| dot > 1 && dot == word.len() - 1);
+    let titles = name.split_whitespace().take_while(is_title).count();
+    let titles = if titles < name.split_whitespace().count() { titles } else { 0 };
+    let mut words = name.split_whitespace().skip(titles).filter_map(|word| word.chars().next());
     let first = words.next();
-    let last = words.next_back();
+    let last = words.last();
     first.into_iter().chain(last).flat_map(char::to_uppercase).collect()
 }
 
@@ -607,5 +611,9 @@ mod tests {
         assert_eq!(initials("ada maria lovelace"), "AL");
         assert_eq!(initials("Åse Ødegård"), "ÅØ");
         assert_eq!(initials("  "), "");
+        assert_eq!(
+            (initials("Dr. Ingrid Moe"), initials("J. R. Berg"), initials("Dr.")),
+            ("IM".into(), "JB".into(), "D".into())
+        );
     }
 }

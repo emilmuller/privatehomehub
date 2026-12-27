@@ -168,6 +168,13 @@ fn parts(text: &str, room: usize) -> Vec<String> {
     parts
 }
 
+/// How the notes behind a line begin, see [`shown`].
+const NOTES: [&str; 5] = [BY, "line ", CHECK_ON, HAS_CHANGED, PRIVATE];
+const BY: &str = "written by ";
+const CHECK_ON: &str = "look again on ";
+const HAS_CHANGED: &str = "its source says something else by now";
+const PRIVATE: &str = "private";
+
 /// A page with the numbers of its lines, and everything that is worth knowing about them.
 async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZone) -> String {
     let card = &page.card;
@@ -199,14 +206,14 @@ async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZon
             let _ = write!(text, "\nShows now: {now}");
         }
         let mut notes = Vec::new();
-        notes.extend(line.by.as_ref().map(|by| format!("written by {by}")));
+        notes.extend(line.by.as_ref().map(|by| format!("{BY}{by}")));
         notes.extend(line.against.map(|other| format!("line {other} says something else, and nobody has decided yet")));
-        notes.extend(line.check_on.map(|day| format!("look again on {day}")));
+        notes.extend(line.check_on.map(|day| format!("{CHECK_ON}{day}")));
         if line.sources.iter().any(|cite| cite.changed) {
-            notes.push("its source says something else by now".into());
+            notes.push(HAS_CHANGED.into());
         }
         if line.private {
-            notes.push("private".into());
+            notes.push(PRIVATE.into());
         }
         if !notes.is_empty() {
             let _ = write!(text, " ({})", notes.join("; "));
@@ -379,9 +386,9 @@ enum Do {
 pub(super) struct SourceInput {
     /// The id of a memo, a document, a mail or anything else that search or open show, or the address of a web page
     /// that you opened in this conversation.
-    id: String,
+    pub id: String,
     /// The words there that say so, copied exactly.
-    quote: String,
+    pub quote: String,
 }
 
 /// Whether a page tells the AI how to work, or is in mind whatever it does. Then somebody from outside could want to have
@@ -527,6 +534,7 @@ impl Job for WritePage {
             });
         }
         try_out(work, audience, &steps).await?;
+        let is_empty = steps.is_empty();
         let about = match input.about {
             Some(About { text, sources }) => Some((text, cites(work, &shelf, sources, &listed).await?)),
             None => None,
@@ -554,14 +562,20 @@ impl Job for WritePage {
             zone: account.zone().await?,
         };
         let written = shelf.wiki.write(write).await?;
+        let asked = input.questions.len();
         for question in input.questions {
             let ask = Ask { question, page: Some(written.page), private: shelf.is_private, ..Ask::default() };
             shelf.wiki.ask(&ask).await?;
         }
-        let mut text = match written.has_changed {
-            true => format!("Written ({}).", shelf.whose()),
-            false => "Nothing is different, because the page says all of that already.".into(),
+        let mut text = match (written.has_changed, asked) {
+            (true, _) => format!("Written ({}).", shelf.whose()),
+            (false, 0) if is_empty => "Nothing is different, because the steps had no text.".into(),
+            (false, 0) => "Nothing is different, because the page says all of that already.".into(),
+            (false, _) => "The page is as it was.".into(),
         };
+        if asked > 0 {
+            text += " The question is saved, and people see it.";
+        }
         if !written.lines.is_empty() {
             let lines: Vec<String> = written.lines.iter().map(u32::to_string).collect();
             let _ = write!(text, " New lines: {}.", lines.join(", "));
@@ -736,9 +750,15 @@ fn without_ids(line: &str) -> String {
     clean + rest
 }
 
-/// Without the numbers of sources at the end, as in `Allergic to nuts [1][2]`.
+/// Without what [`shown`] writes behind a line, as in `Allergic to nuts [1][2] (written by Emma)`.
 fn without_marks(line: &str) -> &str {
     let mut rest = line.trim_end();
+    if let Some((before, notes)) = rest.strip_suffix(')').and_then(|rest| rest.rsplit_once(" (")) {
+        let is_note = |note: &str| NOTES.iter().any(|beginning| note.starts_with(beginning));
+        if notes.split("; ").all(is_note) {
+            rest = before.trim_end();
+        }
+    }
     while let Some((before, number)) = rest.strip_suffix(']').and_then(|rest| rest.rsplit_once('[')) {
         let is_mark = (1..=3).contains(&number.len()) && number.bytes().all(|letter| letter.is_ascii_digit());
         if !is_mark || before.trim().is_empty() {
@@ -800,6 +820,9 @@ mod tests {
             ("See [[2027]]", "See [[2027]]"),
             ("The list [a]", "The list [a]"),
             ("[1]", "[1]"),
+            ("Starts at 9:15 [1] (written by Emma Berg; look again on 2027-08-01)", "Starts at 9:15"),
+            ("Starts at 9:15 (private)", "Starts at 9:15"),
+            ("Starts at 9:15 (not on Fridays)", "Starts at 9:15 (not on Fridays)"),
         ] {
             assert_eq!(without_marks(line), clean);
         }

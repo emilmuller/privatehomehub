@@ -39,13 +39,13 @@ hub-changes.workspace = true
 hub-client.workspace = true
 hub-connectors.workspace = true
 hub-contacts.workspace = true
-hub-facts.workspace = true
 hub-features.workspace = true
 hub-home.workspace = true
 hub-homes.workspace = true
 hub-keeper.workspace = true
 hub-licenses.workspace = true
 hub-release.workspace = true
+hub-source-code.workspace = true
 hub-to-dos.workspace = true
 hub-updates.workspace = true
 hub-index.workspace = true
@@ -105,6 +105,7 @@ webauthn-rs.workspace = true
 rustix.workspace = true
 
 [build-dependencies]
+hub-source-code.workspace = true
 hub-stamp.workspace = true
 
 [dev-dependencies]

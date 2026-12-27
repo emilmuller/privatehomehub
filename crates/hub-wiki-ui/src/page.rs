@@ -59,7 +59,7 @@ pub enum Here {
     Instructions,
     Tables,
     /// By its name in the database.
-    Table(Audience, String),
+    Table(String),
     Page(Audience, Uuid),
 }
 
@@ -70,7 +70,7 @@ impl Here {
             Self::Overview => WIKI.id.into(),
             Self::Instructions => format!("{}:instructions", WIKI.id).into(),
             Self::Tables => format!("{}:tables", WIKI.id).into(),
-            Self::Table(of, name) => format!("{}:table/{of}/{name}", WIKI.id).into(),
+            Self::Table(name) => format!("{}:table/{name}", WIKI.id).into(),
             Self::Memories(None) => format!("{}:memories", WIKI.id).into(),
             Self::Memories(Some((of, id))) => format!("{}:memory/{of}/{id}", WIKI.id).into(),
             Self::Page(of, id) => format!("{}:page/{of}/{id}", WIKI.id).into(),
@@ -84,7 +84,7 @@ impl Here {
         match kind {
             "instructions" => Some(Self::Instructions),
             "tables" => Some(Self::Tables),
-            "table" => Some(Self::Table(of?.parse().ok()?, id?.into())),
+            "table" => Some(Self::Table(key.split_once('/')?.1.into())),
             "memories" => Some(Self::Memories(None)),
             "memory" => here().map(|here| Self::Memories(Some(here))),
             "page" => here().map(|(of, id)| Self::Page(of, id)),
@@ -275,8 +275,8 @@ impl WikiPages {
                 self._hears = Some(cx.subscribe_in(&tables, window, Self::led));
                 self.shown = Shown::Tables(tables);
             }
-            Here::Table(of, name) => {
-                let table = cx.new(|cx| TablePage::new(of, &name, window, cx));
+            Here::Table(name) => {
+                let table = cx.new(|cx| TablePage::new(&name, window, cx));
                 self._hears = Some(cx.subscribe_in(&table, window, Self::led));
                 self.shown = Shown::Table(table);
             }
@@ -326,7 +326,7 @@ impl WikiPages {
             Leads::To(of, id) => self.go(Here::Page(*of, *id), window, cx),
             Leads::Memory(of, id) => self.go(Here::Memories(Some((*of, *id))), window, cx),
             Leads::Tables => self.go(Here::Tables, window, cx),
-            Leads::Table(of, name) => self.go(Here::Table(*of, name.clone()), window, cx),
+            Leads::Table(name) => self.go(Here::Table(name.clone()), window, cx),
             Leads::New(name) => self.write(None, name, window, cx),
             Leads::Edit(page) => self.write(Some(page.clone()), "", window, cx),
             Leads::Away => {

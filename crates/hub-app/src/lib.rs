@@ -85,6 +85,7 @@ mod relation;
 mod saved_places;
 mod search_field;
 mod section;
+mod send;
 mod share;
 mod standing;
 mod takes;
@@ -130,8 +131,8 @@ pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, is_somebody_here, keep_screen_on, longest_pause, stay_awake, stay_on};
 pub use kept::{keep, keep_in, kept, kept_in, let_go};
 pub use live::{
-    Deed, Front, Live, LiveAbout, Shown, all_live, choose_live, close_live, end_live, on_live, show_live, shows_live,
-    when_live,
+    Deed, Front, Live, LiveAbout, Shown, all_live, choose_live, close_live, end_live, has_live, on_live, show_live,
+    shows_live, when_live,
 };
 pub use loaded::{Loaded, TryAgain, could_not_load};
 pub use model_picker::{ModelPicker, icon_of_model, model_of_home};
@@ -150,7 +151,7 @@ pub use online::{
 pub use own::{copies_of, folder_of, forget_account, own_folder};
 pub use people_and_groups::choose_people_and_groups;
 pub use place_search::{PlacePicked, PlaceSearch};
-pub use reference::{Go, Opens, Reference, Ways, icon_of_kind, open_thing, open_thing_from_afar};
+pub use reference::{Go, Opens, Reference, Spot, Ways, icon_of_kind, open_thing, open_thing_from_afar};
 pub use relation::{Entered, Relation, ask_relation};
 pub use saved_places::{PLACE_TOPICS, SavedPicked, SavedPlaces, icon_of, says_nothing};
 pub use search_field::{OpenSearch, SEARCH_ADD_ASK, search_field};
@@ -159,6 +160,7 @@ pub use section::{
     OWN_MODELS_BY_TASK, PEOPLE, Part, Section, Seen, Whose, access_rows, app_settings, go_to, go_to_and, go_to_part,
     go_to_screen, go_to_screen_called, invite, offer_access, on_badges, set_badge, set_badges, when_badges,
 };
+pub use send::{SendFiles, can_send_files, send_files};
 pub use share::{ToShare, hide_shared, share};
 pub use standing::{Standing, StandingKind, StandingState, Standings, ThereFor, offer_standing};
 pub use takes::Taker;

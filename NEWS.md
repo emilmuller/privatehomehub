@@ -4,8 +4,19 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 ## 0.5.0
 
+- Search finds pages, settings and buttons by what you call them, not only by their names. Type “bigger text”, “log out” or “stolen laptop”, in English or Norwegian. A typo in a long word is fine.
+- Write a whole event in its title, such as “Swimming with Leo every Tuesday at 17:00 at the pool”. The time, repeat, people and location are filled in below, where you can change them.
+- “Send” for photos and files: right-click them and choose a person, a group or an email. If you have no chat with that person yet, one is started.
+- Attach photos that are on your hub to messages, posts, emails and chats with the assistant, without downloading them first. Choose “From Photos” when you attach something.
+- Click a person under New chat to start the chat right away. Check several people for a group.
+- Photos has its trash in the list on the left, and a photo in a large window shows its details, comments and people from the start.
+- Answers you can use. When there's something left to do, the assistant builds what you need for it right in the chat, such as a list to check off, a calculation you can adjust, or buttons that add things or write to someone. It isn't limited to ready-made parts. What you check, pick or fill in is still there when you come back, also on your other devices, and the assistant takes it into account.
+- Choosing how something repeats is easier: press the days, such as Mon, or type “every other Friday” or “3 months after it was last done”. The date changes to the first day that matches. It's the same for tasks and events.
+- Choose who does a task where you add it, or type it: “Clean the bathroom every Sunday, me and Alice take turns”. People can take turns, keep a fixed order or do it together. You see whose turn it is next, also in the calendar. A task for someone else goes on a list they can see, and groceries go on your shopping list. You see where before you add them.
 - Upload without choosing a folder. The assistant looks at the beginning of each file, puts it in the right folder and gives files like “scan_0042.pdf” a better name. You see where everything is and can undo it. Files stay private, and the assistant asks before it moves one to a shared folder. To choose the folder yourself, use the arrow next to “Upload”.
 - “Organize automatically” does the same for files and folders that are on your hub already. Right-click them in Files.
+- Documents from email, chats, letters and websites are organized the same way when the assistant saves them. If a document is in your files already, it isn't added again.
+- Version history: a newer version of a document, such as a changed ticket, takes the place of the older one. Earlier versions are in the details of the file, where you can restore them.
 - Everyone you know in one place: there are no separate contacts anymore. People now shows everyone at home, in connected homes and outside your hub, with a note next to those who have no account. Someone you've added as private stays private. If they move in, choose “Add to your home” on their page: they stay the same person, with their photos, events and notes.
 - Organizations in People, such as your dentist, the school or a plumber: phone numbers, opening hours, address, and who you know there. The assistant suggests to add one when you scan a letter from it.
 - Add a picture of anyone with the camera on their page, from your computer or from the photos on your hub.
@@ -19,6 +30,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Commands can use other folders after you allow a folder once. You can undo what they change there, too.
 - A notification when the assistant has waited five minutes for a computer that is off.
 - Large documents and data files: the assistant reads the beginning and an outline first, then opens the parts it needs.
+- Ask the assistant how to do something in the app, or why your hub did something. It looks it up in the source code of your version instead of guessing, and tells you where to find it. It also checks there whether the app has a feature before it adds a feature request.
 - Word and PowerPoint files from before 2007 and RTF files can be searched, and the assistant can read them.
 - One list of everything you've told the assistant, under Instructions in the wiki. If an instruction needs a scheduled task or a mail rule, it's set up automatically and shown below the instruction. Delete one, and the other is deleted too. You can undo that in Activity.
 - Restore what you deleted: files, photos, albums, and labels, rules and templates in Mail are now in Activity too, with Undo for 30 days. If other homes could see it, they can see it again.
@@ -31,7 +43,13 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Share with any groups and people together, such as “Football, Parents and Emma”. The app shows by name who can see it in the end, and people who join one of the groups later can see it too.
 - Photos, videos, email attachments and pictures from chats open in a window of their own, with all the others from the same place next to them. Close it, and you're back where you were.
 - Browser access: use your hub on a phone or a computer without the app. Turn it on in Settings > Your home, then sign in with a passkey or approve the sign-in on another device. Chats and calls aren't available in a browser yet.
+- Safer installing: if you install another version over your hub, it backs up your data and checks that the version works. If it doesn't, the hub returns to the previous one.
 - One page for your computers: Settings > Computers shows which ones the assistant can work on, which folders it uses there, and what is running. Share a computer with a group or everyone at home, and each person's assistant gets a separate space there. Nobody can get to your files.
+- Fields for anything: add an allergy, a shoe size or a paint color to a person, an organization, an event, a place or a page, or let the assistant do it. Each field shows who can see it.
+- The assistant reads long documents about your home, such as an inspection report, from the first page to the last and adds what matters to the wiki. To add any other file, choose “Add to wiki” in its menu.
+- Tables in the wiki list each table once. The rows show who can see them, and “Show all tables” adds the ones that the hub uses itself.
+- Sources in the wiki open where the information is: a memory, a version of a page, or the right page of a PDF.
+- Change your password in Settings > Sign-in and security. If you forgot it, confirm with a passkey instead. The app offers to create one when you create your account.
 - The start window shows more of your background: your apps are in even rows at the top, and everything you can create is under New.
 
 ## 0.4.0

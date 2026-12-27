@@ -6972,7 +6972,6 @@ dependencies = [
  "hub-dates",
  "hub-design",
  "hub-emoji",
- "hub-facts",
  "hub-features",
  "hub-files",
  "hub-home",
@@ -6982,6 +6981,7 @@ dependencies = [
  "hub-libraries",
  "hub-live",
  "hub-map",
+ "hub-migrations",
  "hub-notice",
  "hub-plugins",
  "hub-postgres",
@@ -6992,6 +6992,8 @@ dependencies = [
  "hub-sealed",
  "hub-sites",
  "hub-snapshot",
+ "hub-source-code",
+ "hub-tables",
  "hub-to-dos",
  "hub-web",
  "hub-wiki",
@@ -7194,6 +7196,7 @@ dependencies = [
  "hub-calendar-ui",
  "hub-client",
  "hub-colors",
+ "hub-fields-ui",
  "hub-files-ui",
  "hub-map",
  "hub-map-ui",
@@ -7417,6 +7420,7 @@ dependencies = [
  "hub-client",
  "hub-disk",
  "hub-elements-ui",
+ "hub-fields-ui",
  "hub-files-ui",
  "hub-repeat-ui",
  "hub-ui",
@@ -7748,6 +7752,7 @@ dependencies = [
  "hub-live",
  "hub-logos",
  "hub-media",
+ "hub-migrations",
  "hub-notice",
  "hub-protocol",
  "hub-sites",
@@ -7999,6 +8004,7 @@ dependencies = [
  "hub-tasks",
  "hub-ui",
  "hub-views",
+ "hub-words",
  "hub-written",
  "image",
  "jiff 1.1.1",
@@ -8103,22 +8109,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hub-facts"
-version = "0.1.0"
-dependencies = [
- "axum",
- "hub-home",
- "hub-protocol",
- "hub-web",
- "jiff 1.1.1",
- "jiff-sqlx",
- "serde",
- "sqlx",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
 name = "hub-features"
 version = "0.1.0"
 dependencies = [
@@ -8151,6 +8141,20 @@ dependencies = [
  "hub-chat-ui",
  "hub-client",
  "hub-ui",
+ "uuid",
+]
+
+[[package]]
+name = "hub-fields-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-design",
+ "hub-ui",
+ "hub-views",
+ "jiff 1.1.1",
  "uuid",
 ]
 
@@ -8188,6 +8192,7 @@ dependencies = [
  "hub-index",
  "hub-live",
  "hub-media",
+ "hub-migrations",
  "hub-notice",
  "hub-places",
  "hub-postgres",
@@ -8253,6 +8258,7 @@ dependencies = [
  "hub-app",
  "hub-client",
  "hub-elements-ui",
+ "hub-fields-ui",
  "hub-files-ui",
  "hub-ui",
  "hub-views",
@@ -8403,6 +8409,7 @@ dependencies = [
  "anyhow",
  "futures",
  "hub-live",
+ "hub-migrations",
  "hub-postgres",
  "hub-protocol",
  "jiff 1.1.1",
@@ -8432,6 +8439,7 @@ dependencies = [
  "hub-crypto",
  "hub-home",
  "hub-live",
+ "hub-migrations",
  "hub-protocol",
  "hub-tls",
  "hub-vault",
@@ -8665,6 +8673,7 @@ dependencies = [
  "data-encoding",
  "flate2",
  "futures",
+ "hub-migrations",
  "hub-sealed",
  "nodejs-semver",
  "reqwest",
@@ -8822,6 +8831,7 @@ dependencies = [
  "hub-live",
  "hub-logos",
  "hub-media",
+ "hub-migrations",
  "hub-notice",
  "hub-papers",
  "hub-postgres",
@@ -8868,6 +8878,7 @@ dependencies = [
  "hub-chat-ui",
  "hub-client",
  "hub-disk",
+ "hub-files-ui",
  "hub-format",
  "hub-instructions-ui",
  "hub-page",
@@ -8985,6 +8996,7 @@ dependencies = [
  "hub-homes",
  "hub-live",
  "hub-meet",
+ "hub-migrations",
  "hub-protocol",
  "hub-reach",
  "hub-relay",
@@ -9056,6 +9068,17 @@ dependencies = [
  "tracing",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "hub-migrations"
+version = "0.1.0"
+dependencies = [
+ "hub-postgres",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -9167,6 +9190,7 @@ dependencies = [
  "hub-elements-ui",
  "hub-export-ui",
  "hub-features-ui",
+ "hub-fields-ui",
  "hub-files-ui",
  "hub-find-ui",
  "hub-homes-ui",
@@ -9299,6 +9323,7 @@ dependencies = [
  "hub-icons",
  "hub-internet",
  "hub-live",
+ "hub-migrations",
  "hub-notice",
  "hub-postgres",
  "hub-protocol",
@@ -9376,6 +9401,7 @@ dependencies = [
  "hub-homes",
  "hub-index",
  "hub-live",
+ "hub-migrations",
  "hub-notice",
  "hub-postgres",
  "hub-protocol",
@@ -9851,7 +9877,6 @@ dependencies = [
  "hub-day",
  "hub-emoji",
  "hub-export",
- "hub-facts",
  "hub-features",
  "hub-files",
  "hub-front",
@@ -9890,6 +9915,7 @@ dependencies = [
  "hub-service",
  "hub-setup",
  "hub-skills",
+ "hub-source-code",
  "hub-sources",
  "hub-stamp",
  "hub-sync",
@@ -10102,6 +10128,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-source-code"
+version = "0.1.0"
+dependencies = [
+ "aho-corasick",
+ "anyhow",
+ "tempfile",
+ "zstd",
+]
+
+[[package]]
 name = "hub-sources"
 version = "0.1.0"
 dependencies = [
@@ -10111,6 +10147,7 @@ dependencies = [
  "futures",
  "hub-files",
  "hub-live",
+ "hub-migrations",
  "hub-protocol",
  "hub-safe",
  "hub-web",
@@ -10164,17 +10201,21 @@ dependencies = [
 name = "hub-tables"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "futures",
  "hub-home",
  "hub-live",
  "hub-postgres",
  "hub-protocol",
  "hub-web",
  "jiff 1.1.1",
+ "serde",
  "serde_json",
  "sqlx",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -10366,6 +10407,7 @@ version = "0.1.0"
 dependencies = [
  "hub-crypto",
  "hub-live",
+ "hub-migrations",
  "hub-protocol",
  "jiff 1.1.1",
  "jiff-sqlx",
@@ -10548,6 +10590,7 @@ dependencies = [
  "hub-index",
  "hub-internet",
  "hub-live",
+ "hub-migrations",
  "hub-notice",
  "hub-postgres",
  "hub-protocol",
@@ -10583,6 +10626,7 @@ dependencies = [
  "hub-connectors-ui",
  "hub-disk",
  "hub-elements-ui",
+ "hub-fields-ui",
  "hub-find-ui",
  "hub-instructions-ui",
  "hub-ui",

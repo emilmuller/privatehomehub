@@ -34,7 +34,8 @@ use uuid::Uuid;
 
 pub const ACTIVITY: Section = Section::new("activity", "Activity", Icon::History, |_, cx| cx.new(Activity::new).into())
     .seen(Seen::Each)
-    .setting();
+    .setting()
+    .also("history, undo, log, what did the ai do, what happened, changes, who changed this, angre, historikk");
 
 const WIDTH: f32 = 620.;
 /// Fields that stand under the title. All of them are there after a press.

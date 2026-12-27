@@ -17,9 +17,10 @@ use gpui_kit::{
 };
 use hub_app::{
     AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, HomeBackground, Loaded, OtherHomes, Section,
-    Seen, Thing, ToShare, Turns, Whose, add_to_do, ask_hub, can_restore, can_undo, could_not_load, did_not_work, each,
-    each_of, failure, go_to, go_to_and, gone, gone_and, hide_shared, keep, keep_in, offer_access, on_change, online,
-    open_window, seen_by, seen_sign, share, show, show_on_desktop_words, soon, who_can_see, words,
+    Seen, Thing, ToShare, Turns, Whose, add_to_do, ask_hub, can_restore, can_send_files, can_undo, could_not_load,
+    did_not_work, each, each_of, failure, go_to, go_to_and, gone, gone_and, hide_shared, keep, keep_in, offer_access,
+    on_change, online, open_window, seen_by, seen_sign, send_files, share, show, show_on_desktop_words, soon,
+    who_can_see, words,
 };
 use hub_client::{
     Error, Session, Topics,
@@ -50,7 +51,7 @@ use uuid::Uuid;
 
 use crate::{
     cover::{portrait, with_missing},
-    files::{as_photo, source_of_photo},
+    files::{as_photo, go_to_trash, source_of_photo},
     library::Library,
     on_desktop::show_on_desktop,
     order::{Order, OrderEvent, OrderLine},
@@ -71,20 +72,25 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
 })
 .seen(Seen::Each)
 .about("Photos, videos and albums")
+.also("pictures, images, gallery, camera roll, google photos, icloud, bilder")
 .size(1180., 780.)
 .starts(|cx| {
     drop(keep(cx, Talk::new));
     offer_access(PHOTOS.id, Whose::Mine, |cx| cx.new(|cx| OrderLine::new(true, cx)).into(), cx);
     offer_access(PHOTOS.id, Whose::Household, |cx| cx.new(|cx| OrderLine::new(false, cx)).into(), cx);
 })
-.creates("Upload photos", |window, cx| {
-    let uploads = keep_in(window, cx, Photos::new).read(cx).uploads.clone();
-    pick::ask_for_photos(uploads, window, cx);
-})
+.creates(
+    Create::of("Upload photos", |window, cx| {
+        let uploads = keep_in(window, cx, Photos::new).read(cx).uploads.clone();
+        pick::ask_for_photos(uploads, window, cx);
+    })
+    .also("add pictures, add videos, photos from my phone, photos from my camera, save photos, legg til bilder"),
+)
 .also_creates(&[Create::of("New album", |window, cx| {
     let at = window.bounds().size.center();
     keep_in(window, cx, Photos::new).update(cx, |page, cx| page.ask_new_album(at, window, cx));
-})])
+})
+.also("photo album, collect photos, group photos, fotoalbum")])
 .things(viewer::thing)
 .opens(|thing, _| {
     let album = thing.is("files", "album")?;
@@ -95,6 +101,18 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
         go_to_and(PHOTOS.id, show, cx);
     }))
 });
+
+/// What these are called together, such as “3 photos”.
+fn name_of(photos: &[&WallPhoto]) -> String {
+    let count = words::count(photos.len() as u64);
+    match photos {
+        [photo] if photo.video => "video".into(),
+        [_] => "photo".into(),
+        all if all.iter().all(|photo| photo.video) => format!("{count} videos"),
+        all if all.iter().any(|photo| photo.video) => format!("{count} photos and videos"),
+        _ => format!("{count} photos"),
+    }
+}
 
 /// Hears what people say about photos.
 struct Talk(#[expect(dead_code, reason = "it only has to be there")] Entity<Listener>);
@@ -842,6 +860,9 @@ impl Photos {
             all.push((Picked::from("Remove from album").icon(Icon::Album), leave));
         }
         all.push((Picked::from("Share").icon(Icon::Named("share")), with_all(Self::share_chosen)));
+        if can_send_files(cx) {
+            all.push((Picked::from("Send").icon(Icon::Send), with_all(|this, _, cx| this.send_chosen(cx))));
+        }
         let shown = self.shown.iter().flat_map(|shown| shown.iter()).find(|it| it.id == photo);
         if let Some(source) = shown.filter(|_| self.chosen.len() <= 1).map(source_of_photo) {
             let add: Does = Box::new(move |_, window, cx| add_to_do(source.clone(), "", window, cx));
@@ -919,19 +940,27 @@ impl Photos {
         .detach();
     }
 
+    /// All that are chosen, in their order.
+    fn all_chosen(&self) -> Vec<&WallPhoto> {
+        let shown = self.shown.iter().flat_map(|shown| shown.iter());
+        shown.filter(|photo| self.chosen.contains(&photo.id)).collect()
+    }
+
+    /// Asks which chat or email they go to. They stay chosen, for whatever comes next.
+    fn send_chosen(&mut self, cx: &mut Context<Self>) {
+        let chosen = self.all_chosen();
+        let ids: Vec<Uuid> = chosen.iter().map(|photo| photo.id).collect();
+        let name = match chosen.as_slice() {
+            [photo] => (if photo.video { "Video" } else { "Photo" }).to_owned(),
+            all => name_of(all),
+        };
+        send_files(DraggedFiles::new(ids, Icon::Named("image"), name), cx);
+    }
+
     /// Asks who can see them. They stay chosen, for whatever comes next.
     fn share_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = self.shown.iter().flat_map(|shown| shown.iter()).filter(|photo| self.chosen.contains(&photo.id));
-        let chosen: Vec<&WallPhoto> = chosen.collect();
-        let what = match chosen.as_slice() {
-            [photo] if photo.video => "video".into(),
-            [_] => "photo".into(),
-            all if all.iter().all(|photo| photo.video) => format!("{} videos", words::count(all.len() as u64)),
-            all if all.iter().any(|photo| photo.video) => {
-                format!("{} photos and videos", words::count(all.len() as u64))
-            }
-            all => format!("{} photos", words::count(all.len() as u64)),
-        };
+        let chosen = self.all_chosen();
+        let what = name_of(&chosen);
         share(ToShare::all(FILES, chosen.iter().map(|photo| (photo.id, photo.space)), what), window, cx);
     }
 
@@ -1036,6 +1065,9 @@ impl Photos {
             }
         }
         items.push(item(Showing::Order, "order".into(), Icon::Assistant, "Auto-organize".into(), None, cx));
+        // There is one for everything that is stored, and people look for their photos here.
+        let trash = side_item("trash", Icon::Delete, "Trash", None, false, cx);
+        items.push(trash.on_click(|_, _, cx| go_to_trash(cx)));
         let on_key = cx.listener(Self::on_list_key);
         let content = div().size_full().flex().flex_col().child(side_title("Photos", Tools::new(), window, cx)).child(
             self.keys
@@ -1479,6 +1511,11 @@ impl Photos {
             .icon(Icon::Named("share"))
             .kind(Kind::Subtle)
             .on_click(cx.listener(|this, _, window, cx| this.share_chosen(window, cx)));
+        let send = Button::new("chosen-send", "Send")
+            .icon(Icon::Send)
+            .kind(Kind::Subtle)
+            .on_click(cx.listener(|this, _, _, cx| this.send_chosen(cx)));
+        let send = can_send_files(cx).then(|| send.into_any_element());
         let when = Button::icon_only("chosen-when", Icon::Calendar, "Edit date and location").on_click(cx.listener(
             |this, _, window, cx| {
                 let chosen = this.shown.iter().flat_map(|shown| shown.iter());
@@ -1489,13 +1526,9 @@ impl Photos {
         let trash = Button::icon_only("chosen-trash", Icon::Delete, "Move to trash")
             .on_click(cx.listener(|this, _, _, cx| this.trash(cx)));
         let actions = |_: &mut Window, _: &mut App| {
-            vec![
-                into_album.into_any_element(),
-                person.into_any_element(),
-                share.into_any_element(),
-                when.into_any_element(),
-                trash.into_any_element(),
-            ]
+            let first = [into_album.into_any_element(), person.into_any_element(), share.into_any_element()];
+            let last = [when.into_any_element(), trash.into_any_element()];
+            first.into_iter().chain(send).chain(last).collect()
         };
         chosen_bar(count, actions, none, window, cx)
     }
