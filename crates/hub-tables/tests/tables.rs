@@ -2,15 +2,19 @@
 
 use std::path::PathBuf;
 
-use hub_home::{Doer, Home, RestorePoints, columns};
-use hub_live::{Live, To};
-use hub_postgres::{Database, Engine};
+use hub_home::{
+    Doer, Home, columns,
+    rooms::{Kept, Rooms, keep_moved_field, until_kept},
+    shared::EVERYBODY,
+};
+use hub_live::Live;
+use hub_postgres::Engine;
 use hub_protocol::{
     Audience,
     tables::{ChangedCell, ColumnKind, NewCell, TableCell, TableChange, TableRows, TableView},
 };
 use hub_tables::{NewField, TableError, Thing, everywhere};
-use sqlx::{Connection, PgPool};
+use sqlx::{AssertSqlSafe, Connection};
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -52,17 +56,20 @@ async fn kit() -> Kit {
     let folder = tempfile::tempdir().unwrap();
     let programs = std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from);
     let engine = Engine::start(&folder.path().join("postgres"), programs.as_deref(), "admin").await.unwrap();
-    let admin = engine.admin().clone();
-    let administrator = PgPool::connect_with(admin.clone()).await.unwrap();
-    let open = async |name: &'static str| {
-        let database = Database { name, role: name, password: "home", max_connections: 20 };
-        database.ensure(&administrator).await.unwrap();
-        let restore_points = RestorePoints::new(admin.clone(), &database, &Live::default(), To::Everyone);
-        Home::open(database.pool(&admin), &restore_points, &Live::default(), To::Everyone).await.unwrap()
-    };
-    let (home, own) = (open("hub_home").await, open("hub_own").await);
-    administrator.close().await;
+    let furnish = |home: Home| async move { Ok(home.leave_out_of_changes(&["noise"]).await?) };
+    let rooms = Rooms::open(engine.admin(), |_| Ok("secret".into()), &Live::default(), "test", furnish).await.unwrap();
+    let (home, own) = (rooms.seen_by(EVERYBODY).await.unwrap(), rooms.seen_by(Uuid::from_u128(77)).await.unwrap());
     Kit { _folder: folder, _engine: engine, home, own }
+}
+
+/// What the assistant does with its tables.
+async fn makes(home: &Home, script: &str) {
+    let room = home.room().await.unwrap();
+    let mut connection = room.connection().await.unwrap();
+    let mut tx = connection.begin().await.unwrap();
+    let begun = room.begins(&mut tx).await.unwrap();
+    sqlx::raw_sql(AssertSqlSafe(script.to_owned())).execute(&mut *tx).await.unwrap();
+    assert!(matches!(room.keeps(tx, begun).await.unwrap(), Kept::Yes), "{script}");
 }
 
 #[tokio::test]
@@ -86,9 +93,7 @@ async fn people_read_and_change_a_table() {
         insert into tallies values ('Odd', 1);
         create table noise (n int);
         create view dear as select work, cost from boiler_services where cost > 3000";
-    sqlx::raw_sql(script).execute(&mut *home.connection().await.unwrap()).await.unwrap();
-    home.announce_new_tables(&mut home.connection().await.unwrap()).await.unwrap();
-    home.leave_out_of_changes(&["noise"]).await.unwrap();
+    makes(home, script).await;
     let homes = [(Audience::Home, home.clone())];
     let open = async |view: TableView| everywhere::table(&homes, SERVICES, &view, OSLO).await.unwrap();
     let change = async |change: TableChange| hub_tables::change(home, SERVICES, &change, OSLO).await;
@@ -194,11 +199,20 @@ async fn anything_can_have_new_fields() {
     let write = async |id: Uuid, title: &str, is: &str| {
         let thing = hub_tables::thing_in(home, id).await?.unwrap();
         let new = NewField { title: title.into(), is: Some(is.into()), ..NewField::default() };
-        let mut connection = home.connection().await.unwrap();
-        let mut tx = connection.begin().await?;
-        let written = hub_tables::write(&mut tx, home, &thing, &new).await?;
-        home.note_origins(&mut tx, &[]).await.unwrap();
-        tx.commit().await?;
+        let room = home.room().await?;
+        let written = until_kept(|| async {
+            let mut connection = room.connection().await?;
+            let mut tx = connection.begin().await?;
+            let begun = room.begins(&mut tx).await?;
+            let written = hub_tables::write(&mut tx, &room, &thing, &new).await?;
+            let mut hub = match room.into_hub(tx, begun).await? {
+                Ok(hub) => hub,
+                Err(kept) => return Ok((kept, written)),
+            };
+            room.note_origins(&mut hub, &[]).await?;
+            Ok::<_, TableError>((Kept::by(hub).await?, written))
+        });
+        let written = written.await?;
         let now = hub_tables::says(home, id, title, OSLO).await?.map(|(is, _)| is);
         Ok::<_, TableError>((written.at.table, written.at.column, written.before, now.unwrap_or_default()))
     };
@@ -212,11 +226,11 @@ async fn anything_can_have_new_fields() {
         insert into garage values ('00000000-0000-0000-0000-000000000003', 5);
         create table repairs (id int primary key generated always as identity, car_id uuid references garage);
         insert into repairs (car_id) values ('00000000-0000-0000-0000-000000000003')";
-    sqlx::raw_sql(garage).execute(&mut *home.connection().await.unwrap()).await.unwrap();
+    makes(home, garage).await;
     let homes = [(Audience::Home, home.clone())];
     let repairs = everywhere::table(&homes, "repairs", &TableView::default(), OSLO).await.unwrap();
     assert_eq!((repairs.columns[1].title.as_str(), read(&repairs)[0][1]), ("Car", "The car"));
-    sqlx::raw_sql("drop table repairs, garage").execute(&mut *home.connection().await.unwrap()).await.unwrap();
+    makes(home, "drop table repairs, garage").await;
     // The first one makes a column, and the others use it, however they spell it. The table of the hub stays as it is.
     const DETAILS: &str = "people_details";
     assert_eq!(doer.does(write(leo, "Shoe size", "34")).await.unwrap(), at(DETAILS, "shoe_size", None, "34"));
@@ -234,16 +248,11 @@ async fn anything_can_have_new_fields() {
     let plate = write(car, "Registration", "AB 12345").await.unwrap();
     assert_eq!(plate, at("cars", "registration", None, "AB 12345"));
     // The next one of its kind goes into the same table, but nobody comes to live here this way.
-    let new = |kind: &str| Thing {
-        id: Uuid::now_v7(),
-        kind: kind.into(),
-        name: "The other".into(),
-        table: None,
-        is_at_home: false,
-    };
+    let new = |kind: &str| Thing { id: Uuid::now_v7(), kind: kind.into(), name: "The other".into(), table: None };
     let plan = async |thing: Thing| {
         let new = NewField { title: "Color".into(), is: Some("Red".into()), ..NewField::default() };
-        hub_tables::plan(&mut *home.connection().await.unwrap(), home, &thing, &new).await
+        let room = home.room().await.unwrap();
+        hub_tables::plan(&mut *room.connection().await.unwrap(), &room, &thing, &new).await
     };
     assert_eq!(plan(new("car")).await.unwrap().at.table, "cars");
     refused(plan(new("person")).await.map(drop), "is not there yet");
@@ -303,28 +312,29 @@ async fn anything_can_have_new_fields() {
     Doer::new(None, false).does(write(leo, "Hidden talent", "Juggling")).await.unwrap();
     Doer::new(None, false).does(write(mia, "Shoes", "39")).await.unwrap();
     const LEFT: &str = "select count(*) from (select to_jsonb(c) from hub.changes c union all
-        select to_jsonb(o) from hub.origins o union all select to_jsonb(g) from hub.gone_columns g) as all_of (it)
+        select to_jsonb(o) from hub.origins o union all select to_jsonb(m) from hub.made m union all
+        select to_jsonb(r) from hub.made_rows r) as all_of (it)
         where it::text ~* 'talent|juggling'";
-    let mut connection = home.connection().await.unwrap();
-    let mut tx = connection.begin().await.unwrap();
-    assert!(sqlx::query_scalar::<_, i64>(LEFT).fetch_one(&mut *tx).await.unwrap() > 2);
-    columns::remove(&mut tx, DETAILS, "hidden_talent").await.unwrap();
-    columns::forget(&mut tx, DETAILS, "hidden_talent", leo).await.unwrap();
-    assert_eq!(sqlx::query_scalar::<_, i64>(LEFT).fetch_one(&mut *tx).await.unwrap(), 0);
+    let left =
+        async || -> i64 { sqlx::query_scalar(LEFT).fetch_one(&mut *home.connection().await.unwrap()).await.unwrap() };
+    assert!(left().await > 2);
+    let (from, to) = (home.room().await.unwrap(), kit.own.room().await.unwrap());
+    let (mut here, mut there) = (from.connection().await.unwrap(), to.connection().await.unwrap());
+    let (mut here, mut there) = (here.begin().await.unwrap(), there.begin().await.unwrap());
+    let (begun, begins) = (from.begins(&mut here).await.unwrap(), to.begins(&mut there).await.unwrap());
+    columns::remove(&mut here, DETAILS, "hidden_talent").await.unwrap();
+    let field = (DETAILS, "hidden_talent", leo);
+    let hub = keep_moved_field((&from, &mut here, begun), (&to, &mut there, begins), field).await.unwrap();
+    assert!(matches!(Kept::by(hub.unwrap()).await.unwrap(), Kept::Yes));
+    assert_eq!(left().await, 0);
 }
 
-/// Everyone at home has a database, and so has each person. Nobody has to know that to find something.
+/// Everyone at home has tables, and so has each person. Nobody has to know that to find something.
 #[tokio::test]
 async fn everybody_sees_a_table_once() {
     let kit = kit().await;
-    let run = async |home: &Home, script: &'static str| {
-        sqlx::raw_sql(script).execute(&mut *home.connection().await.unwrap()).await.unwrap();
-        home.announce_new_tables(&mut home.connection().await.unwrap()).await.unwrap();
-    };
     let [leo, mia, ada] = [1, 2, 3].map(Uuid::from_u128);
-    for (home, person, name) in
-        [(&kit.home, leo, "Leo"), (&kit.home, mia, "mia"), (&kit.own, leo, "Leo"), (&kit.own, ada, "Ada")]
-    {
+    for (home, person, name) in [(&kit.home, leo, "Leo"), (&kit.home, mia, "mia"), (&kit.own, ada, "Ada")] {
         home.ensure_person(person, name).await.unwrap();
     }
     let everyone = "
@@ -342,8 +352,8 @@ async fn everybody_sees_a_table_once() {
         insert into payments (paid_on, what, amount, secret) values
             ('2026-02-01', 'A ring', 10000, 'For her birthday'), ('2025-12-01', 'Flowers', 300, null);
         create table wishes (what text primary key)";
-    run(&kit.home, everyone).await;
-    run(&kit.own, private).await;
+    makes(&kit.home, everyone).await;
+    makes(&kit.own, private).await;
 
     let homes = [(Audience::Home, kit.home.clone()), (Audience::Private, kit.own.clone())];
     let tables = everywhere::tables(&homes).await.unwrap();
@@ -362,6 +372,16 @@ async fn everybody_sees_a_table_once() {
     assert_eq!((people.rows, people.title.as_str(), people.kind.as_deref()), (3, "People", Some("person")));
     assert_eq!(people.seen_by, BOTH);
     assert!(!people.is_system() && card("entities").is_system());
+    // What the hub notes about its own tables is there once, and nobody's.
+    let notes = card("_sqlx_migrations");
+    assert!(notes.is_system() && notes.seen_by.is_empty());
+    let table = kit.all_of("_sqlx_migrations", TableView::default()).await;
+    assert_eq!((table.card.rows, table.count, table.card.seen_by), (notes.rows, notes.rows, vec![]));
+    // Whoever opens a table finds as many rows as the list says.
+    for card in &tables {
+        let table = kit.all_of(&card.name, TableView::default()).await;
+        assert_eq!((table.card.rows, table.count), (card.rows, card.rows), "{}", card.name);
+    }
 
     // The rows of both are in one order, and each says who sees it.
     let rows = |table: &TableRows, columns: &[usize]| -> Vec<String> {
@@ -414,7 +434,7 @@ async fn everybody_sees_a_table_once() {
 
     // Who is only there to have such a detail is not somebody else.
     let forget = "delete from entities where id = '00000000-0000-0000-0000-000000000003'";
-    run(&kit.own, forget).await;
+    makes(&kit.own, forget).await;
     let tables = everywhere::tables(&homes).await.unwrap();
     let listed = tables.iter().find(|card| card.name == "people").unwrap();
     let table = people(TableView::default()).await;

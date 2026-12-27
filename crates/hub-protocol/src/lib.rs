@@ -53,6 +53,7 @@ mod posts;
 mod problem;
 pub mod projects;
 mod reader;
+pub mod recovery;
 pub mod screens;
 pub mod search;
 pub mod setup;

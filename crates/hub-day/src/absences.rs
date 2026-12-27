@@ -2,7 +2,7 @@
 //!
 //! The calendar is the only place where people say that. From there it goes into a table of its own, and whatever has to
 //! know it looks there: what repeats on the page To-do, and anything that somebody or the assistant builds. The home gets
-//! what everybody at home can see, and what only one person can see stays in their own database.
+//! what everybody at home can see, and what only one person can see is only there for them.
 
 use std::collections::BTreeMap;
 
@@ -25,7 +25,7 @@ use crate::{
     known::{Known, Plan},
 };
 
-static TABLES: Tables = Tables::new(
+pub static TABLES: Tables = Tables::new(
     || sqlx::migrate!("migrations/absences"),
     "_absence_migrations",
     &[
@@ -205,10 +205,6 @@ fn one_each(all: Vec<Absence>) -> Vec<Absence> {
     each.into_values().collect()
 }
 
-pub async fn furnish(home: &Home) -> Result<()> {
-    Ok(TABLES.furnish(home).await?)
-}
-
 /// The ones that somebody has turned off.
 async fn off(home: &Home) -> Result<Vec<Source>> {
     let rows: Vec<(Uuid, Option<jiff_sqlx::DateTime>)> =
@@ -243,7 +239,7 @@ async fn keep(home: &Home, all: &[Absence]) -> Result<()> {
     sqlx::query(
         "insert into absences (event, original, person, kind, title, starts_on, back_on)
          select * from unnest($1::uuid[], $2::timestamp[], $3::uuid[], $4::text[], $5::text[], $6::date[], $7::date[])
-         on conflict (event, original, person) do update
+         on conflict (seen_by, event, original, person) do update
          set kind = excluded.kind, title = excluded.title, starts_on = excluded.starts_on, back_on = excluded.back_on
          where (absences.kind, absences.title, absences.starts_on, absences.back_on)
             is distinct from (excluded.kind, excluded.title, excluded.starts_on, excluded.back_on)",
@@ -304,12 +300,10 @@ impl Days {
                 self.find_out(&asked, (today.saturating_sub(1.day()), today.saturating_add(AHEAD.days()))).await?;
             // Everybody at home sees the same of what is for everybody.
             if !is_home_done {
-                furnish(&setup.home).await?;
                 keep(&setup.home, &of_the_home(&known, &off(&setup.home).await?)).await?;
                 is_home_done = true;
             }
             if let Some(own) = setup.private_homes.open_if_there(user).await? {
-                furnish(&own.home).await?;
                 keep(&own.home, &of_one(&known)).await?;
             }
         }

@@ -1440,7 +1440,7 @@ async fn take_permission(mine: Mine, permission: Sent<PermissionKey>) -> Reply<(
     Ok(Json(mine.account.disallow(&permission?.key).await?))
 }
 
-// Going back in the private database
+// Going back in what only they see
 
 async fn restore_points(mine: Mine) -> Reply<Vec<RestorePoint>> {
     Ok(Json(mine.account.private.restore_points.list().await?))

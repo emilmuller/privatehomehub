@@ -152,7 +152,7 @@ async fn plan(work: &Work, input: &SaveFieldInput, audience: Audience) -> Result
     let account = &work.account;
     let space = account.space(audience).await?;
     let thing = thing(account, &space.home, input).await?;
-    let mut connection = space.home.connection().await?;
+    let mut connection = space.home.room().await?.connection().await?;
     let planned = hub_tables::plan(&mut connection, &space.home, &thing, &input.new_field()).await.map_err(why)?;
     Ok((thing, planned))
 }
@@ -182,13 +182,9 @@ async fn thing(account: &Account, there: &hub_home::Home, input: &SaveFieldInput
     }
     match (&found[..], input.kind.as_deref().map(str::trim).filter(|kind| !kind.is_empty())) {
         ([thing], _) => Ok(thing.clone()),
-        ([], Some(kind)) => Ok(Thing {
-            id: Uuid::now_v7(),
-            kind: kind.to_lowercase(),
-            name: about.to_owned(),
-            table: None,
-            is_at_home: false,
-        }),
+        ([], Some(kind)) => {
+            Ok(Thing { id: Uuid::now_v7(), kind: kind.to_lowercase(), name: about.to_owned(), table: None })
+        }
         ([], None) => Err(Failure(format!(
             "There is nothing called “{about}” that the people who would see this field know of. Look for its name with \
              search, or say in kind what it is"

@@ -14,7 +14,8 @@ use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Restore points are copies of whole databases. A window this large notices that most of them are the same.
+/// The same rows stand in more than one place, such as in their table and among the last changes. A window this large
+/// notices that.
 const WINDOW_LOG: u32 = 27;
 
 const ABOUT: &str = "about.json";

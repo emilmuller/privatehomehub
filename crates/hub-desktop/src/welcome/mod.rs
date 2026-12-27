@@ -1,5 +1,6 @@
 mod form;
 mod make;
+mod recover;
 mod restore;
 mod view;
 
@@ -18,14 +19,16 @@ use hub_app::{
     words::{capital, explain},
 };
 use hub_client::{
-    Error, Hub, SavedSession, Session, SignUp, Strength,
+    Error, Hub, NewCode, SavedSession, Session, SignUp, Strength,
     here::{Again, Start, come_back, find_out, may_be_here, new_here, sign_in, try_again, with_code, with_passkey},
+    is_recovery_code,
     protocol::{
-        FoundBackup, HubLink, LinkDetails, LinkPurpose, MIN_PASSWORD_CHARS, Me, Restored, clean_name,
+        FoundBackup, HubLink, LinkDetails, LinkPurpose, MIN_PASSWORD_CHARS, Me, Restored, Role, clean_name,
         normalize_username,
     },
 };
 use hub_ui::InView;
+use jiff::Timestamp;
 
 use crate::{
     code::{self, ChooseCode},
@@ -64,6 +67,8 @@ pub struct Welcome {
     who: Option<Known>,
     /// How they want to get in the next time.
     way_in: WayIn,
+    /// Whoever comes back with a recovery code may have lost their other devices.
+    signs_out_others: bool,
     /// They have just asked to come in, so the system may ask for their passkey without another click.
     is_expected: bool,
     /// Taking people off this computer instead of letting them in.
@@ -191,6 +196,17 @@ enum Step {
         hub: Hub,
         who: Known,
     },
+    /// They forgot their password and have a recovery code instead.
+    Recover {
+        hub: Hub,
+        who: Option<Known>,
+    },
+    /// Theirs does not work yet.
+    Waits {
+        hub: Hub,
+        link: HubLink,
+        opens_at: Timestamp,
+    },
     /// They are signed in, and want to use a code from now on.
     NewCode {
         account: Account,
@@ -203,13 +219,23 @@ enum Step {
         /// forget their password.
         new_here: Option<NewHere>,
     },
+    /// A recovery code for that day.
+    NewRecoveryCode {
+        account: Account,
+        new_here: NewHere,
+        /// Once they have it, and only until they go on.
+        code: Option<NewCode>,
+    },
     /// The home exists and its owner is signed in. Only the assistant has no name yet.
     Assistant(Account),
 }
 
+/// What somebody is asked who has just created an account or chosen a new password.
 #[derive(Clone, Copy)]
 struct NewHere {
     way_in: WayIn,
+    offers_passkey: bool,
+    offers_recovery_code: bool,
     /// The home is new too, and its assistant has no name yet.
     claims: bool,
 }
@@ -254,6 +280,7 @@ impl Welcome {
             people: Vec::new(),
             who: None,
             way_in: WayIn::Open,
+            signs_out_others: true,
             is_expected: false,
             tidying: false,
             busy: false,
@@ -448,6 +475,7 @@ impl Welcome {
         self.who = match &self.step {
             Step::SignIn { who, .. } => who.clone(),
             Step::Code { who, .. } | Step::Passkey { who, .. } => Some(who.clone()),
+            Step::Recover { who, .. } => who.clone(),
             Step::Unreachable(Again::Hub(known)) => Some(Known::clone(known)),
             Step::Unreachable(Again::Session(saved)) => {
                 let is_theirs = |known: &&Known| known.saved.as_ref().is_some_and(|its| its.is_same(saved));
@@ -461,7 +489,11 @@ impl Welcome {
             None => WayIn::Code,
         };
         self.form.set(Ask::Password, "", window, cx);
+        self.form.set(Ask::RecoveryCode, "", window, cx);
         self.code.update(cx, |code, cx| code.set_value("", window, cx));
+        if let Step::Waits { .. } = &self.step {
+            self.wait_until_it_works(window, cx);
+        }
         match &self.step {
             Step::Code { .. } => self.code.focus_handle(cx).focus(window, cx),
             Step::NewCode { choose, .. } => choose.focus_handle(cx).focus(window, cx),
@@ -651,7 +683,10 @@ impl Welcome {
             self.form.set(Ask::Name, name.clone(), window, cx);
             self.suggest_username(window, cx);
         }
+        self.signs_out_others = true;
+        let opens_at = details.recovery.as_ref().and_then(|recovery| recovery.opens_at);
         let step = match details.purpose {
+            _ if let Some(opens_at) = opens_at => Step::Waits { hub, link, opens_at },
             LinkPurpose::Claim => Step::SetUp { hub, link },
             LinkPurpose::Join | LinkPurpose::Recover => Step::Account { hub, link, details },
         };
@@ -675,7 +710,9 @@ impl Welcome {
     fn asks(&self) -> &'static [Ask] {
         match &self.step {
             Step::Looking | Step::Unreachable(_) | Step::Who | Step::Code { .. } | Step::NewCode { .. } => &[],
-            Step::Passkey { .. } | Step::NewPasskey { .. } => &[],
+            Step::Passkey { .. } | Step::NewPasskey { .. } | Step::NewRecoveryCode { .. } => &[],
+            Step::Waits { .. } => &[],
+            Step::Recover { .. } => &[Ask::RecoveryCode],
             Step::Where | Step::Here | Step::Prepare | Step::Making(_) => &[],
             Step::Backups { .. } | Step::Services { .. } => &[],
             Step::Restore { source: Source::Folder, .. } => &[Ask::Folder, Ask::RecoveryKey],
@@ -740,6 +777,11 @@ impl Welcome {
                 let hub = hub.clone();
                 self.submit_sign_in(hub, window, cx);
             }
+            Step::Recover { hub, .. } => {
+                let hub = hub.clone();
+                self.submit_recovery_code(hub, window, cx);
+            }
+            Step::NewRecoveryCode { .. } => self.submit_new_recovery_code(window, cx),
             Step::Assistant(account) => {
                 let account = account.clone();
                 self.submit_assistant(account, window, cx);
@@ -751,6 +793,7 @@ impl Welcome {
             }
             Step::Looking | Step::Unreachable(_) | Step::Who | Step::Code { .. } | Step::NewCode { .. } => {}
             Step::Where | Step::Prepare | Step::Making(_) | Step::Backups { .. } | Step::Services { .. } => {}
+            Step::Waits { .. } => {}
         }
         cx.notify();
     }
@@ -769,6 +812,9 @@ impl Welcome {
             self.wait_for(look, window, cx, |this, (hub, link, details), window, cx| {
                 this.open_link(hub, link, details, window, cx);
             });
+        } else if is_recovery_code(&place) {
+            let words = "This is a recovery code. Connect to your hub first, then choose “Forgot your password?”.";
+            self.complain(Ask::Place, words, window, cx);
         } else if place.contains("homehub:") {
             self.complain(Ask::Place, "This link is incomplete. Copy the whole link and paste it again.", window, cx);
         } else {
@@ -800,6 +846,7 @@ impl Welcome {
                 person_name: None,
                 username: None,
                 managed_by: vec![],
+                recovery: None,
             };
             let step = Step::Account { hub: hub.clone(), link: link.clone(), details };
             self.go_to(step, window, cx);
@@ -834,8 +881,15 @@ impl Welcome {
             hub_name: claims.then(|| self.form.text(Ask::HubName, cx).to_string()),
         };
         let (hub, link) = (hub.clone(), link.clone());
+        let recovers = details.recovery.is_some();
+        let known = details.username.as_ref().and_then(|name| self.people.iter().find(|one| one.person.is(&hub, name)));
+        let saved = known.and_then(|known| known.saved.clone());
+        let signs_out_others = self.signs_out_others;
         let sign_up = async move {
-            let session = hub.sign_up(&link, form).await?;
+            let session = match recovers {
+                true => hub.get_back_in(&link, form.password, signs_out_others, saved.as_ref()).await?,
+                false => hub.sign_up(&link, form).await?,
+            };
             let me = session.me().await?;
             // Whoever chooses a new password may have one from before.
             let has_no_passkey = passkeys::are_possible() && session.passkeys().await.is_ok_and(|all| all.is_empty());
@@ -844,21 +898,33 @@ impl Welcome {
         self.wait_for(sign_up, window, cx, move |this, (session, me, has_no_passkey), window, cx| {
             // Others who use this computer could sign in with its passkeys too, so there it has to be their own idea.
             let offers_passkey = has_no_passkey && !this.is_shared();
-            if !claims && !offers_passkey {
+            // Those who look after a child can always let it back in.
+            let offers_recovery_code = me.role != Role::Child;
+            if !claims && !offers_passkey && !offers_recovery_code {
                 return this.arrive((session, me), window, cx);
             }
             // Whoever closes the app now has an account already, and comes back to it.
             let way_in = if this.way_in.is_ready(&session) { this.way_in } else { WayIn::Password };
             remember::came_in(&session, &me, way_in, cx).detach();
-            let account = Account { session, me };
-            let step = if offers_passkey {
-                Step::NewPasskey { account, new_here: Some(NewHere { way_in, claims }) }
-            } else {
-                Step::Assistant(account)
-            };
-            this.go_to(step, window, cx);
-            this.before.clear();
+            let new_here = NewHere { way_in, offers_passkey, offers_recovery_code, claims };
+            this.ask_next(Account { session, me }, new_here, window, cx);
         });
+    }
+
+    /// Goes to the first thing that somebody who is new here has not been asked yet.
+    fn ask_next(&mut self, account: Account, new_here: NewHere, window: &mut Window, cx: &mut Context<Self>) {
+        let step = if new_here.offers_passkey {
+            Step::NewPasskey { account, new_here: Some(NewHere { offers_passkey: false, ..new_here }) }
+        } else if new_here.offers_recovery_code {
+            let new_here = NewHere { offers_recovery_code: false, ..new_here };
+            Step::NewRecoveryCode { account, new_here, code: None }
+        } else if new_here.claims {
+            Step::Assistant(account)
+        } else {
+            return self.come_in(account.session, account.me, new_here.way_in, cx);
+        };
+        self.go_to(step, window, cx);
+        self.before.clear();
     }
 
     /// Without a name it stays the assistant.
@@ -985,6 +1051,9 @@ impl Welcome {
                 self.form.set(Ask::Password, "", window, cx);
                 self.complain(Ask::Password, words, window, cx);
             }
+            (Error::NotARecoveryCode | Error::RecoveryCodeNotValid, Step::Recover { .. }) => {
+                self.complain(Ask::RecoveryCode, words, window, cx);
+            }
             (Error::Refused(problem), Step::Account { .. }) if problem.code == UsernameTaken => {
                 self.complain(Ask::Username, words, window, cx);
             }
@@ -1042,17 +1111,12 @@ impl Welcome {
     fn leave_new_passkey(&mut self, has_one: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Step::NewPasskey { account, new_here } = &self.step else { return };
         let (account, new_here) = (account.clone(), *new_here);
-        let way_in = match new_here {
-            Some(new_here) => new_here.way_in,
-            None if has_one => WayIn::Passkey,
-            None => WayIn::Password,
-        };
-        if new_here.is_some_and(|new_here| new_here.claims) {
+        if let Some(new_here) = new_here {
             // Now with the passkey.
-            remember::came_in(&account.session, &account.me, way_in, cx).detach();
-            self.go_to(Step::Assistant(account), window, cx);
-            self.before.clear();
+            remember::came_in(&account.session, &account.me, new_here.way_in, cx).detach();
+            self.ask_next(account, new_here, window, cx);
         } else {
+            let way_in = if has_one { WayIn::Passkey } else { WayIn::Password };
             self.come_in(account.session, account.me, way_in, cx);
         }
         cx.notify();
@@ -1113,6 +1177,7 @@ impl Welcome {
         match &self.step {
             Step::SetUp { hub, .. } | Step::Account { hub, .. } | Step::SignIn { hub, .. } => Some(hub),
             Step::Code { hub, .. } | Step::Passkey { hub, .. } => Some(hub),
+            Step::Recover { hub, .. } | Step::Waits { hub, .. } => Some(hub),
             Step::Backups { hub, .. } | Step::Services { hub, .. } | Step::Restore { hub, .. } => Some(hub),
             _ => None,
         }

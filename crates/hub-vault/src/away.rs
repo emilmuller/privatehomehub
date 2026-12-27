@@ -78,7 +78,8 @@ impl Vault {
         Ok(sqlx::query_scalar(
             "select exists (select from known_devices
                             where endpoint = $1 and came_at > now() - make_interval(days => $2))
-                 or exists (select from links where endpoint = $1 and expires_at > now())",
+                 or exists (select from links where endpoint = $1 and expires_at > now())
+                 or exists (select from recovery_codes where endpoint = $1)",
         )
         .bind(endpoint.as_slice())
         .bind(DEVICE_IDLE_DAYS)

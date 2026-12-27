@@ -309,7 +309,7 @@ impl Shelf<'_> {
             changes.push(Change::Add(checked(Row { uid: None, ..like(row, &event) })?));
         }
         self.stores.linked.come_along(&changes).await?;
-        self.calendars.save(self.stores.of(calendar.audience)?, changes).await.map(drop)
+        self.stores.of(calendar.audience)?.change(changes).await.map(drop)
     }
 
     /// An event that another home sees, with everything it does not see.

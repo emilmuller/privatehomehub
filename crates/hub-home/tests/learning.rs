@@ -2,8 +2,8 @@
 
 use std::path::PathBuf;
 
-use hub_home::{Doer, Home, RestorePoints};
-use hub_live::{Live, To};
+use hub_home::{Doer, Home};
+use hub_live::Live;
 use hub_postgres::{Database, Engine};
 use jiff::{Timestamp, tz::TimeZone};
 use sqlx::PgPool;
@@ -19,8 +19,7 @@ async fn it_knows_what_was_corrected_and_what_comes_up_again() {
     let administrator = PgPool::connect_with(admin.clone()).await.unwrap();
     database.ensure(&administrator).await.unwrap();
     administrator.close().await;
-    let restore_points = RestorePoints::new(admin.clone(), &database, &Live::default(), To::Everyone);
-    let home = Home::open(database.pool(&admin), &restore_points, &Live::default(), To::Everyone).await.unwrap();
+    let home = Home::open(database.pool(&admin), &Live::default()).await.unwrap();
     let run = async |doer: Option<&Doer>, sql: &'static str| {
         let run = async { sqlx::raw_sql(sql).execute(&mut *home.connection().await.unwrap()).await.unwrap() };
         match doer {

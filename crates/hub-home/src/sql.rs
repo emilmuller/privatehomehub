@@ -143,12 +143,13 @@ fn json(row: &PgRow) -> Result<Value, sqlx::Error> {
     Ok(Value::Object(object))
 }
 
-/// A connection for this one piece of work. It is closed afterwards, so that no setting made on it reaches the next.
+/// A connection to the [room](Home::room) of these people for this one piece of work. It is closed afterwards, so that no
+/// setting made on it reaches the next.
 ///
 /// `zone` is the time zone of whoever it is for. Events and most other times are kept as clocks show them there. In
 /// another zone, now() and every time with an offset would be some hours off beside them.
 pub async fn connect(home: &Home, longest: Duration, zone: &str) -> Result<HomeConnection, Trouble> {
-    let mut connection = home.connection().await?;
+    let mut connection = home.room().await?.connection().await?;
     connection.close_on_drop();
     let limit = format!("set statement_timeout = {}", longest.as_millis());
     sqlx::raw_sql(AssertSqlSafe(limit)).execute(&mut *connection).await?;
@@ -162,14 +163,21 @@ pub enum Trouble {
     Database(#[from] sqlx::Error),
     #[error("{0}")]
     Home(#[from] HomeError),
+    /// Somebody has changed the same at that moment, and nothing has happened.
+    #[error("Someone else changed the same data at the same time")]
+    Overtaken,
     #[error("{0}")]
     Other(String),
 }
 
 impl Trouble {
-    /// Whether the hub made a restore point in the middle. Nothing has happened then, so it can be done again.
-    pub fn is_disconnect(&self) -> bool {
-        matches!(self, Self::Database(sqlx::Error::Database(error)) if is_disconnect(error.code().as_deref()))
+    /// Whether something came in between. Nothing has happened then, so it can be done again.
+    pub fn can_go_again(&self) -> bool {
+        match self {
+            Self::Overtaken => true,
+            Self::Database(sqlx::Error::Database(error)) => is_disconnect(error.code().as_deref()),
+            _ => false,
+        }
     }
 }
 

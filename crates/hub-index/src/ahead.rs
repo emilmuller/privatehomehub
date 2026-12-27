@@ -11,7 +11,7 @@ use jiff::{civil::Date, tz::TimeZone};
 use sqlx::AssertSqlSafe;
 use uuid::Uuid;
 
-use crate::home::{PAPERWORK, as_text, quoted, tables, things};
+use crate::home::{PAPERWORK, Seen, as_text, quoted};
 
 /// A column with more days than this is a timetable, and only what is next in it matters.
 const MOST_OF_A_KIND: usize = 6;
@@ -26,7 +26,7 @@ pub struct Ahead {
     pub thing: Thing,
 }
 
-/// The days in the database of a home from one day until before another, the next one first. The tables that are left out
+/// The days that some people have written down, from one day until before another, the next one first. The tables that are left out
 /// are those that somebody else tells about.
 pub async fn ahead(
     home: &Home,
@@ -34,10 +34,9 @@ pub async fn ahead(
     zone: &TimeZone,
     left_out: &[&str],
 ) -> anyhow::Result<Vec<Ahead>> {
-    let mut connection = home.connection().await?;
-    let tables = tables(&mut connection).await?;
+    let mut seen = Seen::open(home).await?;
     let mut queries = Vec::new();
-    for table in tables.iter().filter(|table| table.has_things() && !left_out.contains(&table.name.as_str())) {
+    for table in seen.tables.iter().filter(|table| table.has_things() && !left_out.contains(&table.name.as_str())) {
         for column in table.columns.iter().filter(|column| !column.left_out) {
             let name = quoted(&column.name);
             let day = match column.kind.as_str() {
@@ -50,7 +49,7 @@ pub async fn ahead(
                 "(select {} as what, {day}::text as day, id from {}
                   where {day} >= $1::text::date and {day} < $2::text::date order by {day} limit {MOST_OF_A_KIND})",
                 as_text(&column.name),
-                quoted(&table.name)
+                table.from
             ));
         }
     }
@@ -62,10 +61,10 @@ pub async fn ahead(
         .bind(from.to_string())
         .bind(until.to_string())
         .bind(zone.iana_name().unwrap_or("UTC"))
-        .fetch_all(&mut *connection)
+        .fetch_all(&mut *seen.connection)
         .await?;
     let ids: Vec<Uuid> = days.iter().map(|(_, _, id)| *id).collect();
-    let things = things(&mut connection, &tables, &ids, zone).await?;
+    let things = seen.things(&ids, zone).await?;
     let things: HashMap<Uuid, Thing> = things.into_iter().map(|thing| (thing.key.id, thing)).collect();
     let ahead = days.into_iter().filter_map(|(what, day, id)| {
         Some(Ahead { on: day.parse().ok()?, what: what.replace('_', " "), thing: things.get(&id)?.clone() })

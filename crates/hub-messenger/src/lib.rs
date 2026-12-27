@@ -17,6 +17,7 @@ mod group;
 mod growing;
 mod identity;
 mod messenger;
+mod person;
 pub mod pieces;
 mod post;
 mod signals;
@@ -31,6 +32,7 @@ pub use content::{
 pub use core::Wish;
 pub use identity::{Address, safety_number};
 pub use messenger::Messenger;
+pub use person::{open_as, seal_for};
 pub use post::{Post, PostError};
 pub use signals::Heard;
 pub use state::{AskedAi, ChatKind, Emblem, MeetingLink, MemberRole, Photo};

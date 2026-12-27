@@ -9,7 +9,7 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use hub_contacts::{MovedIn, NewPicture};
-use hub_home::{ASSISTANT, Home, RestorePoints, Someone};
+use hub_home::{ASSISTANT, Home, RestorePoints};
 use hub_live::{Live, To};
 use hub_protocol::{
     Carers, ChangeRole, Device, HubLink, InviteCreated, NewDeviceName, NewHubName, NewInvite, NewPerson,
@@ -22,7 +22,7 @@ use hub_web::{Administrator, ApiError, Owner, SignedIn};
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::{app::App, erase, live::ACCOUNTS};
+use crate::{app::App, databases::know_everybody, erase, live::ACCOUNTS};
 
 /// Apps cut out the face before they send it, so nobody ever sends more.
 const LARGEST_PICTURE: usize = 8 << 20;
@@ -178,10 +178,10 @@ async fn move_in(app: &App, me: &SignedIn, person: Uuid) -> Result<(), ApiError>
         app.vault.set_picture(person.id, &picture).await?;
     }
     app.files.moved_in(&person).await?;
-    hub_calendar::moved_in(&app.home, &person, &comes_to).await?;
+    hub_calendar::moved_in(&app.home, person.id, &comes_to).await?;
     for owner in owners(app).await? {
         if let Some(own) = app.private_homes.open_if_there(owner).await? {
-            hub_calendar::moved_in(&own.home, &person, &comes_to).await?;
+            hub_calendar::moved_in(&own.home, person.id, &comes_to).await?;
         }
     }
     app.live.tell(To::Everyone, ACCOUNTS);
@@ -211,7 +211,7 @@ async fn move_out(app: &App, me: &SignedIn, person: Uuid) -> Result<(), ApiError
     Ok(())
 }
 
-/// Whoever has a private database, and every group.
+/// Whoever has something private, and every group.
 async fn owners(app: &App) -> Result<Vec<Uuid>, ApiError> {
     let accounts = app.vault.owners().await?.into_iter().map(|(user, _)| user);
     Ok(accounts.chain(app.private_homes.circles().all().into_iter().map(|circle| circle.id)).collect())
@@ -234,9 +234,7 @@ async fn rename_person(
     Json(new): Json<NewPerson>,
 ) -> Result<StatusCode, ApiError> {
     may_decide_for(&app, &me, person).await?;
-    let name = clean_name(&new.name)?;
-    app.home.rename_person(person, &name).await?;
-    app.private_homes.follow(&[Someone::at_home(person, name)]).await?;
+    app.home.rename_person(person, &clean_name(&new.name)?).await?;
     app.live.tell(To::Everyone, ACCOUNTS);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -261,9 +259,6 @@ async fn remove_person(State(app): State<App>, me: SignedIn, Path(person): Path<
     }
     app.vault.has_no_removed_account(person).await?;
     app.files.forget_person(person).await?;
-    for owner in owners(&app).await? {
-        app.private_homes.open(owner).await?.home.remove_person(person).await?;
-    }
     leave_groups(&app, person).await?;
     app.home.remove_person(person).await?;
     app.vault.forget_person(person).await?;
@@ -341,7 +336,7 @@ async fn child(app: &App, me: &SignedIn, person: Uuid) -> Result<SignedInDevice,
     Ok(app.vault.without_device(user).await?.ok_or(VaultError::NotFound)?)
 }
 
-async fn name_of(app: &App, me: &SignedInDevice) -> Result<String, ApiError> {
+pub(crate) async fn name_of(app: &App, me: &SignedInDevice) -> Result<String, ApiError> {
     Ok(app.home.person(me.person_id).await?.map_or_else(|| me.username.clone(), |person| person.name))
 }
 
@@ -379,13 +374,18 @@ async fn remove_account(
     Path(person): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     let user = app.vault.remove_account(&me, person).await?;
+    rest(&app, user);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The hub does nothing more for an account that was removed.
+fn rest(app: &App, user: Uuid) {
     // Ends what their devices still listen to.
     app.live.tell(To::User(user), DEVICES);
     app.agents.let_go(user);
     app.mail.let_go(user);
     app.sources.set_resting(user, true);
     app.connectors.set_resting(user, true);
-    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn restore_account(
@@ -393,7 +393,10 @@ async fn restore_account(
     me: Administrator,
     Path(person): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    let user = app.vault.restore_account(&me, person).await?;
+    let (user, replaced) = app.vault.restore_account(&me, person).await?;
+    if let Some(replaced) = replaced {
+        rest(&app, replaced);
+    }
     app.mail.take_up(user).await;
     app.sources.set_resting(user, false);
     app.connectors.set_resting(user, false);
@@ -433,7 +436,7 @@ async fn created(app: &App, secret: String, expires_at: Timestamp) -> InviteCrea
 
 /// People send links to each other, so they should not get longer than they have to be. Whoever finds the hub at a relay
 /// hears the rest there.
-fn short(place: Place) -> Place {
+pub(crate) fn short(place: Place) -> Place {
     if place.relays.is_empty() { place } else { Place { addresses: vec![], ..place } }
 }
 
@@ -534,11 +537,14 @@ async fn delete_restore_point(
 
 async fn restore(
     State(points): State<RestorePoints>,
+    State(vault): State<Vault>,
+    State(home): State<Home>,
     State(live): State<Live>,
     _: Administrator,
     Path(id): Path<Uuid>,
 ) -> Result<Json<RestorePoint>, ApiError> {
     let replaced = points.restore(id).await?;
+    know_everybody(&vault, &home).await.map_err(ApiError::internal)?;
     live.tell_everything(To::Everyone);
     tracing::info!("Went back to restore point {id}");
     Ok(Json(replaced))

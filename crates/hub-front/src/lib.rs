@@ -106,10 +106,14 @@ struct Inner {
     asked: Mutex<HashMap<(Uuid, String), Instant>>,
 }
 
-/// Puts the tables of this feature into a private database. Whoever opens one does this before the AI can use it.
-pub async fn furnish(home: Home) -> Result<()> {
-    Store::open(home.clone()).await?;
-    Ok(home.leave_out_of_changes(&["home_pages", "home_wishes", "home_looks", "home_opened"]).await?)
+/// Puts the tables of this feature into the hub's database.
+pub async fn furnish(home: &Home) -> Result<()> {
+    store::TABLES.furnish(home).await?;
+    let tables = ["home_pages", "home_wishes", "home_looks", "home_opened"];
+    home.leave_out_of_search(&tables.map(|table| (table, ["*"].as_slice()))).await?;
+    home.leave_out_of_changes(&tables).await?;
+    // What somebody wishes for can be brought back. The rest only says what was shown.
+    Ok(home.follows_elsewhere(&["home_pages", "home_looks", "home_opened"], &[]).await?)
 }
 
 impl Fronts {
@@ -136,7 +140,7 @@ impl Fronts {
     }
 
     async fn store(&self, user: Uuid) -> Result<Store> {
-        Store::open(self.0.setup.private_homes.open(user).await?.home).await
+        Ok(Store::new(self.0.setup.private_homes.open(user).await?.home))
     }
 
     async fn table(&self, store: &Store, asked: &Asked) -> Result<Table> {
@@ -308,7 +312,7 @@ impl Fronts {
     }
 
     /// Makes the choice for each part of the day shortly before it begins, for everybody who has looked lately. Never
-    /// ends. Takes the account and the person of everybody with a private database.
+    /// ends. Takes the account and the person of everybody with something private.
     pub async fn work(self) {
         let mut rounds = tokio::time::interval(ROUND);
         rounds.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

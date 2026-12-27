@@ -16,7 +16,7 @@ use crate::{HomeError, Result};
 /// Some of the people at home, who share things that the others do not know of: a present, the parents' papers, or what
 /// two of them plan. Cheap to clone.
 ///
-/// Each circle has a private database of its own, like a person does, and its id takes the place of the account's. So
+/// What a circle has says so in `seen_by`, where the id of the circle takes the place of the account's. So
 /// everything that can be private can also be in a circle, and whoever is not in it cannot tell that it exists.
 ///
 /// Circles name people and not accounts. Who is in them is kept in memory, because every request asks.

@@ -6,7 +6,7 @@ use serde_json::Value;
 use sqlx::{AssertSqlSafe, types::Json};
 use uuid::Uuid;
 
-use crate::{PluginsError, Result, tables::mend_house};
+use crate::{PluginsError, Result};
 
 /// All of them, as [`Device`] reads them. The key is only for the plugin.
 const DEVICES: &str = "select jsonb_build_object(
@@ -15,24 +15,12 @@ const DEVICES: &str = "select jsonb_build_object(
         'unit', d.unit, 'target', d.target, 'mode', d.mode, 'details', d.details, 'can', d.can, 'careful', d.careful,
         'reachable', d.reachable, 'minor', d.minor, 'hidden', d.hidden, 'changed_at', d.changed_at)
     from house_devices d join entities e on e.id = d.id
-    where d.missing_since is null and d.plugin is not null and ($1::uuid is null or d.id = $1)
+    where d.missing_since is null and ($1::uuid is null or d.id = $1)
     order by e.name, d.id";
 
 async fn rows(home: &Home, one: Option<Uuid>) -> Result<Vec<Value>> {
-    let ask = async || {
-        let mut connection = home.connection().await?;
-        let rows = sqlx::query_scalar(AssertSqlSafe(DEVICES)).bind(one).fetch_all(&mut *connection).await?;
-        Result::Ok(rows.into_iter().map(|Json(row)| row).collect::<Vec<_>>())
-    };
-    match ask().await {
-        // The AI may have changed the table.
-        Err(PluginsError::Database(sqlx::Error::Database(error))) => {
-            tracing::warn!("The table with the devices is not as it should be, so it is furnished again: {error}");
-            mend_house(home, &mut *home.connection().await?).await?;
-            ask().await
-        }
-        other => other,
-    }
+    let query = sqlx::query_scalar(AssertSqlSafe(DEVICES)).bind(one);
+    Ok(query.fetch_all(&mut *home.connection().await?).await?.into_iter().map(|Json(row)| row).collect())
 }
 
 fn read(row: Value) -> Option<Device> {

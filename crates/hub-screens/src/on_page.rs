@@ -244,10 +244,10 @@ fn is_missing_table(trouble: &Trouble) -> bool {
 fn blamed(trouble: Trouble) -> ScreenError {
     match trouble {
         Trouble::Home(error) => ScreenError::Home(error),
-        trouble if trouble.is_disconnect() => ScreenError::Slow(trouble.to_string()),
+        trouble if trouble.can_go_again() => ScreenError::Slow(trouble.to_string()),
         Trouble::Database(error @ sqlx::Error::Database(_)) => run::trouble(sql::readable(&error)),
         Trouble::Database(error) => ScreenError::Database(error),
-        Trouble::Other(words) => run::trouble(words),
+        trouble @ (Trouble::Other(_) | Trouble::Overtaken) => run::trouble(trouble.to_string()),
     }
 }
 
