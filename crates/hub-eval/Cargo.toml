@@ -28,6 +28,7 @@ hub-server.workspace = true
 hub-snapshot.workspace = true
 hub-meaning.workspace = true
 hub-vision.workspace = true
+hub-words.workspace = true
 include_dir = "0.7.4"
 jiff.workspace = true
 parking_lot.workspace = true

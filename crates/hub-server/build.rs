@@ -38,13 +38,15 @@ fn main() {
 }
 
 /// The assistant looks up in there how something works. While somebody develops, it reads the files themselves, so that not
-/// every change of any of them builds the hub again.
+/// every change of any of them builds the hub again. With `HOMEHUB_PACK_SOURCE`, a program that is built for another computer
+/// has it too.
 fn pack_the_source_code() {
     let var = |name: &str| env::var(name).unwrap_or_else(|_| panic!("cargo sets {name}"));
     let folder = PathBuf::from(var("CARGO_MANIFEST_DIR"));
     let root = folder.ancestors().nth(2).expect("this is one of the crates of the hub");
     let mut packed = Vec::new();
-    if var("PROFILE") == "release" {
+    println!("cargo:rerun-if-env-changed=HOMEHUB_PACK_SOURCE");
+    if var("PROFILE") == "release" || env::var_os("HOMEHUB_PACK_SOURCE").is_some() {
         for place in hub_source_code::places(root).expect("the folder is there") {
             println!("cargo:rerun-if-changed={}", place.display());
         }

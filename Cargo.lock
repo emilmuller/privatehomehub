@@ -8072,6 +8072,7 @@ dependencies = [
  "hub-server",
  "hub-snapshot",
  "hub-vision",
+ "hub-words",
  "include_dir",
  "jiff 1.1.1",
  "parking_lot 0.13.0",

@@ -111,6 +111,7 @@ struct Outcome {
     asked: usize,
     /// How many of these questions nobody would want to be asked.
     needless: usize,
+    questions: Vec<String>,
     /// How many helpers it started.
     helpers: usize,
     steps: usize,
@@ -249,6 +250,7 @@ async fn run(
         waited: 0.0,
         asked: 0,
         needless: 0,
+        questions: Vec::new(),
         helpers: 0,
         steps: 0,
         input_tokens: 0,
@@ -282,7 +284,8 @@ async fn run(
     dollars += world.judging();
     purse.pay(&known, dollars);
     outcome.waited = world.waited.as_secs_f64();
-    outcome.asked = world.all_asked();
+    outcome.questions = world.all_asked();
+    outcome.asked = outcome.questions.len();
     outcome.needless = outcome.asked.saturating_sub(world.wanted);
     outcome.helpers = steps.helpers;
     outcome.steps = steps.count;
@@ -319,6 +322,9 @@ fn show(outcome: &Outcome) {
         // All of it is in the results.
         let saw = check.saw.as_ref().map(|saw| format!(": {}", saw.chars().take(300).collect::<String>()));
         println!("       ✗ {}{}", check.what, saw.unwrap_or_default());
+    }
+    for question in outcome.questions.iter().filter(|_| outcome.needless > 0) {
+        println!("       ? {}", hub_words::shortened(question, 300));
     }
     if let Some(problem) = &outcome.problem {
         println!("       ! {problem}");
