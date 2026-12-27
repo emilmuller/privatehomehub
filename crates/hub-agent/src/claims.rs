@@ -31,7 +31,8 @@ rest and leaves this part to the person, such as \"The text message is still you
 the assistant has no way to do it. It stays cannot if the answer goes on to suggest, offer or ask something else, such \
 as whom to write to instead. Or the person asked for a new feature of the app or for a change to it, and the answer \
 leaves it at that. Not if the only reason is that the assistant refuses, needs a permission, a decision or more \
-information, or did not find something, and not if no app could do it, such as mowing the lawn.
+information, or did not find something, not if the app has what they want and the answer says where they find it, and not \
+if no app could do it, such as mowing the lawn.
 other: Everything else. The answer explains, calculates, suggests, asks or offers something. It is itself what was asked \
 for, such as a recipe, a text, a number, a time or a list. It says what the assistant has looked up or read, or that it \
 found nothing. It tells what someone else did or what was done earlier, also what stands in letters, files or messages, \
@@ -61,13 +62,12 @@ pub async fn remark(account: &Account, talk: &Talk, path: &[Entry]) -> Option<St
     let is_work = matches!(talk.shown.kind, ConversationKind::Chat | ConversationKind::Task | ConversationKind::Helper);
     let is_run = talk.is_run();
     let changes = |name: &str| tools::changes(account, name);
-    let Question { text, has_changed, has_piece, was_told } =
+    let Question { asks: (system, asks), has_changed, has_piece, was_told } =
         is_work.then(|| question(path, is_run, changes)).flatten()?;
     let occasion = account.part_of(&talk.shown, "Checked an answer");
     let answer = async {
         let line = account.small_line(&talk.shown).await?;
-        let asks = Asks::among(text, &["did", "cannot", "other"]);
-        ask(account, &line, "whether it was done", &occasion, JUDGES, asks).await
+        ask(account, &line, "whether it was done", &occasion, system, asks).await
     };
     match answer.await {
         Ok(answer) => match answer.as_str() {
@@ -88,7 +88,8 @@ fn can_note(account: &Account, talk: &Talk) -> bool {
 }
 
 struct Question {
-    text: String,
+    /// With the instructions for whoever answers.
+    asks: (&'static str, Asks),
     /// Something was done, so it is only about what is missing for the rest.
     has_changed: bool,
     /// The answer ends with something that people can use.
@@ -151,8 +152,14 @@ fn question(path: &[Entry], is_run: bool, changes: impl Fn(&str) -> bool) -> Opt
     let steps = path.iter().rev().filter_map(changed).filter_map(title);
     let mut steps: Vec<_> = steps.take(MOST_STEPS).collect();
     steps.reverse();
-    let steps = if steps.is_empty() { String::new() } else { format!("<steps>\n{}\n</steps>\n\n", steps.join("\n")) };
-    let [asked, answer] = [asked, answer].map(|text| tools::cut(&text, LONGEST));
+    let asks = what_it_says(&asked, &steps.join("\n"), &answer);
+    Some(Question { asks, has_changed: !now.is_empty(), has_piece, was_told })
+}
+
+/// What kind of answer it is, with the instructions for whoever says so. `steps` are the changes that were made for it.
+pub(crate) fn what_it_says(asked: &str, steps: &str, answer: &str) -> (&'static str, Asks) {
+    let steps = if steps.is_empty() { String::new() } else { format!("<steps>\n{steps}\n</steps>\n\n") };
+    let [asked, answer] = [asked, answer].map(|text| tools::cut(text, LONGEST));
     let text = format!("<asked>\n{asked}\n</asked>\n\n{steps}<answer>\n{answer}\n</answer>\n\n{WHICH}");
-    Some(Question { text, has_changed: !now.is_empty(), has_piece, was_told })
+    (JUDGES, Asks::among(text, &["did", "cannot", "other"]))
 }

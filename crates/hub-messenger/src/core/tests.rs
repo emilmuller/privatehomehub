@@ -364,3 +364,28 @@ fn a_poll_that_makes_no_sense_is_only_words() {
     let longest = Text::poll("Which?".into(), &Poll { options, several: true });
     assert_eq!(Extra::checked(longest.extras.clone()).len(), 1);
 }
+
+/// A child can be in a chat that it needs permission for, and has to know which one it asks about.
+#[test]
+fn a_chat_says_who_is_in_it_before_the_device_is() {
+    let mut all = people(&["Bob", "Kari", "Eve"]);
+    let [bob, kari, eve] = [0, 1, 2].map(|one: usize| all[one].me());
+    let show = |office: &Office, core: &mut Core| {
+        let chat = Chat { is_locked: true, ..office.chat() };
+        core.set_chats(vec![chat]).unwrap();
+        core_chat(core)
+    };
+
+    let two = all[0].start(ChatKind::Direct, "", "", &[eve], false).unwrap();
+    let office = Office::open(&mut all[0], two);
+    let chat = show(&office, &mut all[2]);
+    assert_eq!((chat.kind, chat.title.as_str(), chat.locked.clone()), (ChatKind::Direct, "Bob", Some(vec![bob])));
+
+    // What the group is called is only said in the chat.
+    let friends = all[0].start(ChatKind::Group, "Friends", "", &[kari, eve], false).unwrap();
+    let mut office = Office::open(&mut all[0], friends);
+    let chat = show(&office, &mut all[2]);
+    assert_eq!((chat.kind, chat.title.as_str(), chat.members.len()), (ChatKind::Group, "Bob, Kari", 3));
+    office.catch_up(&mut all[2]);
+    assert_eq!(core_chat(&mut all[2]).title, "Friends");
+}

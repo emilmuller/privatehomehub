@@ -196,7 +196,7 @@ function Says($words = '', $title = '') { [Hub]::Find($words, $title, $true) }
 function Press($name, $title = '') { $p = [Hub]::At($name, $title); if (!$p) { "nothing is called $name"; return }; "press $name at $p"; [Win]::Click($p[0], $p[1]) }
 $env:HOMEHUB_SIGN_IN = 'bob:123'
 
-function Type($words) { [System.Windows.Forms.SendKeys]::SendWait($words); Wait 0.4 }
+function TypeIn($words) { [System.Windows.Forms.SendKeys]::SendWait($words); Wait 0.4 }
 function Page($name) { Start-Process "$PWD\target\debug\homehub.exe" -ArgumentList "--open $name"; Wait 4 }
 function Log($lines = 15) { "--- log"; Get-Content "$env:RUNNER_TEMP\app.txt" -Tail $lines; "--- errors"; Get-Content "$env:RUNNER_TEMP\app-errors.txt" -Tail 8 }
 # The app of somebody, next to those of others.
@@ -205,3 +205,5 @@ function As($who) {
   Get-Process homehub -ErrorAction SilentlyContinue | Stop-Process -Force; Wait 1
   Start-Process -WindowStyle Hidden -FilePath .\target\debug\homehub.exe -RedirectStandardOutput "$env:RUNNER_TEMP\app.txt" -RedirectStandardError "$env:RUNNER_TEMP\app-errors.txt"
 }
+# Scrolls what is in the middle of a window.
+function Down($title, $by) { $m = Middle $title; [Win]::Move($m[0], $m[1]); Wait 0.3; [Win]::Wheel(-$by); Wait 1.5 }

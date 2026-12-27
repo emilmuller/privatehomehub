@@ -48,6 +48,7 @@ pub mod notices;
 pub mod papers;
 pub mod passkeys;
 mod place;
+pub mod plan;
 pub mod plugins;
 mod posts;
 mod problem;

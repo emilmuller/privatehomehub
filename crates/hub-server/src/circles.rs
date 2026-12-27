@@ -12,7 +12,7 @@ use axum::{
     routing::{get, post, put},
 };
 use hub_home::{Home, PrivateHomes};
-use hub_protocol::{Chosen, Circle, DeletedCircle, EditCircle, NewCircle};
+use hub_protocol::{Chosen, Circle, DeletedCircle, EditCircle, NewCircle, ProblemCode};
 use hub_web::{ApiError, SignedIn};
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -25,6 +25,7 @@ pub fn router() -> Router<App> {
         .route("/circles/deleted", get(deleted))
         .route("/circles/{id}", put(change).delete(delete))
         .route("/circles/{id}/restore", post(restore))
+        .route("/circles/waiting/{person}", post(vouch))
 }
 
 /// Only those that whoever asks is in.
@@ -93,6 +94,19 @@ async fn restore(
     let circle = private.circles().restore(me.person_id, id).await?;
     make_ready(private, id);
     Ok(Json(circle))
+}
+
+/// Whoever asks has made sure that the new account of this person is really theirs. The person is in everything again that
+/// both of them were in. The assistant reads what strangers write, and nobody may talk it into this.
+async fn vouch(State(app): State<App>, me: SignedIn, Path(person): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    if me.is_assistant {
+        return Err(ApiError::new(ProblemCode::NotAllowed, "Only you can confirm that in the app"));
+    }
+    app.vault.account_of(person).await?.ok_or_else(ApiError::not_found)?;
+    match app.private_homes.circles().vouch(me.person_id, person).await? {
+        true => Ok(StatusCode::NO_CONTENT),
+        false => Err(ApiError::not_found()),
+    }
 }
 
 /// It takes a moment to open its database, so that is done by the time somebody puts something in.

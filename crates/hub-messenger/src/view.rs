@@ -8,7 +8,7 @@ use std::{
 use hub_protocol::{
     Circle, Extra, HubKey,
     ai::ChatAnswer,
-    chats::{ChatOptions, Contact, PublicIdentity},
+    chats::{ChatOptions, Contact},
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -198,7 +198,6 @@ pub struct MemberView {
     pub is_me: bool,
     /// The number of the newest letter this person has seen.
     pub read: i64,
-    pub identity: PublicIdentity,
 }
 
 /// Whether something that is sent gets to somebody.
@@ -461,7 +460,6 @@ pub(crate) fn chat<'a>(
             role: member.role,
             is_me: member.address == me,
             read: hub_member(member.address).map_or(0, |member| member.read),
-            identity: member.identity.clone(),
         })
         .collect();
     members.sort_by_key(|member| (member.is_me, member.role == MemberRole::Ai, member.name.to_lowercase()));

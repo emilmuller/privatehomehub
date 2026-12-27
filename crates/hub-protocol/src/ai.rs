@@ -1125,9 +1125,13 @@ pub struct NewMessage {
     /// Waits until the AI is done instead of interrupting it.
     #[serde(default)]
     pub later: bool,
-    /// Replaces this earlier message of the person and everything after it.
+    /// Replaces this earlier message of the person and everything after it. Without any content, the earlier message stays as
+    /// it is and gets another answer.
     #[serde(default)]
     pub replaces: Option<Uuid>,
+    /// Also undoes what the AI has changed since that earlier message, as far as that is possible.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undo: bool,
     /// Where the person is, such as `Europe/Oslo`. The AI needs it for times.
     #[serde(default)]
     pub time_zone: Option<String>,
@@ -1919,6 +1923,11 @@ pub enum AiEvent {
     Entry {
         conversation: Uuid,
         entry: Entry,
+    },
+    /// This entry and everything after it are no longer a part of the conversation. What replaces them comes next.
+    Replaced {
+        conversation: Uuid,
+        entry: Uuid,
     },
     /// More of what the AI is thinking and writing. The finished entry replaces it. `at` is how many bytes of the
     /// [`Draft`] come before it, so that an app that has just loaded the draft neither repeats nor misses anything.

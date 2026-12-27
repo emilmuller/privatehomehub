@@ -238,8 +238,14 @@ impl Permissions {
     }
 }
 
+/// The first name, as long as nobody else is called that.
 fn name(people: &[Person], id: Option<Uuid>) -> &str {
-    people.iter().find(|person| Some(person.id) == id).map_or("Someone", |person| &person.name)
+    let Some(person) = people.iter().find(|person| Some(person.id) == id) else { return "Someone" };
+    let first = |person: &Person| person.name.split_whitespace().next().map(str::to_lowercase);
+    match people.iter().filter(|other| first(other) == first(person)).count() {
+        1 => person.name.split_whitespace().next().unwrap_or(&person.name),
+        _ => &person.name,
+    }
 }
 
 /// What parents read when the assistant alerts them. It says why, and that they won't read what the child wrote.

@@ -788,6 +788,9 @@ async fn begin_with(mine: Mine, first: Sent<FirstWords>) -> Reply<Begun> {
 }
 
 fn require_words(message: &NewMessage) -> Result<(), ApiError> {
+    if message.replaces.is_some() && message.content.is_empty() {
+        return Ok(());
+    }
     let has_image = message.content.iter().any(|content| matches!(content, Content::Image { .. }));
     if text_of(&message.content).trim().is_empty() && !has_image {
         return Err(ApiError::bad_request("The message is empty"));
@@ -795,7 +798,7 @@ fn require_words(message: &NewMessage) -> Result<(), ApiError> {
     Ok(())
 }
 
-async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, ApiError> {
+async fn put_in(mine: &Mine, id: Uuid, mut message: NewMessage) -> Result<Queued, ApiError> {
     let talk = mine.talk(id).await?;
     require_words(&message)?;
     if talk.shown.kind == ConversationKind::Idea {
@@ -808,10 +811,10 @@ async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, Ap
     }
     if let Some(replaced) = message.replaces {
         let path = books.path(talk.head).await?;
-        let is_message =
-            |entry: &crate::books::Entry| entry.id == replaced && matches!(entry.body, Body::Person { .. });
-        if !path.iter().any(is_message) {
-            return Err(ApiError::not_found());
+        let earlier = path.into_iter().find(|entry| entry.id == replaced).map(|entry| entry.body);
+        let Some(Body::Person { content, pressed, .. }) = earlier else { return Err(ApiError::not_found()) };
+        if message.content.is_empty() {
+            (message.content, message.pressed) = (content, pressed);
         }
         books.ask_to_stop(id).await?;
     }
@@ -822,6 +825,7 @@ async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, Ap
         later: message.later,
         quiet: false,
         replaces: message.replaces,
+        undo: message.undo,
         schedule: None,
         private: false,
         pressed: message.pressed,

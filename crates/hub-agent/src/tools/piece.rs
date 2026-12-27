@@ -8,6 +8,7 @@ use std::{collections::HashMap, sync::Arc};
 use hub_protocol::{
     Audience,
     ai::ConversationKind,
+    plan::PLAN,
     screens::{Keep, Look, Touch},
 };
 use hub_screens::{Acting, Ran, Reach, Task, Viewer, outline};
@@ -90,7 +91,8 @@ impl Job for Show {
             return Ok(None);
         }
         let question = |who: &str| format!("Let “{}” change data that {who} can see?", input.title);
-        sharing(work, &there, question, Exactly { code: input.code.clone(), ..Exactly::default() }).await
+        let details = "It only changes data when someone uses it.".into();
+        sharing(work, &there, question, Exactly { details, code: input.code.clone(), ..Exactly::default() }).await
     }
 
     /// What it would be, so that somebody sees more than its program before they say yes.
@@ -286,6 +288,8 @@ pub fn is_end(path: &[Entry]) -> bool {
             Body::Result { name, output, failed: false, .. } if AnswerFor::is_passed_on(name, output) => ended = true,
             // What comes after them is a letter.
             Body::Result { name, failed: false, .. } if [SUGGEST, REPORT].contains(&&**name) => ended = true,
+            // With the last step, everything is said as well.
+            Body::Result { name, failed: false, .. } if name == PLAN => {}
             // Something else was looked up or went wrong at the same time.
             Body::Result { .. } | Body::Person { .. } | Body::Notice { .. } => return false,
             Body::Ai { .. } => return ended,

@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use super::{
     PEOPLE, first_name,
+    new_account::new_account,
     person::{self, headed},
     wiki,
 };
@@ -165,6 +166,13 @@ impl Group {
     }
 }
 
+/// Those who were in it with another account than the one they have now.
+fn new_accounts(group: &Circle, cx: &App) -> Option<impl IntoElement + use<>> {
+    let ask = |person: &Uuid| new_account(*person, first_name(HomePeople::name(*person, cx)?), cx);
+    let all: Vec<_> = group.waiting.iter().filter_map(ask).collect();
+    (!all.is_empty()).then(|| div().flex().flex_col().gap(px(8.)).children(all))
+}
+
 /// What is shared with this group and with others at the same time. It is not among what the group has.
 fn with_others(id: Uuid, cx: &App) -> Option<impl IntoElement + use<>> {
     let all: Vec<&Circle> = Circles::all(cx).iter().filter(|circle| circle.groups.contains(&id)).collect();
@@ -223,6 +231,7 @@ impl Render for Group {
                     .gap(px(28.))
                     .child(self.top(group, window, cx))
                     .child(self.members(group, cx))
+                    .child(smooth("new-accounts").in_gap(px(28.)).children(new_accounts(group, cx)))
                     .child(part("Chat", None, smooth("talk").child(self.talk.clone()).into_any_element()))
                     .child(part("Files", Some(all), smooth("files").child(files).into_any_element()))
                     .child(part("Photos", None, smooth("photos").child(photos).into_any_element()))
