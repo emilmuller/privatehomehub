@@ -349,9 +349,6 @@ POST /setup/restore
 POST /sources
 POST /wiki/{of}/questions/{id}
 
-# Not yet: the AI doesn't see the version history of a file
-POST /files/{id}/versions/{version}/restore
-
 # Only the apps: the chats are end-to-end encrypted, and the keys are on the devices of the people
 POST /chats
 GET,POST /chats/archive
