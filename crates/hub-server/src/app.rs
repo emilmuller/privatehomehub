@@ -59,7 +59,7 @@ use crate::{
     arrivals::{self, Arrivals},
     auth,
     away::{self, Away},
-    circles, data, emergency, live, manage, passkeys, place,
+    circles, data, emergency, live, manage, passkeys, place, recovery,
     relay::{self, Relay},
     restore::{self, Restore},
     sign_ins,
@@ -141,7 +141,7 @@ pub struct About {
 
 impl About {
     pub fn link(&self, secret: String) -> HubLink {
-        HubLink { addresses: self.addresses(), hub_key: self.key, secret, place: None }
+        HubLink { addresses: self.addresses(), hub_key: self.key, secret, place: None, recovery_code: None }
     }
 
     /// Where apps can try to reach the hub now, best first. It changes with the network of this computer.
@@ -196,6 +196,7 @@ pub fn router(app: &App) -> Router {
         .merge(access::router())
         .merge(data::router())
         .merge(emergency::router())
+        .merge(recovery::router())
         .merge(place::router())
         .merge(start_by_itself::router())
         .merge(away::router())

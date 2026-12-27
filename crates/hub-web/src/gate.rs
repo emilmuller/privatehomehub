@@ -182,6 +182,7 @@ pub fn is_lasting(method: &str, path: &str) -> bool {
                 | ["hub", "away" | "relay" | "web-address"]
                 | ["notices", "kinds"]
                 | ["people", _, "invite" | "password-link"]
+                | ["recovery", ..]
         )
 }
 
@@ -260,6 +261,36 @@ where
         let who = Gate::from_ref(state).check(parts).await?;
         parts.extensions.insert(who.clone());
         Ok(who)
+    }
+}
+
+/// Like [`SignedIn`], but only lets through who has shown a moment ago that it is still them. It is for whatever lets
+/// somebody sign in as this person later, because anybody can find a computer open. The assistant never gets through.
+pub struct Confirmed(pub SignedInDevice);
+
+impl Deref for Confirmed {
+    type Target = SignedInDevice;
+
+    fn deref(&self) -> &SignedInDevice {
+        &self.0
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Confirmed
+where
+    Gate: FromRef<S>,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let SignedIn { device, is_assistant } = SignedIn::from_request_parts(parts, state).await?;
+        if is_assistant {
+            return Err(ApiError::new(ProblemCode::NotAllowed, "This can only be changed in the app"));
+        }
+        if !device.is_confirmed {
+            return Err(ApiError::new(ProblemCode::ConfirmFirst, "Confirm that it's you first"));
+        }
+        Ok(Self(device))
     }
 }
 

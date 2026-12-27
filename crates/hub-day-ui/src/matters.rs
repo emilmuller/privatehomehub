@@ -333,7 +333,7 @@ fn presses(today: &Entity<Today>, notice: &Notice, most: usize) -> Div {
 /// What else can be done about any of them.
 fn choices(notice: &Notice) -> Vec<Picked> {
     let mut choices = vec![Picked::from("Dismiss").icon(Icon::Close)];
-    if notice.weight < Weight::Danger {
+    if notice.can_be_turned_off() {
         choices.push(Picked::from("Don't notify me about this again").icon(Icon::Named("bell")));
     }
     choices

@@ -19,9 +19,14 @@ use hub_client::{
     Error, Hub as FoundHub, Session, SignUp,
     protocol::{Audience, BackupOverview, Changed, HubLink, NewBackup, PlaceConfig, ProblemCode, tables::SetField},
 };
+use hub_live::Live;
 use hub_postgres::Engine;
 use hub_server::{Config, Hub};
-use sqlx::{AssertSqlSafe, Connection, PgConnection, postgres::PgConnectOptions};
+use hub_vault::Vault;
+use sqlx::{
+    AssertSqlSafe, Connection, PgConnection,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 use tempfile::TempDir;
 use tokio::runtime::Builder;
 
@@ -160,6 +165,15 @@ pub fn config(data: &Path, listen: &str) -> Config {
         // Every home that is connected with this one is newer than it, and so is this one for them.
         between_homes: Some(|routes, about| (hub_conformance::newer(routes), about)),
     }
+}
+
+/// What a parent gets for a child who forgot their password. Whoever uses it starts with a new account key.
+pub async fn password_link(hub: &TestHub, username: &str) -> HubLink {
+    let accounts = PgPoolOptions::new().connect_with(role(hub.folder.path(), "vault", "hub_vault")).await.unwrap();
+    let vault = Vault::open(accounts, "", Live::default()).await.unwrap();
+    let (secret, _) = vault.recover_link(username, None).await.unwrap();
+    let addresses = vec![hub.running.address.to_string()];
+    HubLink { addresses, hub_key: hub.running.key, secret, place: None, recovery_code: None }
 }
 
 pub fn form(username: &str, name: &str, password: &str) -> SignUp {

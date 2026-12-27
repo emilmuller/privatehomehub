@@ -5,7 +5,7 @@ mod common;
 use std::{sync::Arc, time::Duration};
 
 use common::{
-    TestHub, family, form,
+    TestHub, family, form, password_link,
     model::model,
     people::{Person, look_of, photo, shares, texts},
 };
@@ -344,19 +344,7 @@ async fn a_forgotten_password_means_new_keys() {
     let number = emil.chats.safety_number(anna.address);
     drop(anna);
 
-    let hub = {
-        // The command for this runs next to a hub that is stopped, because both need the database.
-        let TestHub { mut config, running, folder } = hub;
-        config.listen = running.address;
-        running.stop().await.unwrap();
-        let maintenance = hub_server::Maintenance::open(&config).await.unwrap();
-        let link = maintenance.recover("anna").await.unwrap();
-        maintenance.close().await.unwrap();
-        let running = hub_server::Hub::start(&config).await.unwrap();
-        let link = HubLink { addresses: vec![running.address.to_string()], ..link };
-        (TestHub { config, running, folder }, link)
-    };
-    let (hub, link) = hub;
+    let link = password_link(&hub, "anna").await;
     let anna =
         FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("anna", "Anna", "a new password")).await.unwrap();
     let anna = Person::open(&anna, folder.path()).await;

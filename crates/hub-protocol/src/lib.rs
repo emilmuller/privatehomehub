@@ -51,6 +51,7 @@ pub mod plugins;
 mod posts;
 mod problem;
 pub mod projects;
+pub mod recovery;
 mod reader;
 pub mod screens;
 pub mod search;

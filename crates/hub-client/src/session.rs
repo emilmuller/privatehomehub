@@ -14,7 +14,7 @@ use hub_protocol::{
     AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, ChooseRelay, CodeFinish, CodeStart, CodeStarted, Device,
     FindPlaces, FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewDeviceName, NewHubName,
     NewInvite, NewPasswordFinish, NewPasswordStart, NewPasswordStarted, NewPerson, NewRelay, NewRestorePoint, Outside,
-    PasswordState, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown, ProblemCode, Proof,
+    PasswordState, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown, ProblemCode,
     RemoteAccess, RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
     emergency::EMERGENCY_HEADER,
     weather::Forecast,
@@ -171,6 +171,8 @@ pub enum ItIsMe {
     Password(String),
     /// Whatever asks them for one of their passkeys.
     Passkey(Arc<dyn Authenticator>),
+    /// For somebody who forgot their password. It is used up if they choose another one with it.
+    RecoveryCode(String),
 }
 
 impl Session {
@@ -428,13 +430,7 @@ impl Session {
     /// this device does. Browsers are signed out in any case.
     pub async fn change_password(&self, by: ItIsMe, new: &str, sign_out_others: bool) -> Result<(), Error> {
         // First, so that nobody waits for the rest if it is wrong.
-        let proof = match by {
-            ItIsMe::Password(old) => {
-                let line = &self.0.line;
-                Proof::Password(line.hub().prove_password(&self.0.username, &old, line.device_key()).await?)
-            }
-            ItIsMe::Passkey(keeper) => Proof::Passkey(self.show_passkey(keeper).await?),
-        };
+        let proof = self.proof(by).await?;
         let (registration, request) = Registration::start(new).map_err(|_| Error::Protocol)?;
         let request = NewPasswordStart { request: request.into() };
         let started: NewPasswordStarted = self.post("/auth/password/start", &request).await?;

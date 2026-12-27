@@ -340,7 +340,7 @@ async fn child(app: &App, me: &SignedIn, person: Uuid) -> Result<SignedInDevice,
     Ok(app.vault.without_device(user).await?.ok_or(VaultError::NotFound)?)
 }
 
-async fn name_of(app: &App, me: &SignedInDevice) -> Result<String, ApiError> {
+pub(crate) async fn name_of(app: &App, me: &SignedInDevice) -> Result<String, ApiError> {
     Ok(app.home.person(me.person_id).await?.map_or_else(|| me.username.clone(), |person| person.name))
 }
 
@@ -432,7 +432,7 @@ async fn created(app: &App, secret: String, expires_at: Timestamp) -> InviteCrea
 
 /// People send links to each other, so they should not get longer than they have to be. Whoever finds the hub at a relay
 /// hears the rest there.
-fn short(place: Place) -> Place {
+pub(crate) fn short(place: Place) -> Place {
     if place.relays.is_empty() { place } else { Place { addresses: vec![], ..place } }
 }
 

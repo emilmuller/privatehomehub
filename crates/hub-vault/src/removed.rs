@@ -38,6 +38,8 @@ impl Vault {
             "update emergency_contacts set waited_hours = null where user_id = $1 or contact = $1",
             // Such as one for a new password.
             "delete from links where user_id = $1",
+            // The code that somebody keeps stays, like the password, for when the account is restored.
+            "delete from recovery_codes where contact = $1 or user_id = $1 and wait_hours > 0",
         ] {
             sqlx::query(end).bind(user).execute(&mut *tx).await?;
         }

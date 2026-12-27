@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{TestHub, ai_role, connect, family, form, hears, owner, refusal};
+use common::{TestHub, ai_role, connect, family, form, hears, owner, password_link, refusal};
 use futures::StreamExt;
 use hub_client::{
     Error, Hub as FoundHub, ItIsMe, SavedSession, Session,
@@ -13,7 +13,6 @@ use hub_client::{
         Role, SavePlace,
     },
 };
-use hub_server::{Config, Maintenance};
 use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
@@ -261,11 +260,8 @@ async fn staying_signed_in_and_recovering() {
     assert!(matches!(result.err(), Some(Error::NotTheHub)));
     impostor.running.stop().await.unwrap();
 
-    // Forgot the password: the person at the hub's computer makes a link, while the hub keeps running.
-    let maintenance = Maintenance::open(&Config { listen: hub.running.address, ..hub.config.clone() }).await.unwrap();
-    assert!(maintenance.recover("nobody").await.is_err());
-    let link = maintenance.recover("Emil").await.unwrap();
-    maintenance.close().await.unwrap();
+    // Whoever gets a link for another password starts over with it.
+    let link = password_link(&hub, "emil").await;
     session.choose_code("4711").await.unwrap();
     let found = FoundHub::from_link(&link).await.unwrap();
     assert_eq!(found.inspect(&link).await.unwrap().username.as_deref(), Some("emil"));
@@ -295,9 +291,7 @@ async fn changing_the_password() {
     }
 
     // A link to choose another one is of no use after that.
-    let maintenance = Maintenance::open(&Config { listen: hub.running.address, ..hub.config.clone() }).await.unwrap();
-    let link = maintenance.recover("emil").await.unwrap();
-    maintenance.close().await.unwrap();
+    let link = password_link(&hub, "emil").await;
     session.change_password(old(), "a new password", false).await.unwrap();
     assert!(found.inspect(&link).await.is_err());
     assert!(matches!(found.sign_in("emil", "correct horse").await, Err(Error::WrongPassword)));
