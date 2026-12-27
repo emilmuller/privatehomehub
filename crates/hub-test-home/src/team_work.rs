@@ -143,7 +143,7 @@ fn part(task: &str, turn: usize) -> Say {
                 vec![tell(None, "Food is about 7,000 kroner for the week.")],
             ),
             3..=5 => step(2500, "Adding it up.", vec![look(8, "Adding up the costs")]),
-            _ => Say { text: "About 31,000 kroner for all five, with food and tickets.", ..Say::default() },
+            _ => Say { text: "About 31,000 kroner for all five.", ..Say::default() },
         },
     }
 }
