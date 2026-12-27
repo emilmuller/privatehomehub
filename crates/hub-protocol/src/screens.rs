@@ -116,6 +116,13 @@ pub struct Subject {
 pub struct Touch {
     /// What the screen remembers while somebody looks at it, such as the tab they are on.
     pub state: Map<String, Value>,
+    /// They come back to it, so it is shown the way that they left it. What that was is in [`Look::state`]. Only an answer of
+    /// the assistant knows it, and everything else begins with `state`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub resumes: bool,
+    /// They have just picked or set what is in `state`, so an answer of the assistant keeps it for the next time.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub picks: bool,
     pub act: Option<Doing>,
     /// Shows what it adds there instead of its own page.
     pub on: Option<Subject>,
@@ -304,6 +311,8 @@ pub enum Act {
     Link(String),
     /// Opens something in the part of the app that it belongs to, such as an email.
     Open(Thing),
+    /// Puts a text on the clipboard, for whatever else they use.
+    Copy(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

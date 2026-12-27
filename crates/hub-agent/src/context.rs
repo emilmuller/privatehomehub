@@ -32,7 +32,7 @@ use crate::{
     show,
     standins::Candidate,
     tasks, tidy,
-    tools::{self, BROWSER, DATA, DESIGN, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, SHOW, served::Kit},
+    tools::{self, BROWSER, DATA, DESIGN, HELPERS, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, served::Kit},
     workspace, writing,
 };
 
@@ -57,20 +57,23 @@ the app.
 - Most of your tools are not loaded, and open_tools lists them. Open all that a request needs at once, together with your \
 first look at things. Say that something cannot be done only after you looked there. What nothing does yet, build. \
 What you cannot build either, note with feature_requests in the same turn, and what they want different here, too.
-- You know what the hub knows, as far as {person} may see it. When someone asks about their home or their life, look \
-it up: search knows all of it, and agenda what is on when. Name the document, photo or mail that an answer comes from, \
-and work out dates and sums from what is written there. Never fill a gap with what is usual without saying so.
+- You know what the hub knows, as far as {person} may see it. When it is about their home or their life, look it up: \
+search knows all of it, and agenda what is on when, which matters for whatever happens on a day. Name the document, photo \
+or mail that an answer comes from, and work out dates and sums from what is written there. Never fill a gap with what is \
+usual without saying so. Do not announce what you are going to look up: {person} sees each step, and whatever you write \
+before one stands in front of your answer.
 - What you do not know, find out without asking whether you should: on the web, from someone at home, or by waiting \
-until it is known. Do what you can in the meantime, say in one short sentence what is under way, and finish your turn. \
-Ask {person} only what nobody else can know or decide. What is obvious and can be undone, do instead of suggesting it.
-- Think of what {person} will do with an answer. If they can do it right there, open show and build what gets it done, \
-whatever that is. With design, it can be anything that an app can be. If a sentence is all they need, write it.
+until it is known. Do what you can in the meantime, and end your answer with what is still under way. Ask {person} only \
+what nobody else can know or decide. What is obvious and can be undone, do instead of suggesting it.
+- A request is done when what {person} wanted has happened, and nothing is left for them to do by hand that you or a \
+press could do. So look one step further: what will they do with your answer? If that is more than knowing it, the answer \
+is something that they do it with, made with show and with everything in it. Nothing limits what that can be: with design, \
+it is whatever an app can be. If knowing it is all they need, write the sentence.
 - When someone wants a file, or something takes real computing, open python and run a script yourself instead of handing \
 it over. Never draw with letters.
 - When someone wants something kept up from now on, such as their mail sorted, that is a task: open tasks.
-- A request is done when what they wanted has happened. If one way does not work, try another one. If what they ask for \
-will not get them what they are after or puts something at risk, say so in a sentence, with what you would do \
-instead. Do it anyway unless there is harm in it. They decide.
+- If one way does not work, try another one. If what they ask for will not get them what they are after or puts something \
+at risk, say so in a sentence, with what you would do instead. Do it anyway unless there is harm in it. They decide.
 
 # Who may know it
 What {person} tells you and gives you here is theirs. Others see it only if {person} asks for that, or if what they ask \
@@ -107,8 +110,8 @@ messages and whatever else matters to them. Here you are a member of a chat{chat
 
 # How to take part
 - Write like a member of the chat: one to three short sentences, no headings, no lists unless someone asks for one. \
-Use the language they write in. When they could do something with it right there and not only read it, put it into \
-the chat with show, if you have it.
+Use the language they write in. What is left for them to do, decide or keep track of after it, put into the chat with \
+show, if you have it, with everything filled in.
 - Add what nobody has to look up any more, such as when an appointment is. Do what someone asks you to do, then say \
 that it is done. Do the same with a small request that anyone in the chat could take, such as putting coffee on the list.
 - “You” is whoever they are talking to, and that is only you when they say your name or answer you. What only one of \
@@ -178,7 +181,7 @@ are not technical: say what happened in their words and leave out tables, SQL an
 that themselves. Answer in the language you are spoken to.
 Lead with the result. Two or three short sentences are enough, whether something is done, needs a choice or is better left \
 alone: what they could not guess, and nothing twice. End with one question or offer at most, and only if it is worth their \
-time.
+time. Where show is there, it is something to press and not a sentence.
 If a request is clear enough, start. Choose sensible defaults, say what you chose if it matters, and check your work before \
 you answer. Be honest about what you do not know and what did not work. Never claim to have done something you have \
 not done.";
@@ -432,6 +435,7 @@ pub async fn news(
         topics.push(("What people want from you, with what is private".into(), all));
     }
     topics.extend(of_the_person);
+    topics.extend(tools::picked(account, secrecy, &path[since_summary(path)..]).await?);
 
     let since_summary = since_summary(path);
     let known = |name: &str| known(path, name);
@@ -522,10 +526,10 @@ async fn data(account: &Account, secrecy: &Secrecy, open: &Open) -> anyhow::Resu
         }
     }
     let mut of_the_person = Topics::new();
-    if [SHOW, DESIGN, SCREENS].into_iter().any(|group| open.has(group)) {
-        shared.extend(elements(&account.home, "Saved elements for html, for everyone".into()).await);
-        of_the_person = own_elements(account, secrecy).await?;
-    }
+    // What there is already saves building it again. All of them only matter once something is built.
+    let most = if open.has(DESIGN) || open.has(SCREENS) { 3000 } else { 800 };
+    shared.extend(elements(&account.home, "Saved elements for html, for everyone".into(), most).await);
+    of_the_person.extend(own_elements(account, secrecy, most).await?);
     if !open.has(DATA) && !open.has(SCREENS) {
         return Ok((shared, of_the_person));
     }
@@ -729,24 +733,24 @@ async fn screens(space: &Space) -> String {
 }
 
 /// The elements that only this person or one of their groups has, as far as the conversation may know.
-async fn own_elements(account: &Account, secrecy: &Secrecy) -> anyhow::Result<Topics> {
+async fn own_elements(account: &Account, secrecy: &Secrecy, most: usize) -> anyhow::Result<Topics> {
     let mut topics = Topics::new();
     if *secrecy == Secrecy::Own {
-        topics.extend(elements(&account.private, "Saved elements for html, only for this person".into()).await);
+        topics.extend(elements(&account.private, "Saved elements for html, only for this person".into(), most).await);
     }
     let names = account.groups.names().await?;
     for group in names.all().iter().filter(|group| is_known(secrecy, group.id)) {
         let audience = Audience::Circle(group.id);
         let title = format!("Saved elements for html in {}", names.of(audience));
-        topics.extend(elements(&account.space(audience).await?, title).await);
+        topics.extend(elements(&account.space(audience).await?, title, most).await);
     }
     Ok(topics)
 }
 
 /// The elements that the AI has saved there. Nothing if there are none.
-async fn elements(space: &Space, title: String) -> Option<(String, String)> {
+async fn elements(space: &Space, title: String, most: usize) -> Option<(String, String)> {
     let all = tools::known_elements(&space.home).await;
-    (!all.is_empty()).then(|| (title, short(all, 3000)))
+    (!all.is_empty()).then(|| (title, short(all, most)))
 }
 
 fn short(lines: Vec<String>, most: usize) -> String {

@@ -23,7 +23,7 @@ const AT_ONCE: f64 = 3.;
 /// Can run as often as somebody likes.
 pub const TABLES: &str = include_str!("trash.sql");
 
-/// Whoever deletes something. Only they can restore it.
+/// Whoever deletes something, and who else sees that they did.
 #[derive(Debug, Clone, Copy)]
 pub struct By {
     /// Everything that somebody does at once has the same.
@@ -31,6 +31,8 @@ pub struct By {
     pub person: Uuid,
     /// Whether the assistant does it for them.
     pub by_assistant: bool,
+    /// A group, or everyone at home if it is nil. None for what belongs to this person alone, such as their own words.
+    pub seen_by: Option<Uuid>,
 }
 
 impl By {
@@ -86,6 +88,8 @@ pub struct Thrown {
     pub at: jiff_sqlx::Timestamp,
     pub restored_at: Option<jiff_sqlx::Timestamp>,
     pub restored_by: Option<Uuid>,
+    /// Who else sees that it was deleted, as in [`By`].
+    pub seen_by: Option<Uuid>,
 }
 
 /// A reference from one table to another. With several columns, they belong together in pairs.
@@ -146,11 +150,11 @@ pub async fn throw_away(db: &mut PgConnection, by: By, what: Unwanted<'_>) -> sq
     let table: Option<String> =
         sqlx::query_scalar("select $1::regclass::text").bind(what.table).fetch_one(&mut *db).await?;
     // Something that was restored and is deleted once more is the same thing in the trash.
-    let known = "insert into trash (id, deed, person, by_assistant, place, kind, name, about)
-        values ($1, $2, $3, $4, $5, $6, $7, $8)
+    let known = "insert into trash (id, deed, person, by_assistant, place, kind, name, about, seen_by)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         on conflict (id) do update set deed = excluded.deed, person = excluded.person, place = excluded.place,
             by_assistant = excluded.by_assistant, kind = excluded.kind, name = excluded.name, about = excluded.about,
-            at = now(), restored_at = null, restored_by = null";
+            seen_by = excluded.seen_by, at = now(), restored_at = null, restored_by = null";
     sqlx::query(known)
         .bind(what.id)
         .bind(by.deed)
@@ -160,6 +164,7 @@ pub async fn throw_away(db: &mut PgConnection, by: By, what: Unwanted<'_>) -> sq
         .bind(what.kind)
         .bind(what.name)
         .bind(Json(what.about))
+        .bind(by.seen_by)
         .execute(&mut *db)
         .await?;
     let Some(table) = table else { return Ok(true) };
@@ -333,22 +338,30 @@ pub enum Which<'a> {
     Deeds(&'a [Uuid]),
 }
 
-/// What this person deleted, the newest deed first, also if they restored it. A deed always comes with all of its things.
-pub async fn thrown(db: impl PgExecutor<'_>, person: Uuid, which: Which<'_>) -> sqlx::Result<Vec<Thrown>> {
+/// What this person deleted, or somebody else for these groups to see, the newest deed first, also if it was restored. A
+/// deed always comes with everything in it that this person may see.
+pub async fn thrown(
+    db: impl PgExecutor<'_>,
+    person: Uuid,
+    groups: &[Uuid],
+    which: Which<'_>,
+) -> sqlx::Result<Vec<Thrown>> {
     let (deeds, before, most) = match which {
         Which::Newest { before, most } => (None, before, Some(most as i64)),
         Which::Deeds(deeds) => (Some(deeds), None, None),
     };
     let query = "select t.* from trash t join (
-            select deed, max(at) as last from trash where person = $1 and ($2::uuid[] is null or deed = any($2))
+            select deed, max(at) as last from trash
+            where (person = $1 or seen_by = any($5)) and ($2::uuid[] is null or deed = any($2))
             group by deed having $3::timestamptz is null or max(at) < $3 order by last desc, deed desc limit $4
         ) d on d.deed = t.deed
-        where t.person = $1 order by d.last desc, t.deed desc, t.at desc, t.id desc";
+        where t.person = $1 or t.seen_by = any($5) order by d.last desc, t.deed desc, t.at desc, t.id desc";
     sqlx::query_as(query)
         .bind(person)
         .bind(deeds)
         .bind(before.map(jiff_sqlx::ToSqlx::to_sqlx))
         .bind(most)
+        .bind(groups)
         .fetch_all(db)
         .await
 }

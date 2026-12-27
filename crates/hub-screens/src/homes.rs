@@ -474,7 +474,8 @@ impl Harmless {
             Act::Run { action, .. } if action == USE => None,
             // What others have here is not a part of what somebody shares.
             Act::Run { at, .. } => (self.can_edit && at.is_none()).then_some(act),
-            Act::Set { .. } => Some(act),
+            // Nothing happens with a copy before they put it somewhere themselves, and they see what it is.
+            Act::Set { .. } | Act::Copy(_) => Some(act),
             Act::Link(ref address) => hub_design::is_safe_link(address).then_some(act),
             Act::Form(form) => self.form(*form).map(|form| Act::Form(Box::new(form))),
             // The assistant here does not take orders from there, and nothing else here is theirs to open or share.
