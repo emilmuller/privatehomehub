@@ -74,7 +74,7 @@ jobs:
             | cut -c1-400 | tee "$out-$1.log"; }
           set -o pipefail
           try password open,wrong,password,home,out,left || failed=1
-          try code alone,left || failed=1
+          try code open,alone,left || failed=1
           mv "$out"-*.log "$out/" && rm -rf "$out"/*/home
           [ -z "$failed" ]
       - uses: actions/upload-artifact@v7
