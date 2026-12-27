@@ -548,9 +548,15 @@ impl Reading {
     fn find_letter(&self, cx: &mut Context<Self>) {
         let answer = Suggestions::of(Thing::new(ThingKind::Mail, self.id), cx);
         cx.spawn(async move |this, cx| {
-            if let Some(paper) = answer.await {
-                let _ = this.update(cx, |this, cx| this.show_letter(paper, cx));
-            }
+            // Without an answer, what was there stays.
+            let Ok(paper) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| match paper {
+                Some(paper) => this.show_letter(paper, cx),
+                None => {
+                    this.letter = None;
+                    cx.notify();
+                }
+            });
         })
         .detach();
     }

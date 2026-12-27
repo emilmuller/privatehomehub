@@ -5,12 +5,15 @@ use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, EventEmitter, SharedString, Task, Window, div, px};
-use hub_app::{Account, AskHub, Loaded, can_undo, failure, on_change, online, online_aside, open, tick_task};
+use hub_app::{
+    Account, AskHub, Loaded, can_restore, can_undo, failure, on_change, online, online_aside, open, tick_task,
+};
 use hub_client::{
     Error, Session,
     protocol::{
         Person,
         calendar::Calendar,
+        changes::DeletedBy,
         notices::Thing,
         papers::{Accept, Paper, PaperState, Proposal, ProposalState},
         to_dos::TaskList,
@@ -25,7 +28,8 @@ use crate::{LETTER, TOPICS, edit::Edit};
 
 pub struct Suggestions {
     id: Uuid,
-    paper: Loaded<Paper>,
+    /// Nothing once somebody has deleted it.
+    paper: Loaded<Option<Paper>>,
     pub calendars: Arc<Vec<Calendar>>,
     pub people: Vec<Person>,
     pub lists: Vec<TaskList>,
@@ -43,7 +47,12 @@ impl EventEmitter<Resizes> for Suggestions {}
 impl Suggestions {
     pub fn new(paper: Uuid, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
-            let load = move |session: Session| async move { session.paper(paper).await };
+            let load = move |session: Session| async move {
+                match session.paper(paper).await {
+                    Err(error) if error.is_not_found() => Ok(None),
+                    paper => paper.map(Some),
+                }
+            };
             Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.paper, load);
             on_change(cx, &["calendars", "people", "entities", "to_do_lists"], |this, cx| this.load_home(cx));
             let mut this = Self {
@@ -62,10 +71,9 @@ impl Suggestions {
     }
 
     /// The newest letter that somebody finds in this place, such as a conversation by mail.
-    pub fn of(place: Thing, cx: &mut App) -> Task<Option<Uuid>> {
+    pub fn of(place: Thing, cx: &mut App) -> Task<Result<Option<Uuid>, Error>> {
         let session = Account::session(cx);
-        let answer = online_aside(cx, async move { session.paper_at(&place).await });
-        cx.background_executor().spawn(async move { answer.await.ok().flatten() })
+        online_aside(cx, async move { session.paper_at(&place).await })
     }
 
     fn load_home(&mut self, cx: &mut Context<Self>) {
@@ -113,7 +121,7 @@ impl Suggestions {
             this.busy.retain(|id| !busy.contains(id));
             match answer {
                 Ok(paper) => {
-                    this.paper = Loaded::Ready(paper);
+                    this.paper = Loaded::Ready(Some(paper));
                     then(this, cx);
                 }
                 Err(error) => this.trouble = Some(failure(&error, cx)),
@@ -168,7 +176,7 @@ impl Suggestions {
     /// Marks a task as done that was added from here, or not any more.
     pub fn tick(&mut self, proposal: Uuid, is_done: bool, cx: &mut Context<Self>) {
         let mark = move |this: &mut Self, is_done, cx: &mut Context<Self>| {
-            let Loaded::Ready(paper) = &mut this.paper else { return None };
+            let Loaded::Ready(Some(paper)) = &mut this.paper else { return None };
             let proposal = paper.proposals.iter_mut().find(|one| one.id == proposal)?;
             let task = proposal.task.as_mut()?;
             task.task.is_done = is_done;
@@ -202,6 +210,25 @@ impl Suggestions {
         Sure::ask("Share this document?", words, "Share", "Cancel", share, window, cx);
     }
 
+    fn delete(&mut self, cx: &mut Context<Self>) {
+        let paper = self.id;
+        self.busy.insert(paper);
+        let session = Account::session(cx);
+        cx.ask(async move { session.delete_paper(paper).await }, move |this, answer, cx| {
+            this.busy.remove(&paper);
+            match answer {
+                Ok(DeletedBy { change }) => {
+                    this.paper = Loaded::Ready(None);
+                    can_restore("Document deleted", change, cx);
+                }
+                Err(error) => this.trouble = Some(failure(&error, cx)),
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn open_original(&mut self, paper: &Paper, cx: &mut Context<Self>) {
         let Some(original) = paper.originals.first().filter(|original| !open::is_program(&original.name)) else {
             return;
@@ -226,6 +253,7 @@ impl Suggestions {
         if !paper.is_shared() {
             options.push((Picked::from("Share with everyone at home").icon(Icon::People), Deed::Share));
         }
+        options.push((Picked::from("Delete").icon(Icon::Delete).divided(), Deed::Delete));
         let (options, deeds): (Vec<_>, Vec<_>) = options.into_iter().unzip();
         let (this, original) = (cx.weak_entity(), paper.clone());
         let trigger = Button::icon_only("letter-more", Icon::More, "More");
@@ -234,6 +262,7 @@ impl Suggestions {
                 Deed::Open => this.open_original(&original, cx),
                 Deed::ReadAgain => this.read_again(cx),
                 Deed::Share => this.ask_to_share(window, cx),
+                Deed::Delete => this.delete(cx),
             });
         })
     }
@@ -322,6 +351,7 @@ enum Deed {
     Open,
     ReadAgain,
     Share,
+    Delete,
 }
 
 async fn take_back(session: Session, paper: Uuid, proposals: Vec<Uuid>) -> Result<(), Error> {
@@ -334,7 +364,12 @@ async fn take_back(session: Session, paper: Uuid, proposals: Vec<Uuid>) -> Resul
 impl Render for Suggestions {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.paper {
-            Loaded::Ready(paper) => {
+            Loaded::Ready(None) => {
+                let style = cx.style();
+                let words = div().text_caption(&style).text_color(style.colors.text_tertiary);
+                words.child("Document deleted").into_any_element()
+            }
+            Loaded::Ready(Some(paper)) => {
                 let paper = paper.clone();
                 let head = self.head(&paper, cx);
                 let below = self.below(&paper, cx);

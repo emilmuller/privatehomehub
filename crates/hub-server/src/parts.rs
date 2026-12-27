@@ -396,6 +396,7 @@ impl App {
                     deleted(posts.clone(), databases),
                     deleted(files.clone(), databases),
                     deleted(mail.clone(), databases),
+                    deleted(wikis.clone(), databases),
                 ],
                 homes.clone(),
             ),

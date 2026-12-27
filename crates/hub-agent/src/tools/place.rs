@@ -65,9 +65,8 @@ impl JsonSchema for Place {
         json_schema!({
             "type": "string",
             "description": "Who can see it. home: everyone in the household, also through their AI. private: only the \
-                person you work for. Or some of the people at home and nobody else: their names besides the person's, \
-                such as \"Anna\" or \"Anna, Ben\", the name of a group, or any groups and people together, such as \
-                \"Football, Parents, Anna\". Whoever joins one of the groups later sees it, too."
+                person you work for. Or the names of those who can see it besides the person: people at home, groups, or \
+                both, such as \"Football, Anna\". Whoever joins a group later sees it, too."
         })
     }
 }

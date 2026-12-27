@@ -1514,6 +1514,8 @@ const WITHOUT_IDS: &[&str] = &[
     "/papers/place",
     "/photos/order/waiting/{space}",
     "/posts/looked",
+    // It only compares the words that somebody sends.
+    "/search/closest",
     // The notices of somebody else are in `tries_their_notices`.
     "/notices/bring-back",
     "/notices/press",

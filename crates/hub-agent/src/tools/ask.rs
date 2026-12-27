@@ -105,6 +105,7 @@ pub struct WhoSeesInput {
     best: Place,
     /// Who else it could be for. The person can always choose others.
     #[serde(default)]
+    #[schemars(with = "Vec<String>")]
     others: Vec<Place>,
 }
 

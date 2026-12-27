@@ -26,7 +26,7 @@ pub mod undo;
 
 pub use activity::{Entry, Journal, there_since};
 pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
-pub use changes::PartOf;
+pub use changes::{PartOf, keep_all};
 pub use circles::Circles;
 pub use doer::Doer;
 pub use moving::{Moving, forget_about, may_move, move_between, own_tables, why_stays};

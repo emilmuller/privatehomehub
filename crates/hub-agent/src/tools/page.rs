@@ -384,8 +384,8 @@ enum Do {
 
 #[derive(Clone, Deserialize, JsonSchema)]
 pub(super) struct SourceInput {
-    /// The id of a memo, a document, a mail or anything else that search or open show, or the address of a web page
-    /// that you opened in this conversation.
+    /// The id that search or open show, such as of a memo or an email, or the address of a web page that you opened in
+    /// this conversation.
     pub id: String,
     /// The words there that say so, copied exactly.
     pub quote: String,

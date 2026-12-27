@@ -171,6 +171,17 @@ impl Item {
     }
 }
 
+/// How Activity shows that something was deleted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tells {
+    /// As one line with whatever this person deletes at the same moment.
+    ByItself,
+    /// As a part of what is done right now.
+    WithTheRest,
+    /// Something else says it.
+    Nothing,
+}
+
 /// Which folder something gets into when other people see it than before.
 enum Lands {
     In(Option<Uuid>),
@@ -772,12 +783,17 @@ impl Files {
     ///
     /// With `whole`, a photo that moves takes its video along. Everyone who saw it finds that in Activity.
     pub async fn move_to_trash(&self, viewer: &Viewer, id: Uuid, seen: Option<Seen>, whole: bool) -> Result<()> {
-        self.put_in_trash(viewer, id, seen, whole, true).await
+        self.put_in_trash(viewer, id, seen, whole, Tells::ByItself).await
     }
 
     /// The same, with its video, for what is a part of something that Activity shows already.
     pub async fn move_to_trash_as_part(&self, viewer: &Viewer, id: Uuid) -> Result<()> {
-        self.put_in_trash(viewer, id, None, true, false).await
+        self.put_in_trash(viewer, id, None, true, Tells::Nothing).await
+    }
+
+    /// The same for what goes together with something that is not a file, so that undoing that restores this too.
+    pub async fn move_to_trash_with_it(&self, viewer: &Viewer, id: Uuid) -> Result<()> {
+        self.put_in_trash(viewer, id, None, true, Tells::WithTheRest).await
     }
 
     async fn put_in_trash(
@@ -786,7 +802,7 @@ impl Files {
         id: Uuid,
         seen: Option<Seen>,
         whole: bool,
-        tells: bool,
+        tells: Tells,
     ) -> Result<()> {
         let item = match self.own_item(viewer, id).await {
             Err(FilesError::NotFound) => return self.remove_elsewhere(id).await,
@@ -812,8 +828,11 @@ impl Files {
             return Err(FilesError::Conflict);
         }
         // Nobody here did what somebody in another home does.
-        if tells && !viewer.person.is_nil() && !revisions.is_empty() {
-            let by = who_deletes_for(viewer.person, viewer.space(item.audience)).at_once(&mut tx).await?;
+        if tells != Tells::Nothing && !viewer.person.is_nil() && !revisions.is_empty() {
+            let mut by = who_deletes_for(viewer.person, viewer.space(item.audience));
+            if tells == Tells::ByItself {
+                by = by.at_once(&mut tx).await?;
+            }
             let line = Unwanted { table: None, id, kind: &item.kind, name: &item.name, about: &Value::Null };
             trash::throw_away(&mut tx, by, line).await?;
         }

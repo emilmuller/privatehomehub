@@ -71,9 +71,10 @@ pub(crate) const FUNCTIONS: &str = "
         end loop;
     end
     $$;
-    create or replace function hub.let_go_of(gone uuid, stamps text[]) returns void language plpgsql as $$
+    drop function if exists hub.let_go_of(uuid, text[]);
+    create or replace function hub.let_go_of(gone uuid, stamps text[], for_good boolean) returns void language plpgsql as $$
     -- Whatever a row does not have from anywhere else goes with the source. Rows that were written later go first, because
-    -- they can refer to earlier ones.
+    -- they can refer to earlier ones. Unless it goes for good, the change can be undone, and then it is from there again.
     declare
         one record;
         same text;
@@ -95,18 +96,24 @@ pub(crate) const FUNCTIONS: &str = "
                 where e.value <> 'null' and not one.key ? e.key and e.key <> all(stamps) and e.key <> all(only_here)
             ) then
                 execute format('delete from public.%I t where %s', one.tab, same) using one.key;
-                delete from hub.changes c where c.tab = one.tab and coalesce(c.became, c.was) @> one.key;
+                if for_good then
+                    delete from hub.changes c where c.tab = one.tab and coalesce(c.became, c.was) @> one.key;
+                end if;
             else
                 select string_agg(format('%I = null', a.attname), ', ') into rest from pg_attribute a
                 where a.attrelid = to_regclass(format('public.%I', one.tab)) and a.attname::text = any(only_here)
                     and not a.attnotnull and a.attgenerated = '';
                 continue when rest is null;
                 execute format('update public.%I t set %s where %s', one.tab, rest, same) using one.key;
-                update hub.changes c set was = c.was - only_here, became = c.became - only_here
-                where c.tab = one.tab and coalesce(c.became, c.was) @> one.key;
+                if for_good then
+                    update hub.changes c set was = c.was - only_here, became = c.became - only_here
+                    where c.tab = one.tab and coalesce(c.became, c.was) @> one.key;
+                end if;
             end if;
         end loop;
-        delete from hub.origins o where o.source = gone;
+        if for_good then
+            delete from hub.origins o where o.source = gone;
+        end if;
     end
     $$;
 ";
@@ -293,11 +300,21 @@ impl Home {
     /// Somebody has taken back what they said, or a letter is gone. What is only known from there goes too, also from the
     /// last changes.
     pub async fn let_go_of(&self, source: Uuid) -> Result<()> {
-        let gone = async {
-            let mut connection = self.connection().await?;
-            sqlx::query("select hub.let_go_of($1, $2)").bind(source).bind(STAMPS).execute(&mut *connection).await?;
-            Ok(())
-        };
-        Doer::nobody(gone).await
+        Doer::nobody(self.without(source, true)).await
+    }
+
+    /// Somebody deletes a source, and may still want it back. So this is one of the changes that they can undo.
+    pub async fn delete_known_from(&self, source: Uuid) -> Result<()> {
+        self.without(source, false).await
+    }
+
+    async fn without(&self, source: Uuid, for_good: bool) -> Result<()> {
+        sqlx::query("select hub.let_go_of($1, $2, $3)")
+            .bind(source)
+            .bind(STAMPS)
+            .bind(for_good)
+            .execute(&mut *self.connection().await?)
+            .await?;
+        Ok(())
     }
 }

@@ -42,6 +42,11 @@ pub(crate) fn private_part(page: Uuid) -> Uuid {
     uuid::Builder::from_custom_bytes(bytes).into_uuid()
 }
 
+/// These pages, as the search knows them.
+pub(crate) fn with_private_parts(pages: &[Uuid]) -> impl Iterator<Item = Uuid> {
+    pages.iter().flat_map(|page| [*page, private_part(*page)])
+}
+
 /// The index belongs to the wikis and not the other way round.
 #[derive(Clone)]
 struct Library(Weak<Inner>);

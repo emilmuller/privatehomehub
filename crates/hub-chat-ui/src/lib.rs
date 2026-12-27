@@ -38,6 +38,7 @@ mod code;
 mod composer;
 mod computers;
 pub mod days;
+mod deleting;
 mod details;
 mod exactly;
 mod folder;

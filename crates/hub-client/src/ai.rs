@@ -16,7 +16,7 @@ use hub_protocol::{
     notices::Thing,
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{Look, Touch},
-    wiki::Topic,
+    wiki::{Topic, WikiMemo},
 };
 use jiff::Timestamp;
 use reqwest::Method;
@@ -255,9 +255,14 @@ impl Ai {
         self.with(Method::PATCH, &format!("/conversations/{id}"), change).await
     }
 
-    /// Undoing the change that comes back restores it.
-    pub async fn delete(&self, id: Uuid) -> Result<DeletedBy, Error> {
-        self.with(Method::DELETE, &format!("/conversations/{id}"), &()).await
+    /// What the wiki keeps from what somebody said there.
+    pub async fn memories(&self, id: Uuid) -> Result<Vec<WikiMemo>, Error> {
+        self.get(&format!("/conversations/{id}/memories")).await
+    }
+
+    /// `with_memories` also deletes what the wiki keeps from it. Undoing the change that comes back restores all of it.
+    pub async fn delete(&self, id: Uuid, with_memories: bool) -> Result<DeletedBy, Error> {
+        self.with(Method::DELETE, &format!("/conversations/{id}?with_memories={with_memories}"), &()).await
     }
 
     /// Writes to the AI. It interrupts what the AI is saying, unless the message says that it can wait.

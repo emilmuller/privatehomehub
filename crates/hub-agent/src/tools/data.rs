@@ -63,6 +63,8 @@ const GROUPS: &str = "groups";
 /// Looks at the shape of a database: its tables, columns and what they are for.
 #[derive(Deserialize, JsonSchema)]
 pub struct DescribeInput {
+    /// home, private, or the names of the people and groups who share it.
+    #[schemars(with = "String")]
     database: Place,
     /// Only these tables. All of them when left out.
     #[serde(default)]
@@ -75,8 +77,8 @@ impl Job for DescribeData {
     type Input = DescribeInput;
     const NAME: &'static str = "describe_data";
     const ABOUT: &'static str = "Shows the tables of a database with their columns, rules, comments and number of \
-        rows. You usually know the shape already from the start of the conversation. Use this when something is \
-        missing there, and name the tables. The database “groups” lists the groups that the person is in instead.";
+        rows. You usually know the shape from the start of the conversation. Use this for what is missing there, \
+        and name the tables. The database “groups” lists the groups that the person is in instead.";
 
     fn title(input: &Self::Input) -> String {
         match &input.database {
@@ -149,6 +151,8 @@ pub async fn shape(space: &Space, only: Option<&[String]>, count: bool) -> Resul
 
 #[derive(Deserialize, JsonSchema)]
 pub struct QueryInput {
+    /// home, private, or the names of the people and groups who share it.
+    #[schemars(with = "String")]
     database: Place,
     /// One PostgreSQL query that returns rows, without a semicolon.
     sql: String,
@@ -209,44 +213,41 @@ pub struct ChangeInput {
     /// What this does, in a few words the person understands, such as "Add a book to the reading list". For a new table, say
     /// what it is for.
     summary: String,
-    /// PostgreSQL statements with a semicolon after each, without BEGIN or COMMIT. Either all of them take effect or none.
+    /// PostgreSQL statements with a semicolon after each, without BEGIN or COMMIT. All of them take effect, or none.
     #[serde(deserialize_with = "statements")]
     #[schemars(with = "String")]
     statements: Vec<String>,
-    /// What the new values rest on, if you have read them somewhere: a memo, a document, an email, a website. People see it
-    /// beside the row. Leave it out for what the person has just told you and for what you worked out yourself.
+    /// What the new values rest on, if you have read them somewhere. Not for what the person has just told you or what you
+    /// worked out yourself.
     #[serde(default)]
     sources: Vec<SourceInput>,
-    /// If lines of a wiki page become these rows, so that each fact stays in one place.
+    /// The page and the numbers of its lines, if these become rows, so that each fact stays in one place.
     #[serde(default)]
     from_page: Option<FromPage>,
     #[serde(default)]
     mode: Mode,
 }
 
-/// Lines of a page that become rows. What they rest on counts for the rows.
+// Lines of a page that become rows. What they rest on counts for the rows. The model would read this as well with `///`.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct FromPage {
-    /// The name of the page.
     page: String,
-    /// The numbers of these lines, as open shows them.
     lines: Vec<u32>,
-    /// What stands there instead: a block that shows the rows, such as "```live\nselect day as "Day", paid as "Paid" from
-    /// boiler_services order by day desc\n```".
+    /// What stands there instead: a block that shows the rows, such as "```live\nselect day, paid from boiler_services order
+    /// by day desc\n```".
     instead: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
-    /// Makes the change. The result also says what it leads to, such as that nobody is free to pick up a child.
+    /// Makes the change. The result also says what it leads to.
     #[default]
     Now,
-    /// Changes nothing, and tells you what it would lead to. Try several ways out like this to find one that works.
+    /// Changes nothing, and says what it would lead to. Try several ways out like this to find one that works.
     Try,
     /// Shows the person what would change and what it leads to. It only happens if they choose Apply. For a change that
-    /// affects several things or people, that causes a problem, or that they want to see first. Not for small things that
-    /// they have asked for.
+    /// affects several things or people, causes a problem, or that they want to see first.
     Preview,
 }
 
@@ -270,9 +271,8 @@ pub struct ChangeData;
 impl Job for ChangeData {
     type Input = ChangeInput;
     const NAME: &'static str = "change_data";
-    const ABOUT: &'static str = "Changes data or the shape of a database with SQL (PostgreSQL). You may create \
-        tables, columns, views, functions and anything else that is useful. The hub makes a restore point before \
-        changes that are hard to undo. Add RETURNING to see the changed rows.";
+    const ABOUT: &'static str = "Changes data or the shape of a database with SQL (PostgreSQL). The hub makes a \
+        restore point before changes that are hard to undo. Add RETURNING to see the changed rows.";
     const CHANGES: bool = true;
     const UNASKED: Option<Area> = Some(Area::Plans);
 

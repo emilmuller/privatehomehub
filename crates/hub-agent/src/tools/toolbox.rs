@@ -348,7 +348,7 @@ pub const OPEN_TOOLS: &str = <OpenTools as Job>::NAME;
 
 /// The tools of this conversation, and which of them are only there on request.
 pub fn definitions(account: &Account, talk: &Talk) -> Vec<ToolDefinition> {
-    let groups = closed(account, talk);
+    let (groups, open) = (closed(account, talk), Open::now(account, talk, &HashSet::new()));
     let kits = kits(account, talk);
     let define = |tool: &'static dyn Tool| {
         let mut definition = tool.definition();
@@ -366,11 +366,8 @@ pub fn definitions(account: &Account, talk: &Talk) -> Vec<ToolDefinition> {
             definition.description.push_str(&places(account, talk));
         }
         let comes_with = |group: &Group| group.opens().any(|name| name == tool.name());
-        definition.on_request = match tool.name() {
-            // It comes with several groups, and one of them is enough.
-            ASK_WHO_SEES => !Open::now(account, talk, &HashSet::new()).groups.into_iter().any(comes_with),
-            _ => groups.iter().copied().any(comes_with),
-        };
+        // Some come with several groups, and one of them is enough.
+        definition.on_request = groups.iter().copied().any(comes_with) && !open.groups.iter().copied().any(comes_with);
         definition
     };
     let served = kits.iter().flat_map(|kit| {

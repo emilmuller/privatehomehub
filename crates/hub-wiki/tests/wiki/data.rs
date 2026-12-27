@@ -8,7 +8,7 @@ use hub_protocol::{
     Audience::{Home, Private},
     screens::{Look, Touch},
     tables::{TableChange, TableChanged},
-    wiki::{SavedWikiPage, Topic, WikiValueNow},
+    wiki::{SavedWikiPage, WikiValueNow},
     wiki_data::LiveBlock,
 };
 use hub_web::ApiError;
