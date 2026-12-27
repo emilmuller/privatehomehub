@@ -419,7 +419,8 @@ impl<P: Post> Messenger<P> {
     pub fn hear(&self, changed: &Changed) {
         {
             let mut news = lock(&self.0.news);
-            news.chats |= changed.concerns(&[CHATS, "devices"]);
+            // A child may chat with everybody in a home that may find it, see `Chat::is_locked`.
+            news.chats |= changed.concerns(&[CHATS, HOMES, "devices"]);
             news.contacts |= changed.concerns(PEOPLE);
             // Whoever comes into a group or leaves it hears that everything has changed.
             news.groups |= changed.topics.is_none();

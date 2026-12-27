@@ -1,5 +1,8 @@
 //! What a child needs permission for: the rules, what it has asked for, and what was said. Whoever manages the child
 //! answers and changes it here, and the child sees the same without the buttons for it.
+//!
+//! What can't wait stands in two places of the page: alerts and requests without an answer are right at the top, see
+//! [`Waiting`], and everything else is further down.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
@@ -33,8 +36,12 @@ pub struct Permissions {
     /// What the hub is asked to change now: a request or a rule.
     busy: Option<Busy>,
     shows_all: bool,
-    trouble: Option<SharedString>,
+    /// Why the last change failed.
+    trouble: Option<(Busy, SharedString)>,
 }
+
+/// The part at the top of the page. There is nothing in it if nobody waits.
+pub struct Waiting(Entity<Permissions>);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Busy {
@@ -57,9 +64,9 @@ impl Permissions {
         cx: &mut Context<Self>,
     ) {
         (self.busy, self.trouble) = (Some(what), None);
-        cx.ask(call, |this, answer, cx| {
+        cx.ask(call, move |this, answer, cx| {
             this.busy = None;
-            this.trouble = answer.err().map(|error| failure(&error, cx));
+            this.trouble = answer.err().map(|error| (what, failure(&error, cx)));
             cx.notify();
         })
         .detach();
@@ -117,10 +124,45 @@ impl Permissions {
         row(row_icon(icon(area), cx), area.title(), area.details(), vec![end], is_first, cx).into_any_element()
     }
 
+    fn requests(&self, all: Vec<Asked>, are_new: bool, cx: &mut Context<Self>) -> AnyElement {
+        let mut rows = Vec::new();
+        for (index, asked) in all.into_iter().enumerate() {
+            rows.push(self.request(asked, are_new, index == 0, cx));
+        }
+        Card::new().flush().children(rows).into_any_element()
+    }
+
+    /// What went wrong, where whoever looks has just pressed a button.
+    fn trouble(&self, is_at_top: bool) -> Option<Notice> {
+        let (what, words) = self.trouble.as_ref()?;
+        let waits = |id: &Uuid| self.all.ready().is_some_and(|all| all.waiting().any(|request| request.id == *id));
+        let was_at_top = matches!(what, Busy::Request(id) if waits(id));
+        (was_at_top == is_at_top).then(|| Notice::new(Tone::Critical, words.clone()))
+    }
+
+    /// Alerts, and requests without an answer.
+    fn urgent(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(all) = self.all.ready() else { return Vec::new() };
+        let (region, now) = (region(), ZonedDateTime::now());
+        let reader = Reader { is_child: self.is_mine, people: &self.people, region: &region, now: &now };
+        let (alerts, waiting) = (reader.alerts(all), reader.waiting(all));
+        let mut parts = Vec::new();
+        if !alerts.is_empty() {
+            let alerts = alerts.into_iter().map(|words| Notice::new(Tone::Critical, words));
+            parts.push(div().flex().flex_col().gap(px(8.)).children(alerts).into_any_element());
+        }
+        if !waiting.is_empty() {
+            let list = self.requests(waiting, true, cx);
+            let trouble = smooth("trouble").in_gap(px(8.)).children(self.trouble(true));
+            parts.push(titled("Waiting for permission", None, list, cx).child(trouble).into_any_element());
+        }
+        parts
+    }
+
     fn body(&self, all: &ChildPermissions, cx: &mut Context<Self>) -> AnyElement {
         let (region, now) = (region(), ZonedDateTime::now());
         let reader = Reader { is_child: self.is_mine, people: &self.people, region: &region, now: &now };
-        let (waiting, answered) = (reader.waiting(all), reader.answered(all));
+        let answered = reader.answered(all);
         let mut rules: Vec<AnyElement> = Vec::new();
         for (index, area) in ChildArea::ALL.into_iter().enumerate() {
             rules.push(self.rule(all, area, index == 0, cx));
@@ -148,30 +190,13 @@ impl Permissions {
                 });
             })
         });
-        let list = |all: Vec<Asked>, is_new: bool, cx: &mut Context<Self>| {
-            let mut rows = Vec::new();
-            for (index, asked) in all.into_iter().enumerate() {
-                rows.push(self.request(asked, is_new, index == 0, cx));
-            }
-            Card::new().flush().children(rows).into_any_element()
-        };
-        let waiting = (!waiting.is_empty()).then(|| {
-            let list = list(waiting, true, cx);
-            titled("Waiting for permission", None, list, cx)
-        });
         let answered = (!answered.is_empty()).then(|| {
-            let list = list(answered.into_iter().take(few).collect(), false, cx);
+            let list = self.requests(answered.into_iter().take(few).collect(), false, cx);
             titled("Answered requests", more, list, cx)
         });
-        let alerts = reader.alerts(all).into_iter().map(|words| Notice::new(Tone::Critical, words));
-        let alerts: Vec<_> = alerts.collect();
-        let has_alerts = !alerts.is_empty();
-        let alerts = div().flex().flex_col().gap(px(8.)).when(has_alerts, |this| this.pb(GAP)).children(alerts);
         div()
             .flex()
             .flex_col()
-            .child(smooth("alerts").child(alerts))
-            .child(smooth("waiting").child(div().children(waiting.map(|part| part.pb(GAP)))))
             .child(rules)
             .child(smooth("answered").in_gap(px(0.)).child(div().children(answered.map(|part| part.pt(GAP)))))
             .into_any_element()
@@ -213,30 +238,52 @@ impl Render for Permissions {
             Some(all) => self.body(&all, cx),
             None => self.all.show(cx, |_| div().into_any_element()),
         };
-        let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
-        div().flex().flex_col().child(body).child(smooth("trouble").in_gap(px(10.)).children(trouble))
+        div().flex().flex_col().child(body).child(smooth("trouble").in_gap(px(10.)).children(self.trouble(false)))
     }
 }
 
-/// The part of a child's page for it, for the child and whoever manages it, made when it is needed.
-pub fn part(
-    slot: &mut Option<Entity<Permissions>>,
+impl Waiting {
+    fn new(all: Entity<Permissions>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&all, |_, _, cx| cx.notify()).detach();
+        Self(all)
+    }
+}
+
+impl Render for Waiting {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let parts = self.0.update(cx, |all, cx| all.urgent(cx));
+        div().flex().flex_col().gap(GAP).children(parts)
+    }
+}
+
+/// The parts of a child's page for it, for the child and whoever manages it, made when they are needed.
+#[derive(Clone)]
+pub struct Parts {
+    pub waiting: Entity<Waiting>,
+    pub all: Entity<Permissions>,
+}
+
+pub fn parts(
+    slot: &mut Option<Parts>,
     person: &PersonSummary,
     people: &[PersonSummary],
     cx: &mut App,
-) -> Option<Entity<Permissions>> {
+) -> Option<Parts> {
     let is_mine = cx.global::<Account>().me.person.id == person.person.id
         && person.account.as_ref().is_some_and(|account| account.role == Role::Child);
     if !is_mine && !manages(person, people, cx) {
         *slot = None;
         return None;
     }
-    let make = |cx: &mut App| cx.new(|cx| Permissions::new(person.clone(), people.to_vec(), is_mine, cx));
-    let part = match slot {
-        Some(part) => part.clone(),
+    let make = |cx: &mut App| {
+        let all = cx.new(|cx| Permissions::new(person.clone(), people.to_vec(), is_mine, cx));
+        Parts { waiting: cx.new(|cx| Waiting::new(all.clone(), cx)), all }
+    };
+    let parts = match slot {
+        Some(parts) => parts.clone(),
         None => slot.insert(make(cx)).clone(),
     };
     // Who manages the child can change while somebody looks.
-    part.update(cx, |part, _| (part.child, part.people) = (person.clone(), people.to_vec()));
-    Some(part)
+    parts.all.update(cx, |all, _| (all.child, all.people) = (person.clone(), people.to_vec()));
+    Some(parts)
 }
