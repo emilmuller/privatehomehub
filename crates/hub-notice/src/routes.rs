@@ -102,6 +102,7 @@ async fn want(
     me: SignedIn,
     Body(want): Body<WantNotices>,
 ) -> Result<StatusCode, ApiError> {
+    is_for(&notices, &me, &want.kind)?;
     notices.want(me.user_id, &want).await?;
     Ok(StatusCode::NO_CONTENT)
 }

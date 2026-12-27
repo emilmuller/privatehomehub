@@ -52,6 +52,10 @@ impl<const PART: usize> Job for Use<PART> {
     const CHANGES: bool = true;
     const UNASKED: Option<Area> = Some(Area::Plans);
 
+    fn is_lasting(input: &Self::Input) -> bool {
+        deeds::find(&input.action).is_some_and(Deed::is_lasting)
+    }
+
     fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
         let deed = deeds::find(&input.action)?;
         match deed.effect {
@@ -116,7 +120,9 @@ impl<const PART: usize> Job for Use<PART> {
             Spot::There(audience) => audience.to_string(),
             new @ Spot::New(_) => new.key(account),
         });
-        let keys = vec![["hub", deed.name].into_iter().chain(to.as_deref()).collect::<Vec<_>>().join(":")];
+        let key = ["hub", deed.name].into_iter().chain(to.as_deref()).collect::<Vec<_>>().join(":");
+        // Whoever finds an open browser should find no yes there that still counts and lets somebody in.
+        let keys = if deed.is_lasting() { vec![] } else { vec![key] };
         Ok(Some(Request { keys, question, details, code, ..Request::default() }))
     }
 

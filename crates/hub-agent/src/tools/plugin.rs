@@ -191,6 +191,11 @@ impl Job for SavePlugin {
         be read. You get to know how its first run went, so correct it until it works, and look at the rows it wrote.";
     const CHANGES: bool = true;
 
+    /// It goes on running, with whatever it reaches.
+    fn is_lasting(_: &Self::Input) -> bool {
+        true
+    }
+
     fn title(input: &Self::Input) -> String {
         match &input.plugin {
             Some(name) => format!("Updating the plugin “{name}”"),

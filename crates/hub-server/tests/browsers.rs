@@ -4,7 +4,7 @@ mod common;
 
 use std::{io, sync::Arc};
 
-use common::{TestHub, connect, family, refusal, role};
+use common::{TestHub, connect, family, friends::until, refusal, role};
 use futures::{FutureExt, future::BoxFuture};
 use hub_client::{
     Error, ItIsMe, Session,
@@ -12,6 +12,7 @@ use hub_client::{
     protocol::{
         Device, DeviceKind, FromAnywhere, HubKey, LoginFinish, LoginStart, LoginStarted, NewDevice, Problem,
         ProblemCode, SignedIn,
+        ai::{Answer, NewConversation, WaitsFor},
         in_browser::{Approval, AskForApproval},
         notices::{Does, PressNotice},
     },
@@ -302,5 +303,48 @@ async fn a_browser_gets_in_with_approval_on_another_device_and_not_for_long() {
         sqlx::query(sqlx::AssertSqlSafe(change)).execute(&mut vault).await.unwrap();
         assert!(page.me().await.unwrap_err().is_signed_out(), "{passed}");
     }
+    hub.running.stop().await.unwrap();
+}
+
+fn invites_and_hushes(asked: &str) -> &'static str {
+    match asked {
+        _ if asked.contains("Invite my sister") => {
+            r#"call use_sharing {"what":"Inviting your sister's home","action":"homes.invite","input":{"find":[]}}"#
+        }
+        _ if asked.contains("Hush") => {
+            r#"call use_app {"what":"Hiding it","action":"notices.want","input":{"kind":"sign-ins:sign-in","wanted":false}}"#
+        }
+        _ => "All right",
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_assistant_lets_nobody_in_for_somebody_in_a_browser() {
+    let (hub, emil, _) = hub().await;
+    emil.set_from_anywhere(BROWSERS).await.unwrap();
+    let asked = common::model::model(&emil, invites_and_hushes).await;
+    let inside = Page::open(&hub).await.unwrap().sign_in("emil", "correct horse").await;
+    let chat = inside.session.ai().start(&NewConversation::default()).await.unwrap().id;
+    inside.session.ai().say(chat, "Invite my sister").await.unwrap();
+    let call = until("a question", || async {
+        let calls = emil.ai().conversation(chat).await.unwrap().calls;
+        calls.into_iter().find(|call| matches!(call.waits_for, Some(WaitsFor::Approval { .. })))
+    })
+    .await;
+    assert!(
+        matches!(call.waits_for, Some(WaitsFor::Approval { can_always: false, can_repeat: false, .. })),
+        "{call:?}"
+    );
+    let refused = inside.session.ai().answer(call.id, &Answer::AllowOnce).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::NotAllowed);
+    assert!(emil.homes().await.unwrap().invitations.is_empty());
+    emil.ai().answer(call.id, &Answer::AllowOnce).await.unwrap();
+    until("the invitation", || async { emil.homes().await.unwrap().invitations.pop() }).await;
+
+    // Nor does it keep from them who got in.
+    inside.session.ai().say(chat, "Hush").await.unwrap();
+    until("its answer", || async { asked.lock().last().unwrap().contains("Not found").then_some(()) }).await;
+    assert!(emil.notices().await.unwrap().iter().any(|notice| notice.kind == "sign-ins:sign-in"));
+    assert!(emil.notice_kinds().await.unwrap().iter().all(|kind| kind.wanted));
     hub.running.stop().await.unwrap();
 }

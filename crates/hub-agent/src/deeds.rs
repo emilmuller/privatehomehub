@@ -123,6 +123,12 @@ const fn deed(
 }
 
 impl Deed {
+    /// Whether it lets somebody in for good, or a program or another home. A browser is no place to say yes to that.
+    pub fn is_lasting(&self) -> bool {
+        let path = self.path.split('?').next().unwrap_or_default();
+        self.effect == Final && hub_web::is_lasting(self.method, &format!("/v1{path}"))
+    }
+
     /// Everybody at home gets the same answer.
     const fn open(self) -> Self {
         Self { private: false, ..self }
@@ -2204,6 +2210,22 @@ mod tests {
                 assert!(names.contains(&name), "{} does not say that it takes {name}: {names:?}", deed.name);
             }
         }
+    }
+
+    #[test]
+    fn nobody_in_a_browser_lets_somebody_in() {
+        let (lasting, others): (Vec<_>, Vec<_>) = DEEDS
+            .iter()
+            .filter(|deed| hub_web::is_lasting(deed.method, &format!("/v1{}", deed.path)))
+            .partition(|deed| deed.is_lasting());
+        let names = |deeds: Vec<&Deed>| deeds.iter().map(|deed| deed.name).collect::<Vec<_>>();
+        let lasting = names(lasting);
+        for name in ["people.invite", "homes.connect", "apps.change", "hub.switch_from_anywhere"] {
+            assert!(lasting.contains(&name), "{name}");
+        }
+        // They let nobody in. The hub keeps notices about sign-ins from the assistant.
+        let harmless = ["notices.want", "plugins.pause", "connectors.refresh", "homes.show_received"];
+        assert_eq!(names(others), harmless);
     }
 
     #[test]
