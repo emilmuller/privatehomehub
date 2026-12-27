@@ -18,6 +18,7 @@ pub struct Sheet {
     body: String,
     has_title: bool,
     is_turned: bool,
+    is_secret: bool,
 }
 
 /// Something to look at on paper.
@@ -32,7 +33,7 @@ pub struct Picture {
 impl Sheet {
     /// With its title above it.
     pub fn new(title: impl Into<String>, body: String) -> Self {
-        Self { title: title.into(), body, has_title: true, is_turned: false }
+        Self { title: title.into(), body, has_title: true, is_turned: false, is_secret: false }
     }
 
     /// A text that somebody or the AI has written, with everything that Markdown has.
@@ -68,6 +69,51 @@ impl Sheet {
             body += "\" alt=\"\">";
         }
         Self { has_title: false, ..Self::new(title, body) }
+    }
+
+    /// A key or code that somebody keeps on paper, such as `ABCD-EFGH`. Every group gets a place of its own, so that nobody
+    /// loses track while typing it. `about` says what it is for. [`Sheet::table`] and [`Sheet::steps`] add what else to
+    /// know on the day somebody needs it.
+    pub fn secret(title: impl Into<String>, about: &str, secret: &str) -> Self {
+        let mut body = String::new();
+        put(&mut body, "p", "about", about);
+        body += "<div class=\"secret\">";
+        for group in secret.split(|c: char| c == '-' || c.is_whitespace()).filter(|group| !group.is_empty()) {
+            put(&mut body, "span", "group", group);
+        }
+        body += "</div>";
+        Self { is_secret: true, ..Self::new(title, body) }
+    }
+
+    /// Adds names with their values, to be typed exactly as they are.
+    pub fn table<'a>(mut self, heading: &str, rows: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        let _ = write!(self.body, "<h2>{}</h2><table class=\"values\">", escaped(heading));
+        for (name, value) in rows {
+            let _ = write!(self.body, "<tr><th>{}</th><td>{}</td></tr>", escaped(name), escaped(value));
+        }
+        self.body += "</table>";
+        self
+    }
+
+    /// Adds what to do, one after the other.
+    pub fn steps<'a>(mut self, heading: &str, steps: impl IntoIterator<Item = &'a str>) -> Self {
+        let _ = write!(self.body, "<h2>{}</h2><ol>", escaped(heading));
+        for step in steps {
+            let _ = write!(self.body, "<li>{}</li>", escaped(step));
+        }
+        self.body += "</ol>";
+        self
+    }
+
+    /// Adds a line in small letters, such as when it was printed.
+    pub fn note(mut self, words: &str) -> Self {
+        put(&mut self.body, "p", "note", words);
+        self
+    }
+
+    /// The file for the browser must not be there for longer than the browser needs it.
+    pub fn is_secret(&self) -> bool {
+        self.is_secret
     }
 
     /// Wider than high, and all of it on one page, in letters as large as that allows.
@@ -125,7 +171,12 @@ blockquote{margin:0 0 3mm;padding-left:4mm;border-left:.6mm solid #bbb;color:#44
 .box.done{background:#555}s{color:#777}\
 .list h2{border-bottom:.2mm solid #ccc;padding-bottom:1mm}\
 .list .one{display:flex;gap:4mm;margin-bottom:2mm;padding-left:3mm}.list .time{flex:none;width:32mm}\
-.place{color:#555}";
+.place{color:#555}\
+.about{max-width:160mm}.note{margin-top:7mm;font-size:9.5pt;color:#555}\
+.secret,.values td{font-family:'Cascadia Mono',Consolas,'SF Mono',Menlo,'DejaVu Sans Mono',monospace}\
+.secret{display:flex;flex-wrap:wrap;gap:3mm;max-width:173mm;margin:6mm 0}\
+.group{width:22mm;padding:2.5mm 0;text-align:center;font-size:16pt;line-height:1.2;border:.3mm solid #888;border-radius:2mm}\
+.values td{overflow-wrap:anywhere}.values th{font-weight:400;color:#555;white-space:nowrap}";
 
 /// Words as they are, whatever is in them.
 pub fn escaped(words: &str) -> String {
@@ -172,6 +223,19 @@ mod tests {
         assert!(page.contains("<img class=\"whole wide\" src=\"data:image/jpeg;base64,AQID\" alt=\"\">"), "{page}");
         assert!(page.contains("<title>Beach.jpg</title>") && !page.contains("<h1>"), "{page}");
         assert_eq!(page.matches("<img").count(), 2, "{page}");
+    }
+
+    #[test]
+    fn a_secret_is_easy_to_type_from_paper() {
+        let sheet = Sheet::secret("Recovery key", "Opens your backups.", "AB1C-D2EF 0G3H")
+            .table("Backblaze B2", [("Bucket name", "our <home>")])
+            .steps("If the hub breaks", ["Install it again.", "Enter the key."])
+            .note("Printed today.");
+        let page = sheet.page();
+        assert!(sheet.is_secret() && !Sheet::plain("Letter", "Dear Kari").is_secret());
+        assert_eq!(page.matches("<span class=\"group\">").count(), 3, "{page}");
+        assert!(page.contains("<th>Bucket name</th><td>our &lt;home&gt;</td>"), "{page}");
+        assert!(page.contains("<ol><li>Install it again.</li><li>Enter the key.</li></ol>"), "{page}");
     }
 
     #[test]
