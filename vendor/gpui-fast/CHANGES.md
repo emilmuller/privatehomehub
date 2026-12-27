@@ -32,7 +32,7 @@ Something that goes together with a posed element around it doesn't go in its ow
 
 `swells_when_pressed` makes an element a few pixels wider while somebody holds the mouse button on it, as the glass of a button does. It has a hitbox of its own for that, and builds nothing either.
 
-A movement that begins with something new begins once its first picture is there. The clock of all movements goes on by one usual step after a picture that took long, so the second picture doesn't jump. It is in `src/fast/glide_clock.rs`.
+A movement that begins with something new begins once its first picture is there. The clock of all movements goes on by one usual step after a picture that took long, so the second picture doesn't jump. It is in `src/fast/glide_clock.rs`. Springs and animations that run once, without steps or a limit for their pictures, go by it too, in `src/elements/animation.rs`. What works out by itself where something is asks `Window::glided` or `Window::glide_time`.
 
 - `window.rs` keeps the poses of a frame in `Frame::poses`, and looks for what was taken away before it paints and before each deferred draw.
 - `src/fast/hover_look.rs` calls it, because both change the paint operations of a frame and put them back.
