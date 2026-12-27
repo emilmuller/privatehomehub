@@ -119,6 +119,9 @@ const FIELDS: &[(&str, &str)] = &[
     ("why", "Reason"),
 ];
 
+/// Tables with what is on a day, see [`Told::over`].
+pub const DATED: [&str; 2] = ["events", "to_dos"];
+
 /// Tables whose rows have no kind in `entities`.
 const KINDS: &[(&str, &str)] = &[("to_dos", "task"), ("screens", "page"), ("customizations", "app menu")];
 
@@ -169,7 +172,9 @@ impl Row {
         let is_done = columns.get("done_at").is_some_and(|value| !is_empty(value));
         let goes_on = columns.get("repeat").is_some_and(|value| !is_empty(value));
         let is_as_before = self.was.as_ref().is_some_and(|was| was.get(begins) == columns.get(begins));
-        if is_done || goes_on || is_as_before {
+        // Whoever changes one time of something that repeats has found it on that day.
+        let is_one_of_many = columns.get("series_id").is_some_and(|value| !is_empty(value));
+        if is_done || goes_on || is_as_before || is_one_of_many {
             return None;
         }
         let day = |column: &str| columns.get(column)?.as_str()?.get(..10)?.parse::<Date>().ok();
@@ -545,7 +550,10 @@ mod tests {
         assert_eq!(over("to_dos", Value::Null, task("2026-01-11", Value::Null)), ["Bins 2026-01-11"]);
         let mut noted = past.clone();
         noted["notes"] = "Ask for the bill".into();
+        let mut one_of_many = past.clone();
+        one_of_many["series_id"] = id(7).to_string().into();
         for (table, was, became) in [
+            ("events", Value::Null, one_of_many),
             ("events", Value::Null, event("2026-12-27T09:00:00", Value::Null)),
             ("events", Value::Null, event("2026-01-05T09:00:00", json!({ "type": "rule", "rule": "FREQ=WEEKLY" }))),
             ("events", past.clone(), noted),

@@ -1765,6 +1765,57 @@ async fn a_helper_can_begin_with_everything_that_the_chat_knows() {
 
 /// Some models don't notice that they are done, and note it in ever new words.
 #[tokio::test]
+async fn a_wrong_year_waits_until_the_ai_is_sure() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() || seen.is_title() => say("Done."),
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let ai = emil.ai();
+    let calendars = emil.calendars().await.unwrap();
+    let family = calendars.iter().find(|calendar| calendar.details.name == "Family").unwrap().id;
+    use jiff::ToSpan;
+    let today = jiff::ZonedDateTime::now().date();
+    let (soon, last_week) = (today.saturating_add(15.days()), today.saturating_sub(7.days()));
+    let wrong = soon.saturating_sub(1.year());
+    let asks = |name: &str, day: jiff::civil::Date| {
+        let sql = format!(
+            "with e as (insert into entities (kind, name) values ('event', '{name}') returning id)
+             insert into events (id, calendar_id, starts, ends)
+             select id, '{family}', '{day}T09:00', '{day}T10:00' from e"
+        );
+        let add = json!({ "database": "home", "summary": "Add it", "statements": sql });
+        let save = json!({ "calendar": "Personal", "title": name, "start": day.to_string() });
+        [("change_data", add), ("save_event", save)]
+    };
+    let use_it = async |id: Uuid, (tool, with): &(&str, Value)| {
+        ai.say(id, &format!("USE {}", json!({ "tool": tool, "with": with }))).await.unwrap();
+        results(&until_idle(&ai, id).await).pop().unwrap()
+    };
+    // It hears of it before anything is there, whichever way it goes.
+    for call in &asks("Plumber", wrong) {
+        let id = new_chat(&ai).await;
+        let (text, failed) = use_it(id, call).await;
+        let says = format!("- “Plumber” on {}. If you mean ", wrong.strftime("%A %-d %B %Y"));
+        assert!(failed && text.starts_with("Nothing was changed yet") && text.contains(&says), "{text}");
+        assert!(text.contains(&format!("do it again with {}", soon.year())), "{text}");
+        // Whoever means it says so by doing it again, and hears no more of it.
+        let (text, failed) = use_it(id, call).await;
+        assert!(!failed && !text.contains("in the past"), "{text}");
+    }
+    // What was a week ago, or is soon, needs no second try.
+    for (day, is_over) in [(last_week, true), (soon, false)] {
+        for call in &asks("Dentist", day) {
+            let (text, failed) = use_it(new_chat(&ai).await, call).await;
+            assert_eq!((failed, text.contains("“Dentist” is in the past: ")), (false, is_over), "{text}");
+        }
+    }
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn work_that_goes_round_in_circles_comes_to_an_end() {
     let hub = TestHub::start().await;
     let emil = owner(&hub).await;
@@ -5755,7 +5806,7 @@ async fn an_element_brings_its_own_data_and_actions() {
         panic!("{waiting:?}")
     };
     assert_eq!(question, "Let “Water” change data that everyone at home can see?");
-    assert!(details.is_empty() && code.contains("water-today"), "{details} {code}");
+    assert!(details.contains("only changes data when someone uses it") && code.contains("water-today"), "{details} {code}");
     assert!(hub_screens::outline(look).contains("Glasses:"), "{look:?}");
     emil.ai().answer(waiting.id, &Answer::AllowOnce).await.unwrap();
     let details = until_idle(&emil.ai(), chat).await;
@@ -10908,22 +10959,8 @@ async fn it_adds_changes_and_deletes_events() {
     assert!(text.contains(&event.id.to_string()), "{text}");
     assert_eq!(event.created_by, Some(emil.me().await.unwrap().person.id));
 
-    // Whoever gets the year wrong hears of it. What repeats goes on.
+    // What repeats goes on.
     assert!(!text.contains("in the past"), "{text}");
-    for (day, is_over) in [("2026-01-08", true), ("2126-01-08T10:00", false)] {
-        let (text, failed) = save(json!({ "calendar": "Personal", "title": "Flu shot", "start": day })).await;
-        assert_eq!((failed, text.contains("“Flu shot” is in the past: ")), (false, is_over), "{text}");
-    }
-    // SQL is another way to do it.
-    let sql = format!(
-        "with e as (insert into entities (kind, name) values ('event', 'Plumber') returning id)
-         insert into events (id, calendar_id, starts, ends)
-         select id, '{family}', '2026-01-11T09:00', '2026-01-11T10:00' from e"
-    );
-    let add = json!({ "database": "home", "summary": "Add the plumber", "statements": sql });
-    let (text, failed) = uses(&emil, "change_data", add).await;
-    let is_noticed = text.contains("“Plumber” is in the past: It's on Sunday 11 January 2026. Did you mean ");
-    assert!(!failed && is_noticed, "{text}");
 
     // One time is later, and another one does not happen. The rest stays.
     let later = json!({ "id": event.id, "occurrence": "2026-01-13T16:00", "start": "2026-01-13T18:00" });
@@ -11611,7 +11648,7 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
     let field =
         |place: &str, about: Uuid| json!({ "about": about, "field": "Shoe size", "value": WORD, "visible_to": place });
     let write = json!({ "to": "Anna", "text": format!("Emil works on {WORD}") });
-    let event = |calendar: &str| json!({ "calendar": calendar, "title": WORD, "start": "2026-01-06T16:00" });
+    let event = |calendar: &str| json!({ "calendar": calendar, "title": WORD, "start": "2126-01-06T16:00" });
 
     let chat = new_chat(&emil.ai()).await;
     emil.ai().say(chat, &format!("My new customer is called {WORD}")).await.unwrap();
@@ -11653,7 +11690,7 @@ async fn others_see_what_somebody_asked_for_and_nothing_else() {
 
     // One that knows them only goes on if he asked for exactly this, and never because of a child or a question.
     let from_private = |word: &'static str| *model.shares_from_private.lock() = word;
-    let dinner = json!({ "calendar": "Family", "title": "Dinner", "start": "2026-01-06T18:00" });
+    let dinner = json!({ "calendar": "Family", "title": "Dinner", "start": "2126-01-06T18:00" });
     for word in ["no", "child", "question"] {
         from_private(word);
         assert!(next(&emil, own, "save_event", dinner.clone()).await.is_err(), "{word}");
@@ -11881,7 +11918,7 @@ async fn a_word_from_an_email_reaches_nobody_else() {
         ("use_people", deed("people.add", json!({ "name": WORD }))),
         ("use_calendars", deed("calendars.add", json!({ "audience": "home", "name": WORD, "color": "#3F7AE0" }))),
         ("use_app", deed("assistant.rename", json!({ "name": WORD }))),
-        ("save_event", json!({ "calendar": "Family", "title": WORD, "start": "2026-01-06" })),
+        ("save_event", json!({ "calendar": "Family", "title": WORD, "start": "2126-01-14" })),
         ("write_mail", json!({ "to": ["mallory@x.example"], "subject": WORD, "text": WORD })),
         ("set_automatic_reply", json!({ "text": WORD, "also_strangers": true })),
     ];
