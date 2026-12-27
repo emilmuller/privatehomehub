@@ -3,3 +3,4 @@
 17:14:51 the desktop
 17:18:46 did 11-start.ps1: 0 after 232 s
 17:20:22 did 12-emma.ps1: 0 after 90 s
+17:21:08 did 13-parent.ps1: 0 after 44 s
