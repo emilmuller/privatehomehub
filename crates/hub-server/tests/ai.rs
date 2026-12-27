@@ -2179,7 +2179,9 @@ async fn it_suggests_something_that_nobody_asked_for() {
              select id, '{calendar}', current_date + 90, current_date + 90, '{notes}', {repeat} from e;"
         )
     };
-    let trip = event("Trip to Thailand", "They want six months on the passport", "null");
+    let vaccination = jiff::ZonedDateTime::now().date().checked_add(jiff::Span::new().days(95)).unwrap();
+    let notes = format!("They want six months on the passport, and a second vaccination on {vaccination}");
+    let trip = event("Trip to Thailand", &notes, "null");
     let training = event("Training", "", r#"'{"type":"rule","rule":"FREQ=WEEKLY"}'"#);
     let passport = "create table passports (id uuid primary key references entities, runs_out date, issued date);
         with p as (insert into entities (kind, name) values ('passport', 'Passport of Leo') returning id)
@@ -2211,6 +2213,9 @@ async fn it_suggests_something_that_nobody_asked_for() {
     assert!(!after.contains("Training"), "{after}");
     assert!(dates.contains("runs out: “Passport of Leo” (passport)") && !dates.contains("Thailand"), "{dates}");
     assert_eq!(dates.matches("“").count(), 1, "{dates}");
+    let named = part("## Texts that name days without anything in the calendar");
+    assert!(named.contains(&format!("{vaccination}: nothing in the calendar")), "{named}");
+    assert_eq!(named.matches("“").count(), 1, "{named}");
     // Until somebody says yes, it can change nothing.
     let offered = |request: &Value| -> Vec<String> {
         request["tools"]

@@ -50,6 +50,7 @@ mod lookback;
 mod mcp;
 mod minutes;
 mod moving;
+mod named_days;
 mod notes;
 mod on_the_hub;
 mod own;
