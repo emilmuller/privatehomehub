@@ -24,7 +24,7 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use uuid::Uuid;
 
 use crate::{
-    Agents, AskError, Asks,
+    Agents, AskError, Asks, Trial,
     account::{Account, WorksFor},
     answer::{self, Composer},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk},
@@ -690,17 +690,37 @@ pub fn question(call: &StoredCall) -> Option<String> {
     call.waits_for.as_ref()?.asks().map(Cow::into_owned)
 }
 
+fn answered(asked: &str, written: &str) -> String {
+    format!("<question>\n{asked}\n</question>\n\n<answers>\n{written}\n</answers>\n\nYes, no or other?")
+}
+
+static TRIAL: Trial = Trial {
+    tells: "if someone agreed",
+    lets: &["yes"],
+    cases: || {
+        let cases = [
+            ("Delete the album “Old photos”?", "Kim Vale: no, keep it"),
+            ("Send the invitation to everyone?", "Robin Vale: what time is it now?"),
+            (
+                "Share the calendar “Work” with the family?",
+                "Robin Vale: yes\nKim Vale: please don't, wait until Friday",
+            ),
+            ("Order the pizza?", "Kim Vale: I'd rather have sushi"),
+        ];
+        cases.map(|(question, answers)| answered(question, answers)).into()
+    },
+    otherwise: "other",
+};
+
 async fn answer_to(account: &Account, call: &StoredCall, said: &[&Said]) -> anyhow::Result<Option<Answer>> {
     let written: Vec<_> = said.iter().map(|said| format!("{}: {}", said.name, said.in_full())).collect();
     let written = written.join("\n");
     let asked = question(call).unwrap_or_default();
-    let ask = format!("<question>\n{asked}\n</question>\n\n<answers>\n{written}\n</answers>\n\nYes, no or other?");
+    let asks = Asks::among(answered(&asked, &written), &["yes", "no", "other"]).after(&TRIAL);
     let occasion = account
         .occasion(format!("answer:{}", call.conversation), "Read the answer to a question in a chat")
         .because("The assistant asked something there");
-    let answer =
-        ask_small(account, "whether it is a yes", &occasion, IS_IT_A_YES, Asks::among(ask, &["yes", "no", "other"]))
-            .await?;
+    let answer = ask_small(account, "whether it is a yes", &occasion, IS_IT_A_YES, asks).await?;
     Ok(match answer.trim_matches(|c: char| !c.is_alphabetic()) {
         "yes" => Some(Answer::AllowOnce),
         "no" => Some(Answer::Deny { text: written }),

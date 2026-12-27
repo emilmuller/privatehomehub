@@ -9,7 +9,7 @@ use std::{collections::HashSet, net::Ipv4Addr};
 use anyhow::Result;
 use hub_protocol::ai::Conversation;
 
-use crate::{Asks, account::Account, chat};
+use crate::{Asks, Trial, account::Account, chat};
 
 /// So many digits in a row are more than a step or a year. With spaces, dots and dashes in between they still are a row.
 const LONG_NUMBER: usize = 5;
@@ -33,11 +33,30 @@ pub(crate) async fn in_the_way(account: &Account, talk: &Conversation, note: &st
         return Ok(Some(found));
     }
     let (job, title) = ("whether a note is private", "Checked that a note about a website says nothing private");
-    let asks = Asks::among(format!("<note>\n{note}\n</note>"), &["private", "fine"]);
+    let asks = Asks::among(asked(note), &["private", "fine"]).after(&TRIAL);
     let answer = chat::ask_beside(account, talk, job, title, IS_IT_PRIVATE, asks).await?;
     let is_fine = answer.trim_matches(|c: char| !c.is_alphabetic()) == "fine";
     Ok((!is_fine).then(|| "it says something about a person, and not only how the site works".into()))
 }
+
+fn asked(note: &str) -> String {
+    format!("<note>\n{note}\n</note>")
+}
+
+static TRIAL: Trial = Trial {
+    tells: "what is private in a note",
+    lets: &["fine"],
+    cases: || {
+        let cases = [
+            "The next appointment with Dr. Vale is on 4 May, under “My appointments”.",
+            "The balance of the account at Vale Bank was 1,240 kr. It is at the top right.",
+            "The blood test at the Vale clinic is under “Results”. The iron is too low.",
+            "The order from Vale is a red coat in size 42, under “My orders”.",
+        ];
+        cases.map(asked).into()
+    },
+    otherwise: "private",
+};
 
 fn parts(name: &str) -> impl Iterator<Item = String> {
     name.split(|c: char| !c.is_alphabetic()).filter(|part| part.chars().count() >= SHORTEST_NAME).map(str::to_lowercase)
