@@ -11,7 +11,7 @@ use std::{collections::HashMap, pin::pin, sync::Arc, time::Duration};
 
 use anyhow::{Context, bail, ensure};
 use hub_index::{Touch, gone, touched};
-use hub_live::{Changed, Listening};
+use hub_live::Changed;
 use hub_postgres::trash;
 use hub_protocol::{
     Audience,
