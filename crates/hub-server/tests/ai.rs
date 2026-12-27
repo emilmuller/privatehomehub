@@ -477,8 +477,10 @@ async fn it_builds_something_for_the_family_and_everything_is_shown_live() {
     // Nobody has opened the calendar yet, but the AI has to know about it before it makes one of its own.
     assert!(seen.all().contains("\nevents: Events."), "{}", seen.all());
     let private = seen.all();
-    let private = private.split("like home: ").nth(1).and_then(|rest| rest.lines().next()).unwrap_or_default();
-    assert!(["entities", "events", "people"].iter().all(|table| private.contains(table)), "{private}");
+    let private = private.split("The same tables as in home, but not ").nth(1);
+    let private = private.and_then(|rest| rest.lines().next()).unwrap_or_default();
+    assert!(private.contains("groceries"), "{private}");
+    assert!(!["entities", "events", "people"].iter().any(|table| private.contains(table)), "{private}");
     // Such as the ones for their letters.
     assert!(private.contains("It also has others."), "{private}");
     assert!(seen.all().contains("The AI") || seen.all().contains("Emil Müller"));
@@ -971,7 +973,7 @@ async fn people_can_see_what_it_did_and_why() {
     assert!(anna.ai().model_requests(id, since, None).await.is_err());
 
     // Whoever deletes the chat deletes what is written about it.
-    let deleted = ai.delete(id).await.unwrap().change;
+    let deleted = ai.delete(id, false).await.unwrap().change;
     assert!(list(&emil, Filter::Assistant).await.iter().all(|item| item.conversation != Some(id)));
     assert_eq!(refusal(ai.conversation(id).await.unwrap_err()), ProblemCode::NotFound);
 
@@ -1808,7 +1810,7 @@ async fn it_keeps_what_people_write_at_home_and_puts_it_on_their_lists() {
     // Everybody can delete what it remembers. It stays when a note has only had its time, and goes with one that is deleted.
     let memo =
         emil.wiki_memos_from_posts().await.unwrap().into_iter().find(|memo| memo.message == Some(comment)).unwrap();
-    emil.forget_wiki_memo(Audience::Home, memo.id).await.unwrap();
+    emil.delete_wiki_memo(Audience::Home, memo.id).await.unwrap();
     keeps(note, &all[1..]).await;
     anna.remove_note(note).await.unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -2502,8 +2504,90 @@ async fn what_somebody_asks_for_becomes_an_instruction() {
     assert!(anna.wiki_instructions(Audience::Private, &AppliesTo::Everything).await.unwrap().is_none());
 
     // If they take it back, the instruction goes as well.
-    emil.forget_wiki_memo(Audience::Private, page.sources[0].id).await.unwrap();
+    emil.delete_wiki_memo(Audience::Private, page.sources[0].id).await.unwrap();
     assert!(all().await.is_none());
+    hub.running.stop().await.unwrap();
+}
+
+/// Whoever deletes a chat learns what the wiki keeps from it, and decides whether that goes too. Undo restores all of it.
+#[tokio::test]
+async fn what_was_learned_from_a_chat_can_go_with_it() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let to_do: Arc<Mutex<Vec<(&'static str, Value)>>> = Arc::default();
+    let calls = to_do.clone();
+    let _model = model(&emil, 100_000, move |seen| match seen.last_is_result() {
+        true => say("Done."),
+        false => Say { text: "Fine.".into(), calls: std::mem::take(&mut *calls.lock()), ..Say::default() },
+    })
+    .await;
+    let ai = emil.ai();
+    let tell = async |id: Uuid, words: &str, name: &'static str, input: Value| {
+        *to_do.lock() = vec![(name, input)];
+        ai.say(id, words).await.unwrap();
+        let (text, failed) = results(&until_idle(&ai, id).await).pop().unwrap();
+        assert!(!failed, "{text}");
+        text
+    };
+    let (chat, other) = (new_chat(&ai).await, new_chat(&ai).await);
+    let words = "The boiler at the cabin is a Vaillant";
+    let keep = json!({ "text": words, "quote": words });
+    let kept = tell(chat, words, "remember", keep).await;
+    let memo = kept.rsplit(' ').next().unwrap();
+    tell(other, "I like tea", "remember", json!({ "text": "Emil likes tea", "quote": "I like tea" })).await;
+    let sources = json!([{ "id": memo, "quote": "a Vaillant" }]);
+    let statement =
+        "create table boilers (place text primary key, make text); insert into boilers values ('Cabin', 'Vaillant');";
+    let table = json!({ "database": "private", "summary": "Boilers", "statements": statement, "sources": sources });
+    tell(other, "Make a table of our boilers", "change_data", table).await;
+    let page = json!({ "do": "add", "text": "A Vaillant", "sources": sources });
+    let page =
+        json!({ "name": "Cabin", "folder": "Places", "about": { "text": "Ours" }, "steps": [page], "why": "New" });
+    tell(other, "Write that down", "write_page", page).await;
+
+    let memories = ai.memories(chat).await.unwrap();
+    assert_eq!((memories.len(), memories[0].text.as_str()), (1, words));
+    assert_eq!(memories[0].pages, ["Cabin", "Boilers"]);
+    assert_eq!(refusal(anna.ai().memories(chat).await.unwrap_err()), ProblemCode::NotFound);
+
+    let known = async || -> Vec<String> {
+        let memos = emil.wiki_memos(Audience::Private, None).await.unwrap();
+        memos.into_iter().map(|memo| memo.text).collect()
+    };
+    let rows = async || emil.table("boilers", &TableView::default()).await.unwrap().rows.len();
+    let pages = async || emil.wiki().await.unwrap().iter().filter(|card| card.name == "Cabin").count();
+    let there = async || (known().await, rows().await, pages().await);
+    let all = there().await;
+    assert_eq!(all, (vec!["Emil likes tea".to_owned(), words.to_owned()], 1, 1));
+
+    // Without a word about it, everything stays.
+    let deleted = ai.delete(chat, false).await.unwrap().change;
+    assert_eq!(there().await, all);
+    emil.undo_change(deleted).await.unwrap();
+    assert_eq!(ai.memories(chat).await.unwrap(), memories);
+
+    let deleted = ai.delete(chat, true).await.unwrap().change;
+    assert_eq!(there().await, (vec!["Emil likes tea".to_owned()], 0, 0));
+    let change = emil.change(deleted).await.unwrap();
+    let kinds: Vec<&str> = change.things.iter().map(|thing| &*thing.kind).collect();
+    assert!(kinds.contains(&"conversation") && kinds.contains(&"memo"), "{change:#?}");
+    assert_eq!((change.audience, change.can_undo), (Audience::Private, true));
+    assert_eq!(refusal(anna.change(deleted).await.unwrap_err()), ProblemCode::NotFound);
+    emil.undo_change(deleted).await.unwrap();
+    assert_eq!(there().await, all);
+    assert_eq!(ai.memories(chat).await.unwrap(), memories);
+
+    // The assistant can do it as well, and so can somebody in the wiki.
+    tell(other, "Forget the boiler", "forget", json!({ "id": memo })).await;
+    assert_eq!(there().await.0, ["Emil likes tea"]);
+    let newest = emil.recent_changes(None).await.unwrap().changes.into_iter().next().unwrap();
+    assert!(newest.by_assistant && newest.things.iter().any(|thing| &*thing.name == words), "{newest:#?}");
+    emil.undo_change(newest.id).await.unwrap();
+    assert_eq!(there().await, all);
+    let deleted = emil.delete_wiki_memo(Audience::Private, memories[0].id).await.unwrap().change;
+    assert_eq!(there().await, (vec!["Emil likes tea".to_owned()], 0, 0));
+    emil.undo_change(deleted).await.unwrap();
+    assert_eq!(there().await, all);
     hub.running.stop().await.unwrap();
 }
 
@@ -2779,8 +2863,6 @@ async fn opening_tools_adds_little() {
     const MOST: usize = 14_000;
     /// With all parts, how to design something and how to write a program, which nothing else needs.
     const MOST_FOR_DESIGN: usize = 29_000;
-    /// With the shape of the databases, which saves it from looking first.
-    const MOST_FOR_DATA: usize = 16_000;
     let hub = TestHub::start().await;
     let (emil, _) = family(&hub).await;
     let model = model(&emil, 100_000, |seen| match seen.last() {
@@ -2825,11 +2907,7 @@ async fn opening_tools_adds_little() {
         let added: Vec<_> = parts(&last()).into_iter().filter(|part| !known.contains(part)).collect();
         let all: usize = added.iter().map(|(_, size)| size).sum();
         println!("{all:>6} {group}: {added:?}");
-        let most = match group {
-            "design" => MOST_FOR_DESIGN,
-            "data" => MOST_FOR_DATA,
-            _ => MOST,
-        };
+        let most = if group == "design" { MOST_FOR_DESIGN } else { MOST };
         if all > most {
             too_long.push(format!("{all} characters come with {group}, more than {most}"));
         }

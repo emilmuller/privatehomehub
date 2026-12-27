@@ -75,6 +75,7 @@ GET /mail/subscriptions
 # With the tool open
 GET /ai/conversations
 GET /ai/conversations/{id}
+GET /ai/conversations/{id}/memories
 GET /ai/projects
 GET /ai/projects/{id}/things
 GET /ai/schedules

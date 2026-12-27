@@ -93,11 +93,18 @@ async fn every_value_says_where_it_is_from() {
     write(&home, &assistant, both, std::slice::from_ref(&memo)).await;
     let tables = home.tables_resting_on(&[memo.source, bill.source]).await.unwrap();
     assert_eq!(tables.iter().map(|(_, table)| table.as_str()).collect::<Vec<_>>(), ["services", "services"]);
+    let who = async || common::all(&home, "select id, who from services order by id").await;
+    let (with, without) = (who().await, [r#"{"id": 1, "who": null}"#, r#"{"id": 2, "who": null}"#]);
+    // Whoever deletes the source can still undo that, and then everything is from there again.
+    let deletes = Doer::new(Some(anna), false);
+    deletes.does(home.delete_known_from(memo.source)).await.unwrap();
+    assert_eq!(who().await, without);
+    assert_eq!(deletes.does(home.undo_deed(deletes.deed)).await.unwrap(), Some(0));
+    assert_eq!((with.len(), who().await), (3, with));
+    assert_eq!(origins(&home, "services", 3).await[0].rests_on, Some(memo.clone()));
+
     home.let_go_of(memo.source).await.unwrap();
-    assert_eq!(
-        common::all(&home, "select id, who from services").await,
-        [r#"{"id": 1, "who": null}"#, r#"{"id": 2, "who": null}"#]
-    );
+    assert_eq!(who().await, without);
     assert_eq!(home.tables_resting_on(&[memo.source]).await.unwrap(), []);
     let words = common::all(&home, "select became from hub.changes where became ->> 'id' = '3'").await;
     assert!(words.is_empty(), "{words:?}");

@@ -190,6 +190,8 @@ pub(crate) struct Source {
     pub private: bool,
     pub outside: bool,
     pub added_at: SqlTimestamp,
+    /// Somebody deleted it, and can still restore it. Until then, nobody sees what rests on it.
+    pub is_deleted: bool,
     /// The version of the page with which somebody wrote it there.
     pub came_with: Option<i32>,
 }
@@ -203,6 +205,7 @@ pub(crate) const LINE: &str = "id, page, number, place, about, text, gap, by_per
                                 from line_sources where line = lines.id) as cites";
 pub(crate) const SOURCE: &str = "id, kind, part, thing, address, title, text, quote, said_by, said_by_name, \
                                  said_at, talk, message, said_in, private, outside, added_at, \
+                                 deleted_at is not null as is_deleted, \
                                  (select min(version) from edit_sources
                                   where source = sources.id and sources.kind = 'hand') as came_with";
 
@@ -335,7 +338,9 @@ impl Wiki {
         };
         let is_there = |source: &Uuid| {
             sources.get(source).is_some_and(|source| {
-                source.key().is_none_or(|key| there.contains(&key)) && (sight == Sight::All || !source.private)
+                !source.is_deleted
+                    && source.key().is_none_or(|key| there.contains(&key))
+                    && (sight == Sight::All || !source.private)
             })
         };
         lines.retain(|line| line.cites.iter().all(|cite| is_there(&cite.source)));

@@ -353,10 +353,13 @@ pub fn memory(memo: &WikiMemo, now: &ZonedDateTime, region: &Region) -> String {
     if memo.private {
         about.push("Not used in shared chats".into());
     }
-    if !memo.pages.is_empty() {
-        about.push(format!("Used in {}", memo.pages.join(", ")));
-    }
+    about.extend(used_in(memo));
     capital(&about.join(" · "))
+}
+
+/// The pages and tables that rest on it.
+pub fn used_in(memo: &WikiMemo) -> Option<String> {
+    (!memo.pages.is_empty()).then(|| format!("Used in {}", memo.pages.join(", ")))
 }
 
 /// The words that it was taken from, if they are others.

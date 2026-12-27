@@ -37,7 +37,8 @@ Release notes that the app shows for a new version, newest first. Every version 
 - Ask the assistant how to do something in the app, or why your hub did something. It looks it up in the source code of your version instead of guessing, and tells you where to find it. It also checks there whether the app has a feature before it adds a feature request.
 - Word and PowerPoint files from before 2007 and RTF files can be searched, and the assistant can read them.
 - One list of everything you've told the assistant, under Instructions in the wiki. If an instruction needs a scheduled task or a mail rule, it's set up automatically and shown below the instruction. Delete one, and the other is deleted too. You can undo that in Activity.
-- Restore what you deleted: files, photos, albums, and labels, rules and templates in Mail are now in Activity too, with Undo for 30 days. If other homes could see it, they can see it again. For something shared, everyone who could see it sees who deleted it.
+- Restore what you deleted: files, photos, albums, documents, memories, and labels, rules and templates in Mail are now in Activity too, with Undo for 30 days. If other homes could see it, they can see it again. For something shared, everyone who could see it sees who deleted it.
+- When you delete a chat with the assistant, you see what it remembers from that chat and can delete that too.
 - If the assistant wants to make a new table for everyone at home, it says what the table is for and shows what will be in it before you allow it.
 - Export has more: scheduled tasks, the files of skills, and your labels, rules and templates for email are in it now, and another hub can import them. Imported tasks are paused until you turn them on.
 - Your own relay: remote access no longer has to depend on free public relays, which are meant for testing. Settings > Your home shows how to turn a small rented server into a relay that only your home can use.

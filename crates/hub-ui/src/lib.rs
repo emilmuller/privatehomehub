@@ -226,7 +226,7 @@ pub use taskbar::{
     set_taskbar_group, set_taskbar_marks, set_taskbar_tasks,
 };
 pub use taskbar_field::{FieldDeed, FieldLook, TaskbarField};
-pub use tick::Tick;
+pub use tick::{CheckBox, Tick};
 pub use tools::Tools;
 pub use travel::{Travels, travels};
 pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};

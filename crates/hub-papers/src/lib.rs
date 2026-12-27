@@ -576,9 +576,9 @@ impl Papers {
         Ok(())
     }
 
-    /// Forgets a paper and puts its originals in the trash, unless they are kept somewhere else or shared. What was added
-    /// because of it stays.
-    pub async fn remove(&self, reader: Reader, paper: Uuid) -> Result<()> {
+    /// Deletes a paper and puts its originals in the trash, unless they are kept somewhere else or shared. What was added
+    /// because of it stays. All of that is one change, and undoing it restores the paper.
+    pub async fn delete(&self, reader: Reader, paper: Uuid) -> Result<()> {
         let store = self.store(reader).await?;
         let row = store.paper(paper).await?.ok_or(PapersError::NotFound)?;
         let place = self.place(reader).await?;
@@ -586,13 +586,13 @@ impl Papers {
         for id in &row.files {
             match self.0.files.file(&me, *id).await {
                 Ok(file) if file.space == place.space && file.parent == place.parent => {
-                    self.0.files.move_to_trash(&me, *id, None, false).await?;
+                    self.0.files.move_to_trash_with_it(&me, *id).await?;
                 }
                 Ok(_) | Err(FilesError::NotFound) => {}
                 Err(error) => return Err(error.into()),
             }
         }
-        store.remove(paper).await?;
+        store.delete(paper).await?;
         Ok(self.0.to_dos.lose_source(reader.asking(), &Thing::new(ThingKind::Paper, paper)).await?)
     }
 }

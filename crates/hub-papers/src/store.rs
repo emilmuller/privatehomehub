@@ -1,6 +1,6 @@
 //! Papers in the private database of one person.
 
-use hub_home::{Home, HomeConnection, Tables};
+use hub_home::{Home, HomeConnection, Tables, keep_all};
 use hub_protocol::{
     notices::Thing,
     papers::{PaperState, ProposalState, Suggested},
@@ -302,8 +302,11 @@ impl Store {
         Ok(())
     }
 
-    pub async fn remove(&self, paper: Uuid) -> Result<()> {
-        sqlx::query("delete from papers where id = $1").bind(paper).execute(&mut *self.connection().await?).await?;
-        Ok(())
+    pub async fn delete(&self, paper: Uuid) -> Result<()> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        keep_all(&mut tx).await?;
+        sqlx::query("delete from papers where id = $1").bind(paper).execute(&mut *tx).await?;
+        Ok(tx.commit().await?)
     }
 }
