@@ -96,7 +96,8 @@ fn question(call: &Call) -> (&str, &str) {
 
 fn script(last: &str) -> &'static str {
     match () {
-        () if last.contains("Have they asked for it?") => "no",
+        () if last.contains("Have they asked for this?") => "no",
+        () if last.contains("would rather tell themselves or keep to themselves?") => "yes",
         () if last.contains("Open the notebook") => r#"call open_tools {"groups":["Notebook"]}"#,
         () if last.contains("What do I have to do?") => "call Notebook__read_notes {}",
         () if last.contains("Note that the door is broken") => {

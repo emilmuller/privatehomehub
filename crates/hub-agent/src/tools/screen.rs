@@ -291,7 +291,8 @@ impl Job for SaveScreen {
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         let details = [input.about.as_deref(), Some(&input.why)].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
-        let exactly = Exactly { details, code: input.code.clone().unwrap_or_else(|| new_parts(&input.edits)) };
+        let code = input.code.clone().unwrap_or_else(|| new_parts(&input.edits));
+        let exactly = Exactly { details, code, ..Exactly::default() };
         let spot = input.place.find(&work.account).await?;
         sharing(work, &[spot], |who| format!("Add the page “{}” for {who}?", input.name), exactly).await
     }

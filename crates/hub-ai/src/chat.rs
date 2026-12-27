@@ -318,6 +318,9 @@ fn body(model: &Model, request: &Request<'_>, wants: Wants) -> Value {
     } else if let Some(effort) = wants.effort(model) {
         body["reasoning_effort"] = effort.into();
     }
+    if request.without_chance && !wants.chance && model.is_at_home() {
+        body["temperature"] = 0.into();
+    }
     body
 }
 
@@ -687,8 +690,8 @@ mod tests {
     }
 
     #[test]
-    fn only_models_at_home_are_told_not_to_think() {
-        let sent = |address: &str, without_thinking| {
+    fn only_models_at_home_are_told_not_to_think_and_to_leave_nothing_to_chance() {
+        let sent = |address: &str, is_small, wants| {
             let base_url = Some(address.to_owned());
             let model = Model {
                 endpoint: Endpoint {
@@ -705,12 +708,16 @@ mod tests {
                 web_search: false,
                 price: None,
             };
-            body(&model, &Request { without_thinking, ..Request::default() }, Wants::default())["reasoning_effort"]
-                .clone()
+            let request = Request { without_thinking: is_small, without_chance: is_small, ..Request::default() };
+            let body = body(&model, &request, wants);
+            (body["reasoning_effort"].clone(), body.get("temperature").cloned())
         };
         let (home, outside) = ("http://127.0.0.1:8080/v1", "https://models.example/v1");
-        assert_eq!(sent(home, true), "none");
-        assert_eq!(sent(home, false), "low");
-        assert_eq!(sent(outside, true), "low");
+        let usual = Wants::default();
+        assert_eq!(sent(home, true, usual), ("none".into(), Some(0.into())));
+        assert_eq!(sent(home, false, usual), ("low".into(), None));
+        assert_eq!(sent(outside, true, usual), ("low".into(), None));
+        // A service at home can pass it on to a provider that refuses it.
+        assert_eq!(sent(home, true, Wants { chance: true, ..usual }), ("none".into(), None));
     }
 }

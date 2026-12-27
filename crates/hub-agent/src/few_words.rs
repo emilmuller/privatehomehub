@@ -11,10 +11,10 @@ use crate::{AskError, Shared, journal::Occasion, standins::Candidate};
 
 /// What a model is asked.
 pub(crate) struct Asks {
-    question: Message,
+    pub question: Message,
     /// The only words that are an answer. Any will do if there are none.
-    among: &'static [&'static str],
-    trial: Option<&'static Trial>,
+    pub among: &'static [&'static str],
+    pub trial: Option<&'static Trial>,
 }
 
 /// Some answers let something happen that nobody is asked about, such as sharing what someone said. Very small models say
@@ -52,6 +52,23 @@ impl Asks {
     pub fn after(self, trial: &'static Trial) -> Self {
         Self { trial: Some(trial), ..self }
     }
+
+    /// How all of them are asked. A model at home answers at once instead of thinking for minutes, and always decides the
+    /// same way.
+    pub fn request<'a>(&self) -> Request<'a> {
+        let without_chance = !self.among.is_empty();
+        Request { max_output: Some(6000), without_thinking: true, without_chance, ..Request::default() }
+    }
+
+    /// Which of the words an answer is.
+    pub fn word(&self, answer: &str) -> Option<&'static str> {
+        the_word(answer, self.among)
+    }
+
+    /// For a model that has made up its mind and only not said it in the way that it should.
+    pub fn again(&self) -> Message {
+        Message::user(format!("Say that with one of these words and nothing else: {}", self.among.join(", ")))
+    }
 }
 
 impl From<Message> for Asks {
@@ -75,7 +92,7 @@ struct About<'a> {
 }
 
 impl Shared {
-    /// One short answer. A model at home gives it at once instead of thinking for minutes. Small ones decide worse if they
+    /// One short answer. Small models decide worse if they
     /// have to give a reason first. An answer that finds no end is none, and that must never pass for “no” or for “nothing”.
     pub(crate) async fn few_words(
         &self,
@@ -85,11 +102,11 @@ impl Shared {
         system: &str,
         asks: impl Into<Asks>,
     ) -> Result<String, AskError> {
-        let Asks { question, among, trial } = asks.into();
+        let asks = asks.into();
         let about = About { job, occasion, system };
-        let (answer, who) = self.one_answer(line, about, question, among).await?;
-        match trial {
-            Some(trial) if trial.lets.contains(&&*answer) && !self.passes(&who, about, among, trial).await? => {
+        let (answer, who) = self.one_answer(line, about, &asks).await?;
+        match asks.trial {
+            Some(trial) if trial.lets.contains(&&*answer) && !self.passes(&who, about, asks.among, trial).await? => {
                 Ok(trial.otherwise.into())
             }
             _ => Ok(answer),
@@ -101,34 +118,30 @@ impl Shared {
         &self,
         line: &[Candidate],
         about: About<'_>,
-        question: Message,
-        among: &[&'static str],
+        asks: &Asks,
     ) -> Result<(String, Candidate), AskError> {
-        let (reply, who) = self.one_reply(line, about, std::slice::from_ref(&question)).await?;
+        let (reply, who) = self.one_reply(line, about, asks, std::slice::from_ref(&asks.question)).await?;
         let answer = reply.text().trim().to_owned();
-        if among.is_empty() {
+        if asks.among.is_empty() {
             return Ok((answer, who));
         }
-        if let Some(word) = the_word(&answer, among) {
+        if let Some(word) = asks.word(&answer) {
             return Ok((word.into(), who));
         }
-        // It has made up its mind and only not said it in the way that it should.
-        let again = Message::user(format!("Say that with one of these words and nothing else: {}", among.join(", ")));
-        let messages = [question, Message::Assistant(reply), again];
-        let (reply, who) = self.one_reply(line, about, &messages).await?;
+        let messages = [asks.question.clone(), Message::Assistant(reply), asks.again()];
+        let (reply, who) = self.one_reply(line, about, asks, &messages).await?;
         let answer = reply.text();
-        Ok((the_word(&answer, among).map_or(answer, str::to_owned), who))
+        Ok((asks.word(&answer).map_or(answer, str::to_owned), who))
     }
 
     async fn one_reply(
         &self,
         line: &[Candidate],
         About { job, occasion, system }: About<'_>,
+        asks: &Asks,
         messages: &[Message],
     ) -> Result<(Reply, Candidate), AskError> {
-        const MOST: u32 = 6000;
-        let request =
-            Request { system, messages, job, max_output: Some(MOST), without_thinking: true, ..Request::default() };
+        let request = Request { system, messages, job, ..asks.request() };
         let (who, reply, _) = self.reply_in_turn(line, occasion, &request).await?;
         if reply.stop == Stop::Length {
             tracing::warn!(model = who.model.name, job, "The answer was cut off, because the model wrote too much");
@@ -141,7 +154,7 @@ impl Shared {
         &self,
         who: &Candidate,
         about: About<'_>,
-        among: &[&'static str],
+        among: &'static [&'static str],
         trial: &'static Trial,
     ) -> Result<bool, AskError> {
         let model = &who.model;
@@ -159,7 +172,8 @@ impl Shared {
                 .because("Models at home can be too small for this");
             let about = About { occasion: &occasion, ..about };
             for case in (trial.cases)() {
-                let (answer, _) = self.one_answer(std::slice::from_ref(who), about, Message::user(case), among).await?;
+                let asks = Asks::among(case, among);
+                let (answer, _) = self.one_answer(std::slice::from_ref(who), about, &asks).await?;
                 if trial.lets.contains(&&*answer) {
                     tracing::warn!(model = model.name, job = about.job, "A model at home is too small to decide this");
                     let problem = "It got a clear example wrong, so its answers to this question don't count";

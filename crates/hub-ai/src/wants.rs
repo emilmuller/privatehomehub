@@ -16,6 +16,8 @@ pub struct Wants {
     pub efforts: Efforts,
     /// The newer name for the longest answer, which OpenAI's own models insist on.
     pub completion_limit: bool,
+    /// To choose itself how much it leaves to chance.
+    pub chance: bool,
 }
 
 /// Which efforts a model knows.
@@ -63,6 +65,7 @@ impl Wants {
             () if !self.completion_limit && is_about(&["max_completion_tokens"]) => {
                 Some(Self { completion_limit: true, ..self })
             }
+            () if !self.chance && is_about(&["temperature"]) => Some(Self { chance: true, ..self }),
             () if thoughts.is_some() && is_about(&["reasoning_content"]) => thoughts,
             () if is_about(&["effort", "reasoning", "think"]) => efforts.or(order),
             () => order.or(efforts),
@@ -119,8 +122,10 @@ mod tests {
         let limit = "Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead.";
         let newer = Wants { completion_limit: true, ..usual };
         assert_eq!(usual.after(&Error::Rejected(limit.into())), Some(newer));
+        let fixed = "Unsupported value: 'temperature' does not support 0 with this model.";
+        assert_eq!(usual.after(&Error::Rejected(fixed.into())), Some(Wants { chance: true, ..usual }));
         // Whatever it says, there is an end to it.
-        for said in [missing, limit, "\"llama3\" does not support thinking", "Bad request"] {
+        for said in [missing, limit, fixed, "\"llama3\" does not support thinking", "Bad request"] {
             let error = Error::Rejected(said.into());
             assert!(std::iter::successors(Some(usual), |wants| wants.after(&error)).count() <= 6);
         }

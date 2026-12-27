@@ -696,6 +696,11 @@ pub fn question(call: &StoredCall) -> Option<String> {
     })
 }
 
+/// With the instructions for whoever answers.
+pub(crate) fn is_it_a_yes(asked: &str, written: &str) -> (&'static str, Asks) {
+    (IS_IT_A_YES, Asks::among(answered(asked, written), &["yes", "no", "other"]).after(&TRIAL))
+}
+
 fn answered(asked: &str, written: &str) -> String {
     format!("<question>\n{asked}\n</question>\n\n<answers>\n{written}\n</answers>\n\nYes, no or other?")
 }
@@ -736,11 +741,11 @@ async fn answer_to(account: &Account, call: &StoredCall, said: &[&Said]) -> anyh
     }
     let written = written.join("\n");
     let asked = question(call).unwrap_or_default();
-    let asks = Asks::among(answered(&asked, &written), &["yes", "no", "other"]).after(&TRIAL);
+    let (system, asks) = is_it_a_yes(&asked, &written);
     let occasion = account
         .occasion(format!("answer:{}", call.conversation), "Read the answer to a question in a chat")
         .because("The assistant asked something there");
-    let answer = ask_small(account, "whether it is a yes", &occasion, IS_IT_A_YES, asks).await?;
+    let answer = ask_small(account, "whether it is a yes", &occasion, system, asks).await?;
     Ok(match answer.trim_matches(|c: char| !c.is_alphabetic()) {
         "yes" => Some(Answer::AllowOnce),
         "no" => Some(Answer::Deny { text: written }),
