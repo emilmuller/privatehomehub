@@ -238,11 +238,13 @@ flowchart LR
 | `hub-bridge` | Connects this hub with those of other homes, wherever they are: finding, sealing, requests and packets |
 | `hub-away` | The way between a device that is not at home and its hub: the door on the hub, the address on the device |
 | `hub-call-in` | Takes a device into the calls of its hub, at home and elsewhere, and joins chats, hub and the engine for calls |
-| `hub-reach` | Network endpoints that can be found from anywhere, for `hub-bridge`, `hub-away` and `hub-approval` |
-| `hub-approval` | Signing in on one device by approving it on another: both sides of it |
+| `hub-reach` | Network endpoints that can be found from anywhere, for `hub-bridge` and `hub-away` |
 | `hub-tasks` | Time and tasks, from tokio or from the browser |
 | `hub-http` | Requests over any stream of bytes, with the names of reqwest, for where that cannot go |
 | `hub-in-browser` | The app as a page, for a computer without the app |
+| `hub-web-way` | The way from a page in a browser to its hub: one WebSocket, with the same TLS inside as everywhere else |
+| `hub-web-address` | The address that leads to the hub from the internet, and the program in Go that makes one with Tailscale |
+| `hub-web-pages` | The files of the pages that the hub has for browsers, in one file, and handing them out |
 | `hub-homes` | Homes that are connected with this one: invitations, who can be found, and what each may see |
 | `hub-postgres` | Installs, starts and stops PostgreSQL, creates databases |
 | `hub-migrations` | Brings the tables of every feature to what this version needs, also in a home that comes from a fork |
@@ -914,7 +916,6 @@ At the end they spring back with a glint. `spark/moves.rs` in `hub-glass` says w
 
 - *No domain name.* A passkey belongs to a name on the internet, and a hub at home has none. All hubs share one name (`RP_ID`), and each has an address below it that comes from its key (`origin`). The person signs that address, so an answer for one hub is worth nothing at another. Nobody has to own the name for this to be safe. Phone apps only accept a name that vouches for them, so it is one that we control. Changing it makes all passkeys useless.
 - *It opens the account key.* A signature lets somebody in, but does not open what is encrypted. So each passkey also works out a secret (the PRF extension), and that wraps a copy of the account key. The hub keeps the copy and never sees the secret. A passkey that has no secrets is refused when it is made. Windows Hello has them since the update of February 2026 (version 8 of its interface). Before that, Windows only offers phones and security keys.
-- *Which hub it is for.* The passkey also carries what the hub is called on the internet, for [browsers](#in-a-browser).
 - *Whose it is.* The passkey names the person, so on a computer that several people share it also says who comes. The app remembers which one somebody uses there, and Windows goes straight to it. Where the app does not remember one, Windows says which passkeys it keeps for whom (`kept`), so whoever the app knows is not offered the one for another home, which looks the same. If they have none there, or theirs was removed, the page asks for the password and then offers to make one. Windows Hello belongs to the Windows account: whoever can unlock that can use every passkey in it. People who share a Windows account better use their phones.
 - *When it is gone.* The password always works. A new password from a link removes all passkeys, because the account key they open is no more.
 - *It is offered once.* Whoever creates an account or chooses a new password with a link is asked right after whether they want one (`Step::NewPasskey`), because it is the way back in for the day they forget the password. On a computer that several people share it doesn't ask, because all of them can use its Windows Hello.
@@ -1032,6 +1033,8 @@ The keeper is the one that watches, so it is never the one that is new. Its file
 **Small and fast.** Everybody downloads the app, so it is built for size (`profile.app` in `Cargo.toml`), which saves 100 MB. What has to keep up with something is built for speed all the same and is listed there: drawing, photos, videos, sound and encryption. Add a crate to the list if it does a lot of work while somebody waits. The hub is built for speed as a whole.
 
 **Licenses.** Almost every license asks that whoever gets the program also gets its text and the name of whoever made it. `hub-licenses` collects both while it is built: from every package that Cargo puts into a program, and from the files called `LICENSES.md` in our own crates. Such a file is for everything that isn't a package, such as fonts, models, pictures and tables. Whoever adds one of those writes it down there, and the file in `hub-ui` shows how. The app shows all of it in Settings, Updates, and the hub and the helper print it with `homehub-server licenses` and `homehub-helper licenses`. `cargo test -p hub-licenses` finds a license that nobody has checked yet. Private Home Hub itself is under the AGPL-3.0. We don't use anything that is only under the GPL all the same, because then we could never choose a freer license.
+
+**For browsers**, the hub comes with two more files, which another job builds (`web.yml`) and which are installed and replaced with its programs: `homehub-site.tar` is the app as a page, compressed as far as it gets (`homehub-release site`), and `homehub-funnel` is for [Tailscale](#the-web-address). A hub that somebody builds from source runs without them, and says in Settings what is missing. `crates/hub-in-browser/build.sh` and `crates/hub-web-address/helper/build.sh` make them, and `--site` and `--funnel` name other ones.
 
 **Publishing one.** Write what is new into `NEWS.md` and start the workflow Release on GitHub with the version, such as `0.2.0`. It builds the programs for all systems into a draft. At the same time it runs all tests (`tests.yml`, which can also be started alone), and installs and starts a hub on every system. Without a version, the same workflow only builds and tests. `scripts/release.ps1` checks that GitHub has built every file from that very commit, signs them with the release key on the computer of whoever has it, and makes the version public when told to with `-Publish`. Only then does GitHub add the tag, such as `v0.2.0`. Only a small description of the version is signed (`homehub-release describe`, then `sign`), so the key and the packages never have to be on the same computer. Versions start at 0.2.0: whatever somebody builds from source is 0.1.0, accepts no releases, and is replaced by the installer of any of them. `cargo run --bin homehub-release -- new-key <file>` makes a key. Whoever loses it cannot publish anything that the hubs out there accept, and whoever finds it can put programs on all of them.
 
@@ -1831,15 +1834,16 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 **Guests** are people without an account who join with a meeting link, from a browser. They get into one call and nothing else: no chat, no names of others until they are in, no account that stays.
 
 - *The link* is one secret, behind the `#`, which browsers never send. Two keys come from it (`hub-meet`). The hub gets one, to talk to guests. The other stays with the guest and the devices in the chat, and hides the name of the guest and the title of the meeting. The link itself is a part of the chat (`ChatState::link`), so every device in it can copy it or turn it off, and the hub never has it.
-- *The way.* A browser cannot call a hub at home, because the hub has no name on the internet. So both go to a relay, the same ones that homes use to find each other, and find each other there. Over it they only agree on a line. Sound and pictures then go directly over WebRTC (`hub-line/src/browser.rs`), or not at all if the routers on both sides refuse.
+- *The way.* The page comes from the hub, at the [web address](#the-web-address) of the home, and so there is no link without one. The browser opens a WebSocket back to it (`door.rs`) and signs a question with a key that it keeps for this meeting, so nobody can take the place of a guest. Over it the two only agree on a line. Sound and pictures then go directly over WebRTC (`hub-line/src/browser.rs`), or not at all if the routers on both sides refuse. They never go through what leads to the address, which would be too slow for them.
+- *A new address.* The secret stays, so a device that has the chat open writes the link again with the new address (`hub-call-in/src/guests.rs`). Links that somebody has sent already lead nowhere then, and the notice about the new address says so.
 - *Who gets in* is decided by the devices in the call and not by the hub. Somebody selects *Admit*, their device signs that, and all others take over what it says. One of the devices, always the same one, seals the key of the call for each guest who was admitted, with a key that the browser made up for this meeting (X-Wing, so ML-KEM-768 and X25519 together). When a guest leaves or is removed, the chat gets a new key before anybody goes on.
 - *When a link works.* One that was copied in a call or a chat works for a day, and for another one if somebody copies it when half of that is over. One that belongs to an event works from 15 minutes before to two hours after each occurrence. While somebody of the chat is in the call, it always works. `hub-server/src/meetings.rs` tells the chats when their meetings are. It compares, so it also notices what the AI, an import or an undo has changed.
 - *Meetings do not ring.* Whoever starts or joins one waits up to half an hour for the others.
-- *The page* (`hub-guests/page`) is plain files without a build. It opens and seals what is said in a worker of its own, with the same formats as the apps, and `hub-guests/tests/page.rs` compares them (it needs Node.js). A browser that cannot do that is told so and gets no further. `.github/workflows/pages.yml` publishes the page from `main`, so newer pages have to understand older hubs. `--guest-page` leads links somewhere else.
+- *The page* (`hub-guests/page`) is plain files without a build. It opens and seals what is said in a worker of its own, with the same formats as the apps, and `hub-guests/tests/page.rs` compares them (it needs Node.js). A browser that cannot do that is told so and gets no further. The page is a part of the hub (`page.rs`), so the two always have the same version.
 - *The mini window* (`mini.js`) is the whole call, moved into a picture-in-picture window that stays in front, so that somebody who shares another tab still sees the others. Chrome and Edge can open it by themselves when the tab is left, Firefox opens it with the button, and Safari has none. The hub only sends the pictures that the window with the call shows.
 - *Whoever closes the page* is gone at once, from the list of those who wait and from the call. The page has no time to seal anything then, so it always has a goodbye ready. What was decided about them holds for another half a minute, because they may only load the page again.
 
-`cargo run -p hub-guests --example pretend` is a family to try the page with, and with a folder behind it, it keeps the pictures of guests there as the app gets them. The test home with `--relay` and `--guest-page` does the whole way.
+`cargo run -p hub-guests --example pretend` is a family to try the page with, and with a folder behind it, it keeps the pictures of guests there as the app gets them. In a test home, set up any address of your own as the web address, and open the link on `http://localhost:7481/meet/` instead.
 
 **Not at home.** A device that is somewhere else only reaches its hub, over the way of `hub-away`. So all its calls go through the hub, also those between two people. `hub-call-in` does on the device what a hub does for a call in another home: it stands in for the hub, hides the addresses of the device, and passes packets on as they are. The hub gives them to its own `hub-relay`, or on to the hub that keeps the chat.
 
@@ -1886,7 +1890,7 @@ An app looks for its hub in three ways, and takes the first where it answers: at
 - Devices that somebody signed in on. The network layer knows a device by an Ed25519 key, which follows from the key it signs requests with, so the device has nothing more to keep. The hub learns the public half when somebody signs in. A device that is signed out from another one is turned away, and so are all devices of somebody who chose a new password with a link. Whoever signed out on the device itself can sign in there again from anywhere.
 - People with an invitation, for as long as that is good. Their key follows from the secret in the link.
 
-Everybody else is sent away before they can say a word (except [browsers](#in-a-browser), if the owner wants them), so a stranger on the internet does not even see a sign-in. How a hub is found is in no directory: devices hear it from the hub and keep it with their session, and invitations contain it.
+Everybody else is sent away before they can say a word, so a stranger on the internet does not even see a sign-in. How a hub is found is in no directory: devices hear it from the hub and keep it with their session, and invitations contain it.
 
 Photos and other large things have a connection of their own while the device is away. Over a bad line, asking something took 14 s while a photo was on its way before that, and 0.2 s since.
 
@@ -1894,26 +1898,42 @@ Photos and other large things have a connection of their own while the device is
 
 ### In a browser
 
-`hub-in-browser` is the app as a page, for a computer without the app. It is the same code: GPUI draws on a canvas, and `hub-client` does what it does everywhere. A page can only talk to servers, so its way to the hub always goes through a relay (iroh over a WebSocket). `hub-away` gives it a stream there instead of an address, and `hub-http` makes the requests, inside the same TLS as at home.
+`hub-in-browser` is the app as a page, for a computer without the app. It is the same code: GPUI draws on a canvas, and `hub-client` does what it does everywhere. The hub serves the page itself, at its [web address](#the-web-address) (`site.rs` in `hub-server`). So whoever has nothing at hand but a browser only has to remember the address, a username and a password.
+
+**The way back** is one WebSocket to where the page came from (`hub-web-way`). Whatever leads to the hub, such as Tailscale or a tunnel, ends the encryption of the browser or could. So inside there is TLS once more, with the key of the hub and ML-KEM next to X25519, as with every app. Then the page says whether it wants to sign in or which device it is, and proves that. After that it opens a stream for everything it asks (yamux), and `hub-http` makes the requests. The page takes the key of the hub from the hub it was served by, so this protects against whoever listens on the way and not against whoever could change the page there. See [Browsers](#security).
 
 Home fills the page, and everything else opens in a window above it. These are windows of GPUI as everywhere else, each with a canvas of its own. `vendor/gpui-fast-web` stacks them and gives them a frame, and on a phone each fills the screen. The Back button of the browser closes the one in front.
 
 Every page of the app also runs here, so whatever it uses needs a version for browsers. The clocks of `std` compile and then stop the whole page. `hub-tasks` has clocks, pauses and tasks that work everywhere, `hub-disk` reads and writes files, and `ask_where_to` in `hub-app` asks where a download goes. `crates/hub-in-browser/build.sh --check` finds what a browser can't run, and GitHub runs it for every change to main.
 
-The computer may be somebody else's, so three things are different:
+The page can be found by anybody, and the computer may be somebody else's. So a few things are different:
 
-- **The page knows nothing.** It is the same for all homes, names none, and has no field for a username. An owner who wants this turns on **Browser access** under **Your home**.
-- **The hub says nothing.** Nobody knows a new browser, so it comes in at a door of its own (`Way::to_sign_in`). There is one thing to ask for behind it, the sign-in with a passkey. Everything else is "not found", and whatever is wrong with a passkey, the answer is the same.
-- **Nothing stays.** Keys and token are in the memory of the page and nowhere else. The hub signs a browser out ten minutes after it last heard of it, and twelve hours after the sign-in in any case. The page signs out after 15 minutes without a touch or a key. Such a session also cannot give anybody lasting access: no new passkeys, PINs, invitations, connected apps, connectors, plugins or connections to other homes (`is_lasting` in `hub-web/src/gate.rs`).
+- **The page knows nothing.** It is the same for all homes and names none. Somebody who has not signed in sees no usernames, no pictures and no name of the home. A browser at this stage has a door of its own, behind which there is nothing but the sign-in (`auth::for_strangers`, `approvals::for_strangers`), and few can stand there at once (`Visitors` in `hub-web`).
+- **The answer is always the same** for a username that nobody has, a wrong password and a password that is not good enough for the web.
+- **Easy passwords only work at home.** An address on the internet is found and tried by programs. The app says how hard a password is to guess when somebody chooses it (zxcvbn, `password_meter.rs` in `hub-app`), because the hub never sees one. People with an easy one read about it under **Sign-in and security**, where they can change it.
+- **Guessing gets slower** for each place that it comes from, for each name, and for all browsers together, and each of these apart from the app (`auth.rs`). So a stranger who tries the name of somebody cannot keep them out of the app at home.
+- **Nothing stays.** Keys and token are in the memory of the page and nowhere else. The hub signs a browser out ten minutes after it last heard of it, and twelve hours after the sign-in in any case. The page signs out after 15 minutes without a touch or a key.
+- **A browser can't give anybody lasting access**: no new password, passkeys, PINs, invitations, connected apps, connectors, plugins or connections to other homes (`is_lasting` in `hub-web/src/gate.rs`). The assistant is no way around that: it asks each time before it does such a thing, and takes no yes from a browser (`Job::is_lasting`). It can't hide or turn off notifications about sign-ins either. So a computer that spies on somebody has them for as long as they are there and not for longer.
+- **The own devices know.** Each browser is in the list of devices, and somebody can sign it out from there.
 
-There are two ways to sign in, and neither needs an address or a name:
+Whoever would rather not type a password there selects *Approve on another device*. The page shows a code, and somebody types it into the app under **Sign-in and security**. Both work out the same two things from it: what the hub finds the page by, and a key that only the two of them have. With that the app seals the account key, so the hub passes it on and cannot open it (`hub-crypto/src/approval.rs`). The app names the browser and asks before it does that.
 
-- *With a passkey.* Its user handle says who it belongs to and which hub it is for. No hub could be asked for a challenge before that, so the page makes it itself, from the key that it will sign requests with and the time. The hub accepts it for ten minutes and once (`browser_login` in `hub-server/src/passkeys.rs`). The page takes the time from the server it came from, because the clocks of computers are often wrong. Then the secret of the passkey opens the account key, which only works with what the right hub sent.
-- *With approval on another device.* The page shows a code, and somebody types it into the app under **Sign-in and security**. The two find each other through a relay and talk to each other directly, and the account key goes from one to the other without the hub. `hub-approval` says how, and why seeing the code over a shoulder is not enough.
-
-To try it without the internet, `hub-in-browser/try` starts a relay, a test home and the page.
+To try it, `hub-in-browser/try/try.sh` starts a test home that serves the page, and signs in there. The workflow *Try the page* does that with a page as a release has it.
 
 **Calls** need packets that may get lost, and those go over the same connection next to everything else (`Way::flow` on the device, `Visit::flows` on the hub). See *Not at home* under Calls.
+
+### The web address
+
+Everything that isn't one of our own apps needs an address that leads to the hub from the internet: a browser on a borrowed computer, somebody who joins a meeting with a link, another AI app. There is one for all of them (`hub-web-address`, `web_address.rs` in `hub-server`), and an administrator sets it up under **Your home**. The hub then answers there on the port for other apps (`hub-apps`), and everything that is behind it asks for a sign-in of its own.
+
+- *With Tailscale*, for whoever has no domain. The hub becomes a device in somebody's Tailscale network, and Funnel leads the internet to that device and to nothing else. There is nothing to install and nothing to change on the router. Tailscale is written in Go, so this part is as well: `homehub-funnel` is a small program beside the hub, built on `tsnet` (`helper/`). The hub starts it, it says in lines of JSON how far it is, and it ends with the hub. The first sign-in and the permission for Funnel happen on pages of Tailscale, which the app opens one after the other. The free plan is enough. Logs to Tailscale are left out when it is built.
+- *With an address of one's own*, such as a tunnel of Cloudflare or a reverse proxy. The hub says where to lead it.
+
+**The name is public.** For encryption, every address gets a certificate, and all certificates are in public logs that anybody can search. So the app suggests `home` and says why a family name is a bad idea, before anything is made public. The rest of an address of Tailscale is made up by them, such as `tail1234`.
+
+**It stays the same** until somebody changes it or removes the device at Tailscale. The hub looks whether the address leads to itself, by asking it for something that only it knows (`/.well-known/private-home-hub/`). Administrators get a notice when it has not worked for half an hour, when Tailscale wants a new sign-in soon, and when the address is another one: which one, and that links, connected apps and bookmarks need it.
+
+**What an address is not for.** Our own apps find the hub without it, and it carries no sound and no video of calls. Tailscale limits how fast Funnel is and does not say how much.
 
 ## Other homes
 
@@ -2103,7 +2123,7 @@ The workflow *Practice restore* on GitHub does the same from one system to anoth
 
 Apps that somebody else made come in through a door of their own: a second address of the hub, port 7480. They cannot check the hub's identity as our own apps do, and most do not know post-quantum encryption either. So the door is separate, and none of the routes of our own apps are behind it.
 
-**The door** (`hub_apps::Door`) speaks plain HTTP and is only open on the hub's own computer. For other devices, something with a certificate that every app trusts stands in front of it, such as `tailscale serve 7480`, and `--apps-address https://...` tells the hub about it. The door only answers to the addresses it knows and turns away web pages of others, so no website can talk to it through somebody's browser.
+**The door** (`hub_apps::Door`) speaks plain HTTP and is only open on the hub's own computer. For other devices, something with a certificate that every app trusts stands in front of it: the [web address](#the-web-address) of the home, or something of one's own that only the network at home gets to, such as `tailscale serve 7480`. `--apps-address https://...` tells the hub about that one. The door only answers to the addresses it knows and turns away web pages of others, so no website can talk to it through somebody's browser.
 
 **An app** is a row in the vault next to devices. It works for one person, has a list of areas it may read or write, and says whether it also sees what only this person can see. A change works at once. Choosing a new password after forgetting the old one disconnects all of them.
 
@@ -2150,9 +2170,9 @@ New encryption has to follow the same rule: ML-KEM next to a classic method for 
 
 **Other homes** are strangers with a key: see [Other homes](#other-homes).
 
-**Guests of meetings** have the same encryption as everybody in the call, and neither the hub nor a relay can listen. Two things are different from a call without guests. Whoever serves the page could change it, and a changed page could give away the meetings that are joined with it. That is GitHub for the page that everybody uses. Apps have no such weak spot, because they check who made an update. And nobody vouches for a guest: the name is what they typed, so the app always shows that somebody is a guest, and a person has to admit them.
+**Guests of meetings** have the same encryption as everybody in the call, and neither the hub nor a relay can listen. Two things are different from a call without guests. Whoever serves the page could change it, and a changed page could give away the meetings that are joined with it. That is the hub, and whatever leads to it from the internet and sees what passes through, such as a tunnel of Cloudflare. With Tailscale, only the hub has the key of the address. Apps have no such weak spot, because they check who made an update. And nobody vouches for a guest: the name is what they typed, so the app always shows that somebody is a guest, and a person has to admit them.
 
-**Browsers** have the weak spot of the page for guests: whoever serves the page could change it, and a changed page could read what somebody opens with it. A program on the computer that reads the memory of the browser can do that too. So it is for when the app is not there, and it is off until an administrator turns it on.
+**Browsers** have the weak spot of the page for guests: whoever serves the page could change it, and a changed page could read what somebody opens with it, and their password. So could a program on the computer that watches the keyboard. The first is the hub itself, or whoever can get at the key of its address. The second is why nothing on the web can give lasting access, and why *Approve on another device* is there. It is for when the app is not there, and it is off until an administrator turns it on.
 
 What this does not protect against yet: somebody with full access to the hub's computer can read the `home` database.
 
@@ -2161,7 +2181,7 @@ What this does not protect against yet: somebody with full access to the hub's c
 - **A certificate of the hub's own** for the door, so that other apps on phones and laptops work without Tailscale or a tunnel.
 - **Friends as relays.** A hub that can be reached could be the relay for the homes it is connected with.
 - **Asking other homes.** A friend's AI may ask ours about one event, a whole calendar or everything of a kind. People answer with a share, and take it back like any other.
-- **Passkeys**, once the hub has a public name.
+- **Passkeys in a browser.** A browser only offers those that belong to the address of the page, so each home needs its own, and new ones when its address changes.
 - **Keys in secure hardware.** Device keys are P-256 because the hardware of every platform supports that.
 - **Sharing plugins.** One that the AI wrote for this home may be just what another home needs.
 - **Finding things at home by itself**, so that nobody has to type the address of their Home Assistant.

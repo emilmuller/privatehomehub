@@ -22,6 +22,7 @@ hub-reach.workspace = true
 hub-relay.workspace = true
 hub-vault.workspace = true
 hub-web.workspace = true
+hub-web-address.workspace = true
 http-body-util.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true

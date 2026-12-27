@@ -1,4 +1,4 @@
-//! Another password for whoever is signed in.
+//! The password that somebody signs in with, on every device and in every browser.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -6,24 +6,55 @@ use gpui_kit::{
     component::input::{InputContentType, InputEvent, InputState},
     div, px,
 };
-use hub_app::{Account, AskHub, online, passkeys, say_here, words::explain};
-use hub_client::{Error, ItIsMe, protocol::MIN_PASSWORD_CHARS};
+use hub_app::{
+    Account, AskHub, Loaded, online, passkeys, password_meter, say_here,
+    words::{ago, explain},
+};
+use hub_client::{
+    Error, ItIsMe, Strength,
+    protocol::{MIN_PASSWORD_CHARS, PasswordState},
+};
 use hub_ui::{
     ActiveStyle, Asked, Button, Card, Field, Icon, Link, Notice, StyledText, Tone, close_dialog, dialog_buttons,
-    open_dialog, row, smooth, switch,
+    open_dialog, row, section, smooth, switch,
 };
 
-use crate::strength::{Strength, meter};
+pub(super) struct Password(Loaded<PasswordState>);
 
-pub(super) struct Password;
+impl Password {
+    pub(super) fn new(cx: &mut Context<Self>) -> Self {
+        // It says something new when browsers were signed out because of it.
+        let ask = |session: hub_client::Session| async move { session.password_state().await };
+        Loaded::follow(cx, &["devices"], |this: &mut Self| &mut this.0, ask);
+        Self(Loaded::Loading)
+    }
+
+    fn row(&self, state: PasswordState, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let words = match state.is_strong {
+            Some(false) => {
+                "Easy to guess, so it only works in the app. To sign in with a browser, choose a stronger one.".into()
+            }
+            None => "To sign in with a browser, change your password first.".into(),
+            Some(true) => format!("Last changed {}.", ago(state.changed_at)),
+        };
+        // What is changed on a computer that others use too should not outlast it.
+        let change = (!cfg!(target_family = "wasm"))
+            .then(|| Button::new("change-password", "Change").on_click(|_, window, cx| Change::ask(window, cx)));
+        let front = Icon::Lock.size(px(24.)).text_color(cx.style().colors.text_secondary);
+        row(front, "Password", words, change.into_iter().map(IntoElement::into_any_element).collect(), true, cx)
+    }
+}
 
 impl Render for Password {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let front = Icon::Key.size(px(24.)).text_color(cx.style().colors.text_secondary);
-        let words = "For new devices, or if your PIN or passkey doesn't work.";
-        let change =
-            Button::new("change-password", "Change password").on_click(|_, window, cx| Change::ask(window, cx));
-        Card::new().flush().child(row(front, "Password", words, vec![change.into_any_element()], true, cx))
+        let state = match &self.0 {
+            Loaded::Ready(state) => {
+                let state = *state;
+                Card::new().flush().child(self.row(state, cx)).into_any_element()
+            }
+            waiting => waiting.show(cx, |_| div().into_any_element()),
+        };
+        section("Password", "You need it to sign in on a new device or with a browser.", cx).child(state)
     }
 }
 
@@ -212,7 +243,8 @@ impl Render for Change {
             .disabled(self.busy)
             .when(self.strength.is_none(), |this| this.hint(format!("At least {MIN_PASSWORD_CHARS} characters.")));
         let strength = self.strength.filter(|_| self.trouble(At::New).is_none());
-        let strength = smooth("strength").in_gap(px(8.)).children(strength.map(|strength| meter(strength, cx)));
+        let strength =
+            smooth("strength").in_gap(px(8.)).children(strength.map(|strength| password_meter(strength, cx)));
         let pick = cx.listener(|this, on: &bool, _, cx| {
             this.sign_out_others = *on;
             cx.notify();
@@ -228,7 +260,11 @@ impl Render for Change {
                 cx,
                 move |on, window, cx| pick(&on, window, cx),
             )))
-            .child(div().text_caption(&style).child("Turn this on if someone else may know your password."));
+            .child(
+                div()
+                    .text_caption(&style)
+                    .child("Turn this on if someone else may know your password. Browsers are always signed out."),
+            );
         let save = Button::new("save", "Change password")
             .primary()
             .busy(self.busy)

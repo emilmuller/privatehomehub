@@ -108,6 +108,9 @@ hub-local = { path = "crates/hub-local" }
 hub-browser = { path = "crates/hub-browser" }
 hub-vision = { path = "crates/hub-vision" }
 hub-web = { path = "crates/hub-web" }
+hub-web-address = { path = "crates/hub-web-address" }
+hub-web-pages = { path = "crates/hub-web-pages" }
+hub-web-way = { path = "crates/hub-web-way" }
 hub-wiki = { path = "crates/hub-wiki" }
 hub-written = { path = "crates/hub-written" }
 hub-ai = { path = "crates/hub-ai" }
@@ -171,7 +174,6 @@ hub-keeper = { path = "crates/hub-keeper" }
 hub-plugins = { path = "crates/hub-plugins" }
 hub-chat-ui = { path = "crates/hub-chat-ui" }
 hub-app = { path = "crates/hub-app" }
-hub-approval = { path = "crates/hub-approval" }
 hub-files-ui = { path = "crates/hub-files-ui" }
 hub-fields-ui = { path = "crates/hub-fields-ui" }
 hub-viewer-ui = { path = "crates/hub-viewer-ui" }
@@ -405,6 +407,8 @@ windows-registry = "0.101.0"
 windows-service = "0.8.1"
 # The version that gpui brings along.
 x11rb = { version = "0.13.2", default-features = false, features = ["shape"] }
+# Many streams over one WebSocket.
+yamux = "0.14.1"
 zeroize = { version = "1.9.2", features = ["zeroize_derive"] }
 zxcvbn = "3.1.2"
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
@@ -618,7 +622,8 @@ hub-desktop = { debug-assertions = true }
 [profile.web]
 inherits = "app"
 opt-level = "s"
-lto = "fat"
+# All of it at once would be a little smaller, and takes more memory than most computers have.
+lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"

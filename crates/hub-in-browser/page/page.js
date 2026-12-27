@@ -30,17 +30,6 @@ function name() {
   return `${browser ?? "Browser"}${system ? ` on ${system}` : ""}`;
 }
 
-/// How many milliseconds the clock of this computer is behind. Hubs only accept a passkey that was used just now.
-async function behind() {
-  try {
-    const answer = await fetch("page.css", { method: "HEAD", cache: "no-store" });
-    const right = Date.parse(answer.headers.get("date"));
-    return Number.isNaN(right) ? 0 : right - Date.now();
-  } catch {
-    return 0;
-  }
-}
-
 /// The app, and how much of it is here meanwhile.
 async function app() {
   const answer = await fetch("hub_in_browser_bg.wasm");
@@ -64,10 +53,8 @@ addEventListener("pageshow", (shown) => shown.persisted && location.reload());
 try {
   // Another page could show this one and lead somebody to press something in it.
   if (top !== self) throw new Error("The app doesn't open inside another page.");
-  const [late] = await Promise.all([behind(), start({ module_or_path: app() })]);
-  // Only for a home that has relays of its own.
-  const relays = new URLSearchParams(location.hash.slice(1)).getAll("relay");
-  run(name(), late, relays);
+  await start({ module_or_path: app() });
+  run(name());
   const canvas = new MutationObserver(() => {
     if (!document.querySelector("canvas")) return;
     canvas.disconnect();
