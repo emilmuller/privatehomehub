@@ -1,1 +1,46 @@
 press New chat at 146 271
+--- late
+[Assistant]
+TitleBar "Assistant" at 8,212 1240x23
+MenuBar "System Menu Bar" at 8,212 22x22
+MenuItem "System" at 8,212 22x22
+Button "Menu" at 21,215 30x30
+Button "Hide sidebar" at 240,212 36x36
+Button "New chat" at 18,256 256x30
+Edit "Search chats" at 53,295 210x28
+Button "New project" at 252,334 24x24
+ListItem "New bathroom" at 16,358 260x32
+Button "Show chats" at 20,365 18x18
+Image "Visible to: Everyone at home" at 175,367 13x13
+Button "New chat" at 216,362 24x24
+Button "More" at 242,362 24x24
+ListItem "Summer holiday" at 16,391 260x32
+Button "Show chats" at 20,398 18x18
+Image "Visible to: Everyone at home" at 184,400 13x13
+Button "New chat" at 216,395 24x24
+Button "More" at 242,395 24x24
+ListItem "New chat" at 16,460 260x30
+Button "More" at 247,463 24x24
+TabItem "In progress" at 16,923 260x32
+TabItem "Scheduled" at 16,956 260x32
+Button "Edit message" at 818,283 30x30
+Button "Copy" at 964,373 30x30
+Button "Details" at 390,425 179x24
+Button "Alerting your parents that you need help" at 372,457 423x34
+Button "Copy" at 964,531 30x30
+Button "Details" at 390,595 181x24
+Button "Try again" at 575,595 97x24
+Button "Add photos, files or a folder" at 382,944 36x36
+Edit "Message" at 440,940 652x40
+Button "Send" at 1114,944 36x36
+Button "Visible to: Private" at 850,219 75x22
+Button "Pretend" at 933,215 123x30
+Button "More" at 1064,212 36x36
+Button "Minimize" at 1110,204 46x52
+Button "Maximize" at 1156,204 46x52
+Button "Close" at 1202,204 46x52
+Button "Sharing your location, Until Monday 1:18 am" at 16,999 285x22
+Button "Stop" at 303,998 49x24
+Button "Dismiss" at 360,998 24x24
+
+press New chat at 146 271
