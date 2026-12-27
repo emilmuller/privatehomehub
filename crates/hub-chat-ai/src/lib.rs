@@ -663,7 +663,8 @@ fn name_of(message: &Message) -> String {
 fn said(chat: &ChatView, message: &Message, me: Address) -> Option<Said> {
     let (text, note, is_deed) = match &message.body {
         _ if message.is_mine => return None,
-        Body::Text { text, files, answers, heard, unknown, .. } => {
+        Body::Text { text, files, answers, heard, poll, unknown, .. } => {
+            let poll = poll.iter().map(|poll| format!("(asks everybody to vote)\n{}", poll.in_words(chat)));
             let answers = answers.iter().map(|quote| {
                 let start: String = quote.text.chars().take(80).collect();
                 let answered = chat.messages.iter().rfind(|message| message.id == quote.message);
@@ -684,7 +685,11 @@ fn said(chat: &ChatView, message: &Message, me: Address) -> Option<Said> {
                 .iter()
                 .map(|words| format!("(sent something from another version of the app that only shows as: “{words}”)"));
             // It was answered long ago. Only the hub does not know that any more.
-            (text.clone(), answers.chain(files).chain(unknown).collect::<Vec<_>>().join("\n"), message.again)
+            (
+                text.clone(),
+                answers.chain(poll).chain(files).chain(unknown).collect::<Vec<_>>().join("\n"),
+                message.again,
+            )
         }
         Body::Location { .. } => (String::new(), "(started sharing their live location in this chat)".into(), true),
         _ => return None,
@@ -713,11 +718,16 @@ fn shown(chat: &ChatView, me: Address) -> Shown {
     let mut shown = Shown { forgotten: chat.forgotten.clone(), ..Shown::default() };
     for message in chat.messages.iter() {
         match &message.body {
-            Body::Text { text, edited, kept, .. } => {
+            Body::Text { text, edited, kept, poll, .. } => {
                 // The AIs of other homes look after theirs.
                 shown.kept.extend(kept.iter().filter(|kept| kept.by == me).map(|kept| kept.memo));
-                if *edited {
-                    shown.changed.push((message.id, Some(text.clone())));
+                match poll.as_ref().filter(|poll| poll.voters() > 0) {
+                    Some(poll) => {
+                        let text = format!("{text}\n(how everybody has voted so far)\n{}", poll.in_words(chat));
+                        shown.changed.push((message.id, Some(text)));
+                    }
+                    None if *edited => shown.changed.push((message.id, Some(text.clone()))),
+                    None => {}
                 }
             }
             Body::TakenBack => shown.changed.push((message.id, None)),

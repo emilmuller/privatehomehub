@@ -80,11 +80,39 @@ pub fn attach_menu(
     anchor: Anchor,
     choose: impl Fn(AttachFrom, &mut Window, &mut App) + 'static,
 ) -> Menu {
+    let choose = move |attach: Attach, window: &mut Window, cx: &mut App| match attach {
+        Attach::From(from) => choose(from, window, cx),
+        Attach::Other(_) => {}
+    };
+    attach_menu_with(id, button, anchor, Vec::new(), choose)
+}
+
+/// What somebody chose in an [`attach_menu_with`].
+#[derive(Clone, Copy, PartialEq)]
+pub enum Attach {
+    From(AttachFrom),
+    /// One of the `others`, by its place.
+    Other(usize),
+}
+
+/// The same with `others` below, for what else can go with it.
+pub fn attach_menu_with(
+    id: impl Into<ElementId>,
+    button: Button,
+    anchor: Anchor,
+    others: Vec<Picked>,
+    choose: impl Fn(Attach, &mut Window, &mut App) + 'static,
+) -> Menu {
     let choose = Rc::new(choose);
-    menu(id, button, anchor, AttachFrom::ALL.map(AttachFrom::choice).into(), move |index, window, cx| {
+    let options = AttachFrom::ALL.map(AttachFrom::choice).into_iter().chain(others).collect();
+    menu(id, button, anchor, options, move |index, window, cx| {
         let choose = choose.clone();
+        let chosen = match AttachFrom::ALL.get(index) {
+            Some(from) => Attach::From(*from),
+            None => Attach::Other(index - AttachFrom::ALL.len()),
+        };
         // The menu gives the focus back to its button when it closes, and whoever writes wants to go on.
-        window.defer(cx, move |window, cx| choose(AttachFrom::ALL[index], window, cx));
+        window.defer(cx, move |window, cx| choose(chosen, window, cx));
     })
 }
 

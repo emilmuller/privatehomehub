@@ -24,7 +24,10 @@ use hub_ui::{
     main_row, menu, motion::Appears, name_and_time, page_width, progress_ring, quiet_badge, screen, side, side_title,
     smooth, wide, with_list,
 };
-use hub_views::chat::{self, Friend, all_called, asked, find_words, first_name, label, last_words, others, who_reads};
+use hub_views::{
+    called::Typed,
+    chat::{self, Friend, all_called, asked, find_words, first_name, label, last_words, others, who_reads},
+};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
@@ -336,7 +339,6 @@ impl Messages {
 
     // Drawing
 
-    /// The list, and its rows from the top to the bottom.
     /// Somebody only had a look at the chat with a person. It comes into the list of both with its first message. One that
     /// was read already has some, even if they are not on this device.
     fn is_untouched(&self, chat: &ChatView, cx: &mut Context<Self>) -> bool {
@@ -347,6 +349,7 @@ impl Messages {
             && self.chats.read(cx).writers(chat).is_empty()
     }
 
+    /// The list, and its rows from the top to the bottom.
     fn list(&self, window: &Window, cx: &mut Context<Self>) -> (Div, Vec<Spot>) {
         let style = cx.style();
         let words = self.search.read(cx).value().trim().to_lowercase();
@@ -904,12 +907,15 @@ pub fn write_to(person: Uuid, cx: &mut App) {
     let Some(address) = address_of(person, cx) else { return };
     match direct(Chats::of(cx).read(cx), address) {
         Some(chat) => open_apart(chat, cx),
-        None => go_to_and(
-            MESSAGES.id,
-            move |window, cx| Messages::of(window, cx).update(cx, |page, cx| page.start(Some(address), window, cx)),
-            cx,
-        ),
+        None => begin_with(address, cx),
     }
+}
+
+fn begin_with(address: Address, cx: &mut App) {
+    let start = move |window: &mut Window, cx: &mut App| {
+        Messages::of(window, cx).update(cx, |page, cx| page.start(Some(address), window, cx));
+    };
+    go_to_and(MESSAGES.id, start, cx);
 }
 
 /// Every chat takes files, the one with the newest message first, and after them everybody without a chat yet, which
@@ -917,23 +923,18 @@ pub fn write_to(person: Uuid, cx: &mut App) {
 pub fn takers(_: &[PathBuf], cx: &mut App) -> Vec<Taker> {
     let begun = Chats::of(cx);
     let begun = begun.read(cx);
-    let (me, view) = (begun.me(), begun.view());
-    let is_new = |who: &&Contact| Some(who.address) != me && chat::direct(view, who.address).is_none();
-    let people = view.contacts.iter().filter(|who| !who.is_ai() && who.identity.is_some()).filter(is_new);
-    let person = |who: &Contact| {
+    let person = |(who, home): (&Contact, String)| {
         let address = who.address;
         let take = move |files: Vec<PathBuf>, cx: &mut App| {
             if let Some(chat) = WhichAis::default().start(address, &Chats::of(cx), cx) {
                 add_files(chat, files, cx);
             }
         };
-        let is_ours = me.is_some_and(|me| me.home == address.home);
-        let note = if is_ours { String::new() } else { who.home.clone() };
         let sign = Sign::Face { name: who.name.clone().into(), person: who.person };
-        Taker::new(sign, who.name.clone(), note, take).one_of_many()
+        Taker::new(sign, who.name.clone(), home, take).one_of_many()
     };
-    let people: Vec<_> = people.map(person).collect();
-    let chats = view.chats.clone();
+    let people: Vec<_> = without_a_chat(begun).map(person).collect();
+    let chats = begun.view().chats.clone();
     let taker = |chat: &Arc<ChatView>| {
         let id = chat.id;
         let names: Vec<_> = others(chat).map(|member| first_name(&member.name)).collect();
@@ -943,6 +944,17 @@ pub fn takers(_: &[PathBuf], cx: &mut App) -> Vec<Taker> {
     };
     let chats: Vec<_> = chats.iter().filter(|chat| !chat.gone).map(taker).collect();
     chats.into_iter().chain(people).collect()
+}
+
+/// Everybody who can get a message and has no chat with this person yet, with the name of their home if it is another one.
+fn without_a_chat(chats: &Chats) -> impl Iterator<Item = (&Contact, String)> {
+    let (me, view) = (chats.me(), chats.view());
+    let is_new = move |who: &&Contact| Some(who.address) != me && chat::direct(view, who.address).is_none();
+    let people = view.contacts.iter().filter(|who| !who.is_ai() && who.identity.is_some()).filter(is_new);
+    people.map(move |who| {
+        let is_ours = me.is_some_and(|me| me.home == who.address.home);
+        (who, if is_ours { String::new() } else { who.home.clone() })
+    })
 }
 
 fn add_files(chat: Uuid, files: Vec<PathBuf>, cx: &mut App) {
@@ -1044,14 +1056,21 @@ pub fn opens(thing: &Reference, cx: &App) -> Option<Go> {
     Some(Rc::new(move |_, cx| show_message(chat, message, cx)))
 }
 
-/// For the search for everything.
+/// For the search for everything: the chats, and whoever has none yet, so that a name is enough to write to somebody.
 pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     let chats = Chats::of(cx);
-    let hits = chats.read(cx).view().chats.iter().filter_map(|chat| {
+    let chats = chats.read(cx);
+    let hits = chats.view().chats.iter().filter_map(|chat| {
         let (id, said) = (chat.id, find_words(chat, words)?);
         Some(Hit::new(Icon::Comment, chat.title.clone(), said, move |_, cx| show_chat(id, cx)))
     });
-    Task::ready(hits.take(6).collect())
+    let typed = Typed::new(words);
+    let people = without_a_chat(chats).filter(|(who, _)| typed.fits(&who.name, "").is_some()).map(|(who, home)| {
+        let address = who.address;
+        let note = if home.is_empty() { "New chat".to_owned() } else { format!("New chat · {home}") };
+        Hit::new(Icon::Compose, who.name.clone(), note, move |_, cx| begin_with(address, cx))
+    });
+    Task::ready(hits.take(6).chain(people.take(3)).collect())
 }
 
 /// What stands beside the list.

@@ -12,9 +12,10 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use anyhow::{Context, bail, ensure};
 use hub_index::{Touch, gone, touched};
 use hub_live::Listening;
+use hub_postgres::trash;
 use hub_protocol::{
     Audience,
-    ai::{AiEvent, ConversationKind, GroupWatch, Schedule, ScheduleChange, TaskRun, Watch, When},
+    ai::{AiEvent, ConversationKind, GroupWatch, PersonWatch, Schedule, ScheduleChange, TaskRun, Watch, When},
 };
 use hub_words::shortened;
 use jiff::{SignedDuration, Timestamp};
@@ -250,6 +251,57 @@ pub async fn create(account: &Arc<Account>, new: NewSchedule, conversation: Opti
     Ok(row.into())
 }
 
+/// A task from another hub. Says whether it is new here.
+///
+/// It is paused until the person turns it on. The other hub may still do the same, and nobody here has read what it says,
+/// so nothing happens by itself because of a file that somebody has opened.
+pub async fn bring(account: &Arc<Account>, task: Schedule) -> anyhow::Result<bool> {
+    let pool = &account.books.pool;
+    let is_here = sqlx::query_scalar("select exists (select from schedules where id = $1)").bind(task.id);
+    // What somebody has deleted here stays deleted.
+    if is_here.fetch_one(pool).await? || trash::deed_of(pool, task.id).await?.is_some() {
+        return Ok(false);
+    }
+    let watches = match task.watches {
+        Some(Watch::Answer(_)) => bail!("It waits for an answer to a question from the other home"),
+        Some(Watch::Person(watch)) => {
+            let people = account.home.home.people().await?;
+            let mut people = people.into_iter().filter(|person| person.name == watch.name);
+            let Some(person) = people.next() else { bail!("{} isn't in this home", watch.name) };
+            Some(Watch::Person(PersonWatch { person: person.id, ..watch }))
+        }
+        watches => watches,
+    };
+    let time_zone = account.time_zone().await?;
+    first(&task.when, watches.is_some(), &time_zone)?;
+    // An export says nothing about who else may know what is in it.
+    let secrecy = Secrecy::Own;
+    let talk = account.books.new_talk(ConversationKind::Task, &task.title, None, None, &secrecy).await?;
+    sqlx::query(
+        "insert into schedules (id, conversation_id, title, instructions, rule, watches, time_zone, private, enabled,
+             about, own, asks_first, words)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, false, $9, true, $10, $11)",
+    )
+    .bind(task.id)
+    .bind(talk.shown.id)
+    .bind(&task.title)
+    .bind(&task.instructions)
+    .bind(Json(&task.when))
+    .bind(watches.map(Json))
+    .bind(&time_zone)
+    .bind(!secrecy.is_open())
+    .bind(&task.about)
+    .bind(task.asks_first)
+    .bind(&task.words)
+    .execute(pool)
+    .await?;
+    account.emit(AiEvent::Conversation { conversation: talk.shown });
+    touched(TASKS, task.id, Touch::Added, Some(account.audience()));
+    account.changed(TASKS, task.id);
+    account.schedules_changed();
+    Ok(true)
+}
+
 pub async fn change(
     account: &Arc<Account>,
     id: Uuid,
@@ -269,11 +321,13 @@ pub async fn change(
     let enabled = !rework.is_done && change.enabled.unwrap_or(row.enabled || is_set_up);
     let secrecy = row.secrecy().and(rework.secrecy);
     let when = if rework.is_done { When::Once(Timestamp::now()) } else { change.when.unwrap_or(row.rule.0) };
-    let seen = match &rework.watches {
-        Some(watch) => look(account, watch, None).await?,
-        None => row.seen,
-    };
+    // One from another hub looks for the first time when somebody turns it on.
+    let is_first_look = rework.watches.is_some() || enabled && !row.enabled && row.seen.is_none();
     let watches = rework.watches.or(row.watches.map(|watches| watches.0));
+    let seen = match &watches {
+        Some(watch) if is_first_look => look(account, watch, None).await?,
+        _ => row.seen,
+    };
     let next = if enabled { Some(first(&when, watches.is_some(), &row.time_zone)?) } else { None };
     let row: Row = sqlx::query_as(
         "update schedules set title = $2, instructions = $3, rule = $4, enabled = $5, next_at = $6,

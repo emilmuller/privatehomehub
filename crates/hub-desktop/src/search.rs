@@ -24,8 +24,8 @@ use gpui_kit::{
     SharedString, Stateful, Task, Window, actions, div, px, size,
 };
 use hub_app::{
-    Account, Hit, OpenSearch, SEARCH_ADD_ASK, Section, bring_back, gather, go_to_and, keep_half_written, on_badges,
-    online, open_window_set, show_twice, shown_in, window_count, window_sets,
+    Account, Hit, OpenSearch, SEARCH_ADD_ASK, Section, all_names, bring_back, gather, go_to_and, keep_half_written,
+    meant, on_badges, online, open_window_set, show_twice, shown_in, window_count, window_sets,
 };
 use hub_calendar_ui::ToAdd;
 use hub_client::protocol::{
@@ -224,6 +224,8 @@ struct Finder {
     known: Vec<Group>,
     /// How good the first of them is, next to what the hub finds.
     good: f32,
+    /// Where else they could want to go, and how good each of these is next to what the hub finds.
+    meant: Vec<(Hit, f32)>,
     results: Results,
     to_add: Entity<ToAdd>,
     /// Somebody chose the line that adds something, and sees all of that now.
@@ -298,6 +300,7 @@ impl Finder {
             apps: Vec::new(),
             known: Vec::new(),
             good: 0.0,
+            meant: Vec::new(),
             results: Results::default(),
             to_add,
             opens_to_add: false,
@@ -330,6 +333,7 @@ impl Finder {
         (self.chosen, self.has_moved, self.opens_to_add, self.takes_when_read) = (0, false, false, false);
         self.scroll.scroll_to_item(0);
         self.asking.clear();
+        self.meant.clear();
         self.to_add.update(cx, |to_add, cx| to_add.read(&words, cx));
         cx.notify();
         if words.is_empty() {
@@ -337,10 +341,15 @@ impl Finder {
             self.sections.clear();
             return self.offer(cx);
         }
-        let known = [places(cx), can_be_made(cx), more(self.from, cx), settings_and_hidden(cx)];
-        let hits = known.into_iter().flat_map(|group| group.hits);
-        let mut known: Vec<(Fit, Hit)> =
-            hits.filter_map(|hit| Some((typed.fits(&hit.title, &hit.also)?, hit))).collect();
+        let known_hits = [places(cx), can_be_made(cx), more(self.from, cx), settings_and_hidden(cx)];
+        let known_hits = known_hits.into_iter().flat_map(|group| group.hits);
+        let (mut known, mut others) = (Vec::new(), Vec::new());
+        for hit in known_hits {
+            match typed.fits(&hit.title, &hit.also) {
+                Some(fit) => known.push((fit, hit)),
+                None => others.push(hit),
+            }
+        }
         known.sort_by_key(|(fit, _)| *fit);
         known.truncate(PLACES);
         self.good = known.first().map_or(0.0, |(fit, _)| fit.good());
@@ -348,6 +357,9 @@ impl Finder {
         self.apps.clear();
         self.known = if self.filter == 0 { vec![Group::new("Go to", known)] } else { Vec::new() };
         self.ask_hub(cx);
+        if self.filter == 0 && self.good < Fit::Means.good() {
+            self.ask_what_is_meant(others, cx);
+        }
 
         let before = std::mem::take(&mut self.sections);
         for section in sections().filter(|section| self.filter == 0 && section.is_for_me(cx)) {
@@ -364,6 +376,19 @@ impl Finder {
                 let _ = this.update(cx, |this, cx| this.change(cx, |this, _| this.sections[at].hits = found));
             }));
         }
+    }
+
+    /// Asks which of the others somebody can mean, if none has a name or a known word that fits.
+    fn ask_what_is_meant(&mut self, others: Vec<Hit>, cx: &mut Context<Self>) {
+        let words = self.words.read(cx).value().to_string();
+        let meant = meant(&words, others.iter().map(|hit| all_names(&hit.title, &hit.also)).collect(), cx);
+        self.asking.push(cx.spawn(async move |this, cx| {
+            let meant = meant.await;
+            let _ = this.update(cx, |this, cx| {
+                let hits = meant.into_iter().filter_map(|(index, good)| Some((others.get(index)?.clone(), good)));
+                this.change(cx, |this, _| this.meant = hits.take(PLACES).collect());
+            });
+        }));
     }
 
     /// Everything there is, for somebody who has not typed anything.
@@ -531,13 +556,18 @@ impl Finder {
         groups.extend(others);
         // Most people look for something of their own. A page only comes before that if it fits better.
         let found = self.results.finds.iter().map(|found| found.score).fold(0.0, f32::max);
-        let is_known = self.good > found && self.filter == 0;
-        if !is_known && self.filter == 0 {
-            groups.rotate_left(1);
+        let meant = self.meant.first().map_or(0.0, |(_, good)| *good);
+        let is_called = self.good > found && self.filter == 0;
+        if self.filter == 0 {
+            let pages = &mut groups[0].hits;
+            let at = if meant > self.good { 0 } else { pages.len() };
+            pages.splice(at..at, self.meant.iter().map(|(hit, _)| hit.clone()));
+            pages.truncate(PLACES);
+            groups.rotate_left(usize::from(!is_called && meant <= found));
         }
         groups.retain(|group| !group.hits.is_empty());
 
-        let is_first = is_said_to_somebody(&words) && !is_known;
+        let is_first = is_said_to_somebody(&words) && !is_called;
         let at = if is_first { 0 } else { groups.len() };
         let mut ask = Hit::new(Icon::Assistant, format!("Ask your assistant: {words}"), "", |_, _| {});
         ask.is_accent = true;
@@ -545,7 +575,7 @@ impl Finder {
         // What it adds stands right beside that. The filters are for whoever looks for something.
         if let Some((add, goes_first)) = self.to_add(cx).filter(|_| self.filter == 0) {
             // The name of something can sound like a time, such as "quiet at night" for the quiet hours.
-            let place = if goes_first { usize::from(is_known) } else { at + usize::from(is_first) };
+            let place = if goes_first { usize::from(is_called) } else { at + usize::from(is_first) };
             groups.insert(place.min(groups.len()), add);
         }
         groups
