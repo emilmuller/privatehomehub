@@ -1,0 +1,46 @@
+Visual Studio 18
+Boiler photo.jpg
+Warranty.txt
+--- closed
+7652 1920x48 at 0,1032 [Shell_TrayWnd] 
+6300 776x736 at 572,181 [GpuiFast::Window] Private Home Hub   <- in front
+7652 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+1336 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+6300 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+6300 362x172 at 1548,200 [GpuiFast::Window] Weather
+6300 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+6300 362x172 at 1548,564 [GpuiFast::Window] For you
+7652 1920x1080 at 0,0 [Progman] Program Manager
+[Private Home Hub]
+[Upcoming events]
+[Weather]
+[Needs attention]
+[For you]
+
+nothing is called Add attachment
+[Private Home Hub]
+[Upcoming events]
+[Weather]
+[Needs attention]
+[For you]
+
+nothing is called Upload files
+--- dialog
+7652 1920x48 at 0,1032 [Shell_TrayWnd] 
+6300 776x736 at 572,181 [GpuiFast::Window] Private Home Hub   <- in front
+7652 1905x4 at 15,0 [EdgeUiInputTopWndClass] 
+1336 160x28 at -32000,-32000 [CASCADIA_HOSTING_WINDOW_CLASS] C:\ProgramData\GitHub\HostedComputeAgent\hosted-compute-agent
+6300 362x172 at 1548,18 [GpuiFast::Window] Upcoming events
+6300 362x172 at 1548,200 [GpuiFast::Window] Weather
+6300 362x172 at 1548,382 [GpuiFast::Window] Needs attention
+6300 362x172 at 1548,564 [GpuiFast::Window] For you
+7652 1920x1080 at 0,0 [Progman] Program Manager
+Warranty of the boiler, 5 years
+Type : Cannot find path 'D:\a\privatehomehub\privatehomehub\{ENTER}' because it does not exist.
+At D:\a\privatehomehub\privatehomehub\look\do\5-upload.ps1:12 char:30
++ Type "$folder\Warranty.txt"; Type '{ENTER}'; Wait 1; Shot 5-uploading ...
++                              ~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (D:\a\privatehom...homehub\{ENTER}:String) [Get-Content], ItemNotFoundEx 
+   ception
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+ 
