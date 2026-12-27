@@ -27,7 +27,7 @@ use hub_client::{
     Error, Session, Topics,
     protocol::{
         Album, Audience, ContactInPhotos, Destination, FaceIn, File, Guess, HomeOf, InPhotos, NewTag, Person,
-        PersonSummary, PhotoSort, PhotosApart, Tagged, WallPhoto,
+        PersonSummary, PhotoSort, PhotosApart, PreviewSize, Tagged, WallPhoto,
         ai::AiSees,
         changes::DeletedBy,
         contacts::CONTACTS,
@@ -228,6 +228,8 @@ pub struct Photos {
     going: Option<Task<()>>,
     row: usize,
     scroll: ScrollHandle,
+    /// How much of the page is in view from top to bottom.
+    view: f32,
     /// What is free on the right for the years.
     rail: f32,
     /// How high that is what is above the wall and scrolls with it.
@@ -312,6 +314,7 @@ impl Photos {
             going: None,
             row: 3,
             scroll: ScrollHandle::new(),
+            view: 0.,
             rail: RAIL,
             lead: 0.,
             visit: 0,
@@ -1329,12 +1332,36 @@ impl Photos {
         Some(format!("{days}, {}", photos::count(shown.len() as u64)).into())
     }
 
-    /// The strips of a wall that are in view, or almost: half a window more on either side, so that pictures are there
-    /// when they come into view. The wall begins `lower` than the current one.
+    /// From where to where the page is drawn. That is more than what is in view, so that the page stays as it is until
+    /// somebody has scrolled a good part of it.
+    fn near(&self) -> (f32, f32) {
+        let view = self.view.max(400.);
+        let step = view / 2.;
+        let top = self.scroll.stretch(px(step)).as_f32();
+        (top - view / 4., top + step + view * 1.25)
+    }
+
+    /// Has the pictures fetched that are about to come into view, so that they are there by then.
+    fn look_ahead(&self, shown: &[WallPhoto], cx: &mut Context<Self>) {
+        let ((from, to), view) = (self.near(), self.view.max(400.));
+        let ahead = |from: f32, to: f32| self.layout.between(from - self.lead, to - self.lead).iter();
+        let strips = ahead(from - view, from).chain(ahead(to, to + view));
+        let photos = strips.flat_map(|strip| match &strip.what {
+            What::Month(..) => &[][..],
+            What::Photos(cells) => cells,
+        });
+        self.pictures.aside(cx, |pictures, cx| {
+            for cell in photos.filter(|cell| shown[cell.index].glimpse.is_some()) {
+                pictures.get(shown[cell.index].id, PreviewSize::Small, cx);
+            }
+        });
+    }
+
+    /// The strips of a wall that are in view, or almost. The wall begins `lower` than the current one.
     fn in_view<'a>(&self, layout: &'a Wall, lower: f32) -> &'a [Strip] {
-        let view = self.scroll.bounds().size.height.max(px(400.)).as_f32();
-        let top = -self.scroll.offset().y.as_f32() - self.lead - lower;
-        layout.between(top - view / 2., top + view * 1.5)
+        let (from, to) = self.near();
+        let above = self.lead + lower;
+        layout.between(from - above, to - above)
     }
 
     /// A wall that was there until somebody zoomed.
@@ -1436,17 +1463,17 @@ impl Photos {
 
     /// The years on the right. Dragging along them flies through time.
     fn has_years(&self) -> bool {
-        let (most, height) = (self.scroll.max_offset().y, self.scroll.bounds().size.height);
-        self.showing == Showing::Timeline && most >= px(600.) && height >= px(248.)
+        let most = self.lead + self.wall_height() - self.view;
+        self.showing == Showing::Timeline && self.shown.is_some() && most >= 600. && self.view >= 248.
     }
 
     fn rail(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let style = cx.style();
-        let most = self.scroll.max_offset().y.as_f32();
-        let track = self.scroll.bounds().size.height.as_f32() - 48.;
         if !self.has_years() {
             return None;
         }
+        let most = self.scroll.max_offset().y.as_f32().max(1.);
+        let track = self.view - 48.;
         let (lead, total) = (self.lead, self.layout.height + self.lead);
         let mut years: Vec<(i16, f32)> = Vec::new();
         for strip in &self.layout.strips {
@@ -1648,7 +1675,15 @@ impl Photos {
 
     /// The wall, and what lies over it.
     fn photos(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let content = self.content(width, window, cx);
+        self.measure(width, cx);
+        // Somebody who scrolls only moves the wall, and has the years beside it drawn again.
+        let room = (width, self.view);
+        let content =
+            apart("content", room, window, cx, |this, (width, _), window, cx| this.content(*width, window, cx));
+        let years = apart("years", room, window, cx, |this, _, _, cx| match this.rail(cx) {
+            Some(rail) => rail.into_any_element(),
+            None => div().absolute().into_any_element(),
+        });
         let wall = div()
             .id("wall")
             .size_full()
@@ -1665,7 +1700,28 @@ impl Photos {
             .on_background_mouse_down(cx.listener(Self::begin_frame))
             .child(content);
         let over = div().relative().flex_1().min_h_0().child(wall);
-        over.children(lasso(self.lasso.as_ref(), cx)).children(self.rail(cx))
+        over.children(lasso(self.lasso.as_ref(), cx)).child(years)
+    }
+
+    /// Finds out how much room there is for the wall, and where everything on it goes.
+    fn measure(&mut self, width: f32, cx: &App) {
+        let is_timeline = self.showing == Showing::Timeline;
+        self.view = self.scroll.view_size(cx).height.as_f32();
+        self.lead = match self.front_of(width, cx) {
+            Some((height, _)) => height,
+            None if is_timeline && !self.memories.is_empty() => MEMORIES,
+            None => 0.,
+        };
+        self.rail = if is_timeline && width >= ROOM_FOR_YEARS { RAIL } else { EDGE };
+        match self.is_wall() && self.shown.as_ref().is_some_and(|shown| !shown.is_empty()) {
+            true => self.lay_out(self.inner(width)),
+            false => (self.layout, self.laid_out) = (Rc::default(), None),
+        }
+    }
+
+    /// How wide the wall is.
+    fn inner(&self, width: f32) -> f32 {
+        width - EDGE - self.rail
     }
 
     fn content(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1683,10 +1739,14 @@ impl Photos {
             Showing::Order => return self.order.clone().into_any_element(),
             _ => {}
         }
-        let view = self.scroll.bounds().size.height;
-        let front = self.front(width, view, cx);
-        self.lead = front.as_ref().map_or(0., |(height, _)| *height);
-        let front = front.map(|(_, front)| front);
+        // The photo on it moves while somebody scrolls, and what is below doesn't have to be drawn for that.
+        let front = self.has_front().then(|| {
+            let room = (width, self.view);
+            let front = apart("front", room, window, cx, |this, (width, _), _, cx| {
+                this.front(*width, cx).unwrap_or_else(|| div().into_any_element())
+            });
+            front.into_any_element()
+        });
         let Some(shown) = self.shown.clone() else {
             let rest = match &self.failed {
                 Some(why) => failed("Couldn't load these photos", why),
@@ -1698,14 +1758,9 @@ impl Photos {
             let nothing = div().flex_1().min_h_0().child(self.nothing(cx));
             return div().size_full().flex().flex_col().children(front).child(nothing).into_any_element();
         }
-        let timeline = self.showing == Showing::Timeline;
-        self.rail = if width < ROOM_FOR_YEARS { EDGE } else { RAIL };
-        let inner = width - EDGE - if timeline { self.rail } else { EDGE };
-        self.lay_out(inner);
-        let memories = if timeline { self.memories.clone() } else { Vec::new() };
-        if !memories.is_empty() {
-            self.lead = MEMORIES;
-        }
+        let inner = self.inner(width);
+        let is_timeline = self.showing == Showing::Timeline;
+        let memories = if is_timeline { self.memories.clone() } else { Vec::new() };
         let memories = (!memories.is_empty()).then(|| {
             let cards: Vec<AnyElement> = memories
                 .into_iter()
@@ -1715,6 +1770,8 @@ impl Photos {
                 .collect();
             div().h(px(MEMORIES)).pl(px(EDGE)).pr(px(self.rail)).flex().gap(px(12.)).pt(px(12.)).children(cards)
         });
+        // What is in view comes after this, and is wanted more.
+        self.look_ahead(&shown, cx);
         let are_new = take(&mut self.rearranged);
         let (strips, months) = (self.strips(&shown, are_new, window, cx), self.months(are_new, window, cx));
         let before: Vec<Posed> = self.zoom.before().iter().rev().map(|wall| self.wall_before(wall)).collect();

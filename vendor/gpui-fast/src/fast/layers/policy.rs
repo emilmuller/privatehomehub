@@ -177,8 +177,9 @@ impl LayerContext {
 }
 
 /// Decides what the scroll container `id`, prepainted at `bounds` with
-/// children spanning `content_size` and scrolled by `scroll_offset`, does
-/// with its children this frame, and keeps its standing up to date.
+/// children spanning `content_size` from `content_origin`, which lies inside
+/// its padding, and scrolled by `scroll_offset`, does with its children this
+/// frame, and keeps its standing up to date.
 ///
 /// Called where the container prepaints its children, before it does.
 ///
@@ -190,6 +191,7 @@ pub(crate) fn decide(
     cx: &mut App,
     id: &GlobalElementId,
     bounds: Bounds<Pixels>,
+    content_origin: Point<Pixels>,
     content_size: Size<Pixels>,
     scroll_offset: Point<Pixels>,
 ) -> Decision {
@@ -308,7 +310,7 @@ pub(crate) fn decide(
             // Only scrolled; painted again if the scroll exposes what was
             // not painted, which is not a change of the content. A list's
             // layer is extended by the rows it exposes instead.
-            if layer.rows.list || covers(record, bounds, content_size, scroll_offset) {
+            if layer.rows.list || covers(record, content_origin, content_size, scroll_offset) {
                 Decision::Composite
             } else {
                 Decision::Repaint
@@ -665,14 +667,14 @@ pub(crate) fn keep(layer: &Layer, frame: u64) -> bool {
             .is_some_and(|until| frame < until.saturating_add(DROP_AFTER_FRAMES))
 }
 
-/// Whether the part of the content `record` painted still covers the
-/// viewport at `bounds`, scrolled by `scroll_offset`, with a margin of a
+/// Whether the part of the content `record` painted, which begins at
+/// `content_origin`, still covers the viewport, scrolled by `scroll_offset`, with a margin of a
 /// quarter of the overscan — a quarter of the viewport's extent — around
 /// it, as far as the content reaches (spec §5.4). The margin is kept only on
 /// the axes overscan was painted on, those the container scrolls on.
 fn covers(
     record: &LayerRecord,
-    bounds: Bounds<Pixels>,
+    content_origin: Point<Pixels>,
     content_size: Size<Pixels>,
     scroll_offset: Point<Pixels>,
 ) -> bool {
@@ -698,7 +700,7 @@ fn covers(
     let viewport = record.viewport;
     let wanted = Bounds::from_corners(viewport.origin - margin, viewport.bottom_right() + margin);
     let content = Bounds {
-        origin: bounds.origin + scroll_offset,
+        origin: content_origin + scroll_offset,
         size: content_size,
     };
     let wanted = wanted.intersect(&content);

@@ -122,6 +122,10 @@ gpui-fast paints what is in a box that scrolls once, into tiles, and only moves 
 
 - `Window::with_id_beside` is for what an element draws around what it holds, such as the bar of a box that scrolls. If the bar fades, that isn't something that moves in the box, which would have to be painted again.
 - `ListState::is_past` says whether a list is scrolled past one of its items. A view that asks for the offset is built for each step, and one that only asks this is built when the answer changes. It is `Read::Past` in `src/fast/layers/invalidate.rs`.
+- `ScrollHandle::stretch` is the same for a page that isn't a list: it says roughly how far it is scrolled, as a multiple of a length. A long page that draws only what is near asks this, and is built once for each such length instead of for each step. It is `Read::Stretch`. How much of a page is in view is `ScrollHandle::view_size`, and whoever asks for it is built again when it changes. With `ScrollHandle::bounds`, a view got what was so a frame ago, and nothing told it when that was different.
+- A view inside a box that scrolls is built before the layer of that box begins to note what its content reads. After the layer had been painted a second time, it no longer knew what such a view had read, and showed the old picture when that changed, until the box was drawn without its layer. `finish_retained_prepaint` in `src/fast/retained.rs` tells the layer now.
+- A layer was painted again with each step of a scroll near the top of every page whose content begins below something, such as a toolbar. `covers` in `src/fast/layers/policy.rs` took the edge of the box for the beginning of its content, so something always seemed to be missing. It knows about the padding now.
+- A layer isn't given up any more because its content is often painted again if that content is only what is near. Without the layer, all of that would be built for each step.
 - The tests are in `src/fast/tests/layers.rs`, `layers_lists.rs` and `page_parts.rs`.
 
 ## A list that follows its end glides there
