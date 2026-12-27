@@ -72,7 +72,7 @@ pub enum HomeError {
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
-    Migration(#[from] sqlx::migrate::MigrateError),
+    Migration(#[from] hub_migrations::Error),
 }
 
 type Result<T> = std::result::Result<T, HomeError>;
@@ -142,7 +142,7 @@ impl Home {
     /// Opens the database, creating or updating its first tables. Knows about its restore points, so that making one
     /// waits for whoever is using the database. `to` hears about it whenever something in the database changes.
     pub async fn open(pool: PgPool, restore_points: &RestorePoints, live: &Live, to: To) -> Result<Self> {
-        sqlx::migrate!().run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!(), &pool).await?;
         let mut connection = pool.acquire().await?;
         announce::give_voice(&mut connection).await?;
         activity::prepare(&mut connection).await?;
@@ -170,13 +170,11 @@ impl Home {
 
     /// Creates or updates the tables of a feature. `list` is the table in which it keeps track of what it has done:
     /// every feature has its own, because each would otherwise take the others' entries for mistakes.
-    pub async fn update(&self, mut migrations: Migrator, list: &'static str) -> Result<()> {
-        migrations.dangerous_set_table_name(list);
+    pub async fn update(&self, migrations: Migrator, list: &'static str) -> Result<()> {
         let mut connection = self.pool.acquire().await?;
         // Whoever needs it first did not want anything of this.
         changes::tell_who(&mut connection, None).await?;
-        // `run` is the same, but cannot be sent between threads with a connection.
-        migrations.run_direct(None, &mut *connection, false).await?;
+        hub_migrations::update_with_list(migrations, list, &mut connection).await?;
         announce::give_voice(&mut connection).await
     }
 

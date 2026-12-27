@@ -147,7 +147,7 @@ struct Here {
 impl AddOns {
     /// Prepares its database.
     pub async fn open(setup: Setup) -> anyhow::Result<Self> {
-        sqlx::migrate!().run(&setup.pool).await?;
+        hub_migrations::update(sqlx::migrate!(), &setup.pool).await?;
         let trials = Arc::new(Trials::default());
         setup.screens.look_for_trials_in(trials.clone());
         let this = Self(Arc::new(Inner { setup, trials }));

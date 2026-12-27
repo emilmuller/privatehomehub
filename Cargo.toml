@@ -168,6 +168,7 @@ hub-release = { path = "crates/hub-release" }
 hub-updates = { path = "crates/hub-updates" }
 hub-setup = { path = "crates/hub-setup" }
 hub-stamp = { path = "crates/hub-stamp" }
+hub-migrations = { path = "crates/hub-migrations" }
 hub-keeper = { path = "crates/hub-keeper" }
 hub-plugins = { path = "crates/hub-plugins" }
 hub-chat-ui = { path = "crates/hub-chat-ui" }

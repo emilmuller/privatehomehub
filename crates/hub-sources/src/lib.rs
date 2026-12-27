@@ -82,7 +82,7 @@ fn secret(id: Uuid) -> String {
 
 impl Sources {
     pub async fn open(pool: PgPool, safe: Safe, files: Files, live: Live) -> anyhow::Result<Self> {
-        sqlx::migrate!().run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!(), &pool).await?;
         Ok(Self(Arc::new(Inner {
             store: Store(pool),
             safe,

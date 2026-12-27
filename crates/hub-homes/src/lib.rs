@@ -268,7 +268,7 @@ impl Homes {
         secret: [u8; 32],
         reach: Reach,
     ) -> anyhow::Result<Self> {
-        sqlx::migrate!().run(&pool).await?;
+        hub_migrations::update(sqlx::migrate!(), &pool).await?;
         let homes = Self(Arc::new(Inner {
             store: Store(pool),
             vault,
