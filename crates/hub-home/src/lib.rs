@@ -27,7 +27,7 @@ pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
 pub use changes::PartOf;
 pub use circles::Circles;
 pub use doer::Doer;
-pub use moving::{Moving, forget_about, may_move, move_between, own_tables};
+pub use moving::{Moving, forget_about, may_move, move_between, own_tables, why_stays};
 pub use origins::{Origin, Rests};
 pub use place::time_zone_at;
 pub use preview::{Applied, Draft, Preview};

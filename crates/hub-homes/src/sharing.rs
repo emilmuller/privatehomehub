@@ -80,6 +80,12 @@ pub trait Shareable: Send + Sync + 'static {
         Box::pin(async { Err(cannot_move()) })
     }
 
+    /// Why whoever asks can't hide it from anyone who sees it now, if that is so. People read it before they choose, so
+    /// [`Shareable::show_to`] has to refuse it for the same reason.
+    fn why_stays<'a>(&'a self, _sharer: Sharer, _item: &'a str) -> BoxFuture<'a, anyhow::Result<Option<String>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// What something is in, such as the albums of a photo, by area. Whoever sees one of them sees that as well.
     fn around(&self, _sharer: Sharer, _id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<(String, Uuid)>>> {
         Box::pin(async { Ok(Vec::new()) })
@@ -268,8 +274,9 @@ impl Homes {
 
     /// Something that this person could share, and the homes that see it already.
     pub async fn sharing(&self, account: Uuid, area: &str, item: &str) -> Result<Sharing> {
-        let thing = self.thing(account, area, item).await?;
-        self.sharing_of(thing, area, item).await
+        let (kind, sharer) = self.who_shares(account, area).await?;
+        let thing = kind.thing(sharer, item).await?.ok_or(HomesError::NotFound)?;
+        self.sharing_of(&*kind, sharer, thing, item).await
     }
 
     /// Which of all the things that people can share this one is, and who sees it in other homes, also because of what it is
@@ -282,7 +289,7 @@ impl Homes {
             // Anything at all is one of the things, so another area says more.
             let is_better = found.itself.as_ref().is_none_or(|(known, _)| *known == THINGS);
             if is_better && let Some(thing) = kind.thing(sharer, &id.to_string()).await? {
-                found.itself = Some((area, self.sharing_of(thing, area, &id.to_string()).await?));
+                found.itself = Some((area, self.sharing_of(&**kind, sharer, thing, &id.to_string()).await?));
             }
             for (area, around) in kind.around(sharer, id).await? {
                 let item = around.to_string();
@@ -297,14 +304,21 @@ impl Homes {
         Ok(found)
     }
 
-    async fn sharing_of(&self, thing: Thing, area: &str, item: &str) -> Result<Sharing> {
+    async fn sharing_of(&self, kind: &dyn Shareable, sharer: Sharer, thing: Thing, item: &str) -> Result<Sharing> {
+        let area = kind.area();
+        let why_stays = match thing.audience {
+            Audience::Private => None,
+            _ => kind.why_stays(sharer, item).await?,
+        };
         let why_not = thing.why_not(area).map(str::to_owned);
         let with = self.homes_that_see(area, item, &thing.shows).await?;
         let Thing { name, ways, audience, can_move, .. } = thing;
         let ways = if why_not.is_some() { vec![] } else { ways };
+        // Nobody is left to show it to.
+        let can_move = can_move && (audience != Audience::Home || why_stays.is_none());
         let connected = self.connected().into_iter().map(|home| home.id);
         let unsupported_by = connected.filter(|home| !self.knows(*home, area)).collect();
-        Ok(Sharing { name, audience, can_move, ways, why_not, with, unsupported_by })
+        Ok(Sharing { name, audience, can_move, why_stays, ways, why_not, with, unsupported_by })
     }
 
     /// The homes that see something. `shows` is what it shows now, see [`Thing::shows`].
