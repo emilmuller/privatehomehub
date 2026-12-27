@@ -14,6 +14,7 @@ pub struct AskName {
     label: SharedString,
     button: SharedString,
     now: SharedString,
+    hint: Option<SharedString>,
 }
 
 impl AskName {
@@ -23,12 +24,23 @@ impl AskName {
         label: impl Into<SharedString>,
         button: impl Into<SharedString>,
     ) -> Self {
-        Self { title: title.into(), label: label.into(), button: button.into(), now: SharedString::default() }
+        Self {
+            title: title.into(),
+            label: label.into(),
+            button: button.into(),
+            now: SharedString::default(),
+            hint: None,
+        }
     }
 
     /// What it is called now, to change it.
     pub fn now(self, name: impl Into<SharedString>) -> Self {
         Self { now: name.into(), ..self }
+    }
+
+    /// A line below the field, such as who can see what gets this name.
+    pub fn hint(self, hint: impl Into<SharedString>) -> Self {
+        Self { hint: Some(hint.into()), ..self }
     }
 
     /// Opens the dialog. It stays until `save` has worked, and shows why if it did not, so nobody has to type a name
@@ -54,9 +66,9 @@ impl AskName {
                 Ok(go_on)
             })
         };
-        let Self { title, label, button, now } = self;
+        let Self { title, label, button, now, hint } = self;
         let make = move |window: &mut Window, cx: &mut App| {
-            let form = cx.new(|cx| NameForm::new(label, button, now, Box::new(save), window, cx));
+            let form = cx.new(|cx| NameForm::new(label, button, now, hint, Box::new(save), window, cx));
             let focus = form.focus_handle(cx);
             Asked::focused(form, focus)
         };
@@ -72,6 +84,7 @@ struct NameForm {
     name: Entity<InputState>,
     label: SharedString,
     button: SharedString,
+    hint: Option<SharedString>,
     save: Save,
     /// Under way.
     saving: Option<Task<()>>,
@@ -84,6 +97,7 @@ impl NameForm {
         label: SharedString,
         button: SharedString,
         now: SharedString,
+        hint: Option<SharedString>,
         save: Save,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -98,7 +112,7 @@ impl NameForm {
             InputEvent::Change => cx.notify(),
             _ => {}
         });
-        Self { name, label, button, save, saving: None, trouble: None, _changes: changes }
+        Self { name, label, button, hint, save, saving: None, trouble: None, _changes: changes }
     }
 
     fn done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -137,11 +151,15 @@ impl Render for NameForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.name.read(cx).value().trim().is_empty();
         let trouble = self.trouble.clone().map(|why| Notice::new(Tone::Critical, "Couldn't save").text(why));
+        let field = Field::new(&self.name, self.label.clone());
         div()
             .flex()
             .flex_col()
             .gap(px(20.))
-            .child(Field::new(&self.name, self.label.clone()))
+            .child(match &self.hint {
+                Some(hint) => field.hint(hint.clone()),
+                None => field,
+            })
             .child(smooth("name-trouble").in_gap(px(20.)).children(trouble))
             .child(dialog_buttons(
                 Button::new("name-done", self.button.clone())
