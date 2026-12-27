@@ -3,7 +3,7 @@
 //!
 //! What the hub keeps comes from its own search, in one order, whatever it is. A section only adds what the hub cannot
 //! find, see [`hub_app::Section::finds`]: devices, where people are, and what is written in chats, which only this
-//! computer can read.
+//! computer can read. If it says how good something is, that stands among the rest, see [`Hit::good`].
 //!
 //! It is a small window over whatever somebody does, and gone with the next click. As long as nothing is typed, it has every
 //! app with its icon, what can be made, and the account. What can go wrong if nobody does anything stands above the apps.
@@ -15,7 +15,7 @@ mod add;
 mod apps;
 pub mod start;
 
-use std::time::Duration;
+use std::{cmp::Ordering, time::Duration};
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -24,8 +24,8 @@ use gpui_kit::{
     SharedString, Stateful, Task, Window, actions, div, px, size,
 };
 use hub_app::{
-    Account, Hit, OpenSearch, SEARCH_ADD_ASK, Section, all_names, bring_back, gather, go_to_and, keep_half_written,
-    meant, on_badges, online, open_window_set, show_twice, shown_in, window_count, window_sets,
+    Account, Hit, HomePeople, OpenSearch, SEARCH_ADD_ASK, Section, all_names, bring_back, gather, go_to_and,
+    keep_half_written, meant, on_badges, online, open_window_set, show_twice, shown_in, window_count, window_sets,
 };
 use hub_calendar_ui::ToAdd;
 use hub_client::protocol::{
@@ -49,7 +49,7 @@ use hub_ui::{
 };
 use hub_views::{
     called::{Fit, Typed},
-    search::{FILTERS, is_said_to_somebody, names_photos},
+    search::{FILTERS, in_order, is_said_to_somebody, names_photos},
 };
 use hub_widgets_ui::{Offer, show_gallery};
 
@@ -83,6 +83,8 @@ const FROM_SECTION: usize = 4;
 /// How many there are at first, and how many more each time.
 const AT_FIRST: u32 = 10;
 const MORE: u32 = 20;
+/// So many people can be meant by a name.
+const PEOPLE: u32 = 4;
 
 /// How many photos there are next to each other.
 const PICTURES: usize = 5;
@@ -194,6 +196,8 @@ fn next_line(shapes: &[Shape], chosen: usize, down: bool) -> usize {
 #[derive(Default)]
 struct Results {
     finds: Vec<Found>,
+    /// The best people alone, see [`in_order`].
+    people: Vec<Found>,
     /// How many there are on all pages.
     total: u32,
     is_loading: bool,
@@ -362,7 +366,8 @@ impl Finder {
         }
 
         let before = std::mem::take(&mut self.sections);
-        for section in sections().filter(|section| self.filter == 0 && section.is_for_me(cx)) {
+        let (is_all, page) = (self.filter == 0, FILTERS[self.filter].page);
+        for section in sections().filter(|section| (is_all || page == Some(section.id)) && section.is_for_me(cx)) {
             let Some(find) = section.find else { continue };
             // Until the answer is there, the last one stays, so that nothing flickers.
             let name = section.name_here(cx);
@@ -456,21 +461,48 @@ impl Finder {
 
     /// Asks for the words first, and for what they mean as soon as somebody stops typing.
     fn ask_hub(&mut self, cx: &mut Context<Self>) {
+        if FILTERS[self.filter].page.is_some() {
+            self.results = Results::default();
+            return;
+        }
         let session = Account::session(cx);
         let kinds = FILTERS[self.filter].kinds();
         let text = self.words.read(cx).value().trim().to_owned();
+        // Whoever is named in the words may not be among the best of everything, and hardly at all with other words around
+        // that name.
+        let typed = Typed::new(&text);
+        let named = HomePeople::all(cx).iter().map(|person| person.name.as_str());
+        let named: Vec<&str> = named.filter(|name| typed.has_first_name(name)).collect();
+        let people = (self.filter == 0).then(|| Find {
+            text: if named.is_empty() { text.clone() } else { named.join(" ") },
+            kinds: vec!["person".into()],
+            most: PEOPLE,
+            is_typing: true,
+            ..Find::default()
+        });
         let quick = Find { text, kinds, most: AT_FIRST, is_typing: true, ..Find::default() };
         self.results.is_loading = true;
         self.asking.push(cx.spawn(async move |this, cx| {
             for (pause, is_typing) in [(PAUSE, true), (THOUGHT, false)] {
                 cx.background_executor().timer(pause).await;
                 let (session, find) = (session.clone(), Find { is_typing, ..quick.clone() });
-                let answer = cx.update(|cx| online(cx, async move { session.find(&find).await })).await;
+                let people = people.clone().filter(|_| is_typing);
+                let ask = async move {
+                    let named = async {
+                        match &people {
+                            Some(people) => session.find(people).await.map(|found| Some(found.finds)),
+                            None => Ok(None),
+                        }
+                    };
+                    futures::try_join!(session.find(&find), named)
+                };
+                let answer = cx.update(|cx| online(cx, ask)).await;
                 let is_there = this.update(cx, |this, cx| {
                     this.change(cx, |this, _| {
                         this.results.is_loading = is_typing;
-                        if let Ok(finds) = answer {
+                        if let Ok((finds, people)) = answer {
                             (this.results.finds, this.results.total) = (finds.finds, finds.total);
+                            this.results.people = people.unwrap_or(std::mem::take(&mut this.results.people));
                         }
                     });
                 });
@@ -542,28 +574,43 @@ impl Finder {
         if words.is_empty() {
             return groups;
         }
-        let results: Vec<Hit> = self.results.finds.iter().map(|found| hit(found, cx)).collect();
+        // What a page has found by itself stands among the rest, as far as it says how good it is.
+        let most = if self.filter == 0 { FROM_SECTION } else { usize::MAX };
+        let (mut mine, mut others) = (Vec::new(), Vec::new());
+        for group in &self.sections {
+            let (mut good, rest): (Vec<Hit>, Vec<Hit>) = group.hits.iter().cloned().partition(|hit| hit.good.is_some());
+            good.sort_by(|a, b| b.good.partial_cmp(&a.good).unwrap_or(Ordering::Equal));
+            mine.extend(good.into_iter().take(most));
+            others.push(Group::new(group.name.clone(), rest.into_iter().take(most).collect()));
+        }
+        mine.sort_by(|a, b| b.good.partial_cmp(&a.good).unwrap_or(Ordering::Equal));
+        let mut mine = mine.into_iter().peekable();
+        let (mut results, mut best) = (Vec::new(), mine.peek().and_then(|hit| hit.good).unwrap_or_default());
+        let typed = Typed::new(&words);
+        for (good, found) in in_order(&self.results.finds, &self.results.people, &typed) {
+            results.extend(std::iter::from_fn(|| mine.next_if(|hit| hit.good > Some(good))));
+            results.push(hit(found, cx));
+            best = best.max(good);
+        }
+        results.extend(mine);
         // People know a photo when they see it. The photos come first if the best result is one, or if somebody says so.
         let photos_first = names_photos(&words) || results.first().is_some_and(|hit| hit.picture.is_some());
         let (photos, results): (Vec<Hit>, Vec<Hit>) = results.into_iter().partition(|hit| hit.picture.is_some());
         let photos = Group { look: Look::Photos, is_from_hub: true, ..Group::new("Photos", photos) };
         let results = Group { is_from_hub: true, ..Group::new(RESULTS, results) };
-        let others = self.sections.iter().map(|group| {
-            let hits = group.hits.iter().take(FROM_SECTION).cloned().collect();
-            Group::new(group.name.clone(), hits)
-        });
         groups.extend(if photos_first { [photos, results] } else { [results, photos] });
         groups.extend(others);
         // Most people look for something of their own. A page only comes before that if it fits better.
-        let found = self.results.finds.iter().map(|found| found.score).fold(0.0, f32::max);
         let meant = self.meant.first().map_or(0.0, |(_, good)| *good);
-        let is_called = self.good > found && self.filter == 0;
+        let is_called = self.good > best && self.filter == 0;
+        // A page about phone numbers fits “rose phone number”, but knows nothing about Rose.
+        let names_somebody = self.results.people.iter().any(|person| typed.has_first_name(&person.title));
         if self.filter == 0 {
             let pages = &mut groups[0].hits;
             let at = if meant > self.good { 0 } else { pages.len() };
             pages.splice(at..at, self.meant.iter().map(|(hit, _)| hit.clone()));
             pages.truncate(PLACES);
-            groups.rotate_left(usize::from(!is_called && meant <= found));
+            groups.rotate_left(usize::from(!is_called && (meant <= best || names_somebody)));
         }
         groups.retain(|group| !group.hits.is_empty());
 
