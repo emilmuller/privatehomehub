@@ -1,16 +1,21 @@
 //! Taking things out of a database and bringing them to another one works without knowing what the tables are for. So here is
 //! a row in every one of them, also in those that nobody thought of.
-
-mod common;
+//!
+//! No hub is running here: it would tidy up rows that mean nothing to it, and add some of its own.
 
 use std::collections::HashMap;
 
-use common::{TestHub, family, owner};
-use hub_client::protocol::{Audience, data::DataCopy};
+use clap::Parser;
 use hub_home::{Home, bring, take};
+use hub_live::Live;
+use hub_protocol::{Audience, data::DataCopy};
 use regex::{Captures, Regex};
 use sqlx::{AssertSqlSafe, FromRow, PgConnection};
+use tempfile::TempDir;
 use uuid::Uuid;
+
+use super::Databases;
+use crate::{Config, secrets::Secrets};
 
 /// What a column needs that doesn't take just anything, as SQL. A new table that fails here needs a line.
 const EXAMPLES: [(&str, &str, &str); 4] = [
@@ -133,7 +138,7 @@ async fn everything(home: &Home) -> DataCopy {
     take(home, Uuid::nil(), Audience::Private, &[]).await.unwrap()
 }
 
-/// A copy of a row of every table. What the hub puts there itself, at any time, isn't in it, because every hub has that.
+/// A copy of a row of every table, without what every hub begins with.
 async fn filled(home: &Home) -> DataCopy {
     let ids = fill(&mut *home.connection().await.unwrap()).await;
     let mut copy = everything(home).await;
@@ -144,21 +149,27 @@ async fn filled(home: &Home) -> DataCopy {
     copy
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_row_of_every_table_comes_along() {
-    let (hub, other) = tokio::join!(TestHub::start(), TestHub::start());
-    let ((emil, anna), there) = tokio::join!(family(&hub), owner(&other));
-    let (emil, anna, there) = tokio::try_join!(emil.me(), anna.me(), there.me()).unwrap();
-    let open = async |hub: &TestHub, user: Uuid| hub.running.private_homes().open(user).await.unwrap().home;
-    let (mine, hers, elsewhere) =
-        tokio::join!(open(&hub, emil.user_id), open(&hub, anna.user_id), open(&other, there.user_id));
-    let family = hub.running.home();
-    let (ours, private) = (filled(family).await, filled(&mine).await);
+/// What the family has, and what two accounts have for themselves.
+struct Homes {
+    family: Home,
+    one: Home,
+    another: Home,
+}
+
+impl Homes {
+    async fn of(databases: &Databases) -> Self {
+        let private = async || databases.private_homes.open(Uuid::now_v7()).await.unwrap().home;
+        Self { family: databases.home.clone(), one: private().await, another: private().await }
+    }
+}
+
+async fn comes_along(here: Homes, there: Homes) {
+    let (family, private) = (filled(&here.family).await, filled(&here.one).await);
     let ways = [
-        (&ours, other.running.home(), true),
-        (&private, &elsewhere, true),
+        (&family, &there.family, true),
+        (&private, &there.one, true),
         // It is still there where it was, so it can't have the same ids.
-        (&private, &hers, false),
+        (&private, &here.another, false),
     ];
     for (copy, to, is_exact) in ways {
         let brought = bring(to, copy).await.unwrap();
@@ -171,6 +182,27 @@ async fn a_row_of_every_table_comes_along() {
             }
         }
     }
-    let (hub, other) = tokio::join!(hub.running.stop(), other.running.stop());
-    hub.and(other).unwrap();
+}
+
+#[derive(Parser)]
+struct Arguments {
+    #[command(flatten)]
+    config: Config,
+}
+
+async fn open() -> (Databases, TempDir) {
+    let folder = tempfile::tempdir().unwrap();
+    let config = Config { database_url: None, ..Arguments::parse_from(["homehub"]).config };
+    let secrets = Secrets::open(folder.path()).unwrap();
+    (Databases::open(&config, folder.path(), &secrets, &Live::default()).await.unwrap(), folder)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_of_every_table_comes_along() {
+    let ((here, _files), (there, _others)) = tokio::join!(open(), open());
+    // By itself, so that the databases are closed even if it fails.
+    let test = tokio::spawn(comes_along(Homes::of(&here).await, Homes::of(&there).await)).await;
+    let (here, there) = tokio::join!(here.close(), there.close());
+    test.unwrap();
+    here.and(there).unwrap();
 }
