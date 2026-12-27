@@ -94,8 +94,10 @@ pub fn pieces(page: &WikiPage, numbers: &[u32]) -> (Vec<Piece>, Vec<Target>) {
 /// Whether a number at every line would say nothing, because the page rests only on whoever wrote it. That is so if one
 /// person did, and always on a page for the assistant, since what somebody wants is nothing to look up.
 fn speaks_for_itself(page: &WikiPage) -> bool {
-    let is_by_one = || page.sources.iter().all(|source| source.by == page.sources[0].by);
-    page.sources.iter().all(|source| source.kind == "hand") && (page.card.tells_the_assistant() || is_by_one())
+    page.sources.first().is_some_and(|first| {
+        let is_known = |by: &Option<String>| page.card.tells_the_assistant() || *by == first.by;
+        page.sources.iter().all(|source| source.kind == "hand" && is_known(&source.by))
+    })
 }
 
 /// Pages about the same thing, the first of which gives them their name. Nobody can follow a source on paper, so only

@@ -143,6 +143,19 @@ async fn the_history_says_when_a_skill_is_used() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn any_number_of_skills_can_be_off() {
+    let kit = Kit::new().await;
+    let wiki = kit.wikis.home();
+    for (use_it, names) in [(AppliesTo::WhenAsked, ["Menu", "Letters"]), (AppliesTo::Never, ["Taxes", "Trips"])] {
+        for name in names {
+            let skill = Brought { name: name.into(), applies_to: use_it.clone(), ..menu(None, "1", MENU, vec![]) };
+            wiki.bring(&anna(), skill).await.unwrap();
+        }
+    }
+    kit.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_page_is_found_by_where_it_is_from() {
     let kit = Kit::new().await;
     let wiki = kit.wikis.home();
