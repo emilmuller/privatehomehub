@@ -29,3 +29,31 @@ Button "Maximize" at 896,304 46x52
 Button "Close" at 942,304 46x52
 
 press Ask again at 426 931
+[Messages]
+TitleBar "Messages" at 8,312 980x23
+MenuBar "System Menu Bar" at 8,312 22x22
+MenuItem "System" at 8,312 22x22
+Button "Menu" at 21,315 30x30
+Button "New meeting" at 175,312 36x36
+Button "New chat" at 214,312 36x36
+Button "Hide sidebar" at 256,312 36x36
+Edit "Search chats" at 53,357 226x28
+ListItem "Ida's recital" at 14,394 280x60
+ListItem "Family" at 14,455 280x60
+ListItem "Rose's birthday" at 14,516 280x60
+ListItem "Bob Berg" at 14,577 280x60
+ListItem "Summer house" at 14,638 280x60
+StatusBar "Waiting for permission to chat with everyone in here. Your messages will be sent when the " at 324,854 640x104
+Button "Request sent" at 368,916 139x30
+Button "Attach photos or files, or add a poll" at 324,972 36x36
+Edit "Message" at 382,968 475x40
+Button "Share location" at 857,975 30x30
+Button "Emoji" at 887,975 30x30
+Button "Record voice message" at 928,972 36x36
+Button "Members" at 314,309 127x42
+Button "Visible to: Members" at 778,324 12x12
+Button "More" at 804,312 36x36
+Button "Minimize" at 850,304 46x52
+Button "Maximize" at 896,304 46x52
+Button "Close" at 942,304 46x52
+
