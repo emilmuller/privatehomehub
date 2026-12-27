@@ -76,7 +76,10 @@ One thing has one name, everywhere.
 | Share location | Where you are |
 | Auto-organize | What it does by itself with photos |
 | Name of a list with nothing in it: "No events", "No results" | Nothing here yet, Nothing found |
+| Page (what the assistant builds for the app, and what people reorder under Customize) | Screen, which is what a computer has |
+| Task (an entry in To-do); Scheduled task (what the assistant does later or again and again) | To-do for an entry, Task for both |
 | Wall; Note, New note, Note history | Fridge, Board, Sticky; Take down, Hang up |
+| New text file (in Files) | New note, which is what people add to the wall |
 | Reset, Clear, Dismiss, Skip, Discard | As it was, Choose nothing, Take it off my list, Leave it out, Throw away |
 | someone, everyone, anyone | somebody, everybody, anybody |
 | Something went wrong | That did not work |

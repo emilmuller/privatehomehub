@@ -517,9 +517,9 @@ impl Explorer {
     }
 
     /// An empty text to write in. It is Markdown, which any program can open.
-    pub fn make_note(&mut self, cx: &mut Context<Self>) {
+    pub fn make_text_file(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.folders.read(cx).target(&self.here) else { return };
-        let name = self.free_name("New note.md", false);
+        let name = self.free_name("New text file.md", false);
         let session = Account::session(cx);
         self.run(cx, async move { session.make_file(target, name).await }, Self::name_next);
     }

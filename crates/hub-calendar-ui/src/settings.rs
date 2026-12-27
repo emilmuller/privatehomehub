@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, Entity, SharedString, Window, div, px};
 use hub_app::{Loaded, Part, Section, Seen, keep_in, words::listed};
 use hub_client::{
     Error, Session,
@@ -12,7 +12,7 @@ use hub_client::{
         calendar::{Calendar, CalendarContent},
     },
 };
-use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, Icon, Picture, high, page, row, section};
+use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, Icon, Picture, high, leads_to, page, row, section};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -74,10 +74,16 @@ impl CalendarSettings {
                         CalendarContent::Combined { calendars } => names(calendars, &all.0),
                         _ => String::new(),
                     };
-                    let edit = self.edit(calendar, cx).into_any_element();
-                    row(front(calendar, cx), calendar.details.name.clone(), words, vec![edit], index == 0, cx)
-                        .min_h(high(44.))
-                        .py(px(7.))
+                    let name = calendar.details.name.clone();
+                    let line = row(front(calendar, cx), name.clone(), words, vec![], index == 0, cx);
+                    let line = line.min_h(high(44.)).py(px(7.));
+                    leads_to(
+                        line,
+                        SharedString::from(format!("edit-{}", calendar.id)),
+                        name,
+                        self.edit(calendar, cx),
+                        cx,
+                    )
                 });
                 let card = Card::new().flush().children(rows.collect::<Vec<_>>());
                 let heading = div().px(CARD_EDGE).child(group.heading(&style));
@@ -87,14 +93,14 @@ impl CalendarSettings {
         })
     }
 
-    fn edit(&self, calendar: &Calendar, cx: &Context<Self>) -> Button {
+    fn edit(&self, calendar: &Calendar, cx: &Context<Self>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<> {
         let (this, edited) = (cx.weak_entity(), calendar.clone());
-        Button::new(SharedString::from(format!("edit-{}", calendar.id)), "Edit").on_click(move |_, window, cx| {
+        move |_, window, cx| {
             let known = this.read_with(cx, |this, _| this.all.ready().map(known)).ok().flatten();
             if let Some(known) = known {
                 CalendarEditor::open(Some(edited.clone()), known, window, cx);
             }
-        })
+        }
     }
 }
 

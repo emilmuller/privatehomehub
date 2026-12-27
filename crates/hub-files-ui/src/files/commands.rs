@@ -69,11 +69,11 @@ impl Explorer {
         let page = cx.weak_entity();
         let options = vec![
             Picked::from("New folder").icon(Icon::Named("folder-add")).keys(keys("Ctrl+Shift+N")),
-            Picked::from("New note").icon(Icon::Notes),
+            Picked::from("New text file").icon(Icon::Notes),
         ];
         let pick = move |index: usize, _: &mut Window, cx: &mut App| match index {
             0 => drop(page.update(cx, |page, cx| page.make_folder(cx))),
-            _ => drop(page.update(cx, |page, cx| page.make_note(cx))),
+            _ => drop(page.update(cx, |page, cx| page.make_text_file(cx))),
         };
         menu("add-menu", button, Anchor::TopLeft, options, pick)
     }

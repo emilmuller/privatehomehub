@@ -1,8 +1,8 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, Entity, Role, SharedString, Window, div, px};
 use hub_app::{
-    AccessChip, Account, AskHub, Leaf, Loaded, OtherHomes, TasksOf, add_to_do_button, failure, go_to_screen, on_change,
-    show, thing, words::listed,
+    AccessChip, Account, AskHub, Leaf, Loaded, OtherHomes, TasksOf, add_to_do_button, failure, go_to, go_to_screen,
+    on_change, show, thing, words::listed,
 };
 use hub_astronomy_ui::SkyPicture;
 use hub_client::{
@@ -16,7 +16,7 @@ use hub_ui::{
     close_dialog, dialog_buttons, open_beside, region, smooth,
 };
 use hub_views::calendar::{
-    ahead::{done, screen_of, source_of},
+    ahead::{done, says_where, screen_of, source_of},
     guests as told,
     reminders::reminder,
 };
@@ -31,6 +31,9 @@ use crate::{
     tint::Tint,
     words,
 };
+
+/// What fills the calendars of the weather, and the page that has more of it.
+const WEATHER: &str = "weather";
 
 /// A closer look at one event, with what can be done about it.
 pub struct Details {
@@ -253,12 +256,16 @@ impl Details {
         Some(content.into_any_element())
     }
 
+    fn calendar(&self) -> Option<&Calendar> {
+        self.known.calendars.iter().find(|calendar| calendar.id == self.shown().calendar)
+    }
+
     /// When it is, beside its icon or its day as on a calendar on the wall.
     fn head(&self, cx: &Context<Self>) -> Div {
         let style = cx.style();
         let c = &style.colors;
         let o = self.shown();
-        let calendar = self.known.calendars.iter().find(|calendar| calendar.id == o.calendar);
+        let calendar = self.calendar();
         let icon = o.icon.as_ref().or_else(|| calendar?.details.icon.as_ref());
         let front = match icon {
             Some(icon) => Picture::new(icon).size(px(52.)).into_any_element(),
@@ -298,7 +305,8 @@ impl Details {
             lines.push(line(Icon::Moon, text(format!("At {}", region().time(shown.time())))));
         }
         if !o.location.is_empty() {
-            lines.push(line(Icon::Place, text(o.location.clone())));
+            let is_place = self.calendar().is_none_or(says_where);
+            lines.push(line(if is_place { Icon::Place } else { Icon::Info }, text(o.location.clone())));
         }
         if let Some(chat) = o.meeting {
             let words = "Only people in the chat of this meeting can join it here.";
@@ -386,7 +394,7 @@ impl Details {
 impl Render for Details {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let facts = self.facts(cx);
-        let calendar = self.known.calendars.iter().find(|calendar| calendar.id == self.shown().calendar);
+        let calendar = self.calendar();
         let buttons = if self.editable {
             let ready = self.event.ready().is_some();
             let delete = Button::new("delete", "Delete").kind(Kind::Danger).busy(self.busy).on_click(cx.listener(
@@ -410,14 +418,21 @@ impl Render for Details {
             dialog_buttons(edit, close, Some(delete.into_any_element()), cx).into_any_element()
         } else {
             let close = Button::new("close", "Close").on_click(|_, window, cx| close_dialog(window, cx));
-            let screen = calendar.and_then(|calendar| Some((calendar.details.name.clone(), screen_of(calendar)?)));
-            let screen = screen.map(|(name, screen)| {
-                let open = Button::new("screen", format!("Open {name}"));
-                let open = open.on_click(move |_, window, cx| {
+            let screen = calendar.and_then(|calendar| {
+                let screen = screen_of(calendar);
+                let is_weather =
+                    matches!(&calendar.details.content, CalendarContent::Provided { by, .. } if by == WEATHER);
+                // Calendars of the weather are named after places, and there is one page for all of them.
+                let name =
+                    if is_weather { "Weather".to_owned() } else { screen.map(|_| calendar.details.name.clone())? };
+                let open = Button::new("screen", format!("Open {name}")).on_click(move |_, window, cx| {
                     close_dialog(window, cx);
-                    go_to_screen(screen, cx);
+                    match screen {
+                        Some(screen) => go_to_screen(screen, cx),
+                        None => go_to(WEATHER, cx),
+                    }
                 });
-                open.into_any_element()
+                Some(open.into_any_element())
             });
             match done(self.shown()).filter(|_| self.shown().check.is_some()) {
                 Some(done) => {

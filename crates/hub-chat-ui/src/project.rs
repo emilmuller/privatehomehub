@@ -74,7 +74,7 @@ pub(crate) fn ask_other_name(
         act(name, cx);
         Task::ready(Ok(()))
     };
-    AskName::new(title, "Name", "Save").now(now).ask(save, |(), _, _| {}, window, cx);
+    AskName::new(title, "Name", "Rename").now(now).ask(save, |(), _, _| {}, window, cx);
 }
 
 impl Page {

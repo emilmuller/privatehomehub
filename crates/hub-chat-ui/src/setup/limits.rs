@@ -133,7 +133,7 @@ impl Setup {
             });
         });
         let icon = row_icon(Icon::Clock, cx);
-        let words = "Daily limit per person for tasks and suggestions. Chatting doesn't count.";
+        let words = "Daily limit per person for scheduled tasks and suggestions. Chatting doesn't count.";
         Card::new().flush().child(row(icon, "Background usage", words, vec![choice.into_any_element()], true, cx))
     }
 }

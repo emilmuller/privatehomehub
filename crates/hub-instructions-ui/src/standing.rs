@@ -2,10 +2,10 @@
 //! happening without one. See [`Standings`].
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Role, Stateful, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Div, Role, Stateful, Window, div, px};
 use hub_app::{AccessChip, Fact, Loaded, Standing, StandingKind, Standings, ThereFor};
 use hub_client::protocol::Audience;
-use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, Reachable, StyledText, heading_with, row, smooth};
+use hub_ui::{ActiveStyle, Button, CARD_EDGE, Card, Reachable, StyledText, heading_with, leads_to, row, smooth};
 
 /// What is there for this, and what is there for that. It has no height if there is nothing.
 pub fn below(why: ThereFor, all: &Standings, cx: &App) -> AnyElement {
@@ -65,9 +65,9 @@ pub fn on_their_own(all: &Standings, cx: &App) -> Vec<AnyElement> {
             let rows = own.iter().enumerate().map(|(index, one)| {
                 let (id, number) = (one.id, one.id.as_u64_pair().1);
                 let sign = one.state.sign(one.icon, ("own-sign", number), px(20.), cx);
-                let open = Button::new(("open-standing", number), "Open").on_click(move |_, _, cx| (kind.open)(id, cx));
-                let actions = vec![open.into_any_element()];
-                let line = row(sign, one.title.clone(), one.about.clone(), actions, index == 0, cx);
+                let line = row(sign, one.title.clone(), one.about.clone(), vec![], index == 0, cx);
+                let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| (kind.open)(id, cx);
+                let line = leads_to(line, ("open-standing", number), one.title.clone(), open, cx);
                 let below = below(ThereFor::Standing(id), all, cx);
                 div().child(line).child(div().pl(CARD_EDGE + px(34.)).pr(CARD_EDGE).child(below))
             });

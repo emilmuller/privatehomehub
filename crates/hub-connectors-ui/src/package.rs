@@ -477,7 +477,7 @@ fn when(skill: &SkillOffer) -> String {
 
 fn applies(instructions: &InstructionsOffer) -> String {
     match &instructions.when {
-        None => "Your assistant follows these in every conversation.".into(),
+        None => "Your assistant follows these in every chat.".into(),
         Some(when) => format!("Your assistant follows these when it fits: {when}"),
     }
 }

@@ -249,6 +249,12 @@ pub fn source_of(occurrence: &Occurrence, calendars: &[Calendar]) -> Option<Sour
     })
 }
 
+/// Whether what is under the titles in this calendar is where something is. For a day that the hub works out, it is
+/// anything worth a second line, such as the wind or what a holiday is called there.
+pub fn says_where(calendar: &Calendar) -> bool {
+    calendar.details.content.has_events()
+}
+
 /// The screen that fills this calendar, if one does.
 pub fn screen_of(calendar: &Calendar) -> Option<Uuid> {
     match &calendar.details.content {

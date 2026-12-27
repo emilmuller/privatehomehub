@@ -2,7 +2,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, Window, div, px};
 use hub_client::protocol::calendar::Occurrence;
 use hub_ui::{ActiveStyle, Icon, PAGE_WIDTH, Scrolls, StyledText, empty_page, page_column, pt, region, wide};
-use hub_views::calendar::ahead::done;
+use hub_views::calendar::ahead::{done, says_where};
 use jiff::civil::Date;
 
 use crate::{
@@ -138,7 +138,9 @@ fn row(
     } else {
         format!("{} to {}", time(occurrence.starts_at), time(occurrence.ends_at))
     };
-    let calendar = page.calendar(occurrence.calendar).map(|calendar| calendar.details.name.clone());
+    let calendar = page.calendar(occurrence.calendar);
+    let is_place = calendar.is_none_or(says_where);
+    let calendar = calendar.map(|calendar| calendar.details.name.clone());
     event(SharedString::from(format!("agenda-{day}-{index}")), page, occurrence, tint, |_| 0, cx)
         .flex()
         .items_center()
@@ -177,7 +179,7 @@ fn row(
                     .items_center()
                     .gap(px(4.))
                     .text_caption(&style)
-                    .child(Icon::Place.size(px(12.)))
+                    .children(is_place.then(|| Icon::Place.size(px(12.))))
                     .child(div().truncate().child(occurrence.location.clone())),
             )
         })

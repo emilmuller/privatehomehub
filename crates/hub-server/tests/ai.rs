@@ -2161,7 +2161,7 @@ async fn by_itself_it_adds_screens_and_leaves_those_that_people_use() {
     let steps: Vec<_> = steps.collect();
     let is_refused = |step: &String| step.contains("nobody has asked") || step.contains("someone uses");
     assert_eq!(steps.iter().map(is_refused).collect::<Vec<_>>(), [true, true, false, false, true], "{steps:#?}");
-    assert_eq!(done.report.unwrap().did, ["Building the screen “Presents”", "Building the screen “Presents”"]);
+    assert_eq!(done.report.unwrap().did, ["Building the page “Presents”", "Building the page “Presents”"]);
     let screens = emil.screens().await.unwrap();
     // To-do is there for everyone as well, so the apps show the two as one.
     let there = |name: &str| {

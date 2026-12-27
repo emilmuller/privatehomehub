@@ -111,7 +111,7 @@ impl Setup {
         let is_account = provider.account.is_some();
         let title = if is_account { "Sign out of" } else { "Remove" };
         let title = format!("{title} {}?", provider.name);
-        let words = "Its models are removed too. Tasks that use them switch to the default model.";
+        let words = "Its models are removed too. Everything that uses them switches to the default model.";
         let then = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             this.change(|settings| remove(settings, &provider), cx);
         };

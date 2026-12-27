@@ -11,6 +11,7 @@ use hub_client::{
 };
 use hub_elements_ui::Live;
 use hub_ui::{ActiveStyle, Icon, Style, StyledText, region};
+use hub_views::calendar::ahead::says_where;
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -158,7 +159,9 @@ impl Seen {
                     )
                     .child(line(Icon::Clock, if is_off { "Cancelled".into() } else { when.into() }))
                     .when(!occurrence.location.is_empty(), |this| {
-                        this.child(line(Icon::Place, occurrence.location.clone().into()))
+                        let calendar = self.known.calendars.iter().find(|one| one.id == occurrence.calendar);
+                        let icon = if calendar.is_none_or(says_where) { Icon::Place } else { Icon::Info };
+                        this.child(line(icon, occurrence.location.clone().into()))
                     })
                     .children(
                         self.repeats.as_ref().map(|repeats| line(Icon::Named("refresh"), repeats.clone().into())),

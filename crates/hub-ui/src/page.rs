@@ -1,10 +1,14 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, FontWeight, Pixels, SharedString, div, px};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Pixels, SharedString, Stateful, Window, div, px,
+};
 
 use crate::{
     ActiveStyle, Icon, Scrolls, Style, StyledText,
     choose::dots_for_right_click,
+    focus::Reachable,
     frame::{Toolbar, screen},
+    pt,
     scroll::place,
 };
 
@@ -238,6 +242,37 @@ pub fn row(
     cx: &App,
 ) -> Div {
     row_of(front, title.into(), text.into(), None, actions, first, cx)
+}
+
+/// Lets a [`row`] lead to the page or the dialog of what it is about, such as that of a calendar. All of it can be
+/// clicked and an arrow says so, which is calmer than the same button again and again in a list. It is for a row with one
+/// thing to do. `name` is what screen readers say.
+pub fn leads_to(
+    row: Div,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    go: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Stateful<Div> {
+    const GROUP: &str = "leads-to";
+    let style = cx.style();
+    let c = &style.colors;
+    let radius = style.metrics.control_radius;
+    let light = div()
+        .id("light")
+        .absolute()
+        .inset(px(3.))
+        .rounded(radius)
+        .group_hover(GROUP, |this| this.bg(c.subtle_hover))
+        .group_active(GROUP, |this| this.bg(c.subtle_pressed));
+    row.relative()
+        .child(Icon::ChevronRight.size(pt(14.)).flex_none().text_color(c.text_tertiary))
+        .child(light)
+        .id(id)
+        .group(GROUP)
+        .rounded(style.metrics.card_radius)
+        .on_click(go)
+        .as_button(name, cx)
 }
 
 /// What stands in front of a [`row`] that is about a thing and not about somebody. It is grey, so that a color, such as that
