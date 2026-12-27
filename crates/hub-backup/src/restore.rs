@@ -14,6 +14,7 @@ use std::{
 use anyhow::{Context, bail, ensure};
 use hub_blobs::{Catalogue, Error, Key, Trouble};
 use hub_protocol::{PlaceConfig, Restored};
+use jiff::Timestamp;
 
 use crate::{
     disks, era,
@@ -55,6 +56,8 @@ async fn gather(work: &Path, place: PlaceConfig, key: Key) -> anyhow::Result<Res
     let (about, damaged) = unpack_newest(work, &hub, &place, key).await?;
 
     let mut settings = Settings::load(&hub)?;
+    // Whoever is here has the recovery key, and has found this place.
+    let mut used = Vec::new();
     for target in &mut settings.targets {
         // On another computer, the disk may have another name. A service may have a new password.
         let is_this = match &place {
@@ -67,7 +70,9 @@ async fn gather(work: &Path, place: PlaceConfig, key: Key) -> anyhow::Result<Res
         // The hub this one takes over from may still run.
         target.is_chosen = false;
         target.revision.clear();
+        used.extend(is_this.then_some(target.id));
     }
+    settings.note_copy(Timestamp::now(), used);
     settings.save(&hub)?;
     MainPlace::forget_missing_disks(&hub)?;
     settings::save(&about.era.after_restore(about.made), &hub, era::FILE)?;
@@ -212,6 +217,11 @@ mod tests {
             // Nothing makes this smaller, so a snapshot has more than one piece.
             let noise: Vec<u8> = (0..40_000).flat_map(|_| Uuid::new_v4().into_bytes()).collect();
             fs::write(home.path().join("secrets/noise"), noise).unwrap();
+            fs::create_dir_all(home.path().join("tailscale/certs")).unwrap();
+            for file in ["tailscale/tailscaled.state", "tailscale/certs/home.crt", "tailscale/tailscaled.log1.txt"] {
+                fs::write(home.path().join(file), file).unwrap();
+            }
+            fs::write(home.path().join("secrets/.tmp1"), "half of it").unwrap();
             let target = Target::new("Disk".into(), PlaceConfig::Folder(Folder { path: "/media/old-name".into() }));
             fs::write(disk.path().join("private-home-hub-backup"), target.id.to_string()).unwrap();
             Settings { targets: vec![target], ..Settings::default() }.save(home.path()).unwrap();
@@ -253,6 +263,15 @@ mod tests {
         };
         assert_eq!(restore(&backup.key).await.unwrap().damaged, 0);
         assert_eq!(day(data.path()), "2026-12-24");
+        // It keeps its address on the internet, and nothing that is only of use on the old computer.
+        for (file, is_back) in [
+            ("tailscale/tailscaled.state", true),
+            ("tailscale/certs/home.crt", true),
+            ("tailscale/tailscaled.log1.txt", false),
+            ("secrets/.tmp1", false),
+        ] {
+            assert_eq!(fs::read_to_string(data.path().join(file)).ok(), is_back.then(|| file.to_owned()));
+        }
         // The disk has another name here, and everyone can tell that the hub went back.
         let settings = Settings::load(data.path()).unwrap();
         assert!(settings.targets[0].place.is_same_as(&backup.place()) && !settings.targets[0].is_chosen);

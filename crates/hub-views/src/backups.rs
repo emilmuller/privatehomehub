@@ -1,9 +1,10 @@
 //! Where copies of everything are kept: whether all is safe, what each place has, and what it costs.
 
+pub mod recovery;
 pub mod services;
 
 use hub_protocol::{Backup, BackupOverview, Disk, Offer};
-use hub_words::{Region, capital, count, many, money, size};
+use hub_words::{Region, capital, count, listed, many, money, size};
 use jiff::ZonedDateTime;
 
 /// What the picture beside the first line says.
@@ -13,6 +14,8 @@ pub enum Sign {
     Restoring,
     Copying,
     Shield,
+    /// It is about the recovery key.
+    Key,
 }
 
 /// The first thing to know: is everything safe?
@@ -26,7 +29,8 @@ pub struct Verdict {
 }
 
 impl Verdict {
-    pub fn of(overview: &BackupOverview) -> Self {
+    /// The owner reads something else than the other administrators, who can't see the recovery key.
+    pub fn of(overview: &BackupOverview, is_owner: bool) -> Self {
         let is = |sign, is_good, title, text: &str| Self { sign, is_good, title, text: text.into() };
         let has = |on_a_disk: bool| {
             overview.backups.iter().any(|it| it.on_a_disk == on_a_disk && is_good(it) && !it.beside_the_hub)
@@ -55,6 +59,19 @@ impl Verdict {
         if overview.backups.iter().any(|it| it.state.problem.is_some()) {
             let text = "Your files are fine, but a backup isn't up to date. See below.";
             return is(Sign::Trouble, false, "A backup needs attention", text);
+        }
+        if let Some(copy) = overview.key_copy.as_ref().filter(|_| !overview.backups.is_empty()) {
+            let whose = if is_owner { "Save it below." } else { "Ask the hub's owner to save it." };
+            if copy.saved_at.is_none() {
+                let text = format!("Without it, nobody can open your backups if the hub breaks. {whose}");
+                return is(Sign::Key, false, "Recovery key not saved", &text);
+            }
+            if !copy.lacks.is_empty() {
+                let again = if is_owner { "Save it again below." } else { "Ask the hub's owner to save it again." };
+                let text =
+                    format!("The saved copy doesn't have the sign-in details for {}. {again}", listed(&copy.lacks));
+                return is(Sign::Key, false, "Recovery key out of date", &text);
+            }
         }
         match (has(true), has(false)) {
             (true, true) => {
@@ -240,7 +257,7 @@ fn files(number: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hub_protocol::{BackupState, FilesHome};
+    use hub_protocol::{BackupState, FilesHome, KeyCopy};
     use jiff::{Timestamp, ToSpan, tz::TimeZone};
     use uuid::Uuid;
 
@@ -273,12 +290,22 @@ mod tests {
             moving: None,
             problem: None,
         };
-        BackupOverview { home, running: false, files: 12, bytes: 48_000_000, lost: 0, returning: None, backups }
+        let key_copy = Some(KeyCopy { saved_at: Some(NOW), lacks: vec![] });
+        BackupOverview {
+            home,
+            running: false,
+            files: 12,
+            bytes: 48_000_000,
+            lost: 0,
+            returning: None,
+            backups,
+            key_copy,
+        }
     }
 
     #[test]
     fn the_first_line_says_whether_all_is_safe() {
-        let title = |backups| Verdict::of(&overview(backups)).title;
+        let title = |backups| Verdict::of(&overview(backups), true).title;
         assert_eq!(title(vec![]), "No backup");
         assert_eq!(title(vec![backup(true, BackupState::default())]), "Creating the first backup");
         assert_eq!(title(vec![backup(true, done())]), "Backed up to a disk");
@@ -287,10 +314,29 @@ mod tests {
         assert_eq!(title(vec![beside]), "The backup is on the same disk");
         // A problem comes before everything that is well.
         let broken = BackupState { problem: Some("The disk is full".into()), ..done() };
-        let verdict = Verdict::of(&overview(vec![backup(true, broken), backup(false, done())]));
+        let verdict = Verdict::of(&overview(vec![backup(true, broken), backup(false, done())]), true);
         assert_eq!((verdict.title, verdict.is_good), ("A backup needs attention", false));
         let lost = BackupOverview { lost: 2, ..overview(vec![backup(true, done())]) };
-        assert!(Verdict::of(&lost).text.starts_with("2 files. "));
+        assert!(Verdict::of(&lost, true).text.starts_with("2 files. "));
+    }
+
+    #[test]
+    fn no_backup_is_good_without_the_key_to_it() {
+        let all = |saved_at, lacks: &[&str]| {
+            let key_copy = Some(KeyCopy { saved_at, lacks: lacks.iter().map(|it| (*it).to_owned()).collect() });
+            BackupOverview { key_copy, ..overview(vec![backup(true, done()), backup(false, done())]) }
+        };
+        let unsaved = Verdict::of(&all(None, &["Wasabi"]), true);
+        assert_eq!((unsaved.sign, unsaved.is_good, unsaved.title), (Sign::Key, false, "Recovery key not saved"));
+        assert!(Verdict::of(&all(None, &[]), false).text.ends_with("Ask the hub's owner to save it."));
+        let old = Verdict::of(&all(Some(NOW), &["Wasabi"]), true);
+        assert_eq!(old.text, "The saved copy doesn't have the sign-in details for Wasabi. Save it again below.");
+        assert_eq!(Verdict::of(&all(Some(NOW), &[]), true).title, "Fully backed up");
+        // There is nothing to open yet, and an older hub doesn't say.
+        let none = BackupOverview { backups: vec![], ..all(None, &[]) };
+        assert_eq!(Verdict::of(&none, true).title, "No backup");
+        let older = BackupOverview { key_copy: None, ..all(None, &[]) };
+        assert_eq!(Verdict::of(&older, true).title, "Fully backed up");
     }
 
     #[test]

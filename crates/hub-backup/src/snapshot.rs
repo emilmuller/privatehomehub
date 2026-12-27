@@ -1,6 +1,6 @@
 use std::{
     fmt, fs,
-    io::Read,
+    io::{self, Read},
     path::{Path, PathBuf},
     str::FromStr,
 };
@@ -18,6 +18,10 @@ use uuid::Uuid;
 const WINDOW_LOG: u32 = 27;
 
 const ABOUT: &str = "about.json";
+const SECRETS: &str = "secrets";
+/// Which device of the Tailscale network the hub is, and the certificates for its address. With them a restored hub has the
+/// same address on the internet, and links that people have sent go on working. What else is in that folder is a log.
+const WEB_ADDRESS: &[&str] = &["tailscale/tailscaled.state", "tailscale/certs"];
 /// How a snapshot's name says when it was made, in UTC. The names sort by it.
 const TIME: &str = "%Y-%m-%dT%H-%M-%S";
 
@@ -80,7 +84,14 @@ pub async fn make(
     encoder.window_log(WINDOW_LOG)?;
     let mut archive = tar::Builder::new(encoder);
     add(&mut archive, Path::new(ABOUT), &serde_json::to_vec(&about)?)?;
-    archive.append_dir_all("secrets", data.join("secrets"))?;
+    ensure!(data.join(SECRETS).is_dir(), "the folder with the hub's secrets is missing");
+    keep(&mut archive, data, Path::new(SECRETS))?;
+    for part in WEB_ADDRESS {
+        // Somebody can set the address up again, but not what is in the databases.
+        if let Err(error) = keep(&mut archive, data, Path::new(part)) {
+            tracing::error!("The snapshot doesn't have {part}: {error}");
+        }
+    }
     // What protects the key of the safe here means nothing on another computer, so it comes along sealed with the
     // recovery key. A safe that does not open must not keep the rest from being saved.
     match hub_safe::key_for_snapshot(&data.join("secrets/safe"), key) {
@@ -95,7 +106,23 @@ pub async fn make(
     Ok((Name { made, era: era.id }, path))
 }
 
-fn add<W: std::io::Write>(archive: &mut tar::Builder<W>, path: &Path, content: &[u8]) -> std::io::Result<()> {
+/// Adds a file, or all that is in a folder. The hub replaces some of these files while this reads them, so each is read at
+/// once, and one that is gone by then was only there for a moment.
+fn keep<W: io::Write>(archive: &mut tar::Builder<W>, data: &Path, at: &Path) -> io::Result<()> {
+    let path = data.join(at);
+    let kept = if path.is_dir() {
+        let mut names = fs::read_dir(&path)?.map(|entry| Ok(entry?.file_name())).collect::<io::Result<Vec<_>>>()?;
+        // Not complete yet, see `settings::save`.
+        names.retain(|name| !name.to_string_lossy().starts_with(".tmp"));
+        names.sort();
+        names.into_iter().try_for_each(|name| keep(archive, data, &at.join(name)))
+    } else {
+        fs::read(&path).and_then(|content| add(archive, at, &content))
+    };
+    kept.or_else(|error| if error.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(error) })
+}
+
+fn add<W: io::Write>(archive: &mut tar::Builder<W>, path: &Path, content: &[u8]) -> io::Result<()> {
     let mut header = tar::Header::new_gnu();
     header.set_size(content.len() as u64);
     header.set_mode(0o600);
@@ -130,7 +157,7 @@ pub async fn unpack(snapshot: PathBuf, folder: PathBuf) -> anyhow::Result<()> {
 }
 
 /// Waits until everything in a folder is on the disk, and not only on its way there.
-pub fn settle(folder: &Path) -> std::io::Result<()> {
+pub fn settle(folder: &Path) -> io::Result<()> {
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
         if entry.file_type()?.is_dir() {

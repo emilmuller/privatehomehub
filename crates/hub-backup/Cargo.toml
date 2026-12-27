@@ -23,6 +23,7 @@ hub-safe.workspace = true
 hub-service.workspace = true
 hub-vault.workspace = true
 hub-web.workspace = true
+hub-words.workspace = true
 jiff.workspace = true
 parking_lot.workspace = true
 serde.workspace = true

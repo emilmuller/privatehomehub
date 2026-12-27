@@ -2183,7 +2183,7 @@ What somebody wants to tell everybody, or a group, is a post. What others say ab
 `hub-backup` copies everything to each place the owner adds. One place and the recovery key are enough to bring back the whole hub on a new computer (`homehub-server restore`), including accounts, permissions and private data. Apps stay signed in, because the hub keeps its identity.
 
 - Places that are quick to read (a disk, S3, WebDAV) get whole files. Frozen ones (Amazon Deep Archive) get bundles, because every object and every early deletion costs money there.
-- A snapshot holds all databases and `secrets/`, sealed with the recovery key. It is a PostgreSQL base backup, so it needs no knowledge of what the AI has built. It is made every six hours, within the hour when files were added or deleted, and whenever the owner asks for a backup. The app shows its time as the time of the last backup, because that is what a restore goes back to. Its name says when it was made and in which era of the hub, and the first thing in it says which version made it.
+- A snapshot holds all databases, `secrets/` and what the hub needs to keep its address on the internet (`tailscale/`), sealed with the recovery key. It is a PostgreSQL base backup, so it needs no knowledge of what the AI has built. It is made every six hours, within the hour when files were added or deleted, and whenever the owner asks for a backup. The app shows its time as the time of the last backup, because that is what a restore goes back to. Its name says when it was made and in which era of the hub, and the first thing in it says which version made it.
 - A run stores the snapshot first and then the files, the newest first. Copying files for the first time can take days, and without the databases they are worth nothing. So a snapshot may mention files that are not there yet, and a hub that is restored from it says which ones are missing. After half an hour with the files of one place, the run ends and the next one begins at once, so neither the databases nor the other places wait for a long copy.
 - On a disk, files leave room for the snapshots of a year. When it is full, chats, calendars and accounts are still backed up.
 - Every part of the hub that keeps files has a `Ledger` (in `hub-blobs`), which says what is in use and what was deleted. All of them share one store, so photos, files and what people send in chats get the same backups.
@@ -2192,7 +2192,9 @@ What somebody wants to tell everybody, or a group, is a post. What others say ab
 - In a folder that is not empty, a backup makes a folder of its own.
 - Every file is read once a month, unless it is with a service, which checks by itself and charges for reading. What is damaged or missing at home is repaired from any quick place, and the other way round. Bringing back a hub uses the same path: its files are simply missing. Taking files out of a frozen place costs money, so the owner has to ask for it.
 - A file is only removed from a place if `files` says it was deleted on purpose. A folder without the mark of its backup counts as a disk that is not connected, not as an empty one. The next run begins a few seconds after it is connected.
-- When a hub has no backup after three days, a backup hasn't worked for three days, or files are damaged and no backup has them, the owner sees a notice (`noticing.rs`).
+- **The recovery key has to be somewhere else than on the hub**, or no backup is worth anything. The same goes for the sign-in details of a cloud service, which only the lost hub knew. So the app shows the key as soon as somebody adds a backup, and prints a sheet with the key, the details and the steps of a restore (`recovery.rs` in `hub-views`). Then the owner types the last group from their copy (`recovery_key.rs` in `hub-backup`). Until they have, the page doesn't say that all is backed up, and after a day there is a notice. A cloud backup that is added later makes the copy out of date. Whoever restores a hub has the key, so nobody is asked again after that.
+- A file with the key on it is deleted two minutes after the browser has opened it to print (`Sheet::secret`). Anything else that people should keep on paper and nobody may find on the computer uses the same.
+- When a hub has no backup after three days, a backup hasn't worked for three days, or files are damaged and no backup has them, the owner sees a notice (`noticing.rs`). If a run can't even read the hub's own files, every place says so (`hold_up`), because none of them gets anything then.
 - What is wrong with a place is a `Trouble` in `hub-blobs`, and `words.rs` says what to do about it. The technical error is in the log.
 - With a PostgreSQL that is not the hub's own (`DATABASE_URL`), snapshots only hold the secrets. Its owner has to back it up.
 
@@ -2202,7 +2204,7 @@ What somebody wants to tell everybody, or a group, is a post. What others say ab
 |---|---|---|
 | Files, photos and previews | Each with a key of its own, named by the fingerprint of the sealed bytes | How many there are, when they came, about how large they are |
 | Bundles for frozen storage | The same files one after another, with a sealed index | How many bundles there are and when they came |
-| Databases and `secrets/` | One file, sealed with the recovery key and named by its time | When it was made and about how large it is |
+| Databases, `secrets/` and the web address | One file, sealed with the recovery key and named by its time | When it was made and about how large it is |
 | The hub's folder on a disk | A small file that says whose backup it is | That a hub keeps something there |
 
 - An exact size is enough to recognize a film or a document that others have as well. So content is filled up with zeros to one of few sizes before it is sealed. This adds about 1% to a photo and less to a video. Files from before that are read as they are (`HHS1`).
@@ -2211,7 +2213,7 @@ What somebody wants to tell everybody, or a group, is a post. What others say ab
 
 ### Restoring
 
-A new hub that nobody has set up yet can become the one that was lost. In the app that is *Restore from backup* on the page where somebody sets up a home, and on the hub's own computer it is `homehub-server restore`. Both use `restore.rs` in `hub-backup`:
+A new hub that nobody has set up yet can become the one that was lost. In the app that is *Restore from backup* on the page where somebody sets up a home, and on the hub's own computer it is `homehub-server restore`. On the day the hub breaks, people are signed in to an app that can't connect. There, *Help* beside that message leads the owner through a new hub straight to their backups (`offline_help.rs` in `hub-desktop`), and so does the page that says the same to somebody who isn't signed in. Both use `restore.rs` in `hub-backup`:
 
 1. `prepare` unpacks the newest snapshot that is not damaged into `restoring/` in the data folder. A wrong recovery key, a damaged backup, a full disk and a snapshot of a newer version are different errors, because people do something different about each. If the newest snapshot is damaged, the one before it is used, and the app says so.
 2. The hub stops and starts over in the same process. `finish` runs at every start and puts what is ready in place. It can be interrupted at any moment, such as by a power cut, and goes on with the next start.

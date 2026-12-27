@@ -190,9 +190,9 @@ pub use undo::{
 pub use visible::{ForOthers, ask_for_whom, for_whom, seen_by_button, seen_by_option, visible_to, visible_to_others};
 pub use who::{names, who};
 pub use windows::{
-    Asks, InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, close_window,
-    connection_line, count_window, desktop_frame, follow_start_window, follow_window, forget_window_set, frame,
-    frame_on, gather, had_start_window, is_home, is_looked_at, is_on_top, is_opening, is_test_copy,
+    Asks, InTab, OfflineHelp, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab,
+    close_window, connection_line, count_window, desktop_frame, follow_start_window, follow_window, forget_window_set,
+    frame, frame_on, gather, had_start_window, is_home, is_looked_at, is_on_top, is_opening, is_test_copy,
     keep_windows_for_later, known_place, new_tab, next_tab, on_windows_change, open_tab, open_window, open_window_set,
     own_section, own_window, plain_frame, remember_window, reopen_windows, save_window_set, save_windows, show,
     show_and, show_twice, show_window, shown_in, stay_on_top, tab_count, tab_to_window, thing, usual_place,

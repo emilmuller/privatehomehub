@@ -447,6 +447,17 @@ pub fn switch_user(to: Option<Person>, cx: &mut App) {
     show_door(cx);
 }
 
+/// The hub is gone, and its owner wants everything back on another one. That will be the same hub as before, so nothing on
+/// this computer is of a stranger then.
+pub fn restore_home(cx: &mut App) {
+    let session = Account::session(cx);
+    let Some(person) = remember::known(&session) else { return };
+    let is_open = remember::way_in(&session) == Some(WayIn::Open);
+    let ready = if is_open { Task::ready(()) } else { desktop::sign_out(cx) };
+    go_out(Arrival::Lost(person), ready, cx);
+    show_door(cx);
+}
+
 /// The same when nobody is there. They come back with their code or their passkey.
 pub fn lock(cx: &mut App) {
     let Some(person) = remember::known(&Account::session(cx)) else { return };
