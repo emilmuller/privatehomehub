@@ -294,7 +294,7 @@ impl Wiki {
         let (page, mut notes, sources) = (draft.page.id, pen.notes, pen.sources.into_values().collect::<Vec<_>>());
         if draft.lines.iter().all(|line| line.about) {
             if write.page.is_none() {
-                return Err(refused("A new page needs a line"));
+                return Err(refused("A new page needs a line. Add one, with what it says in text"));
             }
             draft.end_all().await?;
         }

@@ -24,7 +24,7 @@ use super::{
 };
 use crate::{
     account::{Account, WorksFor},
-    clock, contradictions, instructions,
+    clock, contradictions, instructions, keys,
     knowledge::{self, Shelf},
     notes,
     presses::Presses,
@@ -411,7 +411,7 @@ fn contradicts_a_line(steps: &[StepInput]) -> Result<(), Failure> {
     if steps.iter().any(|step| is_zero(&step)) && added.any(|step| step.against.is_none()) {
         return Err(Failure(
             "Nothing is written yet. against is 0, and there is no line 0. Name the line that says something else by all \
-             of its words, or leave against out"
+             of its words. Leave against out where nothing says otherwise"
                 .into(),
         ));
     }
@@ -430,9 +430,9 @@ fn against_each_other(steps: &mut [StepInput], page: Option<&WikiPage>) {
     let mut new = steps.iter_mut().filter(is_new);
     let (Some(first), Some(second), None) = (new.next(), new.next(), new.next()) else { return };
     let is_missing = |step: &StepInput| matches!(step.against, Some(OtherLine::Number(number)) if !is_line(number));
-    // A 0 alone can also mean nothing.
-    let is_number = |step: &StepInput| is_missing(step) && step.against != Some(OtherLine::Number(0));
-    if !is_number(first) && !is_number(second) {
+    // Some models write a 0 everywhere when they mean nothing.
+    let is_zero = |step: &StepInput| step.against == Some(OtherLine::Number(0));
+    if !is_missing(first) && !is_missing(second) || is_zero(first) && is_zero(second) {
         return;
     }
     if is_missing(second) || second.against.is_none() {
@@ -441,6 +441,26 @@ fn against_each_other(steps: &mut [StepInput], page: Option<&WikiPage>) {
             first.against = None;
         }
     }
+}
+
+/// A step without text means an empty line, and one with sources means something that the model forgot to write.
+fn say_something(steps: &[StepInput]) -> Result<(), Failure> {
+    let is_silent = |step: &StepInput| {
+        step.r#do != Do::Remove && step.text.trim().is_empty() && (!step.sources.is_empty() || step.against.is_some())
+    };
+    let silent: Vec<String> =
+        steps.iter().zip(1..).filter(|(step, _)| is_silent(step)).map(|(_, number)| number.to_string()).collect();
+    if silent.is_empty() {
+        return Ok(());
+    }
+    Err(Failure(format!(
+        "Nothing is written yet. {} no text. Put what the line will say into text, such as \"text\": \"The boiler is from \
+         2019\"",
+        match &silent[..] {
+            [one] => format!("Step {one} has"),
+            all => format!("Steps {} have", all.join(", ")),
+        }
+    )))
 }
 
 /// Questions for people that a model has put among the lines.
@@ -669,6 +689,7 @@ impl Job for WritePage {
             }
             _ => {}
         }
+        say_something(&input.steps)?;
         let (mut steps_wanted, mut questions) = (input.steps, input.questions);
         if applies_to.is_none() {
             questions.extend(asked_on_the_page(&mut steps_wanted));
@@ -703,7 +724,17 @@ impl Job for WritePage {
             });
         }
         try_out(work, audience, &steps).await?;
-        new.contradict_nothing(work, &input.name).await?;
+        let words = steps.iter().filter_map(|step| match step {
+            Step::Add { text, .. } | Step::Replace { text, .. } if fence(text).is_none() => Some(text),
+            _ => None,
+        });
+        let words: Vec<&str> = words
+            .chain(input.about.iter().map(|about| &about.text))
+            .chain(&input.how_to)
+            .chain(&questions)
+            .map(String::as_str)
+            .collect();
+        tokio::try_join!(keys::keep_none(account, &words), new.contradict_nothing(work, &input.name))?;
         let is_empty = steps.is_empty();
         let about = match input.about {
             Some(About { text, sources }) => Some((text, cites(work, &shelf, sources, &listed).await?)),
@@ -1075,10 +1106,23 @@ mod tests {
             assert_eq!(against(first, second), [None, march()]);
         }
         assert_eq!(against(json!(2), json!(null)), [None, march()]);
-        for nothing in [json!(0), json!(null)] {
-            assert_eq!(against(nothing, json!(0)), [None, None]);
-        }
+        assert_eq!(against(json!(null), json!(0)), [None, march()]);
+        assert_eq!(against(json!(0), json!(0)), [None, None]);
         assert_eq!(against(json!(null), json!("Serviced in March")), [None, march()]);
+    }
+
+    #[test]
+    fn a_step_without_text_is_named() {
+        let said = |steps: Value| {
+            let input = json!({ "name": "The boiler", "why": "It is new", "steps": steps });
+            say_something(&serde_json::from_value::<WriteInput>(input).unwrap().steps).map_err(|failure| failure.0)
+        };
+        let source = json!([{ "id": "1", "quote": "in April" }]);
+        let silent = json!({ "do": "add", "line": 1, "sources": source });
+        let fine = json!({ "do": "add", "text": "Serviced in April", "sources": source });
+        assert!(said(json!([fine, silent])).unwrap_err().contains("Step 2 has no text"));
+        assert!(said(json!([silent, silent])).unwrap_err().contains("Steps 1, 2 have no text"));
+        assert_eq!(said(json!([fine, { "do": "add" }, { "do": "remove", "line": 3, "sources": source }])), Ok(()));
     }
 
     #[test]

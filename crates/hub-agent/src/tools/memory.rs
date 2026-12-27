@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::{Failure, Job, Output, Place, Request, Spot, Work, sharing};
 use crate::{
     account::WorksFor,
-    instructions,
+    instructions, keys,
     knowledge::{FOR_THE_HOME, name_of, who_said},
 };
 
@@ -70,6 +70,7 @@ impl Job for Remember {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
+        keys::keep_none(account, &[&input.text]).await?;
         let is_private = work.is_private();
         let place = match spot(work, &input).await? {
             Some(spot) => Some(spot.made(account).await?),
