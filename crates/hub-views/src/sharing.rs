@@ -50,7 +50,7 @@ pub fn about_to_share<'a>(area: &str, name: &str, items: impl Iterator<Item = &'
         CALENDARS => "calendar",
         ALBUMS => "album",
         FILES => "file",
-        CONTACTS => "contact",
+        CONTACTS => "person",
         SCREENS | WIKI => "page",
         _ => "list",
     };

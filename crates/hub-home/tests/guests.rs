@@ -10,6 +10,7 @@ use sqlx::{AssertSqlSafe, Connection, PgPool};
 use uuid::Uuid;
 
 const RECIPES: Uuid = Uuid::from_u128(7);
+const PARTIES: Uuid = Uuid::from_u128(8);
 
 async fn owner(home: &Home, sql: &str) {
     let mut connection = home.connection().await.unwrap();
@@ -168,6 +169,35 @@ async fn a_guest_gets_to_what_it_was_allowed_and_nothing_else() {
     };
     let refused = elsewhere.pool(engine.admin()).acquire().await.map(drop).map_err(|error| error.to_string());
     is_refused(refused);
+
+    // Whoever may know who lives here hears nothing of the others whom these people know.
+    let sql = "insert into entities (id, kind, name) values
+             ('00000000-0000-0000-0000-000000000004', 'person', 'Dr. Holm'),
+             ('00000000-0000-0000-0000-000000000005', 'organization', 'City Clinic');
+         insert into people (id, birthday) values ('00000000-0000-0000-0000-000000000004', '1970-05-04');
+         insert into organizations (id) values ('00000000-0000-0000-0000-000000000005');
+         insert into links (from_id, relation, to_id) values
+             ('00000000-0000-0000-0000-000000000004', 'attends', '00000000-0000-0000-0000-000000000001')";
+    owner(home, sql).await;
+    let columns = ["id", "at_home", "birthday"].map(String::from).into();
+    let people = Lent {
+        kinds: vec!["person".into()],
+        tables: vec![LentTable { name: "people".into(), columns }],
+        can_change: false,
+    };
+    home.expect(PARTIES).await.unwrap();
+    let mut connection = home.connection().await.unwrap();
+    let mut tx = connection.begin().await.unwrap();
+    let limits = Limits { lent: [people].into(), ..Limits::default() };
+    Home::let_in(&mut tx, PARTIES, &limits).await.unwrap();
+    tx.commit().await.unwrap();
+    drop(connection);
+    let (parties, _) = home.guest(PARTIES).await.unwrap().unwrap();
+    assert_eq!(ask(&parties, "select name from entities").await.unwrap(), ["(Leo)"]);
+    assert_eq!(ask(&parties, "select at_home, birthday from people").await.unwrap(), ["(t,)"]);
+    assert_eq!(ask(&parties, "select id from links").await.unwrap(), [""; 0]);
+    is_refused(ask(&parties, "select phones from public.people").await);
+    is_refused(ask(&parties, "select id from public.organizations").await);
 
     // An earlier version of the home brings the limits back that it had.
     let point = points.create("Before", RestorePointReason::Manual).await.unwrap();

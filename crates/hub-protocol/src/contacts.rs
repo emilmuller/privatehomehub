@@ -249,6 +249,24 @@ impl EditContact {
     }
 }
 
+impl From<Contact> for EditContact {
+    fn from(contact: Contact) -> Self {
+        let Contact { id: _, audience, added_by: _, is, name, about, birthday, hours, ways } = contact;
+        Self {
+            audience: Some(audience),
+            is: Some(is),
+            name: Some(name),
+            about: Some(about),
+            hours: Some(hours),
+            birthday: Some(birthday),
+            phones: Some(ways.phones),
+            emails: Some(ways.emails),
+            addresses: Some(ways.addresses),
+            links: Some(ways.links),
+        }
+    }
+}
+
 /// How to reach somebody at home.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonWays {

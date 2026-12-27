@@ -190,8 +190,8 @@ fn add_dentist(step: usize) -> Say {
             }),
         ),
         _ => {
-            let sql = "with thing as (insert into entities (kind, name) values ('contact', 'Dr. Lund') returning id)
-                insert into contacts (id, about, phones)
+            let sql = "with thing as (insert into entities (kind, name) values ('person', 'Dr. Lund') returning id)
+                insert into people (id, about, phones)
                 select id, 'Leo''s dentist', '[{\"label\": \"\", \"value\": \"22 33 44 55\"}]' from thing";
             let summary = "Adding Dr. Lund to the contacts";
             ("change_data", json!({ "database": "home", "summary": summary, "statements": [sql] }))

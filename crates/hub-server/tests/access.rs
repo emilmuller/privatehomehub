@@ -250,7 +250,7 @@ async fn everything_says_who_can_see_it() {
     let place = emil.save_place(&SavePlace { audience: home, place }).await.unwrap().id;
     all.extend([
         ("person", Named::thing(leo), home),
-        ("contact", Named::thing(contact.id), private),
+        ("person", Named::thing(contact.id), private),
         ("fact", Named::thing(fact), private),
         ("place", Named::thing(place), home),
     ]);

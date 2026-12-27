@@ -1794,8 +1794,8 @@ async fn whatever_follows_from_a_note_can_be_undone_together() {
                 ),
                 1 => change(
                     "Adding Dr. Lund to the contacts",
-                    "with thing as (insert into entities (kind, name) values ('contact', 'Dr. Lund') returning id)
-                     insert into contacts (id, about, phones)
+                    "with thing as (insert into entities (kind, name) values ('person', 'Dr. Lund') returning id)
+                     insert into people (id, about, phones)
                      select id, 'Dentist', '[{\"label\": \"\", \"value\": \"22 33 44 55\"}]' from thing"
                         .into(),
                 ),

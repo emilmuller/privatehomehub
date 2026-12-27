@@ -300,6 +300,7 @@ impl App {
             files.clone(),
             calendars.clone(),
             to_dos.clone(),
+            contacts.clone(),
             with_ai::letter_reader(agents.clone()),
         );
         let mail = Mail::new(hub_mail::Setup {

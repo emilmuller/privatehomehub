@@ -7,6 +7,7 @@ use uuid::Uuid;
 use crate::{
     Audience, Bytes,
     calendar::EventDetails,
+    contacts::Contact,
     notices::Thing,
     to_dos::{Listed, NewTask},
 };
@@ -38,12 +39,16 @@ pub struct Paper {
 }
 
 impl Paper {
-    /// Whether somebody still has to look at it.
+    /// Whether somebody still has to look at it. That whoever sent it could be added is no reason to tell anybody.
     pub fn waits(&self) -> bool {
+        let is_about_something = |proposal: &Proposal| !matches!(proposal.what, Suggested::Contact(_));
         match self.state {
             PaperState::Reading => false,
             PaperState::Failed { .. } => true,
-            PaperState::Read => self.proposals.iter().any(|proposal| proposal.state == ProposalState::Waiting),
+            PaperState::Read => {
+                let mut open = self.proposals.iter().filter(|proposal| proposal.state == ProposalState::Waiting);
+                open.any(is_about_something)
+            }
         }
     }
 
@@ -100,7 +105,7 @@ pub struct Proposal {
     /// What somebody should check, such as a date that is not on the weekday the paper says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doubt: Option<String>,
-    /// Something like it that is in a calendar or on a list already.
+    /// Something like it that is in a calendar, on a list or in the contacts already.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub already: Option<String>,
     pub state: ProposalState,
@@ -116,6 +121,8 @@ pub enum Suggested {
     Event(EventDetails),
     /// Something to do, such as paying, answering or putting names on clothes. It goes on a list of To-do.
     Task(NewTask),
+    /// The organization that it is from, with how to reach it.
+    Contact(Contact),
 }
 
 impl Suggested {
@@ -123,6 +130,7 @@ impl Suggested {
         match self {
             Self::Event(details) => &details.title,
             Self::Task(task) => &task.name,
+            Self::Contact(contact) => &contact.name,
         }
     }
 }
@@ -131,7 +139,7 @@ impl Suggested {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ProposalState {
     Waiting,
-    /// It is there now, as this event or task.
+    /// It is there now, as this event, task or contact.
     Added {
         thing: Uuid,
     },

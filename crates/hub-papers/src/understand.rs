@@ -7,6 +7,7 @@ use hub_ai::{Content, Message, Reply, ToolDefinition, fill_in};
 use hub_protocol::{
     Audience,
     calendar::{Calendar, CalendarContent, EventDetails, EventStatus, Participant, Repeat, Reply as Answer, When},
+    contacts::{Contact, Is, Way, Ways},
     papers::Suggested,
     to_dos::{ListKind, NewTask, TaskList},
 };
@@ -17,7 +18,7 @@ use jiff::{
 use uuid::Uuid;
 
 use crate::{
-    form::{Form, INSTRUCTIONS, Kind, Thing, tool},
+    form::{Form, INSTRUCTIONS, Kind, Organization, Thing, tool},
     letter::{Letter, MOST_PAGES},
     pay,
     settle::{self, Settled, settle},
@@ -37,6 +38,8 @@ pub struct Known {
     pub calendars: Vec<Calendar>,
     /// All lists that somebody can add to.
     pub lists: Vec<TaskList>,
+    /// Those that the person knows how to reach already.
+    pub organizations: Vec<Contact>,
     /// It came by email, which nobody else at home knows of. Whoever got it can still pick a shared calendar themselves.
     pub is_email: bool,
 }
@@ -76,6 +79,7 @@ impl Found {
         match &self.what {
             Suggested::Event(details) => Some(details.when.start()),
             Suggested::Task(task) => task.due.map(|due| due.at(0, 0, 0, 0)),
+            Suggested::Contact(_) => None,
         }
     }
 }
@@ -121,6 +125,8 @@ pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Res
     let mut found: Vec<_> = form.things.iter().filter_map(|thing| found(thing, written, known)).collect();
     // In the order in which they come up. A letter often says what to pay last, although that is due first.
     found.sort_by_key(|found| (found.starts().is_none(), found.starts()));
+    let organization = form.organization.as_ref().and_then(|from| organization(from, &found, known));
+    found.extend(organization);
     Ok(Understood {
         title: line(&form.title, 120),
         sender: line(&form.sender, 120),
@@ -207,6 +213,59 @@ fn found(thing: &Thing, written: Option<Date>, known: &Known) -> Option<Found> {
         doubt = doubt.or_else(|| is_over(last));
     }
     Some(Found { what: Suggested::Event(details), quote, doubt })
+}
+
+/// Whom the letter is from, if it says how to reach them. Everyone at home may need the number of a school whose meeting is in
+/// the calendar of the family. Otherwise only the person sees who writes to them, until they choose something else.
+fn organization(from: &Organization, found: &[Found], known: &Known) -> Option<Found> {
+    let is_for_all = |found: &Found| match &found.what {
+        Suggested::Event(details) => {
+            let calendar = known.calendars.iter().find(|calendar| calendar.id == details.calendar);
+            calendar.is_some_and(|calendar| calendar.audience == Audience::Home)
+        }
+        _ => false,
+    };
+    let way = |label: &str, value: &str| Way { label: label.into(), value: line(value, 300) };
+    let one = |value: &str| vec![way("", value)];
+    let number = line(&from.customer_number, 60);
+    let number = (!number.is_empty()).then(|| format!("Customer number: {number}"));
+    let about = [Some(line(&from.about, 120)).filter(|about| !about.is_empty()), number];
+    let contact = Contact {
+        is: Is::Organization,
+        audience: if found.iter().any(is_for_all) { Audience::Home } else { Audience::Private },
+        name: line(&from.name, 120),
+        about: about.into_iter().flatten().collect::<Vec<_>>().join("\n"),
+        hours: line(&from.hours, 200),
+        ways: Ways {
+            phones: from.phones.iter().take(4).map(|phone| way("", phone)).collect(),
+            emails: one(&from.email),
+            addresses: one(&from.address),
+            links: one(&from.website),
+        },
+        ..Contact::new()
+    }
+    .clean();
+    let can_be_reached = contact.ways != Ways::default();
+    let is_new = !known.organizations.iter().any(|there| is_same_organization(&contact, there));
+    (can_be_reached && is_new && !contact.name.is_empty()).then(|| Found {
+        what: Suggested::Contact(contact),
+        quote: String::new(),
+        doubt: None,
+    })
+}
+
+/// Whether both are one organization, because they are called the same or answer the same phone.
+pub fn is_same_organization(one: &Contact, other: &Contact) -> bool {
+    let digits = |way: &Way| {
+        let digits: String = way.value.chars().filter(char::is_ascii_digit).collect();
+        // With or without the code of the country.
+        digits.chars().rev().take(8).collect::<String>()
+    };
+    let has_phone = |phone: &Way| other.ways.phones.iter().any(|there| digits(there) == digits(phone));
+    let has_email = |email: &Way| other.ways.emails.iter().any(|there| there.value.eq_ignore_ascii_case(&email.value));
+    one.name.to_lowercase() == other.name.to_lowercase()
+        || one.ways.phones.iter().any(has_phone)
+        || one.ways.emails.iter().any(has_email)
 }
 
 /// What to call it and what else to know, with what it costs.
@@ -348,6 +407,7 @@ mod tests {
             people: vec![(Uuid::from_u128(1), "Emma Berg".into()), (Uuid::from_u128(2), "Leo Berg".into())],
             calendars: vec![calendar("Family", Audience::Home), calendar("Personal", Audience::Private)],
             lists: vec![list("Tasks", Audience::Private), list("Chores", Audience::Home)],
+            organizations: vec![],
             is_email: false,
         }
     }
@@ -370,6 +430,34 @@ mod tests {
         assert_eq!(task.due, Some(date(2027, 1, 20)));
         assert_eq!(task.list, Some(known.lists[0].id), "money is nobody else's business");
         assert_eq!(found.doubt, None);
+    }
+
+    #[test]
+    fn whoever_sends_a_letter_can_be_reached_again() {
+        let school = json!({
+            "name": "Nordvang skole", "about": "Emmas skole", "phones": ["22 33 44 55", " "], "email": "post@nordvang.example",
+            "hours": "Man–fre 08:00–15:30", "customer_number": "4471",
+        });
+        let school: Organization = serde_json::from_value(school).unwrap();
+        let mut known = known();
+        let Suggested::Contact(contact) = organization(&school, &[], &known).unwrap().what else { panic!() };
+        let told = (contact.is, contact.audience, contact.ways.phones.len(), &*contact.about);
+        assert_eq!(told, (Is::Organization, Audience::Private, 1, "Emmas skole\nCustomer number: 4471"));
+        // Everyone sees the meeting, so everyone may need the number.
+        let meeting = json!({
+            "kind": "event", "title": "Foreldremøte", "day": { "day": 14, "month": 1 }, "calendar": "Family", "quote": "",
+        });
+        let meeting = [found_in(meeting, &known).unwrap()];
+        let Suggested::Contact(shown) = organization(&school, &meeting, &known).unwrap().what else { panic!() };
+        assert_eq!(shown.audience, Audience::Home);
+        // It is there already, under another name.
+        let office = Contact { name: "School".into(), ..contact };
+        let phones = vec![Way { label: "Office".into(), value: "+47 22334455".into() }];
+        known.organizations = vec![Contact { ways: Ways { phones, ..Ways::default() }, ..office }];
+        assert!(organization(&school, &[], &known).is_none());
+        // Nobody needs an entry that only has a name.
+        let nameless = Organization { name: "Post".into(), ..Organization::default() };
+        assert!(organization(&nameless, &[], &known).is_none());
     }
 
     #[test]

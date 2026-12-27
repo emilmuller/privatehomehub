@@ -32,7 +32,7 @@ async fn told(session: &Session) -> Vec<String> {
         let undone = if change.undone.is_some() { ", undone" } else { "" };
         format!("{who} {how} {}{undone}", thing.name)
     };
-    changes.iter().filter(|change| change.things[0].kind == "contact").map(told).collect()
+    changes.iter().filter(|change| change.things[0].kind == "person").map(told).collect()
 }
 
 async fn names(session: &Session) -> Vec<String> {
@@ -64,7 +64,7 @@ async fn everybody_sees_who_changed_what_and_can_undo_it() {
     assert_eq!((&field("Phone").was, &field("Phone").became), (&text("1"), &text("2")));
 
     // Anna cannot undo what Emil did, and Emil takes care of the hub.
-    let [deleted, .., added] = &changes.iter().filter(|it| it.things[0].kind == "contact").collect::<Vec<_>>()[..]
+    let [deleted, .., added] = &changes.iter().filter(|it| it.things[0].kind == "person").collect::<Vec<_>>()[..]
     else {
         panic!("there are three")
     };

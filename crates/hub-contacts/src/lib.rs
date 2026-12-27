@@ -406,22 +406,29 @@ impl Contacts {
         Ok(())
     }
 
-    /// Somebody belongs to an organization, and does this there.
-    pub async fn belongs(&self, me: Asking, organization: Uuid, person: Uuid, role: &str) -> Result<Belongs> {
+    /// Who hears that somebody belongs to an organization: nobody who sees only one of the two.
+    async fn both(&self, me: Asking, organization: Uuid, person: Uuid) -> Result<Audience> {
         let there = self.one(me, organization).await?;
         if there.is != Is::Organization {
             return Err(ContactsError::Refused("People can only belong to an organization".into()));
         }
-        let mut seen_by = there.audience;
-        if self.family.person(person).await?.is_none() {
-            let other = self.one(me, person).await?;
-            if !other.is.is_person() {
-                return Err(ContactsError::Refused("Only people can belong to an organization".into()));
-            }
-            if seen_by == Audience::Home {
-                seen_by = other.audience;
-            }
+        if self.family.person(person).await?.is_some() {
+            return Ok(there.audience);
         }
+        let other = self.one(me, person).await?;
+        if !other.is.is_person() {
+            return Err(ContactsError::Refused("Only people can belong to an organization".into()));
+        }
+        Ok(match (there.audience, other.audience) {
+            (Audience::Home, audience) | (audience, Audience::Home) => audience,
+            (one, other) if one == other => one,
+            _ => Audience::Private,
+        })
+    }
+
+    /// Somebody belongs to an organization, and does this there.
+    pub async fn belongs(&self, me: Asking, organization: Uuid, person: Uuid, role: &str) -> Result<Belongs> {
+        let seen_by = self.both(me, organization, person).await?;
         let one = Belongs { person, organization, role: relation(role) };
         self.ties.say_belongs(&one, me.person).await?;
         self.tell(me, seen_by);
@@ -429,10 +436,7 @@ impl Contacts {
     }
 
     pub async fn leaves(&self, me: Asking, organization: Uuid, person: Uuid) -> Result<()> {
-        let seen_by = self.one(me, organization).await?.audience;
-        if self.family.person(person).await?.is_none() {
-            self.one(me, person).await?;
-        }
+        let seen_by = self.both(me, organization, person).await?;
         if !self.ties.leaves(organization, person).await? {
             return Err(ContactsError::NotFound);
         }

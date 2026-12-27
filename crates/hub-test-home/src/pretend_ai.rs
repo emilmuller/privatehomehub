@@ -1052,7 +1052,7 @@ fn weekend(turn: usize) -> Say {
                 (
                     "query",
                     json!({ "database": "home", "sql": "select e.name, p.birthday from people p join entities e using \
-                                                        (id)" }),
+                                                        (id) where p.at_home" }),
                 ),
                 ("search", json!({ "query": "things the family likes to do at the weekend" })),
             ],

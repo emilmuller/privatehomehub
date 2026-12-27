@@ -199,7 +199,7 @@ pub use parts::{
 pub use passing::passing;
 pub use peek::{Close, Peek};
 pub use people::{
-    Avatar, Changeable, GROUP, LEAST_FACE, Portrait, Profile, colors_of, emoji_face, home_sign, together,
+    Avatar, Changeable, GROUP, LEAST_FACE, ORGANIZATION, Portrait, Profile, colors_of, emoji_face, home_sign, together,
 };
 pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
