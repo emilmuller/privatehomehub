@@ -1,0 +1,4 @@
+press Close at 1679 99
+press Share at 865 270
+press Create link at 754 615
+in the clipboard: 77 letters, begins with https://home.example.com/shared/#A
