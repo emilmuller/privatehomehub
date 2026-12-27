@@ -145,6 +145,8 @@ pub struct Section {
     pub start: Option<fn(&mut App)>,
     pub things: Option<fn(&str, &mut App) -> Option<Thing>>,
     pub opens: Option<fn(&Reference, &App) -> Option<Go>>,
+    /// See [`Self::shows`].
+    pub shown: Option<fn(&Reference, &App) -> Option<Hit>>,
     pub size: (f32, f32),
     pub comes_back: bool,
     pub find: Option<Find>,
@@ -243,6 +245,7 @@ impl Section {
             start: None,
             things: None,
             opens: None,
+            shown: None,
             size: (1080., 740.),
             comes_back: false,
             find: None,
@@ -333,6 +336,13 @@ impl Section {
     /// How it opens what belongs to it, see [`Reference`]. `None` for everything else.
     pub const fn opens(mut self, opens: fn(&Reference, &App) -> Option<Go>) -> Self {
         self.opens = Some(opens);
+        self
+    }
+
+    /// How the search shows what belongs to it, where the app knows more about that than the search of the hub, such as how
+    /// warm it is in a room now. It opens that way from everywhere else, too. `None` for everything else.
+    pub const fn shows(mut self, shown: fn(&Reference, &App) -> Option<Hit>) -> Self {
+        self.shown = Some(shown);
         self
     }
 

@@ -10,7 +10,9 @@ use std::{
 
 use gpui_kit::component::input::OtpState;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task, Window};
+use gpui_kit::{
+    Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, SharedString, Subscription, Task, Window,
+};
 use hub_app::{
     Account, AskHub, TestAccount, copies_of, follow, online, passkeys, test_account,
     words::{capital, explain},
@@ -23,6 +25,7 @@ use hub_client::{
         normalize_username,
     },
 };
+use hub_ui::InView;
 
 use crate::{
     code::{self, ChooseCode},
@@ -47,6 +50,7 @@ pub struct Welcome {
     form: Form,
     /// Has the focus where there is nothing to fill in, so that Enter is heard there too.
     page: FocusHandle,
+    scroll: ScrollHandle,
     /// Where a code is typed.
     code: Entity<OtpState>,
     step: Step,
@@ -73,11 +77,15 @@ pub struct Welcome {
     strength: Option<Strength>,
     shows_details: bool,
     shows_help: bool,
+    /// Scrolls to that when it comes.
+    help: InView,
     /// Tries an unreachable hub again every few seconds.
     keep_trying: Option<Task<()>>,
     /// Hubs on this network, while looking for one to connect to.
     nearby: Vec<Hub>,
     looks_around: Option<Task<()>>,
+    /// It has looked for so long that there may be none.
+    has_looked: bool,
     /// Why the hub on this very computer could not start.
     failure_here: Option<SharedString>,
     /// There is one on this computer, and it is not running.
@@ -235,6 +243,7 @@ impl Welcome {
             code,
             form: Form::new(window, cx, Self::enter_pressed, Self::changed),
             page: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
             step: Step::Looking,
             may_walk_in: true,
             before: Vec::new(),
@@ -250,9 +259,11 @@ impl Welcome {
             strength: None,
             shows_details: false,
             shows_help: false,
+            help: InView::default(),
             keep_trying: None,
             nearby: Vec::new(),
             looks_around: None,
+            has_looked: false,
             failure_here: None,
             hub_sleeps: false,
             new_hub_here: None,
@@ -488,7 +499,10 @@ impl Welcome {
 
     /// Finds hubs on this computer and on this network for as long as the page that shows them is open.
     fn look_around(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        /// Mostly the first one answers within a second or two.
+        const PATIENCE: Duration = Duration::from_secs(8);
         self.nearby.clear();
+        self.has_looked = false;
         let here = online(cx, Hub::find("localhost"));
         let mut around = follow(cx, hub_client::nearby());
         cx.spawn(async move |this, cx| {
@@ -513,7 +527,14 @@ impl Welcome {
                     && found(hub).is_ok()
                 {}
             };
-            futures::join!(here, around);
+            let patience = async {
+                cx.background_executor().timer(PATIENCE).await;
+                let _ = this.update(&mut cx.clone(), |this, cx| {
+                    this.has_looked = true;
+                    cx.notify();
+                });
+            };
+            futures::join!(here, around, patience);
         })
     }
 

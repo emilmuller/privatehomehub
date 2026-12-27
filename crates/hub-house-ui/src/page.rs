@@ -7,7 +7,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, Pixels, Role, SharedString, Task,
     Window, div, px,
 };
-use hub_app::{Account, CONNECTIONS, Hit, Loaded, could_not_load, go_to, keep_in};
+use hub_app::{Account, CONNECTIONS, Hit, Loaded, Reference, could_not_load, go_to, keep_in, kept};
 use hub_client::protocol::house::{Device, DeviceKind};
 use hub_ui::{
     ActiveStyle, AfterClick, AppIcon, Button, Cheer, Edge, Icon, Kind, ListKey, ListKeys, PAGE_EDGE, Picture,
@@ -525,13 +525,20 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
         }
     }
     found.sort_by_key(|(is_far, device)| (*is_far, device.kind, device.name.to_lowercase()));
-    let hits = found.into_iter().take(6).map(|(_, device)| {
-        let how = house::how(&device, region());
-        let note: Vec<String> =
-            device.room.clone().into_iter().chain(Some(how).filter(|how| !how.is_empty())).collect();
-        Hit::new(signs::icon(&device), device.name.clone(), note.join(" · "), move |window, cx| {
-            controls::open(&device, window, cx);
-        })
-    });
-    Task::ready(hits.collect())
+    Task::ready(found.into_iter().take(6).map(|(_, device)| hit(device)).collect())
+}
+
+/// A device with its room and how it is now.
+fn hit(device: Device) -> Hit {
+    let how = house::how(&device, region());
+    let note: Vec<String> = device.room.clone().into_iter().chain(Some(how).filter(|how| !how.is_empty())).collect();
+    Hit::new(signs::icon(&device), device.name.clone(), note.join(" · "), move |window, cx| {
+        controls::open(&device, window, cx);
+    })
+}
+
+/// The same for one that the hub has found.
+pub fn shown(thing: &Reference, cx: &App) -> Option<Hit> {
+    let id = thing.is("home", "device")?;
+    kept::<House>(cx)?.read(cx).device(id).map(hit)
 }
