@@ -36,6 +36,8 @@ use std::{any::TypeId, cell::RefCell, mem, ops::Range, rc::Rc};
 /// dirty for what they read. See [`Window::mark_changed_retained_views_dirty`].
 #[inline(always)]
 pub(crate) fn begin_frame(window: &mut Window, cx: &App) {
+    let last = &window.rendered_frame.poses;
+    window.next_frame.poses.follow(last);
     window.fast_layout.phase_times.begin();
     crate::fast::a11y::new_frame(window);
     let font_generation = window.text_system.layout_index().font_generation;

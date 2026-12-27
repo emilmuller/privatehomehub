@@ -84,10 +84,19 @@ A curve has four numbers, as in CSS. A spring has its response in seconds and it
 
 On Windows the system itself moves the windows of the app.
 
+## Which one to use
+
+- **Lines below each other**, such as in a list, a card or a form: `in_order` or `FormGroup::in_order`, with a key for each line. A list where somebody can add or delete something always has one.
+- **Something that comes and goes in a page**, such as a notice or a part of a form: `smooth` around its place.
+- **Things that have places of their own**, such as events in a month or photos on a wall: `settling`. It also fades out what was deleted.
+
 ## What is only ours
 
 A Mac has nothing like these, or nobody could measure them:
 
+- Photos on the wall get another size in 300 ms, slower at the end (`ZOOMS`). The wall goes on growing or shrinking while it fades out, and the new one comes out of it, as in Apple's Photos. The photo that somebody looks at stays at the same height, and to the left and right the point under the pointer does (`hub-files-ui/src/zoom.rs`).
+- When a photo comes or goes, it fades, and the others go to their new places and grow or shrink on the way. They take as long as an icon in Finder that moves (`MOVES`, `settling(..).together()`). One that has to go to the other end of the next row doesn't cross all the others. It fades out where it was, and in where it is now (`in_rows`).
+- The names of the months above them stay as large as they are, and glide with the wall.
 - An emoji that somebody puts on a message, and the heart on a photo, grow from nothing on a spring 0.32 / 0.65, which goes a little too far (`pops`).
 - The light behind a message that somebody was led to is there at once and takes 1.6 s to go (`shines`).
 - A chat goes up to its new message on a spring 0.3 / 1, and is there after about 250 ms (`fast/list_follow.rs`). An answer of the assistant makes room for each new line as a row does, and the icon below it stays where it is. Messages on a Mac moves in a similar way, but it can't be measured without an account.

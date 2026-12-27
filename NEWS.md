@@ -7,7 +7,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - The assistant's helpers can message each other and the chat while they work, so what one finds out reaches the others in time. Your chats with the assistant can do the same: say “Tell the chat about the wedding that the date has changed”. You see each message in both chats.
 - You can edit a message that you sent to the assistant, and everything after it is replaced. “Try again” under an answer gives you another one. What the assistant changed since that message can be undone in the same step.
 - During longer jobs, the assistant shows its plan above the message field and marks each step that is done. It keeps going until the plan is finished.
-- Animations are smoother. Chats glide to a new message, photos grow into place when you zoom in or out, and when you delete something from a list, the rest closes the gap. They run on the graphics card, so they stay smooth on slower computers.
+- Animations are smoother. Chats glide to a new message, photos grow into place when you zoom in or out, and when you delete something from a list, the rest closes the gap.
 
 ## 0.4.0
 

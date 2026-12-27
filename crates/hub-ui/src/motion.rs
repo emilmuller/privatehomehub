@@ -86,6 +86,9 @@ pub const PHOTO_OPENS: Glide = Glide::curve(250, EASE_OUT);
 /// It goes back into it.
 pub const PHOTO_CLOSES: Glide = Glide::curve(230, EASE_IN_OUT);
 
+/// The photos on the wall get another size.
+pub const ZOOMS: Glide = Glide::curve(300, EASE_OUT);
+
 /// The usual curve for something that has a time of its own, from 0 to 1.
 pub fn ease(t: f32) -> f32 {
     Glide::curve(1000, EASE).share(Duration::from_secs_f32(t))

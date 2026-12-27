@@ -233,7 +233,7 @@ mod tests {
         let months: Vec<_> = wall
             .strips
             .iter()
-            .filter_map(|strip| match strip.what {
+            .filter_map(|strip| match &strip.what {
                 What::Month(month, photos) => Some((month.to_string(), photos.len())),
                 What::Photos(_) => None,
             })

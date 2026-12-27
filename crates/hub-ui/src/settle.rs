@@ -1,6 +1,6 @@
 //! What has its place on a page that isn't a list, such as an event between the days of a month. When somebody moves it,
-//! here or on another device, it glides from where it was to where it is now, and something new fades in. The page is not
-//! built again for that.
+//! here or on another device, it glides from where it was to where it is now, something new fades in, and what was deleted
+//! fades out. The page is not built again for that.
 //!
 //! ```ignore
 //! let spots = settling("month", self.month, window, cx);
@@ -18,8 +18,8 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Point,
-    Pose, Style, Window, point, posed, px, relative, size,
+    AnyElement, App, AvailableSpace, Bounds, ElementId, Glide, GlobalElementId, InspectorElementId, LayoutId, MayLeave,
+    Pixels, Point, Pose, Style, Window, point, posed, px, relative, size,
 };
 use web_time::Instant;
 
@@ -36,6 +36,7 @@ struct Spots {
     /// In the last frame, and in this one.
     before: HashMap<u64, Known>,
     now: HashMap<u64, Known>,
+    may_leave: MayLeave,
 }
 
 /// Draws what is on one page, for one frame.
@@ -44,7 +45,9 @@ pub struct Settling {
     spots: Rc<RefCell<Spots>>,
     is_open: bool,
     dropped: Option<(u64, Option<Point<Pixels>>)>,
+    along: Glide,
     together: bool,
+    in_rows: bool,
 }
 
 fn hash(what: impl Hash) -> u64 {
@@ -57,7 +60,8 @@ fn hash(what: impl Hash) -> u64 {
 pub fn settling(id: impl Into<ElementId>, look: impl Hash, window: &mut Window, cx: &mut App) -> Settling {
     let spots = window.use_keyed_state(id, cx, |_, _| Rc::<RefCell<Spots>>::default()).read(cx).clone();
     let is_open = spots.borrow_mut().next(hash(look), Instant::now());
-    Settling { spots, is_open, dropped: None, together: false }
+    let page = Settling { spots, is_open, dropped: None, along: MOVES, together: false, in_rows: false };
+    page.with_new_ones(true, window)
 }
 
 impl Spots {
@@ -87,10 +91,24 @@ impl Settling {
         self
     }
 
-    /// Whether something that wasn't there in the last frame is new. On a page where only what is in view is drawn, it can
-    /// also have been out of view.
-    pub fn with_new_ones(mut self, are_new: bool) -> Self {
+    /// They lie in rows, like words. What has to go to the other end of another row doesn't cross all the others: it fades
+    /// out where it was, and in where it is now.
+    pub fn in_rows(mut self) -> Self {
+        self.in_rows = true;
+        self
+    }
+
+    /// How they go to another place, if not like everything that somebody moves.
+    pub fn along(mut self, glide: Glide) -> Self {
+        self.along = glide;
+        self
+    }
+
+    /// Whether what wasn't there in the last frame is new, and what isn't there any more was deleted. On a page where only
+    /// what is in view is drawn, it can also have been scrolled into view or out of it.
+    pub fn with_new_ones(mut self, are_new: bool, window: &Window) -> Self {
         self.is_open &= are_new;
+        self.spots.borrow().may_leave.set(self.is_open, window);
         self
     }
 
@@ -113,7 +131,9 @@ pub struct Settles {
 struct Known {
     spot: u64,
     at: Bounds<Pixels>,
-    from: Option<(Bounds<Pixels>, Instant)>,
+    from: Option<(Bounds<Pixels>, Instant, Glide)>,
+    /// How often it went to another row. It is another thing in each of them, so it can fade in both.
+    turn: usize,
 }
 
 /// What begins with this frame.
@@ -127,27 +147,33 @@ enum Begins {
 impl Known {
     /// Where it is now, if its place is `to`.
     fn next(before: Option<Self>, item: &Settles, to: Bounds<Pixels>, now: Instant) -> (Self, Begins) {
-        let Settling { is_open, dropped, together, .. } = item.page;
+        let Settling { is_open, dropped, along, together, in_rows, .. } = item.page;
         let Some(mut known) = before else {
             let begins = if is_open { Begins::ToCome } else { Begins::Nothing };
-            return (Self { spot: item.spot, at: to, from: None }, begins);
+            return (Self { spot: item.spot, at: to, from: None, turn: 0 }, begins);
         };
         let mut begins = Begins::Nothing;
         if known.spot != item.spot {
-            known.from = match dropped.filter(|(key, _)| *key == item.key) {
-                Some((_, pointer)) => pointer.map(|pointer| (Bounds::new(under(pointer, to), to.size), now)),
-                None if together => Some((known.at, now)),
-                None => Some((Bounds::new(known.at.origin, to.size), now)),
-            };
             known.spot = item.spot;
+            let away = to.center() - known.at.center();
+            if in_rows && away.x.abs() > to.size.width / 2. && away.y.abs() > to.size.height / 2. {
+                (known.at, known.from, known.turn) = (to, None, known.turn + 1);
+                return (known, Begins::ToCome);
+            }
+            let from = match dropped.filter(|(key, _)| *key == item.key) {
+                Some((_, pointer)) => pointer.map(|pointer| Bounds::new(under(pointer, to), to.size)),
+                None if together => Some(known.at),
+                None => Some(Bounds::new(known.at.origin, to.size)),
+            };
+            known.from = from.map(|from| (from, now, along));
             if known.from.is_some() {
                 begins = Begins::ToGlide;
             }
         }
-        known.from = known.from.filter(|(_, since)| now.duration_since(*since) < MOVES.takes());
+        known.from = known.from.filter(|(_, since, along)| now.duration_since(*since) < along.takes());
         known.at = match known.from {
-            Some((from, since)) => {
-                let left = 1. - MOVES.share(now.duration_since(since));
+            Some((from, since, along)) => {
+                let left = 1. - along.share(now.duration_since(since));
                 let between = |from: Pixels, to: Pixels| to + (from - to) * left;
                 Bounds::new(
                     point(between(from.left(), to.left()), between(from.top(), to.top())),
@@ -210,15 +236,16 @@ impl Element for Settles {
             (known.from, known.at, begins) = (None, to, Begins::Nothing);
         }
         self.page.spots.borrow_mut().now.insert(self.key, known);
-        let item = posed("item", item);
+        let may_leave = self.page.spots.borrow().may_leave.clone();
+        let item = posed(("item", known.turn), item).comes_into_view().goes_if(&may_leave, Pose::AWAY, ROOM);
         let mut item = match begins {
-            Begins::Nothing => item.at(Pose::REST, MOVES),
+            Begins::Nothing => item.at(Pose::REST, self.page.along),
             Begins::ToCome => item.comes(Pose::AWAY, ROOM).at(Pose::REST, ROOM),
             Begins::ToGlide => {
                 if !self.page.together {
                     back_in_line(window, cx);
                 }
-                item.starts(known.pose(to)).at(Pose::REST, MOVES)
+                item.starts(known.pose(to)).at(Pose::REST, self.page.along)
             }
         }
         .into_any_element();
@@ -271,7 +298,7 @@ mod tests {
     }
 
     fn page(is_open: bool) -> Settling {
-        Settling { spots: Rc::default(), is_open, dropped: None, together: false }
+        Settling { spots: Rc::default(), is_open, dropped: None, along: MOVES, together: false, in_rows: false }
     }
 
     #[test]
@@ -302,8 +329,22 @@ mod tests {
         assert_eq!(going.pose(to), Pose::REST.scaled(0.5).moved(px(-150.), px(-50.)));
         let (half, _) = Known::next(Some(going), &wall(1), to, start + MOVES.takes() / 3);
         assert!(half.at.size.width > px(140.) && half.at.size.width < px(200.), "{:?}", half.at);
-        let (new, begins) = Known::next(None, &page(true).with_new_ones(false).item(8, 0, div()), to, start);
+        let (new, begins) = Known::next(None, &page(false).together().item(8, 0, div()), to, start);
         assert_eq!((begins, new.from), (Begins::Nothing, None), "it was only out of view");
+    }
+
+    #[test]
+    fn it_doesnt_cross_the_others_to_the_end_of_another_row() {
+        let start = Instant::now();
+        let wall = |spot: i32| page(true).together().in_rows().item(7, spot, div());
+        let (first, _) = Known::next(None, &wall(3), at(0., 40.), start);
+        let (there, begins) = Known::next(Some(first), &wall(2), at(300., 0.), start);
+        assert_eq!((there.at, there.turn, begins), (at(300., 0.), 1, Begins::ToCome));
+        // Beside where it was, or straight up with its whole row, there is nothing to cross.
+        for to in [at(120., 40.), at(10., 0.)] {
+            let (beside, begins) = Known::next(Some(first), &wall(2), to, start);
+            assert_eq!((beside.at, beside.turn, begins), (at(0., 40.), 0, Begins::ToGlide));
+        }
     }
 
     #[test]
@@ -321,9 +362,9 @@ mod tests {
     fn nothing_is_where_it_was_in_another_month() {
         let (mut spots, start) = (Spots::default(), Instant::now());
         assert!(!spots.next(1, start), "everything on it comes with it");
-        spots.now.insert(7, Known { spot: 0, at: Bounds::default(), from: None });
+        spots.now.insert(7, Known { spot: 0, at: Bounds::default(), from: None, turn: 0 });
         assert!(spots.next(1, start + OPENS * 2) && spots.before.contains_key(&7));
-        spots.now.insert(7, Known { spot: 0, at: Bounds::default(), from: None });
+        spots.now.insert(7, Known { spot: 0, at: Bounds::default(), from: None, turn: 0 });
         assert!(!spots.next(2, start + OPENS * 3) && spots.before.is_empty());
     }
 

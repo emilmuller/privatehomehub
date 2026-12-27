@@ -13,8 +13,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Stateful, Subscription,
-    Task, Window, div, point, px, size,
+    MouseButton, MouseDownEvent, Pixels, Point, Posed, Role, ScrollEvent, ScrollHandle, SharedString, Stateful,
+    Subscription, Task, Window, div, point, px, size,
 };
 use hub_app::{
     AccessChip, Account, AddWho, AskAiSees, BRING, Create, DraggedFiles, HomeBackground, Loaded, OtherHomes, Section,
@@ -37,6 +37,7 @@ use hub_client::{
     },
 };
 use hub_talk_ui::Listener;
+use hub_ui::motion::{MOVES, Moves as _, ZOOMS};
 use hub_ui::{
     ActiveStyle, AfterClick, AskName, Button, Chosen, Edge, Field, Icon, Kind, Lasso, Lassoed, ListKey, ListKeys,
     Notice, Picked, Reachable, Scrolls, StyledText, Tone, Toolbar, Tools, apart, begin_lasso, chosen_bar, empty_page,
@@ -45,9 +46,9 @@ use hub_ui::{
 };
 use hub_views::{
     photos::{self, Memory, albums_by_home},
-    wall::{GAP, Wall, What},
+    wall::{Cell, GAP, Strip, Wall, What},
 };
-use jiff::tz::TimeZone;
+use jiff::{civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
@@ -61,9 +62,10 @@ use crate::{
     roll::{Roll, Turned},
     shelf::unavailable,
     slides::can_show,
-    tile::{Being, tile},
+    tile::{Being, Inside, tile},
     uploads::{Uploads, drop_zone},
     viewer, when_where,
+    zoom::{Before, Stays, Zoom},
 };
 
 pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |window, cx| {
@@ -215,9 +217,12 @@ pub struct Photos {
     layout: Rc<Wall>,
     /// What the layout was made for.
     laid_out: Option<(f32, f32)>,
-    /// The photos are other ones or have another size since they were last drawn. So what comes into view now is new, and
-    /// not only scrolled there.
+    /// The photos are other ones since they were last drawn. So what comes into view now is new, and not only scrolled
+    /// there.
     rearranged: bool,
+    zoom: Zoom,
+    /// Until only the current wall is left.
+    zooming: Option<Task<()>>,
     memories: Vec<Card>,
     /// To where somebody wants to go, while that is on its way.
     going: Option<Task<()>>,
@@ -301,6 +306,8 @@ impl Photos {
             layout: Rc::default(),
             laid_out: None,
             rearranged: false,
+            zoom: Zoom::default(),
+            zooming: None,
             memories: Vec::new(),
             going: None,
             row: 3,
@@ -610,26 +617,40 @@ impl Photos {
             return;
         }
         self.row = row;
-        self.rearranged = true;
         cx.notify();
-        let Some((inner, _)) = self.laid_out else { return };
+        let (Some((inner, _)), Some(shown)) = (self.laid_out, self.shown.clone()) else { return };
         let (view, offset) = (self.scroll.bounds(), -self.scroll.offset().y.as_f32());
         let at = around.unwrap_or(view.center()) - view.origin;
         let (x, y) = (at.x.as_f32() - EDGE, offset + at.y.as_f32() - self.lead);
-        let stays = self.layout.touched((x, y), (x, y)).next().unwrap_or_else(|| self.first_in_view());
-        let before = self.layout.find(stays);
-        self.lay_out(inner);
         // At the top, what is above the photos stays in view.
-        let (Some((_, top, _, height)), Some((_, new_top, _, new_height)), true) =
-            (before, self.layout.find(stays), offset > 0.)
-        else {
+        let is_at_top = offset <= 0.;
+        let there = if is_at_top { None } else { self.layout.touched((x, y), (x, y)).next() };
+        let stays = there.unwrap_or_else(|| self.first_in_view());
+        let before = self.layout.clone();
+        self.lay_out(inner);
+        let mut moved = 0.;
+        if let (Some((_, top, _, height)), Some((_, new_top, _, new_height)), false) =
+            (before.find(stays), self.layout.find(stays), is_at_top)
+        {
+            // The same point of it is there again, as long as the wall goes on that far.
+            let share = ((y - top) / height).clamp(0., 1.);
+            let most = (self.lead + self.wall_height() - view.size.height.as_f32()).max(0.);
+            let to = (offset + new_top + share * new_height - (top + share * height)).clamp(0., most);
+            self.scroll.set_offset(point(px(0.), px(-to)));
+            moved = to - offset;
+        }
+        if cx.reduce_motion() {
             return;
-        };
-        // The same point of it is there again, as long as the wall goes on that far.
-        let share = ((y - top) / height).clamp(0., 1.);
-        let moved = new_top + share * new_height - (top + share * height);
-        let most = (self.lead + self.wall_height() - view.size.height.as_f32()).max(0.);
-        self.scroll.set_offset(point(px(0.), px(-(offset + moved).clamp(0., most))));
+        }
+        let stays = Stays { photo: stays, left: at.x.as_f32() };
+        self.zoom.go_on(shown, before, &self.layout, stays, moved);
+        self.zooming = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ZOOMS.takes()).await;
+            let _ = this.update(cx, |this, cx| {
+                this.zoom.is_there();
+                cx.notify();
+            });
+        }));
     }
 
     /// Finds a place for every photo, on a wall that is this wide.
@@ -1308,47 +1329,65 @@ impl Photos {
         Some(format!("{days}, {}", photos::count(shown.len() as u64)).into())
     }
 
-    fn strips(&mut self, shown: &Arc<Vec<WallPhoto>>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let style = cx.style();
+    /// The strips of a wall that are in view, or almost: half a window more on either side, so that pictures are there
+    /// when they come into view. The wall begins `lower` than the current one.
+    fn in_view<'a>(&self, layout: &'a Wall, lower: f32) -> &'a [Strip] {
         let view = self.scroll.bounds().size.height.max(px(400.)).as_f32();
-        let top = -self.scroll.offset().y.as_f32() - self.lead;
-        // Half a window more on either side, so that pictures are there when they come into view.
+        let top = -self.scroll.offset().y.as_f32() - self.lead - lower;
+        layout.between(top - view / 2., top + view * 1.5)
+    }
+
+    /// A wall that was there until somebody zoomed.
+    fn wall_before(&self, wall: &Before) -> Posed {
+        let strips = self.in_view(&wall.layout, wall.lower).iter();
+        let content = strips.flat_map(|strip| match &strip.what {
+            What::Month(..) => Vec::new(),
+            What::Photos(cells) => {
+                let photo = |cell: &Cell| {
+                    let picture = Inside {
+                        photo: wall.shown[cell.index].clone(),
+                        pictures: self.pictures.clone(),
+                        is_hovered: false,
+                    };
+                    place_of_photo(strip, cell).child(picture).into_any_element()
+                };
+                cells.iter().map(photo).collect()
+            }
+        });
+        wall.wall(content.collect())
+    }
+
+    /// The names of the months. They stay as large as they are when the photos get another size.
+    fn months(&self, are_new: bool, window: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
+        let along = if self.zoom.begins() { ZOOMS } else { MOVES };
+        let spots = settling("months", self.visit, window, cx).along(along).together();
+        let spots = spots.with_new_ones(are_new || self.zoom.begins(), window);
+        let months = self.in_view(&self.layout, 0.).iter().filter_map(|strip| {
+            let What::Month(month, photos) = &strip.what else { return None };
+            let key = month.year() as u64 * 12 + month.month() as u64;
+            let name = spots.item(key, (self.row, photos.start), name_of_month(*month, photos.len(), cx));
+            let place = div().absolute().top(px(strip.top)).left(px(EDGE)).right(px(self.rail));
+            Some(place.h(px(strip.height - 14.)).child(name))
+        });
+        months.collect()
+    }
+
+    fn strips(
+        &mut self,
+        shown: &Arc<Vec<WallPhoto>>,
+        are_new: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let layout = self.layout.clone();
         let all_chosen: Arc<[Uuid]> = self.chosen.iter().copied().collect();
         let mut elements = Vec::new();
-        // When the photos get another size, or one of them comes or goes, the others glide to their new places.
-        let spots = settling("photos", self.visit, window, cx).together().with_new_ones(take(&mut self.rearranged));
-        for strip in layout.between(top - view / 2., top + view * 1.5) {
+        // When one of them comes or goes, the others glide to their new places.
+        let spots = settling("photos", (self.visit, self.row), window, cx).together().in_rows();
+        let spots = spots.with_new_ones(are_new, window);
+        for strip in self.in_view(&layout, 0.) {
             match &strip.what {
-                What::Month(month, photos) => {
-                    let heading = div()
-                        .size_full()
-                        .flex()
-                        .items_end()
-                        .gap(px(10.))
-                        .child(
-                            div().text_title(&style).text_as_large_as(pt(20.)).child(month.strftime("%B").to_string()),
-                        )
-                        .child(
-                            div()
-                                .text_title(&style)
-                                .text_as_large_as(pt(20.))
-                                .font_weight(gpui_kit::FontWeight::LIGHT)
-                                .text_color(style.colors.text_tertiary)
-                                .child(month.strftime("%Y").to_string()),
-                        )
-                        .child(div().flex_1())
-                        .child(div().text_caption(&style).pb(px(6.)).child(photos::count(photos.len() as u64)));
-                    let place = div()
-                        .absolute()
-                        .top(px(strip.top))
-                        .left(px(EDGE))
-                        .right(px(self.rail))
-                        .h(px(strip.height - 14.));
-                    let key = month.year() as u64 * 12 + month.month() as u64;
-                    let spot = (self.row, photos.start);
-                    elements.push(place.child(spots.item(key, spot, heading)).into_any_element());
-                }
+                What::Month(..) => {}
                 What::Photos(cells) => {
                     for cell in cells {
                         let photo = &shown[cell.index];
@@ -1386,11 +1425,8 @@ impl Photos {
                                     cx.new(|_| files.held(held))
                                 }),
                             });
-                        let place =
-                            div().absolute().left(px(cell.left + EDGE)).top(px(strip.top)).w(size.width).h(size.height);
-                        let spot = (self.row, index);
-                        let tile = spots.item(photo.id.as_u64_pair().1, spot, tile);
-                        elements.push(place.child(tile).into_any_element());
+                        let tile = spots.item(photo.id.as_u64_pair().1, index, tile);
+                        elements.push(place_of_photo(strip, cell).child(tile).into_any_element());
                     }
                 }
             }
@@ -1679,8 +1715,12 @@ impl Photos {
                 .collect();
             div().h(px(MEMORIES)).pl(px(EDGE)).pr(px(self.rail)).flex().gap(px(12.)).pt(px(12.)).children(cards)
         });
-        let strips = self.strips(&shown, window, cx);
-        let wall = div().id(("visit", self.visit)).relative().h(px(self.wall_height())).children(strips);
+        let are_new = take(&mut self.rearranged);
+        let (strips, months) = (self.strips(&shown, are_new, window, cx), self.months(are_new, window, cx));
+        let before: Vec<Posed> = self.zoom.before().iter().rev().map(|wall| self.wall_before(wall)).collect();
+        let current = self.zoom.wall(self.layout.height, strips);
+        let wall = div().id(("visit", self.visit)).relative().h(px(self.wall_height()));
+        let wall = wall.child(current).children(before).children(months);
         div().children(memories.map(IntoElement::into_any_element).or(front)).child(wall).into_any_element()
     }
 
@@ -2044,6 +2084,21 @@ impl Render for Photos {
         let places = side("photo-places-list", Edge::Left, 208., places, cx);
         with_list(places, screen(toolbar, page, cx), AfterClick::Goes, window, cx)
     }
+}
+
+fn place_of_photo(strip: &Strip, cell: &Cell) -> Div {
+    let place = div().absolute().left(px(cell.left + EDGE)).top(px(strip.top));
+    place.w(px(cell.width)).h(px(strip.height - GAP))
+}
+
+fn name_of_month(month: Date, photos: usize, cx: &App) -> Div {
+    let style = cx.style();
+    let words =
+        |words: &str| div().text_title(&style).text_as_large_as(pt(20.)).child(month.strftime(words).to_string());
+    let year = words("%Y").font_weight(gpui_kit::FontWeight::LIGHT).text_color(style.colors.text_tertiary);
+    let count = div().text_caption(&style).pb(px(6.)).child(photos::count(photos as u64));
+    let name = div().size_full().flex().items_end().gap(px(10.));
+    name.child(words("%B")).child(year).child(div().flex_1()).child(count)
 }
 
 /// Asks the hub for the photos of a place, and how many of them it hasn't looked at yet. The other places are on the wall

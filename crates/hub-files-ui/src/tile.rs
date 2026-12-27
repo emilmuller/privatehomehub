@@ -134,11 +134,12 @@ impl Lifted {
     }
 }
 
+/// The picture and what it says about itself.
 #[derive(IntoElement)]
-struct Inside {
-    photo: WallPhoto,
-    pictures: Entity<Pictures>,
-    is_hovered: bool,
+pub struct Inside {
+    pub photo: WallPhoto,
+    pub pictures: Entity<Pictures>,
+    pub is_hovered: bool,
 }
 
 impl RenderOnce for Inside {

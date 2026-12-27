@@ -28,7 +28,9 @@ It goes softly from one look to the next. `App::set_look_glides` says how for th
 
 `posed(id, child)` shows an element in a `Pose`: how large, how far from its place and how clear. It gets there with a curve or a spring, comes from another pose when it is new (`comes`) or when the page says so (`starts`), and goes to one when it's taken away (`goes`). The element is built, laid out and painted once. `fast/pose.rs` then changes what was painted on its way to the screen, so a popover that comes out of a button costs no view, and whoever closes one has nothing to keep until it's gone: its last picture is painted again.
 
-Something that goes together with a posed element around it doesn't go in its own way, so a menu doesn't fade out of a window that is closing. `goes_from_within` is for the parts of a list, which only do it while the list itself stays. `Window::exchange_all_in` says that an element shows something else now, and nothing that was in it goes in its own way.
+Something that goes together with a posed element around it doesn't go in its own way, so a menu doesn't fade out of a window that is closing. `goes_from_within` is for the parts of a list, which only do it while the list itself stays. `goes_if` is for a page that decides in the frame in which something is gone: `MayLeave` says whether it was deleted, or only scrolled out of view. `Window::exchange_all_in` says that an element shows something else now, and nothing that was in it goes in its own way.
+
+What lies at the edge of a list is only painted as far as it is in view. If it comes from far away or changes its size a lot, `comes_into_view` also paints the rest while it moves, so it isn't cut off on the way. It's still never seen outside of the list, and only what is in view can be clicked.
 
 `swells_when_pressed` makes an element a few pixels wider while somebody holds the mouse button on it, as the glass of a button does. It has a hitbox of its own for that, and builds nothing either.
 
