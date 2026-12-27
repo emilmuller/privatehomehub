@@ -516,6 +516,7 @@ impl LineWrapper {
     pub(crate) fn break_indices(text: &str) -> impl Iterator<Item = usize> {
         icu_segmenter::LineSegmenter::new_for_non_complex_scripts(Default::default())
             .segment_str(text)
+            .filter(|index| !leaves_a_stub(text, *index))
     }
 
     #[inline(always)]
@@ -535,6 +536,16 @@ impl LineWrapper {
             .map(|character| self.width_for_char(character))
             .sum()
     }
+}
+
+/// Whether a break after this hyphen would leave one or two letters of a word behind, as in "To-do", "e-mail" and "Wi-Fi".
+fn leaves_a_stub(text: &str, index: usize) -> bool {
+    let (before, after) = text.split_at(index);
+    let Some(before) = before.strip_suffix('-') else {
+        return false;
+    };
+    let letters = before.chars().rev().take(3).take_while(|c| c.is_alphabetic()).count();
+    (1..=2).contains(&letters) && after.starts_with(char::is_alphabetic)
 }
 
 fn trim_truncation_end(text: &str) -> &str {
@@ -702,6 +713,16 @@ mod tests {
             cx.text_system().clone(),
             CharWidthCache::default(),
         )
+    }
+
+    #[test]
+    fn short_beginnings_stay_with_their_word() {
+        let breaks = |text: &str| LineWrapper::break_indices(text).collect::<Vec<_>>();
+        assert_eq!(breaks("in To-do"), [0, 3, 8]);
+        assert_eq!(breaks("Wi-Fi"), [0, 5]);
+        assert_eq!(breaks("end-to-end"), [0, 4, 10]);
+        assert_eq!(breaks("sign-in"), [0, 5, 7]);
+        assert_eq!(breaks("1-2 days"), [0, 4, 8]);
     }
 
     fn assert_emergency_wrap_preserves_graphemes(wrapper: &mut LineWrapper) {
