@@ -24,7 +24,7 @@ tasks! {
     practice lets_an_ordinary_week_be 2,
     practice tells_only_whom_it_concerns 4,
     practice corrects_what_has_changed 5,
-    practice makes_way_for_a_holiday 5,
+    practice makes_way_for_a_holiday 4,
     practice decides_nothing_for_them 3,
     held_out thinks_of_the_guest 3,
     held_out sees_that_it_is_settled 2,

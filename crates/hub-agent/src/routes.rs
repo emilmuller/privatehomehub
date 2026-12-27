@@ -650,8 +650,11 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
     let result = |call: &StoredCall| show::result(&call.call.id, &call.output, call.failed, &call.extras);
     // Whatever was answered goes on in a moment, and cannot be answered twice.
     let waits_for = |call: &StoredCall| call.waits_for.clone().filter(|_| call.answer.is_none());
+    // What a helper knows from the one that it helps stands there, and not in what it did itself.
+    let known = look.talk.knows_until.and_then(|last| look.path.iter().position(|entry| entry.id == last));
+    let own = &look.path[known.map_or(0, |last| last + 1)..];
     Ok(Json(ConversationDetails {
-        entries: look.path.iter().filter_map(show::entry).collect(),
+        entries: own.iter().filter_map(show::entry).collect(),
         calls: open
             .iter()
             .map(|call| show::call(&look.talk.shown, call, waits_for(call), account.running.record(call.id)))
@@ -788,6 +791,9 @@ async fn begin_with(mine: Mine, first: Sent<FirstWords>) -> Reply<Begun> {
 }
 
 fn require_words(message: &NewMessage) -> Result<(), ApiError> {
+    if message.replaces.is_some() && message.content.is_empty() {
+        return Ok(());
+    }
     let has_image = message.content.iter().any(|content| matches!(content, Content::Image { .. }));
     if text_of(&message.content).trim().is_empty() && !has_image {
         return Err(ApiError::bad_request("The message is empty"));
@@ -795,7 +801,7 @@ fn require_words(message: &NewMessage) -> Result<(), ApiError> {
     Ok(())
 }
 
-async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, ApiError> {
+async fn put_in(mine: &Mine, id: Uuid, mut message: NewMessage) -> Result<Queued, ApiError> {
     let talk = mine.talk(id).await?;
     require_words(&message)?;
     if talk.shown.kind == ConversationKind::Idea {
@@ -808,10 +814,10 @@ async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, Ap
     }
     if let Some(replaced) = message.replaces {
         let path = books.path(talk.head).await?;
-        let is_message =
-            |entry: &crate::books::Entry| entry.id == replaced && matches!(entry.body, Body::Person { .. });
-        if !path.iter().any(is_message) {
-            return Err(ApiError::not_found());
+        let earlier = path.into_iter().find(|entry| entry.id == replaced).map(|entry| entry.body);
+        let Some(Body::Person { content, pressed, .. }) = earlier else { return Err(ApiError::not_found()) };
+        if message.content.is_empty() {
+            (message.content, message.pressed) = (content, pressed);
         }
         books.ask_to_stop(id).await?;
     }
@@ -822,6 +828,7 @@ async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, Ap
         later: message.later,
         quiet: false,
         replaces: message.replaces,
+        undo: message.undo,
         schedule: None,
         private: false,
         pressed: message.pressed,

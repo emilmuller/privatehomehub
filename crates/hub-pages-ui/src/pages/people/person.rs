@@ -39,7 +39,7 @@ use super::{
     first_name,
     new_account::new_account,
     one_line::{OneLine, Saved},
-    permissions::{self, Permissions},
+    permissions,
     ways::{self, Whose},
     wiki,
 };
@@ -78,7 +78,7 @@ pub struct Person {
     /// Only for the account of a child that whoever looks manages.
     child: Option<Entity<Child>>,
     /// The same, and the child sees it too.
-    permissions: Option<Entity<Permissions>>,
+    permissions: Option<permissions::Parts>,
     /// The day they were born, as long as nobody has said it.
     birthday: Entity<OneLine>,
     asks_birthday: bool,
@@ -474,10 +474,11 @@ impl Render for Person {
         };
         let permissions = match &person {
             Some(Some(person)) => {
-                permissions::part(&mut self.permissions, person, people.as_deref().unwrap_or_default(), cx)
+                permissions::parts(&mut self.permissions, person, people.as_deref().unwrap_or_default(), cx)
             }
             _ => None,
         };
+        let (waiting, permissions) = permissions.map(|parts| (parts.waiting, parts.all)).unzip();
         let child = child.map(|child| part("Child account", child.into_any_element()));
         let there = person.as_ref().and_then(Option::as_ref);
         let ways = there.and_then(|person| self.ways(person, cx));
@@ -502,6 +503,7 @@ impl Render for Person {
                     first_name(&person.person.name),
                     cx,
                 )))
+                .child(smooth("waiting").in_gap(px(28.)).children(waiting))
                 .child(smooth("where").in_gap(px(28.)).child(self.where_is.clone()))
                 .child(smooth("ways").in_gap(px(28.)).children(ways))
                 .child(smooth("belonging").in_gap(px(28.)).children(belonging))

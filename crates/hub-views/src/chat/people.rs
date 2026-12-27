@@ -51,8 +51,8 @@ pub fn cut_off(chat: &ChatView) -> Option<&MemberView> {
 /// What a child reads instead of new messages, for as long as it has no permission for a chat.
 pub fn locked(chat: &ChatView) -> Option<String> {
     chat.locked.as_ref().map(|_| {
-        "You need permission to chat with everyone in here. Your messages will be sent when the people who manage your \
-         account allow it."
+        "Waiting for permission to chat with everyone in here. Your messages will be sent when the people who manage \
+         your account allow it."
             .into()
     })
 }

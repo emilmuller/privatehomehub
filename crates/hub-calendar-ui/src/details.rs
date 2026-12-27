@@ -384,12 +384,14 @@ impl Details {
             }
         };
         let (day, time) = words::day_and_time(&o.when);
+        let there = words::there(&o.when);
         let repeats = self.event.ready().and_then(|event| event.repeats.clone());
         let words = div()
             .flex_1()
             .min_w_0()
             .child(div().text_subtitle(&style).child(day))
             .children(time.map(|time| div().text_body(&style).text_color(c.text_secondary).child(time)))
+            .children(there.map(|there| div().text_caption(&style).child(there)))
             .children(repeats.map(|repeats| div().text_caption(&style).child(repeats)));
         div().flex().items_center().gap(px(14.)).child(div().flex_none().child(front)).child(words)
     }

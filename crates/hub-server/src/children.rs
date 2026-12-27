@@ -114,9 +114,8 @@ impl Carers for ByVault {
     fn ask<'a>(&'a self, child: Uuid, wish: ForAChild<'a>) -> BoxFuture<'a, anyhow::Result<CarersSay>> {
         Box::pin(async move {
             let ForAChild { area, key, question, details } = wish;
-            let details = format!("{question}\n{details}");
-            let what = "let the assistant do this";
-            let wish = Wish { area, key, what, details: details.trim_end(), lasts: Lasts::Once };
+            let what = format!("let the assistant do this: {}", question.trim_end_matches('?'));
+            let wish = Wish { area, key, what: &what, details: details.trim_end(), lasts: Lasts::Once };
             Ok(match self.0.may_or_ask(child, wish).await? {
                 May::Yes => CarersSay::Yes,
                 May::No => CarersSay::No,
@@ -238,8 +237,14 @@ impl Permissions {
     }
 }
 
+/// The first name, as long as nobody else is called that.
 fn name(people: &[Person], id: Option<Uuid>) -> &str {
-    people.iter().find(|person| Some(person.id) == id).map_or("Someone", |person| &person.name)
+    let Some(person) = people.iter().find(|person| Some(person.id) == id) else { return "Someone" };
+    let first = |person: &Person| person.name.split_whitespace().next().map(str::to_lowercase);
+    match people.iter().filter(|other| first(other) == first(person)).count() {
+        1 => person.name.split_whitespace().next().unwrap_or(&person.name),
+        _ => &person.name,
+    }
 }
 
 /// What parents read when the assistant alerts them. It says why, and that they won't read what the child wrote.
@@ -278,7 +283,7 @@ fn alarm(child: Uuid, alert: &SentAlert, people: &[Person]) -> Notice {
         kind: "alert".into(),
         icon: "🆘".into(),
         title: format!("{name} needs your help now"),
-        text: format!("The assistant sent this alert. The page of {name} says why."),
+        text: format!("The assistant sent this alert. You can read why on {name}'s page."),
         weight: Weight::Danger,
         ..of(child)
     }

@@ -191,6 +191,9 @@ async fn others_cannot_bring_a_child_together_with_strangers() {
     assert_eq!(request.what, "chat with Kari");
     boy.sees("that he has to wait", |view| locked(view, club)).await;
     lacks(&boy.chats.view().borrow(), club, "Welcome");
+    // He isn't in the chat yet, but he can tell with whom it is.
+    let is_named = |view: &View| view.chat(club).filter(|chat| chat.title == "Emil, Kari").map(drop);
+    boy.sees("who is in there", is_named).await;
     // The same without an app: the hub doesn't hand anything over.
     assert_eq!(boy.chats.post().letters(club, 0).await.unwrap_err(), PostError::Locked);
     anna.answer_child(leo, request.id, false).await.unwrap();
@@ -208,6 +211,16 @@ async fn others_cannot_bring_a_child_together_with_strangers() {
     // One day he is old enough, and nothing is left of it.
     anna.answer_child(leo, request.id, false).await.unwrap();
     boy.sees("that it is over", |view| locked(view, family)).await;
+
+    // Whoever lets a home find him lets everybody there write to him, for as long as it is so.
+    let home = anna.homes().await.unwrap().homes[0].id;
+    for on in [true, false] {
+        anna.let_find(home, leo, on).await.unwrap();
+        boy.sees("what it means for his chats", |view| {
+            if on { is_open(view, family) } else { locked(view, family).map(drop) }
+        })
+        .await;
+    }
     anna.hand_over(leo).await.unwrap();
     boy.sees("that he decides", |view| is_open(view, family)).await;
     assert_eq!(refusal(leos.child_permissions(leo).await.unwrap_err()), ProblemCode::NotFound);
@@ -325,8 +338,11 @@ async fn a_parent_decides_what_the_assistant_does_for_a_child() {
     }
     let request = asks(&anna, leo).await;
     assert_eq!((request.area, request.lasts), (ChildArea::Devices, Lasts::Once));
-    assert_eq!(request.details, "Unlocking the door?\nDoor: unlock");
-    assert_eq!(titles(&permission_notices(&anna).await), ["Leo wants to let the assistant do this"]);
+    assert_eq!(request.details, "Door: unlock");
+    assert_eq!(
+        titles(&permission_notices(&anna).await),
+        ["Leo wants to let the assistant do this: Unlocking the door"]
+    );
     press(&anna, "Allow once").await;
     last(chat, "It's open").await;
     assert_eq!(state().await.state.as_deref(), Some("unlocked"));

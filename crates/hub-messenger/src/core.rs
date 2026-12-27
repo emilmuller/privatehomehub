@@ -280,6 +280,8 @@ impl Core {
         for chat in std::mem::take(&mut self.stale) {
             self.follow_shares(chat);
             let Some(row) = self.rows.get(&chat) else { continue };
+            let outline = self.outline(row).map(|state| ChatRow { state, ..row.clone() });
+            let row = outline.as_ref().unwrap_or(row);
             let (me, group) = (self.device.identity.address, self.group_of(row));
             let coming = self.jobs.values().filter(|job| job.chat == chat && !job.failed);
             let coming = coming.filter_map(|job| match &job.task {
@@ -547,7 +549,8 @@ impl Core {
         }
         let groups = self.groups.clone();
         self.save(&[], |changes| changes.set_single("groups", &groups))?;
-        self.stale.extend(self.rows.values().filter(|row| row.state.group.is_some()).map(|row| row.id));
+        let is_about_them = |row: &&ChatRow| row.state.group.is_some() || row.state.members.is_empty();
+        self.stale.extend(self.rows.values().filter(is_about_them).map(|row| row.id));
         Ok(())
     }
 
@@ -658,6 +661,43 @@ impl Core {
     }
 
     /// The group at this home whose chat it is, as the hub knows it.
+    /// Who is in a chat before this device is in it, and which group at home it is for, as far as the hub knows. That can
+    /// take long, such as for a child who needs permission first. It is only for people to see: what the chat is really
+    /// like is in the chat.
+    fn outline(&self, row: &ChatRow) -> Option<ChatState> {
+        let hub = row.hub.as_ref().filter(|_| row.state.members.is_empty())?;
+        let me = self.me();
+        let member = |address: Address| {
+            let contact = self.contacts.iter().find(|contact| contact.address == address);
+            Member {
+                address,
+                name: contact.map_or("Someone", |contact| &contact.name).into(),
+                home: contact.map(|contact| contact.home.clone()).unwrap_or_default(),
+                identity: contact.and_then(|contact| contact.identity.clone()).unwrap_or_else(|| {
+                    // The hub does not say it of somebody whose home isn't connected with this one.
+                    PublicIdentity { signing: Bytes(Vec::new()), sealing: Bytes(Vec::new()) }
+                }),
+                role: if contact.is_some_and(Contact::is_ai) { MemberRole::Ai } else { MemberRole::Member },
+                newer: More::new(),
+            }
+        };
+        let group = self.groups.iter().flatten().find(|group| Circle::chat(group.id, me.home) == row.id);
+        let is_of_two = hub.members.iter().any(|other| NewChat::id_of_two(me, other.address) == row.id);
+        Some(ChatState {
+            kind: if is_of_two { ChatKind::Direct } else { ChatKind::Group },
+            title: group.and_then(|group| group.name.clone()).unwrap_or_default(),
+            members: hub.members.iter().map(|one| member(one.address)).collect(),
+            group: group.map(|group| HomeGroup {
+                home: me.home,
+                id: group.id,
+                changed: group.changed,
+                waiting: Vec::new(),
+                newer: More::new(),
+            }),
+            ..row.state.clone()
+        })
+    }
+
     fn group_of(&self, row: &ChatRow) -> Option<&Circle> {
         let group = row.state.group.as_ref().filter(|group| group.home == self.me().home)?;
         self.groups.iter().flatten().find(|circle| circle.id == group.id)

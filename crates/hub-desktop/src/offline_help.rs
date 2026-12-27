@@ -23,12 +23,11 @@ impl Render for Help {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let is_owner = cx.try_global::<Account>().is_some_and(|account| account.me.role == Role::Owner);
-        let restores = is_owner && Welcome::can_make_hub();
-        let broken = match restores {
+        let broken = match is_owner {
             true => "Restore your home from a backup onto another computer. You need the recovery key.",
             false => "The hub's owner can restore your home from a backup onto another computer.",
         };
-        let restore = restores.then(|| {
+        let restore = (is_owner && Welcome::can_make_hub()).then(|| {
             Button::new("restore", "Restore").on_click(|_, window, cx| {
                 close_dialog(window, cx);
                 desk::restore_home(cx);

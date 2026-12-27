@@ -40,10 +40,10 @@ use crate::{
     claims,
     context::{self, Notes, Scene, Seen},
     finds::CONVERSATIONS,
-    handling, hidden, ideas, initiative, journal,
+    halfway, handling, hidden, ideas, initiative, journal,
     previews::consequences,
     recorder::Recorder,
-    saved,
+    replaced, saved,
     secrecy::Secrecy,
     show::{self, Ending},
     spending,
@@ -99,7 +99,7 @@ enum Next {
 pub async fn work(account: &Arc<Account>, id: Uuid, news: &mut watch::Receiver<()>) {
     /// How often it looks for a database that has gone away, which is a few minutes in all.
     const MOST_LOOKS: u32 = 10;
-    let anew = || Thread { account: account.clone(), path: None, told: None, shift: Shift::default() };
+    let anew = || Thread { account: account.clone(), path: None, told: None, replaced: None, shift: Shift::default() };
     let mut thread = anew();
     let mut looks = 0;
     loop {
@@ -159,6 +159,8 @@ struct Thread {
     path: Option<Vec<Entry>>,
     /// Who may know the conversation and which tools were open when the AI last heard what it should have in mind.
     told: Option<(Secrecy, HashSet<String>)>,
+    /// What the next entries replace, with everything after it.
+    replaced: Option<Uuid>,
     shift: Shift,
 }
 
@@ -229,7 +231,11 @@ impl Thread {
             return Ok(Next::Again);
         }
         if !is_my_turn {
-            if let Some(text) = claims::remark(&self.account, &talk, self.path()).await {
+            let remark = match halfway::remark(&self.account, &talk, self.path()).await {
+                Some(text) => Some(text),
+                None => claims::remark(&self.account, &talk, self.path()).await,
+            };
+            if let Some(text) = remark {
                 let remark = Body::Notice { text, note: String::new(), effects: Effects::default() };
                 self.append(&talk, vec![remark], async |_| Ok(())).await?;
                 return Ok(Next::Again);
@@ -280,6 +286,9 @@ impl Thread {
         let entries = Books::append(&mut tx, talk.shown.id, self.head(), bodies).await?;
         also(&mut tx).await?;
         tx.commit().await?;
+        if let Some(entry) = self.replaced.take() {
+            self.account.emit(AiEvent::Replaced { conversation: talk.shown.id, entry });
+        }
         for entry in &entries {
             if let Some(entry) = show::entry(entry) {
                 self.account.emit(AiEvent::Entry { conversation: talk.shown.id, entry });
@@ -296,13 +305,17 @@ impl Thread {
         let id = talk.shown.id;
         // Everything up to a message that replaces an earlier one is replaced with it.
         let replacing = letters.iter().rposition(|letter| letter.replaces.is_some());
-        if let Some(replaced) = replacing.and_then(|at| letters[at].replaces) {
+        let letters = &letters[replacing.unwrap_or(0)..];
+        let (mut what_it_did, mut gone) = (None, None);
+        if let Some(replaced) = letters.first().and_then(|letter| letter.replaces) {
             let path = self.path.get_or_insert_default();
             if let Some(at) = path.iter().position(|entry| entry.id == replaced) {
+                gone = path.last().map(|last| (replaced, last.id));
                 path.truncate(at);
+                what_it_did = replaced::settle(&account, id, replaced, path, letters[0].undo).await?;
+                self.replaced = Some(replaced);
             }
         }
-        let letters = &letters[replacing.unwrap_or(0)..];
         let ids: Vec<_> = letters.iter().map(|letter| letter.id).collect();
         let last = ids.last().copied();
         let scene = Scene::of(&account, talk).await?;
@@ -322,6 +335,10 @@ impl Thread {
             true => account.names_of_devices().await?,
             false => Default::default(),
         };
+        bodies.extend(what_it_did.map(|text| {
+            let note = context::note(now, &zone, None);
+            Body::Notice { text, note, effects: Effects::default() }
+        }));
         bodies.extend(letters.iter().map(|letter| {
             let written_on = letter.written_on.and_then(|device| devices.get(&device));
             let (note, content) = (context::note(now, &zone, written_on), &letter.content);
@@ -358,6 +375,14 @@ impl Thread {
             .bind(for_person)
             .execute(&mut *tx)
             .await?;
+            if let Some((first, last)) = gone {
+                sqlx::query("update entries set replaced = true where conversation_id = $1 and id between $2 and $3")
+                    .bind(id)
+                    .bind(first)
+                    .bind(last)
+                    .execute(&mut *tx)
+                    .await?;
+            }
             books::mark(tx, id, &secrecy).await?;
             sqlx::query(
                 "update conversations set problem = null,
@@ -371,7 +396,7 @@ impl Thread {
         });
         let added = added.await;
         if is_taken_back {
-            (self.path, self.told) = (None, None);
+            (self.path, self.told, self.replaced) = (None, None, None);
             return Ok(Next::Again);
         }
         added?;
@@ -453,6 +478,10 @@ impl Thread {
             self.told = Some(now);
         }
 
+        if let Some(team) = context::team(&account, talk, self.path()).await? {
+            self.append(talk, vec![team], async |_| Ok(())).await?;
+        }
+
         let pause = context::pause(self.path(), Timestamp::now());
         let after_a_pause = pause.is_some();
         if let Some(pause) = pause {
@@ -469,7 +498,8 @@ impl Thread {
         let just_shortened = context::is_just_shortened(self.path());
         // There is a tool for it. With the provider's own, everything else would have to carry that along.
         let who = Candidate { model: Model { web_search: false, ..model.clone() }, ..who.clone() };
-        let conversation = id.to_string();
+        // The provider finds the beginning of a helper that knows everything where it has that of the other one.
+        let conversation = talk.shown.parent.filter(|_| talk.knows_until.is_some()).unwrap_or(id).to_string();
         if seen.size() > context::most(model, after_a_pause) && !just_shortened {
             let how = if after_a_pause || self.shift.blind.contains(&who.choice.name) {
                 Notes::Told { in_short: after_a_pause }
@@ -595,6 +625,7 @@ impl Thread {
         let (stop, spent) = (reply.stop, spent(reply.usage));
         // Its answer was complete already, and it has seen what else there was.
         let may_be_empty = tools::has_ended(self.path())
+            || context::is_only_told(self.path())
             || matches!(context::last_said(self.path()), Some(Body::Notice { text, .. }) if show::is_remark(text));
         let is_silent = reply.is_empty() && !may_be_empty;
         self.account.note(Happened { models: vec![made.clone()], ..self.account.work_in(&talk.shown).running() }).await;
@@ -761,6 +792,7 @@ impl Thread {
         let scene = Scene::of(&self.account, talk).await?;
         let in_use = context::in_use(self.path());
         bodies.extend(context::news(&self.account, talk, &talk.secrecy, &scene, &[], &in_use).await?);
+        bodies.extend(context::plan(self.path()));
         let id = run.id;
         self.append(talk, bodies, async |tx| {
             sqlx::query("update runs set tokens = tokens + $2 where id = $1")
@@ -790,7 +822,11 @@ impl Thread {
             entry.title = format!("Read new messages in {}", chat.called());
         }
         account.note(entry).await;
-        self.report(talk, run, Ending::Finished, &context::report(self.path())).await?;
+        // Another helper has told it something, and it stays with the answer that it has given.
+        let has_reported = answer.trim().is_empty() && context::is_only_told(self.path());
+        if !has_reported {
+            self.report(talk, run, Ending::Finished, &context::report(self.path())).await?;
+        }
         if talk.shown.kind == ConversationKind::Idea {
             ideas::finished(&account, talk.shown.id, &answer).await?;
         }
@@ -816,7 +852,14 @@ impl Thread {
             }
             return Ok(Next::Again);
         }
-        if is_chat && run.origin() == Origin::Person && !account.is_in_view(talk.shown.id) && !answer.is_empty() {
+        // Another chat wanted something here and got its answer. The person waits for that one.
+        let is_awaited = !context::is_only_told(self.path()) || tools::has_told(self.path());
+        if is_chat
+            && is_awaited
+            && run.origin() == Origin::Person
+            && !account.is_in_view(talk.shown.id)
+            && !answer.is_empty()
+        {
             // It gets its name from the first answer.
             let title = if talk.shown.title.is_empty() { "New answer" } else { &talk.shown.title };
             account.point_to(talk.shown.id, title, &shortened(&answer, 240), false).await?;
@@ -1550,7 +1593,7 @@ impl Thread {
             return Ok(Some(Err(Failure(STUCK.into()))));
         }
         let Some(tool) = self.tool(work, call) else {
-            return Ok(Some(Err(Failure(format!("There is no tool called {}", call.call.name)))));
+            return Ok(Some(Err(Failure(tools::missing(&call.call.name, &work.talk)))));
         };
         if let Err(failure) = tools::not_json(input) {
             return Ok(Some(Err(failure)));

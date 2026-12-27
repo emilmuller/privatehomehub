@@ -278,6 +278,7 @@ impl Scene {
 
 /// The instructions and tools for this conversation.
 pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Result<Body> {
+    let talk = &account.books.made_like(talk).await?;
     let tools = tools::definitions(account, talk);
     if talk.shown.kind == ConversationKind::Tidying {
         return Ok(Body::Setup { system: tidy::instructions(account, !talk.secrecy.is_open()).await?, tools });
@@ -340,7 +341,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
         ));
     }
     if talk.shown.kind == ConversationKind::Idea {
-        system.push_str(&format!("\n\n{}", initiative::instructions(account, &person)));
+        system.push_str(&format!("\n\n{}", initiative::instructions(account, talk, &person)));
     }
     if talk.shown.task.is_some() {
         system.push_str(&format!("\n\n{}", tasks::instructions(talk, &person)));
@@ -404,6 +405,7 @@ pub async fn news(
     path: &[Entry],
     in_use: &HashSet<String>,
 ) -> anyhow::Result<Option<Body>> {
+    let talk = &account.books.made_like(talk).await?;
     let private = *secrecy == Secrecy::Own;
     if talk.shown.kind == ConversationKind::Tidying {
         // Its first message has all that it needs.
@@ -425,7 +427,7 @@ pub async fn news(
             (shared, of_the_person)
         }
     };
-    if open.has(HELPERS) {
+    if open.has(HELPERS) && talk.shown.kind != ConversationKind::Helper {
         topics.push(("How helpers work".into(), helpers::guide(account, talk).await?));
     }
     if let Some(project) = &scene.project {
@@ -488,6 +490,52 @@ pub async fn news(
         );
     }
     Ok((!topics.is_empty()).then_some(Body::Background { topics }))
+}
+
+const TEAM: &str = "Who else works on this";
+/// Whoever has had dozens of helpers in a long conversation is not at work with the first ones any more.
+const MOST_IN_A_TEAM: usize = 12;
+
+/// The other helpers of the same conversation, for one of them. They begin at different times, so it is told again when there
+/// is a new one.
+pub async fn team(account: &Account, talk: &Talk, path: &[Entry]) -> sqlx::Result<Option<Body>> {
+    let Some(lead) = talk.shown.parent.filter(|_| talk.shown.kind == ConversationKind::Helper) else { return Ok(None) };
+    let all = account.books.helpers(lead).await?;
+    let others = all.iter().rev().filter(|one| one.shown.id != talk.shown.id).take(MOST_IN_A_TEAM);
+    let names: Vec<_> = others.map(|one| format!("“{}”", one.shown.title)).collect();
+    let known = known(path, TEAM);
+    if names.iter().all(|name| known.is_some_and(|known| known.contains(name))) {
+        return Ok(None);
+    }
+    let text = format!(
+        "You are the helper “{}”. The others have parts of their own: {}. With tell you can write to them by these names \
+         if one of you needs something from the other. Otherwise leave them to their work.",
+        talk.shown.title,
+        names.join(", ")
+    );
+    Ok(Some(Body::Background { topics: vec![(TEAM.into(), text)] }))
+}
+
+/// The plan that the AI works on, for when it can't read its own calls any more.
+pub fn plan(path: &[Entry]) -> Option<Body> {
+    let plan = tools::plan_of(path).filter(|plan| !plan.is_done())?;
+    Some(Body::Background { topics: vec![("Your plan".into(), plan.to_string())] })
+}
+
+/// Whether the AI has answered everything already, and then heard something from another conversation. It may have nothing to
+/// add.
+pub fn is_only_told(path: &[Entry]) -> bool {
+    let mut is_told = false;
+    for (at, entry) in path.iter().enumerate().rev() {
+        match &entry.body {
+            Body::Notice { text, .. } if show::is_message(text) => is_told = true,
+            Body::Person { .. } | Body::Notice { .. } => return false,
+            Body::Ai { reply, .. } if is_told => return reply.calls().next().is_none(),
+            Body::Result { .. } if is_told => return tools::is_end(&path[..=at]),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// What the steps at the end are for. Small models lose sight of that when they get a long guide in between.
@@ -1175,7 +1223,7 @@ pub fn report(path: &[Entry]) -> String {
         }
     }
     said.reverse();
-    said.join("\n\n[The hub asked whether that is right. This is what the helper said then:]\n\n")
+    said.join("\n\n[The hub had a remark about that. This is what the helper said then:]\n\n")
 }
 
 /// The step that decides whether it is the AI's turn. The others only add something for the AI.

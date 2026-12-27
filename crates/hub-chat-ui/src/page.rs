@@ -21,6 +21,7 @@ use hub_client::protocol::{
         AboutToWrite, AiEvent, AiUse, Answer, Begun, Computer, Content, Conversation, ConversationChange,
         ConversationKind, ConversationState, NewConversation, NewMessage, Notification, computer::RunningCommand,
     },
+    plan::WorkPlan,
     projects::{Project, ProjectChange},
 };
 use hub_ui::{
@@ -44,13 +45,14 @@ use crate::{
     helpers::Helpers,
     jobs::{self, Jobs},
     list::{self, List},
+    plan::PlanView,
     project::{self, Folder},
     setup::{self, Setup},
     start::GREETING,
     tasks::ShowChat,
     this_computer::Previews,
     timeline::Timeline,
-    transcript::{Transcript, message},
+    transcript::{Edits, Transcript, message},
 };
 
 pub use panel::{AtField, PANEL, PANEL_RADIUS, at_field, panel, when_at_field};
@@ -79,6 +81,7 @@ pub struct Page {
     model: Option<Entity<ModelPicker>>,
     /// Those of the chat that is open.
     pub(crate) helpers: Option<Entity<Helpers>>,
+    pub(crate) plan: PlanView,
     pub(crate) list: List,
     /// About the project whose page is open.
     pub(crate) details: Option<Entity<Details>>,
@@ -89,6 +92,7 @@ pub struct Page {
     pub(crate) previews: Previews,
     /// Something did not work, in words for the person.
     trouble: Option<SharedString>,
+    editing: Option<Editing>,
     /// The same as `shown`, for the assistant.
     in_view: Rc<Cell<InView>>,
     /// What somebody left here, while the chats are still on their way.
@@ -98,6 +102,16 @@ pub struct Page {
     /// That icon goes from the greeting to the end of the chat with the first words.
     pub(crate) light: AssistantLight,
     subscriptions: Vec<Subscription>,
+}
+
+/// A message of the chat that is open, which somebody writes again.
+struct Editing {
+    entry: Uuid,
+    /// How many things the assistant changed since then that can be undone.
+    changes: usize,
+    undo: bool,
+    /// What it says so far, until the field has it.
+    fills: Option<Vec<Content>>,
 }
 
 /// Where a page is.
@@ -153,8 +167,10 @@ pub(crate) struct Shows {
     model: Model,
     pub is_working: bool,
     /// It waits for an answer from the person.
-    asks: bool,
+    pub asks: bool,
     pub in_background: Vec<Arc<RunningCommand>>,
+    /// The steps of what it does now.
+    pub plan: Option<Arc<WorkPlan>>,
 }
 
 /// The place of its model, what the assistant does there, and what the chat has of its own.
@@ -198,6 +214,7 @@ impl Shows {
             is_working: chat.is_working(),
             asks: chat.question().is_some(),
             in_background: chat.talk().ready().map(Talk::in_background).unwrap_or_default(),
+            plan: chat.talk().ready().and_then(Talk::plan).cloned(),
         }
     }
 }
@@ -246,11 +263,13 @@ impl Page {
             setup: None,
             model: None,
             helpers: None,
+            plan: PlanView::default(),
             list: List::new(cx),
             details: None,
             watched: None,
             previews: Previews::default(),
             trouble: None,
+            editing: None,
             in_view,
             left: None,
             written: 0,
@@ -413,6 +432,7 @@ impl Page {
         self.shown = Shown::Chat(Open { transcript, timeline, notes, shows, doing, height });
         self.watched = None;
         self.trouble = None;
+        self.editing = None;
     }
 
     /// Makes room for something new.
@@ -420,6 +440,7 @@ impl Page {
         self.shown = Shown::Start(project);
         self.watched = None;
         self.trouble = None;
+        self.editing = None;
         self.list.unfolded.extend(project);
         cx.notify();
     }
@@ -475,6 +496,11 @@ impl Page {
 
     fn watch(&mut self, transcript: &Entity<Transcript>, cx: &mut Context<Self>) {
         self.subscriptions.push(cx.observe(transcript, Self::follow));
+        self.subscriptions.push(cx.subscribe(transcript, |this, transcript, edits: &Edits, cx| {
+            if this.open() == Some(&transcript) {
+                this.edit(edits, cx);
+            }
+        }));
     }
 
     /// The chat is something else now, mostly by a word.
@@ -568,11 +594,47 @@ impl Page {
         let Some(open) = self.open().cloned() else {
             return self.begin(message(content), window, cx);
         };
+        if let Some(editing) = self.editing.take() {
+            open.update(cx, |open, cx| open.replace(editing.entry, content, editing.undo, cx));
+            return cx.notify();
+        }
         let words = content.iter().find_map(|c| if let Content::Text { text } = c { Some(text.clone()) } else { None });
         open.update(cx, |open, cx| match (open.question(), words) {
             (Some(call), Some(text)) => open.answer(call, Answer::Text { text }, cx),
             _ => open.send(content, cx),
         });
+        cx.notify();
+    }
+
+    /// Puts an earlier message into the field, to write it again.
+    fn edit(&mut self, Edits { entry, said }: &Edits, cx: &mut Context<Self>) {
+        let Some(open) = self.open() else { return };
+        let (entry, since) = (*entry, open.read(cx).since(*entry));
+        self.editing = Some(Editing { entry, changes: since.files, undo: true, fills: Some(said.content()) });
+        cx.notify();
+        if since.deeds.is_empty() {
+            return;
+        }
+        let session = Account::session(cx);
+        cx.ask(async move { session.changes_among(&since.deeds).await }, move |this, answer, cx| {
+            let Some(editing) = this.editing.as_mut().filter(|editing| editing.entry == entry) else { return };
+            let changes = answer.unwrap_or_default();
+            let there = changes.iter().filter(|change| change.can_undo && change.undone.is_none());
+            editing.changes += there.map(|change| change.things.len() + change.more).sum::<usize>();
+            cx.notify();
+        })
+        .detach();
+    }
+
+    /// The message stays as it is, and what was half written before is in the field again.
+    fn leave_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing.is_none() {
+            return;
+        }
+        if let Some(composer) = &self.composer {
+            composer.update(cx, |composer, cx| composer.clear(window, cx));
+        }
+        self.editing = None;
         cx.notify();
     }
 
@@ -796,6 +858,9 @@ impl Page {
 
     /// Where what somebody writes here belongs.
     fn writing_place(&self) -> composer::Place {
+        if let Some(editing) = &self.editing {
+            return composer::Place { is: None, name: format!("assistant-message-{}", editing.entry).into() };
+        }
         let name = match &self.shown {
             Shown::Chat(open) => match open.shows.id {
                 Some(id) => format!("assistant-chat-{id}").into(),
@@ -826,6 +891,13 @@ impl Page {
                         let set = hands::set_freedom(computer, *freedom, cx);
                         this.set_place(set, cx);
                     }
+                    Said::LeaveMessage => this.leave_message(window, cx),
+                    Said::UndoSince(undo) => {
+                        if let Some(editing) = &mut this.editing {
+                            editing.undo = *undo;
+                            cx.notify();
+                        }
+                    }
                     Said::Stop => {
                         if let Some(open) = this.open().cloned() {
                             open.update(cx, Transcript::stop);
@@ -849,6 +921,13 @@ impl Page {
             });
             self.told = Some(now);
         }
+        if let Some(content) = self.editing.as_mut().and_then(|editing| editing.fills.take()) {
+            composer.update(cx, |composer, cx| {
+                composer.clear(window, cx);
+                composer.give_back(content, window, cx);
+                composer.focus(window, cx);
+            });
+        }
         composer
     }
 
@@ -870,6 +949,10 @@ impl Page {
             is_answering: self.shows().is_some_and(|chat| chat.asks),
             invites,
             is_bare: self.place == Place::Panel && has_nothing_else,
+            editing: self
+                .editing
+                .as_ref()
+                .map(|editing| composer::Editing { changes: editing.changes, undo: editing.undo }),
         }
     }
 
@@ -1109,6 +1192,7 @@ impl Page {
         });
         let background = self.background(cx);
         let helpers = self.helpers_now(cx);
+        let plan = self.plan_now(helpers.is_some() || background.is_some(), cx);
         // A letter can be dropped anywhere, and nobody has to aim for the field.
         let (paths_to, files_to) = (composer.clone(), composer.clone());
         let dropped = cx.style().colors.subtle_hover;
@@ -1128,6 +1212,7 @@ impl Page {
                                 .w_full()
                                 .block_mouse_except_scroll()
                                 .child(smooth_box("trouble").children(trouble))
+                                .child(smooth_box("plan").children(plan))
                                 .child(smooth_box("helpers").children(helpers))
                                 .child(smooth_box("background").children(background)),
                         )

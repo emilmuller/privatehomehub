@@ -18,6 +18,7 @@ hub-sites.workspace = true
 hub-sky.workspace = true
 hub-words.workspace = true
 hub-written.workspace = true
+hub-zones.workspace = true
 imagesize = "0.15.0"
 imara-diff.workspace = true
 jiff.workspace = true

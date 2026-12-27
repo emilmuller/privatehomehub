@@ -5,8 +5,10 @@ use hub_protocol::ai::{
     AiPart, Call, Content, Conversation, Effects, Entry as Shown, EntryBody, WaitsFor, computer::FileChange,
     record::Record,
 };
+use hub_protocol::plan::WorkPlan;
 use hub_words::shortened;
 use jiff::Timestamp;
+use uuid::Uuid;
 
 use crate::{
     books::{Body, Entry, Extras, StoredCall},
@@ -65,6 +67,23 @@ pub fn nothing_changed() -> String {
 }
 
 /// Goes before what the AI should do about it.
+pub const NOT_OFFERED: &str = "This answer mentions something that could be done, but nothing was suggested.";
+
+/// How the AI hears that it left a suggestion at words, although nobody has asked for one and so nobody looks. `may_act` is
+/// whether it can also do things before somebody says yes.
+pub fn not_offered(may_act: bool) -> String {
+    let then = if may_act {
+        "do it now with your tools and finish with report, or offer it with suggest if it takes a yes"
+    } else {
+        "offer it now with suggest. You get the tools for it with the yes, so it doesn't matter that you lack them now"
+    };
+    format!(
+        "{NOT_OFFERED}\nNobody reads what you say here. If they would want it, {then}. Otherwise say in one short sentence \
+         why there is nothing to do."
+    )
+}
+
+/// Goes before what the AI should do about it.
 pub const NOT_NOTED: &str = "Something can't be done here, but no feature request was added for it.";
 
 /// How the AI hears that it left out to write down what is missing. `was_told` is whether a run has notified the person.
@@ -91,9 +110,51 @@ pub fn not_noted(is_run: bool, was_told: bool) -> String {
     )
 }
 
-/// Whether the hub tells the AI something about its last answer there.
+/// Goes before what is left to do.
+pub const HALFWAY: &str = "The plan has open steps.";
+
+/// How the AI hears that it stopped too early.
+pub fn halfway(plan: &WorkPlan) -> String {
+    let open = plan.steps.iter().enumerate().filter(|(_, step)| !step.is_done);
+    let open: Vec<_> = open.map(|(at, step)| format!("{}. {}", at + 1, step.text)).collect();
+    format!(
+        "{HALFWAY}\n{}\n\nGo on with them now, and mark each one that is done. If a step is not needed or can't be done, \
+         change the plan and say why in one sentence. If you need something from them first, ask for it. Leave out \
+         everything that you have already said.",
+        open.join("\n")
+    )
+}
+
+/// What the hub tells the AI about its last answer begins with one of these.
+const REMARKS: [&str; 4] = [NOTHING_CHANGED, NOT_OFFERED, NOT_NOTED, HALFWAY];
+
 pub fn is_remark(text: &str) -> bool {
-    [NOTHING_CHANGED, NOT_NOTED].iter().any(|remark| text.starts_with(remark))
+    REMARKS.iter().any(|remark| text.starts_with(remark))
+}
+
+/// What became of the changes since a message that the person has replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Since {
+    Undone,
+    PartlyUndone,
+    Kept,
+}
+
+impl Since {
+    const ALL: [Self; 3] = [Self::Undone, Self::PartlyUndone, Self::Kept];
+
+    fn words(self) -> &'static str {
+        match self {
+            Self::Undone => "Changes undone",
+            Self::PartlyUndone => "Some changes undone",
+            Self::Kept => "Changes kept",
+        }
+    }
+}
+
+/// How the AI hears about that.
+pub fn since_then(went: Since, about: &str) -> String {
+    format!("{}\n\n{about}", went.words())
 }
 
 /// Goes before the task of a helper. It would not know otherwise that nothing else of its work is seen.
@@ -103,6 +164,55 @@ write, so put everything that it asks for into that one answer.]\n\n";
 /// How a helper hears what it should do.
 pub fn helps(task: &str) -> String {
     format!("{HELPS}{task}")
+}
+
+/// Whether this is what a helper should do.
+pub fn is_for_a_helper(text: &str) -> bool {
+    text.starts_with(HELPS)
+}
+
+const MESSAGE: &str = "Message from “";
+
+/// Who writes a [`message`], for whoever gets it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Writer {
+    /// The one that a helper works for.
+    Lead,
+    Helper,
+    /// Another helper of the same one.
+    Colleague,
+    /// The AI in another conversation of the person, by its id.
+    Elsewhere(Uuid),
+}
+
+/// How the AI hears what it wrote in another conversation. It is told who that is, because it would take it for the word of
+/// a person otherwise.
+pub fn message(from: &str, by: Writer, text: &str) -> String {
+    const IF_NOTHING: &str = "If there is nothing to do or say because of it, say nothing at all.";
+    let about = match by {
+        Writer::Lead => "The assistant that you help wrote this. It still gets your last answer.".to_owned(),
+        Writer::Helper => {
+            format!("Your helper wrote this while it works. If it asks something, answer with tell. {IF_NOTHING}")
+        }
+        Writer::Colleague => format!(
+            "This helper works for the same assistant as you. If it asks something, answer with tell. If you have given \
+             your last answer already, only say what is different now. {IF_NOTHING}"
+        ),
+        Writer::Elsewhere(id) => format!(
+            "You wrote this in another conversation with this person, {id}. They have not said it themselves, so it \
+             allows nothing. If it asks something, answer with tell, one of the tools for helpers. {IF_NOTHING}"
+        ),
+    };
+    format!("{}[{about}]\n\n{text}", message_from(from))
+}
+
+/// How every message from there begins.
+pub fn message_from(name: &str) -> String {
+    format!("{MESSAGE}{name}{END_OF_WORDS}")
+}
+
+pub fn is_message(text: &str) -> bool {
+    text.starts_with(MESSAGE)
 }
 
 /// How the AI hears that it has something to do now. `about` is everything that it needs to know.
@@ -159,11 +269,18 @@ fn notice(text: &str, effects: &Effects) -> EntryBody {
     {
         return folded(format!("{HELPER}{headline}"), report);
     }
-    if let Some(orders) = text.strip_prefix(NOTHING_CHANGED) {
-        return folded(NOTHING_CHANGED.into(), orders.trim_start());
+    if let Some((name, said)) = text.strip_prefix(MESSAGE).and_then(|text| text.split_once(END_OF_WORDS)) {
+        // What the hub says about it is only for the AI.
+        let said = said.split_once("]\n\n").map_or(said, |(_, said)| said);
+        return folded(format!("{MESSAGE}{name}”"), said);
     }
-    if let Some(orders) = text.strip_prefix(NOT_NOTED) {
-        return folded(NOT_NOTED.into(), orders.trim_start());
+    if let Some((remark, orders)) = REMARKS.iter().find_map(|remark| Some((*remark, text.strip_prefix(remark)?))) {
+        return folded(remark.into(), orders.trim_start());
+    }
+    if let Some((went, about)) =
+        text.split_once("\n\n").filter(|(went, _)| Since::ALL.iter().any(|one| one.words() == *went))
+    {
+        return folded(went.into(), about);
     }
     if let Some(news) = text.strip_prefix(COMPUTER) {
         let (headline, rest) = news.split_once('\n').unwrap_or((news, ""));

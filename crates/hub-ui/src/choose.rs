@@ -1777,16 +1777,23 @@ pub struct DateField {
     state: Entity<DatePickerState>,
     label: SharedString,
     without: Option<SharedString>,
+    aside: Option<AnyElement>,
 }
 
 impl DateField {
     pub fn new(state: &Entity<DatePickerState>, label: impl Into<SharedString>) -> Self {
-        Self { state: state.clone(), label: label.into(), without: None }
+        Self { state: state.clone(), label: label.into(), without: None, aside: None }
     }
 
     /// There does not have to be a day. `without` says what that means, such as `Always`.
     pub fn optional(mut self, without: impl Into<SharedString>) -> Self {
         self.without = Some(without.into());
+        self
+    }
+
+    /// In a row of a form, with a small button in front of the field.
+    pub fn aside(mut self, aside: Option<impl IntoElement>) -> Self {
+        self.aside = aside.map(IntoElement::into_any_element);
         self
     }
 }
@@ -1810,7 +1817,8 @@ impl RenderOnce for DateField {
                 .bg(c.control)
                 .hover(|this| this.bg(c.control_hover))
                 .child(picker.w_auto());
-            return form_row(self.label, picker, cx);
+            let value = div().flex().items_center().gap(px(4.)).children(self.aside).child(picker);
+            return form_row(self.label, value, cx);
         }
         div()
             .flex()

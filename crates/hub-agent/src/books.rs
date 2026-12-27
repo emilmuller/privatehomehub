@@ -219,6 +219,8 @@ pub struct Talk {
     /// Something from outside is the reason for it, such as a mail, also if it only goes on with what such a conversation
     /// began. Then the AI may do less without a yes, see [`crate::tools`].
     pub from_outside: bool,
+    /// It is a helper that begins with everything of the conversation that it works for, until this entry of it.
+    pub knows_until: Option<Uuid>,
 }
 
 impl Talk {
@@ -248,6 +250,7 @@ impl Talk {
         Self {
             source: None,
             from_outside: false,
+            knows_until: None,
             shown,
             head: None,
             secrecy,
@@ -309,6 +312,7 @@ struct TalkRow {
     used: Vec<String>,
     source: Option<Json<Topic>>,
     from_outside: bool,
+    knows_until: Option<Uuid>,
 }
 
 impl From<TalkRow> for Talk {
@@ -357,6 +361,7 @@ impl From<TalkRow> for Talk {
             used: row.used,
             source: row.source.map(|source| source.0),
             from_outside: row.from_outside,
+            knows_until: row.knows_until,
         }
     }
 }
@@ -368,6 +373,8 @@ pub struct NewHelper<'a> {
     pub effort: AiEffort,
     pub project: Option<Uuid>,
     pub secrecy: &'a Secrecy,
+    /// See [`Talk::knows_until`].
+    pub knows_until: Option<Uuid>,
 }
 
 /// How much a helper has done.
@@ -506,6 +513,8 @@ pub struct Letter {
     /// The AI hears it when it goes on, but does not begin to work because of it.
     pub quiet: bool,
     pub replaces: Option<Uuid>,
+    /// What the AI has changed since then is undone.
+    pub undo: bool,
     /// It says something that only the person may know.
     pub private: bool,
     pub pressed: Option<String>,
@@ -524,6 +533,11 @@ impl Letter {
         self.effects.as_ref().map(|effects| effects.0.clone()).unwrap_or_default()
     }
 
+    /// Whether the AI hears it as soon as it has a moment.
+    pub fn is_for_now(&self) -> bool {
+        !self.later && !self.quiet
+    }
+
     /// Somebody wants to be heard right now.
     pub fn interrupts(&self) -> bool {
         !self.notice && !self.later
@@ -538,6 +552,8 @@ pub struct NewLetter {
     pub later: bool,
     pub quiet: bool,
     pub replaces: Option<Uuid>,
+    /// See [`hub_protocol::ai::NewMessage::undo`].
+    pub undo: bool,
     pub schedule: Option<Uuid>,
     /// It says something that only the person may know.
     pub private: bool,
@@ -559,6 +575,7 @@ impl NewLetter {
             later: false,
             quiet: false,
             replaces: None,
+            undo: false,
             schedule: None,
             private,
             pressed: None,
@@ -889,8 +906,9 @@ impl Books {
     pub async fn new_helper(&self, parent: Uuid, new: &NewHelper<'_>) -> Result<Talk> {
         let id = sqlx::query_scalar(
             "insert into conversations
-                 (kind, parent_id, title, model, effort, project_id, private, groups, from_outside, mainly_on)
-             values ('helper', $1, $2, $3, $4, $5, $6, $7,
+                 (kind, parent_id, title, model, effort, project_id, private, groups, head_id, knows_until, from_outside,
+                     mainly_on)
+             values ('helper', $1, $2, $3, $4, $5, $6, $7, $8, $8,
                  exists (select from conversations where id = $1 and from_outside),
                  (select mainly_on from conversations where id = $1)) returning id",
         )
@@ -901,10 +919,24 @@ impl Books {
         .bind(new.project)
         .bind(!new.secrecy.is_open())
         .bind(new.secrecy.groups())
+        .bind(new.knows_until)
         .fetch_one(&self.pool)
         .await?;
         self.knows_from(id, parent).await?;
         self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
+    }
+
+    /// The conversation whose instructions and tools this one has. For a helper that knows everything from the beginning,
+    /// that is the one that it works for: the provider still remembers what both read then, for a part of the price.
+    pub async fn made_like(&self, talk: &Talk) -> Result<Talk> {
+        let mut like = talk.clone();
+        let Some(lead) = talk.shown.parent.filter(|_| talk.knows_until.is_some()) else { return Ok(like) };
+        if let Some(lead) = self.talk(lead).await? {
+            let Conversation { kind, parent, task, calls, .. } = lead.shown;
+            like.shown = Conversation { kind, parent, task, calls, ..like.shown };
+            (like.used, like.about, like.source) = (lead.used, lead.about, lead.source);
+        }
+        Ok(like)
     }
 
     /// The helper of this conversation that has this title, and works in the same project.
@@ -935,6 +967,15 @@ impl Books {
         let query = format!("{TALKS} where c.kind = 'helper' and c.parent_id = $1 order by c.id");
         let rows: Vec<TalkRow> = sqlx::query_as(AssertSqlSafe(query)).bind(parent).fetch_all(&self.pool).await?;
         Ok(rows.into_iter().map(Talk::from).collect())
+    }
+
+    /// How many messages that begin like this one came in within the last hour, with those that nobody has read yet.
+    pub async fn messages_from(&self, id: Uuid, beginning: &str) -> Result<i64> {
+        let query = "select (select count(*) from entries where conversation_id = $1 and kind = 'notice'
+                     and created_at > now() - interval '1 hour' and starts_with(body->>'text', $2))
+                 + (select count(*) from inbox where conversation_id = $1 and notice
+                     and starts_with(content->0->>'text', $2))";
+        sqlx::query_scalar(query).bind(id).bind(beginning).fetch_one(&self.pool).await
     }
 
     /// How much the helpers of this conversation have done until now.
@@ -1406,8 +1447,8 @@ impl Books {
         let content = without_nul(&letter.content)?;
         sqlx::query_scalar(
             "insert into inbox (conversation_id, origin, content, later, replaces, schedule_id, private, notice,
-                 quiet, pressed, effects, written_on)
-             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning id",
+                 quiet, pressed, effects, written_on, undo)
+             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id",
         )
         .bind(talk)
         .bind(word(letter.origin))
@@ -1421,6 +1462,7 @@ impl Books {
         .bind(&letter.pressed)
         .bind(Some(&letter.effects).filter(|effects| !effects.is_empty()).map(Json))
         .bind(letter.written_on)
+        .bind(letter.undo)
         .fetch_one(connection)
         .await
     }
