@@ -187,7 +187,8 @@ fn small_day(page: &CalendarPage, day: Date, circle: f32, cx: &mut Context<Calen
                 .announced(words::day(day, page.today))
                 .aria_selected(picked)
                 .on_click(cx.listener(move |this, _, _, cx| this.go(day, cx)))
-                .child(day.day().to_string()),
+                // Its name has the number already.
+                .child(div().aria_hidden().child(day.day().to_string())),
         )
         .into_any_element()
 }
