@@ -1765,6 +1765,25 @@ mod tests {
     }
 
     #[test]
+    fn a_press_that_does_nothing_says_what_it_has_to_be() {
+        let draw = |code: &str| alone(code, "{}", &Task::Look).map(|seen| seen.looks[0]["parts"][0].clone());
+        for (code, is) in [
+            ("form([field('name')], ({ name }) => sql`insert into t (name) values (${name})`)", "a function"),
+            ("button('Add', () => add())", "a function"),
+            ("button('Add')", "nothing"),
+            ("list([{ title: 'Milk', check: () => 1 }])", "a function"),
+            ("button('Add', [act('add')])", r#"[{"run":{"action":"add","with":{}}}]"#),
+        ] {
+            let wrong = draw(code).unwrap_err();
+            assert!(wrong.contains("A press takes an action, such as act(\"add\", { id: 1 })"), "{wrong}");
+            assert!(wrong.contains(&format!("this is {is}")), "{wrong}");
+        }
+        let item = draw("list([{ title: 'Milk', press: 1 > 2 && act('add') }])").unwrap();
+        assert_eq!(item["items"][0], json!({ "title": "Milk" }));
+        assert_eq!(draw("button('Add', 'add')").unwrap()["press"]["run"]["action"], "add");
+    }
+
+    #[test]
     fn a_message_goes_out_the_way_people_changed_it() {
         let card = |text: &str, more: &str, state: Value| {
             let about = json!({ "state": state }).to_string();
