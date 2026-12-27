@@ -2,7 +2,7 @@
 //! give them one.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, SharedString, WeakEntity, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, SharedString, WeakEntity, Window, div, px};
 use hub_app::{
     Account, AskHub, Loaded, failure,
     words::{ago, explain, until},
@@ -16,7 +16,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, Card, Choice, FormGroup, Icon, LEAST_FACE, Notice, Picked, StyledText, Sure, Tone,
-    close_dialog, dialog_buttons, open_dialog, row, row_icon, section_with, smooth,
+    close_dialog, dialog_buttons, in_order, open_dialog, row, row_icon, section_with, smooth,
 };
 use uuid::Uuid;
 
@@ -304,11 +304,13 @@ impl Render for Recoveries {
             Some(known) => {
                 let Recovery { requests, contacts, chosen_by, .. } = &known.recovery;
                 // What somebody has to decide in time comes first.
-                let mut rows: Vec<_> = requests.iter().map(|request| self.request(known, request, cx)).collect();
-                rows.push(self.code(known, cx));
-                rows.extend(contacts.iter().map(|contact| self.contact(known, contact, cx)));
-                rows.extend(chosen_by.iter().map(|by| self.chosen_by(known, by, cx)));
-                Card::new().flush().children(rows).into_any_element()
+                let key = |what: &'static str, id: Uuid| ElementId::from((what, id.as_u64_pair().1));
+                let mut rows: Vec<_> =
+                    requests.iter().map(|one| (key("request", one.id), self.request(known, one, cx))).collect();
+                rows.push(("code".into(), self.code(known, cx)));
+                rows.extend(contacts.iter().map(|one| (key("contact", one.person), self.contact(known, one, cx))));
+                rows.extend(chosen_by.iter().map(|by| (key("chosen-by", by.person), self.chosen_by(known, by, cx))));
+                Card::new().flush().child(in_order("recovery", px(0.), rows)).into_any_element()
             }
             None => self.known.show(cx, |_| div().into_any_element()),
         };

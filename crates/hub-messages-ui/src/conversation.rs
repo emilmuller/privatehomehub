@@ -24,7 +24,7 @@ use hub_chat_ui::{
     bubble::{self, Side, WIDTH},
     days::between,
     mood,
-    motion::{Held, appear},
+    motion::{Held, appear, is_new},
     written::Writings,
 };
 use hub_client::{
@@ -475,7 +475,9 @@ impl Conversation {
         };
         let line = div().w_full().flex().justify_center().px(px(24.)).pt(px(gap));
         let block = div().w_full().max_w(px(WIDTH)).child(content);
-        line.when(is_last, |this| this.pb(px(18.))).child(appear(id, block, born)).into_any_element()
+        let line = line.when(is_last, |this| this.pb(px(18.))).child(appear(id, block, born));
+        // What comes at the end pushes the others up. In between, it makes room for itself.
+        smooth(("line", id)).as_list().opens(is_new(born) && !is_last).child(line).into_any_element()
     }
 
     fn beginning(&self, cx: &Context<Self>) -> AnyElement {

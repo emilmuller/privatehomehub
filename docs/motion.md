@@ -86,9 +86,10 @@ On Windows the system itself moves the windows of the app.
 
 ## What is only ours
 
-A Mac has nothing like these, so nobody measured them:
+A Mac has nothing like these, or nobody could measure them:
 
 - An emoji that somebody puts on a message, and the heart on a photo, grow from nothing on a spring 0.32 / 0.65, which goes a little too far (`pops`).
 - The light behind a message that somebody was led to is there at once and takes 1.6 s to go (`shines`).
+- A chat goes up to its new message on a spring 0.3 / 1, and is there after about 250 ms (`fast/list_follow.rs`). An answer of the assistant makes room for each new line as a row does, and the icon below it stays where it is. Messages on a Mac moves in a similar way, but it can't be measured without an account.
 
 The icon of the assistant moves in its own way, because it shows what the assistant does: listen, think, speak or rest. `hub-glass/src/spark/moves.rs` has its springs and paths, and [architecture.md](architecture.md) explains it under "The assistant".

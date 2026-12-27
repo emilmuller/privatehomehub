@@ -12,7 +12,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, CARD_EDGE, Card, Choice, Icon, Link, Notice, StyledText, Tone, region, row, row_icon, smooth,
+    ActiveStyle, Button, CARD_EDGE, Card, Choice, Icon, Link, Notice, StyledText, Tone, in_order, region, row,
+    row_icon, smooth,
 };
 use hub_views::children::{Asked, Does, Reader, about, about_adult_sites, about_alerts};
 use jiff::ZonedDateTime;
@@ -148,12 +149,12 @@ impl Permissions {
                 });
             })
         });
-        let mut list = |all: Vec<Asked>, is_new: bool, cx: &mut Context<Self>| {
+        let list = |all: Vec<Asked>, is_new: bool, cx: &mut Context<Self>| {
             let mut rows = Vec::new();
             for (index, asked) in all.into_iter().enumerate() {
-                rows.push(self.request(asked, is_new, index == 0, cx));
+                rows.push((asked.id, self.request(asked, is_new, index == 0, cx)));
             }
-            Card::new().flush().children(rows).into_any_element()
+            Card::new().flush().child(in_order(("asked", usize::from(is_new)), px(0.), rows)).into_any_element()
         };
         let waiting = (!waiting.is_empty()).then(|| {
             let list = list(waiting, true, cx);

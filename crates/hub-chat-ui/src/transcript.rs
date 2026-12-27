@@ -66,7 +66,7 @@ use crate::{
     how::How,
     look,
     model_input::Of,
-    motion::{FOLDING, appear},
+    motion::{FOLDING, appear, is_new},
     page::thing_of,
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
@@ -812,7 +812,8 @@ impl Transcript {
             if is_foot(this) {
                 all.extend(reactions.take());
             }
-            all.push(div().w_full().pt(px(gap)).child(self.row(index, shape, window, cx)).into_any_element());
+            let line = div().w_full().pt(px(gap)).child(self.row(index, shape, window, cx));
+            all.push(smooth(("line", index)).as_list().opens(self.is_new(index)).child(line).into_any_element());
         }
         all.extend(reactions);
         if self.is_working() {
@@ -883,7 +884,6 @@ impl Transcript {
             Row::Shortened => shortened(cx).into_any_element(),
             Row::Problem(problem) => div().max_w(px(WIDTH)).child(self.problem(problem.into(), cx)).into_any_element(),
         };
-        let born = self.born.get(&index).copied();
         let is_shining = self.shining.is_some_and(|(row, since)| row == index && since.elapsed() < SHINES);
         let block = div().relative().w_full();
         let block = block
@@ -892,7 +892,12 @@ impl Transcript {
                 this.child(div().absolute().inset(px(-10.)).child(light.shines("light", cx)))
             })
             .child(content);
-        appear(index as u64, block, born).into_any_element()
+        appear(index as u64, block, self.born.get(&index).copied()).into_any_element()
+    }
+
+    /// Whether it has only just come.
+    pub fn is_new(&self, index: usize) -> bool {
+        is_new(self.born.get(&index).copied())
     }
 
     /// Something of an answer that people can use. It runs on the hub from when it comes into view for the first time.
@@ -1164,6 +1169,8 @@ impl Transcript {
         };
         let words =
             view.selectable(true).stream_fade(is_writing).style(look::markdown(&style, cx)).text_reading(&style);
+        // The bubble gets higher with each line.
+        let lines = smooth(("lines", number)).as_list().child(words);
         let copied = self.is_copied(&Copied::Answer(number));
         let copy = Button::icon_only(
             ("copy", number),
@@ -1193,7 +1200,7 @@ impl Transcript {
                             .min_w_0()
                             .max_w(bubble::widest(&style))
                             .child(bubble::background(Side::Ai, corners, cx))
-                            .child(div().relative().px(bubble::BESIDE).py(px(11.)).child(words)),
+                            .child(div().relative().px(bubble::BESIDE).py(px(11.)).child(lines)),
                     )
                     // There from the start, so that the text does not get narrower when it is done.
                     .when(self.within.is_none(), |this| {

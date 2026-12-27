@@ -122,6 +122,14 @@ gpui-fast paints what is in a box that scrolls once, into tiles, and only moves 
 - `ListState::is_past` says whether a list is scrolled past one of its items. A view that asks for the offset is built for each step, and one that only asks this is built when the answer changes. It is `Read::Past` in `src/fast/layers/invalidate.rs`.
 - The tests are in `src/fast/tests/layers.rs`, `layers_lists.rs` and `page_parts.rs`.
 
+## A list that follows its end glides there
+
+A `list` in `FollowMode::Tail` jumped to its end as soon as something was added there, so each new message moved the whole chat up at once. With this change it goes there on a spring. What is added meanwhile, such as the next line of an answer, only gives the spring more to do. The list moves as it does with a wheel, so its layer goes there and no row is built. What is still at the end stays where it is. Nothing glides in the list's first half second, when it gets another width, or with reduced motion, and whoever scrolls up stops it. It is in `src/fast/list_follow.rs`.
+
+- `Window::grows` is for a row that makes room by itself, a little more in each frame. The list goes along with that at once.
+- `Window::moves_end_of_list` is for something in front of the end of the list, such as a field in which somebody writes, that gets higher or lower.
+- The tests are in `src/fast/tests/list_follow.rs`.
+
 ## A window that moves isn't built again
 
 gpui builds the whole window for each step while somebody drags it. It looks the same everywhere, so only those views are built now that asked where the window is, with `Window::bounds`, `Window::window_bounds` or `Window::display`. That is `Place` in `src/fast/dependencies.rs`, and `bounds_changed` in `src/window.rs`. A window that gets another size is built as before.

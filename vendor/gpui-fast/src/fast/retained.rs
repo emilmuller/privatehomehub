@@ -370,6 +370,7 @@ pub(crate) struct RetainedState {
     /// motion.
     pub(crate) glides_at: Option<gpui_scheduler::Instant>,
     pub(crate) glide_clock: crate::fast::glide_clock::GlideClock,
+    pub(crate) growth: crate::fast::list_follow::Growth,
     /// What views asked about the focus.
     pub(crate) focus_reads: crate::fast::focus_reads::FocusReads,
     /// When a tooltip was last there.
@@ -407,6 +408,7 @@ impl RetainedState {
             next_look: None,
             glides_at: None,
             glide_clock: Default::default(),
+            growth: Default::default(),
             focus_reads: Default::default(),
             tooltip_seen_at: None,
             looks_glide: false,

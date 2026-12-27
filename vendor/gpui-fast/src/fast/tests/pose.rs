@@ -646,6 +646,8 @@ fn it_goes_from_where_it_was_to_where_it_is_laid_out(cx: &mut TestAppContext) {
         builds: builds.clone(),
     };
     let window = cx.add_window(move |_, _| page);
+    let place =
+        |window: &Window| Seen::of(true, window).card.unwrap().0.origin.x.0 / window.scale_factor();
     let frame = |cx: &mut TestAppContext| {
         cx.executor().advance_clock(Duration::from_millis(16));
         cx.update_window(window.into(), |_, window, cx| {
@@ -654,21 +656,21 @@ fn it_goes_from_where_it_was_to_where_it_is_laid_out(cx: &mut TestAppContext) {
             if is_drawn {
                 window.draw(cx).clear(cx);
             }
-            is_drawn
-                .then(|| Seen::of(true, window).card.unwrap().0.origin.x.0 / window.scale_factor())
+            is_drawn.then(|| place(window))
         })
         .unwrap()
     };
     while frame(cx).is_some() {}
     let mut go = |to: f32, from: f32| {
+        builds.set(0);
         window
             .update(cx, |page, _, cx| {
                 (page.left, page.from) = (to, Some(from - to));
                 cx.notify();
             })
             .unwrap();
-        builds.set(0);
-        let places: Vec<f32> = std::iter::from_fn(|| frame(cx)).collect();
+        let mut places = vec![window.update(cx, |_, window, _| place(window)).unwrap()];
+        places.extend(std::iter::from_fn(|| frame(cx)));
         assert_eq!(builds.get(), 1, "only the graphics card moves it");
         places
     };

@@ -59,5 +59,10 @@ const NEW: Duration = Duration::from_millis(300);
 /// appears twice because somebody scrolls.
 pub fn appear(id: u64, element: Div, born: Option<Instant>) -> Posed {
     let row = posed(("row", id), element);
-    if born.is_some_and(|born| born.elapsed() < NEW) { row.comes(Pose::AWAY, USUAL) } else { row }
+    if is_new(born) { row.comes(Pose::AWAY, USUAL) } else { row }
+}
+
+/// Whether something that was made at `born` has only just come.
+pub fn is_new(born: Option<Instant>) -> bool {
+    born.is_some_and(|born| born.elapsed() < NEW)
 }

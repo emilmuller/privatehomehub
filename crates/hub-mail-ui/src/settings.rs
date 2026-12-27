@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, SharedString, Window, div, px};
 use hub_app::{Part, Section, Seen, go_to_and, go_to_part, keep_in};
 use hub_client::protocol::{Audience, mail::MailboxState};
-use hub_ui::{Button, Card, Icon, Segmented, empty_page, intro, leads_to, page, row};
+use hub_ui::{Button, Card, Icon, Segmented, empty_page, in_order, intro, leads_to, page, row};
 
 use crate::{
     ENVELOPE, MAIL,
@@ -137,9 +137,9 @@ impl Settings {
                 let address = mailbox.address.clone();
                 let line = row(front, address.clone(), words.to_owned(), vec![], index == 0, cx);
                 let open = move |_: &ClickEvent, window: &mut Window, cx: &mut App| look_at_mailbox(id, window, cx);
-                leads_to(line, ("mailbox", index), address, open, cx)
+                (id, leads_to(line, ("mailbox", index), address, open, cx))
             });
-            let rows = Card::new().flush().children(rows.collect::<Vec<_>>());
+            let rows = Card::new().flush().child(in_order("mailboxes", px(0.), rows));
             div().flex().flex_col().gap(px(12.)).child(rows).child(div().flex().child(add())).into_any_element()
         })
     }

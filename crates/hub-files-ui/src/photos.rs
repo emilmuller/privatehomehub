@@ -3,6 +3,7 @@ mod front;
 
 use std::{
     collections::{HashMap, HashSet},
+    mem::take,
     rc::Rc,
     sync::Arc,
     time::Duration,
@@ -40,7 +41,7 @@ use hub_ui::{
     ActiveStyle, AfterClick, AskName, Button, Chosen, Edge, Field, Icon, Kind, Lasso, Lassoed, ListKey, ListKeys,
     Notice, Picked, Reachable, Scrolls, StyledText, Tone, Toolbar, Tools, apart, begin_lasso, chosen_bar, empty_page,
     give_up_lasso, high, is_searching, lasso, list_room, offer, on_scrolled, open_menu, page_width, progress_ring, pt,
-    screen, side, side_icon, side_item, side_title, smooth, switch, wide, with_list,
+    screen, settling, side, side_icon, side_item, side_title, smooth, switch, wide, with_list,
 };
 use hub_views::{
     photos::{self, Memory, albums_by_home},
@@ -214,6 +215,9 @@ pub struct Photos {
     layout: Rc<Wall>,
     /// What the layout was made for.
     laid_out: Option<(f32, f32)>,
+    /// The photos are other ones or have another size since they were last drawn. So what comes into view now is new, and
+    /// not only scrolled there.
+    rearranged: bool,
     memories: Vec<Card>,
     /// To where somebody wants to go, while that is on its way.
     going: Option<Task<()>>,
@@ -296,6 +300,7 @@ impl Photos {
             unseen: 0,
             layout: Rc::default(),
             laid_out: None,
+            rearranged: false,
             memories: Vec::new(),
             going: None,
             row: 3,
@@ -462,6 +467,7 @@ impl Photos {
             roll.update(cx, |roll, cx| roll.change(photos.clone(), cx));
         }
         self.shown = Some(photos);
+        self.rearranged = true;
     }
 
     fn arrived(&mut self, at: &Showing, answer: Result<(Vec<WallPhoto>, u64), Error>, cx: &mut Context<Self>) {
@@ -597,22 +603,49 @@ impl Photos {
         self.scroll.set_offset(point(px(0.), px(-y.clamp(0., most.max(0.)))));
     }
 
-    fn resize_rows(&mut self, by: isize, cx: &mut Context<Self>) {
+    /// Makes the photos larger or smaller. The one at `around` stays where it is, or the one in the middle.
+    fn resize_rows(&mut self, by: isize, around: Option<Point<Pixels>>, cx: &mut Context<Self>) {
         let row = self.row.saturating_add_signed(by).min(ROWS.len() - 1);
-        if row != self.row {
-            // The month in view stays in view.
-            let share = -self.scroll.offset().y / self.scroll.max_offset().y.max(px(1.));
-            self.row = row;
-            self.laid_out = None;
-            let this = cx.entity().downgrade();
-            cx.defer(move |cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.scroll_to(share * this.scroll.max_offset().y.as_f32());
-                    cx.notify();
-                });
-            });
-            cx.notify();
+        if row == self.row {
+            return;
         }
+        self.row = row;
+        self.rearranged = true;
+        cx.notify();
+        let Some((inner, _)) = self.laid_out else { return };
+        let (view, offset) = (self.scroll.bounds(), -self.scroll.offset().y.as_f32());
+        let at = around.unwrap_or(view.center()) - view.origin;
+        let (x, y) = (at.x.as_f32() - EDGE, offset + at.y.as_f32() - self.lead);
+        let stays = self.layout.touched((x, y), (x, y)).next().unwrap_or_else(|| self.first_in_view());
+        let before = self.layout.find(stays);
+        self.lay_out(inner);
+        // At the top, what is above the photos stays in view.
+        let (Some((_, top, _, height)), Some((_, new_top, _, new_height)), true) =
+            (before, self.layout.find(stays), offset > 0.)
+        else {
+            return;
+        };
+        // The same point of it is there again, as long as the wall goes on that far.
+        let share = ((y - top) / height).clamp(0., 1.);
+        let moved = new_top + share * new_height - (top + share * height);
+        let most = (self.lead + self.wall_height() - view.size.height.as_f32()).max(0.);
+        self.scroll.set_offset(point(px(0.), px(-(offset + moved).clamp(0., most))));
+    }
+
+    /// Finds a place for every photo, on a wall that is this wide.
+    fn lay_out(&mut self, inner: f32) {
+        let Some(shown) = &self.shown else { return };
+        let row = ROWS[self.row];
+        if self.laid_out != Some((inner, row)) {
+            let months = self.showing == Showing::Timeline;
+            self.layout = Rc::new(Wall::new(shown, inner, row, months, &TimeZone::system()));
+            self.laid_out = Some((inner, row));
+        }
+    }
+
+    /// With some air below.
+    fn wall_height(&self) -> f32 {
+        self.layout.height + 60.
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -631,8 +664,8 @@ impl Photos {
             }
             "delete" if !self.chosen.is_empty() && !self.is_away() => self.trash(cx),
             "f5" if self.is_wall() => self.show_slides(cx),
-            "+" | "=" if keys.modifiers.secondary(cx) => self.resize_rows(1, cx),
-            "-" if keys.modifiers.secondary(cx) => self.resize_rows(-1, cx),
+            "+" | "=" if keys.modifiers.secondary(cx) => self.resize_rows(1, None, cx),
+            "-" if keys.modifiers.secondary(cx) => self.resize_rows(-1, None, cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -1146,7 +1179,8 @@ impl Photos {
         let searches = is_searching || self.showing == Showing::Timeline || room > px(1080.);
         if self.is_wall() && room > px(720.) {
             let zoom = |id, icon, name, by| {
-                Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.resize_rows(by, cx)))
+                Button::icon_only(id, icon, name)
+                    .on_click(cx.listener(move |this, _, _, cx| this.resize_rows(by, None, cx)))
             };
             // Always there, because the photos come later than the buttons.
             let slides = Button::new("slides", "Slideshow")
@@ -1274,7 +1308,7 @@ impl Photos {
         Some(format!("{days}, {}", photos::count(shown.len() as u64)).into())
     }
 
-    fn strips(&self, shown: &Arc<Vec<WallPhoto>>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn strips(&mut self, shown: &Arc<Vec<WallPhoto>>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let style = cx.style();
         let view = self.scroll.bounds().size.height.max(px(400.)).as_f32();
         let top = -self.scroll.offset().y.as_f32() - self.lead;
@@ -1282,15 +1316,13 @@ impl Photos {
         let layout = self.layout.clone();
         let all_chosen: Arc<[Uuid]> = self.chosen.iter().copied().collect();
         let mut elements = Vec::new();
+        // When the photos get another size, or one of them comes or goes, the others glide to their new places.
+        let spots = settling("photos", self.visit, window, cx).together().with_new_ones(take(&mut self.rearranged));
         for strip in layout.between(top - view / 2., top + view * 1.5) {
             match &strip.what {
-                What::Month(month, count) => {
+                What::Month(month, photos) => {
                     let heading = div()
-                        .absolute()
-                        .top(px(strip.top))
-                        .left(px(EDGE))
-                        .right(px(self.rail))
-                        .h(px(strip.height - 14.))
+                        .size_full()
                         .flex()
                         .items_end()
                         .gap(px(10.))
@@ -1306,8 +1338,16 @@ impl Photos {
                                 .child(month.strftime("%Y").to_string()),
                         )
                         .child(div().flex_1())
-                        .child(div().text_caption(&style).pb(px(6.)).child(photos::count(*count as u64)));
-                    elements.push(heading.into_any_element());
+                        .child(div().text_caption(&style).pb(px(6.)).child(photos::count(photos.len() as u64)));
+                    let place = div()
+                        .absolute()
+                        .top(px(strip.top))
+                        .left(px(EDGE))
+                        .right(px(self.rail))
+                        .h(px(strip.height - 14.));
+                    let key = month.year() as u64 * 12 + month.month() as u64;
+                    let spot = (self.row, photos.start);
+                    elements.push(place.child(spots.item(key, spot, heading)).into_any_element());
                 }
                 What::Photos(cells) => {
                     for cell in cells {
@@ -1317,10 +1357,7 @@ impl Photos {
                             choosing: !self.chosen.is_empty(),
                             at: self.at == Some(photo.id) && window.last_input_was_keyboard(),
                         };
-                        let place = Bounds::new(
-                            point(px(cell.left + EDGE), px(strip.top)),
-                            size(px(cell.width), px(strip.height - GAP)),
-                        );
+                        let size = size(px(cell.width), px(strip.height - GAP));
                         let index = cell.index;
                         let this = cx.entity().downgrade();
                         let on_click = move |corner: bool,
@@ -1340,7 +1377,7 @@ impl Photos {
                         let on_menu = cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             this.photo_menu(index, id, event.position, window, cx);
                         });
-                        let tile = tile(photo, place, being, &self.pictures, on_click, window, cx)
+                        let tile = tile(photo, size, being, &self.pictures, on_click, window, cx)
                             .on_mouse_down(MouseButton::Right, on_menu)
                             .map(|tile| match window.modifiers().shift {
                                 true => tile.on_mouse_down(MouseButton::Left, cx.listener(Self::begin_frame)),
@@ -1349,7 +1386,11 @@ impl Photos {
                                     cx.new(|_| files.held(held))
                                 }),
                             });
-                        elements.push(tile.into_any_element());
+                        let place =
+                            div().absolute().left(px(cell.left + EDGE)).top(px(strip.top)).w(size.width).h(size.height);
+                        let spot = (self.row, index);
+                        let tile = spots.item(photo.id.as_u64_pair().1, spot, tile);
+                        elements.push(place.child(tile).into_any_element());
                     }
                 }
             }
@@ -1581,7 +1622,7 @@ impl Photos {
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 if event.modifiers.secondary(cx) {
                     let up = event.delta.pixel_delta(px(20.)).y > px(0.);
-                    this.resize_rows(if up { 1 } else { -1 }, cx);
+                    this.resize_rows(if up { 1 } else { -1 }, Some(event.position), cx);
                     cx.stop_propagation();
                 }
             }))
@@ -1624,11 +1665,7 @@ impl Photos {
         let timeline = self.showing == Showing::Timeline;
         self.rail = if width < ROOM_FOR_YEARS { EDGE } else { RAIL };
         let inner = width - EDGE - if timeline { self.rail } else { EDGE };
-        let row = ROWS[self.row];
-        if self.laid_out != Some((inner, row)) {
-            self.layout = Rc::new(Wall::new(&shown, inner, row, timeline, &TimeZone::system()));
-            self.laid_out = Some((inner, row));
-        }
+        self.lay_out(inner);
         let memories = if timeline { self.memories.clone() } else { Vec::new() };
         if !memories.is_empty() {
             self.lead = MEMORIES;
@@ -1643,7 +1680,7 @@ impl Photos {
             div().h(px(MEMORIES)).pl(px(EDGE)).pr(px(self.rail)).flex().gap(px(12.)).pt(px(12.)).children(cards)
         });
         let strips = self.strips(&shown, window, cx);
-        let wall = div().id(("visit", self.visit)).relative().h(px(self.layout.height + 60.)).children(strips);
+        let wall = div().id(("visit", self.visit)).relative().h(px(self.wall_height())).children(strips);
         div().children(memories.map(IntoElement::into_any_element).or(front)).child(wall).into_any_element()
     }
 
