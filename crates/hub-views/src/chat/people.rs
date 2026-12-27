@@ -48,8 +48,20 @@ pub fn cut_off(chat: &ChatView) -> Option<&MemberView> {
     others.all(|member| member.reach == Reach::Cut).then_some(first)
 }
 
+/// What a child reads instead of new messages, for as long as it has no permission for a chat.
+pub fn locked(chat: &ChatView) -> Option<String> {
+    chat.locked.as_ref().map(|_| {
+        "You need permission to chat with everyone in here. Your messages will be sent when the people who manage your \
+         account allow it."
+            .into()
+    })
+}
+
 /// What to know about homes that do not answer, in a few words.
 pub fn silence(chat: &ChatView) -> Option<String> {
+    if chat.locked.is_some() {
+        return None;
+    }
     if let Some(home) = &chat.waits_for {
         return Some(format!("{home} is offline. Your messages will be sent when it's back online."));
     }

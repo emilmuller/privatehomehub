@@ -10,6 +10,10 @@ use hub_vault::VaultError;
 
 use crate::Permission;
 
+/// What a child hears.
+const NEEDS_PERMISSION: &str = "You need permission for this. The people who manage your account have been asked.";
+const NO_PERMISSION: &str = "The people who manage your account don't allow this";
+
 /// An error reply. Details of internal errors only go to the log.
 #[derive(Debug)]
 pub struct ApiError {
@@ -31,7 +35,7 @@ impl ApiError {
             ProblemCode::SlowDown => StatusCode::TOO_MANY_REQUESTS,
             ProblemCode::LinkNotValid => StatusCode::GONE,
             ProblemCode::UsernameTaken | ProblemCode::Conflict => StatusCode::CONFLICT,
-            ProblemCode::NotAllowed => StatusCode::FORBIDDEN,
+            ProblemCode::NotAllowed | ProblemCode::NeedsPermission => StatusCode::FORBIDDEN,
             ProblemCode::NotFound => StatusCode::NOT_FOUND,
             ProblemCode::NotSupported => StatusCode::NOT_IMPLEMENTED,
             ProblemCode::Refused => StatusCode::UNPROCESSABLE_ENTITY,
@@ -102,6 +106,8 @@ impl From<VaultError> for ApiError {
             }
             VaultError::NeedsCarer => Self::refused("Someone has to manage a child account"),
             VaultError::StaysChild => Self::refused("A child account can't be an administrator"),
+            VaultError::NeedsPermission => Self::new(ProblemCode::NeedsPermission, NEEDS_PERMISSION),
+            VaultError::NoPermission => Self::new(ProblemCode::NeedsPermission, NO_PERMISSION),
             VaultError::Database(_) | VaultError::Migration(_) => Self::internal(error),
         }
     }

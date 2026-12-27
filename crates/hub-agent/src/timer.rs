@@ -743,7 +743,7 @@ async fn look(account: &Account, watch: &Watch, before: Option<&str>) -> anyhow:
     let zone = account.time_zone().await?;
     let seen = match watch {
         Watch::WebPage(address) => {
-            account.hub.internet.page(address).await.map(|page| page.text).map_err(tools::Failure::from)
+            account.internet().await?.page(address).await.map(|page| page.text).map_err(tools::Failure::from)
         }
         Watch::Home(query) => tools::look(&account.home, query, &zone).await,
         Watch::Private(query) => tools::look(&account.private, query, &zone).await,

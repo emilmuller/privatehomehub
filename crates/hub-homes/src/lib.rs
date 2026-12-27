@@ -61,7 +61,9 @@ use hub_crypto::secret::new_secret;
 use hub_home::{Circles, Home, Journal};
 use hub_live::{Live, To};
 use hub_protocol::{
-    Audience, HubKey, Problem, ProblemCode, clean_name,
+    Audience, HubKey, POSTS, Problem, ProblemCode,
+    children::{ChildArea, Lasts},
+    clean_name,
     homes::{
         Access, ConnectHome, HOMES, HomeInvitation, HomeLink, HomeShare, HomeState, INVITATION_DAYS, LetFind,
         OpenInvitation, OtherHome, PEOPLE, PersonElsewhere, Received,
@@ -69,7 +71,7 @@ use hub_protocol::{
     known::known,
 };
 use hub_tls::HubIdentity;
-use hub_vault::Vault;
+use hub_vault::{Vault, Wish};
 use hub_web_address::WebAddress;
 use jiff::{SignedDuration, Timestamp};
 use parking_lot::{Mutex, RwLock};
@@ -400,7 +402,29 @@ impl Homes {
 
     // Who may see what
 
+    /// Refuses a child who has no permission for it, and asks for that.
     pub async fn share(&self, home: Uuid, share: Share<'_>) -> Result<()> {
+        if self.0.store.given(home, share.area, share.item).await?.is_none() {
+            self.may_share(home, share.by, share.area, share.item, share.label).await?;
+        }
+        self.share_unasked(home, share).await
+    }
+
+    /// Whether somebody may show something to a home that does not see it yet. Everybody may, except for children. For
+    /// whoever has to know it before [`share`](Self::share).
+    pub async fn may_share(&self, home: Uuid, by: Uuid, area: &str, item: &str, label: &str) -> Result<()> {
+        let connected = self.connected();
+        let name = &connected.iter().find(|other| other.id == home).ok_or(HomesError::NotFound)?.name;
+        // Whoever tries a post again writes another one.
+        let (key, what) = match area {
+            POSTS => (format!("{area}@{home}"), format!("share posts with the home “{name}”")),
+            _ => (format!("{area}/{item}@{home}"), format!("share “{label}” with the home “{name}”")),
+        };
+        let wish = Wish { area: ChildArea::Sharing, key: &key, what: &what, details: "", lasts: Lasts::Hours };
+        Ok(self.0.vault.child_may(by, wish).await?)
+    }
+
+    async fn share_unasked(&self, home: Uuid, share: Share<'_>) -> Result<()> {
         let earlier = self.0.store.given(home, share.area, share.item).await?;
         if self.share_quietly(home, share).await? {
             self.note_shared(home, &share, earlier).await;
@@ -447,7 +471,7 @@ impl Homes {
         for share in self.0.store.take_ended(things, deleted_at).await? {
             let ShareRow { home, area, item, label, by, audience, access, shows, .. } = &share;
             let again = Share { area, item, label, by: *by, audience: *audience, access: access.0, shows };
-            if let Err(error) = self.share(*home, again).await {
+            if let Err(error) = self.share_unasked(*home, again).await {
                 tracing::info!("Something that was restored could not be shared with another home again: {error}");
             }
         }

@@ -6,6 +6,7 @@
 mod apps;
 mod away;
 mod carers;
+mod children;
 mod codes;
 mod emergency;
 mod passkeys;
@@ -14,6 +15,7 @@ mod removed;
 
 pub use apps::{AppOfUser, NewConnection, Tokens};
 pub use away::KnownAddress;
+pub use children::{May, SentAlert, Wish};
 pub use codes::Code;
 pub use passkeys::{FoundPasskey, NewPasskey};
 
@@ -59,6 +61,11 @@ pub enum VaultError {
     NeedsCarer,
     #[error("the account of a child has no other role")]
     StaysChild,
+    /// Whoever manages this child was asked just now, or has not answered yet.
+    #[error("the child has to wait for permission")]
+    NeedsPermission,
+    #[error("the child may not do this")]
+    NoPermission,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]

@@ -1389,6 +1389,10 @@ pub enum WaitsFor {
         /// How it looks, if it is something to look at, such as a screen.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         look: Option<Box<Look>>,
+        /// The names of those who decide about it instead of a child whom the AI works for. The hub has asked them, so
+        /// the child has nothing to answer and can only cancel it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        decided_by: Vec<String>,
     },
     /// The AI has a question. Any text is an answer, the choices are only suggestions.
     Question {
@@ -1513,6 +1517,14 @@ pub enum TheirPart {
 }
 
 impl WaitsFor {
+    /// Those who have to answer instead of the child whom the AI works for.
+    pub fn decided_by(&self) -> &[String] {
+        match self {
+            Self::Approval { decided_by, .. } => decided_by,
+            _ => &[],
+        }
+    }
+
     /// What somebody has to do, in a line for people. `None` if nobody has to do anything.
     pub fn asks(&self) -> Option<Cow<'_, str>> {
         Some(match self {

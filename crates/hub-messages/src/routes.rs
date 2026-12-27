@@ -32,6 +32,7 @@ pub fn router(gate: Gate, messages: Messages) -> Router {
     Router::new()
         .route("/chats", get(chats).post(start))
         .route("/chats/contacts", get(contacts))
+        .route("/chats/contacts/ask", post(ask_for_contacts))
         .route("/chats/identity", put(set_identity))
         .route("/chats/archive", get(archive).post(put_away))
         .route("/chats/positions", get(positions))
@@ -117,6 +118,15 @@ async fn post_letter(
 
 async fn door(State(messages): State<Messages>, me: SignedIn, Path(chat): Path<Uuid>) -> Result<Json<ChatDoor>> {
     Ok(Json(messages.door(sender(&messages, &me), chat).await?))
+}
+
+async fn ask_for_contacts(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Body(people): Body<Vec<Address>>,
+) -> Result<StatusCode> {
+    messages.ask_for_contacts(sender(&messages, &me), &people).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn read(

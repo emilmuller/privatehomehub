@@ -101,7 +101,8 @@ pub struct Question {
 
 /// The part of the hub that opens and seals letters for the AI.
 pub trait Chats: Send + Sync {
-    fn shared_with(&self, account: Uuid) -> Vec<SharedChat>;
+    /// Without those that are locked for a child.
+    fn shared_with(&self, account: Uuid) -> BoxFuture<'_, Vec<SharedChat>>;
 
     fn neighbours(&self) -> Vec<Neighbour>;
 
@@ -109,7 +110,7 @@ pub trait Chats: Send + Sync {
     fn say(&self, chat: Uuid, text: String) -> anyhow::Result<()>;
 
     /// A file by its id, if it is for them.
-    fn sent(&self, to: Listener, id: Uuid) -> Option<SentFile>;
+    fn sent(&self, to: Listener, id: Uuid) -> BoxFuture<'_, Option<SentFile>>;
 
     /// What is in it. It has to fit into memory.
     fn fetch(&self, file: &SentFile) -> BoxFuture<'_, anyhow::Result<Bytes>>;

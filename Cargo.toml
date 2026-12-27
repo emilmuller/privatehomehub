@@ -117,6 +117,7 @@ hub-web-pages = { path = "crates/hub-web-pages" }
 hub-web-way = { path = "crates/hub-web-way" }
 hub-wiki = { path = "crates/hub-wiki" }
 hub-written = { path = "crates/hub-written" }
+hub-adult-sites = { path = "crates/hub-adult-sites" }
 hub-ai = { path = "crates/hub-ai" }
 hub-agent = { path = "crates/hub-agent" }
 hub-apps-ui = { path = "crates/hub-apps-ui" }

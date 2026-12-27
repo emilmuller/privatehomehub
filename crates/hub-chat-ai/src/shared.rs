@@ -1,6 +1,9 @@
 //! The chats that the AI shares with somebody, for when it works for that person elsewhere.
 
-use std::sync::{Arc, Weak};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Weak},
+};
 
 use anyhow::Context;
 use bytes::Bytes;
@@ -22,26 +25,25 @@ impl SharedChats {
 }
 
 impl Chats for SharedChats {
-    fn shared_with(&self, account: Uuid) -> Vec<SharedChat> {
-        let Some(ai) = self.0.upgrade() else { return Vec::new() };
-        let me = ai.messenger.me();
-        let you = Address { account, ..me };
-        let view = ai.messenger.view().borrow().clone();
-        let chats = view.chats.iter().filter(|chat| !chat.gone && chat.me().is_some() && chat.member(you).is_some());
-        chats
-            .map(|chat| {
-                let others: Vec<_> =
-                    people(chat).filter(|member| member.address != you).map(|member| member.name.clone()).collect();
+    fn shared_with(&self, account: Uuid) -> BoxFuture<'_, Vec<SharedChat>> {
+        Box::pin(async move {
+            let Some(ai) = self.0.upgrade() else { return Vec::new() };
+            let you = Address { account, ..ai.messenger.me() };
+            let shown = |chat: &ChatView| {
+                let others = people(chat).filter(|member| member.address != you);
                 SharedChat {
                     id: chat.id,
                     title: title_for(chat, you),
                     is_group: chat.kind == ChatKind::Group,
-                    has_guests: chat.members.iter().any(|member| member.address.home != me.home),
-                    others,
+                    has_guests: chat.members.iter().any(|member| member.address.home != you.home),
+                    others: others.map(|member| member.name.clone()).collect(),
                     lines: lines(chat, you),
                 }
-            })
-            .collect()
+            };
+            let locked = ai.locked_for(you).await;
+            let view = ai.messenger.view().borrow().clone();
+            view.chats.iter().filter(|chat| is_shared(chat, you, &locked)).map(|chat| shown(chat)).collect()
+        })
     }
 
     fn neighbours(&self) -> Vec<Neighbour> {
@@ -69,29 +71,47 @@ impl Chats for SharedChats {
         Ok(())
     }
 
-    fn sent(&self, to: Listener, id: Uuid) -> Option<SentFile> {
-        let ai = self.0.upgrade()?;
-        let me = ai.messenger.me();
-        let view = ai.messenger.view().borrow().clone();
-        let mut chats = view.chats.iter().filter(|chat| !chat.gone && chat.me().is_some());
-        match to {
-            Listener::Account(account) => {
-                let you = Address { account, ..me };
-                let mut shared = chats.filter(|chat| chat.member(you).is_some());
-                shared.find_map(|chat| sent(chat.id, me.home, since(chat, |who| who == you), id))
+    fn sent(&self, to: Listener, id: Uuid) -> BoxFuture<'_, Option<SentFile>> {
+        Box::pin(async move {
+            let ai = self.0.upgrade()?;
+            let me = ai.messenger.me();
+            match to {
+                Listener::Account(account) => {
+                    let you = Address { account, ..me };
+                    let locked = ai.locked_for(you).await;
+                    let view = ai.messenger.view().borrow().clone();
+                    let mut shared = view.chats.iter().filter(|chat| is_shared(chat, you, &locked));
+                    shared.find_map(|chat| sent(chat.id, me.home, since(chat, |who| who == you), id))
+                }
+                // Whoever came in last does not hear of what was sent before.
+                Listener::Everyone { chat } => {
+                    let view = ai.messenger.view().borrow().clone();
+                    let mut chats = view.chats.iter().filter(|chat| !chat.gone && chat.me().is_some());
+                    let chat = chats.find(|known| known.id == chat)?;
+                    sent(chat.id, me.home, since(chat, |who| people(chat).any(|member| member.address == who)), id)
+                }
             }
-            // Whoever came in last does not hear of what was sent before.
-            Listener::Everyone { chat } => {
-                let chat = chats.find(|known| known.id == chat)?;
-                sent(chat.id, me.home, since(chat, |who| people(chat).any(|member| member.address == who)), id)
-            }
-        }
+        })
     }
 
     fn fetch(&self, file: &SentFile) -> BoxFuture<'_, anyhow::Result<Bytes>> {
         let (ai, SentFile { chat, id, key, .. }) = (self.0.upgrade(), file.clone());
         Box::pin(async move { ai.context("The hub is being switched off")?.content(chat, id, &key.0).await })
     }
+}
+
+impl Inner {
+    /// The chats that a child doesn't get to read yet. None if nobody can say.
+    async fn locked_for(&self, you: Address) -> Option<HashSet<Uuid>> {
+        let locked = self.messages.locked(you, None).await;
+        locked.inspect_err(|error| tracing::warn!("Nobody can say what somebody may read: {error}")).ok()
+    }
+}
+
+/// Whether the AI and `you` are both in it, and nothing keeps `you` from reading it.
+fn is_shared(chat: &ChatView, you: Address, locked: &Option<HashSet<Uuid>>) -> bool {
+    let is_open = locked.as_ref().is_some_and(|locked| !locked.contains(&chat.id));
+    is_open && !chat.gone && chat.me().is_some() && chat.member(you).is_some()
 }
 
 /// What `you` call a chat: its name, or who else is in it.

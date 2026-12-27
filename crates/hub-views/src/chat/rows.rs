@@ -126,7 +126,7 @@ pub fn rows(
         // Only the newest one says how far it has come, unless something is wrong with an earlier one.
         let word = match delivery {
             Some(Delivery::Failed) => Some("Not sent"),
-            Some(Delivery::OnItsWay) if chat.waits_for.is_some() => Some("Pending"),
+            Some(Delivery::OnItsWay) if chat.waits_for.is_some() || chat.locked.is_some() => Some("Pending"),
             Some(Delivery::OnItsWay) => Some("Sending"),
             Some(Delivery::Sent) if Some(index) == last_mine => Some("Sent"),
             Some(Delivery::Read) if Some(index) == last_mine => Some("Seen"),

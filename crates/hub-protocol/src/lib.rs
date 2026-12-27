@@ -16,6 +16,7 @@ mod bytes;
 pub mod calendar;
 pub mod changes;
 pub mod chats;
+pub mod children;
 pub mod colors;
 pub mod connectors;
 pub mod contacts;
