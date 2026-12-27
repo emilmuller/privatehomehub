@@ -29,6 +29,7 @@ use uuid::Uuid;
 
 pub use routes::router;
 pub use trash::{Deleted, Trash, who_deletes, who_deletes_for};
+pub use words::DATED;
 use words::{Names, Row};
 
 /// How many people get at once.

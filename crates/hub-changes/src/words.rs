@@ -119,6 +119,9 @@ const FIELDS: &[(&str, &str)] = &[
     ("why", "Reason"),
 ];
 
+/// Tables with what is on a day, see [`Told::over`].
+pub const DATED: [&str; 2] = ["events", "to_dos"];
+
 /// Tables whose rows have no kind in `entities`.
 const KINDS: &[(&str, &str)] = &[("to_dos", "task"), ("screens", "page"), ("customizations", "app menu")];
 
@@ -168,14 +171,19 @@ impl Row {
         };
         let is_done = columns.get("done_at").is_some_and(|value| !is_empty(value));
         let goes_on = columns.get("repeat").is_some_and(|value| !is_empty(value));
-        let is_as_before = self.was.as_ref().is_some_and(|was| was.get(begins) == columns.get(begins));
-        if is_done || goes_on || is_as_before {
+        // Whoever changes one time of something that repeats has found it on that day.
+        let is_one_of_many = columns.get("series_id").is_some_and(|value| !is_empty(value));
+        if is_done || goes_on || is_one_of_many {
             return None;
         }
-        let day = |column: &str| columns.get(column)?.as_str()?.get(..10)?.parse::<Date>().ok();
-        day(ends).or_else(|| day(begins)).filter(|day| *day < today)?;
+        let day = |of: &Columns, column: &str| of.get(column)?.as_str()?.get(..10)?.parse::<Date>().ok();
+        let is_over = |of: &Columns| day(of, ends).or_else(|| day(of, begins)).is_some_and(|day| day < today);
+        // What was over before is only corrected.
+        if !is_over(columns) || self.was.as_ref().is_some_and(is_over) {
+            return None;
+        }
         let name = columns.get("name").and_then(Value::as_str).map(str::to_owned);
-        Some((id(columns.get("id")?)?, name, day(begins)?))
+        Some((id(columns.get("id")?)?, name, day(columns, begins)?))
     }
 
     fn about(&self, names: &Names) -> About {
@@ -545,10 +553,14 @@ mod tests {
         assert_eq!(over("to_dos", Value::Null, task("2026-01-11", Value::Null)), ["Bins 2026-01-11"]);
         let mut noted = past.clone();
         noted["notes"] = "Ask for the bill".into();
+        let mut one_of_many = past.clone();
+        one_of_many["series_id"] = id(7).to_string().into();
         for (table, was, became) in [
+            ("events", Value::Null, one_of_many),
             ("events", Value::Null, event("2026-12-27T09:00:00", Value::Null)),
             ("events", Value::Null, event("2026-01-05T09:00:00", json!({ "type": "rule", "rule": "FREQ=WEEKLY" }))),
             ("events", past.clone(), noted),
+            ("events", past.clone(), event("2026-01-12T10:00:00", Value::Null)),
             ("events", past, Value::Null),
             ("to_dos", Value::Null, task("2026-01-11", "2026-01-12T08:00:00+00:00".into())),
         ] {
