@@ -40,7 +40,7 @@ use crate::{
 pub const NAME: &str = "Helpers";
 /// The page with everything that goes on.
 pub const EVERYTHING: &str = "In progress";
-pub const ICON: Icon = Icon::Named("timeline");
+pub const ICON: Icon = Icon::Named("lanes");
 
 /// More than this many lines scroll.
 const MOST: usize = 4;
