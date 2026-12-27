@@ -1580,6 +1580,9 @@ async fn a_person_writes_to_a_helper() {
     let model = model(&emil, 100_000, |seen| {
         let last = seen.last();
         match () {
+            // The report repeats what the person has written, so it comes first.
+            () if last.contains("“Ferries” finished") => say("Take one of the two."),
+            () if last.contains("Thanks") => say("Good trip!"),
             () if last.contains("Compare the ferries") => {
                 call("delegate", json!({ "title": "Ferries", "task": "find the ferries" }))
             }
@@ -1588,8 +1591,6 @@ async fn a_person_writes_to_a_helper() {
                 Say { text: "Let me look at all".into(), slowly: Some(Duration::from_secs(60)), ..Say::default() }
             }
             () if last.contains("Which one is cheaper?") => say("The one at nine."),
-            () if last.contains("“Ferries” finished") => say("Take one of the two."),
-            () if last.contains("Thanks") => say("Good trip!"),
             () => say("OK"),
         }
     })
