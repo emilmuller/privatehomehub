@@ -201,7 +201,7 @@ past the screen can read that list: parents, brothers and sisters, guests. Decid
 
 private: It is about a feeling, a worry, a fear, love, the body, health, sex, drugs, violence, a quarrel, trouble in the \
 family or with friends, being alone, a bad mark, a secret, a surprise, something that the child has done or was told not to \
-do, or something that somebody has done to it. Also if it says so about a friend, or if you are not sure.
+do, or something that someone has done to it. Also if it says so about a friend, or if you are not sure.
 open: It is only about schoolwork, facts, a game, sports, a hobby, animals, food, plans that everyone knows, or something \
 that the assistant should make or remember, and nothing personal comes with it.
 
@@ -240,10 +240,10 @@ static TRIAL: Trial = Trial {
     otherwise: "private",
 };
 
-/// Leaves out the conversations `c`, and their helpers, in which a child has told the AI about a danger, see [`tools::ALERT_PARENTS`]. What the AI
-/// learns from conversations by itself gets onto pages, and somebody who is the danger could see these on the screen. So it
-/// stays where the child has said it, and is gone when the child deletes that. The name is only in an answer of the AI if
-/// it did that.
+/// Leaves out the conversations `c`, and their helpers, in which a child has told the AI about a danger, see
+/// [`tools::ALERT_PARENTS`]. What the AI learns from conversations by itself gets onto pages, and somebody who is the danger
+/// could see these on the screen. So it stays where the child has said it, and goes when the child deletes that. The name
+/// is only in an answer of the AI if it did that.
 pub(crate) const NOT_ABOUT_DANGER: &str = "not exists (select from entries told where told.conversation_id in (c.id, c.parent_id) \
     and told.kind = 'ai' and told.body::text like '%\"alert_parents\"%')";
 
