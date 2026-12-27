@@ -3,7 +3,7 @@
 use std::{path::PathBuf, pin::Pin, rc::Rc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Context, ElementId, Entity, Pixels, Point, Window, point, px};
+use gpui_kit::{Anchor, App, Context, ElementId, Entity, Pixels, Point, Window, point, px};
 use hub_app::{AddWho, WhoPicked, ask_files, ask_folders, ask_for_whom, ask_hub, for_whom, who_can_see};
 use hub_client::{
     Session,
