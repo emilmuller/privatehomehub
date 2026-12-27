@@ -2,8 +2,8 @@
 
 use std::path::PathBuf;
 
-use hub_home::{Applied, Doer, Draft, Home, Preview, RestorePoints, undo};
-use hub_live::{Live, To};
+use hub_home::{Applied, Doer, Draft, Home, Preview, undo};
+use hub_live::Live;
 use hub_postgres::{Database, Engine};
 use sqlx::{Connection, PgPool, postgres::PgConnectOptions};
 use uuid::Uuid;
@@ -13,8 +13,7 @@ async fn open(name: &'static str, admin: &PgConnectOptions) -> Home {
     let administrator = PgPool::connect_with(admin.clone()).await.unwrap();
     database.ensure(&administrator).await.unwrap();
     administrator.close().await;
-    let restore_points = RestorePoints::new(admin.clone(), &database, &Live::default(), To::Everyone);
-    Home::open(database.pool(admin), &restore_points, &Live::default(), To::Everyone).await.unwrap()
+    Home::open(database.pool(admin), &Live::default()).await.unwrap()
 }
 
 /// What these statements would change. Nothing of it happens.
@@ -23,7 +22,7 @@ async fn draft(home: &Home, sql: &'static str) -> Draft {
     let mut tx = connection.begin().await.unwrap();
     let recording = undo::record(&mut tx).await.unwrap();
     sqlx::raw_sql(sql).execute(&mut *tx).await.unwrap();
-    let recorded = recording.end(&mut tx).await.unwrap().unwrap();
+    let recorded = recording.so_far(&mut tx).await.unwrap().unwrap();
     tx.rollback().await.unwrap();
     recorded.into()
 }

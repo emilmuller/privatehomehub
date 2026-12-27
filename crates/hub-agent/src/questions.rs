@@ -71,6 +71,10 @@ async fn open(books: &Books) -> sqlx::Result<Vec<Row>> {
 }
 
 fn notice(Row { call, conversation, title, waits_for: Json(waits_for) }: Row) -> Option<Notice> {
+    // The hub tells a child what it waits for, and asks whoever decides.
+    if !waits_for.decided_by().is_empty() {
+        return None;
+    }
     let mut question = waits_for.asks()?.into_owned();
     let chat = if title.is_empty() { "In a chat with your assistant".to_owned() } else { format!("In “{title}”") };
     let (text, presses) = match waits_for {

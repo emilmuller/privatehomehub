@@ -152,7 +152,10 @@ fn problem(error: Error) -> PostError {
             ProblemCode::Conflict => PostError::Conflict,
             ProblemCode::NotFound => PostError::NotFound,
             ProblemCode::Away => PostError::Away,
-            ProblemCode::BadRequest | ProblemCode::NotAllowed => PostError::Refused(problem.title),
+            ProblemCode::NeedsPermission => PostError::Locked,
+            ProblemCode::BadRequest | ProblemCode::NotAllowed | ProblemCode::Refused => {
+                PostError::Refused(problem.title)
+            }
             _ => PostError::Unreachable(problem.title),
         },
         other => PostError::Unreachable(other.to_string()),

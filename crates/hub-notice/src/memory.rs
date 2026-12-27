@@ -1,7 +1,7 @@
 //! What each part said last, for the moments in which it cannot answer.
 //!
-//! While a restore point is made, nobody reaches the home database for some seconds. Without this, cards would vanish
-//! from somebody's day and come back a moment later, and everything around them would move up and down.
+//! Without this, cards would vanish from somebody's day whenever a part of the hub has trouble for a moment, and come back
+//! soon after, with everything around them moving up and down.
 
 use std::{
     collections::{HashMap, HashSet},

@@ -446,7 +446,7 @@ async fn entity(hub: &TestHub, user: Option<uuid::Uuid>, id: uuid::Uuid, name: O
 }
 
 #[tokio::test]
-async fn home_database_follows_after_going_back() {
+async fn going_back_leaves_files_the_way_they_are() {
     let hub = TestHub::start().await;
     let emil = owner(&hub).await;
     let folder =
@@ -459,11 +459,10 @@ async fn home_database_follows_after_going_back() {
     emil.erase(early.id).await.unwrap();
     let late = emil.create_folder(&folder("Late")).await.unwrap();
     entity(&hub, None, late.id, Some("Late")).await;
+    entity(&hub, None, early.id, None).await;
     emil.go_back_to(point.id).await.unwrap();
-    entity(&hub, None, early.id, Some("Early")).await;
 
-    // The next change of any kind is enough to put everything right.
-    emil.create_folder(&folder("Later")).await.unwrap();
+    // They are not in the restore point, so what is known about them has to fit what there is now.
     entity(&hub, None, late.id, Some("Late")).await;
     entity(&hub, None, early.id, None).await;
     hub.running.stop().await.unwrap();

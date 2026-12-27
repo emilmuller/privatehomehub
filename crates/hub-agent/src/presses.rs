@@ -15,6 +15,7 @@ use futures::future::BoxFuture;
 use hub_home::Entry;
 use hub_protocol::{
     Audience,
+    children::ChildArea,
     screens::{Agreed, Question},
 };
 use hub_screens::{AskedOfApp, Found, Use, Uses};
@@ -139,6 +140,12 @@ impl Thing {
             }
     }
 
+    /// Where whoever manages a child decides about this, and how the hub knows it.
+    fn care(&self) -> Option<(ChildArea, String)> {
+        let what = json!([self.tool.name(), self.input]).to_string();
+        Some((self.tool.care_area()?, format!("press/{}", blake3::hash(what.as_bytes()).to_hex())))
+    }
+
     /// Whether nobody can take it back.
     fn is_final(&self) -> bool {
         self.deed.as_ref().is_some_and(|(deed, _)| deed.effect == Effect::Final)
@@ -257,6 +264,13 @@ impl<'a> Presses<'a> {
         let work = self.work(&thing);
         let is_theirs = self.is_theirs(asked.by);
         let request = tools::missing_permission(&*thing.tool, &work, &thing.input).await.map_err(words)?;
+        let request = match request {
+            Some(request) if request.for_carers.is_some() => {
+                self.ask_carers(&thing, &request).await?;
+                None
+            }
+            request => request,
+        };
         // Unlike a conversation, a program stays what it is, so they know what they allow for good.
         let can_always =
             !thing.is_final() && (thing.deed.is_some() || request.as_ref().is_none_or(|request| request.can_always));
@@ -275,6 +289,21 @@ impl<'a> Presses<'a> {
         let question = format!("Let “{}” do this?", self.place.name);
         let details = format!("{}\n{details}", called(&asked.what.name)).trim_end().to_owned();
         Ok(Some((Request { question, details, ..Request::default() }, can_always)))
+    }
+
+    /// Whoever manages a child decides about some things instead of it. An answer can take a while, so the child presses
+    /// again once they have allowed it.
+    async fn ask_carers(&self, thing: &Thing, request: &Request) -> Result<(), String> {
+        let Some((area, key)) = thing.care() else { return Ok(()) };
+        let who = self.account.who_allows(area, &key, request).await.map_err(words)?;
+        match who.is_empty() {
+            true => Ok(()),
+            false => Err(format!(
+                "You need permission for this. {} {} been asked. Try again when it's allowed.",
+                hub_words::listed(&who),
+                if who.len() == 1 { "has" } else { "have" }
+            )),
+        }
     }
 
     /// The key of the permission for this program to do such a thing without asking.
@@ -402,6 +431,9 @@ impl<'a> Presses<'a> {
         };
         let done = tokio::time::timeout(LONGEST, tools::CALL.scope(String::new(), run)).await;
         let said = done.map_err(|_| too_slow(&asked.what))?.map_err(words)?.ok_or_else(needs_more)?;
+        if let Some((area, key)) = thing.care() {
+            self.account.is_over_for_carers(area, &key).await;
+        }
         if let Some(talk) = &self.talk {
             self.tell(talk, &work, asked, &said).await;
         }

@@ -1,7 +1,7 @@
-use std::{collections::HashSet, iter::Peekable, sync::atomic::Ordering};
+use std::{collections::HashSet, iter::Peekable};
 
 use sqlx::migrate::Migrator;
-use tokio::sync::{Mutex, MutexGuard};
+use tokio::sync::Mutex;
 
 use crate::{Home, Part, Result};
 
@@ -16,7 +16,13 @@ pub struct ForPeople {
     pub kind: &'static str,
 }
 
-/// The tables that a feature brings into the database of the family and into each private one.
+/// Whether this is one of the hub's notes about its own tables, such as `_calendar_migrations`. They are about the whole
+/// database, so they have no `seen_by`.
+pub fn is_nobodys(table: &str) -> bool {
+    table.starts_with('_')
+}
+
+/// The tables that a feature brings into the hub's database.
 pub struct Tables {
     migrations: fn() -> Migrator,
     list: &'static str,
@@ -28,7 +34,7 @@ pub struct Tables {
 
 impl Tables {
     /// `list` is the table in which the feature keeps track of what it has done, see [`Home::update`]. The hub relies on
-    /// what is `needed`, and the AI can change everything else.
+    /// what is `needed`.
     pub const fn new(migrations: fn() -> Migrator, list: &'static str, needed: &'static [Part]) -> Self {
         Self { migrations, list, needed, for_people: &[], turn: Mutex::const_new(()) }
     }
@@ -39,73 +45,20 @@ impl Tables {
         self
     }
 
-    /// Creates or updates them if a database needs it. Costs nothing after the first time, so it is done for every request:
-    /// going back to an old restore point can take the tables away while the hub runs.
+    /// Creates or updates them if necessary, for whoever owns the tables. The others find them there.
     pub async fn furnish(&self, home: &Home) -> Result<()> {
-        match self.missing(home).await? {
-            Some(missing) => missing.bring().await,
-            None => Ok(()),
-        }
-    }
-
-    /// The same for a feature that does more than that. Nobody else gets to the tables until it has dropped this.
-    pub async fn missing<'a>(&'a self, home: &'a Home) -> Result<Option<Missing<'a>>> {
         home.needs(self.needed);
         home.shows(self.for_people);
         home.brings(self.list, || made_by((self.migrations)().iter().map(|migration| migration.sql.as_str())));
-        if self.are_there(home).await? {
-            return Ok(None);
+        if !home.is_owner() {
+            return Ok(());
         }
-        let turn = self.turn.lock().await;
-        // Somebody else may have brought them in the meantime.
-        Ok((!self.are_there(home).await?).then_some(Missing { tables: self, home, _turn: turn }))
-    }
-
-    async fn are_there(&self, home: &Home) -> Result<bool> {
-        let swaps = home.swaps.load(Ordering::SeqCst);
-        if home.furnished.lock().is_known(swaps, self.list) {
-            return Ok(true);
-        }
-        let mut connection = home.connection().await?;
-        let are_there = hub_migrations::is_done(&(self.migrations)(), self.list, &mut connection).await?;
-        if are_there {
-            home.furnished.lock().insert(swaps, self.list);
-        }
-        Ok(are_there)
-    }
-}
-
-/// The features whose tables were there when somebody last looked, so that nobody has to look again for every request.
-#[derive(Default)]
-pub(crate) struct Furnished {
-    /// How often another version of the database had taken its place by then. None of it is certain after the next time.
-    swaps: u64,
-    lists: HashSet<&'static str>,
-}
-
-impl Furnished {
-    fn is_known(&self, swaps: u64, list: &str) -> bool {
-        self.swaps == swaps && self.lists.contains(list)
-    }
-
-    fn insert(&mut self, swaps: u64, list: &'static str) {
-        if self.swaps != swaps {
-            *self = Self { swaps, lists: HashSet::new() };
-        }
-        self.lists.insert(list);
-    }
-}
-
-/// Tables that a database does not have yet, or not as they are now.
-pub struct Missing<'a> {
-    tables: &'a Tables,
-    home: &'a Home,
-    _turn: MutexGuard<'a, ()>,
-}
-
-impl Missing<'_> {
-    pub async fn bring(&self) -> Result<()> {
-        self.home.update((self.tables.migrations)(), self.tables.list).await
+        let _turn = self.turn.lock().await;
+        let is_done = {
+            let mut connection = home.connection().await?;
+            hub_migrations::is_done(&(self.migrations)(), self.list, &mut connection).await?
+        };
+        if is_done { Ok(()) } else { home.update((self.migrations)(), self.list).await }
     }
 }
 

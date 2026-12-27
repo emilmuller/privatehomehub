@@ -19,6 +19,8 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
+use crate::confirm::confirm_first;
+
 /// What is suggested: long enough to come back from a holiday.
 const USUAL: u16 = 14;
 
@@ -232,13 +234,11 @@ impl Render for Emergency {
             let this = cx.weak_entity();
             Button::new("add-contact", "Add contact").icon(Icon::Add).on_click(move |_, window, cx| {
                 let (this, others) = (this.clone(), others.clone());
-                open_dialog(
-                    "Add emergency contact",
-                    px(440.),
-                    move |_, cx| cx.new(|_| Add::new(this, others)),
-                    window,
-                    cx,
-                );
+                let add = move |_: &mut Window, cx: &mut App| cx.new(|_| Add::new(this, others));
+                let open = move |window: &mut Window, cx: &mut App| {
+                    open_dialog("Add emergency contact", px(440.), add, window, cx);
+                };
+                confirm_first("add an emergency contact", open, window, cx);
             })
         });
         let words = "Choose someone who can export your private data if something happens to you.";

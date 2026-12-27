@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{Found, Result, State, ToDoError};
 
-static TABLES: Tables = Tables::new(
+pub static TABLES: Tables = Tables::new(
     || sqlx::migrate!(),
     "_to_do_source_migrations",
     &[
@@ -102,11 +102,8 @@ fn word_of(value: &impl serde::Serialize) -> String {
 }
 
 impl Store {
-    /// Gets the database ready. Cheap after the first time, so it is done for every request: going back to an old
-    /// restore point can take the tables away while the hub runs.
-    pub async fn open(home: Home) -> Result<Self> {
-        TABLES.furnish(&home).await?;
-        Ok(Self(home))
+    pub fn new(home: Home) -> Self {
+        Self(home)
     }
 
     async fn connection(&self) -> Result<HomeConnection> {
@@ -484,7 +481,7 @@ async fn put(connection: &mut PgConnection, id: Uuid, list: Uuid, new: &NewTask)
 async fn note(connection: &mut PgConnection, id: Uuid, origin: &Origin<'_>) -> Result<()> {
     sqlx::query(
         "insert into to_do_sources (id, kind, source, title, name, due) values ($1, $2, $3, $4, $5, $6)
-         on conflict (id) do nothing",
+         on conflict (seen_by, id) do nothing",
     )
     .bind(id)
     .bind(word(origin.thing.kind))

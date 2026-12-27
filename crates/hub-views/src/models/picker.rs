@@ -342,6 +342,7 @@ mod tests {
             models: vec![opus, qwen, mine],
             effort: AiEffort::High,
             instead: BTreeMap::new(),
+            too_small_for: BTreeMap::new(),
         }
     }
 

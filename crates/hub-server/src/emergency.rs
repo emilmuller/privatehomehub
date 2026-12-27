@@ -14,10 +14,10 @@ use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::{
     Person, ProblemCode,
     emergency::{ChooseContact, EmergencyAccess, EmergencyContact, EmergencyState},
-    notices::{Notice, Thing, ThingKind, Weight},
+    notices::{ACCESS, Notice, Thing, ThingKind, Weight},
 };
 use hub_vault::Vault;
-use hub_web::{ApiError, SignedIn};
+use hub_web::{ApiError, Confirmed, SignedIn};
 use tokio::time::MissedTickBehavior;
 use uuid::Uuid;
 
@@ -47,11 +47,11 @@ async fn all(State(vault): State<Vault>, me: SignedIn) -> Result<Json<EmergencyA
 
 async fn choose(
     State(vault): State<Vault>,
-    me: SignedIn,
+    me: Confirmed,
     Path(person): Path<Uuid>,
     Json(chosen): Json<ChooseContact>,
 ) -> Result<StatusCode, ApiError> {
-    vault.choose_emergency_contact(&in_person(me)?.device, person, chosen.days).await?;
+    vault.choose_emergency_contact(&me, person, chosen.days).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -75,7 +75,7 @@ async fn cancel(State(vault): State<Vault>, me: SignedIn, Path(person): Path<Uui
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Counts the hours in which the hub is on.
+/// Counts the hours in which the hub is on, for emergency access and for recovery codes that have to wait.
 pub async fn count_hours(vault: Vault) {
     let mut hours = tokio::time::interval(HOUR);
     // A computer that slept does not catch up on them.
@@ -85,6 +85,9 @@ pub async fn count_hours(vault: Vault) {
         hours.tick().await;
         if let Err(error) = vault.count_emergency_hour().await {
             tracing::error!("Nobody's emergency access came an hour closer: {error}");
+        }
+        if let Err(error) = vault.count_recovery_hour().await {
+            tracing::error!("Nobody's recovery code came an hour closer: {error}");
         }
     }
 }
@@ -152,7 +155,7 @@ fn can_export(one: &EmergencyContact, name: &str) -> Notice {
 fn notice(id: String, title: String, text: String, weight: Weight, person: Uuid) -> Notice {
     Notice {
         id,
-        kind: "access".into(),
+        kind: ACCESS.into(),
         icon: "🔑".into(),
         title,
         text,

@@ -101,7 +101,7 @@ impl Account {
             places.push((Audience::Circle(group.id), self.groups.open(group.id).await?.home));
         }
         places.push((Audience::Home, self.home.home.clone()));
-        Ok(Some((Projects::open(places).await?, *person)))
+        Ok(Some((Projects::new(places), *person)))
     }
 
     async fn whole(&self, id: Uuid) -> Result<(Projects, Whole)> {

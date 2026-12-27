@@ -62,14 +62,11 @@ struct CardRow {
     is_table: bool,
     size: i64,
     guess: f32,
-    /// Whether a feature has said that nobody has to undo what changes in it.
-    is_unkept: bool,
 }
 
 const CARDS: &str = "
     select c.relname::text as name, obj_description(c.oid, 'pg_class') as about, c.relkind in ('r', 'p') as is_table,
-        pg_relation_size(c.oid) as size, c.reltuples as guess,
-        exists (select from hub.unkept u where u.tab = c.relname) as is_unkept
+        pg_relation_size(c.oid) as size, c.reltuples as guess
     from pg_class c
     where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'v', 'm', 'p')
         and ($1::text is null or c.relname = $1)
@@ -91,7 +88,7 @@ async fn card(connection: &mut PgConnection, home: &Home, row: CardRow) -> Resul
         about: for_people.map_or_else(|| row.about.unwrap_or_default(), |shown| shown.about.into()),
         rows: rows.max(0) as u64,
         // The rest is where a feature keeps track of itself.
-        is_from_hub: home.is_from_hub(&row.name) || row.is_unkept || row.name.ends_with("_migrations"),
+        is_from_hub: home.is_from_hub(&row.name) || home.is_left_out_of_changes(&row.name),
         kind: for_people.map(|shown| shown.kind.into()),
         name: row.name,
     };
@@ -295,7 +292,7 @@ pub fn name_of(id: &str) -> String {
     format!("(select e.name from entities e where e.id = {id})")
 }
 
-/// The order that somebody wants to see rows in. It is the same for every database that has some.
+/// The order that somebody wants to see rows in. It is the same for every audience that has some.
 pub struct Order {
     /// Nothing if one row is as good as another.
     column: Option<String>,

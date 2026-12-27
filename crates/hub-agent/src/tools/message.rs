@@ -30,9 +30,9 @@ fn chats(work: &Work) -> Result<&dyn Chats, Failure> {
     work.account.hub.post.chats().ok_or_else(|| Failure("The chats aren't open yet. Try again in a moment".into()))
 }
 
-fn shared(work: &Work) -> Result<Vec<SharedChat>, Failure> {
+async fn shared(work: &Work) -> Result<Vec<SharedChat>, Failure> {
     match &work.account.works_for {
-        WorksFor::Person { user, .. } => Ok(chats(work)?.shared_with(*user)),
+        WorksFor::Person { user, .. } => Ok(chats(work)?.shared_with(*user).await),
         // What people say to each other is theirs, so the AI of the household writes to each of them alone.
         WorksFor::Home => Ok(vec![]),
         WorksFor::Chat(_) => Err(Failure("You only know the chat you are in".into())),
@@ -78,7 +78,7 @@ fn list(chats: &[SharedChat]) -> String {
 
 /// What people wrote to each other in one chat, or in all of them. Without a name and words, which chats there are.
 pub(super) async fn read(work: &Work, name: Option<&str>, asked: &Asked<'_>) -> Result<Opened, Failure> {
-    let mut chats = shared(work)?;
+    let mut chats = shared(work).await?;
     if chats.is_empty() {
         let text = "There is no chat yet that both the person and you are in, so there is nothing to find here.";
         return Ok(Opened::new(text, Secrecy::Open));
@@ -149,8 +149,8 @@ enum Way {
     Assistant(Neighbour),
 }
 
-fn way(work: &Work, to: &str) -> Result<Way, Failure> {
-    let chats = shared(work)?;
+async fn way(work: &Work, to: &str) -> Result<Way, Failure> {
+    let chats = shared(work).await?;
     let known = list(&chats);
     if let Some(chat) = chat_called(chats, to)? {
         return Ok(Way::Chat(chat));
@@ -206,7 +206,7 @@ impl Job for SendMessage {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let way = way(work, &input.to)?;
+        let way = way(work, &input.to).await?;
         let has_guests = matches!(&way, Way::Chat(chat) if chat.has_guests);
         let (id, name) = match &way {
             Way::Chat(chat) => (chat.id, &chat.title),
@@ -239,7 +239,7 @@ impl Job for SendMessage {
     }
 
     async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
-        Ok(match way(work, &input.to)? {
+        Ok(match way(work, &input.to).await? {
             Way::Chat(chat) if chat.has_guests => {
                 let to = format!("The chat “{}”, with people from other homes", chat.title);
                 vec![Sent { to, what: format!("Message: {}", shortened(&input.text, 500)) }]
@@ -253,7 +253,7 @@ impl Job for SendMessage {
         if text.is_empty() {
             return Err(Failure("There is nothing to send".into()));
         }
-        let way = way(work, &input.to)?;
+        let way = way(work, &input.to).await?;
         let waits = match &input.answer {
             Some(answer) => Some(wait_for_answer(work, &way, text, answer).await?),
             None => None,

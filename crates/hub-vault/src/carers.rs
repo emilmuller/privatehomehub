@@ -36,6 +36,18 @@ impl Vault {
         Ok(people.into_iter().collect())
     }
 
+    /// Whether a user decides for this account, or uses it.
+    pub async fn decides_for_account(&self, user: Uuid, account: Uuid) -> Result<bool> {
+        let person: Option<Uuid> = sqlx::query_scalar("select person_id from accounts where id = $1")
+            .bind(account)
+            .fetch_optional(&self.pool)
+            .await?;
+        match person {
+            Some(person) => Ok(!self.decides_for(user, &[person]).await?.is_empty()),
+            None => Ok(false),
+        }
+    }
+
     /// The people who look after somebody, by whom they look after.
     pub async fn carers(&self) -> Result<HashMap<Uuid, Vec<Uuid>>> {
         let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
@@ -90,21 +102,35 @@ impl Vault {
         Ok(())
     }
 
-    /// Those who look after a child hand its account over: from now on it is like any other, and nobody else decides.
+    /// Those who look after a child hand its account over: from now on it is like any other, and nobody else decides. A link
+    /// for a new password that one of them still has would open it.
     pub async fn hand_over(&self, by: &SignedInDevice, person: Uuid) -> Result<Uuid> {
+        let decided = self.deciders(self.child(person).await?).await?;
         let mut tx = self.pool.begin().await?;
-        let user: Uuid =
-            sqlx::query_scalar("update users set role = $2 where person_id = $1 and role = $3 returning id")
-                .bind(person)
-                .bind(role_text(Role::Member))
-                .bind(role_text(Role::Child))
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or(VaultError::NotFound)?;
-        sqlx::query("delete from carers where person_id = $1").bind(person).execute(&mut *tx).await?;
+        let user: Uuid = sqlx::query_scalar(
+            "update users set role = $2 where person_id = $1 and role = $3 and removed_at is null returning id",
+        )
+        .bind(person)
+        .bind(role_text(Role::Member))
+        .bind(role_text(Role::Child))
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(VaultError::NotFound)?;
+        for forget in ["delete from carers where person_id = $1", "delete from links where person_id = $1"] {
+            sqlx::query(forget).bind(person).execute(&mut *tx).await?;
+        }
+        for forget in [
+            "delete from child_rules where user_id = $1",
+            "delete from child_requests where user_id = $1",
+            "delete from child_alerts where user_id = $1",
+        ] {
+            sqlx::query(forget).bind(user).execute(&mut *tx).await?;
+        }
         event(&mut tx, user, "handed-over", &format!("by {}", by.username)).await?;
         tx.commit().await?;
         self.live.tell(To::Everyone, TOPIC);
+        // Nothing waits for them any more.
+        self.tell_about_permissions(decided.into_iter().chain([user]));
         Ok(user)
     }
 

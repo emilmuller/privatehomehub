@@ -7,7 +7,7 @@ use gpui_kit::{AnyElement, App, Context, Div, Entity, Hsla, MouseButton, Pixels,
 use hub_app::seen_sign;
 use hub_client::protocol::{
     Audience,
-    notices::{Notice, Thing, Weight},
+    notices::{Notice, Thing},
 };
 use hub_ui::{
     ActiveStyle, Button, Icon, Picked, Picture, StyledText, TILE_PICTURE, TILE_ROW, high, in_danger, menu, open_menu,
@@ -333,7 +333,7 @@ fn presses(today: &Entity<Today>, notice: &Notice, most: usize) -> Div {
 /// What else can be done about any of them.
 fn choices(notice: &Notice) -> Vec<Picked> {
     let mut choices = vec![Picked::from("Dismiss").icon(Icon::Close)];
-    if notice.weight < Weight::Danger {
+    if notice.can_be_turned_off() {
         choices.push(Picked::from("Don't notify me about this again").icon(Icon::Named("bell")));
     }
     choices
@@ -364,6 +364,8 @@ fn with_menu(content: Div, today: &Entity<Today>, notice: &Notice) -> gpui_kit::
 
 #[cfg(test)]
 mod tests {
+    use hub_client::protocol::notices::Weight;
+
     use super::*;
 
     fn notices(names: &str) -> Vec<Notice> {

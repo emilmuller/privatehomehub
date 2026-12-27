@@ -111,10 +111,12 @@ pub struct Notices {
     memory: Memory,
 }
 
-/// Puts the tables of this feature into a private database. Whoever opens one does this before the AI can use it.
-pub async fn furnish(home: Home) -> Result<()> {
-    Store::open(home.clone()).await?;
-    Ok(home.leave_out_of_changes(&["notices", "notice_kinds"]).await?)
+/// Puts the tables of this feature into the hub's database.
+pub async fn furnish(home: &Home) -> Result<()> {
+    store::TABLES.furnish(home).await?;
+    home.leave_out_of_changes(&["notices", "notice_kinds"]).await?;
+    // Going back to a restore point does not tell anybody again what they have read.
+    Ok(home.follows_elsewhere(&["notices"], &[]).await?)
 }
 
 impl Notices {
@@ -228,7 +230,7 @@ impl Notices {
     }
 
     async fn store(&self, user: Uuid) -> Result<Store> {
-        Store::open(self.private.open(user).await?.home).await
+        Ok(Store::new(self.private.open(user).await?.home))
     }
 
     /// Leaves out what is not for somebody on this device. Every route that answers with notices does this.

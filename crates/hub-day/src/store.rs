@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use hub_home::{Home, HomeConnection, Tables};
-use hub_protocol::{Audience, day::Piece};
+use hub_protocol::day::Piece;
 use jiff::civil::Date;
 use jiff_sqlx::ToSqlx;
 use sqlx::types::Json;
@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{Result, nature::Nature};
 
-static NATURES: Tables = Tables::new(
+pub static NATURES: Tables = Tables::new(
     || sqlx::migrate!("migrations/natures"),
     "_nature_migrations",
     &[
@@ -24,7 +24,7 @@ static NATURES: Tables = Tables::new(
         ("plan_natures", "unwell", "boolean"),
     ],
 );
-static WORDS: Tables = Tables::new(
+pub static WORDS: Tables = Tables::new(
     || sqlx::migrate!("migrations/words"),
     "_day_word_migrations",
     &[
@@ -37,7 +37,7 @@ static WORDS: Tables = Tables::new(
     ],
 );
 
-/// In the database of whoever can see the plans. Only the one of a person has words for days.
+/// What is there for whoever can see the plans. Only a person has words for days.
 pub struct Store(Home);
 
 /// Where somebody looked at their day the last time.
@@ -47,14 +47,8 @@ pub struct LastLook {
 }
 
 impl Store {
-    /// Gets the database ready. Cheap after the first time, so it is done for every request: going back to an old
-    /// restore point can take the tables away while the hub runs.
-    pub async fn open(home: Home, audience: Audience) -> Result<Self> {
-        NATURES.furnish(&home).await?;
-        if audience == Audience::Private {
-            WORDS.furnish(&home).await?;
-        }
-        Ok(Self(home))
+    pub fn new(home: Home) -> Self {
+        Self(home)
     }
 
     async fn connection(&self) -> Result<HomeConnection> {
@@ -86,7 +80,7 @@ impl Store {
             sqlx::query(
                 "insert into plan_natures (words, event, outside, visit, away, no_ride, unwell)
                  select $1, e.id, $3, $4, $5, $6, $7 from entities e where e.id = $2
-                 on conflict (words) do nothing",
+                 on conflict (seen_by, words) do nothing",
             )
             .bind(words)
             .bind(event)
@@ -128,7 +122,7 @@ impl Store {
             .await?;
         sqlx::query(
             "insert into day_words (day, facts, pieces, time_zone, clock_24) values ($1, $2, $3, $4, $5)
-             on conflict (day, facts) do update set pieces = excluded.pieces, made_at = now()",
+             on conflict (seen_by, day, facts) do update set pieces = excluded.pieces, made_at = now()",
         )
         .bind(day.to_sqlx())
         .bind(facts)

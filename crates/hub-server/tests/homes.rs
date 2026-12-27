@@ -11,6 +11,7 @@ use std::{
 };
 
 use common::{TestHub, family, form, owner, refusal};
+use futures::future::BoxFuture;
 use hub_client::{
     Error, Hub as FoundHub, Session,
     protocol::{
@@ -18,7 +19,6 @@ use hub_client::{
         homes::{Access, HOMES, HomeState, Homes, OtherHome, PEOPLE},
     },
 };
-use futures::future::BoxFuture;
 use hub_homes::{HomeNews, Outsider, Share, Shareable, Sharer, Thing};
 use tokio::sync::{Semaphore, mpsc};
 use uuid::Uuid;
@@ -185,7 +185,10 @@ async fn what_somebody_takes_back_stays_taken_back() {
     let share = async |access| {
         let shows = &[];
         let audience = Audience::Home;
-        homes.share(here, Share { area: "slow", item: "1", label: "Holiday", by, audience, shows, access }).await.unwrap();
+        homes
+            .share(here, Share { area: "slow", item: "1", label: "Holiday", by, audience, shows, access })
+            .await
+            .unwrap();
     };
     share(Access::Edit).await;
     // The hub is about to follow what became of the thing, and only then the other home may do less with it.

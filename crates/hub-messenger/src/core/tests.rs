@@ -48,6 +48,7 @@ impl Office {
             era: None,
             seed: None,
             away: vec![],
+            is_locked: false,
             members: members.collect(),
             options: ChatOptions::default(),
         }

@@ -17,7 +17,7 @@ use crate::{Audience, Change, HomeSource, Index, News, PATIENCE, Place};
 /// How many things are read in one go.
 const AT_ONCE: usize = 100;
 
-/// After something went wrong. Databases are closed for a moment while a restore point is made, for instance.
+/// After something went wrong, such as when PostgreSQL has too much to do.
 const AGAIN: Duration = Duration::from_secs(5);
 
 /// Everything is compared this often even if nobody said that anything has changed.

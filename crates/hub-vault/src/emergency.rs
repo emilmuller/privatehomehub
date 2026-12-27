@@ -82,7 +82,7 @@ impl Vault {
 
     pub async fn remove_emergency_contact(&self, me: Uuid, person: Uuid) -> Result<()> {
         let end = "delete from emergency_contacts where user_id = $1
-                   and contact = (select id from users where person_id = $2) returning contact";
+                   and contact in (select id from users where person_id = $2) returning contact";
         self.settle(end, me, person, "emergency contact removed").await
     }
 

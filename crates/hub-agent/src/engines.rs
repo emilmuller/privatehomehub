@@ -135,8 +135,14 @@ impl Engines {
         Ok(Self { client })
     }
 
-    /// The best pages, the best one first. Empty if there are none.
-    pub async fn find(&self, engine: &Engine, question: &str, queries: &[String]) -> Result<Vec<Hit>, Failure> {
+    /// The best pages, the best one first. Empty if there are none. A child gets none that are only for adults.
+    pub async fn find(
+        &self,
+        engine: &Engine,
+        question: &str,
+        queries: &[String],
+        for_a_child: bool,
+    ) -> Result<Vec<Hit>, Failure> {
         let words = queries.first().map(|words| short(words)).unwrap_or_default();
         let mut hits = match engine {
             Engine::Parallel => {
@@ -148,16 +154,22 @@ impl Engines {
                 in_parallel(&self.ask(request, engine).await?)?
             }
             Engine::Brave { key } => {
-                let request = self.client.get(with(BRAVE, &[("q", &words)])?).header("X-Subscription-Token", key);
+                let safe = if for_a_child { "strict" } else { "moderate" };
+                let address = with(BRAVE, &[("q", &words), ("safesearch", safe)])?;
+                let request = self.client.get(address).header("X-Subscription-Token", key);
                 let answer = self.ask(request.header(ACCEPT, "application/json"), engine).await?;
                 in_json(&answer, "/web/results", "description", "page_age")?
             }
             Engine::Searxng { address } => {
                 let address = format!("{}/search", address.trim_end_matches('/'));
-                let address = with(&address, &[("q", &words), ("format", "json")])?;
+                let mut query = vec![("q", words.as_str()), ("format", "json")];
+                // Otherwise it goes by its own settings.
+                query.extend(for_a_child.then_some(("safesearch", "2")));
+                let address = with(&address, &query)?;
                 in_json(&self.ask(self.client.get(address), engine).await?, "/results", "content", "publishedDate")?
             }
         };
+        hits.retain(|hit| !for_a_child || !hub_adult_sites::is_adult(&hit.address));
         hits.truncate(MOST_HITS);
         Ok(hits)
     }
@@ -285,7 +297,7 @@ mod tests {
         let engines = Engines::new().unwrap();
         for engine in in_order(&WebSearch::default()) {
             let queries = ["public library oslo opening hours".to_owned()];
-            let hits = engines.find(&engine, "When does the main public library in Oslo open?", &queries).await;
+            let hits = engines.find(&engine, "When does the main public library in Oslo open?", &queries, false).await;
             let hits = hits.map_err(|problem| problem.0).unwrap();
             println!("{engine:?}: {}", listed(&hits));
             assert!(hits.len() > 3 && hits.iter().all(|hit| !hit.title.is_empty()), "{engine:?}: {hits:#?}");

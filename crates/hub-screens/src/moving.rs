@@ -1,4 +1,4 @@
-//! Shows a page to other people at home. It moves into their database, with all of its versions and everything that was
+//! Shows a page to other people at home. They get it with all of its versions and everything that was
 //! made for it.
 
 use hub_home::{HomeError, Moving, may_move, move_between, own_tables, why_stays};
@@ -75,7 +75,7 @@ impl Screens {
             }
         }
         let moving = Moving { tables, rows: vec![("screens", "screen", id)], code: &row.code, ..Moving::default() };
-        move_between(home, to, &self.family, &moving).await.map_err(told)?;
+        move_between(home, to, &moving).await.map_err(told)?;
 
         // It can have read something that isn't there.
         if row.broken.is_none() {
@@ -83,7 +83,7 @@ impl Screens {
             let ran = run(self.reach_of(audience, to), &row.code, &viewer, Map::new(), Task::Look).await;
             if let Err(ScreenError::Broken(problem)) = ran {
                 tracing::info!("“{}” doesn't work for others: {problem}", row.name);
-                move_between(to, home, &self.family, &moving).await.map_err(told)?;
+                move_between(to, home, &moving).await.map_err(told)?;
                 return refuse("This page only works with your own data. Ask the assistant to change it");
             }
         }

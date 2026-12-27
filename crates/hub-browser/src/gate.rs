@@ -10,7 +10,7 @@ use std::{
     sync::Arc,
 };
 
-use hub_internet::find_public;
+use hub_internet::{ONLY_FOR_ADULTS, find_public};
 use parking_lot::Mutex;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
@@ -51,6 +51,8 @@ impl ThisComputer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Internet {
     Everywhere,
+    /// Everything but websites that are only for adults.
+    ForAChild,
     /// Only these hosts.
     Only(Vec<String>),
 }
@@ -62,6 +64,7 @@ impl Reach {
     fn allows(&self, host: &str) -> bool {
         match &self.internet {
             Internet::Everywhere => true,
+            Internet::ForAChild => !hub_adult_sites::is_adult(host),
             Internet::Only(hosts) => hosts.iter().any(|known| known.eq_ignore_ascii_case(host)),
         }
     }
@@ -201,6 +204,9 @@ async fn connect(url: &Url, rules: &Mutex<Rules>) -> Result<TcpStream, String> {
         if !rules.refused.iter().any(|known| known == host) {
             rules.refused.push(host.into());
         }
+        if reach.internet == Internet::ForAChild {
+            return Err(format!("{ONLY_FOR_ADULTS}."));
+        }
         return Err(format!("Access to {host} isn't allowed on this page."));
     }
     let found = find_public(host, port).await.map_err(|_| format!("{host} can't be found on the internet."))?;
@@ -216,6 +222,15 @@ async fn refuse(mut browser: TcpStream, status: &str, why: &str) -> io::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_child_gets_to_no_website_for_adults() {
+        let url = "https://www.pornhub.com/".parse().unwrap();
+        let reach = Reach { internet: Internet::ForAChild, ..Reach::PUBLIC };
+        assert!(reach.allows("en.wikipedia.org"));
+        let refused = connect(&url, &Mutex::new(Rules { reach, refused: Vec::new() })).await.unwrap_err();
+        assert!(refused.starts_with(ONLY_FOR_ADULTS), "{refused}");
+    }
 
     #[tokio::test]
     async fn one_port_of_this_computer_is_not_all_of_it() {

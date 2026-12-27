@@ -64,7 +64,7 @@ impl Calendars {
     }
 
     async fn look_around(&self, home: hub_home::Home, audience: Audience) -> Result<()> {
-        let store = Store::open(home, audience).await?;
+        let store = Store::new(home, audience);
         for (calendar, address, seen) in store.to_look_at().await? {
             let looked = self.look(&address, &seen).await;
             let problem = looked.as_ref().err().map(ToString::to_string);

@@ -186,6 +186,19 @@ pub async fn with_friends(
     Ok(())
 }
 
+/// Somebody from the home next door writes to a child, who can't read it before a parent allows it. Returns who it is.
+pub async fn with_a_child(nils: &Session, child: &Session, data: &Path) -> anyhow::Result<Address> {
+    let nils = &Phone::of(nils, data).await?;
+    let child = &Phone::of(child, data).await?;
+    let knows = |view: &View| view.contacts.iter().any(|c| c.address == child.address() && c.identity.is_some());
+    nils.sees(knows).await?;
+    let chat = nils.chats.start(ChatKind::Direct, "", "", &[child.address()], false)?;
+    nils.say(chat, "Hi Emma! Ida has her recital on Friday at 18:00. Would you like to come?").await?;
+    child.sees(|view| view.chat(chat).is_some_and(|chat| chat.locked.is_some())).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    Ok(nils.address())
+}
+
 /// Both homes have their assistant in this chat, and these take turns.
 async fn at_the_cabin(bob: &Phone, kari: &Phone, nils: &Phone) -> anyhow::Result<()> {
     let friends = [kari.address(), nils.address()];

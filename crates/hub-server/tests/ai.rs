@@ -21,7 +21,7 @@ use common::{
     friends::{self, Friends, friends},
     owner, owner_of,
     program::Program,
-    refusal, set_field,
+    refusal, set_field, stands_in,
 };
 use data_encoding::BASE64;
 use futures::{Stream, StreamExt};
@@ -107,7 +107,8 @@ type Script = dyn Fn(&Seen) -> Say + Send + Sync;
 /// Stand in the questions whether others may see something. The one whether somebody has asked for it comes if it is private,
 /// or if the conversation knows what others may not know.
 const HAVE_ASKED: &str = "\n\nHave they asked for this?";
-const IS_PRIVATE: &str = "\n\nIs something in it that whoever said it, or someone else at home, would rather tell themselves";
+const IS_PRIVATE: &str =
+    "\n\nIs something in it that whoever said it, or someone else at home, would rather tell themselves";
 
 /// A request as the model sees it.
 struct Seen(Value);
@@ -542,10 +543,7 @@ async fn it_builds_something_for_the_family_and_everything_is_shown_live() {
     assert!(!results[0].1 && results[0].0.contains("2 l"), "{results:?}");
     until(&ai, id, "a title", |details| details.conversation.title == "A fitting title").await;
 
-    let mut home = hub.home().await;
-    let milk: String =
-        sqlx::query_scalar("select name from entities join groceries using (id)").fetch_one(&mut home).await.unwrap();
-    assert_eq!(milk, "Milk");
+    assert_eq!(hub.finds::<String>(None, "select name from entities join groceries using (id)").await, "Milk");
 
     // The next conversation knows about the new table as soon as it is about data.
     let id = new_chat(&ai).await;
@@ -562,8 +560,7 @@ async fn it_builds_something_for_the_family_and_everything_is_shown_live() {
     let private = private.and_then(|rest| rest.lines().next()).unwrap_or_default();
     assert!(private.contains("groceries"), "{private}");
     assert!(!["entities", "events", "people"].iter().any(|table| private.contains(table)), "{private}");
-    // Such as the ones for their letters.
-    assert!(private.contains("It also has others."), "{private}");
+    assert!(private.contains("It has no others."), "{private}");
     assert!(seen.all().contains("The AI") || seen.all().contains("Emil Müller"));
     hub.running.stop().await.unwrap();
 }
@@ -911,7 +908,7 @@ async fn every_step_happens_once(trouble: impl AsyncFnOnce(&mut Program, &Sessio
         let last = answers(&details).last().cloned().unwrap_or_default();
         assert_eq!(last, format!("Job {job} is done."), "{details:#?}");
     }
-    let mut home = common::connect(&common::ai_role(hub.data()).database("home")).await;
+    let mut home = common::connect(&common::sees(hub.data(), Uuid::nil())).await;
     let done: Vec<String> = sqlx::query_scalar("select name from entities where kind = 'thing' order by name")
         .fetch_all(&mut home)
         .await
@@ -1761,10 +1758,7 @@ async fn it_suggests_something_that_nobody_asked_for() {
     let passport = "create table passports (id uuid primary key references entities, runs_out date, issued date);
         with p as (insert into entities (kind, name) values ('passport', 'Passport of Leo') returning id)
         insert into passports select id, current_date + 120, current_date - 3000 from p;";
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("{trip} {training} {passport}")))
-        .execute(&mut hub.home().await)
-        .await
-        .unwrap();
+    hub.assists(None, &format!("{trip} {training} {passport}")).await;
 
     let open = async || {
         for _ in 0..200 {
@@ -2314,7 +2308,7 @@ async fn it_does_by_itself_only_what_can_be_undone() {
     assert!(!done.is_shared && done.report.as_ref().is_some_and(|report| report.can_undo), "{done:#?}");
     assert_eq!(done.report.unwrap().did, ["Adding the bags"]);
     assert!(!has(&mut home, "Bags for the plastic waste").await && !has(&mut home, "Somebody new").await);
-    let mut hers = common::database(&hub, "private", anna.me().await.unwrap().user_id).await;
+    let mut hers = hub.private(anna.me().await.unwrap().user_id).await;
     assert!(has(&mut hers, "Presents").await);
     assert!(ai.ideas().await.unwrap().ideas.iter().all(|idea| idea.is_shared), "Emil does not hear of it");
     assert!(ai.undo_idea(done.id).await.is_err(), "and cannot undo it");
@@ -4504,10 +4498,10 @@ async fn the_wiki_of_a_group_has_a_keeper_of_its_own() {
     let group = emil.choose_people(Some("Garden".into()), vec![rose]).await.unwrap().id;
     emil.add_wiki_memo(&memo(Audience::Circle(group), "The okapi eats the roses")).await.unwrap();
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert_ne!(stands_in(&hub, "okapi").await, Vec::<String>::new());
+    assert_ne!(stands_in(hub.folder.path(), "okapi").await, Vec::<String>::new());
     emil.change_circle(group, "Garden".into(), vec![rose]).await.unwrap();
     emil.remove_person(rose).await.unwrap();
-    assert_eq!(stands_in(&hub, "okapi").await, Vec::<String>::new());
+    assert_eq!(stands_in(hub.folder.path(), "okapi").await, Vec::<String>::new());
     hub.running.stop().await.unwrap();
 }
 
@@ -10253,48 +10247,6 @@ async fn it_does_with_a_mailbox_only_what_its_owner_allows() {
     assert!(seen.contains("I bring rhubarb") && !seen.contains("More rhubarb") && !seen.contains("Raise"));
 }
 
-/// Every place in the hub where a word stands: tables as `database.table`, and files that are not a database.
-async fn stands_in(hub: &TestHub, word: &str) -> Vec<String> {
-    let data = hub.folder.path();
-    let password = std::fs::read_to_string(data.join("secrets/database-admin")).unwrap();
-    let admin = common::ai_role(data).username("hub_admin").password(&password);
-    let mut there = vec![];
-    let all: Vec<String> =
-        sqlx::query_scalar("select datname from pg_database where datallowconn and not datistemplate")
-            .fetch_all(&mut common::connect(&admin.clone().database("postgres")).await)
-            .await
-            .unwrap();
-    for database in all {
-        let mut connection = common::connect(&admin.clone().database(&database)).await;
-        let tables: Vec<String> = sqlx::query_scalar(
-            "select format('%I.%I', nspname, relname) from pg_class c join pg_namespace n on n.oid = relnamespace
-             where relkind in ('r', 'm') and nspname not in ('pg_catalog', 'information_schema', 'pg_toast')",
-        )
-        .fetch_all(&mut connection)
-        .await
-        .unwrap();
-        for table in tables {
-            let hex: String = word.bytes().map(|byte| format!("{byte:02x}")).collect();
-            let look = format!("select exists (select from {table} t where t::text ~* '{word}|{hex}')");
-            if sqlx::query_scalar(sqlx::AssertSqlSafe(look)).fetch_one(&mut connection).await.unwrap() {
-                there.push(format!("{database}.{table}"));
-            }
-        }
-    }
-    let mut folders = vec![data.to_owned()];
-    while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                folders.extend((entry.file_name() != "postgres").then_some(path));
-            } else if std::fs::read(&path).unwrap_or_default().windows(word.len()).any(|part| part == word.as_bytes()) {
-                there.push(path.strip_prefix(data).unwrap().display().to_string());
-            }
-        }
-    }
-    there
-}
-
 /// What Emil and Anna share, their assistants know, and nobody else's does. They may write there what they found there, and
 /// ask before anybody else sees it.
 /// What comes of a tool in this conversation, or the question that somebody has to answer first. They say no.
@@ -10880,6 +10832,10 @@ async fn a_model_that_agrees_to_anything_shares_nothing() {
     let title = "Tested if “Fake” can tell what someone wants to share";
     let tested = activity.iter().find(|item| item.title == title).unwrap_or_else(|| panic!("{activity:#?}"));
     assert_eq!(tested.state, Happened::Failed);
+    // It is on the page with the models, too.
+    let too_small_for =
+        async || emil.ai().uses().await.unwrap().too_small_for.into_values().flatten().collect::<Vec<_>>();
+    assert_eq!(too_small_for().await, ["what someone wants to share"]);
 
     // Another one gets its own chance.
     *model.is_too_small.lock() = false;
@@ -10891,6 +10847,7 @@ async fn a_model_that_agrees_to_anything_shares_nothing() {
         next(&emil, chat, "save_field", size.clone()).await.unwrap();
         assert_eq!(trials(), 1 + 9);
     }
+    assert_eq!(too_small_for().await, [""; 0]);
     hub.running.stop().await.unwrap();
 }
 
@@ -11007,7 +10964,7 @@ async fn a_surprise_stays_with_those_who_share_it() {
     tokio::time::sleep(Duration::from_secs(3)).await;
     let user = async |session: &Session| session.me().await.unwrap().user_id;
     let known = [group.id, user(&emil).await, user(&anna).await].map(|id| id.simple().to_string()[18..].to_owned());
-    let mut others = stands_in(&hub, WORD).await;
+    let mut others = stands_in(hub.folder.path(), WORD).await;
     others.retain(|place| !known.iter().any(|id| place.contains(id)));
     assert_eq!(others, Vec::<String>::new());
     let find = Find { text: WORD.into(), most: 10, ..Find::default() };
@@ -11224,7 +11181,7 @@ async fn what_somebody_does_for_work_stays_their_own() {
     // Files know what is written in each of them, and answer only whoever may see it.
     let emils = emil.me().await.unwrap().user_id.simple().to_string();
     for word in [CUSTOMER, PLAN] {
-        let mut others = stands_in(&hub, word).await;
+        let mut others = stands_in(hub.folder.path(), word).await;
         others.retain(|place| !place.contains(&emils[18..]) && place != "files.public.text_parts");
         assert_eq!(others, Vec::<String>::new(), "{word}");
         let find = Find { text: word.into(), most: 10, ..Find::default() };
@@ -11349,7 +11306,7 @@ async fn a_word_from_an_email_reaches_nobody_else() {
     tokio::time::sleep(Duration::from_secs(3)).await;
     let emils = emil.me().await.unwrap().user_id.simple().to_string();
     let (his, others): (Vec<_>, Vec<_>) =
-        stands_in(&hub, WORD).await.into_iter().partition(|place| place.contains(&emils[18..]));
+        stands_in(hub.folder.path(), WORD).await.into_iter().partition(|place| place.contains(&emils[18..]));
     assert!(his.iter().any(|place| place.contains("mail")), "{his:?}");
     assert_eq!(others, Vec::<String>::new());
     let find = Find { text: WORD.into(), most: 10, ..Find::default() };

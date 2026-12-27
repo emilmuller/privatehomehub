@@ -235,7 +235,9 @@ impl Messages {
         .bind(me.address.account)
         .fetch_all(&self.0.pool)
         .await?;
-        Ok(chats.into_iter().map(|(chat, keeper)| (chat, hub_key(keeper))).collect())
+        let locked = self.locked(me.address, None).await?;
+        let open = chats.into_iter().filter(|(chat, _)| !locked.contains(chat));
+        Ok(open.map(|(chat, keeper)| (chat, hub_key(keeper))).collect())
     }
 
     async fn going_here(&self) -> Vec<GoingCall> {

@@ -16,6 +16,7 @@ croner.workspace = true
 data-encoding.workspace = true
 futures.workspace = true
 hub-accounts.workspace = true
+hub-adult-sites.workspace = true
 hub-ai.workspace = true
 hub-atlas.workspace = true
 hub-attachments.workspace = true

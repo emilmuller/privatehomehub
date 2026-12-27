@@ -1,5 +1,5 @@
-//! What belongs to events without being in their databases, because it can be for other people than they are: the contacts
-//! who come, and what is attached.
+//! What belongs to events and can be for other people than they are, so it is not kept with them: the contacts who come,
+//! and what is attached.
 
 use std::collections::HashMap;
 

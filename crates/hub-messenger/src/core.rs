@@ -61,6 +61,9 @@ pub struct ChatRow {
     leaving: Vec<Address>,
     /// Not on the hub yet.
     pub start: Option<NewChat>,
+    /// The hub does not take [`start`](Self::start) before there is permission for it.
+    #[serde(default)]
+    needs_permission: bool,
     /// With this letter the device came in, and it may not have arrived yet.
     pub joining: Option<NewLetter>,
     /// This change is waiting for the hub to accept it.
@@ -163,6 +166,19 @@ pub struct Core {
     stale: HashSet<Uuid>,
     /// Photos of this person that do not stand for a chat any more, with those chats. The hub does not need to keep them.
     pub replaced: Vec<(Uuid, Uuid)>,
+}
+
+impl ChatRow {
+    /// Those outside the home, if this person needs permission to be in a chat with them. The hub may know of somebody
+    /// who has come in since.
+    pub fn locked_for(&self, me: Address) -> Option<Vec<Address>> {
+        let all: Vec<Address> = match &self.hub {
+            Some(hub) if hub.is_locked => hub.members.iter().map(|member| member.address).collect(),
+            None if self.needs_permission => self.state.addresses(),
+            _ => return None,
+        };
+        Some(all.into_iter().filter(|who| who.home != me.home).collect())
+    }
 }
 
 impl Core {
@@ -565,6 +581,7 @@ impl Core {
                 gone: false,
                 leaving: Vec::new(),
                 start: None,
+                needs_permission: false,
                 joining: None,
                 changing: None,
                 refused: None,
@@ -824,7 +841,17 @@ impl Core {
     }
 
     pub fn started(&mut self, chat: Uuid) -> Result<(), Error> {
-        self.row_mut(chat)?.start = None;
+        let row = self.row_mut(chat)?;
+        (row.start, row.needs_permission) = (None, false);
+        self.save(&[chat], |_| Ok(()))
+    }
+
+    /// The hub did not take a new chat, and maybe because this person needs permission for it.
+    pub fn not_started(&mut self, chat: Uuid, needs_permission: bool) -> Result<(), Error> {
+        let row = self.row_mut(chat)?;
+        if std::mem::replace(&mut row.needs_permission, needs_permission) == needs_permission {
+            return Ok(());
+        }
         self.save(&[chat], |_| Ok(()))
     }
 
@@ -1272,6 +1299,7 @@ impl Core {
             gone: false,
             leaving: Vec::new(),
             start: Some(NewChat { id, keeper, seed: seed.into(), change }),
+            needs_permission: false,
             joining: None,
             changing: None,
             refused: None,

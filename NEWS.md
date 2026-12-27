@@ -4,6 +4,12 @@ Release notes that the app shows for a new version, newest first. Every version 
 
 ## 0.5.0
 
+- Create a recovery code under “Sign-in and security”, and print it or write it down. If you forget your password or lose your devices, choose “Forgot your password?” when you sign in, and enter the code to choose a new password. Everything in your account is still there, also your messages.
+- Recovery contacts: choose someone at home who can create a recovery code for you if you're locked out. It works after a waiting time that you choose. Until then, you're notified on all your devices and can deny it. They can't see anything that's private to you.
+- To create a passkey or choose an emergency contact, you confirm that it's you first, unless you've just signed in. Someone who finds your computer unlocked can't give themselves a way into your account.
+- Nobody else can reset the password of an adult anymore, not even on the hub's computer. If the owner forgets theirs, `homehub-server recover` creates a code that works after three days, and all of the owner's devices are notified. Parents can still reset the password of a child account.
+- Permissions for child accounts: you're asked before a child chats with people outside your home, shares something with them, connects an account, or lets the assistant order something or unlock a door. You allow or deny it in the notification, and on the child's page you choose what's always allowed. The child sees the same page.
+- The assistant opens no adult websites for a child. If it thinks that a child is in danger, it alerts the people who manage the account. The alert says why, and what the child wrote stays private.
 - Search finds pages, settings and buttons by what you call them, not only by their names. Type “bigger text”, “log out” or “stolen laptop”, in English or Norwegian. A typo in a long word is fine. If you put it another way, such as “nobody can hear me”, your hub works out what you mean. Search in Settings does the same.
 - Send a link to an album, a folder or a file to someone without an account: choose “Share” and then “Create link”. They view and download it in a browser, on any phone or computer. Everything is encrypted on its way, and locations of photos aren't shared. You choose when the link expires and can turn it off at any time. Privacy in Settings lists all links and how often they were opened. Your home needs a web address for this.
 - Search finds messages along with everything else, and has a filter for them. Click one to open the chat at that message. Search in Messages does the same. If you type someone's name, that person comes first. “Mum's birthday” works too, once you've added what someone is to you under “Add relation” on their page.
@@ -81,6 +87,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - One page for your computers: Settings > Computers shows which ones the assistant can work on, which folders it uses there, and what is running. Share a computer with a group or everyone at home, and each person's assistant gets a separate space there. Nobody can get to your files.
 - Fields for anything: add an allergy, a shoe size or a paint color to a person, an organization, an event, a place or a page, or let the assistant do it. Each field shows who can see it.
 - The assistant reads long documents about your home, such as an inspection report, from the first page to the last and adds what matters to the wiki. To add any other file, choose “Add to wiki” in its menu.
+- Restore points are created immediately and take up almost no space.
 - Tables in the wiki list each table once. The rows show who can see them, and “Show all tables” adds the ones that the hub uses itself.
 - Sources in the wiki open where the information is: a memory, a version of a page, or the right page of a PDF.
 - Change your password in Settings > Sign-in and security. If you forgot it, confirm with a passkey instead. The app offers to create one when you create your account.

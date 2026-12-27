@@ -1,6 +1,7 @@
 use hub_messages::{Messages, MessagesError, Sender};
 use hub_messenger::{Post, PostError};
 use hub_protocol::{Circle, chats::*};
+use hub_vault::VaultError;
 use uuid::Uuid;
 
 /// The way to the post office for somebody who lives in the same house.
@@ -14,6 +15,7 @@ fn problem(error: MessagesError) -> PostError {
         MessagesError::NotFound => PostError::NotFound,
         MessagesError::Conflict => PostError::Conflict,
         MessagesError::Away => PostError::Away,
+        MessagesError::Vault(VaultError::NeedsPermission | VaultError::NoPermission) => PostError::Locked,
         MessagesError::BadRequest(why) => PostError::Refused(why.into()),
         other => PostError::Unreachable(other.to_string()),
     }

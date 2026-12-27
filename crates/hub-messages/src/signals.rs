@@ -30,7 +30,8 @@ impl Messages {
             .bind(me.address.account)
             .fetch_all(&self.0.pool)
             .await?;
-        let chats: HashSet<Uuid> = chats.into_iter().collect();
+        let locked = self.locked(me.address, None).await?;
+        let chats: HashSet<Uuid> = chats.into_iter().filter(|chat| !locked.contains(chat)).collect();
         let kept = self.0.signals.lock();
         let is_news = |signal: &&SealedSignal| {
             let is_mine = (signal.address, signal.device) == (me.address, me.device);

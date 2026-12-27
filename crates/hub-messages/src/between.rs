@@ -96,6 +96,23 @@ struct Findable {
     identity: PublicIdentity,
 }
 
+/// Everybody who can be written to from another home, as its answer has it.
+#[derive(Serialize)]
+struct People {
+    #[serde(flatten)]
+    people: List<Findable>,
+    assistant: Option<Uuid>,
+}
+
+/// What it says next to them.
+#[derive(Deserialize)]
+struct NextToPeople {
+    /// The account of the assistant of that home, by which others in a chat know that it is nobody. A hub that says
+    /// nothing has none, or is an older one.
+    #[serde(default)]
+    assistant: Option<Uuid>,
+}
+
 /// How far somebody has read.
 #[derive(Serialize, Deserialize)]
 struct ReadTo {
@@ -316,11 +333,29 @@ impl Messages {
     }
 
     /// Learns the keys of those who can be written to.
-    async fn meet_people(&self, home: Uuid) -> Result<()> {
+    pub(crate) async fn meet_people(&self, home: Uuid) -> Result<()> {
         let found: Vec<Findable> = self.0.homes.list(home, "/chats/people", MOST_PEOPLE).await?;
+        let NextToPeople { assistant } = self.0.homes.get(home, "/chats/people").await?;
         let Some(FromHome { key, .. }) = self.connected(home) else { return Ok(()) };
         let accounts: Vec<Uuid> = found.iter().map(|one| one.account).collect();
         let mut tx = self.0.pool.begin().await?;
+        // Nobody who can be written to is an assistant.
+        match assistant.filter(|assistant| !accounts.contains(assistant)) {
+            Some(assistant) => {
+                sqlx::query(
+                    "insert into assistants (home, account) values ($1, $2)
+                     on conflict (home) do update set account = excluded.account",
+                )
+                .bind(&key.0[..])
+                .bind(assistant)
+                .execute(&mut *tx)
+                .await?
+            }
+            None => {
+                let none = sqlx::query("delete from assistants where home = $1").bind(&key.0[..]);
+                none.execute(&mut *tx).await?
+            }
+        };
         let mut changed = sqlx::query("delete from identities where home = $1 and account <> all($2)")
             .bind(&key.0[..])
             .bind(&accounts)
@@ -368,6 +403,7 @@ impl Messages {
             hold(&mut tx, &ended).await?;
             sqlx::query("delete from chats where keeper <> all($1)").bind(&known).execute(&mut *tx).await?;
             sqlx::query("delete from identities where home <> all($1)").bind(&known).execute(&mut *tx).await?;
+            sqlx::query("delete from assistants where home <> all($1)").bind(&known).execute(&mut *tx).await?;
             let lonely: Vec<Uuid> = sqlx::query_scalar(
                 "with gone as (
                      delete from members m using chats c
@@ -651,6 +687,9 @@ impl Messages {
         self.note_files(&mut tx, chat, &state.files).await?;
         let after = members_of(&mut tx, chat).await?;
         tx.commit().await?;
+        if after.iter().any(|who| !before.contains(who)) {
+            self.ask_for_children(chat).await?;
+        }
         self.tell_people(before.into_iter().chain(after));
         if !state.files.is_empty() {
             self.0.between.files.notify_one();
@@ -945,6 +984,12 @@ impl Messages {
         Ok(found.collect())
     }
 
+    /// The account of the assistant of this home.
+    async fn assistant(&self) -> Result<Option<Uuid>> {
+        let assistant = sqlx::query_scalar("select account from identities where is_ai and home = $1");
+        Ok(assistant.bind(&self.0.key.0[..]).fetch_optional(&self.0.pool).await?)
+    }
+
     // Files
 
     /// Where to ask for a file that is not here: the keeper, and if this is the keeper, the home that sent it.
@@ -1028,8 +1073,9 @@ async fn visited(State(messages): State<Messages>, home: FromHome) -> Answer<Jso
     Ok(Json(chats.map(|(chat, version)| Visited { chat, version }).collect()))
 }
 
-async fn findable(State(messages): State<Messages>, home: FromHome) -> Answer<Json<List<Findable>>> {
-    Ok(Json(List::whole(messages.findable(&home).await?)))
+async fn findable(State(messages): State<Messages>, home: FromHome) -> Answer<Json<People>> {
+    let people = List::whole(messages.findable(&home).await?);
+    Ok(Json(People { people, assistant: messages.assistant().await? }))
 }
 
 async fn start(

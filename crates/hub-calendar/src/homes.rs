@@ -242,7 +242,7 @@ impl Calendars {
 
     /// Makes the calendars here the ones that other homes share.
     async fn learn_shared(&self) -> Result<()> {
-        let store = Store::open(self.family.clone(), Audience::Home).await?;
+        let store = Store::new(self.family.clone(), Audience::Home);
         let mut got = self.homes.got(CALENDARS).await?;
         got.retain(|got| !got.hidden);
         let there = store.calendars().await?;

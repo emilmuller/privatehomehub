@@ -297,7 +297,7 @@ async fn planner(work: &Work) -> Result<(Planner, TimeZone), Failure> {
     let account = &work.account;
     let own = in_reach(account, if work.is_outside { Audience::Home } else { Audience::Private }).await?;
     let zone = clock::zone(&account.time_zone().await?);
-    Ok((Planner::new(account.home.home.clone(), own, account.hub.linked.clone()).await?, zone))
+    Ok((Planner::new(account.home.home.clone(), own, account.hub.linked.clone()), zone))
 }
 
 /// Who adds something, if it is a person.

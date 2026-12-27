@@ -1,9 +1,9 @@
 //! Whom people know besides those at home, and how to reach all of them.
 //!
-//! Everybody is a person, wherever they live, or an organization such as a school. They are entities in the database of
-//! those who can see them, so the AI, the search and the wiki know them like anything else there, and know nothing of those
-//! that are for somebody else. Whoever adds one is the only one who can see it, until they share it. Then it moves into the
-//! database of those others. What somebody has written about them only for themselves stays with whoever wrote it.
+//! Everybody is a person, wherever they live, or an organization such as a school. They are entities, so the AI, the search
+//! and the wiki know them like anything else that somebody can see, and know nothing of those that are for somebody else.
+//! Whoever adds one is the only one who can see it, until they share it. What somebody has written about them only for
+//! themselves stays with whoever wrote it.
 //!
 //! Everyone sees the people at home. Whoever [moves in](Contacts::move_in) stays the same person. In here, a contact is
 //! whoever is not one of them.
@@ -11,7 +11,6 @@
 mod cards;
 mod found;
 pub mod names;
-mod noticing;
 mod pictures;
 mod routes;
 mod sharing;
@@ -23,7 +22,7 @@ use std::{
     sync::Arc,
 };
 
-use hub_home::{Asking, Home, HomeError, Journal, Moving, PrivateHomes, Someone, may_move, move_between, why_stays};
+use hub_home::{Asking, Home, HomeError, Journal, Moving, PrivateHomes, may_move, move_between, why_stays};
 use hub_homes::{Homes, HomesError};
 use hub_internet::Internet;
 use hub_live::{Live, To};
@@ -97,9 +96,9 @@ pub struct Setup {
     pub journal: Journal,
 }
 
-/// Brings a database up to date. Whoever opens one does this before the AI can use it.
-pub async fn furnish(home: Home) -> Result<()> {
-    store::furnish(&home).await
+/// Puts the tables into the hub's database.
+pub async fn furnish(home: &Home) -> Result<()> {
+    store::furnish(home).await
 }
 
 /// Every one that somebody may see has their own in it.
@@ -217,14 +216,14 @@ impl Contacts {
             Some(owner) => self.private.open(owner).await?.home,
             None => self.family.clone(),
         };
-        Store::open(home, audience).await
+        Ok(Store::new(home, audience))
     }
 
     /// Every one that somebody may see, the family's first.
     async fn stores(&self, me: Asking) -> Result<Vec<Store>> {
-        let mut all = vec![Store::open(self.family.clone(), Audience::Home).await?];
+        let mut all = vec![Store::new(self.family.clone(), Audience::Home)];
         for (audience, own) in self.private.reach(me.user, me.person).await? {
-            all.push(Store::open(own.home, audience).await?);
+            all.push(Store::new(own.home, audience));
         }
         Ok(all)
     }
@@ -315,7 +314,7 @@ impl Contacts {
                 None => return Ok(Vec::new()),
             },
         };
-        let contacts = Store::open(home, Audience::Home).await?.contacts(None).await?;
+        let contacts = Store::new(home, Audience::Home).contacts(None).await?;
         Ok(contacts.into_iter().map(|contact| (contact.id, contact.name)).collect())
     }
 
@@ -332,10 +331,6 @@ impl Contacts {
         if let Some(before) = before {
             if before.is != contact.is {
                 self.ties.turned(id).await?;
-            }
-            if (before.is, &before.name) != (contact.is, &contact.name) {
-                let now = Someone { id, name: contact.name, is: contact.is, at_home: false };
-                self.private.follow(&[now]).await?;
             }
         }
         self.tell(me, contact.audience);
@@ -363,7 +358,7 @@ impl Contacts {
         }
         may_move(self.private.circles(), adder(&contact, me), me.person, from.audience(), audience)?;
         let to = self.store(me, audience).await?;
-        // What it is linked with stays where it is, and a link cannot lead there from another database.
+        // What it is linked with stays where it is, and a link cannot lead there from what others see.
         for thing in from.attends(id).await? {
             self.ties.change(thing, &[id], &[], me.person).await?;
         }
@@ -373,7 +368,7 @@ impl Contacts {
             rows.push((if contact.is.is_person() { "people" } else { "organizations" }, "id", id));
         }
         let moving = Moving { rows, alone, ..Moving::default() };
-        move_between(from.home(), to.home(), &self.family, &moving).await?;
+        move_between(from.home(), to.home(), &moving).await?;
         self.tell(me, from.audience());
         self.tell(me, audience);
         Ok(())
@@ -393,7 +388,6 @@ impl Contacts {
         };
         self.show_to(me, id, Audience::Home).await?;
         self.family.set_at_home(id, true).await?;
-        self.private.follow(&[Someone::at_home(id, contact.name.as_str())]).await?;
         self.tell(me, Audience::Home);
         self.ties.forget_pictures(&[id]).await?;
         Ok(MovedIn { person: Person { id, name: contact.name }, picture, comes_to: self.ties.take(id).await? })
@@ -404,8 +398,6 @@ impl Contacts {
         if !self.family.set_at_home(person.id, false).await? {
             return Err(ContactsError::NotFound);
         }
-        let now = Someone { at_home: false, ..Someone::at_home(person.id, person.name.as_str()) };
-        self.private.follow(&[now]).await?;
         self.live.tell(To::Everyone, CONTACTS);
         Ok(())
     }
@@ -466,7 +458,7 @@ impl Contacts {
 
     /// Whoever calls this has made sure that `person` may be changed.
     pub async fn save_person(&self, person: Uuid, ways: Ways) -> Result<()> {
-        let family = Store::open(self.family.clone(), Audience::Home).await?;
+        let family = Store::new(self.family.clone(), Audience::Home);
         if family.save_person(&PersonWays { person, ways: ways.clean() }).await? {
             Ok(())
         } else {
@@ -556,9 +548,9 @@ impl Contacts {
                 let one = everybody.all.iter().find(|one| one.id == *id).ok_or(ContactsError::NotFound)?;
                 Some(match one.audience == Audience::Private && !one.lives_here {
                     // Then only what they are to the person is new.
-                    _ if everybody.addresses(*id).contains(&address) => Whose::Known(one.someone()),
+                    _ if everybody.addresses(*id).contains(&address) => Whose::Known(*id),
                     true => Whose::Own(*id),
-                    false => Whose::Shared(one.someone()),
+                    false => Whose::Shared(*id),
                 })
             }
         };
@@ -579,7 +571,7 @@ impl Contacts {
         let everybody = self.everybody(me).await?;
         let one = everybody.all.iter().find(|one| one.id == id).ok_or(ContactsError::NotFound)?;
         let relation = relation(said.relation.as_deref().unwrap_or_default());
-        self.store(me, Audience::Private).await?.relate(&one.someone(), &relation).await?;
+        self.store(me, Audience::Private).await?.relate(one.id, &relation).await?;
         Ok(Some(Known { id, name: one.name.clone(), relation, lives_here: one.lives_here }))
     }
 

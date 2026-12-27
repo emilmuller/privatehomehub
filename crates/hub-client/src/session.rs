@@ -14,8 +14,10 @@ use hub_protocol::{
     AllowWeather, Bytes, Carers, ChangePlace, ChangeRole, ChooseRelay, CodeFinish, CodeStart, CodeStarted, Device,
     FindPlaces, FromAnywhere, HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewDeviceName, NewHubName,
     NewInvite, NewPasswordFinish, NewPasswordStart, NewPasswordStarted, NewPerson, NewRelay, NewRestorePoint, Outside,
-    PasswordState, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown, ProblemCode, Proof,
-    RemoteAccess, RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
+    PasswordState, Person, PersonPicture, PersonSummary, PhotosThere, Place, PlaceShown, ProblemCode, RemoteAccess,
+    RestorePoint, Role, SavePlace, SavedPlace, ShowPlace, ShownIn, SignedIn, StartByItself, WallPhoto,
+    chats::Address,
+    children::{AnswerChild, ChildArea, ChildPermissions, ChildRule, SetChildRule},
     emergency::EMERGENCY_HEADER,
     weather::Forecast,
     web_address::{AddressFrom, ChooseAddress, WebAddressSetup},
@@ -171,6 +173,8 @@ pub enum ItIsMe {
     Password(String),
     /// Whatever asks them for one of their passkeys.
     Passkey(Arc<dyn Authenticator>),
+    /// For somebody who forgot their password. It is used up if they choose another one with it.
+    RecoveryCode(String),
 }
 
 impl Session {
@@ -428,13 +432,7 @@ impl Session {
     /// this device does. Browsers are signed out in any case.
     pub async fn change_password(&self, by: ItIsMe, new: &str, sign_out_others: bool) -> Result<(), Error> {
         // First, so that nobody waits for the rest if it is wrong.
-        let proof = match by {
-            ItIsMe::Password(old) => {
-                let line = &self.0.line;
-                Proof::Password(line.hub().prove_password(&self.0.username, &old, line.device_key()).await?)
-            }
-            ItIsMe::Passkey(keeper) => Proof::Passkey(self.show_passkey(keeper).await?),
-        };
+        let proof = self.proof(by).await?;
         let (registration, request) = Registration::start(new).map_err(|_| Error::Protocol)?;
         let request = NewPasswordStart { request: request.into() };
         let started: NewPasswordStarted = self.post("/auth/password/start", &request).await?;
@@ -446,7 +444,8 @@ impl Session {
             sign_out_others,
             is_strong: is_strong(new, &[self.username()]),
         };
-        self.send(Method::POST, "/auth/password/finish", |request| request.json(&finish)).await.map(drop)
+        let sent = self.send(Method::POST, "/auth/password/finish", |request| request.json(&finish)).await;
+        sent.map(drop).map_err(Error::about_code)
     }
 
     pub async fn devices(&self) -> Result<Vec<Device>, Error> {
@@ -562,6 +561,34 @@ impl Session {
     /// The account of a child is like any other from now on. Only for those who look after them.
     pub async fn hand_over(&self, person: Uuid) -> Result<(), Error> {
         self.send(Method::DELETE, &format!("/people/{person}/carers"), |request| request).await.map(drop)
+    }
+
+    /// What a child needs permission for, and what it has asked for. For the child and those who look after them.
+    pub async fn child_permissions(&self, person: Uuid) -> Result<ChildPermissions, Error> {
+        self.get(&format!("/people/{person}/permissions")).await
+    }
+
+    /// Only for those who look after them.
+    pub async fn set_child_rule(&self, person: Uuid, area: ChildArea, rule: ChildRule) -> Result<(), Error> {
+        let area = serde_json::to_value(area).map_err(|_| Error::Protocol)?;
+        let path = format!("/people/{person}/permissions/{}", area.as_str().unwrap_or_default());
+        self.send(Method::PUT, &path, |request| request.json(&SetChildRule { rule })).await.map(drop)
+    }
+
+    /// Allows or denies what a child has asked for, or changes the answer. Only for those who look after them.
+    pub async fn answer_child(&self, person: Uuid, request: Uuid, is_allowed: bool) -> Result<(), Error> {
+        let path = format!("/people/{person}/requests/{request}");
+        self.send(Method::POST, &path, |request| request.json(&AnswerChild { is_allowed })).await.map(drop)
+    }
+
+    /// A child doesn't want any more what it has asked for.
+    pub async fn withdraw_request(&self, person: Uuid, request: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/people/{person}/requests/{request}"), |request| request).await.map(drop)
+    }
+
+    /// A child asks for permission to chat with these people.
+    pub async fn ask_for_contacts(&self, people: &[Address]) -> Result<(), Error> {
+        self.send(Method::POST, "/chats/contacts/ask", |request| request.json(people)).await.map(drop)
     }
 
     /// Makes a link with which a child chooses a new password. Only for those who look after them.
