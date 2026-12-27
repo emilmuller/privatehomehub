@@ -1,3 +1,4 @@
 00:27:36 began on 10.0.26100.0
 01:27:03 built 8af86b8: 0
 01:27:20 the desktop
+01:41:40 did 10-build.sh: 0 after 855 s
