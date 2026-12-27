@@ -1,0 +1,16 @@
+SUCCESS: The process "homehub.exe" with PID 10384 has been terminated.
+SUCCESS: The process "homehub-test-home.exe" with PID 10976 has been terminated.
+SUCCESS: The process "postgres.exe" with PID 11028 has been terminated.
+SUCCESS: The process "postgres.exe" with PID 8980 has been terminated.
+SUCCESS: The process "postgres.exe" with PID 5096 has been terminated.
+SUCCESS: The process "postgres.exe" with PID 12000 has been terminated.
+SUCCESS: The process "postgres.exe" with PID 7308 has been terminated.
+SUCCESS: The process "postgres.exe" with PID 8516 has been terminated.
+ERROR: The process "postgres.exe" with PID 10080 could not be terminated.
+Reason: The operation attempted is not supported.
+SUCCESS: The process "postgres.exe" with PID 696 has been terminated.
+295b69cc9 Build the corrections on Windows
+ended with 0
+   Compiling hub-chat-ai v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-chat-ai)
+   Compiling hub-test-home v0.1.0 (D:\a\privatehomehub\privatehomehub\crates\hub-test-home)
+    Finished `dev` profile [unoptimized] target(s) in 8m 20s

@@ -18,3 +18,5 @@
 00:12:13 did 15-agents.ps1: 0
 00:14:08 did 16-claude.ps1: 0
 00:14:48 did 17-page.ps1: 0
+00:25:41 did 18-build.sh: 0
+00:27:06 did 19-again.ps1: 0
