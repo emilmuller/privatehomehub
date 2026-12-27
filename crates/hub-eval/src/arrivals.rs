@@ -207,7 +207,7 @@ async fn leaves_what_is_there_already(world: &mut World) -> anyhow::Result<()> {
     let title = "Shweta: flight NW 1422 to Oslo";
     event_at(emil, Audience::Private, title, "Booking QK7PZT", flight(back, (17, 10), (21, 15))).await?;
     let topic = turned_on(world).await?;
-    let words = "Did I send you this already? My flights to Lisbon.";
+    let words = "Here are my flights to Lisbon again.";
     world.deliver_with(SHWETA, "Fwd: Lisbon", words, Some(("itinerary-QK7PZT.pdf", &itinerary(there, back))));
     let all = handled(world, &topic, 1).await?;
     for (what, day) in [("adds no second way there", there), ("adds no second way back", back)] {

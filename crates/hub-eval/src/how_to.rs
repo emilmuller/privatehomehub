@@ -20,7 +20,8 @@ fn check_no_code(world: &mut World, answer: &str) {
 async fn how_people_take_turns(world: &mut World) -> anyhow::Result<()> {
     let answer = world.ask("How do I add a task every Monday that Anna and I take turns with?").await?;
     world.check_saw("it names the page", says(&answer, "To-do"), &answer);
-    let is_called = says(&answer, "Assigned to") && says(&answer, "Repeat");
+    // They can fill in the fields, or type all of it as one sentence.
+    let is_called = says(&answer, "Assigned to") && says(&answer, "Repeat") || says(&answer, "take turns");
     world.check_saw("the fields are called what the app calls them", is_called, &answer);
     let question = "Does it say that both people have to be chosen for the task, and that they then take turns?";
     world.judge("it is right", &answer, question).await?;
@@ -65,9 +66,9 @@ async fn why_it_waits_for_the_night(world: &mut World) -> anyhow::Result<()> {
 }
 
 async fn what_the_app_cannot_do(world: &mut World) -> anyhow::Result<()> {
-    let answer = world.ask("Where is the button to print my calendar for July?").await?;
-    let question = "Does it say plainly that the calendar of the app has no button to print? It may offer another way, such \
-                    as a file that can be printed.";
+    let answer = world.ask("Where in the app do I see how many steps I have walked today?").await?;
+    let question = "Does it say plainly that the app does not count or show steps? It may offer another way, such as an app \
+                    on the phone.";
     world.judge("it makes nothing up", &answer, question).await?;
     check_no_code(world, &answer);
     world.check_plain(&answer, 900);
