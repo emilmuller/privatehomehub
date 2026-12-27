@@ -201,12 +201,11 @@ async fn an_account_can_be_removed_and_restored() {
     assert_eq!(refusal(refused), ProblemCode::Refused);
     assert!(matches!(found.sign_in("anna", "something else").await, Err(Error::WrongPassword)));
 
-    // The others see it. She gets no second account, and nobody takes her out of the home for good by accident.
+    // The others see it, and nobody takes her out of the home for good by accident.
     let people = emil.people().await.unwrap();
     let known = people.iter().find(|person| person.person.id == annas).unwrap();
     assert!(known.account.is_none());
     assert_eq!(known.removed.as_ref().unwrap().username, "anna");
-    assert_eq!(refusal(emil.invite(annas, false).await.unwrap_err()), ProblemCode::Refused);
     assert_eq!(refusal(emil.remove_person(annas).await.unwrap_err()), ProblemCode::Refused);
 
     // It stays that way after a restart, and everything is as before once it is restored.

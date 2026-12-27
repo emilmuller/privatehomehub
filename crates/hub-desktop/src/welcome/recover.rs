@@ -209,7 +209,7 @@ fn other_ways(username: &str, cx: &Context<Welcome>) -> Div {
     let style = cx.style();
     let command = format!("homehub-server recover {username}");
     let command = div().text_code(&style).child(command).into_any_element();
-    let ways: [(_, _, Option<AnyElement>); 4] = [
+    let ways: [(_, _, Option<AnyElement>); 5] = [
         (
             "Another device where you're signed in",
             "Create a recovery code there under “Sign-in and security”. It works after 24 hours.",
@@ -225,6 +225,12 @@ fn other_ways(username: &str, cx: &Context<Welcome>) -> Div {
             "Your own hub",
             "If you're its owner, run this command on the hub's computer. The code works after 3 days.",
             Some(command),
+        ),
+        (
+            "A new account",
+            "If nothing else works, an administrator can create a new account for you. Your old private data stays \
+             locked.",
+            None,
         ),
     ];
     div().flex().flex_col().gap(px(14.)).children(ways.into_iter().enumerate().map(|(turn, (title, text, more))| {

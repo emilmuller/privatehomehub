@@ -374,18 +374,21 @@ async fn remove_account(
     Path(person): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     let user = app.vault.remove_account(&me, person).await?;
-    rest(&app, user);
+    rest(&app, person, user).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The hub does nothing more for an account that was removed.
-fn rest(app: &App, user: Uuid) {
+/// The hub does nothing more for an account that was removed, and nobody gets into the groups of this person with another
+/// one, unless somebody there says so.
+async fn rest(app: &App, person: Uuid, user: Uuid) -> Result<(), ApiError> {
     // Ends what their devices still listen to.
     app.live.tell(To::User(user), DEVICES);
     app.agents.let_go(user);
     app.mail.let_go(user);
     app.sources.set_resting(user, true);
     app.connectors.set_resting(user, true);
+    app.private_homes.circles().account_removed(person, user).await?;
+    Ok(())
 }
 
 async fn restore_account(
@@ -395,8 +398,9 @@ async fn restore_account(
 ) -> Result<StatusCode, ApiError> {
     let (user, replaced) = app.vault.restore_account(&me, person).await?;
     if let Some(replaced) = replaced {
-        rest(&app, replaced);
+        rest(&app, person, replaced).await?;
     }
+    app.private_homes.circles().account_restored(person, user).await?;
     app.mail.take_up(user).await;
     app.sources.set_resting(user, false);
     app.connectors.set_resting(user, false);
