@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, SharedString, Window, div, px};
 use hub_app::{Hit, half_written, keep_half_written, shown_in};
 use hub_calendar_ui::{Added, CALENDAR, ToAdd, fill_in, turn_to};
 use hub_ui::{ActiveStyle, Icon, StyledText};
@@ -119,15 +119,13 @@ impl Finder {
 }
 
 /// That it is saved, and where.
-pub(super) fn saved(words: SharedString, cx: &App) -> AnyElement {
+pub(super) fn saved(words: SharedString, cx: &App) -> Div {
     let style = cx.style();
     div()
         .flex()
         .flex_none()
         .items_center()
         .gap(px(10.))
-        .p(px(12.))
         .child(Icon::Check.size(px(18.)).text_color(style.colors.added_line))
         .child(div().text_body(&style).child(words))
-        .into_any_element()
 }

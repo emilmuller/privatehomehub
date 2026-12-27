@@ -52,7 +52,7 @@ pub struct SearchInput {
     /// Up to 200, usually 8.
     #[serde(default)]
     most: Option<u32>,
-    /// How many hits to skip.
+    /// Hits to skip.
     #[serde(default)]
     after: u32,
 }
