@@ -11,3 +11,4 @@
 12:22:17 did 20-build.sh: 0 after 583 s
 12:26:07 did 21-start.ps1: 0 after 228 s
 12:26:55 did 22-bob.ps1: 0 after 46 s
+12:27:54 did 23-emma.ps1: 0 after 55 s
