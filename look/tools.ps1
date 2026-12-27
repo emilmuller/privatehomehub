@@ -215,11 +215,19 @@ function Problems($log) { "--- warnings and errors of $log"; Get-Content "$env:R
 function Texts { ([regex]::Matches((Says), '"([^"]*)" at') | % { $_.Groups[1].Value } | Select-Object -Unique | Select-Object -First 150) -join ' | ' }
 
 # Checks what a page shows. The run fails if it does not come up in time, and says which one it was.
-function Fail($what) { "::error::$what"; $what | Add-Content "$env:LOOK_OUT\failed.txt" }
+# Nothing after it would work either, so the script ends there.
+function Fail($what) {
+  "::error::$what"; $what | Add-Content "$env:LOOK_OUT\failed.txt"; Shot "failed-$PID"
+  $windows = ([Win]::List() -split "`n" | ? { $_ -notmatch 'Shell_|Progman|WorkerW' } | % { $_.Trim() }) -join ' / '
+  $log = (Get-Content "$env:RUNNER_TEMP\app.txt", "$env:RUNNER_TEMP\app-errors.txt" -ErrorAction SilentlyContinue | ? { $_ -match 'ERROR|panicked' } | Select-Object -Last 4) -join ' / '
+  "::notice::$(Running). In front: $([Win]::GetForegroundWindow()). Windows: $windows. Log: $log"
+  exit 1
+}
 function Shows($words, $seconds = 15) {
   $until = (Get-Date).AddSeconds($seconds)
   while ((Get-Date) -lt $until) { if (Says $words | Select-String -SimpleMatch "`"") { "shows $words"; return }; Wait 0.5 }
-  Fail "does not show: $words. It shows: $((Texts).Substring(0, [Math]::Min(300, (Texts).Length)))"
+  $all = "$(Texts)"
+  Fail "does not show: $words. It shows: $($all.Substring(0, [Math]::Min(600, $all.Length)))"
 }
 function Lacks($words, $seconds = 15) {
   $until = (Get-Date).AddSeconds($seconds)
@@ -236,7 +244,8 @@ function App($data, $sign_in, $page) {
   Get-Process homehub -ErrorAction SilentlyContinue | Stop-Process -Force; Wait 2
   if ($sign_in) { $env:HOMEHUB_SIGN_IN = $sign_in } else { Remove-Item Env:HOMEHUB_SIGN_IN -ErrorAction SilentlyContinue }
   $env:HOMEHUB_APP_DATA = "$env:RUNNER_TEMP\$data"; $env:RUST_LOG = 'info'; $env:RUST_MIN_STACK = '8388608'
-  $start = @{ WindowStyle = 'Hidden'; FilePath = '.\programs\homehub.exe'; RedirectStandardOutput = "$env:RUNNER_TEMP\app.txt"; RedirectStandardError = "$env:RUNNER_TEMP\app-errors.txt" }
+  # Not hidden: Windows would then not show the first window that the app opens.
+  $start = @{ NoNewWindow = $true; FilePath = '.\programs\homehub.exe'; RedirectStandardOutput = "$env:RUNNER_TEMP\app.txt"; RedirectStandardError = "$env:RUNNER_TEMP\app-errors.txt" }
   if ($page) { $start.ArgumentList = "--open $page" }
   Start-Process @start; Wait 12; [Win]::Hide('CASCADIA_HOSTING_WINDOW_CLASS'); Wait 1
 }

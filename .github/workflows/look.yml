@@ -27,11 +27,11 @@ jobs:
       - run: .github/get-postgres.sh
 
       - name: Take the programs that an earlier run has built from the same code
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: programs
           # Another name builds them again.
-          key: recover-2
+          key: recover-3
 
       - name: Build the app and the test home
         if: hashFiles('programs/homehub.exe') == ''
@@ -40,6 +40,15 @@ jobs:
           mkdir -p programs
           cp target/debug/homehub.exe target/debug/homehub-test-home.exe programs/
           cp target/debug/*.dll programs/ || true
+          echo built=yes >> "$GITHUB_ENV"
+
+      # Right away, so that they are there for the next run also if this one fails.
+      - name: Keep the programs
+        if: env.built == 'yes'
+        uses: actions/cache/save@v5
+        with:
+          path: programs
+          key: recover-3
 
       - name: Look
         shell: powershell
