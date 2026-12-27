@@ -6,7 +6,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_protocol::{Audience, homes::CALENDARS};
+use hub_live::Changed;
+use hub_protocol::{
+    Audience,
+    accounts::ACCOUNTS,
+    homes::{CALENDARS, HOMES},
+};
 use parking_lot::Mutex;
 use tokio::{
     sync::{Notify, OwnedMutexGuard},
@@ -35,6 +40,9 @@ const ONCE_MORE: Duration = Duration::from_secs(1);
 
 /// Trying a wrong password again and again locks people out of their accounts.
 const LOCKED_OUT: Duration = Duration::from_secs(12 * 60 * 60);
+
+/// What can make a connected calendar differ from the other side, or connects another one.
+const CONCERNS: [&str; 4] = ["events", CALENDARS, ACCOUNTS, HOMES];
 
 /// How the last look at a calendar went.
 #[derive(Default)]
@@ -180,12 +188,17 @@ impl Calendars {
                 tracing::warn!("Connected calendars cannot be kept in line: {error}");
             }
             while working.try_join_next().is_some() {}
+            let changed = async {
+                loop {
+                    match news.next().await {
+                        Some(Changed::Topics(topics)) if !topics.iter().any(|topic| CONCERNS.contains(&&**topic)) => {}
+                        changed => return changed,
+                    }
+                }
+            };
             tokio::select! {
                 () = self.worker.0.something.notified() => {}
-                changed = news.next() => match changed {
-                    None => return,
-                    Some(_) => {}
-                },
+                changed = changed => if changed.is_none() { return },
                 () = tokio::time::sleep(FIRST_WAIT) => {}
             }
         }
