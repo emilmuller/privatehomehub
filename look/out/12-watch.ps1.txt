@@ -6,3 +6,7 @@
 381 looks, worst 0.32 s
 
 --- something without a program
+  0.04 field 1556-1732, 11 buttons, the one before it ends at 1251
+584 looks, worst 0.00 s
+
+--- another Explorer
