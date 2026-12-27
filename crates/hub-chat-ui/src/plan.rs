@@ -24,8 +24,10 @@ pub(crate) struct PlanView {
 }
 
 impl Page {
-    pub(crate) fn plan_now(&mut self, cx: &mut Context<Self>) -> Option<Div> {
-        let plan = self.shows()?.plan.clone()?;
+    /// The plan for as long as the assistant is at it. `is_awaited` is whether it waits for a helper or a program.
+    pub(crate) fn plan_now(&mut self, is_awaited: bool, cx: &mut Context<Self>) -> Option<Div> {
+        let shows = self.shows()?;
+        let plan = shows.plan.clone().filter(|_| shows.is_working || shows.asks || is_awaited)?;
         let style = cx.style();
         let c = &style.colors;
         let is_folded = self.plan.is_folded;

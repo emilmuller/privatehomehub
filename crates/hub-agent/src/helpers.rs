@@ -1,7 +1,8 @@
 //! Parts of the work that another AI does at the same time, in a conversation of its own.
 //!
 //! A helper thinks with the model and the effort of whoever it works for, unless that one decides otherwise. It starts out with
-//! nothing but its task, reports back when it is done, and can get more to do afterwards.
+//! nothing but its task, or with everything that the other one knows. It reports back when it is done, and can get more to do
+//! afterwards.
 
 use std::sync::Arc;
 
@@ -10,7 +11,7 @@ use hub_protocol::ai::{AiEffort, AiEvent, Helper};
 
 use crate::{
     account::Account,
-    books::{Books, NewHelper, NewLetter, Talk},
+    books::{Body, Books, NewHelper, NewLetter, Talk},
     settings::effort_of,
     show,
     standins::Candidate,
@@ -25,6 +26,8 @@ const MOST: i64 = 8;
 pub struct Order {
     pub title: String,
     pub task: String,
+    /// Whether it begins with the conversation as it is now, instead of only the task.
+    pub knows_all: bool,
     /// None if it works outside of the project of the conversation.
     pub project: Option<uuid::Uuid>,
     pub model: Option<String>,
@@ -75,7 +78,9 @@ pub async fn give(work: &Work, order: Order) -> Result<String, Failure> {
             let mine = line.first().ok_or_else(|| Failure("There is no model to work with".into()))?;
             let chosen = account.wishes_in(&work.talk.shown).await?.effort;
             let (model, effort) = brain(mine, chosen, &account.models(), &order)?;
-            let new = NewHelper { title, model: &model, effort, project: order.project, secrecy: &work.secrecy() };
+            let knows_until = if order.knows_all { last_known(work).await? } else { None };
+            let (project, secrecy) = (order.project, &work.secrecy());
+            let new = NewHelper { title, model: &model, effort, project, secrecy, knows_until };
             let helper = account.books.new_helper(parent, &new).await?;
             let with = match model == mine.choice.name {
                 true => String::new(),
@@ -103,6 +108,14 @@ pub async fn give(work: &Work, order: Order) -> Result<String, Failure> {
     }
     account.nudge(id);
     Ok(answer)
+}
+
+/// The last entry before the answer in which the AI asked for the helper. That one has calls without a result, and this is one
+/// of them.
+async fn last_known(work: &Work) -> sqlx::Result<Option<uuid::Uuid>> {
+    let path = work.account.books.path(work.talk.head).await?;
+    let asked = path.iter().rposition(|entry| matches!(entry.body, Body::Ai { .. }));
+    Ok(path[..asked.unwrap_or(path.len())].last().map(|entry| entry.id))
 }
 
 async fn busy(account: &Account) -> sqlx::Result<i64> {
@@ -152,6 +165,8 @@ const GUIDE: &str = "\
 A helper starts with its task and nothing else, so write down the goal, what is known already, ids and places, and what its \
 answer should contain. Only you read the answer. Check what matters in it yourself: open the file or the page instead of \
 trusting what is said about it.
+- With `knows_all` it begins with everything that you know here, and `task` only says what to do. It reads all of this \
+conversation for that, so use it where much of it matters.
 - Good parts don't wait for each other, and no two helpers change the same things.
 - When a helper should do more or correct something, use its title again. It still knows everything, so that is faster and \
 cheaper than a new one.
@@ -253,6 +268,7 @@ mod tests {
         Order {
             title: "One".into(),
             task: "Count".into(),
+            knows_all: false,
             project: None,
             model: model.map(Into::into),
             effort,

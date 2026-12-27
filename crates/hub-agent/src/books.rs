@@ -227,6 +227,8 @@ pub struct Talk {
     /// Something from outside is the reason for it, such as a mail, also if it only goes on with what such a conversation
     /// began. Then the AI may do less without a yes, see [`crate::tools`].
     pub from_outside: bool,
+    /// It is a helper that begins with everything of the conversation that it works for, until this entry of it.
+    pub knows_until: Option<Uuid>,
 }
 
 impl Talk {
@@ -256,6 +258,7 @@ impl Talk {
         Self {
             source: None,
             from_outside: false,
+            knows_until: None,
             shown,
             head: None,
             secrecy,
@@ -317,6 +320,7 @@ struct TalkRow {
     used: Vec<String>,
     source: Option<Json<Topic>>,
     from_outside: bool,
+    knows_until: Option<Uuid>,
 }
 
 impl From<TalkRow> for Talk {
@@ -365,6 +369,7 @@ impl From<TalkRow> for Talk {
             used: row.used,
             source: row.source.map(|source| source.0),
             from_outside: row.from_outside,
+            knows_until: row.knows_until,
         }
     }
 }
@@ -376,6 +381,8 @@ pub struct NewHelper<'a> {
     pub effort: AiEffort,
     pub project: Option<Uuid>,
     pub secrecy: &'a Secrecy,
+    /// See [`Talk::knows_until`].
+    pub knows_until: Option<Uuid>,
 }
 
 /// How much was done in a conversation.
@@ -923,8 +930,9 @@ impl Books {
     pub async fn new_helper(&self, parent: Uuid, new: &NewHelper<'_>) -> Result<Talk> {
         let id = sqlx::query_scalar(
             "insert into conversations
-                 (kind, parent_id, title, model, effort, project_id, private, groups, from_outside, mainly_on)
-             values ('helper', $1, $2, $3, $4, $5, $6, $7,
+                 (kind, parent_id, title, model, effort, project_id, private, groups, head_id, knows_until, from_outside,
+                     mainly_on)
+             values ('helper', $1, $2, $3, $4, $5, $6, $7, $8, $8,
                  exists (select from conversations where id = $1 and from_outside),
                  (select mainly_on from conversations where id = $1)) returning id",
         )
@@ -935,10 +943,24 @@ impl Books {
         .bind(new.project)
         .bind(!new.secrecy.is_open())
         .bind(new.secrecy.groups())
+        .bind(new.knows_until)
         .fetch_one(&self.pool)
         .await?;
         self.knows_from(id, parent).await?;
         self.talk(id).await?.ok_or(sqlx::Error::RowNotFound)
+    }
+
+    /// The conversation whose instructions and tools this one has. For a helper that knows everything from the beginning,
+    /// that is the one that it works for: the provider still remembers what both read then, for a part of the price.
+    pub async fn made_like(&self, talk: &Talk) -> Result<Talk> {
+        let mut like = talk.clone();
+        let Some(lead) = talk.shown.parent.filter(|_| talk.knows_until.is_some()) else { return Ok(like) };
+        if let Some(lead) = self.talk(lead).await? {
+            let Conversation { kind, parent, task, calls, .. } = lead.shown;
+            like.shown = Conversation { kind, parent, task, calls, ..like.shown };
+            (like.used, like.about, like.source) = (lead.used, lead.about, lead.source);
+        }
+        Ok(like)
     }
 
     /// The helper of this conversation that has this title, and works in the same project.
@@ -1040,21 +1062,22 @@ impl Books {
         path(&self.pool, head).await
     }
 
-    /// What leads to this entry after `known`, oldest first, without what is only between the hub and the AI. False with all
-    /// of it if `known` is no longer a part of the conversation.
-    pub async fn path_after(&self, head: Option<Uuid>, known: Option<Uuid>) -> Result<(bool, Vec<Entry>)> {
+    /// What happened in this conversation after `known`, oldest first, without what is only between the hub and the AI. False
+    /// with all of it if `known` is no longer a part of the conversation.
+    pub async fn path_after(&self, talk: &Talk, known: Option<Uuid>) -> Result<(bool, Vec<Entry>)> {
         let rows: Vec<(Uuid, SqlTimestamp, Option<Json<Body>>, Option<Uuid>)> = sqlx::query_as(
             "with recursive path as (
-                 select id, parent_id, 0 as depth from entries where id = $1
+                 select id, parent_id, 0 as depth from entries where id = $1 and id is distinct from $3
                  union all
                  select e.id, e.parent_id, p.depth + 1 from entries e join path p on e.id = p.parent_id
-                 where e.id is distinct from $2
+                 where e.id is distinct from $2 and e.id is distinct from $3
              )
              select id, e.created_at, case when e.kind in ('person', 'notice', 'ai', 'result') then e.body end, path.parent_id
              from path join entries e using (id) order by depth desc",
         )
-        .bind(head)
+        .bind(talk.head)
         .bind(known)
+        .bind(talk.knows_until)
         .fetch_all(&self.pool)
         .await?;
         let goes_on = rows.first().is_some_and(|(.., before)| *before == known);

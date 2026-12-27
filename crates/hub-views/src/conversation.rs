@@ -377,6 +377,8 @@ pub enum StepKind {
     ToDos,
     /// The steps of a long job.
     Plan,
+    /// What became of earlier changes.
+    Undo,
     #[default]
     Other,
 }
@@ -802,9 +804,12 @@ impl Talk {
         all
     }
 
-    /// The steps of the job that it is at, as they are now.
+    /// The steps of the job that it is at, as they are now. Once all of them are done, the next message begins something else.
     pub fn plan(&self) -> Option<&Arc<WorkPlan>> {
-        self.plan.as_ref()
+        let is_step = |piece: &&Piece| matches!(piece, Piece::Call { kind: StepKind::Plan, .. });
+        let since = || self.pieces.iter().rev().take_while(move |piece| !is_step(piece));
+        let is_over = || since().any(|piece| matches!(piece, Piece::Person(_)));
+        self.plan.as_ref().filter(|plan| !plan.is_done() || !is_over())
     }
 
     /// Everything that the AI did to files so far.
@@ -1152,6 +1157,9 @@ impl Talk {
                         () if text.starts_with("Task “") => StepKind::Time,
                         () if text.starts_with("Helper “") => StepKind::Helper,
                         () if text.starts_with("New email from ") => StepKind::Mail,
+                        () if text.starts_with("Message from “") => StepKind::Chats,
+                        () if text.starts_with("The plan ") => StepKind::Plan,
+                        () if text.ends_with("changes undone") || text.starts_with("Changes ") => StepKind::Undo,
                         () => StepKind::Computer,
                     };
                     // What a helper did belongs to the answer that is based on its report.

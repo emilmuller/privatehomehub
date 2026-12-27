@@ -165,9 +165,10 @@ nothing that is private.";
 /// Small things only count when it can simply do them.
 const SMALL_THINGS: &str = "\
 The assistant may do what can be undone without asking, and tells them afterwards. So something small counts too, if \
-they would obviously want it: what is missing, forgotten or clearly wrong in what they keep track of, a list that \
-someone needs tomorrow, or what cannot be done on its day because of something else and could as well be done on another \
-one. Leave alone what they do as they like it, and what they may have left out on purpose.
+they would obviously want it: what is missing, forgotten or clearly wrong in what they keep track of, such as a day that \
+stands in a note, a post or a letter and not in the calendar, a list that someone needs tomorrow, or what cannot be done on \
+its day because of something else and could as well be done on another one. Leave alone what they do as they like it, and \
+what they may have left out on purpose.
 ";
 
 const ONLY_THEIRS: &str = "\

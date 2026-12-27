@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::pretend_ai::Say;
 
-/// Each task begins with it, so that a helper knows its part.
+/// It is in each task, so that a helper knows its part.
 const PART: &str = "For the week in Bergen, find";
 
 const TRAVEL: &str = "Trains and ferries";
@@ -48,9 +48,10 @@ fn step(waits: u64, thinking: &'static str, calls: Vec<(&'static str, Value)>) -
 
 /// `asked` is what the person or the hub said last. `turn` counts from there, and `all` from the beginning.
 pub fn turn(first: &str, asked: &str, turn: usize, all: usize, finished: usize) -> Option<Say> {
-    if first.starts_with(&PART.to_lowercase()) {
+    let is_task = |words: &str| words.contains(&PART.to_lowercase());
+    if is_task(first) {
         // The person wrote to it directly.
-        if !asked.starts_with(&PART.to_lowercase()) && turn == 0 {
+        if !is_task(asked) && turn == 0 {
             let text = "OK, I'll take that into account.";
             return Some(Say { waits: 1500, text, calls: vec![search("what the family likes")], ..Say::default() });
         }

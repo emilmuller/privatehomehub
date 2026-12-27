@@ -9,7 +9,10 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::{Failure, Job, Output, Work, read};
-use crate::books::{Body, Entry, Talk};
+use crate::{
+    books::{Body, Entry, Talk},
+    show,
+};
 
 /// Nobody reads more.
 const MOST: usize = 30;
@@ -54,9 +57,11 @@ impl Job for Plan {
     }
 }
 
-/// How the plan stands in a conversation.
+/// How the plan stands in a conversation. What a helper is asked to do is a job of its own, and it may know the plan of the
+/// one that it helps.
 pub fn plan_of(path: &[Entry]) -> Option<WorkPlan> {
-    path.iter().rev().find_map(|entry| match &entry.body {
+    let begins = |entry: &&Entry| matches!(&entry.body, Body::Notice { text, .. } if show::is_for_a_helper(text));
+    path.iter().rev().take_while(|entry| !begins(entry)).find_map(|entry| match &entry.body {
         Body::Result { name, output, failed: false, .. } if name == PLAN => WorkPlan::read(output),
         _ => None,
     })

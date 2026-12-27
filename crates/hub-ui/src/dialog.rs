@@ -88,6 +88,12 @@ struct Titles(HashMap<WindowId, SharedString>);
 
 impl Global for Titles {}
 
+/// The window that each dialog belongs to.
+#[derive(Default)]
+struct Behind(HashMap<WindowId, AnyWindowHandle>);
+
+impl Global for Behind {}
+
 /// The dialogs that are open, and by its key each of which there is one.
 #[derive(Default)]
 struct Open(Vec<AnyWindowHandle>, HashMap<SharedString, AnyWindowHandle>);
@@ -299,8 +305,9 @@ fn open<A: Into<Asked>>(
         origin.x = origin.x.min(screen.right() - width).max(screen.left());
         origin.y = origin.y.min(screen.bottom() - height).max(screen.top());
     }
-    let behind = (look != Look::Beside).then(|| window.window_handle());
-    let (from, number) = (window.window_handle().window_id(), number_of(window));
+    let belongs_to = window.window_handle();
+    let behind = (look != Look::Beside).then_some(belongs_to);
+    let (from, number) = (belongs_to.window_id(), number_of(window));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
         titlebar: Some(TitlebarOptions {
@@ -332,6 +339,12 @@ fn open<A: Into<Asked>>(
             if let Some(behind) = behind {
                 holds_up(behind, cx);
             }
+            let id = window.window_handle().window_id();
+            cx.default_global::<Behind>().0.insert(id, belongs_to);
+            cx.on_release(move |_, cx| {
+                cx.default_global::<Behind>().0.remove(&id);
+            })
+            .detach();
             DialogWindow::new(title, look, view, focus, window, cx)
         })
     });
@@ -359,6 +372,29 @@ fn open<A: Into<Asked>>(
 /// Closes the dialog that this is the window of.
 pub fn close_dialog(window: &mut Window, _: &mut App) {
     window.remove_window();
+}
+
+/// Closes the dialog that this is the window of, and goes on in the window that it belongs to, such as with the next dialog.
+///
+/// The next one can't belong to this one, because on Windows both would close then.
+pub fn close_dialog_then(window: &mut Window, cx: &mut App, next: impl FnOnce(&mut Window, &mut App) + 'static) {
+    /// How often it looks, for a second at most. By then, somebody has gone to another app.
+    const LOOKS: u32 = 50;
+    let behind = cx.default_global::<Behind>().0.get(&window.window_handle().window_id()).copied();
+    window.remove_window();
+    let Some(behind) = behind else { return };
+    cx.spawn(async move |cx| {
+        // A dialog belongs to whatever is in front when it opens, and the system takes a moment to change that.
+        for _ in 0..LOOKS {
+            if !matches!(behind.update(cx, |_, window, _| window.is_window_active()), Ok(false)) {
+                break;
+            }
+            cx.background_executor().timer(Duration::from_millis(20)).await;
+        }
+        // It may be closed by now.
+        let _ = behind.update(cx, |_, window, cx| next(window, cx));
+    })
+    .detach();
 }
 
 /// Closes all of them, because whoever they are for has left.

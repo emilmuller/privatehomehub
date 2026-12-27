@@ -1674,6 +1674,79 @@ async fn a_person_writes_to_a_helper() {
     hub.running.stop().await.unwrap();
 }
 
+/// Some work would take long to explain. Then a helper reads what the one that it helps has read, and the provider still
+/// remembers all of that.
+#[tokio::test]
+async fn a_helper_can_begin_with_everything_that_the_chat_knows() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, move |seen| {
+        let last = seen.last();
+        match () {
+            () if last.contains("Get help with it") => call("plan", json!({ "steps": ["Ask someone", "Tell them"] })),
+            () if last.contains("1. [ ] Ask someone") => Say {
+                calls: vec![
+                    ("delegate", json!({ "title": "Friend", "task": "say the code word", "knows_all": true })),
+                    ("delegate", json!({ "title": "Stranger", "task": "say what you know" })),
+                ],
+                ..Say::default()
+            },
+            () if last.contains("say the code word") => {
+                call("delegate", json!({ "title": "Another", "task": "say it for me" }))
+            }
+            () if last.contains("Helpers can't use delegate") => say("Zanzibar"),
+            () if last.contains("say what you know") => say("Nothing"),
+            () => say("OK"),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    ai.say(id, "The code word is Zanzibar").await.unwrap();
+    until_idle(&ai, id).await;
+    ai.say(id, "Get help with it").await.unwrap();
+    let is_done = |details: &ConversationDetails| {
+        let is_from = |name: &str, said: &str| {
+            details.entries.iter().any(|entry| {
+                matches!(&entry.body, EntryBody::Notice { text, report: Some(report), .. }
+                if *text == format!("Helper “{name}” finished") && report.contains(said))
+            })
+        };
+        is_from("Friend", "Zanzibar") && is_from("Stranger", "Nothing")
+    };
+    until(&ai, id, "both reports", is_done).await;
+    until_idle(&ai, id).await;
+
+    let first = |task: &str| {
+        let seen = model.seen.lock();
+        let at = seen.iter().position(|seen| Seen(seen.clone()).last().contains(task)).unwrap();
+        (
+            seen[at].clone(),
+            seen[..at].iter().rev().find(|seen| seen.to_string().contains("1. [ ] Ask someone")).cloned(),
+        )
+    };
+    let (friend, before) = first("say the code word");
+    let before = before.unwrap();
+    assert_eq!(friend["tools"], before["tools"]);
+    let messages = |seen: &Value| seen["messages"].as_array().unwrap().clone();
+    let (known, read) = (messages(&before), messages(&friend));
+    assert_eq!(read[..known.len()], known, "the same until the answer with the calls");
+    assert!(read.len() - known.len() <= 2, "{:?}", &read[known.len()..]);
+    assert!(!first("say what you know").0.to_string().contains("Zanzibar"));
+
+    // What it knows from there is not what it did, and neither is the plan.
+    let helpers = ai.helpers(id).await.unwrap();
+    let friend = ai.conversation(helpers[0].conversation.id).await.unwrap();
+    let said: Vec<_> = friend.entries.iter().map(|entry| format!("{:?}", entry.body)).collect();
+    assert!(said[0].contains("say the code word") && !said.concat().contains("Ask someone"), "{said:?}");
+    let team = ai.team(id).await.unwrap();
+    let told = |one: Uuid| {
+        team.messages.iter().filter(|said| said.to == one).map(|said| said.text.as_str()).collect::<Vec<_>>()
+    };
+    assert_eq!(told(friend.conversation.id), ["say the code word"]);
+    hub.running.stop().await.unwrap();
+}
+
 /// People see how far a long job is, and nobody has to tell the assistant to go on with it.
 #[tokio::test]
 async fn a_long_job_has_a_plan_and_goes_on_to_the_end() {
@@ -1791,7 +1864,7 @@ async fn a_message_can_be_written_again() {
     assert_eq!((now.len(), now[0].0, now[1].1.as_str()), (2, boats.0, "write about planes"));
     let heard = hears(&model);
     assert!(heard.contains("What you changed there is undone.") && !heard.contains("trains"), "{heard}");
-    let is_told = |entry: &Entry| matches!(&entry.body, EntryBody::Notice { text, .. } if text == "Changes since the replaced message: undone");
+    let is_told = |entry: &Entry| matches!(&entry.body, EntryBody::Notice { text, .. } if text == "Changes undone");
     assert!(details.entries.iter().any(is_told));
 
     // Another answer to the same message. What the first one did is still there, and the assistant knows.
@@ -1814,6 +1887,22 @@ async fn a_message_can_be_written_again() {
     let details = until_idle(&ai, id).await;
     assert_eq!(said(&details).iter().map(|(_, words)| words.as_str()).collect::<Vec<_>>(), ["hello"]);
     assert!(notes().await.is_empty());
+
+    // The history of changes ends at some point, and the conversation still knows what was done.
+    ai.say(id, "write about ships").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let ships = said(&details).pop().unwrap().0;
+    sqlx::query("delete from hub.changes").execute(&mut hub.home().await).await.unwrap();
+    again("hello", ships, true).await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(notes().await, ["ships"]);
+    let heard = hears(&model);
+    let heard = heard.split_once("Changes kept").unwrap_or_else(|| panic!("{heard}")).1;
+    let is_known =
+        heard.contains("doesn't have this, so it may still be in place") && heard.contains("Added the note “ships”");
+    assert!(is_known && !heard.contains("is undone"), "{heard}");
+    let is_kept = |entry: &Entry| matches!(&entry.body, EntryBody::Notice { text, .. } if text == "Changes kept");
+    assert!(details.entries.iter().any(is_kept));
 
     let refused = again("hello", trains.0, true).await.unwrap_err();
     assert_eq!(refusal(refused), ProblemCode::NotFound);

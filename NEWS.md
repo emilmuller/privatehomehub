@@ -10,6 +10,7 @@ Release notes that the app shows for a new version, newest first. Every version 
 - “In progress” in the assistant shows everything it's working on, across all chats, and what it finished in the last hour.
 - You can edit a message that you sent to the assistant, and everything after it is replaced. “Try again” under an answer gives you another one. What the assistant changed since that message can be undone in the same step.
 - During longer jobs, the assistant shows its plan above the message field and marks each step that is done. It keeps going until the plan is finished.
+- When a program that the assistant started prints something it waits for, such as an error of a server, the assistant reacts to it right away.
 - Calendar: choose the time zone of an event with the globe next to its start, such as for a call with someone in Jaipur or a flight that lands in Lisbon. The event shows your own time and the time there.
 
 ## 0.4.0

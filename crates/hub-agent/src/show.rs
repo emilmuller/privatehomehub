@@ -132,12 +132,29 @@ pub fn is_remark(text: &str) -> bool {
     REMARKS.iter().any(|remark| text.starts_with(remark))
 }
 
-const SINCE_THEN: &str = "Changes since the replaced message: ";
+/// What became of the changes since a message that the person has replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Since {
+    Undone,
+    PartlyUndone,
+    Kept,
+}
 
-/// How the AI hears what became of its changes since a message that the person has replaced. `went` is for people, such as
-/// `undone`.
-pub fn since_then(went: &str, about: &str) -> String {
-    format!("{SINCE_THEN}{went}\n\n{about}")
+impl Since {
+    const ALL: [Self; 3] = [Self::Undone, Self::PartlyUndone, Self::Kept];
+
+    fn words(self) -> &'static str {
+        match self {
+            Self::Undone => "Changes undone",
+            Self::PartlyUndone => "Some changes undone",
+            Self::Kept => "Changes kept",
+        }
+    }
+}
+
+/// How the AI hears about that.
+pub fn since_then(went: Since, about: &str) -> String {
+    format!("{}\n\n{about}", went.words())
 }
 
 /// Goes before the task of a helper. It would not know otherwise that nothing else of its work is seen.
@@ -147,6 +164,11 @@ write, so put everything that it asks for into that one answer.]\n\n";
 /// How a helper hears what it should do.
 pub fn helps(task: &str) -> String {
     format!("{HELPS}{task}")
+}
+
+/// Whether this is what a helper should do.
+pub fn is_for_a_helper(text: &str) -> bool {
+    text.starts_with(HELPS)
 }
 
 /// Goes with what a person writes to a helper, which would take it for the word of whoever it works for otherwise.
@@ -294,8 +316,10 @@ fn notice(text: &str, effects: &Effects) -> EntryBody {
     if let Some((remark, orders)) = REMARKS.iter().find_map(|remark| Some((*remark, text.strip_prefix(remark)?))) {
         return folded(remark.into(), orders.trim_start());
     }
-    if let Some((went, about)) = text.strip_prefix(SINCE_THEN).and_then(|text| text.split_once("\n\n")) {
-        return folded(format!("{SINCE_THEN}{went}"), about);
+    if let Some((went, about)) =
+        text.split_once("\n\n").filter(|(went, _)| Since::ALL.iter().any(|one| one.words() == *went))
+    {
+        return folded(went.into(), about);
     }
     if let Some(news) = text.strip_prefix(COMPUTER) {
         let (headline, rest) = news.split_once('\n').unwrap_or((news, ""));
