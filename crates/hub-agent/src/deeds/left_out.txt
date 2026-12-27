@@ -40,7 +40,6 @@ POST /wiki/{of}/table
 DELETE /files/{id}
 POST /files/{id}/copy
 POST /folders
-PUT /folders
 POST /trash/{id}/restore
 
 # With the tool change_mail

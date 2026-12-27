@@ -18,8 +18,8 @@ use hub_app::{
 use hub_client::protocol::{
     Audience,
     ai::{
-        AiEvent, AiUse, Answer, Begun, Computer, Content, Conversation, ConversationChange, ConversationKind,
-        ConversationState, NewConversation, NewMessage, Notification, computer::RunningCommand,
+        AboutToWrite, AiEvent, AiUse, Answer, Begun, Computer, Content, Conversation, ConversationChange,
+        ConversationKind, ConversationState, NewConversation, NewMessage, Notification, computer::RunningCommand,
     },
     projects::{Project, ProjectChange},
 };
