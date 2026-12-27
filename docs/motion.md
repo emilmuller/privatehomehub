@@ -8,12 +8,15 @@ Everything moves as it does in the newest macOS. This page has what we measured,
 
 To measure something new, add a step to `main.swift` and push it to a branch.
 
+Whether ours is as smooth is another question. `crates/hub-ui/examples/opens.rs` opens and closes a popover, a menu, a list, the words about a button and a dialog by itself, and says when each picture came to the screen. `.github/workflows/opens.yml` runs it on Windows without a graphics card, and compares it with an earlier version.
+
 ## The rules behind it
 
 - **What somebody does shows at once.** Hover, press, letting go, selecting a row, choosing a tab, opening a page: the next picture has it. Nothing fades in under the pointer.
 - **What opens a place of its own moves for about a quarter of a second.** Sheets, alerts, popovers, sidebars.
 - **What goes is not faster than what comes**, but nobody waits for it: clicks already go to what is below.
 - **What makes room glides, and what is new fades in.** Nothing rises, bounces or comes one after the other.
+- **Something begins to move once its first picture is there**, however long that took. A Mac shows a popover 80 to 100 ms after the click if it has never been open, and then goes through all of its sizes. In the app, `fast/glide_clock.rs` does this for everything that moves: after a picture that took long, the movement goes on where it was instead of jumping ahead.
 
 ## What we measured
 
@@ -44,7 +47,7 @@ A curve has four numbers, as in CSS. A spring has its response in seconds and it
 | --- | --- | --- | --- |
 | Menu | At once | Fades, 250 ms, curve 0.25 0.1 0.25 1 | `fades_out` |
 | Row in a menu, chosen | Off after 30 ms, on again after 180 ms, and the menu goes after 310 ms | | |
-| Popover | Grows from nothing out of what opened it and fades in, spring 0.3 / 0.79 | Shrinks to nothing into it, spring 0.35 / 0.86 | `pops_out_of` |
+| Popover | Grows from nothing out of the tip of its arrow and fades in, spring 0.32 / 0.8. The tip stays where it is | Shrinks to nothing into the tip, spring 0.35 / 0.85 | `pops_out_of` |
 | Sheet | Fades in and moves down a little, 250 ms | Fades out, 260 ms, evenly | |
 | Alert on a window | Fades in and grows from 0.9 of its size, 250 ms | Fades out, 200 ms | `alerts` |
 | The window behind a sheet or an alert | Gets darker by a fifth, 250 ms, evenly | The same back | `DIMS` |

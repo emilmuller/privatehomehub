@@ -105,7 +105,7 @@ const CLOSE: [f32; 4] = [0.0005, 0.05, 0.05, 0.002];
 enum Around {
     /// As a share of its own size.
     Share(Point<f32>),
-    /// The one closest to the middle of these bounds.
+    /// The one of these bounds that is closest to it, such as where its arrow touches a button.
     Near(Bounds<Pixels>),
 }
 
@@ -188,7 +188,8 @@ impl Posed {
         self
     }
 
-    /// Grows out of something in the window, such as the button that opens it, and shrinks back into it.
+    /// Grows out of something in the window, such as the button that opens it, and shrinks back into it. The point of that
+    /// which is closest stays where it is, so an arrow stays at its button.
     pub fn out_of(mut self, bounds: Bounds<Pixels>) -> Self {
         self.around = Around::Near(bounds);
         self
@@ -208,11 +209,13 @@ impl Around {
                 bounds.origin + point(bounds.size.width * share.x, bounds.size.height * share.y)
             }
             Self::Near(other) => {
-                let middle = other.center();
-                point(
-                    middle.x.clamp(bounds.left(), bounds.right()),
-                    middle.y.clamp(bounds.top(), bounds.bottom()),
-                )
+                let within = |at: Point<Pixels>, bounds: Bounds<Pixels>| {
+                    point(
+                        at.x.clamp(bounds.left(), bounds.right()),
+                        at.y.clamp(bounds.top(), bounds.bottom()),
+                    )
+                };
+                within(within(other.center(), bounds), other)
             }
         }
     }
@@ -933,5 +936,27 @@ impl Change {
 
     fn edges(&self, edges: &mut Edges<ScaledPixels>) {
         *edges = edges.map(|width| *width * self.scale);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::size;
+
+    #[test]
+    fn it_grows_out_of_the_side_that_faces_it() {
+        let at = |x: f32, y: f32, width: f32, height: f32| Bounds {
+            origin: point(px(x), px(y)),
+            size: size(px(width), px(height)),
+        };
+        let around = |bounds| Around::Near(at(100., 50., 80., 30.)).point(bounds);
+        // Below, above and beside the button, where the tip of its arrow is.
+        assert_eq!(around(at(40., 92., 200., 90.)), point(px(140.), px(80.)));
+        assert_eq!(around(at(40., -60., 200., 98.)), point(px(140.), px(50.)));
+        assert_eq!(around(at(192., 20., 200., 90.)), point(px(180.), px(65.)));
+        // Moved aside, because the window has no room, and on top of it.
+        assert_eq!(around(at(150., 92., 200., 90.)), point(px(150.), px(80.)));
+        assert_eq!(around(at(90., 40., 200., 90.)), point(px(140.), px(65.)));
     }
 }

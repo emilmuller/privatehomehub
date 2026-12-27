@@ -8,7 +8,6 @@ use std::{
 };
 
 use hub_accounts::{Accounts, Connections, PartOfHub};
-use hub_add_ons::AddOns;
 use hub_agent::Agents;
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
@@ -189,6 +188,7 @@ impl App {
             live: live.clone(),
             journal: journal.clone(),
             only_public_web: only_public,
+            pretend_web: config.pretend_web,
             browser_folder: data.join("browser"),
             calendar_providers: calendar_providers.clone(),
             ties: contacts.ties().clone(),
@@ -348,7 +348,6 @@ impl App {
         screens.keep_personal_in(agents.personal());
         let fronts = ground.fronts(&agents, &screens);
         let features = ground.features(&internet, &homes, &updates, &agents)?;
-        let add_ons = ground.add_ons(&homes, &screens, &features, &libraries).await?;
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         let away = Away::new(
             secrets.away()?,
@@ -407,7 +406,6 @@ impl App {
             connections,
             contacts,
             features,
-            add_ons,
             screens,
             agents,
             messages,
@@ -478,7 +476,6 @@ impl App {
         notices.add(hub_backup::Watch { backups: self.backups.clone(), vault: vault.clone() });
         notices.add(CrashNotices { crashes: self.crashes.clone(), vault: vault.clone() });
         notices.add(self.features.clone());
-        notices.add(self.add_ons.clone());
 
         fronts.add(self.days.clone());
         fronts.add(notices.clone());
@@ -637,35 +634,6 @@ impl Ground<'_> {
             }),
             ask: with_ai::request_reader(agents.clone()),
         }))
-    }
-
-    async fn add_ons(
-        &self,
-        homes: &Homes,
-        screens: &Screens,
-        features: &Features,
-        libraries: &Libraries,
-    ) -> anyhow::Result<AddOns> {
-        let databases = self.databases;
-        let vault = databases.vault.clone();
-        let add_ons = AddOns::open(hub_add_ons::Setup {
-            pool: databases.add_ons.clone(),
-            home: databases.home.clone(),
-            restore_points: databases.restore_points.clone(),
-            private: databases.private_homes.clone(),
-            homes: homes.clone(),
-            screens: screens.clone(),
-            features: features.clone(),
-            libraries: libraries.clone(),
-            live: self.live.clone(),
-            is_owner: Box::new(move |user| {
-                let vault = vault.clone();
-                Box::pin(async move {
-                    vault.owners().await.is_ok_and(|owners| owners.iter().any(|(owner, _)| *owner == user))
-                })
-            }),
-        });
-        Ok(add_ons.await?)
     }
 }
 

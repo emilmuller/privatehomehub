@@ -84,6 +84,11 @@ impl Animation {
         self.steps = NonZeroUsize::new(steps);
         self
     }
+
+    /// Whether it is something that moves to its end, and not something that goes on and on or in steps. // fast
+    fn goes_once_with_every_frame(&self) -> bool {
+        self.oneshot && self.steps.is_none() && self.max_fps.is_none()
+    }
 }
 
 /// An extension trait for adding the animation wrapper to both Elements and Components
@@ -307,7 +312,10 @@ impl<E: IntoElement + 'static> Element for SpringAnimationElement<E> {
                 updated_at: now,
             });
 
-            let elapsed = now.duration_since(state.updated_at).as_secs_f32();
+            // fast: nothing jumps ahead after a picture that took long
+            let elapsed = window
+                .glided(now.duration_since(state.updated_at), cx)
+                .as_secs_f32();
             match state.playback {
                 SpringPlayback::Running => {
                     state.spring = state.config.step(state.spring, state.target, elapsed);
@@ -448,6 +456,8 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                     let elapsed = now - cx.synced_animation_epoch;
                     // Reduce modulo the duration before f32 conversion, which loses sub-second precision at scale.
                     Duration::from_nanos((elapsed.as_nanos() % duration.as_nanos()) as u64)
+                } else if self.animations[animation_ix].goes_once_with_every_frame() {
+                    window.glided(now - state.start, cx) // fast
                 } else {
                     now - state.start
                 };
@@ -1116,7 +1126,8 @@ mod tests {
             })
             .unwrap();
         cx.run_until_parked();
-        assert_eq!(rendered_deltas.borrow().last(), Some(&0.25));
+        // fast: what takes that long is not more than two usual frames, see `fast/glide_clock.rs`
+        assert_eq!(rendered_deltas.borrow().last(), Some(&0.04));
     }
 
     #[gpui::test]

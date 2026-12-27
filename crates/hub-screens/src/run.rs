@@ -34,12 +34,11 @@ use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::{
-    Brings, Guest, ScreenError,
+    Brings, ScreenError,
     brings::Offered,
     check, dates,
     elements::{self, is_element},
     handed::{There, ask_before_telling, texts_in},
-    homes::only_harmless,
     uses::{Asked, Found, Use, Uses},
 };
 
@@ -73,8 +72,6 @@ pub struct Reach<'a> {
     /// Where else this person has a program with its name, if it shows [everything](Brings::everything). It can only read
     /// there. What somebody does with something from there is up to the program that it belongs to.
     pub elsewhere: &'a [Elsewhere],
-    /// What the program gets to instead of all this, if another home has made it.
-    pub guest: Option<&'a Guest>,
     /// What it can do with the app, for whoever looks. Nothing where nobody in particular does, or somebody from another home.
     pub uses: Option<&'a dyn Uses>,
 }
@@ -93,26 +90,7 @@ impl<'a> Reach<'a> {
     /// What a program gets to that is kept in `own`, the database of this audience.
     pub fn new(audience: Audience, own: &'a Home, family: &'a Home, house: Option<&'a Plugins>) -> Self {
         let family = (audience != Audience::Home).then_some(family);
-        Self { audience, own, family, house, knows: audience, elsewhere: &[], guest: None, uses: None }
-    }
-
-    /// The database that it works with, the way it gets to it.
-    pub(crate) fn runs_in(&self) -> &'a Home {
-        self.guest.map_or(self.own, |guest| &guest.own)
-    }
-
-    /// What it can read as well.
-    pub(crate) fn reads_in(&self) -> Option<&'a Home> {
-        self.guest.map_or(self.family, |guest| guest.family.as_ref())
-    }
-
-    /// A guest has no devices.
-    fn house(&self) -> Option<&'a Plugins> {
-        self.house.filter(|_| self.guest.is_none())
-    }
-
-    fn uses(&self) -> Option<&'a dyn Uses> {
-        self.uses.filter(|_| self.guest.is_none())
+        Self { audience, own, family, house, knows: audience, elsewhere: &[], uses: None }
     }
 }
 
@@ -266,10 +244,7 @@ async fn go(
                         ran = now;
                     }
                 }
-                return Ok(match reach.guest {
-                    Some(guest) => only_harmless(ran, guest),
-                    None => ran,
-                });
+                return Ok(ran);
             }
         }
     }
@@ -353,8 +328,8 @@ async fn once(
 ) -> std::result::Result<Seen, Failure> {
     let (changes, is_trial) = (task.changes(), matches!(**task, Task::Try(_)));
     let clocks = zone.iana_name().unwrap_or("UTC");
-    let mut own = open(reach.runs_in(), clocks).await?;
-    let mut family = match reach.reads_in() {
+    let mut own = open(reach.own, clocks).await?;
+    let mut family = match reach.family {
         Some(home) => Some(open(home, clocks).await?),
         None => None,
     };
@@ -395,7 +370,7 @@ async fn once(
         seen.used.extend(used(connection, before).await?);
     }
     let is_through = seen.refused.is_none() && seen.unshown.is_none();
-    if let Some(uses) = reach.uses().filter(|_| is_through && !asked.is_empty()) {
+    if let Some(uses) = reach.uses.filter(|_| is_through && !asked.is_empty()) {
         let question = uses.question(&asked).await;
         if is_trial {
             question.map_err(Failure::Program)?;
@@ -406,11 +381,11 @@ async fn once(
     if changes && !is_trial && is_through {
         // First, because if a door is blocked nothing else should look as if it were open.
         for (device, command) in orders {
-            let Some(house) = reach.house() else { continue };
+            let Some(house) = reach.house else { continue };
             house.use_device(device, command, false).await.map_err(|error| Failure::Refused(error.to_string()))?;
         }
         for asked in &asked {
-            let Some(uses) = reach.uses() else { continue };
+            let Some(uses) = reach.uses else { continue };
             uses.go(asked).await.map_err(|problem| match seen.has_used {
                 true => Failure::Refused(format!("Part of this is done already. {problem}")),
                 false => Failure::Refused(problem),
@@ -555,8 +530,8 @@ impl<'c> Links<'c> {
         Self {
             own,
             family,
-            house: reach.house(),
-            uses: reach.uses(),
+            house: reach.house,
+            uses: reach.uses,
             written_by: reach.knows,
             changes,
             orders: vec![],

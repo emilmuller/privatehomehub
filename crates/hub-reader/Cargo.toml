@@ -13,7 +13,7 @@ calamine.workspace = true
 # The files that Office made before 2007, and things in newer ones.
 cfb.workspace = true
 # Data of Stata.
-dta = "0.6.0"
+dta.workspace = true
 emf-core.workspace = true
 encoding_rs.workspace = true
 # Knows hundreds of kinds of files by their first bytes.

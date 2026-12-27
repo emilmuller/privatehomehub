@@ -83,7 +83,7 @@ impl Render for Share {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let words = match self.choose {
-            Some(_) => "Choose a PIN for this computer.",
+            Some(_) => "Use a 4-digit PIN to sign in on this computer. Your password stays the same.",
             None => {
                 "Everyone who uses this computer gets their own account in the app. To switch, open Private Home Hub \
                  and click your name."
