@@ -180,13 +180,11 @@ pub(crate) async fn give_voice(connection: &mut PgConnection) -> Result<()> {
     Ok(())
 }
 
-/// Makes the search leave these columns out, or a whole table if the column is `*`.
+/// Makes the search leave these columns out and no others, or a whole table if the column is `*`.
 pub(crate) async fn leave_out(connection: &mut PgConnection, table: &str, columns: &[&str]) -> Result<()> {
-    sqlx::query("insert into hub.unsearched (tab, col) select $1, unnest($2::text[]) on conflict do nothing")
-        .bind(table)
-        .bind(columns)
-        .execute(connection)
-        .await?;
+    let only_these = "with others as (delete from hub.unsearched where tab = $1 and col <> all($2::text[]))
+        insert into hub.unsearched (tab, col) select $1, unnest($2::text[]) on conflict do nothing";
+    sqlx::query(only_these).bind(table).bind(columns).execute(connection).await?;
     Ok(())
 }
 

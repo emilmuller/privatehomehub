@@ -205,6 +205,14 @@ const FOR_PEOPLE: &[ForPeople] = &[
     },
 ];
 
+/// What only a program understands. Whether somebody stands in for a person says something about the row, and not about the
+/// person.
+const NOT_FOUND: &[(&str, &[&str])] = &[
+    ("people", &["stands_in"]),
+    ("organizations", &["stands_in"]),
+    ("places", &["latitude", "longitude", "country", "is_home", "icon"]),
+];
+
 impl Home {
     /// Opens the database for whoever owns its tables, creating or updating the first ones. `live` hears about it whenever
     /// something in it changes.
@@ -222,9 +230,8 @@ impl Home {
         for statements in [rooms::KEEPS, restore::FUNCTIONS] {
             sqlx::raw_sql(statements).execute(&mut *connection).await?;
         }
-        // It says something about the row, and not about the person.
-        for table in ["people", "organizations"] {
-            announce::leave_out(&mut connection, table, &["stands_in"]).await?;
+        for (table, columns) in NOT_FOUND {
+            announce::leave_out(&mut connection, table, columns).await?;
         }
         drop(connection);
         let listening = tokio::spawn(announce::listen(pool.clone(), live.clone()));
@@ -305,8 +312,9 @@ impl Home {
         Ok(begun.rows_affected() > 0)
     }
 
-    /// Keeps these columns out of the search, or a whole table if the column is `*`. For what nobody would look for, and
-    /// for what changes all the time, because everything that can be found is read again whenever it changes.
+    /// Keeps these columns out of the search, or a whole table if the column is `*`. For what nobody would look for, for
+    /// what only a program understands, and for what changes all the time, because everything that can be found is read
+    /// again whenever it changes. Names all of a table at once.
     pub async fn leave_out_of_search(&self, parts: &[(&str, &[&str])]) -> Result<()> {
         if !self.is_owner() {
             return Ok(());

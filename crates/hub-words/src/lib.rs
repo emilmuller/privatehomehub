@@ -13,7 +13,7 @@ mod says;
 mod search;
 mod times;
 
-pub use amounts::{count, dollars, length, many, money, playback_time, size};
+pub use amounts::{count, dollars, length, many, money, plain, playback_time, size};
 pub use file_kinds::{can_open, ending, is_markdown, is_program, is_text};
 pub use lists::{and, capital, cut, listed, listed_in_short, or, sentence, shortened};
 pub use region::{Region, clock};

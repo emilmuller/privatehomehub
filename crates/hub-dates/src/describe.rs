@@ -9,8 +9,17 @@ use crate::{
 
 /// How an event repeats, in words, such as `Every 2 weeks on Tuesday` or `Every year, 2 days before Easter Sunday`.
 pub fn describe(when: &When, repeat: &Repeat) -> String {
+    describe_from(Some(when.start().date()), repeat)
+}
+
+/// What a rule says that nobody can read.
+pub(crate) const UNREADABLE: &str = "Repeats";
+
+/// The same for whoever may not know when it begins. A rule such as `FREQ=WEEKLY` leaves its weekday to that day, and then
+/// it is only `Every week`.
+pub(crate) fn describe_from(first: Option<Date>, repeat: &Repeat) -> String {
     match repeat {
-        Repeat::Rule { rule } => rule_in_words(rule, when.start().date()),
+        Repeat::Rule { rule } => rule_in_words(rule, first),
         Repeat::Days { days, until } => {
             let text = days_in_words(days);
             match until {
@@ -21,16 +30,21 @@ pub fn describe(when: &When, repeat: &Repeat) -> String {
     }
 }
 
-fn rule_in_words(rule: &str, starts: Date) -> String {
+fn rule_in_words(rule: &str, first: Option<Date>) -> String {
     // The end can have a time, which nobody wants to read.
     let short = match part(rule, "UNTIL").and_then(|until| until.get(..8)) {
         Some(day) => with_part(&without_part(rule, "UNTIL"), "UNTIL", day),
         None => rule.to_owned(),
     };
-    if let (None, Some(known), Some(day)) = (part(rule, "RSCALE"), say_when::Rule::parse(&short), to_day(starts)) {
+    let has_its_days = ["BYDAY", "BYMONTHDAY", "BYYEARDAY"].iter().any(|days| part(rule, days).is_some());
+    // Any day will do for a rule that does not look at it.
+    let first = first.or_else(|| has_its_days.then(|| Date::new(2024, 1, 1).ok()).flatten());
+    if let (None, Some(known), Some(day)) =
+        (part(rule, "RSCALE"), say_when::Rule::parse(&short), first.and_then(to_day))
+    {
         return known.describe(day, None, Locale::Uk);
     }
-    let text = parse(&short).map_or_else(|_| "Repeats".into(), |rule| rule.to_text());
+    let text = parse(&short).map_or_else(|_| UNREADABLE.into(), |rule| rule.to_text());
     let mut letters = text.chars();
     letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
 }
