@@ -91,9 +91,11 @@ impl Reading<'_> {
     /// What to do after these answers.
     pub fn after(&self, answers: &[String]) -> Step {
         match answers {
-            [] => Step::Ask { system: HOW_LONG, question: self.ask(HOW_LONG_ASKED) },
-            [how_long] if ends(how_long) => Step::Ask { system: WHEN, question: self.ask(&self.when()) },
-            [_] => Step::Done(None),
+            [] => Step::Ask { system: HOW_LONG, question: self.ask(0, HOW_LONG_ASKED) },
+            [how_long] => match days_to_know(how_long) {
+                Some(days) => Step::Ask { system: WHEN, question: self.ask(days, &self.when()) },
+                None => Step::Done(None),
+            },
             [_, when, ..] => Step::Done(read(when, self.now)),
         }
     }
@@ -103,25 +105,30 @@ impl Reading<'_> {
         WHEN_ASKED.replace(SOON, &soon.strftime("%H:%M").to_string())
     }
 
-    fn ask(&self, question: &str) -> String {
+    /// With so many of the next days, because models are bad at counting them. With the date in words as well, and one of them
+    /// a line, small ones do not take “Saturday 16 January” for the next Saturday.
+    fn ask(&self, days: i32, question: &str) -> String {
         let Self { name, text, at, now } = self;
         let written = |moment: &ZonedDateTime| moment.strftime("%A %Y-%m-%d %H:%M").to_string();
-        // Models are bad at counting days. With the date in words as well, and one of them a line, small ones do not take
-        // “Saturday 16 January” for the next Saturday.
-        let days = (1..=14).filter_map(|days| now.checked_add(days.days()).ok());
+        let days = (1..=days).filter_map(|days| now.checked_add(days.days()).ok());
         let days: String = days.map(|day| day.strftime("%A %-d %B: %Y-%m-%d\n").to_string()).collect();
-        format!(
-            "Now it is {}. The next days:\n{days}\n<note from=\"{name}\" at=\"{}\">\n{text}\n</note>\n\n{question}",
-            written(now),
-            written(at)
-        )
+        let days = if days.is_empty() { "\n".into() } else { format!(" The next days:\n{days}") };
+        let (now, at) = (written(now), written(at));
+        format!("Now it is {now}.{days}\n<note from=\"{name}\" at=\"{at}\">\n{text}\n</note>\n\n{question}")
     }
 }
 
-/// Whether there is a time when nobody needs the note any more.
-fn ends(how_long: &str) -> bool {
+/// How many of the next days a model has to know to say when the note is over. `None` if people need it for as long as it is
+/// there. A long list distracts small models from the time in a note about today, but they also say `hours` of one that is
+/// about Thursday.
+fn days_to_know(how_long: &str) -> Option<i32> {
     let answer = how_long.to_lowercase();
-    !answer.contains("always") && (answer.contains("hours") || answer.contains("day"))
+    match () {
+        () if answer.contains("always") => None,
+        () if answer.contains("hours") => Some(8),
+        () if answer.contains("day") => Some(14),
+        () => None,
+    }
 }
 
 impl Posts {
@@ -249,11 +256,12 @@ mod tests {
             Step::Done(over) => format!("{:?}", over.map(|(until, _)| until.to_string())),
         };
         let first = asked(&[]);
-        let start = "Now it is Saturday 2026-12-26 14:20. The next days:\nSunday 27 December: 2026-12-27\nMonday 28 ";
+        let start = "Now it is Saturday 2026-12-26 14:20.\n\n<note from=\"Kari\"";
         assert!(first.starts_with(start) && first.ends_with(HOW_LONG_ASKED), "{first}");
-        assert!(first.contains("\nSaturday 2 January: 2027-01-02\n"));
-        for ends in ["day", "**Hours**"] {
-            assert!(asked(&[ends]).contains("When is it over?") && asked(&[ends]).contains("in two hours, at 16:20."));
+        for (ends, last) in [("day", "Saturday 9 January: 2027-01-09"), ("**Hours**", "Sunday 3 January: 2027-01-03")] {
+            let when = asked(&[ends]);
+            assert!(when.contains(" The next days:\nSunday 27 December: 2026-12-27\nMonday 28 "), "{when}");
+            assert!(when.contains(&format!("\n{last}\n\n<note")) && when.contains("in two hours, at 16:20."), "{when}");
         }
         for stays in ["always", "nothing", "Always, because nobody needs it for only a day"] {
             assert_eq!(asked(&[stays]), "None");
