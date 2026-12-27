@@ -67,7 +67,7 @@ mod words;
 pub use alert::Danger;
 pub use ask::{AnswerFor, AskWhoSees};
 pub use browser::BrowserTakeOver;
-pub use calendar::coming_up;
+pub use calendar::{ComingUp, coming_up};
 pub use commands::heavy;
 pub use computer::{got as got_place, place_of, runs_by_itself, wanted as wanted_computer};
 pub use copy::places_of;
@@ -975,6 +975,7 @@ pub const SEARCH_WEB: &str = <web::SearchWeb as Job>::NAME;
 
 pub const SUGGEST: &str = <suggest::Suggest as Job>::NAME;
 pub const REPORT: &str = <suggest::Report as Job>::NAME;
+pub const ALERT_PARENTS: &str = <alert::AlertParents as Job>::NAME;
 pub const NOTIFY: &str = <ask::Notify as Job>::NAME;
 pub const REQUEST_FEATURE: &str = <feature::RequestFeature as Job>::NAME;
 

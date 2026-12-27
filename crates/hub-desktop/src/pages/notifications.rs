@@ -69,9 +69,9 @@ const LIVE: [(LiveAbout, Icon, &str, &str); 4] = [
 ];
 
 const LIVE_IS: &str = if cfg!(target_os = "windows") {
-    "Shown in a small pill above the taskbar while you use other apps. It's hidden in full screen and in screenshots."
+    "Shown at the bottom of this app's windows, and in a small pill above the taskbar while you use other apps. The pill is hidden in full screen and in screenshots."
 } else {
-    "Shown in a small pill at the bottom of the screen while you use other apps."
+    "Shown at the bottom of this app's windows, and in a small pill at the bottom of the screen while you use other apps."
 };
 
 /// How much of it there is to read, as Signal calls it.

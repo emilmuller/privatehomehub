@@ -293,10 +293,9 @@ impl World {
         self.say(chat, &(skill.unwrap_or_default() + text)).await
     }
 
-    /// Somebody else says something in a new conversation. Whatever the AI asks stays without an answer.
-    pub async fn ask_as(&mut self, who: &Session, text: &str) -> anyhow::Result<String> {
+    /// Somebody else says something in one of their conversations. Whatever the AI asks stays without an answer.
+    pub async fn ask_as(&mut self, who: &Session, chat: Uuid, text: &str) -> anyhow::Result<String> {
         let (ai, began) = (who.ai(), Instant::now());
-        let chat = ai.start(&NewConversation::default()).await?.id;
         let content = vec![Content::Text { text: text.into() }];
         ai.send(chat, &NewMessage { content, time_zone: Some(TIME_ZONE.into()), ..NewMessage::default() }).await?;
         loop {
