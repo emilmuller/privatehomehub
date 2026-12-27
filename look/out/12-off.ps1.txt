@@ -1,0 +1,12 @@
+press Privacy at 1046 37
+press Share at 865 270
+press Turn off link at 762 625
+[Photos]
+Button "Create link" at 693,550 123x30
+[Settings]
+[Private Home Hub]
+[Upcoming events]
+[Weather]
+[Needs attention]
+[For you]
+
