@@ -1203,8 +1203,10 @@ impl Talk {
             rows.date();
             rows.at = last;
         }
-        // With a message that begins something new, what was before is done, even if the hub is already at work on it.
-        if self.begins() || !self.is_working() && self.conversation.state != ConversationState::Waiting {
+        // With a message that begins something new, what was before is done, even if the hub is already at work on it. While
+        // that message is still on its way to the hub, nothing is at work.
+        let is_busy = matches!(self.conversation.state, ConversationState::Working | ConversationState::Waiting);
+        if self.begins() || !is_busy {
             rows.finish();
         }
         // Nobody should have to wait for the end to see what is saved already. A question or what they say next is below it.

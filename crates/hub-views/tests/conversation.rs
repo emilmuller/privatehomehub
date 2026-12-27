@@ -144,16 +144,26 @@ fn it_works_from_the_moment_somebody_sends_something() {
     talk.apply(entry(EntryBody::Ai { parts: vec![done], interrupted: false, made: None }));
     talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
     assert!(!talk.is_working());
+    let before = talk.rows();
+    assert!(matches!(&before[..], [Row::Answer { .. }, Row::Foot { .. }]));
     let question = words("Is there milk?");
     talk.sending(&question);
+    let all = talk.rows();
+    // What was there stays as it is, and each row keeps its place from the first moment.
+    assert!(all.starts_with(&before) && matches!(&all[2..], [Row::Person(_), Row::Beginning]));
+    let places = |talk: &Talk| talk.rows().iter().map(Row::is_like).collect::<Vec<_>>();
+    let all = places(&talk);
     assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
     // The hub has it, and says a moment later that it is at work.
     talk.sent(Some(Queued { id: Uuid::now_v7(), content: question.clone() }));
     assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
+    assert_eq!(places(&talk), all);
     talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Working) });
+    assert_eq!(places(&talk), all);
     talk.apply(entry(EntryBody::Person { content: question }));
     talk.apply(AiEvent::Queued { conversation: ID, queued: vec![] });
     assert_eq!((talk.is_working(), talk.doing().0), (true, Doing::Thinking));
+    assert_eq!(places(&talk), all);
     talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
     assert!(!talk.is_working());
 }

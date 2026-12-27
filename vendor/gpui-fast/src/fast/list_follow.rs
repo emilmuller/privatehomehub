@@ -15,6 +15,9 @@
 //! It doesn't glide when it has only just come on the screen, when it got another width, or when nothing is to move.
 //! What makes the list itself taller or shorter, such as a text field below it that grows, moves the rows at once.
 //!
+//! Rows that hang from the top and don't fill the list stay where they are until they do. Whatever gets higher there takes
+//! the free room first ([`Follow::free`]), and only what is more than that moves them.
+//!
 //! A row may make room by itself for what comes into it, a little more in each frame. The list goes along with that at
 //! once, or its end would lag behind. Whatever does so says it with [`Window::grows`]. For something in front of the end
 //! of the list that gets higher, there is [`Window::moves_end_of_list`].
@@ -80,6 +83,8 @@ pub(crate) struct Follow {
     from: Option<ListOffset>,
     /// The last row, if it was in view.
     last_row: Option<Seen>,
+    /// The room below the last row, in a list whose rows hang from its top.
+    free: Pixels,
     /// How far the list still has to scroll to its end. Less than nothing if rows were taken away and it goes back.
     behind: Pixels,
     /// In pixels a second.
@@ -119,10 +124,11 @@ impl Follow {
         });
     }
 
-    /// The rows that the list knows the place of, from the end up.
+    /// The rows that the list knows the place of, from the end up. With free room the last one moves as what is above it
+    /// gets higher, and only the first one stays.
     fn seen(&self) -> [Option<Seen>; 2] {
         [
-            self.last_row,
+            self.last_row.filter(|_| self.free == px(0.)),
             self.from.map(|from| Seen {
                 ix: from.item_ix,
                 top: -from.offset_in_item,
@@ -210,8 +216,13 @@ impl Look {
         let was = self.seen.iter().flatten().find(|seen| seen.ix == ix);
         if let Some(was) = was.copied().filter(|_| !self.is_found) {
             self.is_found = true;
-            let at_once = state.follow.in_front + window.retained_state.growth.inside;
-            self.moves(was.top + self.taller - at_once - *left, left);
+            let growth = state.follow.in_front + window.retained_state.growth.inside;
+            let mut at_once = growth - self.taller;
+            let free = state.follow.free;
+            if free > px(0.) {
+                at_once = (at_once - free).max(px(0.));
+            }
+            self.moves(was.top - at_once - *left, left);
         }
     }
 
@@ -353,6 +364,10 @@ pub(crate) fn end(state: &mut StateInner, top: ListOffset, window: &mut Window, 
         follow.since = Some(window.glide_time(cx));
     }
     let height = state.last_layout_bounds.unwrap_or_default().size.height;
+    let padding = state.last_padding.unwrap_or_default();
+    let free = height - state.items.summary().height - padding.top - padding.bottom;
+    let hangs = state.alignment == ListAlignment::Top && state.is_known_from(0);
+    state.follow.free = if hangs { free.max(px(0.)) } else { px(0.) };
     let seen = last.map(|last| Seen {
         ix: last.item_ix,
         top: state.scroll_top(&last) - state.scroll_top(&top),
