@@ -7,3 +7,4 @@
 04:20:23 did 4-pdf.ps1: 0 after 17 s
 04:21:10 did 5-upload.ps1: 0 after 26 s
 04:21:30 did 6-hub.ps1: 0 after 16 s
+04:21:33 did 7-remove.ps1: 0 after 1 s
