@@ -1600,7 +1600,7 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 - Any program can do the same: `next_day`, `repeat_days` and `repeat_text` ask `hub-dates` (`dates.rs`), and its forms have fields for people and for a repeat. A text field can read what is typed, so “Water the plants every Saturday” fills in the day and the repeat.
 - Looking runs in a read-only transaction. What a press does is a single one, so it happens completely or not at all.
 - Everything that changes anywhere makes open screens look again. The AI does nothing for that.
-- Before a screen is saved, the hub runs it, tries its actions and opens every tab, and takes all of that back. The AI reads what people would see.
+- Before a screen is saved or an answer is shown, the hub runs it, tries its actions and what people can pick in it, and takes all of that back. The AI reads what people would see.
 - Every version stays, so each change can be undone, and one that breaks is rolled back automatically. The same programs also change the rest of the app, see [Changing the app without a new version](#changing-the-app-without-a-new-version).
 - When the AI is asked for something that nothing here does, it builds what is missing and then finishes the request (“When you cannot do it yet” in `context.rs`).
 
@@ -1611,6 +1611,11 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 - If a question is needed, nothing happens at first and the answer to the press is a `Question`. The hub writes it and not the program, so it says what would really happen and who sees it. The app asks, and sends the same press again with `Touch::agreed`. The mark of a question changes with what is in it, so nobody can say yes to one thing and get another. “Don’t ask again” is for this version of the page or answer, and stands in the assistant’s books.
 - A press that carries nothing but ids and yes or no does not ask before it changes something in their own conversation. Everything on a page that others have asks, because somebody else may have written what is on it. Such a page cannot look up what is private either.
 - Rules, glances and calendars have no `use`, and neither has a page from another home. A preview tries a press up to the point where it would happen.
+- `copy("…")` and `link("sms:…")` hand something over to whoever is not in the hub: people only paste it or press Send.
+
+**What people pick in an answer stays.** `set(…)`, sliders, tabs and fields change the state of a program, and `set` takes along what was filled in, so everything that depends on it follows. The app says with `Touch::picks` that somebody has changed it, and the hub keeps it with the answer, for each person on their own (`programs_keep`). When they come back, also on another device, the app asks with `Touch::resumes` for the way they left it. The assistant hears what they picked as soon as the conversation goes on (`picked` in `tools/piece.rs`). If what they had open is gone by then, the program begins anew. Pages remember nothing in this way, because what matters there belongs in the database.
+
+**The assistant has `show` from the start.** All other tools that take room are loaded on request, but nobody goes and gets a tool that they have not thought of. While `show` was such a tool, every answer was only words, however much there was left to do. So its principles and its parts stand in every conversation (`tools/piece.md`), and all details, how to design and how to program come with the tools `design`.
 
 **Elements it designs** (`hub-design`). Where no ready-made part fits, a program writes its own with ``html`…` ``: boxes and words with Tailwind classes, SVG, icons and photos of the family. No app runs HTML. The hub takes it apart once (`design.js`, `Reader`) and hands out a tree of `Node`s (`hub-protocol/src/design.rs`), which each app draws with its own means (`hub-elements-ui/src/design.rs`). So a design scrolls, moves and reacts like the rest of the app, and nothing in it can load anything or run by itself. HTML it is because every model writes it well.
 
