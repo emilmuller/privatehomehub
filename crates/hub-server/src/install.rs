@@ -154,10 +154,15 @@ fn put_in_place(new: &Path, programs: &Path, data: &Path, wishes: Wishes) -> any
     if !is_update {
         return Ok(None);
     }
-    // Nobody has written down which version is there, except for the last update.
-    let before = update.state().filter(|state| state.step == Step::Proven).map(|state| state.to).unwrap_or_default();
-    update.is_ready(&before, VERSION, data, Some(LEFT_OUT))?;
+    update.is_ready(&version_in(programs).unwrap_or_default(), VERSION, data, Some(LEFT_OUT))?;
     Ok(Some(update))
+}
+
+/// Which version the programs in this folder are. Nothing if they are too broken to say so.
+fn version_in(programs: &Path) -> Option<String> {
+    let said = std::process::Command::new(programs.join(file_name(SERVER))).arg("--version").output().ok()?;
+    let version = String::from_utf8(said.stdout).ok()?.split_whitespace().last()?.to_owned();
+    version.parse::<hub_release::Version>().is_ok().then_some(version)
 }
 
 /// Removes the installed hub from this computer. Its data stays.
