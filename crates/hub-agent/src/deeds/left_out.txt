@@ -461,6 +461,7 @@ POST /papers/place
 GET /people/pictures
 GET /plugins/{id}/program
 PUT /posts/looked
+POST /search/closest
 GET /posts/said
 GET /screens/glances
 GET /screens/showing/{thing}
