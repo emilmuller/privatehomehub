@@ -1,5 +1,5 @@
 //! What is attached to something: files, photos, emails, pages and whatever else the hub keeps, and pages on the web. It is
-//! the same for everything, so an event, a task and a contact have attachments in the same way.
+//! the same for everything, so an event, a task and a person have attachments in the same way.
 //!
 //! An attachment only refers to something and is no copy. The two can be for different people, such as a ticket out of
 //! somebody's mailbox on an event that everyone at home sees. Only those who can see both learn that they belong together,
@@ -76,7 +76,7 @@ pub fn key(named: &Named) -> Key {
     Key::new(named.source.clone(), named.id)
 }
 
-/// Anything in the databases of the home, such as an event or a contact.
+/// Anything in the databases of the home, such as an event or a person.
 pub fn thing(id: Uuid) -> Key {
     key(&Named::thing(id))
 }

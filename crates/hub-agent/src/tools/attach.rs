@@ -256,7 +256,7 @@ pub async fn around(work: &Work, id: Uuid) -> Result<Option<(String, Secrecy)>, 
 
 #[derive(Deserialize, JsonSchema)]
 pub struct AttachInput {
-    /// The id of what it belongs to, such as an event, a contact, a task or a wiki page.
+    /// The id of what it belongs to, such as an event, a person, a task or a wiki page.
     to: Uuid,
     /// What that is called.
     title: String,
