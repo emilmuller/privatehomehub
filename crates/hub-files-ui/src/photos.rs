@@ -1195,7 +1195,7 @@ impl Photos {
             Showing::Person(id) => {
                 let everybody = self.people.ready();
                 if let Some(contact) = everybody.and_then(|all| all.contacts.iter().find(|it| it.contact == *id)) {
-                    let count = format!("{count}. {}", who_can_see(contact.audience, "this contact", cx));
+                    let count = format!("{count}. {}", who_can_see(contact.audience, "this person", cx));
                     return (contact.name.clone().into(), count.into());
                 }
                 let person = everybody.and_then(|all| all.people.iter().find(|it| it.person.id == *id));
@@ -1633,7 +1633,7 @@ impl Photos {
             .map(|it| self.somebody(it.contact, it.name, Some(it.portrait), it.count, Some(it.audience), cx))
             .collect();
         let contacts = (!contacts.is_empty()).then(|| {
-            let heading = div().px(px(EDGE)).text_subtitle(&style).child("Contacts");
+            let heading = div().px(px(EDGE)).text_subtitle(&style).child("Other people");
             let all = div().flex().flex_wrap().gap(px(12.)).px(px(EDGE - 12.)).children(contacts);
             div().flex().flex_col().gap(px(8.)).child(heading).child(all)
         });

@@ -102,7 +102,7 @@ async fn a_page_goes_to_another_home() {
         ready.contents.tables.iter().map(|table| table.name.as_str()).collect::<Vec<_>>(),
         ["plants", "waterings"]
     );
-    assert_eq!((ready.contents.kinds.as_slice(), ready.private.len()), (&["plant".to_owned()][..], 0));
+    assert_eq!((ready.contents.kinds.as_slice(), ready.private.as_slice()), (&["plant".to_owned()][..], &[][..]));
     assert!(!serde_json::to_string(&ready).unwrap().contains("Basil"), "what is on it stays");
     let other = SendAddOn { screen: page, home: friends.kari_home, note: String::new(), mark: "something else".into() };
     assert_eq!(refusal(emil.send_add_on(&other).await.unwrap_err()), ProblemCode::Refused);

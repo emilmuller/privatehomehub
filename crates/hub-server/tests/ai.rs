@@ -9241,7 +9241,7 @@ async fn it_adds_contacts_to_events_for_those_who_see_them() {
 
     // Who comes to an event that is there already can be undone by itself.
     let (text, failed) = uses(&emil, "save_event", json!({ "id": id, "people": ["Anna", "Kari"] })).await;
-    assert!(!failed && text.contains("Kari Lund is a contact and not in it yet"), "{text}");
+    assert!(!failed && text.contains("Kari Lund doesn't live here and is not in it yet"), "{text}");
     for (action, contact, comes) in [
         ("guests.add", &kari, vec!["Maja Strand", "Kari Lund"]),
         ("guests.remove", &maja, vec!["Kari Lund"]),
@@ -10448,7 +10448,7 @@ async fn it_invites_guests_once_somebody_has_seen_who_gets_what() {
     assert!(failed && said.contains("has no access to emil@post.example"), "{said}");
     let_in(&emil, &mailbox, true).await;
     let (said, failed) = uses(&emil, "invite_guests", wish(lonely)).await;
-    assert!(failed && said.contains("Nobody from the contacts comes to this event yet"), "{said}");
+    assert!(failed && said.contains("No guests come to this event yet"), "{said}");
     let (ai, id) = want(&emil, "invite_guests", wish(event)).await;
     let waits =
         until(&ai, id, "that it asks", |details| details.conversation.state == ConversationState::Waiting).await;

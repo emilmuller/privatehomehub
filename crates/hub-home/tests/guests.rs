@@ -188,8 +188,8 @@ async fn a_guest_gets_to_what_it_was_allowed_and_nothing_else() {
     home.expect(PARTIES).await.unwrap();
     let mut connection = home.connection().await.unwrap();
     let mut tx = connection.begin().await.unwrap();
-    let limits = Limits { lent: [people].into(), ..Limits::default() };
-    Home::let_in(&mut tx, PARTIES, &limits).await.unwrap();
+    let allowed = Limits { lent: [people].into(), ..Limits::default() };
+    Home::let_in(&mut tx, PARTIES, &allowed).await.unwrap();
     tx.commit().await.unwrap();
     drop(connection);
     let (parties, _) = home.guest(PARTIES).await.unwrap().unwrap();

@@ -196,7 +196,7 @@ fn standing(known: &Known, cx: &App) -> String {
     if known.id == cx.global::<Account>().me.person.id {
         return "That's you".into();
     }
-    let whence = if known.lives_here { "Lives here" } else { "In your contacts" };
+    let whence = if known.lives_here { "Lives here" } else { "Saved in People" };
     your(&known.relation).map_or(whence.into(), |relation| format!("{relation} · {whence}"))
 }
 
@@ -215,7 +215,7 @@ fn card(subject: &Subject, act: &OnAct, close: &Close, window: &mut Window, cx: 
     let under_name = match (&known, is_grave) {
         (Some(known), _) => standing(known, cx),
         (None, true) => "This email may not be from them".into(),
-        (None, false) => "Not in your contacts".into(),
+        (None, false) => "Not saved in People".into(),
     };
     let head = div().flex().items_center().gap(px(12.)).child(avatar(&shown, px(44.))).child(
         div().flex_1().min_w_0().child(div().text_strong(&style).truncate().child(shown.called().to_owned())).child(
@@ -501,7 +501,7 @@ impl WhoForm {
             Candidate {
                 id: contact.id,
                 name: contact.name.clone().into(),
-                note: email.unwrap_or_else(|| "In your contacts".into()).into(),
+                note: email.unwrap_or_else(|| "Saved in People".into()).into(),
                 relation: relation(contact.id),
             }
         });
@@ -595,7 +595,7 @@ impl Render for WhoForm {
                 .rounded_full()
                 .bg(c.subtle_pressed)
                 .child(Icon::Add.size(px(16.)));
-            let new = FormOption::new("who-new", format!("Add “{typed}” as a new contact"))
+            let new = FormOption::new("who-new", format!("Add “{typed}” as a new person"))
                 .text("Only you see them")
                 .picture(plus)
                 .chosen(self.chosen.is_none())

@@ -11,7 +11,10 @@ use hub_views::{chat::first_name, people::Rights};
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use super::one_line::{OneLine, Saved};
+use super::{
+    Here, People, moving,
+    one_line::{OneLine, Saved},
+};
 
 /// Asks for the day somebody was born.
 pub fn birthday(person: Uuid, window: &mut Window, cx: &mut Context<OneLine>) -> OneLine {
@@ -57,6 +60,8 @@ pub enum Change {
     RemoveAccount,
     RestoreAccount,
     DeleteAccount,
+    /// Doesn't live here any more, but people still know them.
+    MoveOut,
     Remove,
 }
 
@@ -69,6 +74,8 @@ impl Change {
 
 pub struct Care {
     person: Uuid,
+    /// Whether it is on the page beside the list, and not in a window of its own.
+    is_inner: bool,
     name: Entity<OneLine>,
     birthday: Entity<OneLine>,
     is_open: bool,
@@ -79,7 +86,7 @@ pub struct Care {
 }
 
 impl Care {
-    pub fn new(person: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(person: Uuid, is_inner: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| name(person, window, cx));
         let birthday = cx.new(|cx| birthday(person, window, cx));
         let saved = [&name, &birthday].map(|line| {
@@ -88,7 +95,17 @@ impl Care {
                 cx.notify();
             })
         });
-        Self { person, name, birthday, is_open: false, change: None, busy: false, trouble: None, _saved: saved }
+        Self {
+            person,
+            is_inner,
+            name,
+            birthday,
+            is_open: false,
+            change: None,
+            busy: false,
+            trouble: None,
+            _saved: saved,
+        }
     }
 
     fn turn_to(&mut self, change: Change, person: &PersonSummary, window: &mut Window, cx: &mut Context<Self>) {
@@ -175,24 +192,36 @@ impl Care {
                 ),
                 "Delete permanently",
             ),
+            Change::MoveOut => (
+                format!("Move {name} to Other people?"),
+                format!(
+                    "{name} is no longer one of the people at home, and leaves your groups. Events, photos and what is \
+                     saved about {name} stay, and everyone at home can still see it."
+                ),
+                "Move",
+            ),
             Change::Remove => (
-                format!("Remove {name}?"),
+                format!("Delete {name}?"),
                 format!(
                     "This deletes the picture and birthday of {name} and removes them from photo tags. The photos and \
                      events stay."
                 ),
-                "Remove",
+                "Delete",
             ),
         };
-        let then = Sure::then(move |this: &mut Self, window, cx| this.go_on(change, window, cx), window, cx);
+        let whole = person.person.name.clone();
+        let go_on = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.go_on(change, whole.clone(), window, cx);
+        };
+        let then = Sure::then(go_on, window, cx);
         match change.is_removal() {
             true => Sure::lose(title, words, yes, then, window, cx),
             false => Sure::ask(title, words, yes, "Cancel", then, window, cx),
         }
     }
 
-    fn go_on(&self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
-        let (session, person) = (Account::session(cx), self.person);
+    fn go_on(&self, change: Change, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let (session, person, is_inner) = (Account::session(cx), self.person, self.is_inner);
         let call = online(cx, async move {
             match change {
                 Change::Name | Change::Birthday | Change::Carers => Ok(()),
@@ -200,6 +229,7 @@ impl Care {
                 Change::RemoveAccount => session.remove_account(person).await,
                 Change::RestoreAccount => session.restore_account(person).await,
                 Change::DeleteAccount => session.delete_account(person).await,
+                Change::MoveOut => session.set_at_home(person, false).await,
                 Change::Remove => session.remove_person(person).await,
             }
         });
@@ -207,7 +237,15 @@ impl Care {
             let answer = call.await;
             cx.update(|window, cx| match answer {
                 // There is nobody left to show.
-                Ok(()) if change == Change::Remove => window.remove_window(),
+                Ok(()) if matches!(change, Change::Remove | Change::MoveOut) => {
+                    match is_inner {
+                        true => People::of(window, cx).update(cx, |this, cx| this.go(Here::Everybody, cx)),
+                        false => window.remove_window(),
+                    }
+                    if change == Change::MoveOut {
+                        moving::moved_out(person, &name, cx);
+                    }
+                }
                 Ok(()) => {}
                 Err(error) => did_not_work("Couldn't change this.", &error, cx),
             })
@@ -283,12 +321,18 @@ impl Care {
                 Icon::Delete,
                 "Delete account permanently".to_owned(),
             ),
+            (
+                decides && !is_me && person.account.is_none() && person.removed.is_none(),
+                Change::MoveOut,
+                Icon::Named("door"),
+                "Move to Other people".to_owned(),
+            ),
             // What is in an account is still theirs.
             (
                 decides && !is_me && person.account.is_none() && person.removed.is_none(),
                 Change::Remove,
                 Icon::Delete,
-                format!("Remove {name}"),
+                format!("Delete {name}"),
             ),
         ];
         let can: Vec<_> = can.into_iter().filter(|(can, ..)| *can).collect();
@@ -299,6 +343,7 @@ impl Care {
                 match change {
                     Change::Role(_) => row.note(role.2),
                     Change::RemoveAccount => row.divided().note("Signs them out everywhere. Nothing is deleted"),
+                    Change::MoveOut => row.note("For someone who doesn't live with you any more"),
                     change if change.is_removal() => row.divided(),
                     _ => row,
                 }

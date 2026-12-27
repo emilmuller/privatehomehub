@@ -78,7 +78,7 @@ fn open_window(thing: &Thing, cx: &mut App) {
         (ThingKind::AddOn, _) => go_to_part("customize", hub_add_ons_ui::PLACE, cx),
         (ThingKind::SetUp, _) if id == "family" => invite(cx),
         (ThingKind::SetUp, _) => go_to("your-home", cx),
-        (ThingKind::Contacts, _) => go_to_part("people", "Contacts", cx),
+        (ThingKind::Contacts, _) => go_to_part("people", "Other people", cx),
         (ThingKind::Wiki, _) if id.is_empty() => go_to("wiki", cx),
         (ThingKind::Wiki, _) => show_key(&format!("wiki:page/{id}"), cx),
         (ThingKind::File, Some(file)) => open_file(file, cx),

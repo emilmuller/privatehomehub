@@ -7,7 +7,7 @@ use gpui_kit::{Anchor, AnyElement, App, Context, ElementId, Entity, Pixels, Poin
 use hub_app::{AddWho, WhoPicked, ask_files, ask_folders, ask_for_whom, ask_hub, for_whom};
 use hub_client::{
     Session,
-    protocol::{Album, Audience, Destination, NewAlbum, Tagged},
+    protocol::{Album, Audience, Destination, NewAlbum, Tagged, contacts::Is},
 };
 use hub_ui::{AskName, Button, Icon, Kind, Picked, Tools, menu};
 use hub_views::people::Known;
@@ -207,7 +207,7 @@ pub fn who<V: 'static>(
     cx: &mut Context<V>,
     on_pick: impl Fn(&mut V, Tagged, &mut Context<V>) + 'static,
 ) -> Entity<AddWho> {
-    let add = cx.new(|cx| AddWho::new(button, anchor, without, window, cx));
+    let add = cx.new(|cx| AddWho::new(button, anchor, without, window, cx).only(Is::Person, window, cx));
     cx.subscribe(&add, move |this, _, WhoPicked(known), cx| on_pick(this, tagged(known), cx)).detach();
     add
 }

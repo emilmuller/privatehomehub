@@ -88,6 +88,7 @@ pub fn icon_of_kind(kind: &str) -> Icon {
         "event" => Icon::Calendar,
         "calendar" => Icon::Calendar,
         "person" => Icon::Person,
+        "organization" => Icon::Named("building"),
         "photo" | "picture" => Icon::Photos,
         "video" => Icon::Video,
         "album" => Icon::Album,

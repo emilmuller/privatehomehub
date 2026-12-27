@@ -8,12 +8,13 @@ use gpui_kit::{App, Context, Entity, Focusable, SharedString, Subscription, Task
 
 use crate::{Asked, Button, Field, Notice, Tone, close_dialog, dialog_buttons, open_dialog, smooth};
 
-/// A dialog that asks for a name.
+/// A dialog that asks for a name, or for something else as short as one.
 pub struct AskName {
     title: SharedString,
     label: SharedString,
     button: SharedString,
     now: SharedString,
+    can_be_empty: bool,
 }
 
 impl AskName {
@@ -23,12 +24,18 @@ impl AskName {
         label: impl Into<SharedString>,
         button: impl Into<SharedString>,
     ) -> Self {
-        Self { title: title.into(), label: label.into(), button: button.into(), now: SharedString::default() }
+        let now = SharedString::default();
+        Self { title: title.into(), label: label.into(), button: button.into(), now, can_be_empty: false }
     }
 
     /// What it is called now, to change it.
     pub fn now(self, name: impl Into<SharedString>) -> Self {
         Self { now: name.into(), ..self }
+    }
+
+    /// For what something doesn't need to have. Nobody can take it away otherwise.
+    pub fn can_be_empty(self) -> Self {
+        Self { can_be_empty: true, ..self }
     }
 
     /// Opens the dialog. It stays until `save` has worked, and shows why if it did not, so nobody has to type a name
@@ -54,9 +61,10 @@ impl AskName {
                 Ok(go_on)
             })
         };
-        let Self { title, label, button, now } = self;
+        let Self { title, label, button, now, can_be_empty } = self;
         let make = move |window: &mut Window, cx: &mut App| {
-            let form = cx.new(|cx| NameForm::new(label, button, now, Box::new(save), window, cx));
+            let form =
+                cx.new(|cx| NameForm { can_be_empty, ..NameForm::new(label, button, now, Box::new(save), window, cx) });
             let focus = form.focus_handle(cx);
             Asked::focused(form, focus)
         };
@@ -72,6 +80,7 @@ struct NameForm {
     name: Entity<InputState>,
     label: SharedString,
     button: SharedString,
+    can_be_empty: bool,
     save: Save,
     /// Under way.
     saving: Option<Task<()>>,
@@ -98,12 +107,12 @@ impl NameForm {
             InputEvent::Change => cx.notify(),
             _ => {}
         });
-        Self { name, label, button, save, saving: None, trouble: None, _changes: changes }
+        Self { name, label, button, can_be_empty: false, save, saving: None, trouble: None, _changes: changes }
     }
 
     fn done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.read(cx).value().trim().to_owned();
-        if name.is_empty() || self.saving.is_some() {
+        if (name.is_empty() && !self.can_be_empty) || self.saving.is_some() {
             return;
         }
         let saved = (self.save)(name, cx);
@@ -135,7 +144,7 @@ impl Focusable for NameForm {
 
 impl Render for NameForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let empty = self.name.read(cx).value().trim().is_empty();
+        let lacks_name = !self.can_be_empty && self.name.read(cx).value().trim().is_empty();
         let trouble = self.trouble.clone().map(|why| Notice::new(Tone::Critical, "Couldn't save").text(why));
         div()
             .flex()
@@ -147,7 +156,7 @@ impl Render for NameForm {
                 Button::new("name-done", self.button.clone())
                     .primary()
                     .busy(self.saving.is_some())
-                    .disabled(empty)
+                    .disabled(lacks_name)
                     .on_click(cx.listener(|this, _, window, cx| this.done(window, cx))),
                 Button::cancel("name-cancel").on_click(|_, window, cx| close_dialog(window, cx)),
                 None,

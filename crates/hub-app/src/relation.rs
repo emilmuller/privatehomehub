@@ -82,7 +82,7 @@ impl Render for Relation {
     }
 }
 
-/// Asks what somebody at home or a contact is to the person.
+/// Asks what somebody is to the person.
 pub fn ask_relation(id: Uuid, name: SharedString, relation: &str, window: &mut Window, cx: &mut App) {
     let relation = relation.to_owned();
     let title = format!("Who is {name} to you?");
