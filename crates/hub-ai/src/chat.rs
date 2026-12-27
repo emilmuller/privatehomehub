@@ -1,10 +1,7 @@
 //! OpenAI's Chat Completions, for models that run at home and for the many services that speak the same.
 
-use std::collections::HashSet;
-
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
 use serde_json::{Map, Value, json};
-use uuid::Uuid;
 
 use crate::{
     Content, Error, Message, Model, Original, Part, Picture, Piece, Protocol, Reply, Request, Result, Stop, ToolCall,
@@ -19,35 +16,68 @@ pub async fn reply(
     request: &Request<'_>,
     mut on_piece: impl FnMut(Piece),
 ) -> Result<Reply> {
-    const PATH: &str = "/chat/completions";
-    let is_strict = http.is_strict(model);
-    let mut events = match http.events(&model.endpoint, PATH, &body(model, request, is_strict)).await {
-        // Mistral and the templates of many models at home want the messages in an order that others do not care about. What
-        // they say about it differs, so this finds out, and then knows it.
-        Err(error) if !is_strict && may_be_about_the_order(&error) => {
-            let strict = http.events(&model.endpoint, PATH, &body(model, request, true)).await;
-            let events = strict.map_err(|_| error)?;
-            http.is_strict_from_now_on(model);
-            events
-        }
-        other => other?,
-    };
     let mut answer = Answer::default();
+    let mut events = begin(http, model, request).await?;
     while let Some(event) = events.next().await {
         answer.hear(&event?, &mut on_piece)?;
     }
-    answer.end(model, request.messages)
+    answer.end(model)
 }
 
-fn may_be_about_the_order(error: &Error) -> bool {
-    match error {
-        Error::Rejected(_) => true,
-        // llama.cpp calls it a mistake of its own when a template refuses something.
-        Error::Unavailable { message, .. } => {
-            let message = message.to_lowercase();
-            ["role", "template", "jinja"].iter().any(|word| message.contains(word))
+/// Sends the request, in another form if the service refuses the usual one.
+async fn begin(
+    http: &Http,
+    model: &Model,
+    request: &Request<'_>,
+) -> Result<impl Stream<Item = Result<Value>> + Unpin + Send + use<>> {
+    let known = http.wants(model);
+    let (mut wants, mut first) = (known, None);
+    loop {
+        match http.events(&model.endpoint, "/chat/completions", &body(model, request, wants)).await {
+            Ok(events) => {
+                if wants != known {
+                    http.wants_from_now_on(model, wants);
+                }
+                return Ok(events);
+            }
+            Err(error) => match wants.after(&error) {
+                Some(more) => {
+                    wants = more;
+                    first.get_or_insert(error);
+                }
+                None => return Err(first.unwrap_or(error)),
+            },
         }
-        _ => false,
+    }
+}
+
+/// What a service wants although most others do without it. Nobody says so beforehand, so it is found out when it refuses a
+/// request, and known from then on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Wants {
+    /// The person and the model take turns, the ids of calls are short, and there is nothing that is not in the standard.
+    /// That is how Mistral and the templates of many models at home want it.
+    order: bool,
+    /// Something to read as the thoughts behind every answer, also where another model gave it. DeepSeek and Kimi want that.
+    thoughts: bool,
+}
+
+impl Wants {
+    /// What to try after this error, if anything.
+    fn after(self, error: &Error) -> Option<Self> {
+        let said = error.said().to_lowercase();
+        let is_about = |words: &[&str]| words.iter().any(|word| said.contains(word));
+        match error {
+            Error::Rejected(_) => {}
+            // llama.cpp calls it a mistake of its own when a template refuses something.
+            Error::Unavailable { .. } if is_about(&["role", "template", "jinja"]) => {}
+            _ => return None,
+        }
+        match () {
+            () if !self.thoughts && is_about(&["reasoning"]) => Some(Self { thoughts: true, ..self }),
+            () if !self.order => Some(Self { order: true, ..self }),
+            () => None,
+        }
     }
 }
 
@@ -55,6 +85,9 @@ fn may_be_about_the_order(error: &Error) -> bool {
 #[derive(Default)]
 struct Answer {
     thinking: String,
+    /// The name under which the thoughts came, and the parts that some providers have signed. Both go back as they were.
+    thoughts_as: Option<&'static str>,
+    details: Vec<Value>,
     text: String,
     marked: Marked,
     calls: Vec<Written>,
@@ -101,8 +134,15 @@ impl Answer {
         }
         let delta = &choice["delta"];
         // Servers do not agree on the name.
-        let thought = delta["reasoning_content"].as_str().or_else(|| delta["reasoning"].as_str()).unwrap_or_default();
-        self.add(thought.into(), String::new(), on_piece);
+        let thought =
+            ["reasoning_content", "reasoning"].into_iter().find_map(|name| Some((name, delta[name].as_str()?)));
+        if let Some((name, thought)) = thought {
+            self.thoughts_as = Some(name);
+            self.add(thought.into(), String::new(), on_piece);
+        }
+        for detail in delta["reasoning_details"].as_array().into_iter().flatten() {
+            self.add_detail(detail);
+        }
         let (thought, text) = self.marked.sort(delta["content"].as_str().unwrap_or_default());
         self.add(thought, text, on_piece);
         for (position, call) in delta["tool_calls"].as_array().into_iter().flatten().enumerate() {
@@ -153,8 +193,29 @@ impl Answer {
         }
     }
 
-    /// `messages` is what the model has answered to.
-    fn end(mut self, model: &Model, messages: &[Message]) -> Result<Reply> {
+    /// OpenRouter sends each of them in pieces, which have the same number.
+    fn add_detail(&mut self, piece: &Value) {
+        let is_more = |last: &&mut Value| {
+            last["type"] == piece["type"] && last["index"] == piece["index"] && last["type"] != "reasoning.encrypted"
+        };
+        let Some(last) = self.details.last_mut().filter(is_more) else { return self.details.push(piece.clone()) };
+        for (name, value) in piece.as_object().into_iter().flatten().filter(|(_, value)| !value.is_null()) {
+            last[name] = match (last[name].as_str(), value.as_str()) {
+                (Some(before), Some(more)) if ["text", "summary"].contains(&name.as_str()) => {
+                    format!("{before}{more}").into()
+                }
+                _ => value.clone(),
+            };
+        }
+    }
+
+    fn end(mut self, model: &Model) -> Result<Reply> {
+        let mut own = Vec::new();
+        if !self.details.is_empty() {
+            own.push(json!({ "reasoning_details": self.details }));
+        } else if let Some(name) = self.thoughts_as {
+            own.push(json!({ name: self.thinking }));
+        }
         let (thinking, text) = std::mem::take(&mut self.marked).rest();
         self.add(thinking, text, &mut |_| {});
         let stop = match self.finish.as_deref() {
@@ -172,55 +233,37 @@ impl Answer {
         if !self.text.trim().is_empty() {
             parts.push(Part::Text { text: self.text.trim().into() });
         }
-        let earlier = messages.iter().filter_map(|message| match message {
-            Message::Assistant(reply) => Some(reply.calls().map(|call| call.id.clone())),
-            _ => None,
-        });
-        let mut known: HashSet<String> = earlier.flatten().collect();
-        let mut signed = Vec::new();
-        for Written { id, name, input, extra, .. } in self.calls {
-            let id = if id.len() < SHORTEST_ID || known.contains(&id) { new_id() } else { id };
-            known.insert(id.clone());
-            signed.extend(extra.map(|extra| json!({ "id": id, "extra_content": extra })));
+        for (number, Written { id, name, input, extra, .. }) in self.calls.into_iter().enumerate() {
+            let id = if id.is_empty() { format!("call_{number}") } else { id };
+            own.extend(extra.map(|extra| json!({ "id": id, "extra_content": extra })));
             let input = parse_input(&input, stop == Stop::Length);
             parts.push(Part::Call(ToolCall { id, name, input }));
         }
-        let original = (!signed.is_empty()).then(|| Original {
+        let original = (!own.is_empty()).then(|| Original {
             protocol: Protocol::OpenAiChat,
             model: model.name.clone(),
-            content: signed,
+            content: own,
             container: None,
         });
         Ok(Reply { parts, stop, usage: self.usage, original })
     }
 }
 
-/// Some servers count the calls of each answer from zero. What is shorter than this is such a number, and would come again.
-const SHORTEST_ID: usize = 9;
-
-/// An id that no other call has.
-fn new_id() -> String {
-    short_id(Uuid::now_v7().as_u64_pair().1)
-}
-
-/// Nine letters or digits, because Mistral takes nothing else.
-fn short_id(mut number: u64) -> String {
-    let sign = |_| {
-        let sign = char::from_digit((number % 36) as u32, 36).unwrap_or_default();
-        number /= 36;
-        sign
-    };
-    (0..SHORTEST_ID).map(sign).collect()
-}
-
-/// The same nine letters or digits each time for an id that another service has made, before somebody chose this model.
-fn short_id_for(id: &str) -> String {
-    if id.len() == SHORTEST_ID && id.chars().all(|sign| sign.is_ascii_alphanumeric()) {
+/// Mistral only takes ids of nine letters or digits. The same id always becomes the same short one.
+fn short_id(id: &str) -> String {
+    const LENGTH: usize = 9;
+    if id.len() == LENGTH && id.chars().all(|sign| sign.is_ascii_alphanumeric()) {
         return id.into();
     }
     // FNV-1a, which will still be the same in other versions of the hub.
     let mix = |hash: u64, byte| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
-    short_id(id.bytes().fold(0xcbf2_9ce4_8422_2325, mix))
+    let mut hash = id.bytes().fold(0xcbf2_9ce4_8422_2325, mix);
+    let sign = |_| {
+        let sign = char::from_digit((hash % 36) as u32, 36).unwrap_or_default();
+        hash /= 36;
+        sign
+    };
+    (0..LENGTH).map(sign).collect()
 }
 
 /// Tells the thoughts of a model from its text where a server leaves both in one, with the marks that the model has made.
@@ -287,11 +330,10 @@ impl Marked {
     }
 }
 
-/// `is_strict` is for services that only take messages in a certain order.
-fn body(model: &Model, request: &Request<'_>, is_strict: bool) -> Value {
+fn body(model: &Model, request: &Request<'_>, wants: Wants) -> Value {
     let mut messages = vec![json!({ "role": "system", "content": request.system })];
-    let all = all_messages(model, request.messages);
-    messages.extend(if is_strict { in_turns(all) } else { all });
+    let all = all_messages(model, request.messages, wants);
+    messages.extend(if wants.order { in_turns(all) } else { all });
     let limit = request.longest(model);
     let mut body = json!({
         "model": model.name,
@@ -318,13 +360,13 @@ fn body(model: &Model, request: &Request<'_>, is_strict: bool) -> Value {
     body
 }
 
-fn all_messages(model: &Model, messages: &[Message]) -> Vec<Value> {
+fn all_messages(model: &Model, messages: &[Message], wants: Wants) -> Vec<Value> {
     let mut all = Vec::new();
     let mut pictures = Vec::new();
     for (at, one) in messages.iter().enumerate() {
         // Many refuse an answer with nothing in it, which happens.
         if !matches!(one, Message::Assistant(reply) if reply.text().is_empty() && reply.calls().next().is_none()) {
-            all.push(message(model, one));
+            all.push(message(model, one, wants));
         }
         if let Message::Tool { pictures: more, .. } = one {
             pictures.extend(more.iter().map(picture));
@@ -345,10 +387,10 @@ fn in_turns(messages: Vec<Value>) -> Vec<Value> {
     let mut all: Vec<Value> = Vec::new();
     for mut message in messages {
         for id in message["tool_calls"].as_array_mut().into_iter().flatten().map(|call| &mut call["id"]) {
-            *id = short_id_for(id.as_str().unwrap_or_default()).into();
+            *id = short_id(id.as_str().unwrap_or_default()).into();
         }
         if let Some(id) = message["tool_call_id"].as_str() {
-            message["tool_call_id"] = short_id_for(id).into();
+            message["tool_call_id"] = short_id(id).into();
         }
         let before = all.last_mut().filter(|_| message["role"] == "user");
         match before.as_ref().and_then(|before| before["role"].as_str()) {
@@ -382,7 +424,7 @@ fn picture(Picture { media_type, data }: &Picture) -> Value {
     json!({ "type": "image_url", "image_url": { "url": format!("data:{media_type};base64,{data}") } })
 }
 
-fn message(model: &Model, message: &Message) -> Value {
+fn message(model: &Model, message: &Message, wants: Wants) -> Value {
     match message {
         Message::User { content } => {
             let texts: Option<Vec<&str>> = content
@@ -418,6 +460,19 @@ fn message(model: &Model, message: &Message) -> Value {
                 })
                 .collect();
             let mut message = json!({ "role": "assistant", "content": reply.text() });
+            // Only the model that had these thoughts gets them back.
+            let own = reply.original_for(model).into_iter().flatten().filter(|one| one["id"].is_null());
+            for (name, thoughts) in
+                own.filter_map(Value::as_object).flatten().filter(|_| wants.thoughts || !wants.order)
+            {
+                message[name] = thoughts.clone();
+            }
+            if wants.thoughts
+                && ["reasoning_content", "reasoning", "reasoning_details"].iter().all(|name| message[*name].is_null())
+            {
+                // It does not have to be more than a space.
+                message["reasoning_content"] = " ".into();
+            }
             if !calls.is_empty() {
                 message["tool_calls"] = calls.into();
             }
@@ -449,7 +504,7 @@ mod tests {
     }
 
     /// The whole answer after these pieces, and all that people saw of it while it came.
-    fn heard(deltas: &[Value], messages: &[Message]) -> (Reply, String) {
+    fn heard(deltas: &[Value]) -> (Reply, String) {
         let (mut answer, mut seen) = (Answer::default(), String::new());
         for delta in deltas {
             let event = json!({ "choices": [{ "delta": delta }] });
@@ -457,7 +512,7 @@ mod tests {
             answer.hear(&event, &mut { see }).unwrap();
         }
         answer.hear(&json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }), &mut |_| {}).unwrap();
-        (answer.end(&some_model("http://127.0.0.1:8080/v1"), messages).unwrap(), seen)
+        (answer.end(&some_model("http://127.0.0.1:8080/v1")).unwrap(), seen)
     }
 
     fn begins(index: Option<u64>, id: &str, name: &str, input: &str) -> Value {
@@ -467,7 +522,7 @@ mod tests {
     #[test]
     fn calls_stay_apart_however_a_server_counts_them() {
         let calls = |deltas: &[Value]| -> Vec<(String, String)> {
-            heard(deltas, &[]).0.calls().map(|call| (call.name.clone(), call.input.to_string())).collect()
+            heard(deltas).0.calls().map(|call| (call.name.clone(), call.input.to_string())).collect()
         };
         let two = [("look", r#"{"at":1}"#), ("say", "{}")].map(|(name, input)| (name.to_owned(), input.to_owned()));
         // As OpenAI does it, in pieces.
@@ -495,17 +550,57 @@ mod tests {
     }
 
     #[test]
-    fn every_call_has_an_id_of_its_own() {
-        let first = heard(&[begins(Some(0), "call_0", "look", "{}"), begins(Some(1), "", "look", "{}")], &[]).0;
-        let earlier = [Message::Assistant(first.clone())];
-        let second = heard(&[begins(Some(0), "call_0", "look", "{}")], &earlier).0;
-        let all: HashSet<&str> = first.calls().chain(second.calls()).map(|call| &*call.id).collect();
-        assert_eq!(all.len(), 3, "{all:?}");
-        // One that only comes once stays, because some models rely on how they write it.
-        let own = heard(&[begins(Some(0), "functions.look:0", "look", "{}")], &[]).0;
-        assert_eq!(own.calls().next().unwrap().id, "functions.look:0");
-        let again = heard(&[begins(Some(0), "functions.look:0", "look", "{}")], &[Message::Assistant(own)]).0;
-        assert_ne!(again.calls().next().unwrap().id, "functions.look:0");
+    fn thoughts_go_back_to_the_model_that_had_them() {
+        let call = begins(Some(0), "call_abcdefg", "look", "{}");
+        let sent = |deltas: &[Value], name: &str, wants| {
+            let reply = Message::Assistant(heard(deltas).0);
+            message(&Model { name: name.into(), ..some_model("https://api.deepseek.com") }, &reply, wants)
+        };
+        let usual = Wants::default();
+        for name in ["reasoning_content", "reasoning"] {
+            let deltas = [json!({ name: "I should " }), json!({ name: "look" }), call.clone()];
+            assert_eq!(sent(&deltas, "some", usual)[name], "I should look");
+            assert_eq!(sent(&deltas, "other", usual).get(name), None);
+            let in_order = Wants { order: true, ..usual };
+            assert_eq!(sent(&deltas, "some", in_order).get(name), None);
+        }
+        // Whoever insists on thoughts gets a space where there are none.
+        let all = Wants { thoughts: true, ..usual };
+        let deltas = [json!({ "reasoning_content": "I should look" }), call.clone()];
+        assert_eq!(sent(&deltas, "some", all)["reasoning_content"], "I should look");
+        assert_eq!(sent(&deltas, "other", all)["reasoning_content"], " ");
+        let piece = |index: u64, text: &str, signature: Option<&str>| {
+            let detail = json!({ "type": "reasoning.text", "index": index, "text": text, "signature": signature });
+            json!({ "reasoning": text, "reasoning_details": [detail] })
+        };
+        let deltas = [piece(0, "I should", None), piece(0, " look", Some("abc")), piece(1, "Now", None), call];
+        let sent = sent(&deltas, "some", usual);
+        assert_eq!(sent.get("reasoning"), None);
+        assert_eq!(
+            sent["reasoning_details"],
+            json!([
+                { "type": "reasoning.text", "index": 0, "text": "I should look", "signature": "abc" },
+                { "type": "reasoning.text", "index": 1, "text": "Now", "signature": null },
+            ])
+        );
+    }
+
+    #[test]
+    fn a_refused_request_is_tried_in_another_form() {
+        let usual = Wants::default();
+        let (thoughts, order) = (Wants { thoughts: true, ..usual }, Wants { order: true, ..usual });
+        let both = Wants { order: true, thoughts: true };
+        let missing =
+            Error::Rejected("The reasoning_content in the thinking mode must be passed back to the API.".into());
+        assert_eq!(usual.after(&missing), Some(thoughts));
+        assert_eq!(thoughts.after(&missing), Some(both));
+        assert_eq!(both.after(&missing), None);
+        let turns = Error::Rejected("Unexpected role 'user' after role 'tool'".into());
+        assert_eq!(usual.after(&turns), Some(order));
+        let template = Error::unavailable("Jinja Exception: Conversation roles must alternate user/assistant");
+        assert_eq!(usual.after(&template), Some(order));
+        assert_eq!(usual.after(&Error::unavailable("Overloaded")), None);
+        assert_eq!(usual.after(&Error::TooLong), None);
     }
 
     #[test]
@@ -537,8 +632,9 @@ mod tests {
         ];
         let request = Request { messages: &messages, ..Request::default() };
         let model = some_model("http://127.0.0.1:8080/v1");
-        let sent = |is_strict| -> Vec<(String, String)> {
-            let body = body(&model, &request, is_strict);
+        let in_order = Wants { order: true, ..Wants::default() };
+        let sent = |wants| -> Vec<(String, String)> {
+            let body = body(&model, &request, wants);
             let one = |one: &Value| (one["role"].as_str().unwrap().into(), one["content"].as_str().unwrap().into());
             body["messages"].as_array().unwrap()[1..].iter().map(one).collect()
         };
@@ -546,7 +642,7 @@ mod tests {
             all.iter().map(|(role, text)| ((*role).into(), (*text).into())).collect()
         };
         assert_eq!(
-            sent(false),
+            sent(Wants::default()),
             as_said(&[
                 ("user", "[Background]"),
                 ("user", "[Monday]\nHello"),
@@ -557,7 +653,7 @@ mod tests {
             ])
         );
         assert_eq!(
-            sent(true),
+            sent(in_order),
             as_said(&[
                 ("user", "[Background]\n\n[Monday]\nHello\n\nGo on"),
                 ("assistant", ""),
@@ -566,13 +662,13 @@ mod tests {
                 ("user", "Wait"),
             ])
         );
-        for is_strict in [false, true] {
-            let body = body(&model, &request, is_strict);
+        for wants in [Wants::default(), in_order] {
+            let body = body(&model, &request, wants);
             let find = |key: &str| body["messages"].as_array().unwrap().iter().find(|one| !one[key].is_null()).unwrap();
             let asked = &find("tool_calls")["tool_calls"][0];
             assert_eq!(asked["id"], find("tool_call_id")["tool_call_id"]);
-            assert_eq!(asked["id"] == *broken.id, !is_strict);
-            assert_eq!(asked["id"].as_str().unwrap().len() == 9, is_strict);
+            assert_eq!(asked["id"] == *broken.id, !wants.order);
+            assert_eq!(asked["id"].as_str().unwrap().len() == 9, wants.order);
             let input = asked["function"]["arguments"].as_str().unwrap();
             assert_eq!(serde_json::from_str::<Value>(input).unwrap(), json!({ "input": "{\"at\": " }));
         }
@@ -582,7 +678,7 @@ mod tests {
     fn thoughts_that_a_server_leaves_in_the_text_are_none_of_the_answer() {
         let text = |pieces: &[&str]| {
             let deltas: Vec<Value> = pieces.iter().map(|piece| json!({ "content": piece })).collect();
-            let (reply, seen) = heard(&deltas, &[]);
+            let (reply, seen) = heard(&deltas);
             assert_eq!(seen.trim(), reply.text(), "{pieces:?}");
             let thought = reply.parts.iter().find_map(|part| match part {
                 Part::Thinking { text } => Some(text.clone()),
@@ -626,8 +722,8 @@ mod tests {
                 container: None,
             }),
         });
-        assert_eq!(message(&model("gemini"), &reply)["tool_calls"][0]["extra_content"], signed);
-        assert_eq!(message(&model("other"), &reply)["tool_calls"][0].get("extra_content"), None);
+        assert_eq!(message(&model("gemini"), &reply, Wants::default())["tool_calls"][0]["extra_content"], signed);
+        assert_eq!(message(&model("other"), &reply, Wants::default())["tool_calls"][0].get("extra_content"), None);
     }
 
     #[test]
@@ -649,7 +745,7 @@ mod tests {
                 web_search: false,
                 price: None,
             };
-            let body = body(&model, &Request { max_thinking, ..Request::default() }, false);
+            let body = body(&model, &Request { max_thinking, ..Request::default() }, Wants::default());
             [body["reasoning_effort"].clone(), body["reasoning_budget_tokens"].clone()]
         };
         let (home, outside) = ("http://127.0.0.1:8080/v1", "https://models.example/v1");

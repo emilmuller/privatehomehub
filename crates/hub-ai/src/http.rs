@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
@@ -10,7 +10,7 @@ use reqwest::{RequestBuilder, Response};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{Endpoint, Error, Model, Result};
+use crate::{Endpoint, Error, Model, Result, chat::Wants};
 
 /// A model at home may need minutes to read a long conversation before it says the first word.
 const LONGEST_SILENCE: Duration = Duration::from_secs(15 * 60);
@@ -32,8 +32,8 @@ pub fn patience(endpoint: &Endpoint) -> Duration {
 pub struct Http {
     patient: reqwest::Client,
     of_a_service: reqwest::Client,
-    /// The models whose service only takes messages in a certain order, with its address.
-    strict: Arc<Mutex<HashSet<(Option<String>, String)>>>,
+    /// What the services of some models want, by their address and the name of the model.
+    wants: Arc<Mutex<HashMap<(Option<String>, String), Wants>>>,
 }
 
 impl Default for Http {
@@ -47,7 +47,7 @@ impl Default for Http {
             client.expect("the settings above are valid")
         };
         let (patient, of_a_service) = (client(LONGEST_SILENCE), client(LONGEST_SILENCE_OF_A_SERVICE));
-        Self { patient, of_a_service, strict: Arc::default() }
+        Self { patient, of_a_service, wants: Arc::default() }
     }
 }
 
@@ -68,14 +68,14 @@ impl Http {
         if patience(endpoint) == LONGEST_SILENCE { &self.patient } else { &self.of_a_service }
     }
 
-    pub fn is_strict(&self, model: &Model) -> bool {
+    pub fn wants(&self, model: &Model) -> Wants {
         let one = (model.endpoint.base_url.clone(), model.name.clone());
-        self.strict.lock().unwrap_or_else(PoisonError::into_inner).contains(&one)
+        self.wants.lock().unwrap_or_else(PoisonError::into_inner).get(&one).copied().unwrap_or_default()
     }
 
-    pub fn is_strict_from_now_on(&self, model: &Model) {
+    pub fn wants_from_now_on(&self, model: &Model, wants: Wants) {
         let one = (model.endpoint.base_url.clone(), model.name.clone());
-        self.strict.lock().unwrap_or_else(PoisonError::into_inner).insert(one);
+        self.wants.lock().unwrap_or_else(PoisonError::into_inner).insert(one, wants);
     }
 
     pub async fn get(&self, endpoint: &Endpoint, path: &str) -> Result<Value> {
